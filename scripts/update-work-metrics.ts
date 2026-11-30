@@ -94,8 +94,10 @@ export async function collectMetrics(
       new Date(from * 1000).toISOString() + ".." + new Date(to * 1000).toISOString()
     );
     const path =
-      repo + "/actions/runs?event=repository_dispatch&status=success&created=" +
-      created + "&per_page=100&page=";
+      repo +
+      "/actions/runs?event=repository_dispatch&status=success&created=" +
+      created +
+      "&per_page=100&page=";
     let received = 0;
     let expected = 0;
     for (let page = 1; page <= 10; page++) {
@@ -147,8 +149,7 @@ export async function collectMetrics(
       const jobPages = await mapWithLimit(
         governanceRuns.map((run) => getJsonNumber(run, "id")),
         JOB_READ_LIMIT,
-        async (runId) =>
-          await reader.get(`${repo}/actions/runs/${runId}/jobs?per_page=100`)
+        async (runId) => await reader.get(`${repo}/actions/runs/${runId}/jobs?per_page=100`)
       );
       for (const jobs of jobPages) {
         if (hasSuccessfulStep(jobs, "Run AI review")) counts.ai_review++;

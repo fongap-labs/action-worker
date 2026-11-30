@@ -30,7 +30,10 @@ test("work metrics only runs on a daily schedule, never on release completion", 
   );
   assert.doesNotMatch(content, /METRICS_REPOSITORIES_JSON|metrics multi-repository read token/);
   assert.match(content, /name: Mint control metrics read token/);
-  assert.match(content, /name: Mint control metrics write token\n        id: control_write_app\n        if: steps\.changes\.outputs\.changed == 'true'/);
+  assert.match(
+    content,
+    /name: Mint control metrics write token\n {8}id: control_write_app\n {8}if: steps\.changes\.outputs\.changed == 'true'/
+  );
   const manager = await readFile("scripts/manage-work-metrics.ts", "utf8");
   assert.match(manager, /Metrics PR was not automatically merged from its verified CI head/);
   assert.doesNotMatch(manager, /async function mergePull/);
