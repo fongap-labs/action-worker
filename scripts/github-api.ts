@@ -146,6 +146,7 @@ export class GithubHttpError extends Error {
       kind?: GithubFailureKind;
       resetAtMs?: number;
       requestId?: string;
+      isDeferred?: boolean;
     } = {}
   ) {
     const kind = details.kind ?? "http";
@@ -166,9 +167,10 @@ export class GithubHttpError extends Error {
         ? `; reset at ${new Date(details.resetAtMs).toISOString()}`
         : "";
     const request = details.requestId ? `; request ID ${details.requestId}` : "";
-    super(
-      `GitHub API returned HTTP ${status}${where}${explanation ? `: ${explanation}` : ""}${reset}${request}.`
-    );
+    const prefix = details.isDeferred
+      ? "GitHub API request deferred"
+      : `GitHub API returned HTTP ${status}`;
+    super(`${prefix}${where}${explanation ? `: ${explanation}` : ""}${reset}${request}.`);
     this.name = "GithubHttpError";
     this.status = status;
     this.retryAfterMs = retryAfterMs;
@@ -293,6 +295,28 @@ export class GithubReader {
           throw error;
         }
         this.audit.fetchResponse(response.status, response.headers, this.credential);
+        if (
+          (response.ok || (response.status === 304 && cached)) &&
+          response.headers.get("x-ratelimit-resource") === "core" &&
+          response.headers.get("x-ratelimit-remaining") === "0"
+        ) {
+          const resetAtMs = rateLimitReset(response.headers);
+          if (
+            resetAtMs !== undefined &&
+            resetAtMs > Date.now() &&
+            Number.isFinite(new Date(resetAtMs).getTime()) &&
+            (this.primaryLimit.cooldown?.until ?? 0) < resetAtMs + 250
+          ) {
+            this.primaryLimit.cooldown = {
+              error: new GithubHttpError(403, undefined, {
+                kind: "primary-rate-limit",
+                resetAtMs,
+                isDeferred: true,
+              }),
+              until: resetAtMs + 250,
+            };
+          }
+        }
         if (response.status === 304 && cached) {
           return cached.value;
         }
@@ -434,7 +458,7 @@ export function statusAwareReader(
         if (!(error instanceof GithubHttpError) || error.kind !== "primary-rate-limit") {
           throw error;
         }
-        nativeResetAt = error.resetAtMs ?? Number.POSITIVE_INFINITY;
+        nativeResetAt = (error.resetAtMs ?? Number.POSITIVE_INFINITY) + 250;
         githubApiAudit.nativeFallback();
         console.log("::notice::Native repository API quota exhausted; using scoped App reads.");
       }
