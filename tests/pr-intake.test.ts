@@ -754,6 +754,108 @@ test("intake routes trusted dev PRs only when a private base has its approved ca
   assert.equal(result.blocked_unauthorized, 2);
 });
 
+test("dev intake retries only an attested old central CI dispatch failure", async () => {
+  const repository = "fongap-labs/example";
+  const control = "fongap-labs/action-worker";
+  const prefix = `repos/${repository}`;
+  const controlPrefix = `repos/${control}`;
+  const statusPath = `${prefix}/commits/${shaA}/status`;
+  const runPath = `${controlPrefix}/actions/runs/55`;
+  const branchPath = `${controlPrefix}/branches/main`;
+  const jobsPath = `${runPath}/jobs?per_page=100`;
+  const callerPath = ".github/workflows/private-source-ci.yml";
+  const caller = {
+    path: callerPath,
+    type: "file",
+    encoding: "base64",
+    content: Buffer.from(readFileSync("templates/bridge/private-source-ci.yml", "utf8")).toString(
+      "base64"
+    ),
+  };
+  const pull = {
+    number: 7,
+    author_association: "MEMBER",
+    base: { ref: "dev", sha: shaB, repo: { full_name: repository, private: true } },
+    head: { ref: "fix/task", sha: shaA, repo: { full_name: repository } },
+  };
+  const failed = {
+    statuses: ["Dev PR Governance", "validate-merge-dev"].map((context) => ({
+      context,
+      state: "failure",
+      target_url: `https://github.com/${control}/actions/runs/55`,
+    })),
+  };
+  const run = {
+    id: 55,
+    repository: { full_name: control },
+    path: ".github/workflows/handle-pr-dispatch.yml",
+    head_branch: "main",
+    head_sha: shaB,
+    status: "completed",
+    conclusion: "failure",
+  };
+  const failedJob = {
+    name: "PR Governance",
+    status: "completed",
+    conclusion: "failure",
+    steps: [{ name: "Dispatch centralized CI", status: "completed", conclusion: "failure" }],
+  };
+  const responses = new Map<string, unknown>([
+    [`${prefix}/pulls?state=open&per_page=100&page=1`, [pull]],
+    [`${prefix}/contents/${callerPath}?ref=${shaB}`, caller],
+    [statusPath, failed],
+    [runPath, run],
+    [branchPath, { commit: { sha: shaC } }],
+    [jobsPath, { jobs: [failedJob] }],
+  ]);
+  const events: string[] = [];
+  const scan = () =>
+    scanOpenPullRequests(
+      { [repository]: ["pr"] },
+      {
+        async get(path: string): Promise<unknown> {
+          assert.ok(responses.has(path), path);
+          return attestFixtureResponseForPath(path, responses.get(path));
+        },
+      },
+      async (_repository, pr, sha, branch) => {
+        events.push(`dispatch:${pr}:${sha}:${branch}`);
+      },
+      control,
+      undefined,
+      async (_repository, _sha, context) => {
+        events.push(`reserve:${context}`);
+      }
+    );
+  assert.equal((await scan()).dispatched, 1);
+  assert.deepEqual(events, ["reserve:Dev PR Governance", `dispatch:7:${shaA}:dev`]);
+  events.length = 0;
+  responses.set(branchPath, { commit: { sha: shaB } });
+  assert.equal((await scan()).already_processed, 1);
+  responses.set(branchPath, { commit: { sha: shaC } });
+  responses.set(jobsPath, {
+    jobs: [
+      {
+        ...failedJob,
+        steps: [{ name: "Validate security gate", status: "completed", conclusion: "failure" }],
+      },
+    ],
+  });
+  assert.equal((await scan()).already_processed, 1);
+  responses.set(jobsPath, { jobs: [failedJob] });
+  responses.set(runPath, { ...run, head_branch: "dev" });
+  assert.equal((await scan()).already_processed, 1);
+  responses.set(runPath, run);
+  responses.set(statusPath, {
+    statuses: [
+      failed.statuses[0],
+      { ...failed.statuses[1], target_url: `https://github.com/${control}/actions/runs/56` },
+    ],
+  });
+  assert.equal((await scan()).already_processed, 1);
+  assert.deepEqual(events, []);
+});
+
 test("a green dev PR wakes only after a newer trusted baseline and live enrollment", async () => {
   const repository = "fongap-labs/example";
   const control = "fongap-labs/action-worker";
