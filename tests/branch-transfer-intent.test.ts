@@ -95,6 +95,14 @@ function world(target: "main" | "dev" = "main") {
   return { entries, reader, plan, pull, target, source, repo };
 }
 
+test("private transfer refuses enabled or unknown automatic head deletion", async () => {
+  const w = world();
+  for (const deletion of [true, undefined]) {
+    w.entries.set(prefix, { ...w.repo, private: true, delete_branch_on_merge: deletion });
+    await assert.rejects(w.plan(), /Disable automatic head deletion/);
+  }
+});
+
 test("squash divergence can repeat in either direction using an ancestral equal tree", async () => {
   for (const target of ["main", "dev"] as const) {
     const w = world(target);
