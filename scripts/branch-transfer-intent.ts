@@ -239,6 +239,22 @@ export async function readTransferPlan(
     ) {
       throw new CliError("Private transfer requires an exact approved CI caller bootstrap.", 75);
     }
+    const commit = await reader.get(`${prefix}/git/commits/${sourceSha}`);
+    const parent =
+      isJsonRecord(commit) && Array.isArray(commit.parents) && commit.parents.length === 1
+        ? getJsonString(commit.parents[0], "sha")
+        : "";
+    if (!shaPattern.test(parent)) {
+      throw new CliError("Private bootstrap source parent is not verified.", 75);
+    }
+    if (parent !== baseSha) {
+      if (commitTree(parent, await reader.get(`${prefix}/git/commits/${parent}`)) !== baseTree) {
+        throw new CliError("Private bootstrap source parent does not match the target tree.", 75);
+      }
+      const candidate = intent("source-tree", sourceTree, parent);
+      await verifyIntentObjects(reader, candidate);
+      return { kind: "staged", intent: candidate, title };
+    }
     const scope = await readCurrentTransferScope(reader, repository, prNumber, sourceSha);
     if (
       !scope ||
