@@ -224,7 +224,10 @@ export async function readTransferPlan(
     mode,
   });
   if (repo.private === true) {
-    if (repo.delete_branch_on_merge !== false) {
+    if (typeof repo.delete_branch_on_merge !== "boolean") {
+      throw new CliError("Cannot verify automatic head deletion setting for private managed transfer.", 75);
+    }
+    if (repo.delete_branch_on_merge) {
       throw new CliError("Disable automatic head deletion before private managed transfer.", 75);
     }
     if (

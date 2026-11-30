@@ -168,7 +168,8 @@ async function main(): Promise<void> {
       requireToken("status")
     ),
     protectionToken,
-    [repository]
+    [repository],
+    operation === "transfer"
   );
   await assertManualBranchAuthorization(
     reader,

@@ -40,3 +40,54 @@ test("protection reads use the isolated identity; normal reads preserve App toke
     globalThis.fetch = original;
   }
 });
+
+test("private transfer reads only the undisclosed deletion setting using scoped admin credentials", async () => {
+  const original = globalThis.fetch;
+  const repo = "fongap-labs/example";
+  const path = `repos/${repo}`;
+  const tokens: string[] = [];
+  let settings: Record<string, unknown> = {
+    full_name: repo,
+    private: true,
+    delete_branch_on_merge: false,
+  };
+  let ordinary: Record<string, unknown> = { full_name: repo, private: true };
+  globalThis.fetch = async (_url, init) => {
+    const token = new Headers(init?.headers).get("authorization") ?? "";
+    tokens.push(token);
+    return Response.json(token === "Bearer protection" ? settings : ordinary);
+  };
+  try {
+    const reader = withProtectionReads(
+      statusAwareReader("https://api.github.test", "control", "status"),
+      "protection",
+      [repo],
+      true
+    );
+    assert.deepEqual(await reader.get(path), { ...ordinary, delete_branch_on_merge: false });
+    assert.deepEqual(tokens, ["Bearer control", "Bearer protection"]);
+    settings = { ...settings, delete_branch_on_merge: true };
+    assert.deepEqual(await reader.get(path), { ...ordinary, delete_branch_on_merge: true });
+    settings = { full_name: repo, private: true };
+    await assert.rejects(reader.get(path), /did not disclose/);
+    ordinary = { ...ordinary, delete_branch_on_merge: true };
+    tokens.length = 0;
+    assert.deepEqual(await reader.get(path), ordinary);
+    assert.deepEqual(tokens, ["Bearer control"]);
+    ordinary = { full_name: "outside/repo", private: true };
+    tokens.length = 0;
+    assert.deepEqual(await reader.get("repos/outside/repo"), ordinary);
+    assert.deepEqual(tokens, ["Bearer control"]);
+    ordinary = { full_name: repo, private: true };
+    const normal = withProtectionReads(
+      statusAwareReader("https://api.github.test", "control", "status"),
+      "protection",
+      [repo]
+    );
+    tokens.length = 0;
+    assert.deepEqual(await normal.get(path), ordinary);
+    assert.deepEqual(tokens, ["Bearer control"]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
