@@ -162,13 +162,23 @@ test("private docs bootstrap verifies both trees and never accepts source or bri
 test("native private docs CI permits only the exact unchanged approved caller", () => {
   const bridgeSha = "b".repeat(40);
   const callerSha = "c".repeat(40);
-  const bridge = { mode: "100644", type: "blob", sha: bridgeSha,
-    path: ".github/workflows/notify-action-worker.yml" };
-  const caller = { mode: "100644", type: "blob", sha: callerSha,
-    path: ".github/workflows/private-source-ci.yml" };
+  const bridge = {
+    mode: "100644",
+    type: "blob",
+    sha: bridgeSha,
+    path: ".github/workflows/notify-action-worker.yml",
+  };
+  const caller = {
+    mode: "100644",
+    type: "blob",
+    sha: callerSha,
+    path: ".github/workflows/private-source-ci.yml",
+  };
   const tree = [...entries, bridge, caller];
   const changes = ["M\tAGENTS.md", "M\tCHANGELOG.md"];
-  assert.doesNotThrow(() => verifyPrivateDocsTrees(tree, tree, changes, bridgeSha, false, callerSha));
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(tree, tree, changes, bridgeSha, false, callerSha)
+  );
   assert.throws(() => verifyPrivateDocsTrees(tree, tree, changes, bridgeSha, false));
   assert.throws(() =>
     verifyPrivateDocsTrees(tree, tree, changes, bridgeSha, false, "d".repeat(40))
@@ -176,11 +186,24 @@ test("native private docs CI permits only the exact unchanged approved caller", 
   assert.throws(() =>
     verifyPrivateDocsTrees(tree, [...entries, bridge], changes, bridgeSha, false, callerSha)
   );
-  assert.throws(() => verifyPrivateDocsTrees(
-    tree, [...tree, { ...entries[0]!, path: "src/index.ts" }],
-    changes, bridgeSha, false, callerSha
-  ));
-  assert.throws(() => verifyPrivateDocsTrees(
-    tree, tree, ["M\t.github/workflows/private-source-ci.yml"], bridgeSha, false, callerSha
-  ));
+  assert.throws(() =>
+    verifyPrivateDocsTrees(
+      tree,
+      [...tree, { ...entries[0]!, path: "src/index.ts" }],
+      changes,
+      bridgeSha,
+      false,
+      callerSha
+    )
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(
+      tree,
+      tree,
+      ["M\t.github/workflows/private-source-ci.yml"],
+      bridgeSha,
+      false,
+      callerSha
+    )
+  );
 });

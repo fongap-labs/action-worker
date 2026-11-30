@@ -316,7 +316,9 @@ export function verifyPrivateDocsBootstrap(
     if (
       isRefCheck ||
       git(targetRoot, ["rev-parse", "HEAD^{tree}"]).toString("utf8").trim() !==
-        git(targetRoot, ["rev-parse", head + "^{tree}"]).toString("utf8").trim()
+        git(targetRoot, ["rev-parse", head + "^{tree}"])
+          .toString("utf8")
+          .trim()
     ) {
       throw new CliError("Native docs CI requires the exact integrated candidate tree.", 65);
     }
@@ -328,7 +330,10 @@ export function verifyPrivateDocsBootstrap(
       .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + workerSha)
       .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
     const bytes = Buffer.from(candidate);
-    nativeCallerSha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    nativeCallerSha = createHash("sha1")
+      .update(`blob ${bytes.length}\0`)
+      .update(bytes)
+      .digest("hex");
   }
   verifyPrivateDocsTrees(
     readTree(base),
