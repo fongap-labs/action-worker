@@ -203,14 +203,21 @@ export function verifyPrivateDocsTrees(
   headEntries: GitEntry[],
   changes: string[],
   trustedBridgeBlobSha: string,
-  isRefCheck: boolean
+  isRefCheck: boolean,
+  trustedNativeCallerSha = ""
 ): void {
+  const nativeCallerPath = ".github/workflows/private-source-ci.yml";
   for (const entries of [baseEntries, headEntries]) {
     const paths = new Set<string>();
     for (const entry of entries) {
       if (
         (!allowedFiles.has(entry.path) &&
-          !(entry.path === bridgePath && entry.sha === trustedBridgeBlobSha)) ||
+          !(entry.path === bridgePath && entry.sha === trustedBridgeBlobSha) &&
+          !(
+            entry.path === nativeCallerPath &&
+            trustedNativeCallerSha !== "" &&
+            entry.sha === trustedNativeCallerSha
+          )) ||
         paths.has(entry.path) ||
         entry.mode !== "100644" ||
         entry.type !== "blob" ||
@@ -220,7 +227,10 @@ export function verifyPrivateDocsTrees(
       }
       paths.add(entry.path);
     }
-    if (["README.md", "CHANGELOG.md", bridgePath].some((path) => !paths.has(path))) {
+    if (
+      ["README.md", "CHANGELOG.md", bridgePath].some((path) => !paths.has(path)) ||
+      (trustedNativeCallerSha !== "" && !paths.has(nativeCallerPath))
+    ) {
       throw new CliError("Private docs baseline is missing required trusted files.", 65);
     }
   }
@@ -250,7 +260,8 @@ export function verifyPrivateDocsBootstrap(
   controlRoot: string,
   base: string,
   head: string,
-  shard = "all"
+  shard = "all",
+  isNativeCi = false
 ): void {
   const prNumber = process.env.CENTRAL_CI_PR_NUMBER ?? "";
   const isRefCheck = prNumber === "0";
@@ -300,7 +311,38 @@ export function verifyPrivateDocsBootstrap(
     .update(`blob ${template.length}\0`)
     .update(template)
     .digest("hex");
-  verifyPrivateDocsTrees(readTree(base), readTree(head), changes, bridgeSha, isRefCheck);
+  let nativeCallerSha = "";
+  if (isNativeCi) {
+    if (
+      isRefCheck ||
+      git(targetRoot, ["rev-parse", "HEAD^{tree}"]).toString("utf8").trim() !==
+        git(targetRoot, ["rev-parse", head + "^{tree}"])
+          .toString("utf8")
+          .trim()
+    ) {
+      throw new CliError("Native docs CI requires the exact integrated candidate tree.", 65);
+    }
+    const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const workerSha = git(workerRoot, ["rev-parse", "HEAD"]).toString("utf8").trim();
+    if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
+    const caller = readFileSync(join(workerRoot, "templates/bridge/private-source-ci.yml"), "utf8");
+    const candidate = caller
+      .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + workerSha)
+      .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
+    const bytes = Buffer.from(candidate);
+    nativeCallerSha = createHash("sha1")
+      .update(`blob ${bytes.length}\0`)
+      .update(bytes)
+      .digest("hex");
+  }
+  verifyPrivateDocsTrees(
+    readTree(base),
+    readTree(head),
+    changes,
+    bridgeSha,
+    isRefCheck,
+    nativeCallerSha
+  );
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const file of requiredFiles) {
     const contents = git(targetRoot, ["show", `${head}:${file}`]);

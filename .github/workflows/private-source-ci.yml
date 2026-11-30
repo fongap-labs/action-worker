@@ -25,6 +25,7 @@ jobs:
     outputs:
       linux_shards: ${{ steps.plan.outputs.linux_shards }}
       has_windows: ${{ steps.plan.outputs.has_windows }}
+      is_docs_only: ${{ steps.plan.outputs.is_docs_only }}
       merge_sha: ${{ steps.merge.outputs.merge_sha }}
     steps:
       - name: Verify source identity and exact SHA
@@ -157,10 +158,17 @@ jobs:
           CENTRAL_CI_BASE_SHA: ${{ inputs.base_sha }}
           CENTRAL_CI_HEAD_SHA: ${{ inputs.head_sha }}
           CENTRAL_CI_PR_NUMBER: ${{ github.event.pull_request.number }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+          TARGET_PRIVATE: "true"
+          IS_DOCS_ONLY: ${{ needs.prepare.outputs.is_docs_only }}
         run: |
           set -Eeuo pipefail
           test "$(git -C target rev-parse HEAD)" = "$MERGE_SHA"
           test "$(git -C control rev-parse HEAD)" = "$BASE_SHA"
+          if [ "$IS_DOCS_ONLY" = "true" ]; then
+            node aw/scripts/private-ci-plan.ts --verify-docs "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/control"
+            exit 0
+          fi
           args=("$GITHUB_WORKSPACE/target")
           if [ "$CENTRAL_CI_SHARD" != "all" ]; then
             args+=("$CENTRAL_CI_SHARD")

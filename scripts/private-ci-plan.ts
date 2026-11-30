@@ -1,5 +1,6 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { verifyPrivateDocsBootstrap } from "./delta-docs-bootstrap.ts";
 import { parseExecutionManifest } from "./execution-contract.ts";
 import { resolveLinuxShards } from "./resolve-ci-capabilities.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
@@ -29,10 +30,14 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-export async function planFromTrustedControl(root: string): Promise<PrivateCiPlan> {
-  if (!root || !(await exists(join(root, ".github/scripts/central-ci.sh")))) {
-    throw new CliError("Trusted Linux CI entry point is missing.", 65);
+export async function planFromTrustedControl(
+  root: string
+): Promise<PrivateCiPlan & { is_docs_only: boolean }> {
+  if (!root || !(await exists(root))) {
+    throw new CliError("Trusted CI control root is missing.", 65);
   }
+  const hasLinux = await exists(join(root, ".github/scripts/central-ci.sh"));
+  const hasWindows = await exists(join(root, ".github/scripts/central-ci.ps1"));
   const path = join(root, ".github/execution-manifest.json");
   let manifest: unknown;
   if (await exists(path)) {
@@ -42,15 +47,31 @@ export async function planFromTrustedControl(root: string): Promise<PrivateCiPla
       throw new CliError("Trusted CI execution manifest is invalid.", 65);
     }
   }
-  return inspectPrivateCiPlan(manifest, await exists(join(root, ".github/scripts/central-ci.ps1")));
+  if (!hasLinux && (manifest !== undefined || hasWindows)) {
+    throw new CliError("Trusted Linux CI entry point is missing.", 65);
+  }
+  return { ...inspectPrivateCiPlan(manifest, hasWindows), is_docs_only: !hasLinux };
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === "--verify-docs") {
+    const [target = "", control = ""] = process.argv.slice(3);
+    verifyPrivateDocsBootstrap(
+      target,
+      control,
+      process.env.CENTRAL_CI_BASE_SHA ?? "",
+      process.env.CENTRAL_CI_HEAD_SHA ?? "",
+      process.env.CENTRAL_CI_SHARD ?? "",
+      true
+    );
+    return;
+  }
   const root = process.argv[2] ?? "";
   const plan = await planFromTrustedControl(root);
   await appendLines(process.env.GITHUB_OUTPUT, [
     "linux_shards=" + JSON.stringify(plan.linux_shards),
     "has_windows=" + plan.has_windows,
+    "is_docs_only=" + plan.is_docs_only,
   ]);
   console.log(
     "Private CI plan accepted: " +
