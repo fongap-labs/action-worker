@@ -23,7 +23,7 @@ on:
       init_arguments:
         description: pnpm run init 的参数 JSON 数组
         type: string
-        default: '[]'
+        default: "[]"
 
 permissions: {}
 
