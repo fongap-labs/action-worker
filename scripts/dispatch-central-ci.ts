@@ -5,7 +5,7 @@ import {
   hasStaleCiEvidenceFailure,
   hasUnresolvedCiEvidenceFailure,
 } from "./ci-failure-budget.ts";
-import { prCiScopeDescription, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
+import { type PrCiScope, prCiScopeDescription, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
 import {
   getJsonString,
@@ -15,6 +15,7 @@ import {
   statusAwareReader,
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import {
   appendLines,
@@ -29,6 +30,27 @@ import { hasValidStatusAttestation, signedStatusDescription } from "./status-att
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
+
+export async function assertDevCiDispatchSource(
+  reader: { get(path: string): Promise<unknown> },
+  scope: PrCiScope
+): Promise<void> {
+  const { repository, prNumber, baseSha, headSha } = scope;
+  const source = await reader.get(`repos/${repository}`);
+  if (
+    !isJsonRecord(source) ||
+    typeof source.private !== "boolean" ||
+    getJsonString(source, "full_name") !== repository
+  ) {
+    throw new CliError("Dev CI dispatch requires a verified repository with known visibility.", 75);
+  }
+  if (
+    source.private &&
+    !(await hasAdmittedPrivateDevCi(reader, repository, prNumber, baseSha, headSha))
+  ) {
+    throw new CliError("Private dev CI dispatch requires an approved source-owned CI caller.", 75);
+  }
+}
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -92,23 +114,16 @@ async function main(): Promise<void> {
     controlToken,
     statusToken
   );
-  if (targetBranch === "dev") {
-    const source = await reader.get(`repos/${repository}`);
-    if (
-      !isJsonRecord(source) ||
-      source.private !== false ||
-      getJsonString(source, "full_name") !== repository
-    ) {
-      throw new CliError("Dev CI dispatch requires a verified public repository.", 75);
-    }
-  }
   const currentStatus = await reader.get(`repos/${repository}/commits/${headSha}/status`);
   const expectedPrScope =
     targetBranch === "dev" || latestCiStatus(currentStatus, context)?.state === "success"
       ? await readCurrentPrCiScope(reader, repository, Number(prNumber), headSha, targetBranch)
       : undefined;
-  if (targetBranch === "dev" && !expectedPrScope) {
-    throw new CliError("Dev CI dispatch requires a current PR merge snapshot.", 75);
+  if (targetBranch === "dev") {
+    if (!expectedPrScope) {
+      throw new CliError("Dev CI dispatch requires a current PR merge snapshot.", 75);
+    }
+    await assertDevCiDispatchSource(reader, expectedPrScope);
   }
   if (
     expectedPrScope &&
