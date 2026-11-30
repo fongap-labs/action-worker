@@ -124,12 +124,11 @@ test("same-SHA CI events reuse active reservations and the bounded failure budge
   assert.match(dispatcher, /failure is not eligible for another run/);
 });
 
-test("stale branch refs still fail closed except three approved historical Delta SHAs", () => {
-  assert.match(workflow, /REQUESTED_HEAD_SHA" != "\$default_sha"/);
-  assert.match(workflow, /node scripts\/delta-historical-ci\.ts/);
-  assert.match(workflow, /if \[ "\$approved" != "true" \]/);
-  assert.match(workflow, /Central CI request is stale; default branch has moved/);
-  assert.match(workflow, /exit 75/);
+test("stale branch refs fail closed before central CI execution", () => {
+  assert.match(
+    workflow,
+    /if \[ "\$REQUESTED_HEAD_SHA" != "\$default_sha" \]; then\s+echo "::error::Central CI request is stale; default branch has moved\." >&2\s+exit 75\s+fi/
+  );
 });
 
 test("CI follow-ups are dispatched independently when Windows is skipped", () => {

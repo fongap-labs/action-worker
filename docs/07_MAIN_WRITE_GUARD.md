@@ -76,6 +76,8 @@ Plugins 更名前的单次签名主体兼容及对应三条历史写入复核已
 
 签名升级误报产生的事故 Issue，须在核实对应历史证据后由维护者显式解除；迁移代码不会自动关闭任何事故。
 
+Delta [事故 #87](https://github.com/fongap-labs/delta/issues/87) 已结案；三个历史 SHA 的主分支来源证明均由[审计 #45148929073](https://github.com/fongap-labs/action-worker/actions/runs/45148929073)重新签署，真实中央 CI [#45151170836](https://github.com/fongap-labs/action-worker/actions/runs/45151170836)、[#45151182855](https://github.com/fongap-labs/action-worker/actions/runs/45151182855)、[#45151185108](https://github.com/fongap-labs/action-worker/actions/runs/45151185108)均已成功补验。退出该事故专用的取消运行复核和历史 CI 派发例外；[原批准策略](https://github.com/fongap-labs/action-worker/blob/669e0ce2396698cdd46557eeeb4b701618478de5/policies/historical-main-reviews.json)与既有状态均保留供只读复核。普通历史事故审查继续遵循既有门禁，主分支 CI 拒绝过期 SHA。
+
 ---
 
 ## 4. 不合法的 主分支 写入
