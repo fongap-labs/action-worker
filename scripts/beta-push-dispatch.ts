@@ -109,8 +109,7 @@ export async function resolveBetaPushCandidates(
     if (head === undefined) continue;
     const sha = getJsonString(head, "sha");
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new CliError("Invalid Beta push HEAD.", 65);
-    const commit = await reader.get(`repos/${repository}/commits/${sha}`);
-    const files = getJsonArray(commit, "files").map((file) => getJsonString(file, "filename"));
+    const files = getJsonArray(head, "files").map((file) => getJsonString(file, "filename"));
     // A truncated or malformed comparison cannot prove which source paths changed.
     if (!files.length || files.length >= 300 || files.some((file) => !file)) continue;
     const discovery = await discoverProducts(reader, repository, sha);
