@@ -206,16 +206,19 @@ export async function isApprovedPrivateCiBootstrap(
       !isJsonRecord(baseCaller) ||
       baseCaller.type !== "file" ||
       !(await hasApprovedPrivateCiCaller(reader, repository, baseSha))
-    ) return false;
+    )
+      return false;
     const previous = decodeGithubContent(baseCaller);
     const previousPin = /private-source-ci\.yml@([a-f0-9]{40})/.exec(previous)?.[1];
     if (
       !previousPin ||
       previous === template ||
-      previous !== template
-        .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + previousPin)
-        .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + previousPin)
-    ) return false;
+      previous !==
+        template
+          .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + previousPin)
+          .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + previousPin)
+    )
+      return false;
   }
   const pull = await reader.get(`${root}/pulls/${prNumber}`);
   if (
@@ -258,7 +261,8 @@ export async function isApprovedPrivateCiBootstrap(
       target.sha !== baseSha ||
       !shaPattern.test(basisTree) ||
       getJsonString(target.tree, "sha") !== basisTree
-    ) return false;
+    )
+      return false;
   }
   const comparison = await reader.get(`${root}/compare/${parent}...${headSha}`);
   if (
@@ -279,7 +283,10 @@ export async function isApprovedPrivateCiBootstrap(
   const files = comparison.files;
   if (
     !files.some(
-      (file) => isJsonRecord(file) && file.filename === workflowPath && file.status === (isUpgrade ? "modified" : "added")
+      (file) =>
+        isJsonRecord(file) &&
+        file.filename === workflowPath &&
+        file.status === (isUpgrade ? "modified" : "added")
     ) ||
     !files.some(
       (file) => isJsonRecord(file) && file.filename === "CHANGELOG.md" && file.status === "modified"
@@ -323,9 +330,10 @@ export async function isApprovedPrivateCiBootstrap(
     decodeGithubContent(after) ===
       oldLog.replace(
         anchor,
-        anchor + (isUpgrade
-          ? "\n- 维护: 升级中央批准的私有源码持续集成调用入口。\n"
-          : "\n- 维护: 初始化中央批准的私有源码持续集成调用入口。\n")
+        anchor +
+          (isUpgrade
+            ? "\n- 维护: 升级中央批准的私有源码持续集成调用入口。\n"
+            : "\n- 维护: 初始化中央批准的私有源码持续集成调用入口。\n")
       )
   );
 }

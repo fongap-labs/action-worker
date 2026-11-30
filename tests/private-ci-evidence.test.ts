@@ -416,8 +416,14 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     else values.set(path, original);
   }
   const legacyCaller = template
-    .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@5355b7de15c7b84096a924fc3b41999fdea7e658")
-    .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: 5355b7de15c7b84096a924fc3b41999fdea7e658");
+    .replace(
+      /private-source-ci\.yml@[a-f0-9]{40}/,
+      "private-source-ci.yml@5355b7de15c7b84096a924fc3b41999fdea7e658"
+    )
+    .replace(
+      /action_worker_sha: [a-f0-9]{40}/,
+      "action_worker_sha: 5355b7de15c7b84096a924fc3b41999fdea7e658"
+    );
   const upgradeLog = oldLog.replace(
     "## [Unreleased]\n",
     "## [Unreleased]\n\n- 维护: 升级中央批准的私有源码持续集成调用入口。\n"
@@ -434,7 +440,10 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   values.set(`${root}/compare/${baseSha}...${headSha}`, upgradeCompare);
   assert.equal(await verify(), true);
   assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
-  values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, legacyCaller + "# modified"));
+  values.set(
+    `${root}/contents/${caller}?ref=${baseSha}`,
+    file(caller, legacyCaller + "# modified")
+  );
   assert.equal(await verify(), false);
   values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, legacyCaller));
   values.set(`${root}/compare/${baseSha}...${headSha}`, {
@@ -450,19 +459,27 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     head: { ...pull.head, ref: "dev" },
   });
   values.set(`${root}/git/commits/${headSha}`, {
-    sha: headSha, tree: { sha: treeSha }, parents: [{ sha: equivalentParent }],
+    sha: headSha,
+    tree: { sha: treeSha },
+    parents: [{ sha: equivalentParent }],
   });
-  values.set(`${root}/git/commits/${equivalentParent}`, { sha: equivalentParent, tree: { sha: "8".repeat(40) } });
+  values.set(`${root}/git/commits/${equivalentParent}`, {
+    sha: equivalentParent,
+    tree: { sha: "8".repeat(40) },
+  });
   values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "8".repeat(40) } });
   values.set(`${root}/compare/${equivalentParent}...${headSha}`, {
-    ...upgradeCompare, merge_base_commit: { sha: equivalentParent },
+    ...upgradeCompare,
+    merge_base_commit: { sha: equivalentParent },
   });
   assert.equal(await verifyTransfer(), true);
   values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "7".repeat(40) } });
   assert.equal(await verifyTransfer(), false);
   values.set(`${root}/pulls/${prNumber}`, pull);
   values.set(`${root}/git/commits/${headSha}`, {
-    sha: headSha, tree: { sha: treeSha }, parents: [{ sha: baseSha }],
+    sha: headSha,
+    tree: { sha: treeSha },
+    parents: [{ sha: baseSha }],
   });
   values.set(`${root}/compare/${baseSha}...${headSha}`, compare);
   values.set(`${root}/contents/CHANGELOG.md?ref=${headSha}`, file("CHANGELOG.md", newLog));
