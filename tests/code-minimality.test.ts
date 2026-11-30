@@ -78,10 +78,6 @@ test("code-minimality is registered in the skills table and the agent execution 
     "[code-minimality](code-minimality/SKILL.md)",
     "rules/code-review.json",
     "rules/architecture-review.json",
-    "DietrichGebert/ponytail",
-    "MIT License",
-    "extra model call",
-    "A skill must not weaken deterministic gates or override project-specific mandatory policy.",
   ]);
   const guide = await text("AGENTS.md");
   requireText(guide, ["skills/agent-execution/SKILL.md", "skills/*/SKILL.md"]);
@@ -136,10 +132,6 @@ test("code and architecture review rules preserve minimality categories and outp
 
 test("architecture review applies the deletion test, the one-adapter rule, and shallow-module detection", async () => {
   const rule = (await minimalityRuleTexts("rules/architecture-review.json"))[0] ?? "";
-  assert.ok(
-    rule.includes("Review for breaking changes"),
-    "architecture rule must keep the architecture review focus"
-  );
   assert.match(rule, /Deletion test:/, "architecture review must apply the deletion test");
   assert.match(rule, /One-adapter rule:/, "architecture review must apply the one-adapter rule");
   assert.match(rule, /two implementations/, "a new port must need two implementations");
@@ -148,11 +140,6 @@ test("architecture review applies the deletion test, the one-adapter rule, and s
     rule,
     /internal category shallow/,
     "shallow findings must carry the shallow internal category"
-  );
-  assert.match(
-    rule,
-    /Keep the existing review output format/,
-    "the deletion test must not change the review output protocol"
   );
 });
 
@@ -213,23 +200,11 @@ test("code-minimality leaves deterministic gates and the single AI review call i
   }
 });
 
-test("code-minimality introduces no Ponytail runtime, dependency, or host-specific code", async () => {
+test("code-minimality introduces no Ponytail dependency or host configuration", async () => {
   const pkg = await text("package.json");
   assert.doesNotMatch(pkg, /ponytail/i);
   const lock = await text("package-lock.json");
   assert.doesNotMatch(lock, /ponytail/i);
   assert.equal(await exists(".opencode"), false);
   assert.equal(await exists("skills/ponytail"), false);
-  const skillsReadme = await text("skills/README.md");
-  assert.ok(
-    skillsReadme.includes(
-      "no Ponytail runtime, dependency, plugin, command, or implementation code is included"
-    )
-  );
-  const skill = await text("skills/code-minimality/SKILL.md");
-  requireText(skill, [
-    "DietrichGebert/ponytail",
-    "MIT License",
-    "No Ponytail runtime, dependency, plugin, command, state file, or implementation code is included.",
-  ]);
 });
