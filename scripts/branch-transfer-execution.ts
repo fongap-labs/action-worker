@@ -313,13 +313,13 @@ async function main(): Promise<void> {
   const repo = await reader.get(`repos/${repository}`);
   if (
     !isJsonRecord(repo) ||
-    repo.private !== false ||
+    typeof repo.private !== "boolean" ||
     repo.default_branch !== "main" ||
     repo.full_name !== repository ||
     repository === controlRepository
   ) {
     throw new CliError(
-      "Transfer execution currently requires a protected public downstream repository.",
+      "Transfer execution requires a protected downstream repository with known visibility.",
       75
     );
   }
@@ -335,7 +335,8 @@ async function main(): Promise<void> {
       75
     );
   }
-  await requireLiveProtection(reader, repository, controlRepository);
+  const isPrivateBootstrap = repo.private === true;
+  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap);
   const originalPr = stagingRef ? Number(process.env.TRANSFER_ORIGINAL_PR ?? "") : prNumber;
   const originalHead = stagingRef ? (process.env.TRANSFER_ORIGINAL_HEAD ?? "") : headSha;
   const originalSnapshot = stagingRef ? (process.env.TRANSFER_ORIGINAL_SNAPSHOT ?? "") : snapshot;
@@ -361,8 +362,14 @@ async function main(): Promise<void> {
   let stagedIntent: TransferIntent | undefined;
   let observed: PrCiScope | undefined;
   let originalTitle = "";
-  if (stage === "prepare" || stagingRef) {
+  if (isPrivateBootstrap && stagingRef) {
+    throw new CliError("Private bootstrap cannot use a staged transfer.", 75);
+  }
+  if (stage === "prepare" || stagingRef || isPrivateBootstrap) {
     const plan = await requireOriginalPlan();
+    if (isPrivateBootstrap && plan.kind !== "direct") {
+      throw new CliError("Private bootstrap requires a direct transfer.", 75);
+    }
     originalTitle = plan.title;
     const original = plan.kind === "direct" ? plan.scope : plan.intent;
     const mainSha = original.targetBranch === "main" ? original.baseSha : originalHead;
@@ -470,6 +477,25 @@ async function main(): Promise<void> {
   }
 
   if (stage === "prepare") {
+    if (isPrivateBootstrap) {
+      await appendLines(process.env.GITHUB_OUTPUT, [
+        `repository=${repository}`,
+        `owner=${repository.split("/")[0]}`,
+        `repository_name=${repository.split("/")[1]}`,
+        `pr_number=${prNumber}`,
+        `base_sha=${scope.baseSha}`,
+        `head_sha=${scope.headSha}`,
+        `merge_sha=${scope.mergeSha}`,
+        `target_branch=${scope.targetBranch}`,
+        `title_fingerprint=${prTitleFingerprint(title)}`,
+        `transfer_snapshot=${snapshot}`,
+        `original_pr=${originalPr}`,
+        `original_head=${originalHead}`,
+        `original_snapshot=${originalSnapshot}`,
+        "is_private_bootstrap=true",
+      ]);
+      return;
+    }
     try {
       // For a staged PR, check the original maintainer trust against the actual staged diff.
       const originalPull = stagingRef
@@ -502,6 +528,7 @@ async function main(): Promise<void> {
         `original_head=${originalHead}`,
         `original_snapshot=${originalSnapshot}`,
         `control_ref=${controlRef}`,
+        "is_private_bootstrap=false",
         `has_windows=${capabilities.has_windows}`,
         `linux_shards=${JSON.stringify(capabilities.linux_shards)}`,
       ]);
@@ -524,12 +551,18 @@ async function main(): Promise<void> {
   }
 
   if (
-    !requiredCiJobsPassed(
-      process.env.TRANSFER_LINUX_RESULT ?? "",
-      process.env.TRANSFER_GOVERNANCE_RESULT ?? "",
-      process.env.TRANSFER_WINDOWS_RESULT ?? "",
-      process.env.TRANSFER_HAS_WINDOWS ?? ""
-    )
+    !(isPrivateBootstrap
+      ? process.env.TRANSFER_PRIVATE_BOOTSTRAP === "true" &&
+        process.env.TRANSFER_LINUX_RESULT === "skipped" &&
+        process.env.TRANSFER_GOVERNANCE_RESULT === "skipped" &&
+        process.env.TRANSFER_WINDOWS_RESULT === "skipped"
+      : process.env.TRANSFER_PRIVATE_BOOTSTRAP === "false" &&
+        requiredCiJobsPassed(
+          process.env.TRANSFER_LINUX_RESULT ?? "",
+          process.env.TRANSFER_GOVERNANCE_RESULT ?? "",
+          process.env.TRANSFER_WINDOWS_RESULT ?? "",
+          process.env.TRANSFER_HAS_WINDOWS ?? ""
+        ))
   ) {
     throw new CliError("Transfer lacks required governance and central CI jobs.", 75);
   }
@@ -549,6 +582,7 @@ async function main(): Promise<void> {
     );
   const requireCurrent = async (): Promise<PrCiScope> => {
     await requireStagingProof();
+    if (isPrivateBootstrap) await requireOriginalPlan();
     const current = stagingRef
       ? await readCurrentStagedTransferScope(reader, repository, prNumber, headSha, stagingRef)
       : await readCurrentTransferScope(reader, repository, prNumber, headSha);

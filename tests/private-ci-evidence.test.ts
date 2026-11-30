@@ -380,6 +380,21 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   const request = { ...identity, mergeSha, targetBranch: "dev" as const };
   const dispatch = () => assertDevCiDispatchSource(reader, request);
   assert.equal(await verify(), true);
+  const verifyTransfer = () =>
+    isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha, true);
+  assert.equal(await verifyTransfer(), false);
+  values.set(`${root}/pulls/${prNumber}`, {
+    ...pull,
+    draft: false,
+    base: { ...pull.base, ref: "main" },
+    head: { ...pull.head, ref: "dev" },
+  });
+  assert.equal(await verifyTransfer(), true);
+  assert.equal(await verify(), false);
+  values.set(`${root}/contents/${caller}?ref=${headSha}`, file(caller, template + "# modified"));
+  assert.equal(await verifyTransfer(), false);
+  values.set(`${root}/contents/${caller}?ref=${headSha}`, file(caller, template));
+  values.set(`${root}/pulls/${prNumber}`, pull);
   await dispatch();
   assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
   for (const [path, invalid] of [
