@@ -70,10 +70,6 @@ export function pinValueFor(kind: PinValue, release: FollowRelease): string {
   return kind === "commit" ? release.commit : release.version;
 }
 
-/**
- * The file changes that move every pin of a follower to the release. A pin already at its value
- * produces no change, and a file that would not change is not returned.
- */
 export function planFollowChanges(
   manifest: FollowManifest,
   texts: ReadonlyMap<string, string>,

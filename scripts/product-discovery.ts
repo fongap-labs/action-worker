@@ -34,13 +34,11 @@ export type ProductLayout = "root" | "projects";
 export type DiscoveredProduct = {
   // The directory name under projects/, or the empty string for the root layout.
   name: string;
-  // Repository-relative directory that holds the product's files.
   directory: string;
   // Repository-relative build root from the release manifest. The empty string is the repository root.
   root: string;
   // The release key from the release manifest, or the empty string when there is no release manifest.
   release_key: string;
-  // The text of each product file that exists.
   files: Partial<Record<ProductFileName, string>>;
 };
 

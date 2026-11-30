@@ -22,7 +22,6 @@ export type FollowManifest = {
   lockfile?: "uv";
 };
 
-// One replacement inside a pin file: the key, the kind it must hold, and the new value.
 export type PinEdit = {
   key: string;
   kind: PinValue;
@@ -192,7 +191,6 @@ export function sameValue(left: unknown, right: unknown): boolean {
   return left === right;
 }
 
-// Every leaf path whose value differs between the two documents, as segment lists.
 function changedSegments(
   left: unknown,
   right: unknown,
@@ -214,7 +212,6 @@ function signature(segments: readonly string[]): string {
   return JSON.stringify(segments);
 }
 
-// The positions where the old value appears as a complete quoted string in the file text.
 function quotedOccurrences(
   text: string,
   value: string,
@@ -319,13 +316,11 @@ export function editPinFile(path: string, text: string, edits: readonly PinEdit[
   return current;
 }
 
-/** The value a pin key holds in a file's text, or undefined when the key is absent. */
 export function pinValueAt(path: string, text: string, key: string): unknown {
   const format = pinFormat(path);
   return getAt(parseDocument(format, text, path), segmentsOf(format, key, path));
 }
 
-/** Groups a manifest's pins by file, with the new value that each pin should hold. */
 export function groupPinEdits(
   pins: readonly FollowPin[],
   valueFor: (pin: FollowPin) => string
