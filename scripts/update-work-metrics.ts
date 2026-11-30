@@ -48,88 +48,6 @@ function getApiArray(value: unknown, key?: string): unknown[] {
   return getJsonArray(value, key, 77);
 }
 
-function addRepository(repositories: string[], repository: string): void {
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
-    throw new CliError(`Invalid repository name: ${repository}`, 65);
-  }
-  if (!repositories.includes(repository)) {
-    repositories.push(repository);
-  }
-}
-
-function parseRepositories(value: string): string[] {
-  const parsed = parseJson(
-    value,
-    "METRICS_REPOSITORIES_JSON must be a JSON array of owner/repository values."
-  );
-  if (
-    !Array.isArray(parsed) ||
-    !parsed.every(
-      (item) => typeof item === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(item)
-    )
-  ) {
-    throw new CliError(
-      "METRICS_REPOSITORIES_JSON must be a JSON array of owner/repository values.",
-      65
-    );
-  }
-  return parsed;
-}
-
-async function discoverRepos(
-  reader: GithubReader,
-  repository: string,
-  owner: string,
-  configured: string,
-  hasToken: boolean
-): Promise<string[]> {
-  const repositories: string[] = [];
-  addRepository(repositories, repository);
-  if (configured) {
-    for (const item of parseRepositories(configured)) {
-      addRepository(repositories, item);
-    }
-    return repositories;
-  }
-
-  for (let page = 1; ; page += 1) {
-    const response = getApiArray(
-      await reader.get(`users/${owner}/repos?type=owner&per_page=100&page=${page}`)
-    );
-    for (const item of response) {
-      addRepository(repositories, getJsonString(item, "full_name"));
-    }
-    if (response.length < 100) {
-      break;
-    }
-  }
-
-  if (hasToken) {
-    for (let page = 1; ; page += 1) {
-      let response: unknown[];
-      try {
-        response = getApiArray(
-          await reader.get(`user/repos?affiliation=owner&per_page=100&page=${page}`)
-        );
-      } catch {
-        console.error(
-          "::warning::Current metrics credential cannot enumerate private repositories; only accessible repositories will be counted."
-        );
-        break;
-      }
-      for (const item of response) {
-        if (isJsonRecord(item) && isJsonRecord(item.owner) && item.owner.login === owner) {
-          addRepository(repositories, getJsonString(item, "full_name"));
-        }
-      }
-      if (response.length < 100) {
-        break;
-      }
-    }
-  }
-  return repositories;
-}
-
 export function isSuccessfulRun(value: unknown, path: string): boolean {
   return (
     isJsonRecord(value) &&
@@ -151,14 +69,18 @@ function hasSuccessfulStep(value: unknown, name: string): boolean {
   });
 }
 
-async function collectMetrics(
-  reader: GithubReader,
+export async function collectMetrics(
+  reader: Pick<GithubReader, "get">,
   repository: string,
-  owner: string,
-  configured: string,
-  hasToken: boolean
-): Promise<{ counts: WorkCounts; repositories: number }> {
-  const repositories = await discoverRepos(reader, repository, owner, configured, hasToken);
+  nowMs = Date.now()
+): Promise<WorkCounts> {
+  const repo = "repos/" + repository;
+  const createdAt = Date.parse(getJsonString(await reader.get(repo), "created_at"));
+  const start = Math.floor(createdAt / 1000);
+  const end = Math.floor(nowMs / 1000);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end) {
+    throw new CliError("Invalid metrics history range.", 65);
+  }
   const counts: WorkCounts = {
     dispatch: 0,
     pr_governance: 0,
@@ -166,52 +88,81 @@ async function collectMetrics(
     gate: 0,
     release_governance: 0,
   };
-
-  for (const current of repositories) {
-    for (let page = 1; ; page += 1) {
-      let response: unknown;
-      try {
-        response = await reader.get(`repos/${current}/actions/runs?per_page=100&page=${page}`);
-      } catch {
-        throw new CliError(`Unable to read Actions runs for ${current}.`, 77);
+  const seen = new Set<number>();
+  const scan = async (from: number, to: number): Promise<void> => {
+    const created = encodeURIComponent(
+      new Date(from * 1000).toISOString() + ".." + new Date(to * 1000).toISOString()
+    );
+    const path =
+      repo +
+      "/actions/runs?event=repository_dispatch&status=success&created=" +
+      created +
+      "&per_page=100&page=";
+    let received = 0;
+    let expected = 0;
+    for (let page = 1; page <= 10; page++) {
+      const response = await reader.get(path + page);
+      const total = isJsonRecord(response) ? response.total_count : undefined;
+      if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
+        throw new CliError("Invalid metrics run count.", 75);
       }
+      // GitHub limits filtered searches to 1,000 results; split before consuming a capped page.
+      if (page === 1 && total >= 1000) {
+        if (from === to) throw new CliError("Metrics history exceeds a single-second search.", 75);
+        const middle = Math.floor((from + to) / 2);
+        await scan(from, middle);
+        await scan(middle + 1, to);
+        return;
+      }
+      if (page === 1) expected = total;
       const runs = getApiArray(response, "workflow_runs");
-      if (current === repository) {
-        counts.dispatch += runs.filter((run) =>
-          isSuccessfulRun(run, ".github/workflows/handle-task-dispatch.yml")
-        ).length;
-        const governanceRuns = runs.filter((run) =>
-          isSuccessfulRun(run, ".github/workflows/handle-pr-dispatch.yml")
-        );
-        counts.pr_governance += governanceRuns.length;
-        counts.release_governance += runs.filter((run) =>
-          isSuccessfulRun(run, ".github/workflows/handle-release-dispatch.yml")
-        ).length;
-
-        const runIds = governanceRuns
-          .map((run) => getJsonNumber(run, "id"))
-          .filter((runId) => runId > 0);
-        const jobPages = await mapWithLimit(
-          runIds,
-          JOB_READ_LIMIT,
-          async (runId) =>
-            await reader.get(`repos/${repository}/actions/runs/${runId}/jobs?per_page=100`)
-        );
-        for (const jobs of jobPages) {
-          if (hasSuccessfulStep(jobs, "Run AI review")) {
-            counts.ai_review += 1;
-          }
-          if (hasSuccessfulStep(jobs, "Update final gate")) {
-            counts.gate += 1;
-          }
+      if (total !== expected || runs.length > 100 || received + runs.length > expected) {
+        throw new CliError("Metrics run history changed during scan.", 75);
+      }
+      for (const run of runs) {
+        const id = getJsonNumber(run, "id");
+        const second = Math.floor(Date.parse(getJsonString(run, "created_at")) / 1000);
+        if (
+          !Number.isSafeInteger(id) ||
+          id <= 0 ||
+          seen.has(id) ||
+          !Number.isFinite(second) ||
+          second < from ||
+          second > to ||
+          getJsonString(run, "event") !== "repository_dispatch" ||
+          getJsonString(run, "conclusion") !== "success"
+        ) {
+          throw new CliError("Metrics run history is inconsistent.", 75);
         }
+        seen.add(id);
       }
-      if (runs.length < 100) {
-        break;
+      counts.dispatch += runs.filter((run) =>
+        isSuccessfulRun(run, ".github/workflows/handle-task-dispatch.yml")
+      ).length;
+      const governanceRuns = runs.filter((run) =>
+        isSuccessfulRun(run, ".github/workflows/handle-pr-dispatch.yml")
+      );
+      counts.pr_governance += governanceRuns.length;
+      counts.release_governance += runs.filter((run) =>
+        isSuccessfulRun(run, ".github/workflows/handle-release-dispatch.yml")
+      ).length;
+      const jobPages = await mapWithLimit(
+        governanceRuns.map((run) => getJsonNumber(run, "id")),
+        JOB_READ_LIMIT,
+        async (runId) => await reader.get(`${repo}/actions/runs/${runId}/jobs?per_page=100`)
+      );
+      for (const jobs of jobPages) {
+        if (hasSuccessfulStep(jobs, "Run AI review")) counts.ai_review++;
+        if (hasSuccessfulStep(jobs, "Update final gate")) counts.gate++;
       }
+      received += runs.length;
+      if (received === expected) return;
+      if (runs.length !== 100) break;
     }
-  }
-  return { counts, repositories: repositories.length };
+    throw new CliError("Metrics run history is incomplete.", 75);
+  };
+  await scan(start, end);
+  return counts;
 }
 
 export function parseFixture(value: string): WorkCounts {
@@ -304,14 +255,11 @@ async function main(): Promise<void> {
     }
   }
   const repository = process.env.GITHUB_REPOSITORY ?? "fongap-labs/action-worker";
-  const owner = process.env.GITHUB_REPOSITORY_OWNER ?? repository.split("/", 1)[0] ?? "";
   const token = process.env.METRICS_TOKEN ?? "";
-  const configured = process.env.METRICS_REPOSITORIES_JSON ?? "";
   const fixtureJson = process.env.WORK_METRICS_COUNTS ?? "";
   const incrementJson = process.env.WORK_METRICS_JSON ?? "";
   const content = await readFile(primaryReadmePath, "utf8");
   let counts: WorkCounts;
-  let repositoryCount = 0;
 
   if (fixtureJson) {
     counts = parseFixture(fixtureJson);
@@ -319,9 +267,7 @@ async function main(): Promise<void> {
     counts = applyIncrement(content, parseIncrement(incrementJson));
   } else {
     const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
-    const result = await collectMetrics(reader, repository, owner, configured, Boolean(token));
-    counts = result.counts;
-    repositoryCount = result.repositories;
+    counts = await collectMetrics(reader, repository);
   }
 
   for (const readmePath of targets) {
@@ -344,7 +290,7 @@ async function main(): Promise<void> {
     `- AI Review: ${counts.ai_review}`,
     `- Gate: ${counts.gate}`,
     `- Release Governance: ${counts.release_governance}`,
-    incrementJson ? "- Mode: incremental" : `- Repositories: ${repositoryCount}`,
+    incrementJson ? "- Mode: incremental" : "- Scope: retained successful control runs",
   ];
   await appendLines(process.env.GITHUB_STEP_SUMMARY, summary);
   console.log(

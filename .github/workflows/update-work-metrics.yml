@@ -79,23 +79,30 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
-      - name: Resolve managed repositories
-        id: repositories
-        run: node scripts/repository-policy.ts list pr
-
-      - name: Mint metrics multi-repository read token
+      - name: Mint control metrics read token
         id: metrics_read_app
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
           private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ format('{0},{1}', github.event.repository.name, steps.repositories.outputs.repositories_csv) }}
+          repositories: ${{ github.event.repository.name }}
           permission-actions: read
           permission-contents: read
 
+      - name: Aggregate work metrics
+        id: metrics
+        env:
+          METRICS_TOKEN: ${{ steps.metrics_read_app.outputs.token }}
+        run: node scripts/update-work-metrics.ts README.md
+
+      - name: Check for changes
+        id: changes
+        run: node scripts/manage-work-metrics.ts changes
+
       - name: Mint control metrics write token
         id: control_write_app
+        if: steps.changes.outputs.changed == 'true'
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -105,17 +112,6 @@ jobs:
           permission-actions: read
           permission-contents: write
           permission-pull-requests: write
-
-      - name: Aggregate work metrics
-        id: metrics
-        env:
-          METRICS_TOKEN: ${{ steps.metrics_read_app.outputs.token }}
-          METRICS_REPOSITORIES_JSON: ${{ steps.repositories.outputs.repositories }}
-        run: node scripts/update-work-metrics.ts README.md
-
-      - name: Check for changes
-        id: changes
-        run: node scripts/manage-work-metrics.ts changes
 
       - name: Create update branch
         if: steps.changes.outputs.changed == 'true'
