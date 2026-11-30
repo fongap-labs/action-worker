@@ -71,6 +71,41 @@ const failureRules: readonly FailureRule[] = [
       /secret scanning|security (?:scan|checks|gate)|attestation|provenance|signature verification|main write guard/i,
   },
   {
+    kind: "dependency",
+    severity: "medium",
+    recoverability: "do_not_retry",
+    recommendation:
+      "Inspect the dependency and lockfile error; retry only if the log proves a transient fetch failure.",
+    pattern:
+      /ERESOLVE|unable to resolve dependency|lockfile (?:is )?(?:out of date|incompatible)|package .* not found|could not resolve dependency/i,
+  },
+  {
+    kind: "configuration",
+    severity: "medium",
+    recoverability: "do_not_retry",
+    recommendation:
+      "Correct the named configuration at its owning scope; do not retry unchanged input.",
+    pattern:
+      /invalid (?:configuration|config|environment variable)|missing required configuration|must be configured|malformed (?:configuration|input)|\b(?:is|was) invalid\b|is unavailable or invalid/i,
+  },
+  {
+    kind: "stale_task",
+    severity: "medium",
+    recoverability: "do_not_retry",
+    recommendation:
+      "Skip this stale task and evaluate the current source SHA before dispatching work.",
+    pattern:
+      /task (?:has )?(?:expired|is stale)|stale (?:task|head|sha)|superseded (?:head|commit|task)|no longer current|outdated head sha/i,
+  },
+  {
+    kind: "source_test",
+    severity: "medium",
+    recoverability: "do_not_retry",
+    recommendation: "Fix the source or test failure and rerun the unchanged merge gate.",
+    pattern:
+      /AssertionError|\bnot ok \d|test(?:s)? failed|typecheck failed|typescript error|\berror TS\d+\b|lint failed|biome check failed|contract assertion/i,
+  },
+  {
     kind: "api_rate_limit",
     severity: "low",
     recoverability: "safe_retry",
@@ -103,41 +138,6 @@ const failureRules: readonly FailureRule[] = [
       "Confirm the runner was lost or unavailable, then retry the idempotent job once within budget.",
     pattern:
       /runner (?:was )?(?:lost|unavailable|shutdown)|failed to provision (?:a )?runner|runner has received a shutdown signal|no hosted parallelism/i,
-  },
-  {
-    kind: "dependency",
-    severity: "medium",
-    recoverability: "do_not_retry",
-    recommendation:
-      "Inspect the dependency and lockfile error; retry only if the log proves a transient fetch failure.",
-    pattern:
-      /npm ERR!|ERESOLVE|unable to resolve dependency|lockfile (?:is )?(?:out of date|incompatible)|package .* not found|could not resolve dependency/i,
-  },
-  {
-    kind: "configuration",
-    severity: "medium",
-    recoverability: "do_not_retry",
-    recommendation:
-      "Correct the named configuration at its owning scope; do not retry unchanged input.",
-    pattern:
-      /invalid (?:configuration|config|environment variable)|missing required configuration|must be configured|malformed (?:configuration|input)|\b(?:is|was) invalid\b|is unavailable or invalid/i,
-  },
-  {
-    kind: "stale_task",
-    severity: "medium",
-    recoverability: "do_not_retry",
-    recommendation:
-      "Skip this stale task and evaluate the current source SHA before dispatching work.",
-    pattern:
-      /task (?:has )?(?:expired|is stale)|stale (?:task|head|sha)|superseded (?:head|commit|task)|no longer current|outdated head sha/i,
-  },
-  {
-    kind: "source_test",
-    severity: "medium",
-    recoverability: "do_not_retry",
-    recommendation: "Fix the source or test failure and rerun the unchanged merge gate.",
-    pattern:
-      /AssertionError|\bnot ok \d|test(?:s)? failed|typecheck failed|typescript error|lint failed|biome check failed|contract assertion/i,
   },
 ];
 
@@ -226,9 +226,15 @@ function usefulFailureLines(log: string): string {
   const annotated = lines.filter((line) =>
     /##\[error\]|\b(?:Error|Exception|Failed|failure):|\bHTTP\s*(?:401|403|408|429|5\d\d)\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm ERR!|AssertionError/i.test(
       line
+    ) ||
+    failureRules.some(
+      (rule) =>
+        rule.recoverability === "do_not_retry" &&
+        rule.kind !== "security_gate" &&
+        rule.pattern.test(line)
     )
   );
-  return (annotated.length ? annotated.slice(-80) : lines.slice(-80)).join("\n");
+  return (annotated.length ? annotated : lines.slice(-80)).join("\n");
 }
 
 export function summarizeFailures(
