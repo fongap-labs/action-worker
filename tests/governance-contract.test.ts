@@ -1372,7 +1372,7 @@ test("main write guard is the post-merge provenance authority", async () => {
   assert.match(workflow, /AW_STATUS_KEYRING/);
   const guard = await text("scripts/main-write-guard.ts");
   requireText(guard, [
-    "merge_commit_sha",
+    'resolveManagedBranchMerge(reader, repository, "main", mainSha, commit)',
     "validate-merge",
     "github-actions",
     "PR Governance",
@@ -1380,6 +1380,8 @@ test("main write guard is the post-merge provenance authority", async () => {
     "Main Write Guard",
     "assertTrustedMainWrite",
   ]);
+  const attribution = await text("scripts/managed-branch-provenance.ts");
+  assert.match(attribution, /getJsonString\(pr, "merge_commit_sha"\) !== writeSha/);
   assert.doesNotMatch(guard, /commit message|actor.*trusted/i);
   assert.match(guard, /await assertNoOpenMainWriteIncidents\(reader, repository\)/);
   assert.doesNotMatch(guard, /isIncidentBypassEnabled|MAIN_WRITE_GUARD_BYPASS/);

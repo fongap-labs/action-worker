@@ -252,6 +252,6 @@ AI Review 不得拥有 main 写入、合并、Release 或 Deploy 权限。
 - Delta 原受管 PR #10 的签名治理证据和旧 `main` 的 Main Write Guard / CI Evidence 继续保留；迁移后新 `main` 的两项状态均经过中央验证且为 success。
 - GitHub 原生主分支规则集 `26704813` 已恢复 active，强制 PR、线性历史、禁止非快进改写及所需状态检查均继续有效。
 
-本次迁移的固定历史证明保存在 `policies/delta-history-migration.json`；`scripts/delta-history-migration.ts` 中仍保留仅认可指定仓库、指定提交和八组树快照的验证逻辑，以便历史来源审计复核。它不能给其他 SHA 或仓库授权，亦不能作为日常合并、发布或部署的旁路。
+Delta 后续已重建独立历史，当前主分支不再继承上述迁移提交。一次性在线来源授权、验证器及专属测试退出中央执行链；[固定八组历史快照证明](https://github.com/fongap-labs/action-worker/blob/f2875fcd57b6ffd2e0f3915bfeb0b03a91596f1f/policies/delta-history-migration.json)和[原验证器](https://github.com/fongap-labs/action-worker/blob/f2875fcd57b6ffd2e0f3915bfeb0b03a91596f1f/scripts/delta-history-migration.ts)保留在不可变的 Git 历史中供只读复核。原审批和签名状态不改写；旧迁移提交不再享有在线来源例外。独立的 Delta 初始化来源验证及普通主分支门禁保持不变。
 
-已完成迁移的一次性工作流 `delta-history-cutover.yml`、其管理员执行器与切换测试不再需要，已提交常规中央治理 PR 移除。之后的 Delta 开发和 `main` 写入必须恢复完全正常的 PR + Action Workers 门禁流程；原历史备份不得改写。
+已完成迁移的一次性工作流 `delta-history-cutover.yml`、其管理员执行器与切换测试不再需要，已提交常规中央治理 PR 移除。之后的 Delta 开发和 `main` 写入必须恢复完全正常的 PR + Action Workers 门禁流程；原历史记录不得改写。
