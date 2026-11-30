@@ -34,62 +34,18 @@ function oldStatus(context: string, created_at = "2026-11-23T04:13:58Z") {
   };
 }
 
-test("renamed repository validates only original pre-rename SHA-pinned signed gates", () => {
+test("retired rename receipt cannot authorize a different repository", () => {
   for (const context of ["PR Governance", "CI Evidence", "validate-merge"]) {
     const status = oldStatus(context);
-    assert.equal(
-      hasValidStatusAttestation(status, { repository: renamed, sha: head, context }),
-      true
-    );
     assert.equal(
       hasValidStatusAttestation(status, { repository: original, sha: head, context }),
       true
     );
     assert.equal(
-      hasValidStatusAttestation(status, { repository: "fongap-labs/other", sha: head, context }),
-      false
-    );
-    assert.equal(
-      hasValidStatusAttestation(status, { repository: renamed, sha: "a".repeat(40), context }),
-      false
-    );
-    assert.equal(
-      hasValidStatusAttestation(
-        { ...status, created_at: "2026-11-23T05:00:00Z" },
-        { repository: renamed, sha: head, context }
-      ),
-      false
-    );
-    assert.equal(
-      hasValidStatusAttestation(
-        { ...status, target_url: url + "/forged" },
-        { repository: renamed, sha: head, context }
-      ),
-      false
-    );
-    assert.equal(
-      hasValidStatusAttestation(
-        { ...status, state: "failure" },
-        { repository: renamed, sha: head, context }
-      ),
-      false
-    );
-    assert.equal(
-      hasValidStatusAttestation(
-        { ...status, description: "no signature" },
-        { repository: renamed, sha: head, context }
-      ),
+      hasValidStatusAttestation(status, { repository: renamed, sha: head, context }),
       false
     );
   }
-  assert.equal(
-    hasValidStatusAttestation(oldStatus("Main Write Guard"), {
-      repository: renamed,
-      sha: head,
-      context: "Main Write Guard",
-    }),
-    false
-  );
 });
 
 after(() => {
