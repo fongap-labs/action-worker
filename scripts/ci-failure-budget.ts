@@ -195,7 +195,7 @@ export async function hasStaleCiEvidenceFailure(
   );
 }
 
-/** A failed publisher that left only pending status must not be dispatched every intake tick. */
+/** A completed run with no final CI verdict must not loop on the same control revision. */
 export async function hasUnresolvedCiEvidenceFailure(
   response: unknown,
   reader: JsonReader,
@@ -224,11 +224,14 @@ export async function hasUnresolvedCiEvidenceFailure(
   if (!isJsonRecord(run)) return false;
   const workflowPath = getJsonString(run, "path");
   const event = getJsonString(run, "event");
+  const hasStartedCi =
+    workflowPath === ".github/workflows/central-ci-dispatch.yml" &&
+    originalStatusDescription(latest) === "Central CI running; awaiting test verdict";
   if (
     getJsonString(run.repository, "full_name") !== controlRepository ||
     getJsonString(run, "head_branch") !== "main" ||
     getJsonString(run, "status") !== "completed" ||
-    getJsonString(run, "conclusion") !== "failure" ||
+    (getJsonString(run, "conclusion") !== "failure" && !hasStartedCi) ||
     (workflowPath !== ".github/workflows/intake.yml" && event !== "repository_dispatch") ||
     ![
       ".github/workflows/central-ci-dispatch.yml",

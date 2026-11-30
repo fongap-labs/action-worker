@@ -82,55 +82,65 @@ test("a completed old reservation expires and does not block a fresh dispatch", 
   );
 });
 
-test("an unreported failure cannot loop on the same control revision", async () => {
-  const response = attestFixtureResponseForPath(statusPath, {
-    statuses: [
-      {
-        context: "CI Evidence",
-        state: "pending",
-        description: "Central CI running",
-        target_url: `https://github.com/${controlRepository}/actions/runs/952`,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+test("completed CI without a final verdict cannot loop on the same control revision", async () => {
+  const at = new Date(Date.now() - 5 * 60_000).toISOString();
+  for (const conclusion of ["failure", "cancelled", "timed_out", "startup_failure", "success"]) {
+    const response = attestFixtureResponseForPath(statusPath, {
+      statuses: [
+        {
+          context: "CI Evidence",
+          state: "pending",
+          description: "Central CI running; awaiting test verdict",
+          target_url: `https://github.com/${controlRepository}/actions/runs/952`,
+          created_at: at,
+          updated_at: at,
+        },
+      ],
+    });
+    const reader = {
+      async get(path: string): Promise<unknown> {
+        assert.equal(path, `repos/${controlRepository}/actions/runs/952`);
+        return {
+          repository: { full_name: controlRepository },
+          path: ".github/workflows/central-ci-dispatch.yml",
+          event: "repository_dispatch",
+          head_branch: "main",
+          head_sha: controlSha,
+          status: "completed",
+          conclusion,
+        };
       },
-    ],
-  });
-  const reader = {
-    async get(path: string): Promise<unknown> {
-      assert.equal(path, `repos/${controlRepository}/actions/runs/952`);
-      return {
-        repository: { full_name: controlRepository },
-        path: ".github/workflows/central-ci-dispatch.yml",
-        event: "repository_dispatch",
-        head_branch: "main",
-        head_sha: controlSha,
-        status: "completed",
-        conclusion: "failure",
-      };
-    },
-  };
-  assert.equal(
-    await hasUnresolvedCiEvidenceFailure(
-      response,
-      reader,
-      controlRepository,
-      repository,
-      sha,
-      controlSha
-    ),
-    true
-  );
-  assert.equal(
-    await hasUnresolvedCiEvidenceFailure(
-      response,
-      reader,
-      controlRepository,
-      repository,
-      sha,
-      "c".repeat(40)
-    ),
-    false
-  );
+    };
+    assert.equal(
+      await hasUnresolvedCiEvidenceFailure(
+        response,
+        reader,
+        controlRepository,
+        repository,
+        sha,
+        controlSha
+      ),
+      true,
+      conclusion
+    );
+    assert.equal(
+      await shouldRunMainRefCi(response, reader, controlRepository, repository, sha, controlSha),
+      false,
+      conclusion
+    );
+    assert.equal(
+      await hasUnresolvedCiEvidenceFailure(
+        response,
+        reader,
+        controlRepository,
+        repository,
+        sha,
+        "c".repeat(40)
+      ),
+      false,
+      conclusion
+    );
+  }
 });
 
 test("only legacy failures permit fresh validation after a control revision change", async () => {

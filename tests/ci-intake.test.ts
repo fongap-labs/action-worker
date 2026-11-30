@@ -346,43 +346,63 @@ test("central CI intake honors a recent reservation after the intake run complet
   assert.equal(result.in_flight, 1);
 });
 
-test("central CI intake retries an expired pending reservation", async () => {
+test("central CI intake recovers an expired reservation but not an interrupted running CI", async () => {
   const repository = "fongap-labs/example";
   const controlRepository = "fongap-labs/action-worker";
-  let dispatches = 0;
-  const updatedAt = new Date(Date.now() - 180_000).toISOString();
+  for (const hasStartedCi of [false, true]) {
+    let dispatches = 0;
+    const updatedAt = new Date(Date.now() - 180_000).toISOString();
 
-  const result = await scanMainCi(
-    { [repository]: ["pr"] },
-    {
-      async get(path: string): Promise<unknown> {
-        if (path === `repos/${repository}/commits?per_page=1`) return [{ sha: shaA }];
-        if (path === `repos/${repository}/commits/${shaA}/status`) {
-          return attestFixtureResponseForPath(path, {
-            statuses: [
-              {
-                context: "CI Evidence",
-                state: "pending",
-                updated_at: updatedAt,
-                target_url: "https://github.com/fongap-labs/action-worker/actions/runs/46",
-              },
-            ],
-          });
-        }
-        if (path === "repos/fongap-labs/action-worker/actions/runs/46") {
-          return { status: "completed", conclusion: "failure" };
-        }
-        throw new Error(`unexpected API path: ${path}`);
+    const result = await scanMainCi(
+      { [repository]: ["pr"] },
+      {
+        async get(path: string): Promise<unknown> {
+          if (path === `repos/${repository}/commits?per_page=1`) return [{ sha: shaA }];
+          if (path === `repos/${repository}/commits/${shaA}/status`) {
+            return attestFixtureResponseForPath(path, {
+              statuses: [
+                {
+                  context: "CI Evidence",
+                  state: "pending",
+                  description: hasStartedCi
+                    ? "Central CI running; awaiting test verdict"
+                    : "Central CI queued by central intake",
+                  created_at: updatedAt,
+                  updated_at: updatedAt,
+                  target_url: "https://github.com/fongap-labs/action-worker/actions/runs/46",
+                },
+              ],
+            });
+          }
+          if (path === "repos/fongap-labs/action-worker/actions/runs/46") {
+            return {
+              repository: { full_name: controlRepository },
+              path: hasStartedCi
+                ? ".github/workflows/central-ci-dispatch.yml"
+                : ".github/workflows/intake.yml",
+              head_branch: "main",
+              event: hasStartedCi ? "repository_dispatch" : "schedule",
+              head_sha: shaB,
+              status: "completed",
+              conclusion: "cancelled",
+            };
+          }
+          throw new Error(`unexpected API path: ${path}`);
+        },
       },
-    },
-    async () => {
-      dispatches += 1;
-    },
-    controlRepository
-  );
+      async () => {
+        dispatches += 1;
+      },
+      controlRepository,
+      undefined,
+      "",
+      shaB
+    );
 
-  assert.equal(dispatches, 1);
-  assert.equal(result.dispatched, 1);
+    assert.equal(dispatches, hasStartedCi ? 0 : 1);
+    assert.equal(result.dispatched, hasStartedCi ? 0 : 1);
+    assert.equal(result.already_processed, hasStartedCi ? 1 : 0);
+  }
 });
 
 test("central CI intake rechecks legacy unsigned compatibility evidence", async () => {
