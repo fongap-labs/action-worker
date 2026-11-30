@@ -73,7 +73,8 @@ export async function completedDevMergePublisher(
     run.event !== "repository_dispatch" ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
-    run.run_attempt !== 1
+    !Number.isSafeInteger(run.run_attempt) ||
+    Number(run.run_attempt) < 1
   ) {
     throw new CliError("Development audit requires a trusted completed merge publisher.", 75);
   }
