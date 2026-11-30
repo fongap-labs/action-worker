@@ -332,11 +332,11 @@ export async function hasVerifiedCiEvidence(
 }
 
 /** A retry budget counts only signed failures from completed central dispatcher runs. */
-export async function hasVerifiedCiFailureStatus(
-  reader: JsonReader,
+export function isVerifiedCiFailureRun(
+  run: unknown,
   status: unknown,
   options: VerifiedCiEvidenceOptions = {}
-): Promise<boolean> {
+): boolean {
   const controlRepository = options.controlRepository ?? defaultControlRepository;
   const targetRepository = options.targetRepository ?? "";
   const targetSha = options.targetSha ?? "";
@@ -356,13 +356,6 @@ export async function hasVerifiedCiFailureStatus(
   const createdAt = Date.parse(getJsonString(status, "created_at"));
   if (runId === null || !Number.isFinite(createdAt)) return false;
 
-  let run: unknown;
-  try {
-    run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
-  } catch (error) {
-    if (isNotFound(error)) return false;
-    throw error;
-  }
   return (
     isJsonRecord(run) &&
     getJsonString(run.repository, "full_name") === controlRepository &&

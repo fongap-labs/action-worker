@@ -6,8 +6,8 @@ import {
   completedPrRunReader,
   hasTrustedSuccessfulCiEvidence,
   hasVerifiedCiEvidence,
-  hasVerifiedCiFailureStatus,
   hasVerifiedControlStatus,
+  isVerifiedCiFailureRun,
   latestCiStatus,
   mainWriteGuardWorkflowPaths,
   requireVerifiedCiEvidence,
@@ -224,7 +224,7 @@ test("forged CI evidence pointing at a wrong or unsuccessful run is rejected", a
   }
 });
 
-test("only a signed failure from a completed central dispatch run counts toward retry limits", async () => {
+test("only a signed failure from a completed central dispatch run counts toward retry limits", () => {
   const failure = evidenceStatus({
     state: "failure",
     description: `R0:${"f".repeat(62)}`,
@@ -232,7 +232,7 @@ test("only a signed failure from a completed central dispatch run counts toward 
   });
   const trustedFailure = controlRun({ conclusion: "failure", event: "repository_dispatch" });
   assert.equal(
-    await hasVerifiedCiFailureStatus(runReader([trustedFailure]), failure.statuses[0], {
+    isVerifiedCiFailureRun(trustedFailure, failure.statuses[0], {
       ...noDelay,
       ...verified,
     }),
@@ -247,7 +247,7 @@ test("only a signed failure from a completed central dispatch run counts toward 
     controlRun({ conclusion: "failure", head_branch: "attacker" }),
   ]) {
     assert.equal(
-      await hasVerifiedCiFailureStatus(runReader([run]), failure.statuses[0], {
+      isVerifiedCiFailureRun(run, failure.statuses[0], {
         ...noDelay,
         ...verified,
       }),

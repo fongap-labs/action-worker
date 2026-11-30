@@ -1,5 +1,5 @@
 import {
-  hasVerifiedCiFailureStatus,
+  isVerifiedCiFailureRun,
   type JsonReader,
   latestCiStatus,
   trustedControlRunId,
@@ -76,11 +76,11 @@ export async function decideCiFailureRetry(
     const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
     if (isJsonRecord(run) && activeRunStates.includes(getJsonString(run, "status"))) return "wait";
     if (
-      !(await hasVerifiedCiFailureStatus(reader, status, {
+      !isVerifiedCiFailureRun(run, status, {
         controlRepository,
         targetRepository,
         targetSha,
-      }))
+      })
     ) {
       return "stop";
     }
