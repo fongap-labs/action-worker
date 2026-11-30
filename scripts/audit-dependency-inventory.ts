@@ -81,7 +81,11 @@ export function inspectManifest(
   let unsupported = 0;
   const file = path.split("/").at(-1);
   function add(ecosystem: string, name: string, value: unknown): void {
-    if (!declare(declarations, ecosystem, name, value)) unsupported++;
+    if (declare(declarations, ecosystem, name, value)) return;
+    unsupported++;
+    if (ecosystem === "tool" && /^[\w.-]+$/.test(name)) {
+      declarations.push({ key: "tool:" + name, version: "unresolved" });
+    }
   }
   function table(ecosystem: string, value: unknown): void {
     if (value === undefined) return;

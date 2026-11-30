@@ -71,6 +71,15 @@ test("published child runtime contracts do not bypass actual Node toolchain pins
   assert.equal((await check({}, { "package.json": manifest })).introduced, 1);
   assert.equal((await check({}, { "packages/.nvmrc": "24" })).introduced, 1);
   assert.equal((await check({}, { "packages/.nvmrc": "26.13.1" })).introduced, 0);
+  assert.equal((await check({}, { "packages/.nvmrc": "lts/*" })).introduced, 1);
+  assert.equal(
+    (await check({ "packages/.nvmrc": "lts/*" }, { "packages/.nvmrc": "26.13.1" })).introduced,
+    0
+  );
+  assert.equal(
+    (await check({}, { "package.json": '{"engines":{"node":"latest"}}' })).introduced,
+    1
+  );
 });
 
 test("native compiler aliases obey the same central version gate", async () => {
