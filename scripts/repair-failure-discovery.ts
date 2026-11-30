@@ -222,7 +222,11 @@ const CONTROL_REPOSITORY = "fongap-labs/action-worker";
 export async function findPublicRepairIssueLinks(
   reader: JsonReader,
   failures: readonly FailedRunCandidate[]
-): Promise<{ public_candidates: number; links: readonly RepairIssueLink[] }> {
+): Promise<{
+  public_candidates: number;
+  links: readonly RepairIssueLink[];
+  unlinked_run_ids: readonly number[];
+}> {
   const publicCandidates = failures.filter(
     (failure) => failure.repository === CONTROL_REPOSITORY && !failure.is_private
   );
@@ -234,12 +238,21 @@ export async function findPublicRepairIssueLinks(
       head_sha: failure.head_sha,
     }))
   );
-  return { public_candidates: publicCandidates.length, links };
+  const linkedRuns = new Set(links.map((link) => link.run_id));
+  return {
+    public_candidates: publicCandidates.length,
+    links,
+    unlinked_run_ids: publicCandidates
+      .filter((failure) => !linkedRuns.has(failure.run_id))
+      .map((failure) => failure.run_id)
+      .sort((a, b) => b - a),
+  };
 }
 
 export function publicRepairIssueSummary(
   publicCandidates: number,
-  links: readonly RepairIssueLink[]
+  links: readonly RepairIssueLink[],
+  unlinkedRunIds: readonly number[]
 ): string {
   const rows = links
     .slice(0, 20)
@@ -251,6 +264,7 @@ export function publicRepairIssueSummary(
     "### Public repair Issue associations (read-only)",
     "",
     `Checked public control-repository candidates: ${publicCandidates}; uniquely linked Issues: ${links.length}.`,
+    `Public failures without an associated open Issue: ${unlinkedRunIds.length}.`,
     "Markers are association hints, not diagnosis or permission to repair.",
     "",
     "| Existing Issue | Failed Actions run |",
@@ -258,6 +272,15 @@ export function publicRepairIssueSummary(
     ...rows,
     ...(links.length > rows.length
       ? ["", `Additional associations not displayed: ${links.length - rows.length}.`]
+      : []),
+    "",
+    "### Public failed runs without an associated open Issue",
+    "",
+    ...unlinkedRunIds
+      .slice(0, 20)
+      .map((id) => `- [#${id}](https://github.com/${CONTROL_REPOSITORY}/actions/runs/${id})`),
+    ...(unlinkedRunIds.length > 20
+      ? [`Additional unlinked runs not displayed: ${unlinkedRunIds.length - 20}.`]
       : []),
     "",
   ].join("\n");
@@ -295,13 +318,24 @@ async function main(): Promise<void> {
   const linked = await findPublicRepairIssueLinks(issueReader, candidates);
   const summaryPath = process.env.GITHUB_STEP_SUMMARY ?? "";
   if (summaryPath) {
-    appendFileSync(summaryPath, publicRepairIssueSummary(linked.public_candidates, linked.links));
+    appendFileSync(
+      summaryPath,
+      [
+        "## Organization repair discovery (read-only)",
+        "",
+        `Repositories scanned: ${summary.repositories_scanned}; failure candidates: ${summary.failures_found}.`,
+        "Private findings are included in aggregate counts only.",
+        "",
+        publicRepairIssueSummary(linked.public_candidates, linked.links, linked.unlinked_run_ids),
+      ].join("\n")
+    );
   }
   console.log(
     JSON.stringify({
       ...summary,
       public_candidates: linked.public_candidates,
       public_issue_links: linked.links.length,
+      public_unlinked_runs: linked.unlinked_run_ids.length,
     })
   );
 }

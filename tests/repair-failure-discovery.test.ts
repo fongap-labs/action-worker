@@ -386,6 +386,10 @@ test("scheduled linkage filters out private and unrelated failures before any Is
       workflow_path: ".github/workflows/ci.yml",
     },
   ];
+  candidates.push({
+    ...candidates[1]!,
+    run_id: 44,
+  });
   const paths: string[] = [];
   const linked = await findPublicRepairIssueLinks(
     {
@@ -407,12 +411,27 @@ test("scheduled linkage filters out private and unrelated failures before any Is
     },
     candidates
   );
-  assert.equal(linked.public_candidates, 1);
+  assert.equal(linked.public_candidates, 2);
+  assert.deepEqual(linked.unlinked_run_ids, [44]);
   assert.deepEqual(linked.links, [{ run_id: 42, head_sha: head, issue_number: 17 }]);
   assert.deepEqual(paths, [
     "repos/fongap-labs/action-worker/issues?state=open&per_page=100&page=1",
   ]);
-  const summary = publicRepairIssueSummary(linked.public_candidates, linked.links);
+  const summary = publicRepairIssueSummary(
+    linked.public_candidates,
+    linked.links,
+    linked.unlinked_run_ids
+  );
+  assert.match(summary, /runs\/44/);
+  assert.match(summary, /without an associated open Issue: 1/);
+  const bounded = publicRepairIssueSummary(
+    21,
+    [],
+    Array.from({ length: 21 }, (_, index) => 100 + index)
+  );
+  assert.match(bounded, /runs\/119/);
+  assert.doesNotMatch(bounded, /runs\/120/);
+  assert.match(bounded, /Additional unlinked runs not displayed: 1/);
   assert.match(summary, /issues\/17/);
   assert.match(summary, /actions\/runs\/42/);
   assert.doesNotMatch(summary, /private-vault|runs\/41|runs\/43/);
@@ -441,6 +460,6 @@ test("no public findings skip Issue queries and public summary stays count-only"
     ]
   );
   assert.equal(reads, 0);
-  assert.deepEqual(result, { public_candidates: 0, links: [] });
-  assert.doesNotMatch(publicRepairIssueSummary(0, []), /internal-vault|runs\/1/);
+  assert.deepEqual(result, { public_candidates: 0, links: [], unlinked_run_ids: [] });
+  assert.doesNotMatch(publicRepairIssueSummary(0, [], []), /internal-vault|runs\/1/);
 });
