@@ -43,14 +43,14 @@ function signedAw1StatusDescription(status: typeof receipt, signingToken: string
   return `${status.description} [aw1:${signature}]`;
 }
 
-test("the closed migration contains 21 unique SHA-256 receipts from before signing", () => {
+test("the remaining migration contains 15 unique SHA-256 receipts from before signing", () => {
   const policy = JSON.parse(
     readFileSync(new URL("../policies/status-migration.json", import.meta.url), "utf8")
   );
   assert.equal(policy.schema_version, 1);
   assert.equal(policy.recorded_before, "2026-11-03T21:29:15Z");
-  assert.equal(policy.fingerprints.length, 21);
-  assert.equal(new Set(policy.fingerprints).size, 21);
+  assert.equal(policy.fingerprints.length, 15);
+  assert.equal(new Set(policy.fingerprints).size, 15);
   for (const digest of policy.fingerprints) assert.match(digest, /^[0-9a-f]{64}$/);
 });
 
