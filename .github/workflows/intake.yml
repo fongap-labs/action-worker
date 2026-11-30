@@ -520,28 +520,6 @@ jobs:
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
         run: node scripts/repository-policy.ts list task
 
-      - name: Mint task status read token
-        if: steps.task_scope.outputs.scan != 'false'
-        id: status_app
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ steps.task_scope.outputs.repositories_csv }}
-          permission-statuses: read
-
-      - name: Mint control dispatch token
-        if: steps.task_scope.outputs.scan != 'false'
-        id: dispatch_app
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-
       - name: Mint scoped intake read token
         if: steps.task_scope.outputs.scan != 'false'
         id: control_read_app
@@ -566,6 +544,28 @@ jobs:
           AW_CONTROL_TOKEN: ${{ steps.control_read_app.outputs.token }}
           AW_GITHUB_API_METRICS: "1"
         run: node scripts/check-github-api-budget.ts
+
+      - name: Mint task status read token
+        if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: status_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.task_scope.outputs.repositories_csv }}
+          permission-statuses: read
+
+      - name: Mint control dispatch token
+        if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: dispatch_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - name: Reconcile task sources
         if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
@@ -610,30 +610,6 @@ jobs:
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
         run: node scripts/repository-policy.ts list task
 
-      - name: Mint task status write token
-        if: steps.task_scope.outputs.scan != 'false'
-        id: status_app
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ steps.task_scope.outputs.repositories_csv }}
-          permission-statuses: write
-
-      - name: Mint control dispatch token
-        if: steps.task_scope.outputs.scan != 'false'
-        id: dispatch_app
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-
-      # A slot up to 12 hours late runs once: only the latest due slot of each project is dispatched,
-      # and dispatches are deduplicated per slot.
       - name: Mint scoped intake read token
         if: steps.task_scope.outputs.scan != 'false'
         id: control_read_app
@@ -659,6 +635,30 @@ jobs:
           AW_GITHUB_API_METRICS: "1"
         run: node scripts/check-github-api-budget.ts
 
+      - name: Mint task status write token
+        if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: status_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.task_scope.outputs.repositories_csv }}
+          permission-statuses: write
+
+      - name: Mint control dispatch token
+        if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: dispatch_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      # A slot up to 12 hours late runs once: only the latest due slot of each project is dispatched,
+      # and dispatches are deduplicated per slot.
       - name: Dispatch due scheduled tasks
         if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         env:
@@ -703,29 +703,6 @@ jobs:
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
         run: node scripts/repository-policy.ts list deploy
 
-      - name: Mint deploy status write token
-        if: steps.deploy_scope.outputs.scan != 'false'
-        id: status_app
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ steps.deploy_scope.outputs.repositories_csv }}
-          permission-statuses: write
-
-      - name: Mint control dispatch token
-        if: steps.deploy_scope.outputs.scan != 'false'
-        id: dispatch_app
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-
-      # A slot up to 12 hours late runs once: only the latest due slot of each product environment is dispatched.
       - name: Mint scoped intake read token
         if: steps.deploy_scope.outputs.scan != 'false'
         id: control_read_app
@@ -751,6 +728,29 @@ jobs:
           AW_GITHUB_API_METRICS: "1"
         run: node scripts/check-github-api-budget.ts
 
+      - name: Mint deploy status write token
+        if: steps.deploy_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: status_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.deploy_scope.outputs.repositories_csv }}
+          permission-statuses: write
+
+      - name: Mint control dispatch token
+        if: steps.deploy_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: dispatch_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      # A slot up to 12 hours late runs once: only the latest due slot of each product environment is dispatched.
       - name: Dispatch due scheduled deploys
         if: steps.deploy_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         env:
