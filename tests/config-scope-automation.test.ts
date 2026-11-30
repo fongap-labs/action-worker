@@ -59,7 +59,10 @@ test("organization configuration scope audit is automatic and bound to protected
     steps.find((step) => step.name === "Audit organization dependency declarations")?.if,
     "${{ !cancelled() && steps.privacy_inventory.outcome == 'success' && steps.inventory_parsers.outcome == 'success' }}"
   );
-  assert.equal(steps.find((step) => step.name === "Record no-mutation audit result")?.if, "success()");
+  assert.equal(
+    steps.find((step) => step.name === "Record no-mutation audit result")?.if,
+    "success()"
+  );
   assert.doesNotMatch(JSON.stringify(job), /continue-on-error/);
   const serialized = JSON.stringify(workflow);
   assert.doesNotMatch(serialized, /permission-secrets: write|secrets: write|actions: write/);
