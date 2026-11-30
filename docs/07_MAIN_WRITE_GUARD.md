@@ -72,6 +72,8 @@ PR 的合并结果与 main 的更新一致
 
 迁移记录仍须通过原有的工作流路径、默认分支、运行成功结论、写入时间窗口与 PR 合并来源检查。新状态继续要求签名。该文件是封闭的历史证明，不是按仓库配置的放行策略；新增记录必须通过治理 PR，并提供相同的独立核实证据。
 
+Plugins 更名前的单次签名主体兼容及对应三条历史写入复核已经完成，见 [事故 #526](https://github.com/fongap-labs/plugins/issues/526) 与[成功审计 #45143728535](https://github.com/fongap-labs/action-worker/actions/runs/45143728535)。原始批准、签名状态和[固定策略历史](https://github.com/fongap-labs/action-worker/blob/2fc62d83b63df624d4b927a0346ceef0e3e85f33/policies/status-migration.json)保留供只读复核；在线验签不再接受旧仓库名作为新仓库名的签名主体，已结案的三条复核不再参与日常审计。
+
 签名升级误报产生的事故 Issue，须在核实对应历史证据后由维护者显式解除；迁移代码不会自动关闭任何事故。
 
 ---
