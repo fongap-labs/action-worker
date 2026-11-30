@@ -180,8 +180,6 @@ export async function listFollowFiles(
   return files;
 }
 
-// --- writes -------------------------------------------------------------------------------------
-
 export type FileChange = { path: string; text: string };
 
 async function ghJson(
@@ -274,7 +272,6 @@ function getObject(value: unknown, key = "object"): unknown {
   return isJsonRecord(value) ? value[key] : undefined;
 }
 
-/** Opens a pull request from `branch` unless an open one already exists; returns its number. */
 export async function openOrFindPullRequest(args: {
   repository: string;
   branch: string;
