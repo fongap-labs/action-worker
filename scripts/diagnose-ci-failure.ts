@@ -298,7 +298,11 @@ export function markdownFailureSummary(
 const maxJobLogBytes = 2 * 1024 * 1024;
 
 // The job logs endpoint returns plain text, unlike the workflow run archive endpoint.
-export async function readJobLog(repository: string, jobId: number, token: string): Promise<string> {
+export async function readJobLog(
+  repository: string,
+  jobId: number,
+  token: string
+): Promise<string> {
   try {
     const response = await fetch(
       `https://api.github.com/repos/${repository}/actions/jobs/${jobId}/logs`,
