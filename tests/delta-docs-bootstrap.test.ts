@@ -207,3 +207,38 @@ test("native private docs CI permits only the exact unchanged approved caller", 
     )
   );
 });
+
+test("private docs main audit accepts only approved caller installation or upgrade", () => {
+  const bridgeSha = "b".repeat(40);
+  const previousSha = "c".repeat(40);
+  const currentSha = "d".repeat(40);
+  const bridge = {
+    mode: "100644",
+    type: "blob",
+    sha: bridgeSha,
+    path: ".github/workflows/notify-action-worker.yml",
+  };
+  const path = ".github/workflows/private-source-ci.yml";
+  const before = [...entries, bridge];
+  const previous = [...before, { mode: "100644", type: "blob", sha: previousSha, path }];
+  const current = [...before, { mode: "100644", type: "blob", sha: currentSha, path }];
+  const approved = [previousSha, currentSha];
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(before, previous, [`A\t${path}`], bridgeSha, true, "", approved)
+  );
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(previous, current, [`M\t${path}`], bridgeSha, true, "", approved)
+  );
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(current, current, [], bridgeSha, true, "", approved)
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(previous, current, [`M\t${path}`], bridgeSha, true, "", [previousSha])
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(previous, current, [`M\t${path}`], bridgeSha, false, "", approved)
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(current, before, [`D\t${path}`], bridgeSha, true, "", approved)
+  );
+});
