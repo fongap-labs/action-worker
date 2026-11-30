@@ -237,6 +237,10 @@ jobs:
             New-Item -ItemType Directory -Force -Path $checkout | Out-Null
             git config --global core.longpaths true
             if ($LASTEXITCODE -ne 0) { throw "Git long path configuration failed." }
+            git config --global core.autocrlf false
+            if ($LASTEXITCODE -ne 0) { throw "Git line ending configuration failed." }
+            git config --global core.eol lf
+            if ($LASTEXITCODE -ne 0) { throw "Git LF configuration failed." }
             git init $checkout
             if ($LASTEXITCODE -ne 0) { throw "Git initialization failed." }
             git -C $checkout remote add origin "https://github.com/$env:PROBE_REPOSITORY.git"
