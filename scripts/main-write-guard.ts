@@ -14,13 +14,8 @@ import {
 import { requireStatusToken } from "./control-token.ts";
 import { isDeltaCleanRootTarget, verifyDeltaCleanRootCommit } from "./delta-clean-root.ts";
 import {
-  isDeltaHistoryMigrationTarget,
-  verifyDeltaHistoryMigration,
-} from "./delta-history-migration.ts";
-import {
   type GithubReader,
   getJsonArray,
-  getJsonNumber,
   getJsonString,
   isJsonRecord,
   type JsonRecord,
@@ -50,7 +45,7 @@ export type MainWriteProvenance = {
   main_sha: string;
   pr_number: number;
   pr_head_sha: string;
-  source?: "delta-history-migration" | "delta-clean-root";
+  source?: "delta-clean-root";
 };
 
 /**
@@ -112,14 +107,6 @@ export function parseMainWriteRequest(value: unknown): MainWriteRequest {
     throw new CliError("::error::Main write request is invalid.", 64);
   }
   return value as MainWriteRequest;
-}
-
-function baseRef(value: unknown): string {
-  return isJsonRecord(value) ? getJsonString(value.base, "ref") : "";
-}
-
-function headSha(value: unknown): string {
-  return isJsonRecord(value) ? getJsonString(value.head, "sha") : "";
 }
 
 function appSlug(value: unknown): string {
@@ -316,59 +303,6 @@ export async function validateMainWriteProvenance(
     };
   }
 
-  // A single code-reviewed, SHA-pinned Delta history repair is exceptional: it
-  // preserves every original source tree but necessarily lacks a target-repository
-  // squash PR at the rewritten SHA. No other branch write receives this path.
-  if (isDeltaHistoryMigrationTarget(repository, mainSha)) {
-    // The verifier checks both eight-commit chains, the frozen backup, current
-    // branch identity and the exact Harness ancestor. There is no env bypass.
-    const policy = await verifyDeltaHistoryMigration(reader, repository, mainSha, "cutover");
-    if (!policy) {
-      throw new CliError("::error::Delta migration policy was not verified.", 65);
-    }
-    const origin = await reader.get(`repos/${repository}/pulls/${policy.source_pr}`);
-    const originHeadSha = headSha(origin);
-    if (
-      !isJsonRecord(origin) ||
-      origin.merged !== true ||
-      getJsonNumber(origin, "number") !== policy.source_pr ||
-      getJsonString(origin, "merge_commit_sha") !== policy.source_sha ||
-      baseRef(origin) !== "main" ||
-      !shaPattern.test(originHeadSha)
-    ) {
-      throw new CliError("::error::Delta migration origin must be the exact merged main PR.", 65);
-    }
-
-    const originalStatuses = await reader.get(
-      `repos/${repository}/commits/${policy.source_sha}/status`
-    );
-    if (
-      !(await hasVerifiedMainWriteGuard(reader, originalStatuses, repository, policy.source_sha)) ||
-      !(await hasVerifiedCiEvidence(reader, originalStatuses, {
-        controlRepository: controlRepositoryOf(),
-        targetRepository: repository,
-        targetSha: policy.source_sha,
-        runAttempts: 1,
-        retryDelayMs: 0,
-      }))
-    ) {
-      throw new CliError(
-        "::error::Delta migration original main lacks verified Main Write Guard or CI evidence.",
-        65
-      );
-    }
-    // The original code arrived through PR #10 and must retain the full signed,
-    // successful governance evidence; identical file trees are not enough.
-    await requireCentralPrEvidence(reader, repository, originHeadSha);
-    return {
-      repository,
-      main_sha: mainSha,
-      pr_number: policy.source_pr,
-      pr_head_sha: originHeadSha,
-      source: "delta-history-migration",
-    };
-  }
-
   const {
     pr_number: prNumber,
     pr_head_sha: prHeadSha,
@@ -548,9 +482,7 @@ async function main(): Promise<void> {
       "success",
       provenance.source === "delta-clean-root"
         ? "Verified Delta initialization baseline (no PR; two-file root)"
-        : provenance.source === "delta-history-migration"
-          ? "Trusted Delta one-time history migration (original PR #10)"
-          : `Trusted main write via PR #${provenance.pr_number}`
+        : `Trusted main write via PR #${provenance.pr_number}`
     );
     await appendLines(process.env.GITHUB_OUTPUT, [
       `repository=${provenance.repository}`,

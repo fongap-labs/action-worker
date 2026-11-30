@@ -136,7 +136,7 @@ export async function auditRepositoryMain(
   main_sha: string;
   pr_number: number;
   pr_head_sha: string;
-  source?: "delta-history-migration" | "delta-clean-root";
+  source?: "delta-clean-root";
 }> {
   const repositoryValue = await reader.get(`repos/${repository}`);
   const defaultBranch = getJsonString(repositoryValue, "default_branch");
@@ -266,9 +266,7 @@ async function main(): Promise<void> {
           "success",
           provenance.source === "delta-clean-root"
             ? "Verified Delta initialization baseline (no PR; two-file root)"
-            : provenance.source === "delta-history-migration"
-              ? "Trusted Delta one-time history migration (original PR #9)"
-              : `Trusted main write via PR #${provenance.pr_number}`,
+            : `Trusted main write via PR #${provenance.pr_number}`,
           runUrl
         );
       }
@@ -346,9 +344,7 @@ async function main(): Promise<void> {
         detail:
           provenance.source === "delta-clean-root"
             ? "Verified Delta initial two-file root"
-            : provenance.source === "delta-history-migration"
-              ? "Verified Delta one-time ancestry migration"
-              : `PR #${provenance.pr_number}`,
+            : `PR #${provenance.pr_number}`,
       });
     } catch (error) {
       const detail =
