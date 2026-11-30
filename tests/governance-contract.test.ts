@@ -1372,7 +1372,7 @@ test("main write guard is the post-merge provenance authority", async () => {
   assert.match(workflow, /AW_STATUS_KEYRING/);
   const guard = await text("scripts/main-write-guard.ts");
   requireText(guard, [
-    "resolveManagedBranchMerge(reader, repository, \"main\", mainSha, commit)",
+    'resolveManagedBranchMerge(reader, repository, "main", mainSha, commit)',
     "validate-merge",
     "github-actions",
     "PR Governance",
