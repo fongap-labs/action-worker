@@ -493,7 +493,8 @@ test("scoped App reads share primary cooldown and native reads share secondary c
         repository: "example/control",
         token: "native",
       });
-      const path = kind === "secondary" ? "repos/example/control/pulls" : "repos/example/other/pulls";
+      const path =
+        kind === "secondary" ? "repos/example/control/pulls" : "repos/example/other/pulls";
       if (kind === "last") {
         assert.deepEqual(await reader.get(path), { ok: true });
       } else {
