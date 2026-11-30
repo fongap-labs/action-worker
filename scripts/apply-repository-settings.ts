@@ -44,11 +44,15 @@ export function settingMatchesPlatform(
   return isPrivateRepository && key === "allow_auto_merge" && expected === true && actual === false;
 }
 
-export function settingsPayload(value: unknown): Record<string, unknown> {
+export function settingsPayload(
+  value: unknown,
+  shouldPreserveManagedDev = false
+): Record<string, unknown> {
   if (!isJsonRecord(value)) {
     throw new CliError("repository policy must be a JSON object", 2);
   }
   const { schema_version: _schema, ...payload } = value;
+  if (shouldPreserveManagedDev) payload.delete_branch_on_merge = false;
   return payload;
 }
 
@@ -362,7 +366,16 @@ async function main(): Promise<void> {
 
   if (dryValue === "true") {
     console.log(
-      JSON.stringify({ repository: payload, rulesets, requires_live_dev_proof: true }, null, 2)
+      JSON.stringify(
+        {
+          repository: payload,
+          rulesets,
+          requires_live_dev_proof: true,
+          preserve_private_managed_dev: isDevEnabled(rulesetPolicy, repository),
+        },
+        null,
+        2
+      )
     );
     return;
   }
@@ -384,6 +397,17 @@ async function main(): Promise<void> {
     const ready = await isDevEnrollmentReady(reader, repository, controlRepository);
     rulesets = managedRepositoryRulesets(rulesetPolicy, repository, controlRepository, ready);
     console.log(`Development enrollment: ${repository} / ${ready ? "ready" : "closed"}`);
+  }
+  if (isDevEnabled(rulesetPolicy, repository)) {
+    const metadata = await ghJson("GET", `repos/${repository}`, token);
+    if (
+      !isJsonRecord(metadata) ||
+      metadata.full_name !== repository ||
+      typeof metadata.private !== "boolean"
+    ) {
+      throw new CliError("Repository visibility is required before applying settings.", 75);
+    }
+    if (metadata.private) payload = settingsPayload(payload, true);
   }
   const response = await ghJson("PATCH", `repos/${repository}`, token, payload);
   if (!isJsonRecord(response)) {

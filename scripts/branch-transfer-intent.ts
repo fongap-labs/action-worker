@@ -224,6 +224,9 @@ export async function readTransferPlan(
     mode,
   });
   if (repo.private === true) {
+    if (repo.delete_branch_on_merge !== false) {
+      throw new CliError("Disable automatic head deletion before private managed transfer.", 75);
+    }
     if (
       targetBranch !== "main" ||
       !(await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, sourceSha, true))

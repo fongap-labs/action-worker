@@ -6,6 +6,7 @@ import {
   isUnsupportedPrivateRuleset,
   rulesetPayloads,
   settingMatchesPlatform,
+  settingsPayload,
 } from "../scripts/apply-repository-settings.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 
@@ -23,6 +24,15 @@ test("public or unrelated mismatches remain hard errors", () => {
     settingMatchesPlatform("required_status_checks", "validate-merge", "none", true),
     false
   );
+});
+
+test("private development settings preserve the managed source branch", () => {
+  const policy = { schema_version: 1, delete_branch_on_merge: true, allow_squash_merge: true };
+  assert.deepEqual(settingsPayload(policy, true), {
+    delete_branch_on_merge: false,
+    allow_squash_merge: true,
+  });
+  assert.equal(settingsPayload(policy).delete_branch_on_merge, true);
 });
 
 test("private ruleset exclusion requires a real plan restriction, never visibility alone", () => {
