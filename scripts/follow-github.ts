@@ -180,7 +180,6 @@ export async function listFollowFiles(
   return files;
 }
 
-
 export type FileChange = { path: string; text: string };
 
 async function ghJson(
