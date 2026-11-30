@@ -56,8 +56,8 @@ test("published child packages declare runtime compatibility separately from too
     [".python-version", "system", "tool:python"],
     ["package.json", '{"packageManager":"pnpm@latest"}', "tool:pnpm"],
     ["package.json", '{"engines":{"node":"https://example.test/secret"}}', "tool:node"],
-  ]) {
-    const result = inspectManifest(path!, content!);
+  ] as const) {
+    const result = inspectManifest(path, content);
     assert.deepEqual(result.declarations, [{ key, version: "unresolved" }]);
     assert.equal(result.unsupported, 1);
   }
