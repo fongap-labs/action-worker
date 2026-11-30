@@ -99,7 +99,12 @@ test("private transfer refuses enabled or unknown automatic head deletion", asyn
   const w = world();
   for (const deletion of [true, undefined]) {
     w.entries.set(prefix, { ...w.repo, private: true, delete_branch_on_merge: deletion });
-    await assert.rejects(w.plan(), /Disable automatic head deletion/);
+    await assert.rejects(
+      w.plan(),
+      deletion === true
+        ? /Disable automatic head deletion/
+        : /Cannot verify automatic head deletion/
+    );
   }
 });
 

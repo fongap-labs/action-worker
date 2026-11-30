@@ -261,7 +261,8 @@ async function main(): Promise<void> {
       requireToken("status")
     ),
     protectionToken,
-    [repository]
+    [repository],
+    true
   );
   const runUrl = `https://github.com/${controlRepository}/actions/runs/${runId}`;
   const publish: TransferPublisher = async (sha, context, state, description) => {

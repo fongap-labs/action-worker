@@ -15,11 +15,12 @@ export function takeProtectionReadToken(): string {
   return token;
 }
 
-/** Only exact policy-scoped ruleset GETs may use the admin-ops credential. */
+/** Scope admin-ops reads to exact ruleset GETs and private transfer settings. */
 export function withProtectionReads(
   reader: GithubReader,
   token: string,
-  repositories: readonly string[]
+  repositories: readonly string[],
+  isTransfer = false
 ): GithubReader {
   const allowed = new Set(repositories);
   const privileged = new GithubReader(reader.apiUrl, token);
@@ -27,7 +28,35 @@ export function withProtectionReads(
   reader.get = async (path) => {
     const [pathname, query] = path.split("?");
     const rules = /^repos\/([^/]+\/[^/]+)\/rulesets(?:\/([1-9][0-9]*))?$/.exec(pathname ?? "");
-    if (!rules) return ordinary(path);
+    if (!rules) {
+      const result = await ordinary(path);
+      if (
+        !isTransfer ||
+        !path.startsWith("repos/") ||
+        !allowed.has(path.slice("repos/".length)) ||
+        !isJsonRecord(result) ||
+        result.private !== true ||
+        result.full_name !== path.slice("repos/".length) ||
+        typeof result.delete_branch_on_merge === "boolean"
+      ) {
+        return result;
+      }
+      if (!token) {
+        throw new ProtectionReadError("Missing admin-ops transfer settings read credential.");
+      }
+      const settings = await privileged.get(path);
+      if (
+        !isJsonRecord(settings) ||
+        settings.full_name !== result.full_name ||
+        settings.private !== true ||
+        typeof settings.delete_branch_on_merge !== "boolean"
+      ) {
+        throw new ProtectionReadError(
+          "GitHub did not disclose the private transfer deletion setting."
+        );
+      }
+      return { ...result, delete_branch_on_merge: settings.delete_branch_on_merge };
+    }
     const expected = rules[2] ? "includes_parents=false" : "includes_parents=false&per_page=100";
     if (query !== expected || path !== `${pathname}?${expected}`) {
       throw new ProtectionReadError("Protection read query is not authorized.");
