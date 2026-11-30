@@ -32,6 +32,8 @@ test("organization configuration scope audit is automatic and bound to protected
   assert.match(String(job.if), /github.event_name != 'workflow_dispatch'/);
   const steps = job.steps as Array<{
     name: string;
+    id?: string;
+    if?: string;
     env?: Record<string, string>;
     run?: string;
   }>;
@@ -40,6 +42,25 @@ test("organization configuration scope audit is automatic and bound to protected
   );
   assert.equal(metadata?.env?.AW_CONFIG_AUDIT_READ_TOKEN, "${{ secrets.AW_ADMIN_TOKEN }}");
   assert.equal(metadata?.run, "node scripts/config-storage-audit.ts");
+  const mint = steps.find((step) => step.id === "privacy_inventory");
+  assert.equal(mint?.if, "${{ !cancelled() && steps.node_setup.outcome == 'success' }}");
+  for (const name of [
+    "Audit privacy governance coverage",
+    "Audit CI bridge and protected polling coverage",
+    "Install trusted inventory parsers",
+    "Audit generated agent guides",
+  ]) {
+    assert.equal(
+      steps.find((step) => step.name === name)?.if,
+      "${{ !cancelled() && steps.privacy_inventory.outcome == 'success' }}"
+    );
+  }
+  assert.equal(
+    steps.find((step) => step.name === "Audit organization dependency declarations")?.if,
+    "${{ !cancelled() && steps.privacy_inventory.outcome == 'success' && steps.inventory_parsers.outcome == 'success' }}"
+  );
+  assert.equal(steps.find((step) => step.name === "Record no-mutation audit result")?.if, "success()");
+  assert.doesNotMatch(JSON.stringify(job), /continue-on-error/);
   const serialized = JSON.stringify(workflow);
   assert.doesNotMatch(serialized, /permission-secrets: write|secrets: write|actions: write/);
   assert.doesNotMatch(serialized, /gh secret set/);

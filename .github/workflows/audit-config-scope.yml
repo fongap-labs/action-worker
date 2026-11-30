@@ -66,6 +66,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
+        id: node_setup
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
@@ -75,6 +76,7 @@ jobs:
         run: node scripts/config-storage-audit.ts
       # Only metadata from the accessible GitHub App installation is inspected.
       - name: Mint organization inventory read token
+        if: ${{ !cancelled() && steps.node_setup.outcome == 'success' }}
         id: privacy_inventory
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -84,24 +86,30 @@ jobs:
           permission-contents: read
 
       - name: Audit privacy governance coverage
+        if: ${{ !cancelled() && steps.privacy_inventory.outcome == 'success' }}
         env:
           AW_INVENTORY_TOKEN: ${{ steps.privacy_inventory.outputs.token }}
         run: node scripts/audit-privacy-coverage.ts
 
       - name: Audit CI bridge and protected polling coverage
+        if: ${{ !cancelled() && steps.privacy_inventory.outcome == 'success' }}
         env:
           AW_INVENTORY_TOKEN: ${{ steps.privacy_inventory.outputs.token }}
         run: node scripts/security-coverage-audit.ts
 
       - name: Install trusted inventory parsers
+        id: inventory_parsers
+        if: ${{ !cancelled() && steps.privacy_inventory.outcome == 'success' }}
         run: npm ci --ignore-scripts
 
       - name: Audit organization dependency declarations
+        if: ${{ !cancelled() && steps.privacy_inventory.outcome == 'success' && steps.inventory_parsers.outcome == 'success' }}
         env:
           AW_INVENTORY_TOKEN: ${{ steps.privacy_inventory.outputs.token }}
         run: node scripts/audit-dependency-inventory.ts
 
       - name: Audit generated agent guides
+        if: ${{ !cancelled() && steps.privacy_inventory.outcome == 'success' }}
         env:
           AW_INVENTORY_TOKEN: ${{ steps.privacy_inventory.outputs.token }}
         run: node scripts/generate-agent-guide.ts audit
