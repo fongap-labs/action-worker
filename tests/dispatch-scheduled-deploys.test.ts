@@ -408,6 +408,7 @@ test("shared scheduler selects Beta only on dev and only with an exact authorize
     [`repos/${repository}/commits/dev`]: { sha: newerHead },
   };
   const reader = repositoryReader(routes);
+  let repositoryReads = 0;
   const key = repository + "/alpha";
   const binding = { credential_environment: "beta-alpha-ops", credentials: {} };
   const resolve = (targets: unknown) =>
@@ -416,13 +417,20 @@ test("shared scheduler selects Beta only on dev and only with an exact authorize
       at("2026-10-13T12:05:00Z"),
       720,
       controlRepository,
-      reader,
+      {
+        async get(path: string) {
+          if (path === `repos/${repository}`) repositoryReads += 1;
+          return reader.get(path);
+        },
+      },
       "",
       { schema_version: 1, targets }
     );
   assert.deepEqual(await resolve({ [key]: binding }), []);
   assert.deepEqual(await resolve({ [repository]: { ...binding, allow_schedule: true } }), []);
+  repositoryReads = 0;
   const targets = await resolve({ [key]: { ...binding, allow_schedule: true } });
+  assert.equal(repositoryReads, 1);
   assert.equal(targets.length, 1);
   const selected = targets[0]!;
   assert.equal(selected.head_sha, newerHead);

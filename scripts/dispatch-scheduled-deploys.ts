@@ -165,18 +165,6 @@ export async function scheduledDeployTargets(
   return targets;
 }
 
-async function defaultHead(reader: ContentReader, repository: string): Promise<string> {
-  const repositoryValue = await reader.get(`repos/${repository}`);
-  const defaultBranch = getJsonString(repositoryValue, "default_branch");
-  assertMainPublicationBranch(defaultBranch);
-  const commit = await reader.get(`repos/${repository}/commits/${defaultBranch}`);
-  const sha = getJsonString(commit, "sha");
-  if (!shaPattern.test(sha)) {
-    throw new CliError(`Repository default head SHA is invalid: ${repository}.`, 65);
-  }
-  return sha;
-}
-
 // Each authorized channel schedules its current head, never the other branch or an older head.
 export async function resolveScheduledDeploys(
   policyValue: unknown,
@@ -197,7 +185,14 @@ export async function resolveScheduledDeploys(
       : parseBetaDeployTargets(betaPolicy);
   const deploys: ScheduledDeploy[] = [];
   for (const repository of repositories) {
-    const headSha = await defaultHead(reader, repository);
+    const metadata = await reader.get(`repos/${repository}`);
+    const defaultBranch = getJsonString(metadata, "default_branch");
+    assertMainPublicationBranch(defaultBranch);
+    const commit = await reader.get(`repos/${repository}/commits/${defaultBranch}`);
+    const headSha = getJsonString(commit, "sha");
+    if (!shaPattern.test(headSha)) {
+      throw new CliError(`Repository default head SHA is invalid: ${repository}.`, 65);
+    }
     for (const target of await scheduledDeployTargets(
       reader,
       repository,
@@ -218,7 +213,6 @@ export async function resolveScheduledDeploys(
     ) {
       continue;
     }
-    const metadata = await reader.get(`repos/${repository}`);
     if (
       !isJsonRecord(metadata) ||
       metadata.private !== false ||

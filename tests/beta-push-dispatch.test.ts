@@ -32,8 +32,8 @@ function fixture(files: string[], target: unknown = binding, repoPrivate = false
       private: repoPrivate,
       default_branch: "main",
     },
-    [`repos/${repository}/commits/dev`]: { sha },
-    [`repos/${repository}/commits/${sha}`]: {
+    [`repos/${repository}/commits/dev`]: {
+      sha,
       files: files.map((filename) => ({ filename })),
     },
     [`repos/${repository}/contents/projects`]: [{ name: product, type: "dir", size: 0 }],
