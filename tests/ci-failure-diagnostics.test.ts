@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   classifyFailure,
   markdownFailureSummary,
+  readJobLog,
   summarizeFailures,
 } from "../scripts/diagnose-ci-failure.ts";
 
@@ -77,6 +78,33 @@ test("actual error evidence overrides a misleading step name", () => {
   );
   assert.equal(finding.kind, "dependency");
   assert.equal(finding.recoverability, "do_not_retry");
+});
+
+test("job log retrieval decodes bounded UTF-8 text and rejects unavailable evidence", async (t) => {
+  const detail = "2026-11-30T02:04:26Z ##[error]temporary network failure: ECONNRESET";
+  let response = new Response(detail);
+  t.mock.method(globalThis, "fetch", async () => response);
+  const repository = "fongap-labs/action-worker";
+  const job = { id: 42, name: "Central CI", conclusion: "failure" };
+  const log = await readJobLog(repository, job.id, "test-token");
+  assert.equal(log, detail);
+  const [finding] = summarizeFailures([job], new Map([[job.id, log]]));
+  assert.equal(finding?.kind, "transient_network");
+  assert.equal(finding?.recoverability, "safe_retry");
+  assert.equal(finding?.evidence, "job_log");
+
+  for (const unavailable of [
+    new Response("ECONNRESET", { status: 403 }),
+    new Response("ECONNRESET", { headers: { "content-length": "2097153" } }),
+    new Response(new Uint8Array(2 * 1024 * 1024 + 1)),
+    new Response(new Uint8Array([0xff])),
+  ]) {
+    response = unavailable;
+    const missing = await readJobLog(repository, job.id, "test-token");
+    assert.equal(missing, "");
+    const [unknown] = summarizeFailures([job], new Map([[job.id, missing]]));
+    assert.equal(unknown?.recoverability, "unknown");
+  }
 });
 
 test("summary uses job logs when available and never prints raw error text", () => {
