@@ -235,9 +235,13 @@ jobs:
             npm install --global "pnpm@$env:PROBE_PNPM_VERSION"
             if ($LASTEXITCODE -ne 0) { throw "Pinned pnpm installation failed." }
             New-Item -ItemType Directory -Force -Path $checkout | Out-Null
+            git config --global core.longpaths true
+            if ($LASTEXITCODE -ne 0) { throw "Git long path configuration failed." }
             git init $checkout
             if ($LASTEXITCODE -ne 0) { throw "Git initialization failed." }
-            git -C $checkout fetch --depth=1 --no-tags "https://github.com/$env:PROBE_REPOSITORY.git" $env:PROBE_SHA
+            git -C $checkout remote add origin "https://github.com/$env:PROBE_REPOSITORY.git"
+            if ($LASTEXITCODE -ne 0) { throw "Git origin configuration failed." }
+            git -C $checkout fetch --depth=1 --no-tags origin $env:PROBE_SHA
             if ($LASTEXITCODE -ne 0) { throw "Pinned public source fetch failed." }
             git -C $checkout checkout --detach FETCH_HEAD
             if ($LASTEXITCODE -ne 0) { throw "Pinned public source checkout failed." }
