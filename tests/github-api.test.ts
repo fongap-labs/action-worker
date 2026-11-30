@@ -401,6 +401,18 @@ test("native repository reads preserve credential boundaries and switch only on 
         }
       );
     }
+    if (auth === "Bearer native" && responseKind === "last") {
+      return Response.json(
+        { ok: true },
+        {
+          headers: {
+            "x-ratelimit-resource": "core",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": "4102444800",
+          },
+        }
+      );
+    }
     if (auth === "Bearer native" && responseKind === "permission") {
       return Response.json({ message: "Resource not accessible" }, { status: 403 });
     }
@@ -436,6 +448,16 @@ test("native repository reads preserve credential boundaries and switch only on 
       "Bearer control",
       "Bearer status",
     ]);
+    calls.length = 0;
+    responseKind = "last";
+    const nextReader = statusAwareReader("https://api.github.test", "control", "status", {
+      repository: "example/control",
+      token: "native",
+    });
+    assert.deepEqual(await nextReader.get("repos/example/control/pulls"), { ok: true });
+    await nextReader.get("repos/example/control/commits/abc/status");
+    await nextReader.get("repos/example/control/pulls");
+    assert.deepEqual(calls, ["Bearer native", "Bearer status", "Bearer control"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -445,18 +467,24 @@ test("scoped App reads share primary cooldown and native reads share secondary c
   const originalFetch = globalThis.fetch;
   let calls = 0;
   try {
-    for (const kind of ["primary", "secondary"]) {
+    for (const kind of ["primary", "secondary", "last"]) {
       calls = 0;
       globalThis.fetch = async () => {
         calls += 1;
         return Response.json(
-          { message: kind === "primary" ? "API rate limit exceeded" : "secondary rate limit" },
+          kind === "last"
+            ? { ok: true }
+            : { message: kind === "primary" ? "API rate limit exceeded" : "secondary rate limit" },
           {
-            status: 403,
+            status: kind === "last" ? 200 : 403,
             headers: new Headers(
-              kind === "primary"
-                ? { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "4102444800" }
-                : { "retry-after": "120" }
+              kind === "secondary"
+                ? { "retry-after": "120" }
+                : {
+                    "x-ratelimit-resource": "core",
+                    "x-ratelimit-remaining": "0",
+                    "x-ratelimit-reset": "4102444800",
+                  }
             ),
           }
         );
@@ -465,8 +493,13 @@ test("scoped App reads share primary cooldown and native reads share secondary c
         repository: "example/control",
         token: "native",
       });
-      const path = kind === "primary" ? "repos/example/other/pulls" : "repos/example/control/pulls";
-      await assert.rejects(() => reader.get(path), /API rate limit/);
+      const path =
+        kind === "secondary" ? "repos/example/control/pulls" : "repos/example/other/pulls";
+      if (kind === "last") {
+        assert.deepEqual(await reader.get(path), { ok: true });
+      } else {
+        await assert.rejects(() => reader.get(path), /API rate limit/);
+      }
       await assert.rejects(
         () => reader.get("repos/example/other/commits/abc/status"),
         /API rate limit/
