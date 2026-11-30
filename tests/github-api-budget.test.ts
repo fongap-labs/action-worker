@@ -69,10 +69,20 @@ test("only optional intake jobs defer; important CI and governance continue", as
     assert.equal(preflight?.run, "node scripts/check-github-api-budget.ts");
     assert.equal(preflight?.env?.AW_API_QUOTA_RESERVE, undefined);
     assert.equal(preflight?.env?.AW_CONTROL_TOKEN, "${{ steps.control_read_app.outputs.token }}");
-    const optionalScan = steps.filter((step) =>
+    const deferredSteps = steps.filter((step) =>
       step.if?.includes("steps.api_budget.outputs.run == 'true'")
     );
-    assert.equal(optionalScan.length, 1, `${job} must defer only the optional scan step`);
+    assert.deepEqual(deferredSteps.map((step) => step.id ?? step.name), [
+      "status_app",
+      "dispatch_app",
+      steps.at(-1)?.name,
+    ]);
+    assert.ok(preflight);
+    assert.ok(
+      steps.findIndex((step) => step.id === "control_read_app") < steps.indexOf(preflight),
+      job
+    );
+    assert.ok(deferredSteps.every((step) => steps.indexOf(step) > steps.indexOf(preflight)), job);
   }
   for (const job of ["pull-requests", "main-ci", "main-writes"]) {
     const steps = workflow.jobs[job]?.steps ?? [];
