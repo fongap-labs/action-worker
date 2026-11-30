@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { readTransferPlan } from "../scripts/branch-transfer-intent.ts";
 import { assertDevCiDispatchSource } from "../scripts/dispatch-central-ci.ts";
 import {
   fetchAndVerifyPrivateCiEvidence,
@@ -473,8 +474,39 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     merge_base_commit: { sha: equivalentParent },
   });
   assert.equal(await verifyTransfer(), true);
+  const transferPull = values.get(`${root}/pulls/${prNumber}`) as typeof pull;
+  values.set(`${root}/pulls/${prNumber}`, {
+    ...transferPull,
+    title: "chore(ci): upgrade approved private source caller",
+    mergeable: false,
+    mergeable_state: "dirty",
+  });
+  values.set(root, {
+    private: true,
+    full_name: repository,
+    default_branch: "main",
+    delete_branch_on_merge: false,
+  });
+  values.set(`${root}/branches/main`, { commit: { sha: baseSha } });
+  values.set(`${root}/branches/dev`, { commit: { sha: headSha } });
+  const plan = await readTransferPlan(reader, repository, prNumber, headSha);
+  assert.deepEqual(plan, {
+    kind: "staged",
+    title: "chore(ci): upgrade approved private source caller",
+    intent: {
+      repository,
+      prNumber,
+      targetBranch: "main",
+      baseSha,
+      sourceSha: headSha,
+      treeSha,
+      basisSha: equivalentParent,
+      mode: "source-tree",
+    },
+  });
   values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "7".repeat(40) } });
   assert.equal(await verifyTransfer(), false);
+  await assert.rejects(readTransferPlan(reader, repository, prNumber, headSha), /exact approved/);
   values.set(`${root}/pulls/${prNumber}`, pull);
   values.set(`${root}/git/commits/${headSha}`, {
     sha: headSha,

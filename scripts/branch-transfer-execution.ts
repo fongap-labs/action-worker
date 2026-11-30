@@ -363,13 +363,14 @@ async function main(): Promise<void> {
   let stagedIntent: TransferIntent | undefined;
   let observed: PrCiScope | undefined;
   let originalTitle = "";
-  if (isPrivateBootstrap && stagingRef) {
-    throw new CliError("Private bootstrap cannot use a staged transfer.", 75);
-  }
   if (stage === "prepare" || stagingRef || isPrivateBootstrap) {
     const plan = await requireOriginalPlan();
-    if (isPrivateBootstrap && plan.kind !== "direct") {
-      throw new CliError("Private bootstrap requires a direct transfer.", 75);
+    if (
+      isPrivateBootstrap &&
+      plan.kind !== "direct" &&
+      (plan.kind !== "staged" || plan.intent.mode !== "source-tree")
+    ) {
+      throw new CliError("Private bootstrap requires an exact approved source tree.", 75);
     }
     originalTitle = plan.title;
     const original = plan.kind === "direct" ? plan.scope : plan.intent;
@@ -490,6 +491,7 @@ async function main(): Promise<void> {
         `target_branch=${scope.targetBranch}`,
         `title_fingerprint=${prTitleFingerprint(title)}`,
         `transfer_snapshot=${snapshot}`,
+        `staging_ref=${stagingRef}`,
         `original_pr=${originalPr}`,
         `original_head=${originalHead}`,
         `original_snapshot=${originalSnapshot}`,
