@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { ciFailureMarker } from "../scripts/ci-failure-fingerprint.ts";
 import {
   classifyFailure,
   markdownFailureSummary,
@@ -49,6 +50,12 @@ test("job error text distinguishes temporary faults from permanent blockers", ()
     ["Cloudflare returned HTTP 503 Service Unavailable", "upstream_service", "safe_retry"],
     ["The hosted runner lost communication with the server", "runner", "safe_retry"],
     ["npm ERR! ERESOLVE unable to resolve dependency tree", "dependency", "do_not_retry"],
+    ["npm ERR! code ECONNRESET", "transient_network", "safe_retry"],
+    ["npm ERR! command failed", "unknown", "unknown"],
+    ["ECONNRESET\nAssertionError: expected 2 to equal 3", "source_test", "do_not_retry"],
+    ["ETIMEDOUT\nAIG_PUBLIC_URL is invalid", "configuration", "do_not_retry"],
+    ["ERESOLVE\nHTTP 503", "dependency", "do_not_retry"],
+    ["HTTP 503\nerror TS2322: Type mismatch", "source_test", "do_not_retry"],
     ["AIG_PUBLIC_URL is invalid", "configuration", "do_not_retry"],
     ["Resource not accessible by integration (HTTP 403)", "permission", "do_not_retry"],
     [
@@ -67,6 +74,28 @@ test("job error text distinguishes temporary faults from permanent blockers", ()
     assert.equal(finding.kind, kind, detail);
     assert.equal(finding.recoverability, recoverability, detail);
     assert.equal(finding.evidence, "job_log", detail);
+  }
+});
+
+test("earlier deterministic failures prevent retry even after many transient error lines", () => {
+  const job = { id: 42, name: "Central CI", conclusion: "failure" };
+  for (const [line, kind] of [
+    ["not ok 1 - source regression", "source_test"],
+    ["AIG_PUBLIC_URL is invalid", "configuration"],
+  ]) {
+    const log = [line, ...Array(81).fill("Error: ECONNRESET")].join("\n");
+    const findings = summarizeFailures([job], new Map([[job.id, log]]));
+    assert.equal(findings[0]?.kind, kind);
+    assert.equal(findings[0]?.recoverability, "do_not_retry");
+    assert.match(
+      ciFailureMarker(findings, {
+        targetRepository: "fongap-labs/example",
+        workflow: ".github/workflows/central-ci-dispatch.yml",
+        sourceSha: "a".repeat(40),
+        repairOperation: "central_ci_retry",
+      }),
+      /^N:/
+    );
   }
 });
 
