@@ -159,13 +159,8 @@ jobs:
           fi
           default_sha="$(gh api "repos/$REPOSITORY/commits/$default_branch" --jq '.sha')"
           if [ "$REQUESTED_HEAD_SHA" != "$default_sha" ]; then
-            # Only Delta's immutable #87 incident receipts can be re-verified
-            # on an ancestor. All other historic/stale refs fail closed.
-            approved="$(node scripts/delta-historical-ci.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$default_sha")"
-            if [ "$approved" != "true" ]; then
-              echo "::error::Central CI request is stale; default branch has moved." >&2
-              exit 75
-            fi
+            echo "::error::Central CI request is stale; default branch has moved." >&2
+            exit 75
           fi
 
           base_sha="$(gh api "repos/$REPOSITORY/commits/$REQUESTED_HEAD_SHA" --jq '.parents[0].sha // .sha')"
