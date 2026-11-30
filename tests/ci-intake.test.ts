@@ -11,29 +11,26 @@ const shaC = "cccccccccccccccccccccccccccccccccccccccc";
 const controlRepository = "fongap-labs/action-worker";
 const failureFingerprint = "f".repeat(62);
 
-function transientFailureMarker(retryAfterSeconds = 0): string {
-  return `R${retryAfterSeconds}:${failureFingerprint}`;
-}
-
 function signedFailures(
   repository: string,
   sha: string,
   runIds: number[],
   createdAt: string,
-  retryAfterSeconds = 0
-): Record<string, unknown> {
+  retryAfterSeconds = 0,
+  fingerprints: readonly string[] = [failureFingerprint]
+) {
   return attestFixtureResponseForPath(`repos/${repository}/commits/${sha}/status`, {
     statuses: runIds.map((runId, index) => {
       const at = new Date(Date.parse(createdAt) - index * 60_000).toISOString();
       return {
         context: "CI Evidence",
         state: "failure",
-        description: transientFailureMarker(retryAfterSeconds),
+        description: `R${retryAfterSeconds}:${fingerprints[index % fingerprints.length]}`,
         target_url: `https://github.com/${controlRepository}/actions/runs/${runId}`,
         created_at: at,
       };
     }),
-  }) as Record<string, unknown>;
+  });
 }
 
 function trustedFailureRun(createdAt: string, id: number): Record<string, unknown> {
@@ -55,8 +52,12 @@ function ciFailureReader(repository: string, sha: string, status: unknown) {
   return {
     async get(path: string): Promise<unknown> {
       if (path === `repos/${repository}/commits?per_page=1`) return [{ sha }];
+      const statuses = (status as { statuses: unknown[] }).statuses;
       if (path === `repos/${repository}/commits/${sha}/status`) {
-        return attestFixtureResponseForPath(path, status);
+        return attestFixtureResponseForPath(path, { statuses: statuses.slice(0, 1) });
+      }
+      if (path === `repos/${repository}/commits/${sha}/statuses?per_page=100&page=1`) {
+        return statuses;
       }
       const runMatch = /^repos\/fongap-labs\/action-worker\/actions\/runs\/(\d+)$/.exec(path);
       if (runMatch)
@@ -580,15 +581,23 @@ test("main CI will not retry a signed failure from an untrusted or unfinished ru
   }
 });
 
-test("central CI automatically retries a transient fingerprint only within its three-run budget", async () => {
+test("central CI shares its three-run budget across transient fingerprints for the same SHA", async () => {
   const repository = "fongap-labs/example";
-  for (const attempts of [1, 2, maxCiFailureAttempts]) {
+  for (const [attempts, fingerprints] of [
+    [1, [failureFingerprint]],
+    [2, [failureFingerprint]],
+    [maxCiFailureAttempts, [failureFingerprint]],
+    [2, ["a".repeat(62), "b".repeat(62)]],
+    [maxCiFailureAttempts, ["a".repeat(62), "b".repeat(62), "c".repeat(62)]],
+  ] as const) {
     let dispatches = 0;
     const status = signedFailures(
       repository,
       shaA,
       Array.from({ length: attempts }, (_, index) => 700 + index),
-      new Date(Date.now() - 60 * 60_000).toISOString()
+      new Date(Date.now() - 60 * 60_000).toISOString(),
+      0,
+      fingerprints
     );
     const reader = ciFailureReader(repository, shaA, status);
     const runReads: string[] = [];
@@ -611,7 +620,7 @@ test("central CI automatically retries a transient fingerprint only within its t
       assert.equal(dispatches, 1, `expected retry after ${attempts} verified failures`);
       assert.equal(result.dispatched, 1);
     } else {
-      assert.equal(dispatches, 0, "the same fingerprint must open the circuit at the limit");
+      assert.equal(dispatches, 0, "changing fingerprints must not reset the source SHA budget");
       assert.equal(result.already_processed, 1);
     }
   }

@@ -133,7 +133,7 @@ test("an unreported failure cannot loop on the same control revision", async () 
   );
 });
 
-test("a failed central CI run from an older control revision permits fresh validation", async () => {
+test("only legacy failures permit fresh validation after a control revision change", async () => {
   const response = attestFixtureResponseForPath(statusPath, {
     statuses: [
       {
@@ -182,6 +182,22 @@ test("a failed central CI run from an older control revision permits fresh valid
     ),
     false
   );
+  for (const description of [`R0:${"a".repeat(62)}`, `N:${"a".repeat(62)}`]) {
+    const marked = attestFixtureResponseForPath(statusPath, {
+      statuses: [{ ...response.statuses[0], description }],
+    });
+    assert.equal(
+      await hasStaleCiEvidenceFailure(
+        marked,
+        reader,
+        controlRepository,
+        repository,
+        sha,
+        "c".repeat(40)
+      ),
+      false
+    );
+  }
 });
 
 test("an intake failure blocks retry only when its Main CI job failed", async () => {

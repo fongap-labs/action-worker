@@ -81,8 +81,7 @@ async function ciState(
   if (fact.state === "success") {
     return isCiNotRunVerdict(fact.description) ? "dispatch" : "processed";
   }
-  // Failures with a stable, signed fingerprint can be retried only when log evidence classified
-  // them as transient, the server delay elapsed, and fewer than three central runs failed.
+  // Retry only a signed transient failure after its delay and within the source SHA's shared budget.
   if (fact.state === "failure" || fact.state === "error") {
     const marker = parseCiFailureMarker(fact.description);
     if (fact.state === "failure" && marker) {
