@@ -1,8 +1,6 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync } from "node:fs";
 import { ciFailureMarker } from "./ci-failure-fingerprint.ts";
-import { CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
+import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 export type FailureKind =
   | "transient_network"
@@ -297,12 +295,14 @@ export function markdownFailureSummary(
   ].join("\n");
 }
 
-const maxJobLogBytes = 8 * 1024 * 1024;
-const maxDecodedJobLogBytes = 2 * 1024 * 1024;
+const maxJobLogBytes = 2 * 1024 * 1024;
 
-/** Read a bounded job log archive and decode it with the runner's standard unzip utility. */
-async function readJobLog(repository: string, jobId: number, token: string): Promise<string> {
-  let directory: string | undefined;
+// The job logs endpoint returns plain text, unlike the workflow run archive endpoint.
+export async function readJobLog(
+  repository: string,
+  jobId: number,
+  token: string
+): Promise<string> {
   try {
     const response = await fetch(
       `https://api.github.com/repos/${repository}/actions/jobs/${jobId}/logs`,
@@ -332,21 +332,10 @@ async function readJobLog(repository: string, jobId: number, token: string): Pro
       }
       chunks.push(Buffer.from(value));
     }
-    if (totalBytes === 0) return "";
-
-    directory = mkdtempSync(join(tmpdir(), "action-worker-ci-log-"));
-    const archive = join(directory, "job.zip");
-    writeFileSync(archive, Buffer.concat(chunks));
-    const decoded = await runCommand("unzip", ["-p", archive], {
-      timeoutMs: 15_000,
-      maxBuffer: maxDecodedJobLogBytes,
-    });
-    return decoded.toString("utf8").slice(-maxDecodedJobLogBytes);
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, totalBytes));
   } catch {
     // A missing log must never turn into a guessed root cause or a retry recommendation.
     return "";
-  } finally {
-    if (directory) rmSync(directory, { recursive: true, force: true });
   }
 }
 
