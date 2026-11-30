@@ -12,7 +12,7 @@ import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
-import { hasValidStatusAttestation, originalStatusDescription } from "./status-attestation.ts";
+import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
 
 type GithubGet = {
   get(path: string): Promise<unknown>;
@@ -48,14 +48,8 @@ function latestStatus(
   if (!isJsonRecord(value) || !Array.isArray(value.statuses)) {
     throw new CliError("GitHub commit status response is invalid.", 65);
   }
-  const latest = value.statuses
-    .filter((item) => isJsonRecord(item) && getJsonString(item, "context") === context)
-    .sort((left, right) =>
-      getJsonString(right, "created_at").localeCompare(getJsonString(left, "created_at"))
-    )[0];
-  if (!isJsonRecord(latest) || !hasValidStatusAttestation(latest, { repository, sha, context })) {
-    return null;
-  }
+  const latest = latestAttestedStatus(value, { repository, sha, context });
+  if (!latest) return null;
   return {
     state: getJsonString(latest, "state"),
     target_url: getJsonString(latest, "target_url"),

@@ -590,14 +590,23 @@ test("central CI automatically retries a transient fingerprint only within its t
       Array.from({ length: attempts }, (_, index) => 700 + index),
       new Date(Date.now() - 60 * 60_000).toISOString()
     );
+    const reader = ciFailureReader(repository, shaA, status);
+    const runReads: string[] = [];
     const result = await scanMainCi(
       { [repository]: ["pr"] },
-      ciFailureReader(repository, shaA, status),
+      {
+        async get(path) {
+          if (path.includes("/actions/runs/")) runReads.push(path);
+          return reader.get(path);
+        },
+      },
       async () => {
         dispatches += 1;
       },
       controlRepository
     );
+    assert.equal(runReads.length, attempts);
+    assert.equal(new Set(runReads).size, attempts);
     if (attempts < maxCiFailureAttempts) {
       assert.equal(dispatches, 1, `expected retry after ${attempts} verified failures`);
       assert.equal(result.dispatched, 1);
