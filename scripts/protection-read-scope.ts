@@ -51,7 +51,9 @@ export function withProtectionReads(
         settings.private !== true ||
         typeof settings.delete_branch_on_merge !== "boolean"
       ) {
-        throw new ProtectionReadError("GitHub did not disclose the private transfer deletion setting.");
+        throw new ProtectionReadError(
+          "GitHub did not disclose the private transfer deletion setting."
+        );
       }
       return { ...result, delete_branch_on_merge: settings.delete_branch_on_merge };
     }
