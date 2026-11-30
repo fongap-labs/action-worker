@@ -1,10 +1,10 @@
 # 状态签名升级的历史证据迁移
 
-状态：本次故障修复的固定迁移记录。
+状态：本次故障修复的固定迁移记录。原始 21 条证据全部保留；在线策略已退出 Delta `aa4f956a9ab83edb70924f843aed882075f59de7`（提交查询返回无此 SHA）及旧 `dsh-plugin` `57b5482d924b1f4e9b20c5676b1ef38e07bc1168`（旧仓库主体不再受管）对应的六条摘要。其余 15 条保持不变。
 
 2026-11-03 21:29:15 UTC 的签名升级使旧状态无法验证。本记录列出迁移的全部 21 个成功状态；没有按日期、仓库或操作者整体放行。已核对下列 14 个原始控制运行均在 main 上成功完成，发布作业也成功；作业日志中的目标仓库、提交与成功结果和下方原始状态逐项对应。
 
-每条摘要按 UTF-8 编码的 JSON 数组计算 SHA-256：`["action-worker-status-migration-v1", repository.toLowerCase(), sha.toLowerCase(), context, state, description, target_url, id, created_at]`。摘要存于 `policies/status-migration.json`，匹配后仍需通过原始运行与合并来源检查。此清单不允许新创建的无签名状态复用；状态 ID 与创建时间也是摘要的一部分。
+每条摘要按 UTF-8 编码的 JSON 数组计算 SHA-256：`["action-worker-status-migration-v1", repository.toLowerCase(), sha.toLowerCase(), context, state, description, target_url, id, created_at]`。原始摘要见[固定策略版本](https://github.com/fongap-labs/action-worker/blob/52d8f99f57bea8471947348b54b4cc15cf94593c/policies/status-migration.json)；现行在线摘要存于 `policies/status-migration.json`，匹配后仍需通过原始运行与合并来源检查。此清单不允许新创建的无签名状态复用；状态 ID 与创建时间也是摘要的一部分。
 
 ## 核实的发布作业
 
