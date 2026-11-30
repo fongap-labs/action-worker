@@ -60,8 +60,16 @@ test("business preflight checks product-owned scripts and central sandbox policy
     await writeFile(join(root, "packages", "desktop", "build.mjs"), "");
     await writeFile(join(root, "packages", "desktop", "verify.mjs"), "");
     assert.deepEqual((await inspectBusinessProject(root, runnerPolicy)).files, [
-      join("projects", "desktop", "release.manifest.json"),
+      "projects/desktop/release.manifest.json",
     ]);
+    await mkdir(join(root, ".github"), { recursive: true });
+    const rootManifest = join(root, ".github", "release.manifest.json");
+    await writeFile(rootManifest, JSON.stringify(manifest));
+    await assert.rejects(
+      inspectBusinessProject(root, runnerPolicy),
+      /Repository cannot mix root and projects\/ product manifests/
+    );
+    await rm(rootManifest);
     await rm(join(root, "packages", "desktop", "verify.mjs"));
     await assert.rejects(inspectBusinessProject(root, runnerPolicy), /Missing release script/);
   } finally {
