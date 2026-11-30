@@ -982,7 +982,14 @@ async function main(): Promise<void> {
     if (scopes.length > 128) throw new CliError("Agent guide batch exceeds scope limit.", 65);
     const guide = await readFile("AGENTS.md", "utf8");
     const branchPolicy = readBranchPolicy();
-    const counts = { current: 0, planned: 0, published: 0, existing: 0, manualReview: 0, failed: 0 };
+    const counts = {
+      current: 0,
+      planned: 0,
+      published: 0,
+      existing: 0,
+      manualReview: 0,
+      failed: 0,
+    };
     for (const scope of scopes) {
       try {
         const snapshot = await readSnapshot(
