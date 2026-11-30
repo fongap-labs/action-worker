@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDeployManifest } from "./deploy-manifest.ts";
 import { parseRunnerPolicy, type RunnerPolicy, resolveRunnerProfile } from "./runner-policy.ts";
@@ -79,13 +79,13 @@ export async function inspectBusinessProject(
   if (existsSync(products)) {
     for (const dirent of await readdir(products, { withFileTypes: true })) {
       if (dirent.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(dirent.name)) {
-        dirs.push(join("projects", dirent.name));
+        dirs.push(posix.join("projects", dirent.name));
       }
     }
   }
   for (const folder of dirs) {
     for (const name of ["release.manifest.json", "deploy.json"]) {
-      const relative = join(folder, name);
+      const relative = posix.join(folder, name);
       const text = await readOptionalJson(join(root, relative));
       if (text === undefined) continue;
       files.push(relative);
