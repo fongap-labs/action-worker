@@ -173,12 +173,9 @@ export async function hasApprovedPrivateCiCaller(
   const matches = getJsonArray(policy, "approved_workflows").filter(
     (item) => isJsonRecord(item) && getJsonString(item, "path") === workflowPath
   );
-  if (matches.length !== 1) return false;
-  const trustedHash = getJsonString(matches[0], "sha256");
-  if (!/^[0-9a-f]{64}$/.test(trustedHash)) return false;
   const content = decodeGithubContent(caller);
   const actualHash = createHash("sha256").update(content.replace(/\r\n/g, "\n")).digest("hex");
-  return actualHash === trustedHash;
+  return matches.some((item) => getJsonString(item, "sha256") === actualHash);
 }
 
 export async function isApprovedPrivateCiBootstrap(
@@ -202,8 +199,24 @@ export async function isApprovedPrivateCiBootstrap(
     `${root}/contents/${workflowPath}?ref=${baseSha}`,
     (path) => reader.get(path)
   );
-  // An altered existing caller is not a missing caller.
-  if (baseCaller !== undefined) return false;
+  const template = await readFile("templates/bridge/private-source-ci.yml", "utf8");
+  const isUpgrade = baseCaller !== undefined;
+  if (isUpgrade) {
+    if (
+      !isJsonRecord(baseCaller) ||
+      baseCaller.type !== "file" ||
+      !(await hasApprovedPrivateCiCaller(reader, repository, baseSha))
+    ) return false;
+    const previous = decodeGithubContent(baseCaller);
+    const previousPin = /private-source-ci\.yml@([a-f0-9]{40})/.exec(previous)?.[1];
+    if (
+      !previousPin ||
+      previous === template ||
+      previous !== template
+        .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + previousPin)
+        .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + previousPin)
+    ) return false;
+  }
   const pull = await reader.get(`${root}/pulls/${prNumber}`);
   if (
     !isJsonRecord(pull) ||
@@ -225,21 +238,40 @@ export async function isApprovedPrivateCiBootstrap(
     !evaluatePrTrust(pull, [], headSha).trusted
   )
     return false;
-  const [comparison, commit] = await Promise.all([
-    reader.get(`${root}/compare/${baseSha}...${headSha}`),
-    reader.get(`${root}/git/commits/${headSha}`),
-  ]);
+  const commit = await reader.get(`${root}/git/commits/${headSha}`);
+  if (!isJsonRecord(commit) || !Array.isArray(commit.parents) || commit.parents.length !== 1) {
+    return false;
+  }
+  const parent = getJsonString(commit.parents[0], "sha");
+  if (!shaPattern.test(parent)) return false;
+  if (parent !== baseSha) {
+    if (!isUpgrade || !isManagedTransfer) return false;
+    const [basis, target] = await Promise.all([
+      reader.get(`${root}/git/commits/${parent}`),
+      reader.get(`${root}/git/commits/${baseSha}`),
+    ]);
+    const basisTree = isJsonRecord(basis) ? getJsonString(basis.tree, "sha") : "";
+    if (
+      !isJsonRecord(basis) ||
+      basis.sha !== parent ||
+      !isJsonRecord(target) ||
+      target.sha !== baseSha ||
+      !shaPattern.test(basisTree) ||
+      getJsonString(target.tree, "sha") !== basisTree
+    ) return false;
+  }
+  const comparison = await reader.get(`${root}/compare/${parent}...${headSha}`);
   if (
     !isJsonRecord(comparison) ||
     comparison.status !== "ahead" ||
     comparison.ahead_by !== 1 ||
     comparison.behind_by !== 0 ||
-    getJsonString(comparison.merge_base_commit, "sha") !== baseSha ||
+    getJsonString(comparison.merge_base_commit, "sha") !== parent ||
     !isJsonRecord(commit) ||
     commit.sha !== headSha ||
     !Array.isArray(commit.parents) ||
     commit.parents.length !== 1 ||
-    getJsonString(commit.parents[0], "sha") !== baseSha ||
+    getJsonString(commit.parents[0], "sha") !== parent ||
     !Array.isArray(comparison.files) ||
     comparison.files.length !== 2
   )
@@ -247,19 +279,18 @@ export async function isApprovedPrivateCiBootstrap(
   const files = comparison.files;
   if (
     !files.some(
-      (file) => isJsonRecord(file) && file.filename === workflowPath && file.status === "added"
+      (file) => isJsonRecord(file) && file.filename === workflowPath && file.status === (isUpgrade ? "modified" : "added")
     ) ||
     !files.some(
       (file) => isJsonRecord(file) && file.filename === "CHANGELOG.md" && file.status === "modified"
     )
   )
     return false;
-  const [tree, caller, before, after, template] = await Promise.all([
+  const [tree, caller, before, after] = await Promise.all([
     reader.get(`${root}/git/trees/${headSha}?recursive=1`),
     reader.get(`${root}/contents/${workflowPath}?ref=${headSha}`),
     reader.get(`${root}/contents/CHANGELOG.md?ref=${baseSha}`),
     reader.get(`${root}/contents/CHANGELOG.md?ref=${headSha}`),
-    readFile("templates/bridge/private-source-ci.yml", "utf8"),
   ]);
   if (!isJsonRecord(tree) || tree.truncated !== false || !Array.isArray(tree.tree)) return false;
   for (const path of [workflowPath, "CHANGELOG.md"]) {
@@ -290,7 +321,12 @@ export async function isApprovedPrivateCiBootstrap(
     (await hasApprovedPrivateCiCaller(reader, repository, headSha)) &&
     oldLog.split(anchor).length === 2 &&
     decodeGithubContent(after) ===
-      oldLog.replace(anchor, anchor + "\n- 维护: 初始化中央批准的私有源码持续集成调用入口。\n")
+      oldLog.replace(
+        anchor,
+        anchor + (isUpgrade
+          ? "\n- 维护: 升级中央批准的私有源码持续集成调用入口。\n"
+          : "\n- 维护: 初始化中央批准的私有源码持续集成调用入口。\n")
+      )
   );
 }
 
@@ -398,7 +434,6 @@ export async function fetchAndVerifyPrivateCiForPull(
   }
   if (
     request.targetBranch === "dev" &&
-    !(await hasApprovedPrivateCiCaller(reader, repo, request.baseSha)) &&
     (await isApprovedPrivateCiBootstrap(
       reader,
       repo,
