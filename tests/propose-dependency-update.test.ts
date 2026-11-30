@@ -146,6 +146,51 @@ test("an existing open proposal is reused rather than writing a duplicate branch
   assert.equal(result, 42);
 });
 
+test("a closed exact proposal is not recreated, and unverifiable history blocks writes", async () => {
+  const snapshot = { sha: "a".repeat(40), tree: "b".repeat(40), files: new Map<string, string>() };
+  const changes = buildNodeProposal(
+    policy,
+    repo,
+    new Map([
+      [".node-version", "22.0.0"],
+      ["CHANGELOG.md", record],
+    ]),
+    date
+  );
+  for (const isValid of [true, false]) {
+    const result = publishNodeProposal(
+      {
+        async get(path) {
+          if (path.includes("state=open")) return [];
+          const query = new URL("https://api.github.com/" + path).searchParams;
+          assert.equal(query.get("state"), "closed");
+          assert.equal(query.get("base"), "dev");
+          const head = query.get("head") ?? "";
+          assert.match(head, /^fongap-labs:chore\/dependency-baseline-dev-[a-f0-9]{24}$/);
+          return [
+            {
+              number: 42,
+              state: "closed",
+              head: {
+                repo: { full_name: repo },
+                ref: isValid ? head.split(":")[1] : "unrelated",
+              },
+              base: { ref: "dev" },
+            },
+          ];
+        },
+      },
+      async () => assert.fail("Closed or unverifiable proposal must not trigger a write"),
+      repo,
+      snapshot,
+      changes,
+      "dev"
+    );
+    if (isValid) assert.equal(await result, null);
+    else await assert.rejects(result, /Closed proposal identity is invalid/);
+  }
+});
+
 test("engineering proposal resolves only catalogued dev dependencies", () => {
   const packageJson = JSON.stringify({
     engines: { node: ">=22" },

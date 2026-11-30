@@ -341,37 +341,16 @@ function proposalIdentity(
   return digest(JSON.stringify([branch, snapshot.sha, changes]));
 }
 
-export async function publishNodeProposal(
+async function inspectProposalHistory(
   reader: Reader,
-  write: Writer,
   repository: string,
   snapshot: Snapshot,
   changes: readonly Change[],
-  targetBranch: Branch = "main",
-  isPrivate = false,
-  kind: "dependency" | "agent-guide" = "dependency"
-): Promise<number | null> {
-  if (changes.length === 0) return null;
-  const isGuide = kind === "agent-guide";
-  const allowedFiles = isGuide ? guideFileNames : fileNames;
-  const proposalPrefix = isGuide ? "chore/agent-guide-sync-" : prefix;
-  const proposalTitle = isGuide ? "chore: synchronize central agent guidance" : title;
-  const proposalBody = isGuide
-    ? "同步中央基础规范及分支策略，保留仓库专属规则。"
-    : "将现有运行时及通用工程依赖与中央版本基准同步。";
-  if (
-    !repositoryPattern.test(repository) ||
-    repository === control ||
-    !shaPattern.test(snapshot.sha) ||
-    !shaPattern.test(snapshot.tree) ||
-    changes.some(
-      (change) =>
-        !allowedFiles.has(change.path) || change.mode !== "100644" || change.type !== "blob"
-    )
-  ) {
-    throw new CliError("Invalid proposal publication scope.", 77);
-  }
+  targetBranch: Branch,
+  kind: "dependency" | "agent-guide"
+): Promise<{ branch: string; previous?: { state: "open" | "closed"; number: number } }> {
   const repo = "repos/" + repository;
+  const proposalPrefix = kind === "agent-guide" ? "chore/agent-guide-sync-" : prefix;
   const branch =
     proposalPrefix +
     targetBranch +
@@ -398,12 +377,76 @@ export async function publishNodeProposal(
         ) {
           throw new CliError("Existing dependency proposal identity is invalid.", 75);
         }
-        return pull.number;
+        return { branch, previous: { state: "open", number: pull.number } };
       }
     }
     if (pulls.length < 100) break;
     if (page === 10) throw new CliError("Open proposal scan is incomplete.", 75);
   }
+  const head = encodeURIComponent(repository.split("/")[0] + ":" + branch);
+  const closed = getJsonArray(
+    await reader.get(
+      repo + "/pulls?state=closed&base=" + targetBranch + "&head=" + head + "&per_page=1"
+    )
+  );
+  if (closed.length === 0) return { branch };
+  const pull = closed[0];
+  if (
+    closed.length !== 1 ||
+    !isJsonRecord(pull) ||
+    pull.state !== "closed" ||
+    !isJsonRecord(pull.head) ||
+    getJsonString(pull.head.repo, "full_name") !== repository ||
+    pull.head.ref !== branch ||
+    getJsonString(pull.base, "ref") !== targetBranch ||
+    typeof pull.number !== "number" ||
+    !Number.isSafeInteger(pull.number) ||
+    pull.number < 1
+  ) {
+    throw new CliError("Closed proposal identity is invalid.", 75);
+  }
+  return { branch, previous: { state: "closed", number: pull.number } };
+}
+
+export async function publishNodeProposal(
+  reader: Reader,
+  write: Writer,
+  repository: string,
+  snapshot: Snapshot,
+  changes: readonly Change[],
+  targetBranch: Branch = "main",
+  isPrivate = false,
+  kind: "dependency" | "agent-guide" = "dependency"
+): Promise<number | null> {
+  if (changes.length === 0) return null;
+  const isGuide = kind === "agent-guide";
+  const allowedFiles = isGuide ? guideFileNames : fileNames;
+  const proposalTitle = isGuide ? "chore: synchronize central agent guidance" : title;
+  const proposalBody = isGuide
+    ? "同步中央基础规范及分支策略，保留仓库专属规则。"
+    : "将现有运行时及通用工程依赖与中央版本基准同步。";
+  if (
+    !repositoryPattern.test(repository) ||
+    repository === control ||
+    !shaPattern.test(snapshot.sha) ||
+    !shaPattern.test(snapshot.tree) ||
+    changes.some(
+      (change) =>
+        !allowedFiles.has(change.path) || change.mode !== "100644" || change.type !== "blob"
+    )
+  ) {
+    throw new CliError("Invalid proposal publication scope.", 77);
+  }
+  const repo = "repos/" + repository;
+  const { branch, previous } = await inspectProposalHistory(
+    reader,
+    repository,
+    snapshot,
+    changes,
+    targetBranch,
+    kind
+  );
+  if (previous) return previous.state === "open" ? previous.number : null;
   if ((await readHead(reader, repository, targetBranch, isPrivate)).sha !== snapshot.sha) {
     throw new CliError("Main moved before dependency proposal publication.", 75);
   }
@@ -939,7 +982,14 @@ async function main(): Promise<void> {
     if (scopes.length > 128) throw new CliError("Agent guide batch exceeds scope limit.", 65);
     const guide = await readFile("AGENTS.md", "utf8");
     const branchPolicy = readBranchPolicy();
-    const counts = { current: 0, planned: 0, published: 0, manualReview: 0, failed: 0 };
+    const counts = {
+      current: 0,
+      planned: 0,
+      published: 0,
+      existing: 0,
+      manualReview: 0,
+      failed: 0,
+    };
     for (const scope of scopes) {
       try {
         const snapshot = await readSnapshot(
@@ -966,6 +1016,18 @@ async function main(): Promise<void> {
         counts.planned++;
         if (process.env.OPERATOR_CONFIRMED !== "true") continue;
         await authorize(scope.repository, api);
+        const { previous } = await inspectProposalHistory(
+          reader,
+          scope.repository,
+          snapshot,
+          changes,
+          scope.branch,
+          "agent-guide"
+        );
+        if (previous) {
+          counts.existing++;
+          continue;
+        }
         const scoped = await privateWriter(scope.repository);
         try {
           const number = await publishNodeProposal(
@@ -1018,6 +1080,7 @@ async function main(): Promise<void> {
     }
     let planned = 0;
     let published = 0;
+    let existing = 0;
     let failed = 0;
     let deferred = 0;
     for (const scope of scopes) {
@@ -1044,6 +1107,18 @@ async function main(): Promise<void> {
         if (!result.changes.length) continue;
         planned++;
         if (process.env.OPERATOR_CONFIRMED !== "true") continue;
+        const { previous } = await inspectProposalHistory(
+          reader,
+          scope.repository,
+          snapshot,
+          result.changes,
+          scope.branch,
+          "dependency"
+        );
+        if (previous) {
+          existing++;
+          continue;
+        }
         const scoped = await privateWriter(scope.repository);
         try {
           const number = await publishNodeProposal(
@@ -1068,6 +1143,7 @@ async function main(): Promise<void> {
         private_scopes: scopes.length,
         planned,
         published,
+        existing,
         deferred_registry_resolution: deferred,
         failed,
       })
