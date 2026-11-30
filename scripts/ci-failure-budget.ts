@@ -21,7 +21,7 @@ const activeRunStates = ["queued", "in_progress", "pending", "waiting", "request
 
 export type CiFailureRetryDecision = "retry" | "wait" | "stop";
 
-/** A source SHA gets at most three signed, log-backed retries for the same failure fingerprint. */
+/** Count all verified retryable failures for the SHA, not only the latest fingerprint. */
 export async function decideCiFailureRetry(
   response: unknown,
   reader: JsonReader,
@@ -45,7 +45,22 @@ export async function decideCiFailureRetry(
   const marker = parseCiFailureMarker(originalStatusDescription(latest));
   if (!marker?.retryable) return "stop";
 
-  const statuses = getJsonArray(response, "statuses")
+  // GitHub's combined status contains only the latest status per context.
+  const history = await reader.get(
+    `repos/${targetRepository}/commits/${targetSha}/statuses?per_page=100&page=1`
+  );
+  if (!Array.isArray(history) || history.length >= 100) return "stop";
+  const latestHistorical = latestCiStatus({ statuses: history }, "CI Evidence");
+  if (
+    !latestHistorical ||
+    ["description", "target_url", "created_at", "state"].some(
+      (key) => getJsonString(latestHistorical, key) !== getJsonString(latest, key)
+    )
+  ) {
+    return "wait";
+  }
+
+  const statuses = history
     .filter(isJsonRecord)
     .filter(
       (status) =>
@@ -65,7 +80,7 @@ export async function decideCiFailureRetry(
   let failureCount = 0;
   for (const status of statuses) {
     const historical = parseCiFailureMarker(originalStatusDescription(status));
-    if (!historical?.retryable || historical.fingerprint !== marker.fingerprint) continue;
+    if (!historical?.retryable) continue;
     const runId = trustedControlRunId(getJsonString(status, "target_url"), controlRepository);
     const attempt = statusRunAttempt(status);
     if (!runId || attempt === null) return "stop";
@@ -139,7 +154,7 @@ export async function hasActiveCiEvidenceReservation(
   return Number.isFinite(updatedAt) && nowMs >= updatedAt && nowMs - updatedAt < pendingLeaseMs;
 }
 
-/** A failed CI run from an older control revision must not block validation by the current dispatcher. */
+/** Only legacy, unmarked failures may be re-evaluated after a control revision change. */
 export async function hasStaleCiEvidenceFailure(
   response: unknown,
   reader: JsonReader,
@@ -158,6 +173,7 @@ export async function hasStaleCiEvidenceFailure(
       sha: targetSha,
       context,
     }) ||
+    parseCiFailureMarker(originalStatusDescription(latest)) ||
     !/^[0-9a-f]{40}$/.test(currentControlHeadSha)
   ) {
     return false;
