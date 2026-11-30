@@ -78,6 +78,8 @@ Plugins 更名前的单次签名主体兼容及对应三条历史写入复核已
 
 Delta [事故 #87](https://github.com/fongap-labs/delta/issues/87) 已结案；三个历史 SHA 的主分支来源证明均由[审计 #45148929073](https://github.com/fongap-labs/action-worker/actions/runs/45148929073)重新签署，真实中央 CI [#45151170836](https://github.com/fongap-labs/action-worker/actions/runs/45151170836)、[#45151182855](https://github.com/fongap-labs/action-worker/actions/runs/45151182855)、[#45151185108](https://github.com/fongap-labs/action-worker/actions/runs/45151185108)均已成功补验。退出该事故专用的取消运行复核和历史 CI 派发例外；[原批准策略](https://github.com/fongap-labs/action-worker/blob/669e0ce2396698cdd46557eeeb4b701618478de5/policies/historical-main-reviews.json)与既有状态均保留供只读复核。普通历史事故审查继续遵循既有门禁，主分支 CI 拒绝过期 SHA。
 
+Plugins [#414](https://github.com/fongap-labs/plugins/issues/414)、[#417](https://github.com/fongap-labs/plugins/issues/417)、[#423](https://github.com/fongap-labs/plugins/issues/423)、[#473](https://github.com/fongap-labs/plugins/issues/473) 均已结案，九条历史复核与一条仅用于展示的合并后补验状态已分别由中央审计 [#44437477632](https://github.com/fongap-labs/action-worker/actions/runs/44437477632)、[#44442222326](https://github.com/fongap-labs/action-worker/actions/runs/44442222326)、[#44686399551](https://github.com/fongap-labs/action-worker/actions/runs/44686399551)、[#44689121207](https://github.com/fongap-labs/action-worker/actions/runs/44689121207) 签发。退出全部已结案记录及仅用于展示的补验签发路径；[原策略](https://github.com/fongap-labs/action-worker/blob/a65994093eec4edc509b0be873e59fbbd9971053/policies/historical-main-reviews.json)和原始状态历史不改写。旧 `Post-merge CI remediation` 状态仍不得用于源码信任、正式发布或部署；普通经维护者批准的历史复核机制保留，当前无待复核条目。
+
 ---
 
 ## 4. 不合法的 主分支 写入
