@@ -223,16 +223,17 @@ function safeJobUrl(value: string | undefined): string | undefined {
 
 function usefulFailureLines(log: string): string {
   const lines = log.split(/\r?\n/);
-  const annotated = lines.filter((line) =>
-    /##\[error\]|\b(?:Error|Exception|Failed|failure):|\bHTTP\s*(?:401|403|408|429|5\d\d)\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm ERR!|AssertionError/i.test(
-      line
-    ) ||
-    failureRules.some(
-      (rule) =>
-        rule.recoverability === "do_not_retry" &&
-        rule.kind !== "security_gate" &&
-        rule.pattern.test(line)
-    )
+  const annotated = lines.filter(
+    (line) =>
+      /##\[error\]|\b(?:Error|Exception|Failed|failure):|\bHTTP\s*(?:401|403|408|429|5\d\d)\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm ERR!|AssertionError/i.test(
+        line
+      ) ||
+      failureRules.some(
+        (rule) =>
+          rule.recoverability === "do_not_retry" &&
+          rule.kind !== "security_gate" &&
+          rule.pattern.test(line)
+      )
   );
   return (annotated.length ? annotated : lines.slice(-80)).join("\n");
 }
