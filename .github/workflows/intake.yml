@@ -656,9 +656,9 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-      # and dispatches are deduplicated per slot.
-      # A slot up to 12 hours late runs once: only the latest due slot of each project is dispatched,
 
+      # A slot up to 12 hours late runs once: only the latest due slot of each project is dispatched,
+      # and dispatches are deduplicated per slot.
       - name: Dispatch due scheduled tasks
         if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         env:
