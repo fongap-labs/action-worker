@@ -320,12 +320,13 @@ async function repairState(
   return "dispatch";
 }
 
-/** Retry an incomplete operational merge only after a different trusted control revision. */
+/** Retry a failed dispatch or incomplete operational merge only after a different trusted control revision. */
 export async function shouldRetryDevOperation(
   reader: GithubGet,
   controlRepository: string,
   runId: number,
-  run: unknown
+  run: unknown,
+  operation: "merge" | "dispatch" = "merge"
 ): Promise<boolean> {
   if (
     !isJsonRecord(run) ||
@@ -338,6 +339,7 @@ export async function shouldRetryDevOperation(
   ) {
     return false;
   }
+  if (operation === "dispatch" && run.conclusion !== "failure") return false;
   const current = await reader.get(`repos/${controlRepository}/branches/main`);
   const head = isJsonRecord(current) ? getJsonString(current.commit, "sha") : "";
   if (!shaPattern.test(head) || head === run.head_sha) return false;
@@ -347,13 +349,27 @@ export async function shouldRetryDevOperation(
   return (
     isJsonRecord(jobs) &&
     Array.isArray(jobs.jobs) &&
-    jobs.jobs.some(
-      (job) =>
-        isJsonRecord(job) &&
+    jobs.jobs.some((job) => {
+      if (!isJsonRecord(job) || job.status !== "completed") return false;
+      if (operation === "dispatch") {
+        return (
+          job.name === "PR Governance" &&
+          job.conclusion === "failure" &&
+          Array.isArray(job.steps) &&
+          job.steps.some(
+            (step) =>
+              isJsonRecord(step) &&
+              step.name === "Dispatch centralized CI" &&
+              step.status === "completed" &&
+              step.conclusion === "failure"
+          )
+        );
+      }
+      return (
         job.name === "Development squash merge (operational)" &&
-        job.status === "completed" &&
         ["skipped", "failure", "cancelled"].includes(getJsonString(job, "conclusion"))
-    )
+      );
+    })
   );
 }
 
@@ -548,12 +564,28 @@ export async function scanOpenPullRequests(
             }
           }
         }
+        if (action !== "in-flight" && governance?.state === "failure") {
+          action = "processed";
+          if (gate?.state === "failure" && gate.run_id === governance.run_id) {
+            const run = await reader.get(
+              `repos/${controlRepository}/actions/runs/${governance.run_id}`
+            );
+            if (
+              await shouldRetryDevOperation(
+                reader,
+                controlRepository,
+                governance.run_id,
+                run,
+                "dispatch"
+              )
+            ) {
+              action = "dispatch";
+            }
+          }
+        }
         if (action === "in-flight") {
           result.in_flight += 1;
-        } else if (
-          action === "processed" ||
-          statuses.get("Dev PR Governance")?.state === "failure"
-        ) {
+        } else if (action === "processed") {
           result.already_processed += 1;
         } else if (
           await reserveOrBlock(
