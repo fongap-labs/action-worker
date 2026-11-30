@@ -28,6 +28,10 @@ const run = {
 
 test("only a trusted completed PR publisher can select a dev audit", async () => {
   assert.equal(await completedDevMergePublisher({ get: async () => run }, control, 42), url);
+  assert.equal(
+    await completedDevMergePublisher({ get: async () => ({ ...run, run_attempt: 2 }) }, control, 42),
+    url
+  );
   for (const invalid of [
     { ...run, status: "in_progress" },
     { ...run, conclusion: "failure" },
@@ -35,7 +39,7 @@ test("only a trusted completed PR publisher can select a dev audit", async () =>
     { ...run, repository: { full_name: repository } },
     { ...run, path: ".github/workflows/intake.yml" },
     { ...run, event: "pull_request" },
-    { ...run, run_attempt: 2 },
+    { ...run, run_attempt: 0 },
   ]) {
     await assert.rejects(completedDevMergePublisher({ get: async () => invalid }, control, 42));
   }

@@ -171,6 +171,36 @@ test("verified CI evidence needs a successful control run of a publishing workfl
   );
 });
 
+test("a rerun verifies the original signed successful attempt, not the latest time window", async () => {
+  const identity = { head_sha: "b".repeat(40), event: "repository_dispatch" };
+  const original = controlRun({ ...identity, run_attempt: 1 });
+  const latest = controlRun({
+    ...identity,
+    run_attempt: 2,
+    run_started_at: "2026-10-02T14:00:00Z",
+    updated_at: "2026-10-02T14:05:00Z",
+  });
+  const response = evidenceStatus();
+  const reader = runReader([latest, original]);
+  assert.equal(await hasVerifiedCiEvidence(reader, response, noDelay), true);
+  assert.deepEqual(reader.requested, [
+    "repos/fongap-labs/action-worker/actions/runs/42",
+    "repos/fongap-labs/action-worker/actions/runs/42/attempts/1",
+  ]);
+  for (const invalid of [
+    { ...original, run_attempt: 2 },
+    { ...original, conclusion: "failure" },
+    { ...original, head_sha: "c".repeat(40) },
+    { ...original, updated_at: "2026-10-02T13:00:00Z" },
+    new Error("GitHub API returned HTTP 404."),
+  ]) {
+    assert.equal(
+      await hasVerifiedCiEvidence(runReader([latest, invalid]), response, noDelay),
+      false
+    );
+  }
+});
+
 test("signed no-CI success is a gate verdict, not proof that CI ran", async () => {
   const noCi = attestFixtureStatuses(
     {

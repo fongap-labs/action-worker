@@ -300,13 +300,48 @@ export async function hasVerifiedControlStatus(
         trace("run-not-success", { context, run_id: runId, conclusion });
         return false;
       }
-      if (!runInsideWindow(run, createdAt)) {
+      const signedAttempt = statusRunAttempt(status);
+      const currentAttempt = getJsonNumber(run, "run_attempt");
+      let publisher = run;
+      if (signedAttempt !== null && currentAttempt > 0 && currentAttempt !== signedAttempt) {
+        if (signedAttempt > currentAttempt || !getJsonString(run, "head_sha")) {
+          trace("run-attempt-mismatch", { context, run_id: runId, signedAttempt, currentAttempt });
+          return false;
+        }
+        let previous: unknown;
+        try {
+          previous = await reader.get(
+            `repos/${controlRepository}/actions/runs/${runId}/attempts/${signedAttempt}`
+          );
+        } catch (error) {
+          if (!isNotFound(error)) throw error;
+          trace("run-not-found", { context, run_id: runId, signedAttempt });
+          return false;
+        }
+        if (
+          !isJsonRecord(previous) ||
+          getJsonNumber(previous, "id") !== runId ||
+          getJsonNumber(previous, "run_attempt") !== signedAttempt ||
+          getJsonString(previous.repository, "full_name") !== controlRepository ||
+          getJsonString(previous, "path") !== getJsonString(run, "path") ||
+          getJsonString(previous, "head_branch") !== "main" ||
+          getJsonString(previous, "head_sha") !== getJsonString(run, "head_sha") ||
+          getJsonString(previous, "event") !== getJsonString(run, "event") ||
+          getJsonString(previous, "status") !== "completed" ||
+          getJsonString(previous, "conclusion") !== "success"
+        ) {
+          trace("run-attempt-mismatch", { context, run_id: runId, signedAttempt, currentAttempt });
+          return false;
+        }
+        publisher = previous;
+      }
+      if (!runInsideWindow(publisher, createdAt)) {
         trace("run-outside-window", {
           context,
           run_id: runId,
           status_created_at: getJsonString(status, "created_at"),
-          run_started_at: getJsonString(run, "run_started_at"),
-          run_updated_at: getJsonString(run, "updated_at"),
+          run_started_at: getJsonString(publisher, "run_started_at"),
+          run_updated_at: getJsonString(publisher, "updated_at"),
         });
         return false;
       }
