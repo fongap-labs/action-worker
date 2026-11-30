@@ -142,7 +142,10 @@ function makeReader(
         };
       }
       if (path === `repos/${controlRepository}/actions/runs/31`) {
-        return run(31, isCancelledGovernance ? "cancelled" : failedGovernance ? "failure" : "success");
+        return run(
+          31,
+          isCancelledGovernance ? "cancelled" : failedGovernance ? "failure" : "success"
+        );
       }
       if (path === `repos/${controlRepository}/actions/runs/32`) {
         return run(32, "success");
