@@ -50,6 +50,17 @@ test("published child packages declare runtime compatibility separately from too
   assert.deepEqual(inspectManifest("packages/.nvmrc", "24").declarations, [
     { key: "tool:node", version: "24" },
   ]);
+  for (const [path, content, key] of [
+    [".nvmrc", "lts/*", "tool:node"],
+    [".node-version", "latest", "tool:node"],
+    [".python-version", "system", "tool:python"],
+    ["package.json", '{"packageManager":"pnpm@latest"}', "tool:pnpm"],
+    ["package.json", '{"engines":{"node":"https://example.test/secret"}}', "tool:node"],
+  ] as const) {
+    const result = inspectManifest(path, content);
+    assert.deepEqual(result.declarations, [{ key, version: "unresolved" }]);
+    assert.equal(result.unsupported, 1);
+  }
 });
 
 test("npm aliases retain their real package identity and do not leak URL specifications", () => {

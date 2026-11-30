@@ -43,6 +43,7 @@ test("remediation plans bind file locations and branch snapshots without writing
     declaration("packages/app/package.json", "npm:typescript", "6.0.3"),
     declaration("packages/app/package.json", "npm:react", "18.0.0"),
     declaration("packages/app/package.json", "npm:typescript", "^6.0.3"),
+    declaration("package.json", "tool:pnpm", "unresolved"),
   ];
   const main = planDependencyRemediation(
     policy,
@@ -62,6 +63,7 @@ test("remediation plans bind file locations and branch snapshots without writing
       ["pnpm-lock", "26.13.1", "pnpm-lock.yaml"],
       ["pnpm-lock", "7.0.2", "pnpm-lock.yaml"],
       ["manual-review", "7.0.2", null],
+      ["manual-review", "11.28.5", null],
     ]
   );
   assert.equal(main.changes[0]?.blob_sha, blob);

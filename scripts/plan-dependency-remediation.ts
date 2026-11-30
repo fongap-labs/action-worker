@@ -96,6 +96,7 @@ export function planDependencyRemediation(
     };
     if (
       !declaration.version.startsWith("npm:") &&
+      declaration.version !== "unresolved" &&
       isSafePath(declaration.path) &&
       shaPattern.test(declaration.blob_sha)
     ) {
