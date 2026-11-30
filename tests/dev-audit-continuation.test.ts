@@ -29,7 +29,11 @@ const run = {
 test("only a trusted completed PR publisher can select a dev audit", async () => {
   assert.equal(await completedDevMergePublisher({ get: async () => run }, control, 42), url);
   assert.equal(
-    await completedDevMergePublisher({ get: async () => ({ ...run, run_attempt: 2 }) }, control, 42),
+    await completedDevMergePublisher(
+      { get: async () => ({ ...run, run_attempt: 2 }) },
+      control,
+      42
+    ),
     url
   );
   for (const invalid of [
