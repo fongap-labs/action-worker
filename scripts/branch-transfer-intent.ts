@@ -6,6 +6,7 @@ import {
   readCurrentTransferScope,
 } from "./ci-scope-receipt.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
@@ -168,11 +169,11 @@ export async function readTransferPlan(
   const repo = await reader.get(prefix);
   if (
     !isJsonRecord(repo) ||
-    repo.private !== false ||
+    typeof repo.private !== "boolean" ||
     repo.default_branch !== "main" ||
     repo.full_name !== repository
   ) {
-    throw new CliError("Transfer planning requires a public managed downstream repository.", 75);
+    throw new CliError("Transfer planning requires a managed downstream repository with known visibility.", 75);
   }
   const pull = await reader.get(`${prefix}/pulls/${prNumber}`);
   if (
@@ -219,6 +220,23 @@ export async function readTransferPlan(
     basisSha,
     mode,
   });
+  if (repo.private === true) {
+    if (
+      targetBranch !== "main" ||
+      !(await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, sourceSha, true))
+    ) {
+      throw new CliError("Private transfer requires an exact approved CI caller bootstrap.", 75);
+    }
+    const scope = await readCurrentTransferScope(reader, repository, prNumber, sourceSha);
+    if (
+      !scope ||
+      scope.baseSha !== baseSha ||
+      mergeTree(scope, await reader.get(`${prefix}/git/commits/${scope.mergeSha}`)) !== sourceTree
+    ) {
+      throw new CliError("Private bootstrap transfer snapshot is not ready.", 75);
+    }
+    return { kind: "direct", scope, title };
+  }
   if (baseTree === sourceTree) {
     return { kind: "noop", intent: intent("no-change", baseTree, sourceSha), title };
   }

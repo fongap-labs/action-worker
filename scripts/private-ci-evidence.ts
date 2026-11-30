@@ -186,7 +186,8 @@ export async function isApprovedPrivateCiBootstrap(
   repository: string,
   prNumber: number,
   baseSha: string,
-  headSha: string
+  headSha: string,
+  isManagedTransfer = false
 ): Promise<boolean> {
   if (
     !repositoryPattern.test(repository) ||
@@ -214,11 +215,13 @@ export async function isApprovedPrivateCiBootstrap(
     pull.base.repo.private !== true ||
     getJsonString(pull.base.repo, "full_name") !== repository ||
     getJsonString(pull.head.repo, "full_name") !== repository ||
-    getJsonString(pull.base, "ref") !== "dev" ||
+    getJsonString(pull.base, "ref") !== (isManagedTransfer ? "main" : "dev") ||
     getJsonString(pull.base, "sha") !== baseSha ||
     getJsonString(pull.head, "sha") !== headSha ||
-    !getJsonString(pull.head, "ref") ||
-    /^(?:main|dev|aw-transfer(?:\/.*)?)$/.test(getJsonString(pull.head, "ref")) ||
+    (isManagedTransfer
+      ? getJsonString(pull.head, "ref") !== "dev" || pull.draft !== false
+      : !getJsonString(pull.head, "ref") ||
+        /^(?:main|dev|aw-transfer(?:\/.*)?)$/.test(getJsonString(pull.head, "ref"))) ||
     !evaluatePrTrust(pull, [], headSha).trusted
   )
     return false;
