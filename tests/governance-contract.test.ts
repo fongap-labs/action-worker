@@ -1352,7 +1352,15 @@ test("metrics workflow delegates branch and PR orchestration to TypeScript", asy
   assert.doesNotMatch(workflow, /gh workflow run validate-ci\.yml/);
   const metricsScript = await text("scripts/manage-work-metrics.ts");
   assert.match(metricsScript, /"api",\s*"--method",\s*"GET",\s*`repos\/\$\{repository\}\/pulls`/);
-  assert.match(workflow, /node scripts\/repository-policy\.ts list pr/);
+  const readToken = updateJob.slice(
+    updateJob.indexOf("      - name: Mint control metrics read token"),
+    updateJob.indexOf("      - name: Aggregate work metrics")
+  );
+  assert.match(readToken, /repositories: \$\{\{ github\.event\.repository\.name \}\}/);
+  assert.match(readToken, /permission-actions: read/);
+  assert.match(readToken, /permission-contents: read/);
+  assert.doesNotMatch(readToken, /permission-[\w-]+: write/);
+  assert.doesNotMatch(updateJob, /node scripts\/repository-policy\.ts list pr/);
 });
 
 test("main write guard is the post-merge provenance authority", async () => {

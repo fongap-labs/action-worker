@@ -116,7 +116,13 @@ async function createBranch(): Promise<void> {
   const timestamp = new Date().toISOString();
   await writeFile("CHANGELOG.md", updateMetricsChangelog(changelog, timestamp), "utf8");
   await runCommand("git", ["add", "README.md", "CHANGELOG.md"]);
-  await runCommand("git", ["commit", "-m", "chore: update work metrics"]);
+  await runCommand("git", [
+    "commit",
+    "-m",
+    "chore: update work metrics",
+    "-m",
+    "根据已核验的中央成功运行记录更新工作指标，保留普通变更记录及合并门禁。",
+  ]);
   await runCommand("git", ["fetch", "origin", "main"]);
   await runCommand("git", ["rebase", "origin/main"]);
   await runCommand("git", ["push", "origin", branch], { env: gitPushEnv(pushToken) });
