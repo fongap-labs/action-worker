@@ -2,6 +2,28 @@ name: 手动 · 验证 Runner 隔离
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 验证类型
+        type: choice
+        options: [isolation, windows-source-capacity]
+        default: isolation
+      public_source_repository:
+        description: 公开上游仓库（owner/name）
+        type: string
+      public_source_sha:
+        description: 公开上游完整提交 SHA
+        type: string
+      checkout_name:
+        description: src 下的检出目录名
+        type: string
+      pnpm_version:
+        description: 上游要求的精确 pnpm 版本
+        type: string
+      init_arguments:
+        description: pnpm run init 的参数 JSON 数组
+        type: string
+        default: '[]'
 
 permissions: {}
 
@@ -11,7 +33,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'isolation'
     name: Prepare synthetic input on trusted runner
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -125,3 +147,119 @@ jobs:
             exit 66
           fi
           node scripts/task-runner-isolation-canary.ts finalize             "$RUNNER_TEMP/canary-input/prepare.json"             "$RUNNER_TEMP/canary-result/result.json"
+
+  windows_source_capacity:
+    name: Measure public source initialization capacity
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'windows-source-capacity'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Validate public source probe parameters
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_REPOSITORY: ${{ inputs.public_source_repository }}
+          PROBE_SHA: ${{ inputs.public_source_sha }}
+          PROBE_CHECKOUT_NAME: ${{ inputs.checkout_name }}
+          PROBE_PNPM_VERSION: ${{ inputs.pnpm_version }}
+          PROBE_INIT_ARGUMENTS: ${{ inputs.init_arguments }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:PROBE_REPOSITORY -cnotmatch '^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$' -or
+              $env:PROBE_SHA -cnotmatch '^[a-f0-9]{40}$' -or
+              $env:PROBE_CHECKOUT_NAME -cnotmatch '^[a-z][a-z0-9-]{0,31}$' -or
+              $env:PROBE_PNPM_VERSION -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw "An exact public source repository, SHA, checkout name and pnpm version are required."
+          }
+          $initArguments = ConvertFrom-Json -InputObject $env:PROBE_INIT_ARGUMENTS -NoEnumerate
+          if ($initArguments -isnot [array]) { throw "Initialization arguments must be a JSON array." }
+          foreach ($argument in $initArguments) {
+            if ($argument -isnot [string] -or $argument -cnotmatch '^--[a-zA-Z0-9_-]+(=[a-zA-Z0-9_.-]+)?$') {
+              throw "Invalid initialization argument."
+            }
+          }
+          $metadata = gh api "repos/$env:PROBE_REPOSITORY" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $metadata.private -ne $false -or $metadata.visibility -ne "public") {
+            throw "The free probe accepts public source only."
+          }
+
+      - name: Checkout pinned control source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Measure public checkout and initialization
+        shell: pwsh
+        env:
+          PROBE_REPOSITORY: ${{ inputs.public_source_repository }}
+          PROBE_SHA: ${{ inputs.public_source_sha }}
+          PROBE_CHECKOUT_NAME: ${{ inputs.checkout_name }}
+          PROBE_PNPM_VERSION: ${{ inputs.pnpm_version }}
+          PROBE_INIT_ARGUMENTS: ${{ inputs.init_arguments }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $workspace = 'C:\aw-source-probe'
+          $checkout = Join-Path $workspace "src/$env:PROBE_CHECKOUT_NAME"
+          if (Test-Path -LiteralPath $workspace) { throw "Probe requires an empty workspace." }
+          $drive = [IO.DriveInfo]::new('C:\')
+          $initialFreeBytes = $drive.AvailableFreeSpace
+          $ramBytes = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+          Write-Host "CPU logical cores: $([Environment]::ProcessorCount)"
+          Write-Host "RAM GiB: $([math]::Round($ramBytes / 1GB, 2))"
+          Write-Host "Disk total GiB: $([math]::Round($drive.TotalSize / 1GB, 2))"
+          Write-Host "Disk free before setup GiB: $([math]::Round($initialFreeBytes / 1GB, 2))"
+          $sampler = Start-Job -ScriptBlock {
+            while ($true) {
+              ([IO.DriveInfo]::new('C:\')).AvailableFreeSpace
+              Start-Sleep -Seconds 15
+            }
+          }
+          try {
+            npm install --global "pnpm@$env:PROBE_PNPM_VERSION"
+            if ($LASTEXITCODE -ne 0) { throw "Pinned pnpm installation failed." }
+            New-Item -ItemType Directory -Force -Path $checkout | Out-Null
+            git init $checkout
+            if ($LASTEXITCODE -ne 0) { throw "Git initialization failed." }
+            git -C $checkout fetch --depth=1 --no-tags "https://github.com/$env:PROBE_REPOSITORY.git" $env:PROBE_SHA
+            if ($LASTEXITCODE -ne 0) { throw "Pinned public source fetch failed." }
+            git -C $checkout checkout --detach FETCH_HEAD
+            if ($LASTEXITCODE -ne 0) { throw "Pinned public source checkout failed." }
+            $actualSha = (git -C $checkout rev-parse HEAD).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actualSha -cne $env:PROBE_SHA) { throw "Public source SHA mismatch." }
+            Write-Host "Disk free before init GiB: $([math]::Round($drive.AvailableFreeSpace / 1GB, 2))"
+            $initArguments = ConvertFrom-Json -InputObject $env:PROBE_INIT_ARGUMENTS -NoEnumerate
+            Push-Location $checkout
+            try {
+              pnpm run init @initArguments
+              if ($LASTEXITCODE -ne 0) { throw "Public source initialization failed." }
+              $actualSha = (git rev-parse HEAD).Trim()
+              if ($LASTEXITCODE -ne 0 -or $actualSha -cne $env:PROBE_SHA) { throw "Public source SHA changed during initialization." }
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            Stop-Job $sampler
+            $samples = @(Receive-Job $sampler) + @($initialFreeBytes, $drive.AvailableFreeSpace)
+            Remove-Job $sampler
+            $minimumFreeBytes = ($samples | Measure-Object -Minimum).Minimum
+            Write-Host "Disk free after init or failure GiB: $([math]::Round($drive.AvailableFreeSpace / 1GB, 2))"
+            Write-Host "Minimum sampled free disk GiB: $([math]::Round($minimumFreeBytes / 1GB, 2))"
+          }
+          Write-Host "Public source initialization succeeded; no compilation, artifacts or publication."
