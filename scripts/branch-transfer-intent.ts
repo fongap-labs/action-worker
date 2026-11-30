@@ -6,8 +6,8 @@ import {
   readCurrentTransferScope,
 } from "./ci-scope-receipt.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
-import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
+import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
 import { isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -173,7 +173,10 @@ export async function readTransferPlan(
     repo.default_branch !== "main" ||
     repo.full_name !== repository
   ) {
-    throw new CliError("Transfer planning requires a managed downstream repository with known visibility.", 75);
+    throw new CliError(
+      "Transfer planning requires a managed downstream repository with known visibility.",
+      75
+    );
   }
   const pull = await reader.get(`${prefix}/pulls/${prNumber}`);
   if (
