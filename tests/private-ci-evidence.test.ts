@@ -10,6 +10,7 @@ import {
   type PrivateCiIdentity,
   verifyPrivateCiEvidence,
 } from "../scripts/private-ci-evidence.ts";
+import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
 
 const identity: PrivateCiIdentity = {
   repository: "fongap-labs/private-example",
@@ -199,7 +200,8 @@ test("private CI accepts only the exact audited caller from a protected base SHA
           },
         },
         identity
-      )
+      ),
+      (error: unknown) => (error instanceof PrivateCiPendingError) === (status !== "completed")
     );
     assert.deepEqual(requested, [callerPath, runPath]);
   }

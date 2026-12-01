@@ -9,6 +9,7 @@ import {
   isJsonRecord,
 } from "./github-api.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
+import { isPendingPrivateCiRun, PrivateCiPendingError } from "./private-ci-wait.ts";
 import { CliError } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -92,7 +93,7 @@ function selectSuccessfulPrivateCiRun(
   runsResponse: unknown
 ): VerifiedPrivateCi {
   assertIdentity(identity);
-  if (!isJsonRecord(runsResponse)) fail();
+  if (!isJsonRecord(runsResponse) || !Array.isArray(runsResponse.workflow_runs)) fail();
   const runs = getJsonArray(runsResponse, "workflow_runs");
   if (
     typeof runsResponse.total_count !== "number" ||
@@ -103,15 +104,12 @@ function selectSuccessfulPrivateCiRun(
     fail();
   }
   const matches = runs.filter((run) => matchingRun(run, identity));
-  if (matches.length === 0) fail();
+  if (matches.length === 0) throw new PrivateCiPendingError();
   const run = matches.sort((a, b) => getJsonNumber(b, "id") - getJsonNumber(a, "id"))[0];
-  if (
-    !isJsonRecord(run) ||
-    getJsonString(run, "status") !== "completed" ||
-    getJsonString(run, "conclusion") !== "success"
-  ) {
-    fail();
-  }
+  if (!isJsonRecord(run)) fail();
+  const status = getJsonString(run, "status");
+  if (isPendingPrivateCiRun(status)) throw new PrivateCiPendingError();
+  if (status !== "completed" || getJsonString(run, "conclusion") !== "success") fail();
   const runId = getJsonNumber(run, "id");
   const runAttempt = getJsonNumber(run, "run_attempt");
   if (!Number.isSafeInteger(runAttempt) || runAttempt < 1) fail();

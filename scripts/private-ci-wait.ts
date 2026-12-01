@@ -4,6 +4,16 @@ import { CliError } from "./runtime-command.ts";
 
 type Reader = { get(path: string): Promise<unknown> };
 
+export class PrivateCiPendingError extends CliError {
+  constructor() {
+    super("Native private CI evidence is not ready.", 65);
+  }
+}
+
+export function isPendingPrivateCiRun(status: string): boolean {
+  return ["queued", "in_progress", "pending", "waiting", "requested"].includes(status);
+}
+
 const immutablePrivateEvidencePath =
   /^repos\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:git\/commits\/[a-f0-9]{40}|contents\/[^?]+\?ref=[a-f0-9]{40})$/;
 
@@ -66,9 +76,7 @@ function boundedWaitMs(error: unknown, pollMs: number, now: number): number {
     }
     return Math.max(pollMs, error.retryAfterMs ?? 0);
   }
-  // A not-yet-complete source run is a legitimate transient state.
-  // Invalid CLI input, source permissions and unexpected failures are not.
-  if (!(error instanceof CliError) || error.exitCode !== 65) throw error;
+  if (!(error instanceof PrivateCiPendingError)) throw error;
   return pollMs;
 }
 

@@ -7,6 +7,7 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
+import { isPendingPrivateCiRun, PrivateCiPendingError } from "./private-ci-wait.ts";
 import { CliError } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -79,16 +80,13 @@ function selectSuccessfulPrivateRefRun(
     fail();
   }
   const matching = runs.filter((r) => runMatches(r, identity));
-  if (matching.length < 1) fail();
+  if (matching.length < 1) throw new PrivateCiPendingError();
   const sorted = matching.sort((a, b) => getJsonNumber(b, "id") - getJsonNumber(a, "id"));
   const selected = sorted[0];
-  if (
-    !isJsonRecord(selected) ||
-    getJsonString(selected, "status") !== "completed" ||
-    getJsonString(selected, "conclusion") !== "success"
-  ) {
-    fail();
-  }
+  if (!isJsonRecord(selected)) fail();
+  const status = getJsonString(selected, "status");
+  if (isPendingPrivateCiRun(status)) throw new PrivateCiPendingError();
+  if (status !== "completed" || getJsonString(selected, "conclusion") !== "success") fail();
   const id = getJsonNumber(selected, "id");
   const attempt = getJsonNumber(selected, "run_attempt");
   if (!Number.isSafeInteger(attempt) || attempt < 1) fail();

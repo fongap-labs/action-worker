@@ -7,6 +7,7 @@ import {
   type PrivateRefIdentity,
   verifyPrivateRefEvidence,
 } from "../scripts/private-ref-evidence.ts";
+import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
 
 const identity: PrivateRefIdentity = {
   repository: "fongap-labs/private-fixture",
@@ -167,7 +168,10 @@ test("private main polling reads child jobs only after the latest exact run succ
   for (const status of ["queued", "in_progress", "completed"]) {
     run.status = status;
     run.conclusion = "failure";
-    await assert.rejects(fetchAndVerifyPrivateRef(reader, request));
+    await assert.rejects(
+      fetchAndVerifyPrivateRef(reader, request),
+      (error: unknown) => (error instanceof PrivateCiPendingError) === (status !== "completed")
+    );
   }
   assert.equal(jobReads, 0);
   run.conclusion = "success";
