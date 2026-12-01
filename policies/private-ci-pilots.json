@@ -1,4 +1,6 @@
 {
   "schema_version": 1,
-  "repositories": []
+  "repositories": [
+    "fongap-labs/internal-vault"
+  ]
 }

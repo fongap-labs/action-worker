@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
@@ -51,7 +52,7 @@ function fixture() {
   };
 }
 
-test("inactive private main policy retains a guarded source-owned template", async () => {
+test("private main policy pins guarded source-owned callers to the trusted template", async () => {
   const [text, policyText] = await Promise.all([
     readFile("templates/bridge/private-ref-ci.yml", "utf8"),
     readFile("policies/private-ref-callers.json", "utf8"),
@@ -61,7 +62,12 @@ test("inactive private main policy retains a guarded source-owned template", asy
     callers: Array<{ repository: string; path: string; sha256: string }>;
   };
   assert.equal(policy.schema_version, 1);
-  assert.deepEqual(policy.callers, []);
+  const expectedHash = createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
+  assert.equal(new Set(policy.callers.map((caller) => caller.repository)).size, policy.callers.length);
+  for (const caller of policy.callers) {
+    assert.equal(caller.path, ".github/workflows/private-ref-ci.yml");
+    assert.equal(caller.sha256, expectedHash);
+  }
   assert.ok(text.includes("push:"));
   assert.ok(text.includes("branches: [main]"));
   assert.match(text, /private-ref-\$\{\{ github\.sha \}\}/);
