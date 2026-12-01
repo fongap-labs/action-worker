@@ -137,22 +137,44 @@ test("private docs CI permits only an exact approved bridge template refresh", (
   const changes = [`M\t${path}`, "M\tCHANGELOG.md"];
 
   assert.doesNotThrow(() =>
-    verifyPrivateDocsTrees(base, head, changes, trustedBridgeSha, false, "", [], [], [
-      previousBridgeSha,
-    ])
+    verifyPrivateDocsTrees(
+      base,
+      head,
+      changes,
+      trustedBridgeSha,
+      false,
+      "",
+      [],
+      [],
+      [previousBridgeSha]
+    )
+  );
+  assert.throws(() => verifyPrivateDocsTrees(base, head, changes, trustedBridgeSha, false));
+  assert.throws(() =>
+    verifyPrivateDocsTrees(
+      base,
+      head,
+      changes,
+      "e".repeat(40),
+      false,
+      "",
+      [],
+      [],
+      [previousBridgeSha]
+    )
   );
   assert.throws(() =>
-    verifyPrivateDocsTrees(base, head, changes, trustedBridgeSha, false)
-  );
-  assert.throws(() =>
-    verifyPrivateDocsTrees(base, head, changes, "e".repeat(40), false, "", [], [], [
-      previousBridgeSha,
-    ])
-  );
-  assert.throws(() =>
-    verifyPrivateDocsTrees(base, base, changes, trustedBridgeSha, false, "", [], [], [
-      previousBridgeSha,
-    ])
+    verifyPrivateDocsTrees(
+      base,
+      base,
+      changes,
+      trustedBridgeSha,
+      false,
+      "",
+      [],
+      [],
+      [previousBridgeSha]
+    )
   );
 });
 
