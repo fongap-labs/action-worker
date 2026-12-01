@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseNativePrivateCiArgs } from "../scripts/private-ci-gate.ts";
+import { parseNativePrivateCiArgs, verifyPrivateCiSnapshot } from "../scripts/private-ci-gate.ts";
+import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
 
 const valid = [
   "fongap-labs/private-fixture",
@@ -38,4 +39,28 @@ test("native private CI CLI rejects incomplete, mutable, or malformed identities
     [...valid.slice(0, 6), "default"],
   ];
   for (const args of broken) assert.throws(() => parseNativePrivateCiArgs(args));
+});
+
+
+test("snapshot verification defers only pending evidence and never retries", async () => {
+  let calls = 0;
+  assert.deepEqual(
+    await verifyPrivateCiSnapshot(async () => {
+      calls += 1;
+      throw new PrivateCiPendingError();
+    }),
+    { pending: true }
+  );
+  assert.equal(calls, 1);
+
+  const verified = { runId: 44, runAttempt: 1 };
+  assert.deepEqual(await verifyPrivateCiSnapshot(async () => verified), { result: verified });
+
+  const failure = new Error("Private CI evidence failed.");
+  await assert.rejects(
+    verifyPrivateCiSnapshot(async () => {
+      throw failure;
+    }),
+    (caught: unknown) => caught === failure
+  );
 });
