@@ -219,7 +219,7 @@ export function verifyPrivateDocsTrees(
           !(
             entry.path === nativeCallerPath &&
             ((trustedNativeCallerSha !== "" && entry.sha === trustedNativeCallerSha) ||
-              (isRefCheck && approvedNativeCallerShas.includes(entry.sha)))
+              approvedNativeCallerShas.includes(entry.sha))
           ) &&
           !(entry.path === mainCallerPath && approvedMainCallerShas.includes(entry.sha))) ||
         paths.has(entry.path) ||
@@ -261,8 +261,10 @@ export function verifyPrivateDocsTrees(
             headEntries.some(
               (entry) =>
                 entry.path === nativeCallerPath &&
-                ((trustedNativeCallerSha !== "" && entry.sha === trustedNativeCallerSha) ||
-                  approvedNativeCallerShas.includes(entry.sha))
+                ((trustedNativeCallerSha !== "" &&
+                    entry.sha === trustedNativeCallerSha &&
+                    entry.sha !== baseEntries.find((baseEntry) => baseEntry.path === nativeCallerPath)?.sha) ||
+                  (isRefCheck && approvedNativeCallerShas.includes(entry.sha)))
             ))
         )
       );
