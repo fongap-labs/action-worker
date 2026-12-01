@@ -15,8 +15,8 @@ concurrency:
 jobs:
   verify-private-source:
     name: Private source verification
-    uses: fongap-labs/action-worker/.github/workflows/private-source-ci.yml@de881fe4c3dcc214ebee24d31b5f3c213059b9fe
+    uses: fongap-labs/action-worker/.github/workflows/private-source-ci.yml@e66e799ac5ad8af6009dba48d50168262f8529c3
     with:
       base_sha: ${{ github.event.pull_request.base.sha }}
       head_sha: ${{ github.event.pull_request.head.sha }}
-      action_worker_sha: de881fe4c3dcc214ebee24d31b5f3c213059b9fe
+      action_worker_sha: e66e799ac5ad8af6009dba48d50168262f8529c3
