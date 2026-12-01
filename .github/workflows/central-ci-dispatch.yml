@@ -439,8 +439,10 @@ jobs:
     name: Verify native private CI evidence (pilot)
     needs: prepare
     if: needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot == 'true'
+    outputs:
+      private_ci_pending: ${{ steps.verify.outputs.native_private_ci_pending }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 10
     permissions: {}
 
     steps:
@@ -484,9 +486,10 @@ jobs:
           permission-contents: read
           permission-pull-requests: read
 
-      # Observational pilot: it never checks out or executes the private repository,
-      # and cannot publish CI Evidence. The existing gate remains authoritative.
+      # This job verifies source-owned evidence only; it never checks out or executes
+      # the private repository. Only the central finalizer may publish CI Evidence.
       - name: Verify immutable source CI evidence
+        id: verify
         env:
           AW_NATIVE_PRIVATE_CI_READ_TOKEN: ${{ steps.source_read_app.outputs.token }}
           REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
@@ -496,15 +499,13 @@ jobs:
           MERGE_SHA: ${{ needs.prepare.outputs.merge_sha }}
           LINUX_SHARDS: ${{ needs.prepare.outputs.linux_shards }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
-          AW_NATIVE_PRIVATE_CI_WAIT_SECONDS: "2520"
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          # A single process retains exact-SHA evidence, queries live jobs at a
-          # conservative interval, and respects GitHub primary quota reset.
-          # Incomplete, stale or rate-limited verification never returns success.
-          node scripts/private-ci-gate.ts "$REPOSITORY" "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA" "$MERGE_SHA" "$LINUX_SHARDS" "$HAS_WINDOWS" "$TARGET_BRANCH"
+          # One bounded snapshot only. Pending source CI is resumed by its completion event;
+          # the controller runner does not poll or wait for private jobs.
+          node scripts/private-ci-gate.ts "$REPOSITORY" "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA" "$MERGE_SHA" "$LINUX_SHARDS" "$HAS_WINDOWS" "$TARGET_BRANCH" --snapshot
           echo "Private CI or exact approved caller initialization verified for this immutable PR snapshot."
 
   native-private-ref:
@@ -845,6 +846,7 @@ jobs:
           WINDOWS_DIAGNOSTIC: ${{ needs.windows.outputs.windows_diagnostic || '' }}
           NATIVE_PRIVATE_PILOT: ${{ needs.prepare.outputs.native_private_pilot }}
           NATIVE_PRIVATE_RESULT: ${{ needs['native-private-pilot'].result }}
+          NATIVE_PRIVATE_PENDING: ${{ needs['native-private-pilot'].outputs.private_ci_pending || '' }}
           NATIVE_PRIVATE_REF: ${{ needs.prepare.outputs.native_private_ref }}
           NATIVE_PRIVATE_REF_RESULT: ${{ needs['native-private-ref'].result }}
           HISTORICAL: ${{ needs.prepare.outputs.historical }}
@@ -895,6 +897,12 @@ jobs:
           elif [[ "$NATIVE_PRIVATE_PILOT" == "true" ]]; then
             if [[ "$LINUX_RESULT" != "skipped" || "$SECURITY_RESULT" != "skipped" || "$WINDOWS_RESULT" != "skipped" ]]; then
               description="Private CI isolation contract violated"
+            elif [[ "$NATIVE_PRIVATE_PENDING" == "true" && "$NATIVE_PRIVATE_RESULT" == "success" ]]; then
+              context="CI Evidence"
+              if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
+              node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending "$context" "Private CI pending; awaiting completion notification" "$RUN_URL"
+              echo "Private source CI is still running; final verification will resume on its completion event."
+              exit 0
             elif [[ "$NATIVE_PRIVATE_RESULT" == "success" ]]; then
               state=success
               description="Native private CI evidence verified"
