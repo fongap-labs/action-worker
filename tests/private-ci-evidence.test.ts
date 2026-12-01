@@ -201,7 +201,7 @@ test("private CI accepts only the exact audited caller from a protected base SHA
         },
         identity
       ),
-      (error: unknown) => (error instanceof PrivateCiPendingError) === (status !== "completed")
+      (error: unknown) => error instanceof PrivateCiPendingError === (status !== "completed")
     );
     assert.deepEqual(requested, [callerPath, runPath]);
   }
