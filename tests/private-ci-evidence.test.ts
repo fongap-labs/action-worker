@@ -474,6 +474,26 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   values.set(`${root}/compare/${baseSha}...${headSha}`, upgradeCompare);
   assert.equal(await verify(), true);
   assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
+  const pin = /private-source-ci\.yml@([a-f0-9]{40})/.exec(template)?.[1];
+  assert.ok(pin);
+  const repeatedUpgradeLog = upgradeLog.replace(
+    "## [Unreleased]\n",
+    `## [Unreleased]\n\n- 维护: 升级中央批准的私有源码持续集成调用入口至 ${pin}。\n`
+  );
+  values.set(`${root}/contents/CHANGELOG.md?ref=${baseSha}`, file("CHANGELOG.md", upgradeLog));
+  values.set(
+    `${root}/contents/CHANGELOG.md?ref=${headSha}`,
+    file("CHANGELOG.md", repeatedUpgradeLog)
+  );
+  assert.equal(await verify(), true);
+  assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
+  values.set(
+    `${root}/contents/CHANGELOG.md?ref=${headSha}`,
+    file("CHANGELOG.md", repeatedUpgradeLog.replace(pin, "f".repeat(40)))
+  );
+  assert.equal(await verify(), false);
+  values.set(`${root}/contents/CHANGELOG.md?ref=${baseSha}`, file("CHANGELOG.md", oldLog));
+  values.set(`${root}/contents/CHANGELOG.md?ref=${headSha}`, file("CHANGELOG.md", upgradeLog));
   values.set(
     `${root}/contents/${caller}?ref=${baseSha}`,
     file(caller, legacyCaller + "# modified")
