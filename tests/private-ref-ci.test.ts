@@ -6,7 +6,7 @@ import { parse } from "yaml";
 type Step = {
   name?: string;
   run?: string;
-  with?: Record<string, string | boolean>;
+  with?: Record<string, string | boolean | number>;
 };
 type Job = {
   if?: string;
@@ -29,6 +29,19 @@ test("private main CI accepts only a protected, immutable private push", async (
   assert.doesNotMatch(source, /pull_request_target|workflow_dispatch|repository_dispatch/);
   const prepare = workflow.jobs.prepare;
   assert.ok(prepare);
+  const checkout = prepare.steps.find((s) => s.name === "Checkout protected private main commit");
+  assert.equal(checkout?.with?.["fetch-depth"], 2);
+  const prWorkflow = parse(
+    await readFile(".github/workflows/private-source-ci.yml", "utf8")
+  ) as Workflow;
+  const prCheckout = prWorkflow.jobs.prepare?.steps.find(
+    (s) => s.name === "Checkout GitHub PR merge snapshot for exact parent verification"
+  );
+  assert.equal(prCheckout?.with?.["fetch-depth"], 2);
+  for (const name of ["linux", "windows", "security"]) {
+    const target = prWorkflow.jobs[name]?.steps.find((s) => s.with?.path === "target");
+    assert.equal(target?.with?.["fetch-depth"], 0);
+  }
   const serialized = source;
   for (const marker of [
     '"$EVENT" == "push"',
