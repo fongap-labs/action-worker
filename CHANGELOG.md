@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 维护: 将 app-source 私有 PR CI 可信调用模板同步到同一不可变 Action Worker 提交，并更新固定版本回归断言；为当前 CI 控制修订保留精确 base/head 审查，不放宽其他路径权限。
+
 - 维护: 为 app-source Windows CI 范围路由登记一次性控制变更审查，精确绑定 base/head SHA，不授予后续控制脚本修改权限。
 
 - 维护: 将 app-source 私有 PR CI 调用文件的新 SHA-256 加入精确批准清单；不放宽 pull_request_target、权限或不可变 Action Worker 引用检查。
