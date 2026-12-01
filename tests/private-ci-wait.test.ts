@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import {
   cacheImmutablePrivateEvidence,
+  configuredPrivateCiWait,
   waitForPrivateCiEvidence,
 } from "../scripts/private-ci-wait.ts";
 import { CliError } from "../scripts/runtime-command.ts";
@@ -120,6 +121,14 @@ test("permission denial, obsolete snapshots and malformed requests are never ret
     );
   }
   assert.equal(calls, 5);
+  assert.equal(configuredPrivateCiWait(undefined, 60_000), undefined);
+  assert.deepEqual(configuredPrivateCiWait("2400", 60_000), {
+    timeoutMs: 2_400_000,
+    pollMs: 60_000,
+  });
+  for (const value of ["0", "119", "2701", "bad"]) {
+    assert.throws(() => configuredPrivateCiWait(value, 60_000), { exitCode: 64 });
+  }
 });
 
 test("incomplete source CI past deadline stays failing and validates wait budgets", async () => {
@@ -193,4 +202,9 @@ test("CI dispatcher uses a single bounded verifier and retains private isolation
   assert.match(section, /permission-actions: read/);
   assert.match(section, /permission-contents: read/);
   assert.doesNotMatch(section, /actions\/checkout[^\n]*private/);
+  const refSection = workflow.split("  native-private-ref:\n")[1]?.split("  controller-dev-ci:\n")[0];
+  assert.ok(refSection);
+  assert.match(refSection, /AW_NATIVE_PRIVATE_CI_WAIT_SECONDS: "2400"/);
+  assert.match(refSection, /node scripts\/private-ref-gate\.ts/);
+  assert.doesNotMatch(refSection, /for attempt|sleep 60/);
 });

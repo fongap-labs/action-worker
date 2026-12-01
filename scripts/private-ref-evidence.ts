@@ -63,10 +63,9 @@ function runMatches(run: unknown, identity: PrivateRefIdentity): boolean {
   );
 }
 
-export function verifyPrivateRefEvidence(
+function selectSuccessfulPrivateRefRun(
   identity: PrivateRefIdentity,
-  runResponse: unknown,
-  jobsResponse: unknown
+  runResponse: unknown
 ): VerifiedPrivateRef {
   validateIdentity(identity);
   if (!isJsonRecord(runResponse) || !Array.isArray(runResponse.workflow_runs)) fail();
@@ -93,6 +92,15 @@ export function verifyPrivateRefEvidence(
   const id = getJsonNumber(selected, "id");
   const attempt = getJsonNumber(selected, "run_attempt");
   if (!Number.isSafeInteger(attempt) || attempt < 1) fail();
+  return { runId: id, runAttempt: attempt };
+}
+
+export function verifyPrivateRefEvidence(
+  identity: PrivateRefIdentity,
+  runResponse: unknown,
+  jobsResponse: unknown
+): VerifiedPrivateRef {
+  const { runId: id, runAttempt: attempt } = selectSuccessfulPrivateRefRun(identity, runResponse);
   if (!isJsonRecord(jobsResponse) || !Array.isArray(jobsResponse.jobs)) fail();
   const jobs = getJsonArray(jobsResponse, "jobs");
   if (
@@ -153,11 +161,14 @@ export async function fetchAndVerifyPrivateRef(
     getJsonString(repository, "default_branch") !== "main" ||
     !isJsonRecord(branch) ||
     !isJsonRecord(branch.object) ||
-    getJsonString(branch.object, "sha") !== identity.headSha ||
+    !shaPattern.test(getJsonString(branch.object, "sha")) ||
     !isJsonRecord(commit) ||
     getJsonString(commit, "sha") !== identity.headSha
   ) {
     fail();
+  }
+  if (getJsonString(branch.object, "sha") !== identity.headSha) {
+    throw new CliError("Private main CI verification snapshot is no longer current.", 75);
   }
   const parents = getJsonArray(commit, "parents");
   if (parents.length !== 1 || getJsonString(parents[0], "sha") !== identity.beforeSha) fail();
@@ -182,13 +193,9 @@ export async function fetchAndVerifyPrivateRef(
   const runs = await reader.get(
     `repos/${repo}/actions/workflows/private-ref-ci.yml/runs?event=push&head_sha=${identity.headSha}&per_page=100`
   );
-  if (!isJsonRecord(runs)) fail();
-  const matches = getJsonArray(runs, "workflow_runs")
-    .filter((run) => runMatches(run, identity))
-    .sort((a, b) => getJsonNumber(b, "id") - getJsonNumber(a, "id"));
-  if (matches.length === 0) fail();
+  const { runId } = selectSuccessfulPrivateRefRun(identity, runs);
   const jobs = await reader.get(
-    `repos/${repo}/actions/runs/${getJsonNumber(matches[0], "id")}/jobs?per_page=100&filter=latest`
+    `repos/${repo}/actions/runs/${runId}/jobs?per_page=100&filter=latest`
   );
   return verifyPrivateRefEvidence(identity, runs, jobs);
 }

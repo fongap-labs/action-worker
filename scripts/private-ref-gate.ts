@@ -1,5 +1,10 @@
 import { GithubReader } from "./github-api.ts";
 import { fetchAndVerifyPrivateRef, type PrivateRefIdentity } from "./private-ref-evidence.ts";
+import {
+  cacheImmutablePrivateEvidence,
+  configuredPrivateCiWait,
+  waitForPrivateCiEvidence,
+} from "./private-ci-wait.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -51,8 +56,12 @@ async function main(): Promise<void> {
   const token = process.env.AW_NATIVE_PRIVATE_CI_READ_TOKEN ?? "";
   if (!token) throw new CliError("Private main CI requires a scoped read token.", 77);
   const request = parsePrivateRefArgs(process.argv.slice(2));
-  const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
-  const result = await fetchAndVerifyPrivateRef(reader, request);
+  const reader = cacheImmutablePrivateEvidence(
+    new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token)
+  );
+  const verify = () => fetchAndVerifyPrivateRef(reader, request);
+  const wait = configuredPrivateCiWait(process.env.AW_NATIVE_PRIVATE_CI_WAIT_SECONDS, 60_000);
+  const result = wait ? await waitForPrivateCiEvidence(verify, wait) : await verify();
   await appendLines(process.env.GITHUB_OUTPUT, [
     "native_private_ref_verified=true",
     `native_private_ref_run_id=${result.runId}`,
