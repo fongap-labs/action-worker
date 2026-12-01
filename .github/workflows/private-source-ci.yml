@@ -21,11 +21,14 @@ jobs:
   prepare:
     name: Verify caller and trusted CI plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       linux_shards: ${{ steps.plan.outputs.linux_shards }}
       has_windows: ${{ steps.plan.outputs.has_windows }}
       is_docs_only: ${{ steps.plan.outputs.is_docs_only }}
+      full_ci_required: ${{ steps.change_tier.outputs.full_ci_required }}
+      run_linux: ${{ steps.change_tier.outputs.run_linux }}
+      run_windows: ${{ steps.change_tier.outputs.run_windows }}
       merge_sha: ${{ steps.merge.outputs.merge_sha }}
     steps:
       - name: Verify source identity and exact SHA
@@ -70,6 +73,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
+          cache: npm
+          cache-dependency-path: aw/package-lock.json
       - name: Verify trusted revisions
         shell: bash
         env:
@@ -104,11 +109,27 @@ jobs:
       - name: Resolve private CI execution plan
         id: plan
         run: node aw/scripts/private-ci-plan.ts "$GITHUB_WORKSPACE/control"
+      - name: Resolve change-based CI tier
+        id: change_tier
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          HAS_WINDOWS: ${{ steps.plan.outputs.has_windows }}
+        run: node aw/scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/merge" "$GITHUB_WORKSPACE/aw/policies" "$HAS_WINDOWS" false
+      - name: Install central fast-screen parser
+        if: steps.change_tier.outputs.full_ci_required == 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix "$GITHUB_WORKSPACE/aw"
+      - name: Fast source syntax screen
+        if: steps.change_tier.outputs.full_ci_required == 'true'
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+        run: node aw/scripts/fast-screen-target.ts "$GITHUB_WORKSPACE/merge" "$BASE_SHA" "$HEAD_SHA" true
 
   linux:
     name: Private Linux (${{ matrix.shard }})
-    needs: prepare
-    if: needs.prepare.result == 'success'
+    needs: [prepare, security]
+    if: needs.prepare.result == 'success' && needs.security.result == 'success' && (needs.prepare.outputs.run_linux == 'true' || needs.prepare.outputs.is_docs_only == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -237,8 +258,8 @@ jobs:
 
   windows:
     name: Private Windows
-    needs: prepare
-    if: needs.prepare.result == 'success' && needs.prepare.outputs.has_windows == 'true'
+    needs: [prepare, security]
+    if: needs.prepare.result == 'success' && needs.security.result == 'success' && needs.prepare.outputs.run_windows == 'true' && needs.prepare.outputs.has_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
@@ -289,3 +310,70 @@ jobs:
           if ((git -C control rev-parse HEAD).Trim() -ne $env:BASE_SHA) { throw "Control SHA mismatch." }
           & "$env:GITHUB_WORKSPACE/control/.github/scripts/central-ci.ps1" -TargetRoot "$env:GITHUB_WORKSPACE/target"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  finalize:
+    name: Private CI / Final gate
+    needs: [prepare, linux, security, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate private CI result
+        shell: bash
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          FULL_CI_REQUIRED: ${{ needs.prepare.outputs.full_ci_required }}
+          IS_DOCS_ONLY: ${{ needs.prepare.outputs.is_docs_only }}
+          HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$PREPARE_RESULT" != "success" || "$SECURITY_RESULT" != "success" ]]; then
+            echo "::error::Private CI preparation or security gate failed." >&2
+            exit 1
+          fi
+
+          case "$FULL_CI_REQUIRED" in
+            true)
+              [[ "$LINUX_RESULT" == "success" ]] || {
+                echo "::error::Full private CI requires successful Linux validation." >&2
+                exit 1
+              }
+              if [[ "$HAS_WINDOWS" == "true" ]]; then
+                [[ "$WINDOWS_RESULT" == "success" ]] || {
+                  echo "::error::Full private CI requires successful Windows validation." >&2
+                  exit 1
+                }
+              else
+                [[ "$WINDOWS_RESULT" == "skipped" ]] || {
+                  echo "::error::Windows validation ran without a trusted Windows capability." >&2
+                  exit 1
+                }
+              fi
+              ;;
+            false)
+              if [[ "$IS_DOCS_ONLY" == "true" ]]; then
+                [[ "$LINUX_RESULT" == "success" ]] || {
+                  echo "::error::Documentation-only repositories still require their baseline check." >&2
+                  exit 1
+                }
+              else
+                [[ "$LINUX_RESULT" == "skipped" ]] || {
+                  echo "::error::Fast-tier private CI must skip the Linux project suite." >&2
+                  exit 1
+                }
+              fi
+              [[ "$WINDOWS_RESULT" == "skipped" ]] || {
+                echo "::error::Fast-tier private CI must skip the Windows project suite." >&2
+                exit 1
+              }
+              ;;
+            *)
+              echo "::error::Trusted private CI execution plan is missing or invalid." >&2
+              exit 1
+              ;;
+          esac
+
+          echo "Private CI merge gate passed."
