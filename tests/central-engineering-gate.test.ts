@@ -186,6 +186,49 @@ test("private source workflow pins require an exact reviewed blob and never acce
   );
 });
 
+test("private Windows control reviews bind an existing launcher to exact private revisions", () => {
+  const repository = "fongap-labs/private-fixture";
+  const base = "a".repeat(40);
+  const head = "b".repeat(40);
+  const review = {
+    repository,
+    base_sha: base,
+    head_sha: head,
+    reason: "Reviewed exact Windows launcher revision for independent builds.",
+  };
+  const reviewed = parseOwnershipPolicy({ ...policy, private_windows_control_reviews: [review] });
+  const path = ".github/scripts/central-ci.ps1";
+  const changes: ChangedFile[] = [{ status: "M", path }];
+  const check = (revision?: { base: string; head: string }, repo = repository) =>
+    inspectEngineeringOwnership(reviewed, repo, changes, readFile, template, revision);
+  assert.deepEqual(check({ base, head }), []);
+  for (const revision of [undefined, { base: head, head }, { base, head: base }]) {
+    assert.equal(check(revision)[0]?.code, "project-owned-ci-control-modified");
+  }
+  assert.equal(
+    check({ base, head }, "fongap-labs/other")[0]?.code,
+    "project-owned-ci-control-modified"
+  );
+  assert.deepEqual(
+    inspectEngineeringOwnership(
+      reviewed,
+      repository,
+      [
+        { status: "A", path },
+        { status: "M", path: ".github/scripts/central-ci.sh" },
+      ],
+      readFile,
+      template,
+      { base, head }
+    ).map((finding) => finding.code),
+    ["new-local-ci-runner", "project-owned-ci-control-modified"]
+  );
+  assert.throws(
+    () => parseOwnershipPolicy({ ...policy, private_windows_control_reviews: [review, review] }),
+    /Duplicate private Windows control review/
+  );
+});
+
 test("private workflow pins reject duplicate, invalid and overlapping ownership", () => {
   const pin = pinnedPolicy.private_workflow_pins[0];
   assert.ok(pin);

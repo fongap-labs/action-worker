@@ -39,5 +39,13 @@
       "reason": "Infrastructure shell tests require root and Docker in their project environment."
     }
   ],
-  "private_workflow_pins": []
+  "private_workflow_pins": [],
+  "private_windows_control_reviews": [
+    {
+      "repository": "fongap-labs/app-source",
+      "base_sha": "68ce7064d869f95f788516041f6728eb0aff9b74",
+      "head_sha": "bd0e532647bdec920c06c0e30168359629073d8e",
+      "reason": "Review existing Windows launcher scope update only; all other ownership, source CI and merge checks remain mandatory."
+    }
+  ]
 }

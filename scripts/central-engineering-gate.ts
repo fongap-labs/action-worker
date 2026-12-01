@@ -109,11 +109,18 @@ export function filterVerifiedPluginNameOnlyChanges(
 
 type LocalException = { repository: string; path_prefix: string; reason: string };
 type PrivateWorkflowPin = { repository: string; path: string; blob_sha: string; reason: string };
+type PrivateWindowsControlReview = {
+  repository: string;
+  base_sha: string;
+  head_sha: string;
+  reason: string;
+};
 export type OwnershipPolicy = {
   schema_version: 1;
   control_repository: string;
   workflow_templates: Record<string, string>;
   private_workflow_pins: PrivateWorkflowPin[];
+  private_windows_control_reviews?: PrivateWindowsControlReview[];
   local_test_exceptions: LocalException[];
 };
 export type OwnershipFinding = { code: string; path: string };
@@ -139,7 +146,12 @@ export function parseOwnershipPolicy(value: unknown): OwnershipPolicy {
     !record(value.workflow_templates) ||
     !Array.isArray(value.private_workflow_pins) ||
     !Array.isArray(value.local_test_exceptions) ||
-    Object.keys(value).sort().join(",") !==
+    (value.private_windows_control_reviews !== undefined &&
+      !Array.isArray(value.private_windows_control_reviews)) ||
+    Object.keys(value)
+      .filter((key) => key !== "private_windows_control_reviews")
+      .sort()
+      .join(",") !==
       "control_repository,local_test_exceptions,private_workflow_pins,schema_version,workflow_templates"
   ) {
     throw new CliError("Invalid central engineering ownership policy.", 65);
@@ -186,6 +198,38 @@ export function parseOwnershipPolicy(value: unknown): OwnershipPolicy {
       reason: entry.reason,
     });
   }
+  const windowsReviews: PrivateWindowsControlReview[] = [];
+  const reviewedRevisions = new Set<string>();
+  for (const entry of value.private_windows_control_reviews ?? []) {
+    if (
+      !record(entry) ||
+      Object.keys(entry).sort().join(",") !== "base_sha,head_sha,reason,repository" ||
+      typeof entry.repository !== "string" ||
+      !repositoryName.test(entry.repository) ||
+      entry.repository === value.control_repository ||
+      typeof entry.base_sha !== "string" ||
+      !shaPattern.test(entry.base_sha) ||
+      typeof entry.head_sha !== "string" ||
+      !shaPattern.test(entry.head_sha) ||
+      entry.base_sha === entry.head_sha ||
+      typeof entry.reason !== "string" ||
+      entry.reason.trim().length < 12 ||
+      entry.reason.length > 250
+    ) {
+      throw new CliError("Invalid private Windows control review.", 65);
+    }
+    const key = entry.repository + "/" + entry.base_sha + "/" + entry.head_sha;
+    if (reviewedRevisions.has(key)) {
+      throw new CliError("Duplicate private Windows control review.", 65);
+    }
+    reviewedRevisions.add(key);
+    windowsReviews.push({
+      repository: entry.repository,
+      base_sha: entry.base_sha,
+      head_sha: entry.head_sha,
+      reason: entry.reason,
+    });
+  }
   const seen = new Set<string>();
   const exceptions: LocalException[] = [];
   for (const entry of value.local_test_exceptions) {
@@ -217,6 +261,7 @@ export function parseOwnershipPolicy(value: unknown): OwnershipPolicy {
     control_repository: value.control_repository as string,
     workflow_templates: templates as Record<string, string>,
     private_workflow_pins: privatePins,
+    private_windows_control_reviews: windowsReviews,
     local_test_exceptions: exceptions,
   };
 }
@@ -226,11 +271,20 @@ export function inspectEngineeringOwnership(
   repository: string,
   changes: readonly ChangedFile[],
   readChangedFile: (path: string) => string,
-  readTrustedTemplate: (path: string) => string
+  readTrustedTemplate: (path: string) => string,
+  privateRevision?: { base: string; head: string }
 ): OwnershipFinding[] {
   if (!repositoryName.test(repository)) throw new CliError("Invalid target repository.", 65);
   if (repository === policy.control_repository) return [];
   const findings: OwnershipFinding[] = [];
+  const hasReviewedWindowsControl =
+    privateRevision !== undefined &&
+    (policy.private_windows_control_reviews ?? []).some(
+      (review) =>
+        review.repository === repository &&
+        review.base_sha === privateRevision.base &&
+        review.head_sha === privateRevision.head
+    );
   for (const change of changes) {
     const { status, path } = change;
     if (!safePath.test(path) || !["A", "M", "T", "D"].includes(status)) {
@@ -270,7 +324,11 @@ export function inspectEngineeringOwnership(
         path
       )
     ) {
-      findings.push({ code: "project-owned-ci-control-modified", path });
+      if (
+        !(hasReviewedWindowsControl && status === "M" && path === ".github/scripts/central-ci.ps1")
+      ) {
+        findings.push({ code: "project-owned-ci-control-modified", path });
+      }
     }
     if (status !== "A") continue; // Historic local suites are migration debt, not a permanent exemption.
     if (
@@ -399,7 +457,8 @@ export function runOwnershipGate(
     repository,
     reviewedChanges,
     (path) => git(root, ["show", head + ":" + path]),
-    (path) => readFileSync(join(controlRoot, path), "utf8")
+    (path) => readFileSync(join(controlRoot, path), "utf8"),
+    process.env.TARGET_PRIVATE === "true" ? { base, head } : undefined
   );
   if (findings.length > 0) {
     const detail =
