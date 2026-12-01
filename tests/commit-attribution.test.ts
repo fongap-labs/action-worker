@@ -196,6 +196,42 @@ test("skips merge commits whose subject names the merged branch", async (context
   await assertAttributionFree("chore: fix readme wording", base, head, root, policyDir);
 });
 
+test("excludes commits already reachable from the current target branch but still checks task commits", async (context) => {
+  const { root, base, human } = await fixture(context);
+  const mergedBase = await commit(root, "feat: merged main change", human);
+  await git(root, ["branch", "current-base", mergedBase], identityEnv(human));
+  await git(root, ["switch", "-q", "-c", "fix/current-base"], identityEnv(human));
+
+  const validHead = await commit(root, "fix: update task behavior\n\n修复当前任务行为。", human);
+  await assertAttributionFree(
+    "fix: update task behavior",
+    base,
+    validHead,
+    root,
+    policyDir,
+    false,
+    mergedBase
+  );
+  await assert.rejects(
+    assertAttributionFree("fix: update task behavior", base, validHead, root, policyDir),
+    /requires a blank line and a Chinese explanatory body/
+  );
+
+  const invalidHead = await commit(root, "fix: invalid task message", human);
+  await assert.rejects(
+    assertAttributionFree(
+      "fix: update task behavior",
+      base,
+      invalidHead,
+      root,
+      policyDir,
+      false,
+      mergedBase
+    ),
+    /requires a blank line and a Chinese explanatory body/
+  );
+});
+
 test("blocks widened model names in trailers and identities, but allows them in prose", async (context) => {
   const { root, base, human } = await fixture(context);
   const prose = await commit(
