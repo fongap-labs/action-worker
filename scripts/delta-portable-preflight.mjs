@@ -26,6 +26,7 @@ function readText(root, relativePath, code) {
 
 /** @param {string} root @param {string} relativePath @param {string} code @returns {Record<string, unknown>} */
 function readJson(root, relativePath, code) {
+  /** @type {unknown} */
   let parsed;
   try {
     parsed = JSON.parse(readText(root, relativePath, code));
