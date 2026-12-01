@@ -84,7 +84,9 @@ async function originalPrivateDocsFailure(
   ) {
     return latest;
   }
-  const history = await reader.get(`repos/${repository}/commits/${sha}/statuses?per_page=100&page=1`);
+  const history = await reader.get(
+    `repos/${repository}/commits/${sha}/statuses?per_page=100&page=1`
+  );
   if (!Array.isArray(history) || history.length >= 100) return latest;
   const ciStatuses = history
     .filter(isJsonRecord)
