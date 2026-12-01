@@ -27,4 +27,12 @@ test("central CI cleanup uses the pinned head and preserves merged revisions", (
   const section = cleanup.slice(cleanup.indexOf("  central-ci:"));
   assert.match(section, /if: needs\.validate\.outputs\.merged != 'true'/);
   assert.match(section, /cancel-in-progress: true/);
+  assert.match(
+    section,
+    /target_branch == 'main' \|\| needs\.validate\.outputs\.target_branch == 'dev'/
+  );
+  assert.ok(section.includes("${{ needs.validate.outputs.target_branch == 'dev' && '-dev' || '' }}"));
+  assert.ok(ci.includes("${{ github.event.client_payload.target_branch == 'dev' && '-dev' || '' }}"));
+  assert.match(cleanup, /target_branch="\$\(jq -r '\.base\.ref'/);
+  assert.equal(cleanup.match(/gh api "repos\/\$REPOSITORY\/pulls\/\$PR_NUMBER"/g)?.length, 1);
 });

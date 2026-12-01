@@ -16,6 +16,7 @@ jobs:
       pr_number: ${{ steps.payload.outputs.pr_number }}
       head_sha: ${{ steps.closed.outputs.head_sha }}
       merged: ${{ steps.closed.outputs.merged }}
+      target_branch: ${{ steps.closed.outputs.target_branch }}
 
     steps:
       - name: Checkout control plane
@@ -65,13 +66,24 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          state="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.state')"
+          pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+          state="$(jq -r '.state' <<< "$pull")"
           [ "$state" = "closed" ] || {
             echo "::error::Cancellation target is not closed: $REPOSITORY#$PR_NUMBER" >&2
             exit 65
           }
-          echo "merged=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.merged')" >> "$GITHUB_OUTPUT"
-          echo "head_sha=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')" >> "$GITHUB_OUTPUT"
+          merged="$(jq -r '.merged' <<< "$pull")"
+          head_sha="$(jq -r '.head.sha' <<< "$pull")"
+          target_branch="$(jq -r '.base.ref' <<< "$pull")"
+          [[ "$merged" == true || "$merged" == false ]] || exit 65
+          [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || exit 65
+          case "$target_branch" in
+            main|dev) ;;
+            *) target_branch=unsupported ;;
+          esac
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          echo "target_branch=$target_branch" >> "$GITHUB_OUTPUT"
 
   # A merged pull request keeps its governance run: the Main Write Guard proves the main write
   # from the PR Governance status on the merged head, so cancelling the run on merge left that
@@ -112,11 +124,11 @@ jobs:
   central-ci:
     name: Cancel Central CI
     needs: validate
-    if: needs.validate.outputs.merged != 'true'
+    if: needs.validate.outputs.merged != 'true' && (needs.validate.outputs.target_branch == 'main' || needs.validate.outputs.target_branch == 'dev')
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     concurrency:
-      group: central-ci-${{ needs.validate.outputs.repository }}-${{ needs.validate.outputs.head_sha }}
+      group: central-ci-${{ needs.validate.outputs.repository }}-${{ needs.validate.outputs.head_sha }}${{ needs.validate.outputs.target_branch == 'dev' && '-dev' || '' }}
       cancel-in-progress: true
     steps:
       - env:
