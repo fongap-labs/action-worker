@@ -54,7 +54,11 @@ test("Delta portable source preflight runs before the expensive release build", 
   assert.match(windows, /'portable-source-preflight' \\{ 120 \\}/);
   assert.match(windows, /failure_code=/);
   assert.match(windows, /DELTA_PORTABLE_VERSION_RECORD_MISMATCH/);
-  assert.match(sandbox, /'toolchain-preflight', 'product-policy', 'portable-source-preflight', 'release-build'/);
+  assert.ok(
+    sandbox.includes(
+      "'toolchain-preflight', 'product-policy', 'portable-source-preflight', 'release-build'",
+    ),
+  );
   assert.match(sandbox, /'product-policy', 'portable-source-preflight', 'release-privacy'/);
 });
 
