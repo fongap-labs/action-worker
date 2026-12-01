@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { isPrivateCiCompletionWake } from "../scripts/dispatch-central-ci.ts";
 
 const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
 const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
@@ -334,4 +335,16 @@ test("controller dev reuses full self CI, without secrets or a second merge writ
   assert.match(self, /workflow_call:/);
   assert.match(self, /inputs\.dev_merge_sha == '' && github\.event_name == 'pull_request'/);
   assert.match(self, /Require private inventory validation before controller contract changes/);
+});
+
+
+test("private CI completion wake bypasses only the active reservation, not evidence verification", () => {
+  assert.equal(isPrivateCiCompletionWake("private-ci-completed-123-45-67890-1"), true);
+  assert.equal(isPrivateCiCompletionWake("private-ci-completed-123-45-67890-0"), false);
+  assert.equal(isPrivateCiCompletionWake("pr-123-45"), false);
+  assert.ok(dispatcher.includes("const privateCiCompletionWake = isPrivateCiCompletionWake(requestId)"));
+  assert.ok(dispatcher.includes("!privateCiCompletionWake"));
+  assert.ok(dispatcher.includes("hasActiveCiEvidenceReservation"));
+  assert.ok(dispatcher.includes("hasUnresolvedCiEvidenceFailure"));
+  assert.ok(dispatcher.includes("hasVerifiedCiEvidence"));
 });
