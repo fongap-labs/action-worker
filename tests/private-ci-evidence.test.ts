@@ -185,6 +185,25 @@ test("private CI accepts only the exact audited caller from a protected base SHA
     runAttempt: 1,
   });
 
+  for (const status of ["queued", "in_progress", "completed"]) {
+    const pending = fixture().runs;
+    pending.workflow_runs[0]!.status = status;
+    pending.workflow_runs[0]!.conclusion = "failure";
+    const requested: string[] = [];
+    await assert.rejects(
+      fetchAndVerifyPrivateCiEvidence(
+        {
+          get: async (path: string): Promise<unknown> => {
+            requested.push(path);
+            return path === runPath ? pending : responses.get(path);
+          },
+        },
+        identity
+      )
+    );
+    assert.deepEqual(requested, [callerPath, runPath]);
+  }
+
   for (const invalid of [
     { ...caller, content: Buffer.from(`${callerContent}# altered`).toString("base64") },
     { ...caller, path: ".github/workflows/unknown.yml" },
