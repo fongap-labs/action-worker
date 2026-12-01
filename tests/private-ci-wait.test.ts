@@ -5,6 +5,7 @@ import { GithubHttpError } from "../scripts/github-api.ts";
 import {
   cacheImmutablePrivateEvidence,
   configuredPrivateCiWait,
+  PrivateCiPendingError,
   waitForPrivateCiEvidence,
 } from "../scripts/private-ci-wait.ts";
 import { CliError } from "../scripts/runtime-command.ts";
@@ -16,8 +17,7 @@ test("one bounded process waits for all source-owned jobs without weakening verd
   const result = await waitForPrivateCiEvidence(
     async () => {
       checks += 1;
-      if (checks < 4)
-        throw new CliError("Private source CI evidence is absent, stale or incomplete.", 65);
+      if (checks < 4) throw new PrivateCiPendingError();
       return { runId: 44, attempt: 1 };
     },
     {
@@ -100,6 +100,7 @@ test("permission denial, obsolete snapshots and malformed requests are never ret
     new GithubHttpError(403, undefined, { kind: "permission" }),
     new GithubHttpError(404),
     new CliError("Invalid verified identity", 64),
+    new CliError("Private CI evidence is absent, stale or incomplete.", 65),
     new CliError("Private CI verification snapshot is no longer current.", 75),
     new Error("Unexpected parser failure"),
   ]) {
@@ -120,7 +121,7 @@ test("permission denial, obsolete snapshots and malformed requests are never ret
       (caught: unknown) => caught === error
     );
   }
-  assert.equal(calls, 5);
+  assert.equal(calls, 6);
   assert.equal(configuredPrivateCiWait(undefined, 60_000), undefined);
   assert.deepEqual(configuredPrivateCiWait("2400", 60_000), {
     timeoutMs: 2_400_000,
@@ -138,7 +139,7 @@ test("incomplete source CI past deadline stays failing and validates wait budget
     waitForPrivateCiEvidence(
       async () => {
         calls++;
-        throw new CliError("Source run pending", 65);
+        throw new PrivateCiPendingError();
       },
       {
         timeoutMs: 190_000,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
 import {
   fetchAndVerifyPrivateRef,
   type PrivateRefIdentity,
@@ -167,7 +168,10 @@ test("private main polling reads child jobs only after the latest exact run succ
   for (const status of ["queued", "in_progress", "completed"]) {
     run.status = status;
     run.conclusion = "failure";
-    await assert.rejects(fetchAndVerifyPrivateRef(reader, request));
+    await assert.rejects(
+      fetchAndVerifyPrivateRef(reader, request),
+      (error: unknown) => error instanceof PrivateCiPendingError === (status !== "completed")
+    );
   }
   assert.equal(jobReads, 0);
   run.conclusion = "success";
