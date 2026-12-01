@@ -14,6 +14,24 @@ test("CI contract job reuses trusted lockfile-scoped npm cache", () => {
   assert.match(contract, /node-version: \$\{\{ steps\.runtime\.outputs\.node \}\}\s+cache: npm/);
   assert.match(staticJob, /node-version: \$\{\{ steps\.runtime\.outputs\.node \}\}\s+cache: npm/);
   assert.doesNotMatch(contract, /restore-keys:/);
+  const downstream = workflow.slice(
+    workflow.indexOf("  downstream-compatibility:"),
+    workflow.indexOf("  validate-merge:")
+  );
+  const detect = downstream.indexOf("Detect central CI contract changes");
+  const install = downstream.indexOf("Install deterministic contract tools");
+  assert.ok(detect >= 0 && detect < install);
+  assert.ok(
+    downstream.includes(
+      "Install deterministic contract tools\n        if: steps.ci_manifest_delta.outputs.release_required == 'true' || steps.ci_manifest_delta.outputs.required == 'true'"
+    )
+  );
+  assert.equal(downstream.split("git diff --name-only --no-renames").length, 2);
+  assert.ok(
+    downstream.includes(
+      "Compare affected public downstream declarations\n        if: steps.ci_manifest_delta.outputs.release_required == 'true'"
+    )
+  );
 });
 
 test("npm cache does not replace any contract verification or install", () => {
