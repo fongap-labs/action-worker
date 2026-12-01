@@ -118,7 +118,7 @@ jobs:
         run: node aw/scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/merge" "$GITHUB_WORKSPACE/aw/policies" "$HAS_WINDOWS" false
       - name: Install central fast-screen parser
         if: steps.change_tier.outputs.full_ci_required == 'true'
-        run: npm ci --ignore-scripts --no-audit --no-fund --omit=optional --prefix "$GITHUB_WORKSPACE/aw"
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix "$GITHUB_WORKSPACE/aw"
       - name: Fast source syntax screen
         if: steps.change_tier.outputs.full_ci_required == 'true'
         env:
