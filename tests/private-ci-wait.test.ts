@@ -190,14 +190,19 @@ test("commit-bound source objects are cached; live PR and CI evidence never is",
   assert.equal(calls.length, 10);
 });
 
-test("CI dispatcher uses a single bounded verifier and retains private isolation", () => {
+test("private PR CI snapshots once and resumes on source completion", () => {
   const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
   const section = workflow
     .split("  native-private-pilot:\n")[1]
     ?.split("  native-private-ref:\n")[0];
   assert.ok(section);
-  assert.match(section, /timeout-minutes: 50/);
-  assert.match(section, /AW_NATIVE_PRIVATE_CI_WAIT_SECONDS: "2520"/);
+  assert.match(section, /timeout-minutes: 10/);
+  assert.match(section, /id: verify/);
+  assert.match(section, /--snapshot/);
+  assert.doesNotMatch(section, /AW_NATIVE_PRIVATE_CI_WAIT_SECONDS/);
+  assert.ok(section.includes("private_ci_pending: ${{ steps.verify.outputs.native_private_ci_pending }}"));
+  assert.match(workflow, /NATIVE_PRIVATE_PENDING:.*private_ci_pending/);
+  assert.match(workflow, /Private CI pending; awaiting completion notification/);
   assert.match(section, /node scripts\/private-ci-gate\.ts/);
   assert.doesNotMatch(section, /for attempt in \{1\.\.16\}/);
   assert.match(section, /permission-actions: read/);
