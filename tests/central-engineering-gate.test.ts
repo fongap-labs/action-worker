@@ -200,8 +200,14 @@ test("reviewed npm bootstrap only accepts the pinned launcher with an added lock
   assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, changes, true), [lock]);
   assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, [launcher], true), [launcher]);
   assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, changes, false), changes);
-  assert.deepEqual(filterReviewedNpmLockBootstrap(repository, "a".repeat(40), changes, true), changes);
-  assert.deepEqual(filterReviewedNpmLockBootstrap("fongap-labs/other", base, changes, true), changes);
+  assert.deepEqual(
+    filterReviewedNpmLockBootstrap(repository, "a".repeat(40), changes, true),
+    changes
+  );
+  assert.deepEqual(
+    filterReviewedNpmLockBootstrap("fongap-labs/other", base, changes, true),
+    changes
+  );
   const modified = [{ ...launcher, sha: "b".repeat(40) }, lock];
   assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, modified, true), modified);
 });
