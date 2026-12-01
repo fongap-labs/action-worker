@@ -73,10 +73,26 @@ test("both sandbox jobs resolve versions after the trusted checkout and before s
       (step) => step.name === "Materialize current central security worktree"
     );
     const pin = steps.findIndex((step) => step.name === "Pin central test pack");
-    const control = steps.findIndex((step) => step.name === "Checkout public trusted CI control");
+    const control = steps.findIndex((step) => step.name === "Materialize pinned target CI control");
     const runtime = steps.findIndex((step) => step.id === "runtime");
     const node = steps.findIndex((step) => step.name === "Setup Node");
     assert.ok(control >= 0 && pack > control && checkout > pack && runtime > checkout);
+    assert.equal(steps[control]?.["working-directory"], "target");
+    assert.ok(
+      steps[control]?.run?.includes(
+        '[[ "$CONTROL_SHA" == "$BASE_SHA" || "$CONTROL_SHA" == "$HEAD_SHA" ]]'
+      )
+    );
+    assert.ok(
+      steps[control]?.run?.includes('git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"')
+    );
+    assert.ok(
+      steps[control]?.run?.includes('[[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]')
+    );
+    assert.equal(
+      steps.some((step) => step.with?.path === "ci-control"),
+      false
+    );
     assert.ok(node > runtime && pin > node);
     assert.equal(steps[pack]?.with?.ref, "${{ github.sha }}");
     assert.equal(steps[pack]?.with?.["fetch-depth"], 0);

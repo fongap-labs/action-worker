@@ -135,27 +135,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Checkout private trusted CI control
-        if: inputs.is_private == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.control_ref }}
-          token: ${{ steps.private_read.outputs.token }}
-          path: ci-control
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Checkout public trusted CI control
-        if: inputs.is_private != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.control_ref }}
-          token: ${{ github.token }}
-          path: ci-control
-          fetch-depth: 1
-          persist-credentials: false
+      - name: Materialize pinned target CI control
+        shell: bash
+        working-directory: target
+        env:
+          CONTROL_SHA: ${{ inputs.control_ref }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$CONTROL_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$PR_NUMBER" == "0" ]]; then
+            [[ "$CONTROL_SHA" == "$HEAD_SHA" ]]
+          else
+            [[ "$CONTROL_SHA" == "$BASE_SHA" || "$CONTROL_SHA" == "$HEAD_SHA" ]]
+          fi
+          [[ "$(git rev-parse --verify "$CONTROL_SHA^{commit}")" == "$CONTROL_SHA" ]]
+          git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"
+          [[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]
 
       - name: Checkout central test pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -606,27 +604,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Checkout private trusted CI control
-        if: inputs.is_private == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.control_ref }}
-          token: ${{ steps.private_read.outputs.token }}
-          path: ci-control
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Checkout public trusted CI control
-        if: inputs.is_private != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.control_ref }}
-          token: ${{ github.token }}
-          path: ci-control
-          fetch-depth: 1
-          persist-credentials: false
+      - name: Materialize pinned target CI control
+        shell: bash
+        working-directory: target
+        env:
+          CONTROL_SHA: ${{ inputs.control_ref }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$CONTROL_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$PR_NUMBER" == "0" ]]; then
+            [[ "$CONTROL_SHA" == "$HEAD_SHA" ]]
+          else
+            [[ "$CONTROL_SHA" == "$BASE_SHA" || "$CONTROL_SHA" == "$HEAD_SHA" ]]
+          fi
+          [[ "$(git rev-parse --verify "$CONTROL_SHA^{commit}")" == "$CONTROL_SHA" ]]
+          git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"
+          [[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]
 
       - name: Checkout central test pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
