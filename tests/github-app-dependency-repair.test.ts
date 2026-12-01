@@ -9,6 +9,7 @@ type Step = {
   uses?: string;
   env?: Record<string, string>;
   run?: string;
+  "working-directory"?: string;
   if?: string;
   with?: Record<string, string>;
 };
@@ -44,6 +45,9 @@ test("dependency repair isolates reads, publishing and sandbox source checkout",
     "${{ secrets.AW_CHECKOUT_TOKEN }}"
   );
 
+  const scope = inJob("publish", "Resolve dependency repair publish scope");
+  assert.equal(scope["working-directory"], "control");
+  assert.equal(scope.run, "node scripts/resolve-github-api-scope.ts pr");
   const pubRead = inJob("publish", "Mint dependency repair publish read token");
   const pubPush = inJob("publish", "Mint dependency repair publish push token");
   assert.equal(pubRead.with?.["permission-contents"], "read");

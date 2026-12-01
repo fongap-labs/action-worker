@@ -302,6 +302,51 @@ export async function needsDependencyRepair(
   return selectDependencyRepair(manifest, facts) !== null;
 }
 
+export async function shouldRetryDependencyPublish(
+  repair: StatusFact | undefined,
+  reader: GithubGet,
+  controlRepository: string
+): Promise<boolean> {
+  if (!repair) return true;
+  if (repair.state !== "failure") return false;
+  const run = await reader.get(`repos/${controlRepository}/actions/runs/${repair.run_id}`);
+  if (
+    !isJsonRecord(run) ||
+    run.id !== repair.run_id ||
+    getJsonString(run.repository, "full_name") !== controlRepository ||
+    run.head_branch !== "main" ||
+    run.event !== "repository_dispatch" ||
+    run.path !== ".github/workflows/dependency-repair-dispatch.yml" ||
+    run.status !== "completed" ||
+    run.conclusion !== "failure" ||
+    !shaPattern.test(getJsonString(run, "head_sha"))
+  ) {
+    return false;
+  }
+  const current = await reader.get(`repos/${controlRepository}/branches/main`);
+  const head = isJsonRecord(current) ? getJsonString(current.commit, "sha") : "";
+  if (!shaPattern.test(head) || head === run.head_sha) return false;
+  const jobs = await reader.get(
+    `repos/${controlRepository}/actions/runs/${repair.run_id}/jobs?per_page=100`
+  );
+  if (!isJsonRecord(jobs) || !Array.isArray(jobs.jobs)) return false;
+  return jobs.jobs.some(
+    (job) =>
+      isJsonRecord(job) &&
+      job.name === "Publish dependency repair" &&
+      job.status === "completed" &&
+      job.conclusion === "failure" &&
+      Array.isArray(job.steps) &&
+      job.steps.some(
+        (step) =>
+          isJsonRecord(step) &&
+          step.name === "Resolve dependency repair publish scope" &&
+          step.status === "completed" &&
+          step.conclusion === "failure"
+      )
+  );
+}
+
 async function repairState(
   statuses: Map<string, StatusFact>,
   reader: GithubGet,
@@ -656,8 +701,12 @@ export async function scanOpenPullRequests(
         statuses.get("PR Governance")?.state === "failure" &&
         statuses.get("CI Evidence")?.state === "failure" &&
         statuses.get("validate-merge")?.state === "failure" &&
-        !statuses.has("Dependency Repair") &&
-        (await needsDependencyRepair(reader, repository, pull.number, pull.headSha))
+        (await needsDependencyRepair(reader, repository, pull.number, pull.headSha)) &&
+        (await shouldRetryDependencyPublish(
+          statuses.get("Dependency Repair"),
+          reader,
+          controlRepository
+        ))
       ) {
         if (
           await reserveOrBlock(
