@@ -8,16 +8,20 @@ name: Notify Action Worker
 #   pull request closed                      -> cancel-pr-work
 #   push to main                             -> run-intake (central CI, main write attestation,
 #                                               changed task projects and automatic deploys)
+#   private source CI completed              -> run-pr-governance (re-verify exact PR snapshot)
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, closed]
+  workflow_run:
+    workflows: ["Private source CI"]
+    types: [completed]
   push:
     branches: [main]
 
 permissions: {}
 
 concurrency:
-  group: notify-action-worker-${{ github.event.pull_request.number || github.ref }}
+  group: notify-action-worker-${{ github.event.pull_request.number || github.event.workflow_run.id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -301,3 +305,66 @@ jobs:
           }
 
           dispatch_with_diagnostics '{"event_type":"run-intake"}'
+
+  private-ci-completed:
+    name: Resume governance after private CI completion
+    if: github.event_name == 'workflow_run'
+    # Metadata-only wake-up: never check out or execute private source code.
+    runs-on: ${{ fromJSON(vars.AW_DISPATCH_RUNS_ON || '"ubuntu-24.04"') }}
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+
+    steps:
+      - name: Dispatch a fresh central verification for the exact current PR
+        env:
+          AW_DISPATCH_TOKEN: ${{ secrets.AW_DISPATCH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_DISPLAY_TITLE: ${{ github.event.workflow_run.display_title }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ ! "$RUN_NAME" =~ ^private-ci(-dev)?-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})$ ]]; then
+            echo "::error::Private source CI run name does not match its immutable identity." >&2
+            exit 65
+          fi
+          [[ "$RUN_DISPLAY_TITLE" == "$RUN_NAME" ]] || exit 65
+          lane="${BASH_REMATCH[1]}"
+          PR_NUMBER="${BASH_REMATCH[2]}"
+          BASE_SHA="${BASH_REMATCH[3]}"
+          HEAD_SHA="${BASH_REMATCH[4]}"
+          EXPECTED_BRANCH=main
+          if [[ "$lane" == "-dev" ]]; then EXPECTED_BRANCH=dev; fi
+          [[ "$RUN_HEAD_SHA" == "$HEAD_SHA" ]] || exit 65
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 65
+          [[ -n "$AW_DISPATCH_TOKEN" ]] || { echo "::error::AW_DISPATCH_TOKEN is not configured." >&2; exit 77; }
+          pull="$(curl -fsS \
+            --header "Authorization: Bearer $GITHUB_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$REPOSITORY/pulls/$PR_NUMBER")"
+          if ! jq -e --arg base "$BASE_SHA" --arg head "$HEAD_SHA" --arg branch "$EXPECTED_BRANCH" \
+            '.state == "open" and .base.ref == $branch and .base.sha == $base and .head.sha == $head and .head.repo.full_name == .base.repo.full_name' <<< "$pull" >/dev/null; then
+            echo "Private CI completion is stale; no follow-up is required."
+            exit 0
+          fi
+          REQUEST_ID="private-ci-completed-${GITHUB_REPOSITORY_ID}-${PR_NUMBER}-${RUN_ID}-${RUN_ATTEMPT}"
+          payload="$(jq -cn \
+            --arg request_id "$REQUEST_ID" \
+            --arg repository "$REPOSITORY" \
+            --arg target_branch "$EXPECTED_BRANCH" \
+            --arg head_sha "$HEAD_SHA" \
+            --argjson pr_number "$PR_NUMBER" \
+            '{event_type:"run-pr-governance",client_payload:{schema_version:"1",request_id:$request_id,repository:$repository,pr_number:$pr_number,target_branch:$target_branch,head_sha:$head_sha}}')"
+          curl -fsS --retry 2 --retry-delay 1 \
+            --request POST \
+            --header "Authorization: Bearer $AW_DISPATCH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY_OWNER/action-worker/dispatches" \
+            --data "$payload" >/dev/null
