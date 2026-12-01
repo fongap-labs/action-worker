@@ -158,7 +158,8 @@ export async function assertAttributionFree(
   head: string,
   root: string,
   policyDir: string,
-  isAuthorizedTransfer = false
+  isAuthorizedTransfer = false,
+  currentBaseSha?: string
 ): Promise<void> {
   const policy = await loadAttributionPolicy(policyDir);
   const problems: string[] = [];
@@ -166,9 +167,18 @@ export async function assertAttributionFree(
   if (titleLine) {
     problems.push(`PR title is an attribution line: ${titleLine}`);
   }
+  const revisions = [`${base}..${head}`];
+  if (currentBaseSha) {
+    if (!/^[a-f0-9]{40}$/.test(currentBaseSha)) {
+      throw new CliError("::error::Current target branch SHA is invalid.", 65);
+    }
+    // The reviewed base still defines the PR diff; exclude commits already reachable from
+    // the live target branch so a previously merged squash commit is not revalidated.
+    revisions.push(`^${currentBaseSha}`);
+  }
   const log = await runText(
     "git",
-    ["log", "--no-merges", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", `${base}..${head}`],
+    ["log", "--no-merges", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", ...revisions],
     { cwd: root }
   );
   const identityTerms = [...policy.blockedTerms, ...policy.identityOnlyTerms];
@@ -348,13 +358,14 @@ export async function validateChange(
   head: string,
   root: string,
   policyDir: string,
-  isAuthorizedTransfer = false
+  isAuthorizedTransfer = false,
+  currentBaseSha?: string
 ): Promise<ChangeRecord> {
   const value = await readJson(join(policyDir, "release.json"));
   if (!isJsonRecord(value) || typeof value.changelog_file !== "string") {
     throw new CliError("::error::Invalid release policy.", 65);
   }
-  await assertAttributionFree(title, base, head, root, policyDir, isAuthorizedTransfer);
+  await assertAttributionFree(title, base, head, root, policyDir, isAuthorizedTransfer, currentBaseSha);
   const match = /^([a-z]+)(?:\(([A-Za-z0-9._/-]+)\))?(!)?:\s+(.+)$/.exec(title);
   if (!match) {
     throw new CliError(
@@ -531,7 +542,27 @@ async function main(): Promise<void> {
     );
   }
   const [title = "", base = "", head = "", root = "", policyDir = ""] = args;
-  const record = await validateChange(title, base, head, root, policyDir, isAuthorizedTransfer);
+  const targetBranch = process.env.AW_PR_TARGET_BRANCH ?? "main";
+  if (targetBranch !== "main" && targetBranch !== "dev") {
+    throw new CliError("::error::PR target branch is invalid for commit hygiene.", 65);
+  }
+  const currentBaseSha = await runText(
+    "git",
+    ["rev-parse", `refs/remotes/origin/${targetBranch}`],
+    { cwd: root }
+  );
+  if (!/^[a-f0-9]{40}$/.test(currentBaseSha)) {
+    throw new CliError("::error::Current target branch SHA is unavailable.", 65);
+  }
+  const record = await validateChange(
+    title,
+    base,
+    head,
+    root,
+    policyDir,
+    isAuthorizedTransfer,
+    currentBaseSha
+  );
   const repository = process.env.AW_VALIDATED_REPOSITORY;
   if (repository && repository !== "fongap-labs/action-worker") {
     await validateAgentGuideChange(
