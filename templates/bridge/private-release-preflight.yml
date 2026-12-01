@@ -1,0 +1,26 @@
+name: Private release preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: Exact product directory name
+        required: true
+        type: string
+      requested_version:
+        description: Formal release version for validation only
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Private release input verification
+    uses: fongap-labs/action-worker/.github/workflows/private-release-preflight.yml@085b9ddfc1baf690e62402b9f3fa46146407547f
+    with:
+      source_sha: ${{ github.sha }}
+      action_worker_sha: 085b9ddfc1baf690e62402b9f3fa46146407547f
+      product: ${{ inputs.product }}
+      requested_version: ${{ inputs.requested_version }}

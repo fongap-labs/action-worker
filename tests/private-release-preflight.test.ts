@@ -74,3 +74,28 @@ test("private source and public control are pinned, credentials are not retained
     /release-build\.ps1|run-scoped-deploy|upload-artifact/
   );
 });
+
+test("private release caller is a pinned read-only central template", () => {
+  const path = "templates/bridge/private-release-preflight.yml";
+  const source = readFileSync(path, "utf8");
+  const caller = parse(source);
+  const policy = JSON.parse(readFileSync("policies/engineering-ownership.json", "utf8"));
+  assert.equal(policy.workflow_templates[file], path);
+  assert.deepEqual(Object.keys(caller.on), ["workflow_dispatch"]);
+  assert.deepEqual(caller.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(caller.jobs), ["preflight"]);
+  const job = caller.jobs.preflight;
+  assert.equal(job.if, undefined);
+  assert.match(
+    job.uses,
+    /^fongap-labs\/action-worker\/\.github\/workflows\/private-release-preflight\.yml@[a-f0-9]{40}$/
+  );
+  assert.equal(job.with.action_worker_sha, job.uses.split("@")[1]);
+  assert.equal(job.with.source_sha, "${{ github.sha }}");
+  assert.equal(job.with.product, "${{ inputs.product }}");
+  assert.equal(job.with.requested_version, "${{ inputs.requested_version }}");
+  assert.doesNotMatch(
+    source,
+    /secrets:|secrets\.|id-token:|attestations:|runs-on:|steps:|upload-artifact/
+  );
+});
