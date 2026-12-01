@@ -175,7 +175,11 @@ export async function scanMainCi(
   reserve?: Reserve,
   onlyRepository = "",
   currentControlHeadSha = "",
-  revalidate?: (repository: string, headSha: string, status: unknown) => Promise<{
+  revalidate?: (
+    repository: string,
+    headSha: string,
+    status: unknown
+  ) => Promise<{
     count: number;
     isCurrentDispatched: boolean;
   }>
@@ -332,9 +336,7 @@ async function main(): Promise<void> {
     controlSha,
     shouldRevalidate
       ? async (repository, headSha, status) => {
-          const history = await reader.get(
-            `repos/${repository}/commits?sha=${headSha}&per_page=2`
-          );
+          const history = await reader.get(`repos/${repository}/commits?sha=${headSha}&per_page=2`);
           const previousSha = previousMainCommitSha(history, headSha);
           let count = 0;
           let isCurrentDispatched = false;
