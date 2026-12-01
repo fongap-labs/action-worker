@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isHistoricalCiRevalidation } from "../scripts/ci-evidence.ts";
 import { maxCiFailureAttempts } from "../scripts/ci-failure-fingerprint.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import { scanMainCi } from "../scripts/intake-main-ci.ts";
+import { isPrivateDocsControlFailure } from "../scripts/main-ci-revalidation.ts";
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
 const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -756,4 +758,15 @@ test("intake reservation prevents a second same-SHA dispatch while the first run
   assert.equal(first.dispatched, 1);
   assert.equal(concurrent.in_flight, 1);
   assert.equal(dispatches, 1);
+});
+
+test("central revalidation requires the exact diagnostic and exit code", () => {
+  const log =
+    "2026-12-01T04:46:45Z Private docs baseline contains an unapproved tracked file.\n" +
+    "2026-12-01T04:46:46Z ##[error]Process completed with exit code 65.\n";
+  assert.equal(isPrivateDocsControlFailure(log), true);
+  assert.equal(isPrivateDocsControlFailure(log.replace("65.", "1.")), false);
+  assert.equal(isPrivateDocsControlFailure("echo " + log), false);
+  assert.equal(isHistoricalCiRevalidation("Historical CI revalidated"), true);
+  assert.equal(isHistoricalCiRevalidation("Central CI passed"), false);
 });

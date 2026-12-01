@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -290,13 +291,33 @@ export function parseOwnershipPolicy(value: unknown): OwnershipPolicy {
   };
 }
 
+function isApprovedPrivateRefCaller(
+  change: ChangedFile,
+  contents: string,
+  readTrustedTemplate: (path: string) => string
+): boolean {
+  if (
+    change.path !== ".github/workflows/private-source-ci.yml" ||
+    (change.status !== "A" && change.status !== "M")
+  ) {
+    return false;
+  }
+  const security: unknown = JSON.parse(readTrustedTemplate("policies/security.json"));
+  if (!record(security) || !Array.isArray(security.approved_workflows)) return false;
+  const digest = createHash("sha256").update(contents).digest("hex");
+  return security.approved_workflows.some(
+    (entry) => record(entry) && entry.path === change.path && entry.sha256 === digest
+  );
+}
+
 export function inspectEngineeringOwnership(
   policy: OwnershipPolicy,
   repository: string,
   changes: readonly ChangedFile[],
   readChangedFile: (path: string) => string,
   readTrustedTemplate: (path: string) => string,
-  privateRevision?: { base: string; head: string }
+  privateRevision?: { base: string; head: string },
+  isPrivateMainRef = false
 ): OwnershipFinding[] {
   if (!repositoryName.test(repository)) throw new CliError("Invalid target repository.", 65);
   if (repository === policy.control_repository) return [];
@@ -331,8 +352,18 @@ export function inspectEngineeringOwnership(
         }
       } else if (!template) {
         findings.push({ code: "workflow-outside-control", path });
-      } else if (readChangedFile(path) !== readTrustedTemplate(template)) {
-        findings.push({ code: "workflow-template-mismatch", path });
+      } else {
+        const contents = readChangedFile(path);
+        if (
+          contents !== readTrustedTemplate(template) &&
+          !(
+            isPrivateMainRef &&
+            privateRevision !== undefined &&
+            isApprovedPrivateRefCaller(change, contents, readTrustedTemplate)
+          )
+        ) {
+          findings.push({ code: "workflow-template-mismatch", path });
+        }
       }
       continue;
     }
@@ -489,7 +520,8 @@ export function runOwnershipGate(
     reviewedChanges,
     (path) => git(root, ["show", head + ":" + path]),
     (path) => readFileSync(join(controlRoot, path), "utf8"),
-    process.env.TARGET_PRIVATE === "true" ? { base, head } : undefined
+    process.env.TARGET_PRIVATE === "true" ? { base, head } : undefined,
+    process.env.TARGET_PRIVATE === "true" && process.env.CENTRAL_CI_PR_NUMBER === "0"
   );
   if (findings.length > 0) {
     const detail =
