@@ -42,11 +42,13 @@ test("private release preflight rejects moved SHA, unsafe source and bad version
     '"$REF" == "refs/heads/main"',
     '"$SOURCE_SHA" == "$EVENT_SHA"',
     '"$ACTION_WORKER_SHA" =~ ^[0-9a-f]{40}$',
-    '"$PRODUCT" =~ ^[a-z0-9]+(-[a-z0-9]+)*$',
-    "(-beta",
+    '"$PRODUCT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$',
+    '"$PRODUCT" != *..*',
+    '[[ "$VERSION" =~ ^v?[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || exit 65',
   ]) {
     assert.ok(run.includes(required), required);
   }
+  assert.doesNotMatch(run, /-beta/);
 });
 
 test("private source and public control are pinned, credentials are not retained", () => {
