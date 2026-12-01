@@ -152,7 +152,7 @@ export function verifyDeltaDocsBootstrap(
     }
   }
   const entries = parseDocsTree(
-    git(targetRoot, ["ls-tree", "-rz", "--full-tree", head]).toString("utf8")
+    git(targetRoot, ["ls-tree", "-rz", "-r", "--full-tree", head]).toString("utf8")
   );
   const diff = git(targetRoot, [
     "diff",
@@ -205,7 +205,7 @@ export function verifyPrivateDocsTrees(
   trustedBridgeBlobSha: string,
   isRefCheck: boolean,
   trustedNativeCallerSha = "",
-  approvedRefCallerShas: readonly string[] = [],
+  approvedNativeCallerShas: readonly string[] = [],
   approvedMainCallerShas: readonly string[] = []
 ): void {
   const nativeCallerPath = ".github/workflows/private-source-ci.yml";
@@ -219,7 +219,7 @@ export function verifyPrivateDocsTrees(
           !(
             entry.path === nativeCallerPath &&
             ((trustedNativeCallerSha !== "" && entry.sha === trustedNativeCallerSha) ||
-              (isRefCheck && approvedRefCallerShas.includes(entry.sha)))
+              (isRefCheck && approvedNativeCallerShas.includes(entry.sha)))
           ) &&
           !(entry.path === mainCallerPath && approvedMainCallerShas.includes(entry.sha))) ||
         paths.has(entry.path) ||
@@ -256,12 +256,13 @@ export function verifyPrivateDocsTrees(
             headEntries.some(
               (entry) => entry.path === mainCallerPath && approvedMainCallerShas.includes(entry.sha)
             )) ||
-          (isRefCheck &&
-            ["A", "M"].includes(fields[0] ?? "") &&
+          (["A", "M"].includes(fields[0] ?? "") &&
             fields[1] === nativeCallerPath &&
             headEntries.some(
               (entry) =>
-                entry.path === nativeCallerPath && approvedRefCallerShas.includes(entry.sha)
+                entry.path === nativeCallerPath &&
+                ((trustedNativeCallerSha !== "" && entry.sha === trustedNativeCallerSha) ||
+                  approvedNativeCallerShas.includes(entry.sha))
             ))
         )
       );
@@ -311,7 +312,7 @@ export function verifyPrivateDocsBootstrap(
   }
   git(targetRoot, ["merge-base", "--is-ancestor", base, head]);
   const readTree = (sha: string): GitEntry[] =>
-    parseDocsTree(git(targetRoot, ["ls-tree", "-rz", "--full-tree", sha]).toString("utf8"));
+    parseDocsTree(git(targetRoot, ["ls-tree", "-rz", "-r", "--full-tree", sha]).toString("utf8"));
   const diff = git(targetRoot, [
     "diff",
     "--no-ext-diff",
@@ -366,23 +367,21 @@ export function verifyPrivateDocsBootstrap(
   ];
   const baseEntries = readTree(base);
   const headEntries = readTree(head);
-  const approvedRefCallerShas: string[] = isRefCheck ? [sourceCallerSha] : [];
-  if (isRefCheck) {
-    const path = ".github/workflows/private-source-ci.yml";
-    const policy = JSON.parse(readFileSync(join(workerRoot, "policies/security.json"), "utf8")) as {
-      approved_workflows: { path: string; sha256: string }[];
-    };
-    for (const [sha, entries] of [
-      [base, baseEntries],
-      [head, headEntries],
-    ] as const) {
-      const caller = entries.find((entry) => entry.path === path);
-      if (!caller) continue;
-      const contents = git(targetRoot, ["show", `${sha}:${path}`]);
-      const digest = createHash("sha256").update(contents).digest("hex");
-      if (policy.approved_workflows.some((item) => item.path === path && item.sha256 === digest)) {
-        approvedRefCallerShas.push(caller.sha);
-      }
+  const approvedNativeCallerShas: string[] = isRefCheck ? [sourceCallerSha] : [];
+  const path = ".github/workflows/private-source-ci.yml";
+  const policy = JSON.parse(readFileSync(join(workerRoot, "policies/security.json"), "utf8")) as {
+    approved_workflows: { path: string; sha256: string }[];
+  };
+  for (const [sha, entries] of [
+    [base, baseEntries],
+    [head, headEntries],
+  ] as const) {
+    const caller = entries.find((entry) => entry.path === path);
+    if (!caller) continue;
+    const contents = git(targetRoot, ["show", `${sha}:${path}`]);
+    const digest = createHash("sha256").update(contents).digest("hex");
+    if (policy.approved_workflows.some((item) => item.path === path && item.sha256 === digest)) {
+      approvedNativeCallerShas.push(caller.sha);
     }
   }
   verifyPrivateDocsTrees(
@@ -392,7 +391,7 @@ export function verifyPrivateDocsBootstrap(
     bridgeSha,
     isRefCheck,
     isNativeCi ? sourceCallerSha : "",
-    approvedRefCallerShas,
+    approvedNativeCallerShas,
     approvedMainCallerShas
   );
   const decoder = new TextDecoder("utf-8", { fatal: true });
