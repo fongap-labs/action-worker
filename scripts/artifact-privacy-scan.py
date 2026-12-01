@@ -397,6 +397,7 @@ def main():
         "files_scanned": scanner.checked_files,
         "archives_scanned": scanner.archives,
         "opaque_unverified": scanner.opaque_files,
+        "expanded_bytes": scanner.expanded_bytes,
         "privacy_findings": sum(scanner.counts.values()),
     }))
     return 1 if scanner.counts else 0
