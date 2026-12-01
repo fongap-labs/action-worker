@@ -291,6 +291,7 @@ jobs:
           owner: ${{ steps.api_scope.outputs.owner }}
           repositories: ${{ steps.api_scope.outputs.repository_name }}
           permission-contents: write
+          permission-pull-requests: write
 
       - name: Refresh behind branch before expensive CI
         if: steps.payload.outputs.target_branch == 'main' && steps.merge_preflight.outputs.needs_refresh == 'true'
