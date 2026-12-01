@@ -645,6 +645,35 @@ export async function scanOpenPullRequests(
         result.in_flight += 1;
         continue;
       }
+      if (
+        governanceAction === "processed" &&
+        dispatchRepair &&
+        baseRef === "main" &&
+        isJsonRecord(baseRepo) &&
+        baseRepo.private === false &&
+        baseRepo.full_name === repository &&
+        getJsonString(headRepo, "full_name") === repository &&
+        statuses.get("PR Governance")?.state === "failure" &&
+        statuses.get("CI Evidence")?.state === "failure" &&
+        statuses.get("validate-merge")?.state === "failure" &&
+        !statuses.has("Dependency Repair") &&
+        (await needsDependencyRepair(reader, repository, pull.number, pull.headSha))
+      ) {
+        if (
+          await reserveOrBlock(
+            reserve,
+            result,
+            repository,
+            pull.headSha,
+            "Dependency Repair",
+            "Dependency repair queued after completed failed governance"
+          )
+        ) {
+          await dispatchRepair(repository, pull.number, pull.headSha);
+          result.repair_dispatched += 1;
+        }
+        continue;
+      }
       if (governanceAction === "processed") {
         // Successful checks on an open PR do not imply it was merged. A
         // previously rejected automatic merge can leave the branch behind
