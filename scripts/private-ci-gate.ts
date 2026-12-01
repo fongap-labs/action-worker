@@ -94,7 +94,9 @@ async function main(): Promise<void> {
     new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token)
   );
   const verify = () => fetchAndVerifyPrivateCiForPull(reader, request);
-  const wait = snapshotOnly ? undefined : configuredPrivateCiWait(process.env.AW_NATIVE_PRIVATE_CI_WAIT_SECONDS, 90_000);
+  const wait = snapshotOnly
+    ? undefined
+    : configuredPrivateCiWait(process.env.AW_NATIVE_PRIVATE_CI_WAIT_SECONDS, 90_000);
   const result = snapshotOnly
     ? await verifyPrivateCiSnapshot(verify)
     : { result: wait ? await waitForPrivateCiEvidence(verify, wait) : await verify() };

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- 优化: 私有 PR CI 改为完成事件唤醒；中央控制器只做一次有界证据快照，源仓 `workflow_run.completed` 通知后重新核验，避免 Runner 每 90 秒轮询占用。
+- 新增: 私有 PR CI 改为完成事件唤醒；中央控制器只做一次有界证据快照，源仓 `workflow_run.completed` 通知后重新核验，避免 Runner 每 90 秒轮询占用。
 
 - 新增: 中央 AI Gateway 测试包覆盖性能基线 usage 完整性与成功 Token/物理派发计算；失败请求派发计入效率分母，缺失证据不伪装为完整指标。
 
