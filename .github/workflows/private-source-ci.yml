@@ -84,7 +84,7 @@ jobs:
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
           path: merge
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - name: Pin and verify PR merge parents
         id: merge
