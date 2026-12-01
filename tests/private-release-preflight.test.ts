@@ -42,8 +42,39 @@ test("private release preflight rejects moved SHA, unsafe source and bad version
     '"$REF" == "refs/heads/main"',
     '"$SOURCE_SHA" == "$EVENT_SHA"',
     '"$ACTION_WORKER_SHA" =~ ^[0-9a-f]{40}$',
-    '"$PRODUCT" =~ ^[a-z0-9]+(-[a-z0-9]+)*$',
-    "(-beta",
+    '"$PRODUCT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}
+  ]) {
+    assert.ok(run.includes(required), required);
+  }
+  assert.doesNotMatch(run, /-beta/);
+});
+
+test("private source and public control are pinned, credentials are not retained", () => {
+  const workflow = parse(readFileSync(file, "utf8")) as Workflow;
+  const steps = workflow.jobs.preflight?.steps ?? [];
+  const source = steps.find((x) => x.name === "Checkout exact private main source");
+  const control = steps.find((x) => x.name === "Checkout immutable public Action Worker control");
+  assert.equal(source?.with?.ref, "${{ inputs.source_sha }}");
+  assert.equal(control?.with?.ref, "${{ inputs.action_worker_sha }}");
+  assert.equal(control?.with?.repository, "fongap-labs/action-worker");
+  for (const item of [source, control]) {
+    assert.equal(item?.with?.["persist-credentials"], false);
+  }
+  const verifier = steps.find(
+    (x) => x.name === "Check immutable revisions and source-owned release manifest"
+  );
+  assert.match(verifier?.run ?? "", /git -C source rev-parse HEAD/);
+  assert.match(verifier?.run ?? "", /git -C aw rev-parse HEAD/);
+  assert.match(verifier?.run ?? "", /release\.manifest\.json/);
+  assert.match(verifier?.run ?? "", /jq -e/);
+  assert.doesNotMatch(
+    JSON.stringify(steps),
+    /release-build\.ps1|run-scoped-deploy|upload-artifact/
+  );
+});
+,
+    '"$PRODUCT" != *..*',
+    '[[ "$VERSION" =~ ^v?[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || exit 65',
   ]) {
     assert.ok(run.includes(required), required);
   }
