@@ -59,7 +59,7 @@ test("fast source screening and security gates must pass before platform CI star
     workflow.indexOf("\n  windows:")
   );
   assert.match(security, /- name: Resolve trusted CI execution plan/);
-  assert.match(security, /node scripts\/resolve-central-ci-plan\.ts/);
+  assert.match(security, /node scripts\/central-ci-plan\.ts/);
   assert.match(security, /- name: Fast source syntax screen/);
   assert.ok(security.indexOf("Resolve trusted CI execution plan") < security.indexOf("Fast source syntax screen"));
   assert.match(security, /node scripts\/fast-screen-target\.ts/);

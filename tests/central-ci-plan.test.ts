@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveCentralCiPlan } from "../scripts/resolve-central-ci-plan.ts";
+import { resolveCentralCiPlan } from "../scripts/central-ci-plan.ts";
 
 function context(overrides: Partial<{
   changed_files: string[];
