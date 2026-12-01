@@ -163,21 +163,21 @@ jobs:
           persist-credentials: false
           path: aw
 
-      # Pin security independently before the test pack can rewind to an older trusted revision.
-      - name: Materialize current central security worktree
+      # Pin the current runtime policy before the test pack can rewind to an older revision.
+      - name: Materialize current central runtime worktree
         shell: bash
         working-directory: aw
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"
+          git worktree add --detach --quiet ../aw-runtime "$GITHUB_SHA"
           [[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
       - name: Resolve central runtime versions
         id: runtime
         shell: pwsh
-        run: node aw-security/scripts/resolve-runtime-versions.mjs --github-output ci-control
+        run: node aw-runtime/scripts/resolve-runtime-versions.mjs --github-output ci-control
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -212,37 +212,7 @@ jobs:
         shell: pwsh
         run: node aw/scripts/prepare-test-pack.ts "${{ github.workspace }}/aw" "${{ github.workspace }}/ci-control/.github/test-pack.json"
 
-      # Central secret scan uses the current trusted control-plane SHA, not the target's
-      # historical test-pack ref. Findings and scanner failures fail closed by default.
-      - name: Scan the change for secrets
-        env:
-          AW_GITLEAKS_MODE: enforce
-          TARGET_PRIVATE: ${{ inputs.is_private }}
-          SCAN_BASE_SHA: ${{ inputs.diff_base_sha }}
-          SCAN_HEAD_SHA: ${{ inputs.head_sha }}
-          TARGET_REPOSITORY: ${{ inputs.repository }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          config=""
-          if [ -f "$GITHUB_WORKSPACE/ci-control/.gitleaks.toml" ]; then
-            config="$GITHUB_WORKSPACE/ci-control/.gitleaks.toml"
-          fi
-          node aw-security/scripts/central-secret-scan.ts "$GITHUB_WORKSPACE/target" "$SCAN_BASE_SHA" "$SCAN_HEAD_SHA" "$config"
-
-      # Trusted policy is evaluated independently of a PR-controlled test pack or CI script.
-      - name: Enforce central engineering ownership
-        env:
-          CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
-          POLICY_BASE_SHA: ${{ inputs.diff_base_sha }}
-          POLICY_HEAD_SHA: ${{ inputs.head_sha }}
-          TARGET_REPOSITORY: ${{ inputs.repository }}
-          TARGET_PRIVATE: ${{ inputs.is_private }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          node aw-security/scripts/central-engineering-gate.ts \
-            "$GITHUB_WORKSPACE/target" "$POLICY_BASE_SHA" "$POLICY_HEAD_SHA" "$TARGET_REPOSITORY"
+      # Security, ownership and fast syntax gates run before either platform sandbox starts.
 
       - name: Resolve public npm download cache
         id: public_npm_cache_key

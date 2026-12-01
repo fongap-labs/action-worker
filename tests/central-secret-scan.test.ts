@@ -119,14 +119,19 @@ test("bad arguments and modes are refused", async (context) => {
   assert.equal(shortSha.status, 64);
 });
 
-test("the pinned release and the workflow wiring are in place", async () => {
+test("the pinned release and the central fast-screen wiring are in place", async () => {
   const text = await readFile(script, "utf8");
   assert.match(text, /GITLEAKS_VERSION = "8\.30\.1"/);
   assert.match(text, /GITLEAKS_LINUX_X64_SHA256 =\s*"[0-9a-f]{64}"/);
   assert.match(text, /createHash\("sha256"\)/);
-  const workflow = await readFile(".github/workflows/central-ci-sandbox.yml", "utf8");
-  assert.match(workflow, /node aw-security\/scripts\/central-secret-scan\.ts/);
-  assert.match(workflow, /AW_GITLEAKS_MODE: enforce/);
+  const workflow = await readFile(".github/workflows/central-ci-dispatch.yml", "utf8");
+  const security = workflow.slice(
+    workflow.indexOf("  security:"),
+    workflow.indexOf("\n  windows:")
+  );
+  assert.match(security, /node scripts\/central-secret-scan\.ts/);
+  assert.match(security, /AW_GITLEAKS_MODE: enforce/);
+  assert.match(security, /- name: Fast source syntax screen/);
 });
 
 test("findings are summarised by rule and annotated only for public targets", () => {
@@ -217,27 +222,21 @@ test("actionlint falls back to its verified official GitHub asset without weaken
   assert.ok(workflow.includes("- name: Lint GitHub Actions"));
 });
 
-test("a pinned historical test pack cannot downgrade the current central security scanner", async () => {
-  const workflow = await readFile(".github/workflows/central-ci-sandbox.yml", "utf8");
-  const checkout = workflow.indexOf("- name: Checkout central test pack");
-  const security = workflow.indexOf("- name: Materialize current central security worktree");
-  const pinnedPack = workflow.indexOf("- name: Pin central test pack");
-  const scannerRun = workflow.indexOf("node aw-security/scripts/central-secret-scan.ts");
-  assert.ok(checkout >= 0 && security > checkout);
-  assert.ok(pinnedPack > security && scannerRun > pinnedPack);
-  const checkoutBlock = workflow.slice(checkout, security);
-  assert.match(checkoutBlock, /ref: \$\{\{ github\.sha \}\}/);
-  assert.match(checkoutBlock, /path: aw\b/);
-  assert.match(checkoutBlock, /persist-credentials: false/);
-  const securityBlock = workflow.slice(security, pinnedPack);
-  assert.ok(securityBlock.includes('[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]'));
-  assert.ok(
-    securityBlock.includes('git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"')
+test("the current controller scanner runs in the fast gate before detailed sandbox jobs", async () => {
+  const dispatch = await readFile(".github/workflows/central-ci-dispatch.yml", "utf8");
+  const security = dispatch.slice(
+    dispatch.indexOf("  security:"),
+    dispatch.indexOf("\n  windows:")
   );
-  assert.ok(
-    securityBlock.includes('[[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]')
-  );
-  assert.doesNotMatch(workflow, /node aw\/scripts\/central-secret-scan\.ts/);
+  const checkout = security.indexOf("- name: Checkout control plane");
+  const scannerRun = security.indexOf("node scripts/central-secret-scan.ts");
+  const linux = dispatch.slice(dispatch.indexOf("  linux:"), dispatch.indexOf("\n  security:"));
+  const windows = dispatch.slice(dispatch.indexOf("  windows:"), dispatch.indexOf("\n  finalize:"));
+  assert.ok(checkout >= 0 && scannerRun > checkout);
+  assert.match(linux, /needs: \[prepare, security\]/);
+  assert.match(windows, /needs: \[prepare, security\]/);
+  const sandbox = await readFile(".github/workflows/central-ci-sandbox.yml", "utf8");
+  assert.doesNotMatch(sandbox, /central-secret-scan\.ts/);
 });
 
 test("synthetic import scan compares only the pinned parent and the imported tree", async (context) => {

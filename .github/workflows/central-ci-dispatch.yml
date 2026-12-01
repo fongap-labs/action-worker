@@ -587,7 +587,7 @@ jobs:
 
   linux:
     name: Central CI / Linux (${{ matrix.shard }})
-    needs: prepare
+    needs: [prepare, security]
     if: needs.prepare.outputs.controller_dev != 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     strategy:
       fail-fast: true
@@ -647,6 +647,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
+          cache: npm
+
+      - name: Install trusted fast-screen parser
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
 
       - name: Resolve private security checkout scope
         id: security_scope
@@ -699,6 +703,62 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Materialize pinned target CI control
+        shell: bash
+        working-directory: target
+        env:
+          CONTROL_SHA: ${{ needs.prepare.outputs.control_ref }}
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$CONTROL_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$PR_NUMBER" == "0" ]]; then
+            [[ "$CONTROL_SHA" == "$HEAD_SHA" ]]
+          else
+            [[ "$CONTROL_SHA" == "$BASE_SHA" || "$CONTROL_SHA" == "$HEAD_SHA" ]]
+          fi
+          [[ "$(git rev-parse --verify "$CONTROL_SHA^{commit}")" == "$CONTROL_SHA" ]]
+          git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"
+          [[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]
+
+      - name: Fast source syntax screen
+        env:
+          TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
+          BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+        run: node scripts/fast-screen-target.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA" "$TARGET_PRIVATE"
+
+      - name: Scan the change for secrets
+        env:
+          AW_GITLEAKS_MODE: enforce
+          TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
+          SCAN_BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
+          SCAN_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          config=""
+          if [ -f "$GITHUB_WORKSPACE/ci-control/.gitleaks.toml" ]; then
+            config="$GITHUB_WORKSPACE/ci-control/.gitleaks.toml"
+          fi
+          node scripts/central-secret-scan.ts "$GITHUB_WORKSPACE/target" "$SCAN_BASE_SHA" "$SCAN_HEAD_SHA" "$config"
+
+      - name: Enforce central engineering ownership
+        env:
+          CENTRAL_CI_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          POLICY_BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
+          POLICY_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
+          TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node scripts/central-engineering-gate.ts \
+            "$GITHUB_WORKSPACE/target" "$POLICY_BASE_SHA" "$POLICY_HEAD_SHA" "$TARGET_REPOSITORY"
+
       - name: Validate security gate
         env:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
@@ -714,7 +774,7 @@ jobs:
 
   windows:
     name: Central CI / Windows
-    needs: prepare
+    needs: [prepare, security]
     if: needs.prepare.outputs.controller_dev != 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.has_windows == 'true' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     uses: ./.github/workflows/central-ci-sandbox.yml
     with:

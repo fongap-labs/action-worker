@@ -300,23 +300,6 @@ jobs:
       - name: Lint with Biome
         run: npm run lint
 
-      # Compile the optional Worker with its real Cloudflare bundler, without
-      # requiring an account, granting credentials, or activating a route/Cron.
-      - name: Dry-run direct ingress Worker bundle
-        env:
-          AW_INGRESS_DATABASE_NAME: aw-ingress-ci
-          AW_INGRESS_DATABASE_ID: 12345678-1234-4123-8123-123456789abc
-          AW_GITHUB_APP_ID: "42"
-          AW_GITHUB_APP_INSTALLATION_ID: "101"
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          npm run ingress:staging-config
-          npx --yes wrangler@4.158.0 deploy --dry-run \
-            --config .direct-ingress-staging.wrangler.json \
-            --outdir "$RUNNER_TEMP/aw-ingress-bundle"
-          test -n "$(find "$RUNNER_TEMP/aw-ingress-bundle" -type f -name '*.js' -print -quit)"
-
       - name: Install actionlint
         id: actionlint
         shell: bash
@@ -345,6 +328,7 @@ jobs:
         run: "$ACTIONLINT_EXECUTABLE -color"
 
   contracts:
+    needs: [change-governance, naming, security, static]
     name: Contract tests
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -387,6 +371,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Compile the optional Worker with its real Cloudflare bundler, without
+      # requiring an account, granting credentials, or activating a route/Cron.
+      - name: Dry-run direct ingress Worker bundle
+        env:
+          AW_INGRESS_DATABASE_NAME: aw-ingress-ci
+          AW_INGRESS_DATABASE_ID: 12345678-1234-4123-8123-123456789abc
+          AW_GITHUB_APP_ID: "42"
+          AW_GITHUB_APP_INSTALLATION_ID: "101"
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          npm run ingress:staging-config
+          npx --yes wrangler@4.158.0 deploy --dry-run \
+            --config .direct-ingress-staging.wrangler.json \
+            --outdir "$RUNNER_TEMP/aw-ingress-bundle"
+          test -n "$(find "$RUNNER_TEMP/aw-ingress-bundle" -type f -name '*.js' -print -quit)"
+
       - name: Run TypeScript unit tests
         run: npm test
 
@@ -394,6 +395,7 @@ jobs:
         run: python3 tests/test-source-naming.py
 
   private-sandbox-integration:
+    needs: [change-governance, naming, security, static]
     name: Real private sandbox integration
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -445,6 +447,7 @@ jobs:
         run: node --test tests/integration/private-sandbox-e2e.test.ts tests/integration/private-publication-e2e.test.ts
 
   downstream-compatibility:
+    needs: [change-governance, naming, security, static]
     name: Public downstream compatibility
     runs-on: ubuntu-24.04
     timeout-minutes: 10
