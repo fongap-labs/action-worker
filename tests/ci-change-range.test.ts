@@ -21,7 +21,6 @@ test("CI range resolver preserves pull request and regular push heads", () => {
   assert.deepEqual(resolveCiChangeRange({ ...input, event: "push" }, noGit), { base, head });
 });
 
-
 test("CI range resolver uses the current base branch merge base for pull requests", () => {
   const baseTip = "d".repeat(40);
   const calls: string[][] = [];
