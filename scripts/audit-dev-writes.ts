@@ -181,7 +181,7 @@ async function main(): Promise<void> {
     let description: string;
     let state: "success" | "failure" | "pending";
     try {
-      await assertNoOpenManagedWriteIncidents(reader, repository, "dev");
+      await assertNoOpenManagedWriteIncidents(reader, repository, "dev", issueToken);
       if (await hasVerifiedDevWriteGuard(reader, repository, sha, statuses, controlRepository)) {
         if (canWakeBeta) wakeRepositories.add(repository);
         continue;

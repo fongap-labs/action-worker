@@ -127,7 +127,8 @@ export async function auditRepositoryMain(
   reader: GithubReader,
   repository: string,
   isCentralStatusRequired = true,
-  onMainSha?: (sha: string) => void
+  onMainSha?: (sha: string) => void,
+  issueToken?: string
 ): Promise<{
   main_sha: string;
   pr_number: number;
@@ -155,7 +156,7 @@ export async function auditRepositoryMain(
     isCentralStatusRequired,
     { repositoryValue, mainCommit }
   );
-  await assertNoOpenMainWriteIncidents(reader, repository);
+  await assertNoOpenMainWriteIncidents(reader, repository, issueToken);
   return {
     main_sha: mainSha,
     pr_number: provenance.pr_number,
@@ -248,7 +249,8 @@ async function main(): Promise<void> {
         repository !== controlRepository,
         (sha) => {
           mainSha = sha;
-        }
+        },
+        issueToken
       );
       hasVerifiedProvenance = true;
       if (!(await hasReusableSuccessfulMainGuard(reader, repository, mainSha))) {
