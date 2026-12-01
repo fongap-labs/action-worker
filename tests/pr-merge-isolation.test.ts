@@ -32,7 +32,7 @@ test("main-write gate completion never depends on automatic merge execution", ()
 
   const gateNames = govern.steps.map((step) => step.name);
   const finalIndex = gateNames.indexOf("Update final gate");
-  const mergeGateIndex = gateNames.indexOf("Update central merge gate");
+  const mergeGateIndex = gateNames.indexOf("Finalize central merge gate");
   assert.ok(finalIndex >= 0 && mergeGateIndex > finalIndex);
   assert.equal(
     govern.steps.some(
@@ -80,7 +80,7 @@ test("operational merge failure cannot be mistaken for an ignored CI failure", (
   const govern = workflow.jobs.govern;
   const merge = workflow.jobs["auto-merge"];
   assert.ok(govern && merge);
-  const requiredGates = ["Update final gate", "Update central merge gate"];
+  const requiredGates = ["Update final gate", "Finalize central merge gate"];
   for (const name of requiredGates) {
     const step: WorkflowStep | undefined = govern.steps.find((item) => item.name === name);
     assert.ok(step);
