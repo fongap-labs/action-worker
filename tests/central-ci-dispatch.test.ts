@@ -266,7 +266,8 @@ test("PR diff base and pinned merge base remain separate", () => {
   assert.ok(pinStep.includes('echo "base_sha=$merge_base_sha"'));
   assert.ok(workflow.includes("diff_base_sha: ${{ needs.prepare.outputs.diff_base_sha }}"));
   assert.ok(workflow.includes("BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}"));
-  assert.ok(sandbox.includes("SCAN_BASE_SHA: ${{ inputs.diff_base_sha }}"));
+  assert.ok(workflow.includes("SCAN_BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}"));
+  assert.ok(workflow.includes("SCAN_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}"));
   assert.ok(sandbox.includes("PINNED_BASE_SHA: ${{ inputs.base_sha }}"));
 });
 

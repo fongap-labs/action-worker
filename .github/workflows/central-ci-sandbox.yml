@@ -172,7 +172,7 @@ jobs:
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           git worktree add --detach --quiet ../aw-runtime "$GITHUB_SHA"
-          [[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C ../aw-runtime rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
       - name: Resolve central runtime versions
         id: runtime
