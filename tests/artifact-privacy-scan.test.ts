@@ -246,7 +246,6 @@ test("release privacy scan rejects unresolved, forward, chained, traversing and 
   }
 });
 
-
 test("release privacy scan prefilters configured rules without skipping matches", () => {
   const code = [
     "import re,runpy,sys",
@@ -254,10 +253,10 @@ test("release privacy scan prefilters configured rules without skipping matches"
     "module=runpy.run_path(sys.argv[1])",
     "rules,contexts,prefilters=module['load_patterns'](Path(sys.argv[2]))",
     "samples={",
-    " 'privacy-email-address': ['developer','example.invalid'].join('@'),",
-    " 'privacy-unix-home-path': ['', 'home', 'developer', 'settings.json'].join('/'),",
-    " 'privacy-windows-home-path': ['C:', 'Users', 'developer', 'Desktop', 'notes.txt'].join(chr(92)),",
-    " 'privacy-local-file-uri': ['file://', 'home', 'developer', 'settings.json'].join('/'),",
+    " 'privacy-email-address': '@'.join(['developer','example.invalid']),",
+    " 'privacy-unix-home-path': '/'.join(['','home','developer','settings.json']),",
+    " 'privacy-windows-home-path': chr(92).join(['C:', 'Users', 'developer', 'Desktop', 'notes.txt']),",
+    " 'privacy-local-file-uri': '/'.join(['file://','home','developer','settings.json']),",
     " 'private-key': ''.join(['-----','BEGIN',' ','PRIVATE KEY','-----']),",
     " 'github-token': ''.join(['github','_pat_','a'*20]),",
     " 'aws-access-key': ''.join(['AKIA','A'*16]),",
