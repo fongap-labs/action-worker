@@ -38,6 +38,20 @@ test("the bridge tells Action Worker about every change it cannot see by itself"
     /pull_request_target:\n\s+types: \[opened, synchronize, reopened, closed\]/
   );
   assert.match(template, /push:\n\s+branches: \[main\]/);
+  assert.ok(template.includes("workflow_run:"));
+  assert.ok(template.includes('workflows: ["Private source CI"]'));
+  assert.ok(template.includes("types: [completed]"));
+  assert.ok(template.includes("workflow_run.id"));
+  const completionJob = template.split("  private-ci-completed:\n")[1] ?? "";
+  assert.ok(completionJob.length > 0);
+  assert.ok(completionJob.includes("private-ci-completed-"));
+  assert.ok(completionJob.includes("target_branch"));
+  assert.ok(completionJob.includes("head_sha"));
+  assert.ok(completionJob.includes("RUN_DISPLAY_TITLE"));
+  assert.ok(completionJob.includes("pull-requests: read"));
+  assert.equal(completionJob.includes("actions/checkout"), false);
+  assert.equal(completionJob.includes("git clone"), false);
+  assert.equal(completionJob.includes("npm ci"), false);
   for (const event of ["run-pr-governance", "cancel-pr-work", "run-intake"]) {
     assert.match(template, new RegExp(`event_type[":]+\\s*"?${event}"`), event);
   }
