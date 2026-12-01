@@ -62,13 +62,17 @@ Push-Location -LiteralPath $root
 $stage = 'toolchain-preflight'
 Write-Host "Delta Windows CI start stage=$stage"
 try {
+  if ($env:AW_NODE_VERSION -cnotmatch '^\d+\.\d+\.\d+$' -or
+      $env:AW_PNPM_VERSION -cnotmatch '^\d+\.\d+\.\d+$') {
+    throw 'Missing or invalid centrally resolved runtime versions.'
+  }
   $version = (& node.exe -p 'process.versions.node').Trim()
-  if ($LASTEXITCODE -ne 0 -or $version -cne '26.13.1') {
-    throw 'Delta Windows CI requires Node 26.13.1.'
+  if ($LASTEXITCODE -ne 0 -or $version -cne $env:AW_NODE_VERSION) {
+    throw "Delta Windows CI requires Node $env:AW_NODE_VERSION."
   }
   $pnpmVersion = (& pnpm.cmd --version).Trim()
-  if ($LASTEXITCODE -ne 0 -or $pnpmVersion -ne '11.28.5') {
-    throw 'Delta Windows CI requires pinned pnpm 11.28.5.'
+  if ($LASTEXITCODE -ne 0 -or $pnpmVersion -cne $env:AW_PNPM_VERSION) {
+    throw "Delta Windows CI requires pinned pnpm $env:AW_PNPM_VERSION."
   }
 
   $stage = 'product-policy'
