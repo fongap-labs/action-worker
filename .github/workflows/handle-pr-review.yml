@@ -180,7 +180,7 @@ jobs:
         run: node scripts/resolve-pr-plan.ts "$CONTEXT_JSON" inherit inherit inherit auto auto "$GITHUB_WORKSPACE/policies"
 
       - name: Collect CI evidence
-        if: steps.base_plan.outputs.ci_required == 'true'
+        if: steps.base_plan.outputs.ci_required == 'true' && steps.base_plan.outputs.review_required == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.evidence_app.outputs.token }}
@@ -191,7 +191,7 @@ jobs:
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           CI_EVIDENCE_PATH: /tmp/ci-evidence.json
-        run: node scripts/wait-ci-evidence.ts "$REPOSITORY" "$HEAD_SHA" "$GITHUB_WORKSPACE/policies/execution.json" "$PR_NUMBER"
+        run: node scripts/wait-ci-evidence.ts "$REPOSITORY" "$HEAD_SHA" "$GITHUB_WORKSPACE/policies/execution.json" "$PR_NUMBER" --snapshot
 
       - name: Validate AI endpoint access
         if: ${{ steps.base_plan.outputs.review_required == 'true' }}

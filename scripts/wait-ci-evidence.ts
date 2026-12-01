@@ -94,7 +94,8 @@ export async function waitForCentralStatus(
   pollSeconds: number,
   timeoutMinutes: number,
   prNumber?: number,
-  targetBranch = "main"
+  targetBranch = "main",
+  isSnapshotOnly = false
 ): Promise<void> {
   const branchContext = gateContextsForBranch(loadGateContract(), targetBranch).ci_evidence;
   if (targetBranch === "dev" && (!Number.isSafeInteger(prNumber) || (prNumber ?? 0) < 1)) {
@@ -121,8 +122,13 @@ export async function waitForCentralStatus(
     if (
       !status ||
       (targetBranch === "dev" &&
-        !hasValidStatusAttestation(status, { repository, sha: headSha, context }))
+        !hasValidStatusAttestation(status, { repository, sha: headSha, context })) ||
+      getJsonString(status, "state") === "pending"
     ) {
+      if (isSnapshotOnly) {
+        console.log("::notice::No terminal trusted CI evidence is available for advisory review.");
+        return;
+      }
       console.error(
         `Central CI pending: waiting for trusted ${repository}@${headSha} context=${context} (poll ${attempt}, remaining ${Math.ceil(Math.max(0, deadline - Date.now()) / 60_000)}m)`
       );
@@ -133,15 +139,6 @@ export async function waitForCentralStatus(
     }
 
     const state = getJsonString(status, "state") || "unknown";
-    if (state === "pending") {
-      console.error(
-        `Central CI pending: ${repository}@${headSha} context=${context} (poll ${attempt}, remaining ${Math.ceil(Math.max(0, deadline - Date.now()) / 60_000)}m)`
-      );
-      if (Date.now() < deadline) {
-        await sleep(calculateBackoff(attempt, initialPollMs, maxPollMs, deadline - Date.now()));
-      }
-      continue;
-    }
 
     // A run URL in the status is only a claim. A success counts once the control run it names
     // is confirmed as a successful CI Evidence run; wait for that run within the CI deadline.
@@ -159,7 +156,7 @@ export async function waitForCentralStatus(
         targetRepository: repository,
         targetSha: headSha,
         expectedPrScope,
-        runAttempts: Math.max(1, Math.ceil((deadline - Date.now()) / pollMs)),
+        runAttempts: isSnapshotOnly ? 1 : Math.max(1, Math.ceil((deadline - Date.now()) / pollMs)),
         retryDelayMs: pollMs,
       });
       if (!verified) {
@@ -207,9 +204,11 @@ export async function waitForCentralStatus(
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+  const isSnapshotOnly = args.at(-1) === "--snapshot";
+  if (isSnapshotOnly) args.pop();
   if (args.length !== 4 && args.length !== 5) {
     throw new CliError(
-      "Usage: wait-ci-evidence.ts <repository> <head-sha> <policy-file> <pr-number> [main|dev]",
+      "Usage: wait-ci-evidence.ts <repository> <head-sha> <policy-file> <pr-number> [main|dev] [--snapshot]",
       64
     );
   }
@@ -256,7 +255,8 @@ async function main(): Promise<void> {
     pollSeconds,
     timeoutMinutes,
     Number(prNumber),
-    targetBranch
+    targetBranch,
+    isSnapshotOnly
   );
 }
 
