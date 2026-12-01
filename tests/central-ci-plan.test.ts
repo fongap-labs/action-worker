@@ -110,10 +110,10 @@ test("empty or unclassified diffs fail closed to full CI", () => {
   assert.equal(plan.run_windows, false);
 });
 
-test("controller self-validation always uses the full tier", () => {
+test("forced full validation always uses the full tier", () => {
   const plan = resolveCentralCiPlan(context(), false, true);
   assert.equal(plan.full_ci_required, true);
   assert.equal(plan.run_linux, true);
   assert.equal(plan.run_windows, false);
-  assert.equal(plan.reason, "controller-self-validation");
+  assert.equal(plan.reason, "forced-full-validation");
 });

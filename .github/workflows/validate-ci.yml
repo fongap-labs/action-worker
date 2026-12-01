@@ -38,6 +38,8 @@ jobs:
     name: Change governance
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
     steps:
       - name: Checkout exact change head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,16 +72,21 @@ jobs:
           path: runtime-control
           persist-credentials: false
 
+      - name: Checkout trusted PR runtime policy
+        if: github.event_name == 'pull_request' && inputs.dev_merge_sha == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: runtime-control
+          persist-credentials: false
+
       - name: Resolve central runtime versions
         id: runtime
         shell: bash
-        env:
-          DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
         run: |
           set -Eeuo pipefail
-          if [ -n "$DEV_MERGE_SHA" ]; then
+          if [ -d runtime-control ]; then
             node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
-            rm -rf runtime-control
           else
             node scripts/resolve-runtime-versions.mjs --github-output .
           fi
@@ -98,7 +105,29 @@ jobs:
           PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_SHA: ${{ github.sha }}
-        run: node scripts/ci-change-range.ts
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -d runtime-control ]; then
+            node runtime-control/scripts/ci-change-range.ts
+          else
+            node scripts/ci-change-range.ts
+          fi
+
+      - name: Resolve trusted CI execution plan
+        id: execution_plan
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+          FORCE_FULL_VALIDATION: ${{ github.event_name != 'pull_request' || inputs.dev_merge_sha != '' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -d runtime-control ]; then
+            node runtime-control/scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/runtime-control/policies" false "$FORCE_FULL_VALIDATION"
+          else
+            node scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies" false "$FORCE_FULL_VALIDATION"
+          fi
 
       # Reuse the exact change-record policy applied to managed repositories.
       - name: Validate PR change record
@@ -108,13 +137,31 @@ jobs:
           AW_VALIDATED_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
-        run: node scripts/validate-change-record.ts "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies"
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -d runtime-control ]; then
+            node runtime-control/scripts/validate-change-record.ts "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/runtime-control/policies"
+          else
+            node scripts/validate-change-record.ts "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies"
+          fi
 
       - name: Validate engineering language
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
-        run: node scripts/validate-engineering-language.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -d runtime-control ]; then
+            node runtime-control/scripts/validate-engineering-language.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
+          else
+            node scripts/validate-engineering-language.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
+          fi
+
+      - name: Remove trusted CI policy checkout
+        if: github.event_name == 'pull_request' || inputs.dev_merge_sha != ''
+        run: rm -rf runtime-control
   naming:
     name: Naming rules
     runs-on: ubuntu-24.04
@@ -230,6 +277,8 @@ jobs:
         run: node scripts/validate-security.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies/security.json"
 
   static:
+    needs: [change-governance, naming, security]
+    if: needs.change-governance.outputs.full_ci_required == 'true'
     name: Static analysis
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -329,6 +378,7 @@ jobs:
 
   contracts:
     needs: [change-governance, naming, security, static]
+    if: needs.change-governance.outputs.full_ci_required == 'true' && needs.static.result == 'success'
     name: Contract tests
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -396,6 +446,7 @@ jobs:
 
   private-sandbox-integration:
     needs: [change-governance, naming, security, static]
+    if: needs.change-governance.outputs.full_ci_required == 'true' && needs.static.result == 'success'
     name: Real private sandbox integration
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -448,6 +499,7 @@ jobs:
 
   downstream-compatibility:
     needs: [change-governance, naming, security, static]
+    if: needs.change-governance.outputs.full_ci_required == 'true' && needs.static.result == 'success'
     name: Public downstream compatibility
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -584,6 +636,7 @@ jobs:
           CONTRACT_RESULT: ${{ needs.contracts.result }}
           PRIVATE_SANDBOX_RESULT: ${{ needs.private-sandbox-integration.result }}
           DOWNSTREAM_RESULT: ${{ needs.downstream-compatibility.result }}
+          FULL_CI_REQUIRED: ${{ needs.change-governance.outputs.full_ci_required }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -601,8 +654,23 @@ jobs:
             fi
           fi
 
-          if [ "$CHANGE_GOVERNANCE_RESULT" != "success" ] || [ "$NAMING_RESULT" != "success" ] || [ "$SECURITY_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ] || [ "$CONTRACT_RESULT" != "success" ] || [ "$PRIVATE_SANDBOX_RESULT" != "success" ] || [ "$DOWNSTREAM_RESULT" != "success" ]; then
-            echo "::error::CI failed: change-governance=$CHANGE_GOVERNANCE_RESULT naming=$NAMING_RESULT security=$SECURITY_RESULT static=$STATIC_RESULT contracts=$CONTRACT_RESULT private-sandbox=$PRIVATE_SANDBOX_RESULT downstream=$DOWNSTREAM_RESULT" >&2
+          case "$FULL_CI_REQUIRED" in
+            true) heavy_expected="success" ;;
+            false) heavy_expected="skipped" ;;
+            *)
+              echo "::error::Trusted CI execution plan is missing or invalid." >&2
+              exit 1
+              ;;
+          esac
+
+          if [ "$CHANGE_GOVERNANCE_RESULT" != "success" ] ||
+            [ "$NAMING_RESULT" != "success" ] ||
+            [ "$SECURITY_RESULT" != "success" ] ||
+            [ "$STATIC_RESULT" != "$heavy_expected" ] ||
+            [ "$CONTRACT_RESULT" != "$heavy_expected" ] ||
+            [ "$PRIVATE_SANDBOX_RESULT" != "$heavy_expected" ] ||
+            [ "$DOWNSTREAM_RESULT" != "$heavy_expected" ]; then
+            echo "::error::CI failed: full=$FULL_CI_REQUIRED change-governance=$CHANGE_GOVERNANCE_RESULT naming=$NAMING_RESULT security=$SECURITY_RESULT static=$STATIC_RESULT contracts=$CONTRACT_RESULT private-sandbox=$PRIVATE_SANDBOX_RESULT downstream=$DOWNSTREAM_RESULT" >&2
             exit 1
           fi
 

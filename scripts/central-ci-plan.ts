@@ -19,15 +19,15 @@ export type CentralCiPlan = {
   reason:
     | "documentation-or-static-assets-only"
     | "full-validation-required"
-    | "controller-self-validation";
+    | "forced-full-validation";
 };
 
 export function resolveCentralCiPlan(
   context: Context,
   hasWindows: boolean,
-  isControllerDev: boolean
+  shouldForceFullValidation: boolean
 ): CentralCiPlan {
-  if (typeof hasWindows !== "boolean" || typeof isControllerDev !== "boolean") {
+  if (typeof hasWindows !== "boolean" || typeof shouldForceFullValidation !== "boolean") {
     throw new CliError("Central CI capability flags must be booleans.", 65);
   }
   if (
@@ -51,15 +51,15 @@ export function resolveCentralCiPlan(
     context.risk === "low";
 
   // Self-validation of the control plane is never reduced by the target change classifier.
-  const fullCiRequired = isControllerDev || !fastOnly;
+  const fullCiRequired = shouldForceFullValidation || !fastOnly;
   return {
     tier: fullCiRequired ? "full" : "fast",
     full_ci_required: fullCiRequired,
     run_linux: fullCiRequired,
     run_windows: fullCiRequired && hasWindows,
     change_areas: [...context.change_areas].sort(),
-    reason: isControllerDev
-      ? "controller-self-validation"
+    reason: shouldForceFullValidation
+      ? "forced-full-validation"
       : fastOnly
         ? "documentation-or-static-assets-only"
         : "full-validation-required",
@@ -70,21 +70,21 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length !== 6) {
     throw new CliError(
-      "Usage: central-ci-plan.ts <base-sha> <head-sha> <target-root> <policy-dir> <true|false has-windows> <true|false controller-dev>",
+      "Usage: central-ci-plan.ts <base-sha> <head-sha> <target-root> <policy-dir> <true|false has-windows> <true|false force-full-validation>",
       64
     );
   }
-  const [base = "", head = "", root = "", policyDir = "", windowsText = "", controllerText = ""] =
+  const [base = "", head = "", root = "", policyDir = "", windowsText = "", forceFullText = ""] =
     args;
   if (!shaPattern.test(base) || !shaPattern.test(head) || !root || !policyDir) {
     throw new CliError("Central CI plan requires full commit SHAs and trusted paths.", 64);
   }
-  if (!["true", "false"].includes(windowsText) || !["true", "false"].includes(controllerText)) {
+  if (!["true", "false"].includes(windowsText) || !["true", "false"].includes(forceFullText)) {
     throw new CliError("Central CI plan capability flags must be true or false.", 64);
   }
 
   const context = await detectContext(base, head, root, policyDir);
-  const plan = resolveCentralCiPlan(context, windowsText === "true", controllerText === "true");
+  const plan = resolveCentralCiPlan(context, windowsText === "true", forceFullText === "true");
   if (process.env.GITHUB_OUTPUT) {
     await appendLines(process.env.GITHUB_OUTPUT, [
       "tier=" + plan.tier,
