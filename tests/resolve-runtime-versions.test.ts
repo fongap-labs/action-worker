@@ -55,17 +55,41 @@ test("both sandbox jobs resolve versions after the trusted checkout and before s
   const workflow = parse(readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8")) as {
     jobs: Record<
       string,
-      { steps: Array<{ id?: string; name?: string; run?: string; with?: Record<string, string> }> }
+      {
+        steps: Array<{
+          id?: string;
+          name?: string;
+          run?: string;
+          "working-directory"?: string;
+          with?: Record<string, string | number | boolean>;
+        }>;
+      }
     >;
   };
   for (const job of ["linux", "windows"]) {
     const steps = workflow.jobs[job]!.steps;
-    const checkout = steps.findIndex((step) => step.with?.path === "aw-security");
+    const pack = steps.findIndex((step) => step.with?.path === "aw");
+    const checkout = steps.findIndex(
+      (step) => step.name === "Materialize current central security worktree"
+    );
+    const pin = steps.findIndex((step) => step.name === "Pin central test pack");
     const control = steps.findIndex((step) => step.name === "Checkout public trusted CI control");
     const runtime = steps.findIndex((step) => step.id === "runtime");
     const node = steps.findIndex((step) => step.name === "Setup Node");
-    assert.ok(checkout >= 0 && control >= 0 && runtime > checkout && runtime > control);
-    assert.ok(node > runtime);
+    assert.ok(control >= 0 && pack > control && checkout > pack && runtime > checkout);
+    assert.ok(node > runtime && pin > node);
+    assert.equal(steps[pack]?.with?.ref, "${{ github.sha }}");
+    assert.equal(steps[pack]?.with?.["fetch-depth"], 0);
+    assert.equal(steps[pack]?.with?.["persist-credentials"], false);
+    assert.equal(steps.filter((step) => step.with?.path === "aw").length, 1);
+    assert.equal(steps.some((step) => step.with?.path === "aw-security"), false);
+    assert.equal(steps[checkout]?.["working-directory"], "aw");
+    assert.ok(
+      steps[checkout]?.run?.includes('git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"')
+    );
+    assert.ok(
+      steps[checkout]?.run?.includes('[[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]')
+    );
     assert.equal(
       steps[runtime]?.run,
       "node aw-security/scripts/resolve-runtime-versions.mjs --github-output ci-control"

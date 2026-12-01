@@ -160,20 +160,21 @@ jobs:
       - name: Checkout central test pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
           path: aw
 
-      # This checkout is never rewound to the target's pinned test pack. Security enforcement
-      # always uses the trusted control-plane revision for the current workflow run.
-      - name: Checkout current central security scanner
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ github.repository }}
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-          persist-credentials: false
-          path: aw-security
+      # Pin security independently before the test pack can rewind to an older trusted revision.
+      - name: Materialize current central security worktree
+        shell: bash
+        working-directory: aw
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"
+          [[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
       - name: Resolve central runtime versions
         id: runtime
@@ -627,14 +628,24 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Checkout current central runtime policy
+      - name: Checkout central test pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.repository }}
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
-          path: aw-security
+          path: aw
+
+      # Pin security independently before the test pack can rewind to an older trusted revision.
+      - name: Materialize current central security worktree
+        shell: bash
+        working-directory: aw
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"
+          [[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
       - name: Resolve central runtime versions
         id: runtime
@@ -659,13 +670,6 @@ jobs:
         run: |
           npm.cmd install --global --no-audit --no-fund --ignore-scripts "pnpm@$env:PNPM_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Checkout central test pack
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          path: aw
 
       - name: Verify pinned CI checkout
         shell: pwsh

@@ -31,14 +31,19 @@ test("rejects unsafe pack names, mutable refs and unknown fields", () => {
   }
 });
 
-test("a pinned pack is checked out only when it is trusted history", async () => {
-  const { mkdtemp, writeFile } = await import("node:fs/promises");
+test("a pinned pack is checked out only when it is trusted history", async (context) => {
+  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { execFileSync } = await import("node:child_process");
   const { prepareTestPack } = await import("../scripts/prepare-test-pack.ts");
 
   const root = await mkdtemp(join(tmpdir(), "test-pack-"));
+  const securityRoot = root + "-security";
+  context.after(async () => {
+    await rm(securityRoot, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  });
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
@@ -56,6 +61,8 @@ test("a pinned pack is checked out only when it is trusted history", async () =>
   git("commit", "-qm", "side");
   const sideTip = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
+  const current = git("rev-parse", "HEAD");
+  git("worktree", "add", "--detach", "--quiet", securityRoot, current);
 
   const configPath = join(root, "test-pack.json");
   const write = (ref: string) =>
@@ -67,6 +74,9 @@ test("a pinned pack is checked out only when it is trusted history", async () =>
 
   await write(first);
   assert.equal(await prepareTestPack(root, configPath), first);
+  assert.equal(await readFile(join(root, "a.txt"), "utf8"), "one");
+  assert.equal(await readFile(join(securityRoot, "a.txt"), "utf8"), "two");
+  assert.equal(git("-C", securityRoot, "rev-parse", "HEAD"), current);
   git("checkout", "-q", "main");
 
   await write(sideTip);
