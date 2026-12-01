@@ -115,7 +115,10 @@ test("task publication sealing refuses symbolic links instead of archiving escap
     await mkdir(join(root, "payload"), { recursive: true });
     await writeFile(join(root, "manifest.json"), "{}");
     await symlink("/etc/passwd", join(root, "payload", "leak"));
-    await assert.rejects(sealTaskPublication(root, identity, publicationPair.publicKey), /symbolic links/);
+    await assert.rejects(
+      sealTaskPublication(root, identity, publicationPair.publicKey),
+      /symbolic links/
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
