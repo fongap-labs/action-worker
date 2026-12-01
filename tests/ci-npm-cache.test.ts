@@ -34,6 +34,13 @@ test("public Linux npm caches contain only downloads and require verified main t
     /Resolve public npm download cache[\s\S]*?if: inputs\.is_private == 'false' && inputs\.owner == 'fongap-labs'/
   );
   assert.match(linux, /path: \$\{\{ runner\.temp \}\}\/public-npm-cache\/_cacache/);
+  assert.ok(linux.includes('baseline="$GITHUB_WORKSPACE/ci-control/package-lock.json"'));
+  assert.ok(linux.includes('[[ -f "$baseline" && ! -L "$baseline" ]]'));
+  assert.ok(linux.includes('"$baseline_digest" != "$digest"'));
+  assert.match(
+    linux,
+    /Restore public npm baseline downloads[\s\S]*?inputs\.is_private == 'false' && steps\.public_npm_cache\.outputs\.cache-hit != 'true' && steps\.public_npm_cache_key\.outputs\.baseline != ''[\s\S]*?key: \$\{\{ steps\.public_npm_cache_key\.outputs\.baseline \}\}/
+  );
   assert.match(
     linux,
     /Save verified public npm download cache[\s\S]*?inputs\.pr_number == '0'[\s\S]*?steps\.public_npm_cache_seed\.outputs\.eligible == 'true'/

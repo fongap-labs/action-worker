@@ -263,8 +263,15 @@ jobs:
           [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 0
           mkdir -p "$RUNNER_TEMP/public-npm-cache"
           echo "npm_config_cache=$RUNNER_TEMP/public-npm-cache" >> "$GITHUB_ENV"
-          repository_name="${TARGET_REPOSITORY#*/}"
-          echo "key=public-npm-linux-$RUNNER_ARCH-$repository_name-node$NODE_VERSION-$digest" >> "$GITHUB_OUTPUT"
+          prefix="public-npm-linux-$RUNNER_ARCH-${TARGET_REPOSITORY#*/}-node$NODE_VERSION"
+          echo "key=$prefix-$digest" >> "$GITHUB_OUTPUT"
+          baseline="$GITHUB_WORKSPACE/ci-control/package-lock.json"
+          if [[ -f "$baseline" && ! -L "$baseline" ]]; then
+            baseline_digest="$(sha256sum "$baseline" | cut -d ' ' -f 1)"
+            if [[ "$baseline_digest" =~ ^[a-f0-9]{64}$ && "$baseline_digest" != "$digest" ]]; then
+              echo "baseline=$prefix-$baseline_digest" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       - name: Restore public npm download cache
         id: public_npm_cache
@@ -274,6 +281,14 @@ jobs:
         with:
           path: ${{ runner.temp }}/public-npm-cache/_cacache
           key: ${{ steps.public_npm_cache_key.outputs.key }}
+
+      - name: Restore public npm baseline downloads
+        if: inputs.is_private == 'false' && steps.public_npm_cache.outputs.cache-hit != 'true' && steps.public_npm_cache_key.outputs.baseline != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-npm-cache/_cacache
+          key: ${{ steps.public_npm_cache_key.outputs.baseline }}
 
       - name: Resolve public pnpm store
         id: public_pnpm_key
@@ -690,6 +705,8 @@ jobs:
 
       - name: Run trusted Windows CI
         env:
+          AW_NODE_VERSION: ${{ steps.runtime.outputs.node }}
+          AW_PNPM_VERSION: ${{ steps.runtime.outputs.pnpm }}
           CENTRAL_CI_AW_ROOT: ${{ github.workspace }}/aw
           CENTRAL_CI_BASE_SHA: ${{ inputs.base_sha }}
           CENTRAL_CI_HEAD_SHA: ${{ inputs.head_sha }}

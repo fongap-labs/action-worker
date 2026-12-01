@@ -47,6 +47,10 @@ test("public success prints only bounded numeric timings and never private logs"
     sandbox.indexOf("      # Only centrally authorized private Windows suites")
   );
   assert.match(step, /\$env:TARGET_PRIVATE -eq "false"/);
+  assert.ok(step.includes("AW_NODE_VERSION: ${{ steps.runtime.outputs.node }}"));
+  assert.ok(step.includes("AW_PNPM_VERSION: ${{ steps.runtime.outputs.pnpm }}"));
+  assert.ok(windows.includes("$version -cne $env:AW_NODE_VERSION"));
+  assert.ok(windows.includes("$pnpmVersion -cne $env:AW_PNPM_VERSION"));
   assert.match(step, /\$relative -eq 'tests\/packs\/delta\/windows-desktop-ci\.ps1'/);
   assert.match(step, /duration_ms=\(\[0-9\]\{1,12\}\)/);
   assert.match(step, /Select-Object -First 24/);
