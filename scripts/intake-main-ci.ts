@@ -1,6 +1,11 @@
-import { isCiNotRunVerdict, trustedControlRunId } from "./ci-evidence.ts";
+import {
+  isCiNotRunVerdict,
+  isHistoricalCiRevalidation,
+  trustedControlRunId,
+} from "./ci-evidence.ts";
 import { decideCiFailureRetry, hasUnresolvedCiEvidenceFailure } from "./ci-failure-budget.ts";
 import { parseCiFailureMarker } from "./ci-failure-fingerprint.ts";
+import { readJobLog } from "./diagnose-ci-failure.ts";
 import {
   GithubHttpError,
   getJsonString,
@@ -10,6 +15,8 @@ import {
 } from "./github-api.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
+import { canRevalidateMainCi } from "./main-ci-revalidation.ts";
+import { previousMainCommitSha } from "./main-status-reconcile.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
@@ -79,7 +86,9 @@ async function ciState(
   if (!fact) return "dispatch";
   // Main CI is required even when a signed PR gate is allowed to skip PR CI.
   if (fact.state === "success") {
-    return isCiNotRunVerdict(fact.description) ? "dispatch" : "processed";
+    return isCiNotRunVerdict(fact.description) || isHistoricalCiRevalidation(fact.description)
+      ? "dispatch"
+      : "processed";
   }
   // Retry only a signed transient failure after its delay and within the source SHA's shared budget.
   if (fact.state === "failure" || fact.state === "error") {
@@ -165,7 +174,11 @@ export async function scanMainCi(
   excludedRepository = "",
   reserve?: Reserve,
   onlyRepository = "",
-  currentControlHeadSha = ""
+  currentControlHeadSha = "",
+  revalidate?: (repository: string, headSha: string, status: unknown) => Promise<{
+    count: number;
+    isCurrentDispatched: boolean;
+  }>
 ): Promise<CiIntakeResult> {
   const repositories = repositoriesForCapability(policyValue, "pr").filter(
     (repository) =>
@@ -183,6 +196,11 @@ export async function scanMainCi(
     try {
       const headSha = await defaultHead(reader, repository);
       const status = await reader.get(`repos/${repository}/commits/${headSha}/status`);
+      if (revalidate) {
+        const recovery = await revalidate(repository, headSha, status);
+        result.dispatched += recovery.count;
+        if (recovery.isCurrentDispatched) continue;
+      }
       const state = await ciState(
         status,
         reader,
@@ -247,7 +265,8 @@ async function dispatchCentralCi(
   controlRepository: string,
   token: string,
   repository: string,
-  headSha: string
+  headSha: string,
+  isRevalidation = false
 ): Promise<void> {
   const safeRepository = repository.replace(/[^A-Za-z0-9_.-]/g, "-");
   const body = {
@@ -257,6 +276,7 @@ async function dispatchCentralCi(
       request_id: `ci-intake:${safeRepository}:${headSha.slice(0, 12)}`,
       repository,
       head_sha: headSha,
+      ...(isRevalidation ? { revalidation: true } : {}),
     },
   };
 
@@ -296,6 +316,8 @@ async function main(): Promise<void> {
   const policy = parseJson(policyRaw, "AW_REPOSITORY_POLICY must be valid JSON.", 65);
   const target = trustedIntakeTarget(policy, process.env.AW_INTAKE_TARGET_REPOSITORY ?? "");
   const reader = statusAwareReader(apiUrl, controlToken, statusToken);
+  const controlSha = process.env.GITHUB_SHA ?? "";
+  const shouldRevalidate = process.env.GITHUB_EVENT_NAME === "push" || Boolean(target);
   const result = await scanMainCi(
     policy,
     reader,
@@ -307,7 +329,43 @@ async function main(): Promise<void> {
       await reserveCiStatus(controlRepository, statusToken, repository, headSha);
     },
     onlyRepository || target,
-    process.env.GITHUB_SHA ?? ""
+    controlSha,
+    shouldRevalidate
+      ? async (repository, headSha, status) => {
+          const history = await reader.get(
+            `repos/${repository}/commits?sha=${headSha}&per_page=2`
+          );
+          const previousSha = previousMainCommitSha(history, headSha);
+          let count = 0;
+          let isCurrentDispatched = false;
+          for (const sha of [headSha, previousSha]) {
+            if (!sha) continue;
+            const response =
+              sha === headSha
+                ? status
+                : await reader.get(`repos/${repository}/commits/${sha}/status`);
+            if (
+              await canRevalidateMainCi(
+                reader,
+                repository,
+                sha,
+                headSha,
+                controlRepository,
+                controlSha,
+                (jobId) => readJobLog(controlRepository, jobId, controlToken),
+                response
+              )
+            ) {
+              // The receiver must recheck the original signed failure before taking the lease.
+              // A newer verdict (including a pending run) cannot authorize another revalidation.
+              await dispatchCentralCi(controlRepository, ingressToken, repository, sha, true);
+              count += 1;
+              if (sha === headSha) isCurrentDispatched = true;
+            }
+          }
+          return { count, isCurrentDispatched };
+        }
+      : undefined
   );
 
   console.log(JSON.stringify(result));

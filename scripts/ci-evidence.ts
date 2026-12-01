@@ -22,6 +22,10 @@ export function isCiNotRunVerdict(description: string): boolean {
   return description.startsWith("CI not run:");
 }
 
+export function isHistoricalCiRevalidation(description: string): boolean {
+  return description.startsWith("Historical CI revalidated");
+}
+
 // A historical UI reconciliation is not evidence that CI ran before the original merge.
 export const postMergeRemediationStatusPrefix = "Post-merge CI remediation";
 
@@ -165,6 +169,7 @@ export function hasTrustedSuccessfulCiEvidence(
   const status = trustedCiStatus(response, context, controlRepository);
   return (
     getJsonString(status, "state") === "success" &&
+    !isHistoricalCiRevalidation(originalStatusDescription(status)) &&
     hasValidStatusAttestation(status, { repository: targetRepository, sha: targetSha, context })
   );
 }
@@ -233,7 +238,8 @@ export async function hasVerifiedControlStatus(
   // A policy-approved no-CI verdict can pass merge admission, but it proves no CI run occurred.
   if (
     (context === ciEvidenceContext || context === devCiEvidenceContext) &&
-    isCiNotRunVerdict(originalStatusDescription(status))
+    (isCiNotRunVerdict(originalStatusDescription(status)) ||
+      isHistoricalCiRevalidation(originalStatusDescription(status)))
   ) {
     trace("ci-not-run", { context });
     return false;
