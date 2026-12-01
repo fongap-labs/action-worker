@@ -82,7 +82,7 @@ test("published child runtime contracts do not bypass actual Node toolchain pins
   );
 });
 
-test("identical changed manifests read once while path-specific drift remains enforced", async () => {
+test("reuse identical manifests without ignoring path-specific drift", async () => {
   const manifest = '{"private":false,"engines":{"node":">=20"}}';
   const reads: string[] = [];
   const result = await compareDependencyTrees(
