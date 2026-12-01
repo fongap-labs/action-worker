@@ -271,6 +271,19 @@ export function verifyPrivateDocsTrees(
   }
 }
 
+export function pinnedPrivateCallerBlobSha(
+  template: string,
+  workflow: "private-source-ci" | "private-ref-ci",
+  workerSha: string
+): string {
+  if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
+  const candidate = template
+    .replace(new RegExp(workflow + "\\.yml@[a-f0-9]{40}"), workflow + ".yml@" + workerSha)
+    .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
+  const bytes = Buffer.from(candidate);
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
 export function verifyPrivateDocsBootstrap(
   targetRoot: string,
   controlRoot: string,
@@ -327,47 +340,35 @@ export function verifyPrivateDocsBootstrap(
     .update(`blob ${template.length}\0`)
     .update(template)
     .digest("hex");
-  let nativeCallerSha = "";
-  if (isNativeCi) {
-    if (
-      isRefCheck ||
+  const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const workerSha = git(workerRoot, ["rev-parse", "HEAD"]).toString("utf8").trim();
+  if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
+  const sourceCaller = readFileSync(
+    join(workerRoot, "templates/bridge/private-source-ci.yml"),
+    "utf8"
+  );
+  const sourceCallerSha = pinnedPrivateCallerBlobSha(sourceCaller, "private-source-ci", workerSha);
+  if (
+    isNativeCi &&
+    (isRefCheck ||
       git(targetRoot, ["rev-parse", "HEAD^{tree}"]).toString("utf8").trim() !==
         git(targetRoot, ["rev-parse", head + "^{tree}"])
           .toString("utf8")
-          .trim()
-    ) {
-      throw new CliError("Native docs CI requires the exact integrated candidate tree.", 65);
-    }
-    const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-    const workerSha = git(workerRoot, ["rev-parse", "HEAD"]).toString("utf8").trim();
-    if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
-    const caller = readFileSync(join(workerRoot, "templates/bridge/private-source-ci.yml"), "utf8");
-    const candidate = caller
-      .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + workerSha)
-      .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
-    const bytes = Buffer.from(candidate);
-    nativeCallerSha = createHash("sha1")
-      .update(`blob ${bytes.length}\0`)
-      .update(bytes)
-      .digest("hex");
+          .trim())
+  ) {
+    throw new CliError("Native docs CI requires the exact integrated candidate tree.", 65);
   }
-  const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const mainCaller = readFileSync(join(workerRoot, "templates/bridge/private-ref-ci.yml"), "utf8");
-  const workerSha = git(workerRoot, ["rev-parse", "HEAD"]).toString("utf8").trim();
-  if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
-  const pinnedMainCaller = mainCaller
-    .replace(/private-ref-ci\.yml@[a-f0-9]{40}/, "private-ref-ci.yml@" + workerSha)
-    .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
-  const approvedMainCallerShas = [mainCaller, pinnedMainCaller].map((text) => {
-    const bytes = Buffer.from(text);
-    return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
-  });
+  const mainBytes = Buffer.from(mainCaller);
+  const approvedMainCallerShas = [
+    createHash("sha1").update(`blob ${mainBytes.length}\0`).update(mainBytes).digest("hex"),
+    pinnedPrivateCallerBlobSha(mainCaller, "private-ref-ci", workerSha),
+  ];
   const baseEntries = readTree(base);
   const headEntries = readTree(head);
-  const approvedRefCallerShas: string[] = [];
+  const approvedRefCallerShas: string[] = isRefCheck ? [sourceCallerSha] : [];
   if (isRefCheck) {
     const path = ".github/workflows/private-source-ci.yml";
-    const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const policy = JSON.parse(readFileSync(join(workerRoot, "policies/security.json"), "utf8")) as {
       approved_workflows: { path: string; sha256: string }[];
     };
@@ -390,7 +391,7 @@ export function verifyPrivateDocsBootstrap(
     changes,
     bridgeSha,
     isRefCheck,
-    nativeCallerSha,
+    isNativeCi ? sourceCallerSha : "",
     approvedRefCallerShas,
     approvedMainCallerShas
   );

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { deltaCleanRootTreeSha } from "../scripts/delta-clean-root.ts";
 import {
   parseDocsTree,
+  pinnedPrivateCallerBlobSha,
   verifyDeltaDocsBootstrap,
   verifyDeltaDocsTree,
   verifyDeltaDocsTrustAnchor,
@@ -211,7 +213,18 @@ test("native private docs CI permits only the exact unchanged approved caller", 
 test("private docs main audit accepts only approved caller installation or upgrade", () => {
   const bridgeSha = "b".repeat(40);
   const previousSha = "c".repeat(40);
-  const currentSha = "d".repeat(40);
+  const workerSha = "d".repeat(40);
+  const template = readFileSync("templates/bridge/private-source-ci.yml", "utf8");
+  const caller = template
+    .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + workerSha)
+    .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
+  const bytes = Buffer.from(caller);
+  const currentSha = pinnedPrivateCallerBlobSha(template, "private-source-ci", workerSha);
+  assert.equal(
+    currentSha,
+    createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")
+  );
+  assert.throws(() => pinnedPrivateCallerBlobSha(template, "private-source-ci", "main"));
   const bridge = {
     mode: "100644",
     type: "blob",
