@@ -1,6 +1,6 @@
-import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
 import { copyFile, lstat, readdir, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
+import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   type DependencyRepairRequest,
   decodeGithubContent,

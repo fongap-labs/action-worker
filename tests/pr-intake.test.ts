@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { scanOpenPullRequests, shouldResumeDevMerge } from "../scripts/intake-open-prs.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
+import { scanOpenPullRequests, shouldResumeDevMerge } from "../scripts/intake-open-prs.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
