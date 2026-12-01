@@ -130,6 +130,46 @@ test("dev admission binds every gate to the same PR, title and immutable snapsho
   await assert.rejects(verify(), /no longer matches/);
 });
 
+test("dev admission leaves validate-merge-dev for the final admission verdict", async () => {
+  const f = fixture();
+  f.receipts.splice(1, 1);
+  f.entries.set(f.statusPath, f.signed());
+  const admitted = await verifyDevMergeAdmission(
+    f.reader,
+    repository,
+    7,
+    scope.headSha,
+    scope.baseSha,
+    runUrl,
+    control
+  );
+  assert.deepEqual(admitted, scope);
+});
+test("dev admission retries when signed governance statuses have not propagated yet", async () => {
+  const f = fixture();
+  const successfulStatuses = f.signed();
+  let statusReads = 0;
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path === f.statusPath) {
+        statusReads += 1;
+        return statusReads === 1 ? { statuses: [] } : successfulStatuses;
+      }
+      return f.reader.get(path);
+    },
+  };
+  const admitted = await verifyDevMergeAdmission(
+    reader,
+    repository,
+    7,
+    scope.headSha,
+    scope.baseSha,
+    runUrl,
+    control
+  );
+  assert.deepEqual(admitted, scope);
+  assert.equal(statusReads, 2);
+});
 test("dev write audit rejects different trees, parents and post-merge evidence", async () => {
   const f = fixture();
   f.entries.set(`${prefix}/pulls/7`, f.closed);

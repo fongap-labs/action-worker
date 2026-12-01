@@ -6,14 +6,24 @@ import {
   isJsonRecord,
   runGithubCli,
 } from "./github-api.ts";
-import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import {
+  type GateContract,
+  gateContextsForBranch,
+  loadGateContract,
+} from "./governance-gate-contract.ts";
 import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 
 const description = "Action Worker PR governance did not complete for this head";
 
-// The newest PR Governance status of a commit, read from its combined status.
+// The newest status for the requested governance context, read from its combined status.
+export function unfinishedGateContexts(contract: GateContract, branch: string): readonly string[] {
+  const contexts = gateContextsForBranch(contract, branch);
+  return branch === "dev"
+    ? [contexts.pr_governance, contexts.merge_validation]
+    : [contexts.pr_governance];
+}
 export function latestGovernanceStatus(
   combined: unknown,
   repository: string,
@@ -58,7 +68,9 @@ async function main(): Promise<void> {
   const [repository = "", prNumber = "", ownRunUrl = ""] = process.argv.slice(2);
   const controlRepository = process.env.CONTROL_REPOSITORY ?? "";
   const branch = process.env.AW_PR_TARGET_BRANCH ?? "main";
-  const context = gateContextsForBranch(loadGateContract(), branch).pr_governance;
+  const contract = loadGateContract();
+  const branchContexts = gateContextsForBranch(contract, branch);
+  const contexts = unfinishedGateContexts(contract, branch);
   const controlToken = requireToken("control");
   const statusToken = requireToken("status");
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[0-9]+$/.test(prNumber)) {
@@ -81,46 +93,52 @@ async function main(): Promise<void> {
   }
   if (branch === "dev" && head !== process.env.AW_EXPECTED_PR_HEAD) return;
   const combined = await getGithubJson(`repos/${repository}/commits/${head}/status`, statusToken);
-  const status = latestGovernanceStatus(combined, repository, head, context);
-
-  const runId = status ? targetRunId(status.target, controlRepository) : null;
-  const isTargetRunCompleted =
-    runId === null
-      ? false
-      : getJsonString(
-          await getGithubJson(`repos/${controlRepository}/actions/runs/${runId}`, controlToken),
-          "status"
-        ) === "completed";
-  if (!isUnfinished(status, ownRunUrl, isTargetRunCompleted)) {
-    console.log(`PR governance for ${repository}@${head} is not left unfinished.`);
-    return;
+  for (const context of contexts) {
+    const status = latestGovernanceStatus(combined, repository, head, context);
+    const runId = status ? targetRunId(status.target, controlRepository) : null;
+    const isTargetRunCompleted =
+      runId === null
+        ? false
+        : getJsonString(
+            await getGithubJson(`repos/${controlRepository}/actions/runs/${runId}`, controlToken),
+            "status"
+          ) === "completed";
+    if (!isUnfinished(status, ownRunUrl, isTargetRunCompleted)) {
+      console.log(
+        `PR governance context ${context} for ${repository}@${head} is not left unfinished.`
+      );
+      continue;
+    }
+    const statusDescription =
+      context === branchContexts.merge_validation
+        ? "Action Worker merge validation did not complete for this head"
+        : description;
+    await runGithubCli(
+      [
+        "api",
+        "--method",
+        "POST",
+        `repos/${repository}/statuses/${head}`,
+        "-f",
+        "state=failure",
+        "-f",
+        `context=${context}`,
+        "-f",
+        `description=${signedStatusDescription({
+          repository,
+          sha: head,
+          state: "failure",
+          context,
+          description: statusDescription,
+          targetUrl: ownRunUrl,
+        })}`,
+        "-f",
+        `target_url=${ownRunUrl}`,
+      ],
+      statusToken
+    );
+    console.log(`Resolved unfinished ${context} for ${repository}@${head} as failure.`);
   }
-
-  await runGithubCli(
-    [
-      "api",
-      "--method",
-      "POST",
-      `repos/${repository}/statuses/${head}`,
-      "-f",
-      "state=failure",
-      "-f",
-      `context=${context}`,
-      "-f",
-      `description=${signedStatusDescription({
-        repository,
-        sha: head,
-        state: "failure",
-        context,
-        description,
-        targetUrl: ownRunUrl,
-      })}`,
-      "-f",
-      `target_url=${ownRunUrl}`,
-    ],
-    statusToken
-  );
-  console.log(`Resolved unfinished PR governance for ${repository}@${head} as failure.`);
 }
 
 if (isMain(import.meta.url)) {

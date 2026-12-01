@@ -6,6 +6,7 @@ import { parse } from "yaml";
 type Step = {
   name?: string;
   id?: string;
+  if?: string;
   uses?: string;
   run?: string;
   env?: Record<string, unknown>;
@@ -359,6 +360,25 @@ test("automatic control PR merge atomically pins the validated head SHA", async 
   assert.doesNotMatch(merge.run, /gh pr merge/);
 });
 
+test("dev merge validation is finalized only after read-only admission", async () => {
+  const dispatch = await workflow("handle-pr-dispatch.yml");
+  const steps = dispatch.jobs.govern?.steps ?? [];
+  const admissionIndex = steps.findIndex(
+    (step) => step.name === "Verify dev merge admission without write access"
+  );
+  const finalGateIndex = steps.findIndex((step) => step.name === "Finalize central merge gate");
+  assert.ok(admissionIndex >= 0, "read-only dev admission must exist");
+  assert.ok(
+    finalGateIndex > admissionIndex,
+    "the required merge status must be published after admission"
+  );
+  const finalGate = steps[finalGateIndex];
+  assert.match(String(finalGate?.if), /always\(\)/);
+  assert.match(
+    String(finalGate?.env?.STATE),
+    /steps\.dev_admission\.outputs\.admitted == 'true'/
+  );
+});
 test("legacy dev notifications wake intake without entering main governance", async () => {
   const dispatch = await workflow("handle-pr-dispatch.yml");
   const route = dispatch.jobs["route-legacy"];
