@@ -202,7 +202,9 @@ test("CI dispatcher uses a single bounded verifier and retains private isolation
   assert.match(section, /permission-actions: read/);
   assert.match(section, /permission-contents: read/);
   assert.doesNotMatch(section, /actions\/checkout[^\n]*private/);
-  const refSection = workflow.split("  native-private-ref:\n")[1]?.split("  controller-dev-ci:\n")[0];
+  const refSection = workflow
+    .split("  native-private-ref:\n")[1]
+    ?.split("  controller-dev-ci:\n")[0];
   assert.ok(refSection);
   assert.match(refSection, /AW_NATIVE_PRIVATE_CI_WAIT_SECONDS: "2400"/);
   assert.match(refSection, /node scripts\/private-ref-gate\.ts/);
