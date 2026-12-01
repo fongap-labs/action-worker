@@ -559,6 +559,7 @@ jobs:
       - name: Verify source-owned immutable main CI evidence
         env:
           AW_NATIVE_PRIVATE_CI_READ_TOKEN: ${{ steps.source_read_app.outputs.token }}
+          AW_NATIVE_PRIVATE_CI_WAIT_SECONDS: "2400"
           REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
           BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
@@ -567,17 +568,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          for attempt in {1..40}; do
-            if node scripts/private-ref-gate.ts "$REPOSITORY" "$BASE_SHA" "$HEAD_SHA" "$LINUX_SHARDS" "$HAS_WINDOWS"; then
-              echo "Native private main CI evidence verified for the immutable push."
-              exit 0
-            fi
-            if [ "$attempt" -eq 40 ]; then
-              echo "::error::Private main CI evidence not verified after bounded retry." >&2
-              exit 65
-            fi
-            sleep 60
-          done
+          node scripts/private-ref-gate.ts "$REPOSITORY" "$BASE_SHA" "$HEAD_SHA" "$LINUX_SHARDS" "$HAS_WINDOWS"
 
   controller-dev-ci:
     name: Central CI / Controller dev

@@ -32,6 +32,21 @@ export type PrivateCiWaitOptions = {
   sleep?: (durationMs: number) => Promise<void>;
 };
 
+export function configuredPrivateCiWait(
+  waitRaw: string | undefined,
+  pollMs: number
+): PrivateCiWaitOptions | undefined {
+  if (waitRaw === undefined) return undefined;
+  if (!/^[1-9][0-9]{0,3}$/.test(waitRaw)) {
+    throw new CliError("Invalid native private CI wait interval.", 64);
+  }
+  const waitSeconds = Number(waitRaw);
+  if (waitSeconds < 120 || waitSeconds > 2700) {
+    throw new CliError("Native private CI wait interval exceeds approved limits.", 64);
+  }
+  return { timeoutMs: waitSeconds * 1_000, pollMs };
+}
+
 function boundedWaitMs(error: unknown, pollMs: number, now: number): number {
   if (error instanceof GithubHttpError) {
     if (

@@ -278,10 +278,7 @@ export function pinnedPrivateCallerBlobSha(
 ): string {
   if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
   const candidate = template
-    .replace(
-      new RegExp(workflow + "\\.yml@[a-f0-9]{40}"),
-      workflow + ".yml@" + workerSha
-    )
+    .replace(new RegExp(workflow + "\\.yml@[a-f0-9]{40}"), workflow + ".yml@" + workerSha)
     .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
   const bytes = Buffer.from(candidate);
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
@@ -346,7 +343,10 @@ export function verifyPrivateDocsBootstrap(
   const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const workerSha = git(workerRoot, ["rev-parse", "HEAD"]).toString("utf8").trim();
   if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
-  const sourceCaller = readFileSync(join(workerRoot, "templates/bridge/private-source-ci.yml"), "utf8");
+  const sourceCaller = readFileSync(
+    join(workerRoot, "templates/bridge/private-source-ci.yml"),
+    "utf8"
+  );
   const sourceCallerSha = pinnedPrivateCallerBlobSha(sourceCaller, "private-source-ci", workerSha);
   if (
     isNativeCi &&

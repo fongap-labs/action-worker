@@ -121,6 +121,60 @@ test("main evidence requires all exact jobs and rejects unsafe results", () => {
   }
 });
 
+test("private main polling reads child jobs only after the latest exact run succeeds", async () => {
+  const callerText = await readFile("templates/bridge/private-ref-ci.yml", "utf8");
+  const policy = JSON.parse(await readFile("policies/private-ref-callers.json", "utf8")) as {
+    callers: { repository: string }[];
+  };
+  const repository = policy.callers[0]!.repository;
+  const request = { ...identity, repository };
+  const { runs, jobs } = fixture();
+  const run = runs.workflow_runs[0]!;
+  run.repository.full_name = repository;
+  const root = `repos/${repository}`;
+  const urls = new Map<string, unknown>([
+    [root, { full_name: repository, private: true, default_branch: "main" }],
+    [`${root}/git/ref/heads/main`, { object: { sha: request.headSha } }],
+    [
+      `${root}/git/commits/${request.headSha}`,
+      { sha: request.headSha, parents: [{ sha: request.beforeSha }] },
+    ],
+    [
+      `${root}/contents/.github/workflows/private-ref-ci.yml?ref=${request.headSha}`,
+      {
+        path: ".github/workflows/private-ref-ci.yml",
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(callerText).toString("base64"),
+      },
+    ],
+    [
+      `${root}/actions/workflows/private-ref-ci.yml/runs?event=push&head_sha=${request.headSha}&per_page=100`,
+      runs,
+    ],
+  ]);
+  let jobReads = 0;
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path === `${root}/actions/runs/101/jobs?per_page=100&filter=latest`) {
+        jobReads++;
+        return jobs;
+      }
+      assert.ok(urls.has(path), path);
+      return urls.get(path);
+    },
+  };
+  for (const status of ["queued", "in_progress", "completed"]) {
+    run.status = status;
+    run.conclusion = "failure";
+    await assert.rejects(fetchAndVerifyPrivateRef(reader, request));
+  }
+  assert.equal(jobReads, 0);
+  run.conclusion = "success";
+  assert.deepEqual(await fetchAndVerifyPrivateRef(reader, request), { runId: 101, runAttempt: 1 });
+  assert.equal(jobReads, 1);
+});
+
 test("unlisted private ref callers fail closed even with complete source-owned evidence", async () => {
   const text = await readFile("templates/bridge/private-ref-ci.yml", "utf8");
   const { runs, jobs } = fixture();
@@ -171,7 +225,7 @@ test("unlisted private ref callers fail closed even with complete source-owned e
   currentRepo.private = true;
   const key = `repos/${identity.repository}/git/ref/heads/main`;
   urls.set(key, { object: { sha: "c".repeat(40) } });
-  await assert.rejects(fetchAndVerifyPrivateRef(reader, identity));
+  await assert.rejects(fetchAndVerifyPrivateRef(reader, identity), { exitCode: 75 });
   urls.set(key, { object: { sha: identity.headSha } });
   const commitKey = `repos/${identity.repository}/git/commits/${identity.headSha}`;
   urls.set(commitKey, { sha: identity.headSha, parents: [{ sha: "c".repeat(40) }] });
