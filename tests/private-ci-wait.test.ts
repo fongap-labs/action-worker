@@ -93,12 +93,13 @@ test("primary limit beyond budget and missing reset fail closed", async () => {
   assert.equal(calls, 2);
 });
 
-test("permission denial and malformed requests are never retried", async () => {
+test("permission denial, obsolete snapshots and malformed requests are never retried", async () => {
   let calls = 0;
   for (const error of [
     new GithubHttpError(403, undefined, { kind: "permission" }),
     new GithubHttpError(404),
     new CliError("Invalid verified identity", 64),
+    new CliError("Private CI verification snapshot is no longer current.", 75),
     new Error("Unexpected parser failure"),
   ]) {
     await assert.rejects(
@@ -118,7 +119,7 @@ test("permission denial and malformed requests are never retried", async () => {
       (caught: unknown) => caught === error
     );
   }
-  assert.equal(calls, 4);
+  assert.equal(calls, 5);
 });
 
 test("incomplete source CI past deadline stays failing and validates wait budgets", async () => {
