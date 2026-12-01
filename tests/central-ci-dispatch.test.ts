@@ -377,6 +377,12 @@ test("controller dev reuses full self CI, without secrets or a second merge writ
   assert.match(job, /dev_merge_sha: \$\{\{ needs\.prepare\.outputs\.merge_sha \}\}/);
   assert.doesNotMatch(job, /secrets:|permission-contents: write/);
   assert.match(workflow, /CONTROLLER_DEV_RESULT:/);
+  const finalize = workflow.slice(
+    workflow.indexOf("  finalize:"),
+    workflow.indexOf("  prepare-failure:")
+  );
+  assert.ok(finalize.includes("CONTROLLER_DEV: ${{ needs.prepare.outputs.controller_dev }}"));
+  assert.match(finalize, /if \[\[ "\$CONTROLLER_DEV" == "true" \]\]/);
   assert.match(workflow, /LINUX_RESULT="\$CONTROLLER_DEV_RESULT"/);
   const self = readFileSync(".github/workflows/validate-ci.yml", "utf8");
   assert.match(self, /workflow_call:/);

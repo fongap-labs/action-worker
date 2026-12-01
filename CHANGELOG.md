@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 中央 CI 结果发布步骤显式传递 controller-dev 路由标记，避免 Bash set -u 因未定义变量终止状态回写。
+
 - 修复 [security]: 将新的私有源码 CI 调用模板按精确 SHA-256 纳入安全审批，保留 pull_request_target 工作流的逐字节校验。
 
 - 新增: 私有仓库 CI 在完整 Linux/Windows 测试前执行变更语法快检和安全门禁；文档与被动静态资源跳过无关平台测试，文档基线仓库仍保留专用校验。
