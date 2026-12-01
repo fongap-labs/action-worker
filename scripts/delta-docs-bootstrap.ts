@@ -262,8 +262,9 @@ export function verifyPrivateDocsTrees(
               (entry) =>
                 entry.path === nativeCallerPath &&
                 ((trustedNativeCallerSha !== "" &&
-                    entry.sha === trustedNativeCallerSha &&
-                    entry.sha !== baseEntries.find((baseEntry) => baseEntry.path === nativeCallerPath)?.sha) ||
+                  entry.sha === trustedNativeCallerSha &&
+                  entry.sha !==
+                    baseEntries.find((baseEntry) => baseEntry.path === nativeCallerPath)?.sha) ||
                   (isRefCheck && approvedNativeCallerShas.includes(entry.sha)))
             ))
         )
