@@ -210,6 +210,38 @@ test("native private docs CI permits only the exact unchanged approved caller", 
   );
 });
 
+test("native private docs CI permits only an exact approved caller update", () => {
+  const bridgeSha = "b".repeat(40);
+  const previousCallerSha = "d".repeat(40);
+  const trustedCallerSha = "c".repeat(40);
+  const bridge = {
+    mode: "100644",
+    type: "blob",
+    sha: bridgeSha,
+    path: ".github/workflows/notify-action-worker.yml",
+  };
+  const path = ".github/workflows/private-source-ci.yml";
+  const previousCaller = { mode: "100644", type: "blob", sha: previousCallerSha, path };
+  const trustedCaller = { mode: "100644", type: "blob", sha: trustedCallerSha, path };
+  const base = [...entries, bridge, previousCaller];
+  const head = [...entries, bridge, trustedCaller];
+  const changes = [`M\t${path}`, "M\tCHANGELOG.md"];
+
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(base, head, changes, bridgeSha, false, trustedCallerSha, [
+      previousCallerSha,
+    ])
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(base, head, changes, bridgeSha, false, trustedCallerSha)
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(base, head, changes, bridgeSha, false, "e".repeat(40), [
+      previousCallerSha,
+    ])
+  );
+});
+
 test("private docs main audit accepts only approved caller installation or upgrade", () => {
   const bridgeSha = "b".repeat(40);
   const previousSha = "c".repeat(40);
