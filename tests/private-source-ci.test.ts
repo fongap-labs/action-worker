@@ -120,6 +120,10 @@ test("private source changes are screened before security and platform suites", 
   const linux = workflow.jobs.linux;
   const security = workflow.jobs.security;
   const windows = workflow.jobs.windows;
+  assert.ok(prepare);
+  assert.ok(linux);
+  assert.ok(security);
+  assert.ok(windows);
   assert.equal(
     prepare.outputs?.full_ci_required,
     "${{ steps.change_tier.outputs.full_ci_required }}"
@@ -148,6 +152,7 @@ test("private final gate distinguishes full, fast and documentation-baseline run
     await readFile(".github/workflows/private-source-ci.yml", "utf8")
   ) as Workflow;
   const finalizer = workflow.jobs.finalize;
+  assert.ok(finalizer);
   assert.equal(finalizer.if, "always()");
   for (const dependency of ["prepare", "linux", "security", "windows"]) {
     assert.ok(finalizer.needs?.includes(dependency), dependency);
