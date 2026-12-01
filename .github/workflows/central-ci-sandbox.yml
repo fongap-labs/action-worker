@@ -50,11 +50,6 @@ on:
       is_private:
         required: true
         type: string
-      delta_privacy_deferred:
-        description: Trusted temporary Delta dev draft source-only checks; never valid CI evidence
-        required: false
-        type: string
-        default: "false"
       private_windows_numeric_diagnostic:
         description: Trusted central policy grant for bounded private Windows numeric diagnostics
         required: false
@@ -701,7 +696,6 @@ jobs:
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
           TARGET_PRIVATE: ${{ inputs.is_private }}
-          DELTA_PRIVACY_DEFERRED: ${{ inputs.delta_privacy_deferred }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -729,25 +723,16 @@ jobs:
           $isPublicDelta = $env:TARGET_PRIVATE -eq "false" -and
             $routeMatches.Count -eq 1 -and $relative -eq 'tests/packs/delta/windows-desktop-ci.ps1'
           $liveStages = @(
-            'toolchain-preflight', 'product-policy', 'draft-frozen-install', 'draft-typecheck',
-            'draft-privacy-regression', 'release-build', 'package-closure-regression',
+            'toolchain-preflight', 'product-policy', 'release-build', 'package-closure-regression',
             'release-acceptance', 'release-privacy', 'release-archive-extraction',
             'portable-output-layout', 'portable-checksum-verification',
             'portable-relocation', 'relocated-executable-startup'
           )
-          $draftArgs = @{}
-          if ($env:DELTA_PRIVACY_DEFERRED -ceq 'true') {
-            if (-not $isPublicDelta -or $env:TARGET_REPOSITORY -cne 'fongap-labs/delta' -or $env:CENTRAL_CI_PR_NUMBER -cne '99') {
-              throw 'Invalid Delta draft privacy deferral scope.'
-            }
-            $draftArgs.DraftRemediation = $true
-            Write-Host '::notice::Delta draft source checks only; full release CI required before merge.'
-          }
           try {
             if ($isPublicDelta) {
               # Stream fixed phase names and bounded numbers only; retain the full local log.
               # Progress is informational and never replaces the process exit verdict.
-              & $script -TargetRoot "$env:GITHUB_WORKSPACE\target" @draftArgs *>&1 |
+              & $script -TargetRoot "$env:GITHUB_WORKSPACE\target" *>&1 |
                 Tee-Object -FilePath $log |
                 ForEach-Object {
                   $line = [string]$_
@@ -783,7 +768,6 @@ jobs:
               (Test-Path -LiteralPath $log)) {
             $allowlistedStages = @(
               'product-policy', 'release-privacy', 'frozen-install', 'host-build',
-              'draft-frozen-install', 'draft-typecheck', 'draft-privacy-regression',
               'shared-plugin-build', 'delta-code-build', 'desktop-build',
             'local-diagnostics-smoke', 'unsigned-directory-pack-and-host-smoke',
             'electron-output-reuse',

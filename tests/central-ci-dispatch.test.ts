@@ -313,51 +313,6 @@ test("private dev CI requires native evidence and preserves branch continuation"
   }
 });
 
-test("temporary Delta #99 draft deferral never produces passing CI evidence", () => {
-  const windows = readFileSync("tests/packs/delta/windows-desktop-ci.ps1", "utf8");
-  assert.ok(
-    workflow.includes(
-      '[[ "$REPOSITORY" == "fongap-labs/delta" && "$TARGET_BRANCH" == "dev" && "$PR_NUMBER" == "99" ]]'
-    )
-  );
-  assert.ok(workflow.includes("jq -e '.draft == true'"));
-  assert.ok(
-    workflow.includes(
-      "delta_privacy_deferred: ${{ steps.merge_ref.outputs.delta_privacy_deferred || 'false' }}"
-    )
-  );
-  assert.ok(
-    workflow.includes("delta_privacy_deferred: ${{ needs.prepare.outputs.delta_privacy_deferred }}")
-  );
-  assert.ok(
-    workflow.includes("DELTA_PRIVACY_DEFERRED: ${{ needs.prepare.outputs.delta_privacy_deferred }}")
-  );
-  assert.ok(
-    workflow.includes(
-      'state=pending\n                description="Draft source checks passed; full release CI required"'
-    )
-  );
-  assert.ok(
-    workflow.includes('if [[ "$state" == "pending" && "$DELTA_PRIVACY_DEFERRED" == "true" ]]; then')
-  );
-  assert.ok(sandbox.includes('default: "false"'));
-  assert.ok(sandbox.includes("$env:CENTRAL_CI_PR_NUMBER -cne '99'"));
-  assert.ok(sandbox.includes("@draftArgs *>&1"));
-  const draft = windows.slice(
-    windows.indexOf("  if ($DraftRemediation) {"),
-    windows.indexOf("  $stage = 'release-build'")
-  );
-  assert.ok(draft.includes("Invoke-Checked 'pnpm.cmd' @('install', '--frozen-lockfile')"));
-  assert.ok(draft.includes("Invoke-Checked 'pnpm.cmd' @('run', 'typecheck', '--serial')"));
-  assert.ok(draft.includes("apps/desktop/tests/privacy-runtime-wiring.spec.ts"));
-  assert.ok(draft.includes("apps/desktop/tests/host-process.spec.ts"));
-  assert.ok(draft.includes("packages/llm/llm-deepseek/tests/extensions.spec.ts"));
-  assert.ok(draft.includes("    return\n  }"));
-  assert.doesNotMatch(draft, /build-delta-release|artifact-privacy-scan|verify-delta-release/);
-  assert.ok(sandbox.includes("$draftArgs.DraftRemediation = $true"));
-  assert.ok(windows.includes("  Invoke-Checked 'python.exe'"));
-});
-
 test("controller dev reuses full self CI, without secrets or a second merge writer", () => {
   const start = workflow.indexOf("  controller-dev-ci:");
   const end = workflow.indexOf("  linux:", start);
