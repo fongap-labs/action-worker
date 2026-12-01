@@ -213,7 +213,10 @@ test("private Windows control reviews bind an existing launcher to exact private
     inspectEngineeringOwnership(
       reviewed,
       repository,
-      [{ status: "A", path }, { status: "M", path: ".github/scripts/central-ci.sh" }],
+      [
+        { status: "A", path },
+        { status: "M", path: ".github/scripts/central-ci.sh" },
+      ],
       readFile,
       template,
       { base, head }
