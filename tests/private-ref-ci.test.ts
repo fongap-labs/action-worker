@@ -68,6 +68,10 @@ test("private main Linux and Windows run pinned source code on caller runners", 
     "${{ fromJSON(needs.prepare.outputs.linux_shards) }}"
   );
   assert.match(windows.if ?? "", /has_windows == 'true'/);
+  const linuxRun = linux.steps.find((s) => s.name === "Run private main Linux CI")?.run ?? "";
+  assert.match(linuxRun, /--verify-docs-ref/);
+  assert.match(linuxRun, /central-ci\.sh/);
+  assert.match(JSON.stringify(linux.steps), /CENTRAL_CI_PR_NUMBER/);
   for (const name of ["linux", "windows"]) {
     const steps = workflow.jobs[name]?.steps ?? [];
     const checkout = steps.find((s) => s.name === "Checkout exact private main commit");

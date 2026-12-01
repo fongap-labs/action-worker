@@ -242,3 +242,33 @@ test("private docs main audit accepts only approved caller installation or upgra
     verifyPrivateDocsTrees(current, before, [`D\t${path}`], bridgeSha, true, "", approved)
   );
 });
+
+test("private docs permit only exact trusted main CI callers without admitting source code", () => {
+  const bridgeSha = "b".repeat(40);
+  const sourceSha = "c".repeat(40);
+  const mainSha = "d".repeat(40);
+  const tree = [
+    ...entries,
+    { mode: "100644", type: "blob", sha: bridgeSha, path: ".github/workflows/notify-action-worker.yml" },
+    { mode: "100644", type: "blob", sha: sourceSha, path: ".github/workflows/private-source-ci.yml" },
+  ];
+  const path = ".github/workflows/private-ref-ci.yml";
+  const caller = { mode: "100644", type: "blob", sha: mainSha, path };
+  const head = [...tree, caller];
+  const changes = ["A\t" + path, "M\tCHANGELOG.md"];
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(tree, head, changes, bridgeSha, false, sourceSha, [], [mainSha])
+  );
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(tree, head, changes, bridgeSha, true, "", [sourceSha], [mainSha])
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(tree, head, changes, bridgeSha, false, sourceSha)
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(tree, [...tree, { ...caller, mode: "120000" }], changes, bridgeSha, false, sourceSha, [], [mainSha])
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(head, tree, ["D\t" + path], bridgeSha, true, "", [sourceSha], [mainSha])
+  );
+});
