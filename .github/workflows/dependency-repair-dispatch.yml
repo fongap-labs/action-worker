@@ -288,7 +288,8 @@ jobs:
         id: publish_scope
         env:
           TARGET_REPOSITORY: ${{ needs.prepare.outputs.repository }}
-        run: node control/scripts/resolve-github-api-scope.ts pr
+        working-directory: control
+        run: node scripts/resolve-github-api-scope.ts pr
 
       - name: Mint dependency repair publish read token
         id: publish_read_app

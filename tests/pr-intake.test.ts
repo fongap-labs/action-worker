@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { GithubHttpError } from "../scripts/github-api.ts";
-import { scanOpenPullRequests, shouldResumeDevMerge } from "../scripts/intake-open-prs.ts";
+import {
+  scanOpenPullRequests,
+  shouldResumeDevMerge,
+  shouldRetryDependencyPublish,
+} from "../scripts/intake-open-prs.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
@@ -563,6 +567,52 @@ test("central PR intake routes matching source-owned dependency repair before go
   assert.equal(result.dispatched, 0);
   assert.equal(result.repair_dispatched, 1);
   assert.equal(result.repair_blocked, 0);
+});
+
+test("dependency publication retries only a failed scope step after a new trusted control revision", async () => {
+  const controlRepository = "fongap-labs/action-worker";
+  const repair = { state: "failure", run_id: 55, updated_at: "", description: "" };
+  const run = {
+    id: 55,
+    repository: { full_name: controlRepository },
+    head_branch: "main",
+    event: "repository_dispatch",
+    path: ".github/workflows/dependency-repair-dispatch.yml",
+    status: "completed",
+    conclusion: "failure",
+    head_sha: shaA,
+  };
+  const scopeStep = {
+    name: "Resolve dependency repair publish scope",
+    status: "completed",
+    conclusion: "failure",
+  };
+  for (const [head, step, expected] of [
+    [shaB, scopeStep.name, true],
+    [shaA, scopeStep.name, false],
+    [shaB, "Revalidate and publish generated outputs", false],
+  ] as const) {
+    const reader = {
+      async get(path: string): Promise<unknown> {
+        if (path.endsWith("/runs/55")) return run;
+        if (path.endsWith("/branches/main")) return { commit: { sha: head } };
+        if (path.endsWith("/jobs?per_page=100")) {
+          return {
+            jobs: [
+              {
+                name: "Publish dependency repair",
+                status: "completed",
+                conclusion: "failure",
+                steps: [{ ...scopeStep, name: step }],
+              },
+            ],
+          };
+        }
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    };
+    assert.equal(await shouldRetryDependencyPublish(repair, reader, controlRepository), expected);
+  }
 });
 
 test("completed public main failures still admit one previously undispatched dependency repair", async () => {
