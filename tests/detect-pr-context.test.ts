@@ -124,6 +124,13 @@ test("project path classifier recognizes nested language sources", () => {
     "workflow"
   );
   assert.equal(changeAreaForPath("AGENTS.md", [".github/"], "CHANGELOG.md"), "workflow");
+  assert.equal(changeAreaForPath("SECURITY.md", [".github/"], "CHANGELOG.md"), "workflow");
+  assert.equal(changeAreaForPath("docs/SECURITY.md", [".github/"], "CHANGELOG.md"), "workflow");
+  assert.equal(changeAreaForPath("docs/guide.md", [".github/"], "CHANGELOG.md"), "documentation");
+  assert.equal(changeAreaForPath("docs/guide.mdx", [".github/"], "CHANGELOG.md"), "documentation");
+  assert.equal(changeAreaForPath("docs/guide.pdf", [".github/"], "CHANGELOG.md"), "documentation");
+  assert.equal(changeAreaForPath("docs/config.json", [".github/"], "CHANGELOG.md"), "source");
+  assert.equal(changeAreaForPath("docs/diagram.svg", [".github/"], "CHANGELOG.md"), "source");
 });
 
 test("impact detection reads new CHANGELOG entries only", async () => {

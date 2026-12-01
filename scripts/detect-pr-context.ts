@@ -112,13 +112,18 @@ export function changeAreaForPath(
   if (/(^|\/)(?:Dockerfile|docker-compose\.ya?ml|compose\.ya?ml)$/.test(path)) {
     return "container";
   }
-  if (path === "AGENTS.md" || path === "CODEOWNERS") {
+  const basename = path.split("/").at(-1)?.toUpperCase();
+  if (basename === "AGENTS.MD" || basename === "CODEOWNERS" || basename === "SECURITY.MD") {
     return "workflow";
   }
   if (/\.(?:png|jpe?g|gif|webp|avif|bmp|ico|tiff?|woff2?|ttf|otf)$/i.test(path)) {
     return "static-assets";
   }
-  if (path === changelogFile || path.endsWith(".md") || path.startsWith("docs/")) {
+  if (
+    path === changelogFile ||
+    /\.(?:md|mdx|rst|adoc)$/i.test(path) ||
+    (path.startsWith("docs/") && /\.(?:txt|pdf)$/i.test(path))
+  ) {
     return "documentation";
   }
   return "source";
