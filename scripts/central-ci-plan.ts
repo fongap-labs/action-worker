@@ -87,12 +87,12 @@ async function main(): Promise<void> {
   const plan = resolveCentralCiPlan(context, windowsText === "true", forceFullText === "true");
   if (process.env.GITHUB_OUTPUT) {
     await appendLines(process.env.GITHUB_OUTPUT, [
-      "tier=" + plan.tier,
-      "full_ci_required=" + plan.full_ci_required,
-      "run_linux=" + plan.run_linux,
-      "run_windows=" + plan.run_windows,
-      "change_areas=" + (plan.change_areas.join(",") || "none"),
-      "reason=" + plan.reason,
+      `tier=${plan.tier}`,
+      `full_ci_required=${plan.full_ci_required}`,
+      `run_linux=${plan.run_linux}`,
+      `run_windows=${plan.run_windows}`,
+      `change_areas=${plan.change_areas.join(",") || "none"}`,
+      `reason=${plan.reason}`,
     ]);
   }
   // Do not emit private paths or source contents into controller logs.
