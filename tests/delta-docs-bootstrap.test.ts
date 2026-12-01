@@ -249,8 +249,18 @@ test("private docs permit only exact trusted main CI callers without admitting s
   const mainSha = "d".repeat(40);
   const tree = [
     ...entries,
-    { mode: "100644", type: "blob", sha: bridgeSha, path: ".github/workflows/notify-action-worker.yml" },
-    { mode: "100644", type: "blob", sha: sourceSha, path: ".github/workflows/private-source-ci.yml" },
+    {
+      mode: "100644",
+      type: "blob",
+      sha: bridgeSha,
+      path: ".github/workflows/notify-action-worker.yml",
+    },
+    {
+      mode: "100644",
+      type: "blob",
+      sha: sourceSha,
+      path: ".github/workflows/private-source-ci.yml",
+    },
   ];
   const path = ".github/workflows/private-ref-ci.yml";
   const caller = { mode: "100644", type: "blob", sha: mainSha, path };
@@ -262,11 +272,18 @@ test("private docs permit only exact trusted main CI callers without admitting s
   assert.doesNotThrow(() =>
     verifyPrivateDocsTrees(tree, head, changes, bridgeSha, true, "", [sourceSha], [mainSha])
   );
+  assert.throws(() => verifyPrivateDocsTrees(tree, head, changes, bridgeSha, false, sourceSha));
   assert.throws(() =>
-    verifyPrivateDocsTrees(tree, head, changes, bridgeSha, false, sourceSha)
-  );
-  assert.throws(() =>
-    verifyPrivateDocsTrees(tree, [...tree, { ...caller, mode: "120000" }], changes, bridgeSha, false, sourceSha, [], [mainSha])
+    verifyPrivateDocsTrees(
+      tree,
+      [...tree, { ...caller, mode: "120000" }],
+      changes,
+      bridgeSha,
+      false,
+      sourceSha,
+      [],
+      [mainSha]
+    )
   );
   assert.throws(() =>
     verifyPrivateDocsTrees(head, tree, ["D\t" + path], bridgeSha, true, "", [sourceSha], [mainSha])
