@@ -22,7 +22,8 @@ test("enrolled private PRs run only the audited source-owned evidence verifier",
   );
   assert.equal(
     jobs.linux?.if,
-    "needs.prepare.outputs.controller_dev != 'true' && needs.security.outputs.run_linux == 'true' && " + oldPath
+    "needs.prepare.outputs.controller_dev != 'true' && needs.security.outputs.run_linux == 'true' && " +
+      oldPath
   );
   assert.equal(jobs.security?.if, oldPath);
   assert.equal(
