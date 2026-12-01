@@ -132,6 +132,10 @@
     {
       "path": ".github/workflows/private-source-ci.yml",
       "sha256": "b0d6e87ea9d2e65a157563ca1b8146789c16d2b00131fb4ea86fa393e2c50630"
+    },
+    {
+      "path": ".github/workflows/private-source-ci.yml",
+      "sha256": "29a53e863674f37fa3716cc5470c2a922daf629920f5de5598e981bb36e7a99e"
     }
   ],
   "privacy_patterns": [
