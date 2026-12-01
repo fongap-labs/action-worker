@@ -97,7 +97,23 @@ test("all main CI intake entry points use separate App API and signing credentia
   );
 });
 
-test("PR dispatch supersedes obsolete governance revisions", async () => {
+test("CI preserves main revisions and supersedes obsolete PR governance", async () => {
+  const validate = await workflow("validate-ci.yml");
+  assert.equal(
+    validate.concurrency?.group,
+    "validate-ci-${{ inputs.dev_merge_sha || (github.event_name == 'pull_request' && github.ref || github.sha) }}"
+  );
+  assert.equal(
+    validate.concurrency?.["cancel-in-progress"],
+    "${{ github.event_name == 'pull_request' }}"
+  );
+  const changeRangeSteps = Object.values(validate.jobs).flatMap((job) =>
+    (job.steps ?? []).filter((step) => step.run === "node scripts/ci-change-range.ts")
+  );
+  assert.equal(changeRangeSteps.length, 3);
+  for (const step of changeRangeSteps) {
+    assert.equal(step.env?.PR_BASE_REF, "${{ github.event.pull_request.base.ref }}");
+  }
   const dispatch = await workflow("handle-pr-dispatch.yml");
   assert.equal(
     dispatch.concurrency?.group,
