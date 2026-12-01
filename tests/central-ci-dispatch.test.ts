@@ -337,12 +337,13 @@ test("controller dev reuses full self CI, without secrets or a second merge writ
   assert.match(self, /Require private inventory validation before controller contract changes/);
 });
 
-
 test("private CI completion wake bypasses only the active reservation, not evidence verification", () => {
   assert.equal(isPrivateCiCompletionWake("private-ci-completed-123-45-67890-1"), true);
   assert.equal(isPrivateCiCompletionWake("private-ci-completed-123-45-67890-0"), false);
   assert.equal(isPrivateCiCompletionWake("pr-123-45"), false);
-  assert.ok(dispatcher.includes("const privateCiCompletionWake = isPrivateCiCompletionWake(requestId)"));
+  assert.ok(
+    dispatcher.includes("const privateCiCompletionWake = isPrivateCiCompletionWake(requestId)")
+  );
   assert.ok(dispatcher.includes("!privateCiCompletionWake"));
   assert.ok(dispatcher.includes("hasActiveCiEvidenceReservation"));
   assert.ok(dispatcher.includes("hasUnresolvedCiEvidenceFailure"));
