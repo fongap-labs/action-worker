@@ -364,7 +364,9 @@ jobs:
       # Applies to both central sandboxes and source-owned native private CI evidence.
       # No target code is checked out or executed in this privileged preparation job.
       - name: Enforce central engineering ownership before CI routing
+        if: steps.ref_facts.outputs.should_run != 'false'
         env:
+          CENTRAL_CI_PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number }}
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
           POLICY_BASE_SHA: ${{ steps.merge_ref.outputs.base_sha || steps.ref_facts.outputs.base_sha }}

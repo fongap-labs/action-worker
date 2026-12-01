@@ -500,3 +500,56 @@ test("pinned Delta UI product migration accepts only exact central CI path updat
     false
   );
 });
+
+test("private main ref ownership accepts only security-approved historical caller bytes", () => {
+  const path = ".github/workflows/private-source-ci.yml";
+  const trusted = readFileSync("templates/bridge/private-source-ci.yml", "utf8");
+  const historical = trusted
+    .replace(
+      /private-source-ci\.yml@[a-f0-9]{40}/,
+      "private-source-ci.yml@5355b7de15c7b84096a924fc3b41999fdea7e658"
+    )
+    .replace(
+      /action_worker_sha: [a-f0-9]{40}/,
+      "action_worker_sha: 5355b7de15c7b84096a924fc3b41999fdea7e658"
+    );
+  const revision = { base: "a".repeat(40), head: "b".repeat(40) };
+  for (const status of ["A", "M"] as const) {
+    const change: ChangedFile[] = [{ status, path }];
+    assert.deepEqual(
+      inspectEngineeringOwnership(
+        policy,
+        "fongap-labs/private-fixture",
+        change,
+        () => historical,
+        template,
+        revision,
+        true
+      ),
+      []
+    );
+    assert.equal(
+      inspectEngineeringOwnership(
+        policy,
+        "fongap-labs/private-fixture",
+        change,
+        () => historical,
+        template,
+        revision
+      )[0]?.code,
+      "workflow-template-mismatch"
+    );
+    assert.equal(
+      inspectEngineeringOwnership(
+        policy,
+        "fongap-labs/private-fixture",
+        change,
+        () => historical + "# changed\n",
+        template,
+        revision,
+        true
+      )[0]?.code,
+      "workflow-template-mismatch"
+    );
+  }
+});

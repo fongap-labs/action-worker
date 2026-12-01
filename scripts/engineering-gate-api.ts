@@ -458,7 +458,9 @@ export async function checkGithubEngineeringOwnership(
     base: string,
     head: string
   ) => Promise<ChangedFile[]> = fetchPublicGitInventory,
-  isTargetPublic = process.env.TARGET_PRIVATE === "false"
+  isTargetPublic = process.env.TARGET_PRIVATE === "false",
+  isPrivateMainRef = process.env.TARGET_PRIVATE === "true" &&
+    process.env.CENTRAL_CI_PR_NUMBER === "0"
 ): Promise<void> {
   if (!REPOSITORY.test(repository) || !SHA.test(base) || !SHA.test(head)) {
     throw new CliError("Invalid immutable engineering gate inputs.", 65);
@@ -561,7 +563,8 @@ export async function checkGithubEngineeringOwnership(
       return content;
     },
     readTrustedTemplate,
-    !isTargetPublic && process.env.TARGET_PRIVATE === "true" ? { base, head } : undefined
+    !isTargetPublic && process.env.TARGET_PRIVATE === "true" ? { base, head } : undefined,
+    !isTargetPublic && isPrivateMainRef
   );
   if (findings.length > 0) {
     const detail =
