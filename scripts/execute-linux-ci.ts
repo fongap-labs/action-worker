@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyDeltaDocsBootstrap, verifyPrivateDocsBootstrap } from "./delta-docs-bootstrap.ts";
 import { parseExecutionManifest } from "./execution-contract.ts";
+import { resolveCentralWindowsScript } from "./resolve-ci-capabilities.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { verifyBridgeBootstrap } from "./verify-bridge-bootstrap.ts";
 
@@ -25,16 +26,15 @@ export type LinuxManifestChoice =
 export function chooseLinuxManifestCommand(
   manifestValue: unknown,
   targetRoot: string,
-  shard = "all"
+  shard = "all",
+  centralWindowsScript?: string
 ): LinuxManifestChoice {
   const manifest = parseExecutionManifest(manifestValue);
   const jobs = manifest.operations.ci?.jobs ?? [];
   const job = jobs.find((entry) => entry.id === "linux");
   const windows = jobs.find((entry) => entry.id === "windows");
-  // Delta's Windows suite is scheduled by a separate central sandbox. Do not
-  // silently grant its capabilities to the Linux manifest fallback: accept
-  // exactly the centrally reviewed Windows declaration and nothing else.
-  const allowedWindows =
+  const isAllowedWindows =
+    centralWindowsScript !== undefined &&
     windows !== undefined &&
     windows.runner_profile === "windows-standard" &&
     JSON.stringify(windows.command) ===
@@ -42,7 +42,7 @@ export function chooseLinuxManifestCommand(
         "pwsh",
         "-NoProfile",
         "-File",
-        "{central_root}/tests/packs/delta/windows-desktop-ci.ps1",
+        `{central_root}/${centralWindowsScript}`,
         "-TargetRoot",
         "{target_root}",
       ]) &&
@@ -56,7 +56,7 @@ export function chooseLinuxManifestCommand(
   if (
     !job ||
     jobs.length !== (windows === undefined ? 1 : 2) ||
-    (windows !== undefined && !allowedWindows) ||
+    (windows !== undefined && !isAllowedWindows) ||
     jobs.some((entry) => entry.id !== "linux" && entry.id !== "windows")
   ) {
     throw new CliError(
@@ -182,7 +182,13 @@ export async function executeManifestLinuxCi(
     }
     throw new CliError("Trusted Linux CI manifest is missing or invalid.", 65);
   }
-  const selected = chooseLinuxManifestCommand(manifest, targetRoot, shard);
+  const centralWindowsScript = resolveCentralWindowsScript(
+    JSON.parse(
+      readFileSync(new URL("../policies/ci-windows-routes.json", import.meta.url), "utf8")
+    ),
+    process.env.TARGET_REPOSITORY ?? ""
+  );
+  const selected = chooseLinuxManifestCommand(manifest, targetRoot, shard, centralWindowsScript);
   if (selected.kind === "bootstrap") {
     await verifyBridgeBootstrap(
       targetRoot,
