@@ -60,7 +60,9 @@ test("secret patterns report every credential format without echoing values", as
   const violations = await scan(context, path, content);
   for (const [index, [rule, value]] of credentials.entries()) {
     assert.ok(
-      violations.some((item) => item.rule === rule && item.path === path && item.line === index + 1),
+      violations.some(
+        (item) => item.rule === rule && item.path === path && item.line === index + 1
+      ),
       `Missing ${rule} at line ${index + 1}`
     );
     assert.equal(JSON.stringify(violations).includes(value), false);
