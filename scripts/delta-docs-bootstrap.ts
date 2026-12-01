@@ -76,8 +76,13 @@ export function verifyDeltaDocsTree(
       const fields = line.split("\t");
       return (
         fields.length !== 2 ||
-        !["A", "M"].includes(fields[0] ?? "") ||
-        !editableDocs.has(fields[1] ?? "")
+        !(
+          (["A", "M"].includes(fields[0] ?? "") && editableDocs.has(fields[1] ?? "")) ||
+          (trustedBridgeBlobSha !== "" &&
+            ["A", "M"].includes(fields[0] ?? "") &&
+            fields[1] === bridgePath &&
+            entries.some((entry) => entry.path === bridgePath && entry.sha === trustedBridgeBlobSha))
+        )
       );
     })
   ) {
@@ -206,7 +211,8 @@ export function verifyPrivateDocsTrees(
   isRefCheck: boolean,
   trustedNativeCallerSha = "",
   approvedNativeCallerShas: readonly string[] = [],
-  approvedMainCallerShas: readonly string[] = []
+  approvedMainCallerShas: readonly string[] = [],
+  approvedBridgeBlobShas: readonly string[] = []
 ): void {
   const nativeCallerPath = ".github/workflows/private-source-ci.yml";
   const mainCallerPath = ".github/workflows/private-ref-ci.yml";
@@ -215,7 +221,10 @@ export function verifyPrivateDocsTrees(
     for (const entry of entries) {
       if (
         (!allowedFiles.has(entry.path) &&
-          !(entry.path === bridgePath && entry.sha === trustedBridgeBlobSha) &&
+          !(
+            entry.path === bridgePath &&
+            (entry.sha === trustedBridgeBlobSha || approvedBridgeBlobShas.includes(entry.sha))
+          ) &&
           !(
             entry.path === nativeCallerPath &&
             ((trustedNativeCallerSha !== "" && entry.sha === trustedNativeCallerSha) ||
@@ -266,6 +275,14 @@ export function verifyPrivateDocsTrees(
                   entry.sha !==
                     baseEntries.find((baseEntry) => baseEntry.path === nativeCallerPath)?.sha) ||
                   (isRefCheck && approvedNativeCallerShas.includes(entry.sha)))
+            )) ||
+          (["A", "M"].includes(fields[0] ?? "") &&
+            fields[1] === bridgePath &&
+            headEntries.some(
+              (entry) =>
+                entry.path === bridgePath &&
+                entry.sha === trustedBridgeBlobSha &&
+                entry.sha !== baseEntries.find((baseEntry) => baseEntry.path === bridgePath)?.sha
             ))
         )
       );
@@ -375,16 +392,31 @@ export function verifyPrivateDocsBootstrap(
   const policy = JSON.parse(readFileSync(join(workerRoot, "policies/security.json"), "utf8")) as {
     approved_workflows: { path: string; sha256: string }[];
   };
+  const approvedBridgeBlobShas: string[] = [];
   for (const [sha, entries] of [
     [base, baseEntries],
     [head, headEntries],
   ] as const) {
     const caller = entries.find((entry) => entry.path === path);
-    if (!caller) continue;
-    const contents = git(targetRoot, ["show", `${sha}:${path}`]);
-    const digest = createHash("sha256").update(contents).digest("hex");
-    if (policy.approved_workflows.some((item) => item.path === path && item.sha256 === digest)) {
-      approvedNativeCallerShas.push(caller.sha);
+    if (caller) {
+      const contents = git(targetRoot, ["show", `${sha}:${path}`]);
+      const digest = createHash("sha256").update(contents).digest("hex");
+      if (policy.approved_workflows.some((item) => item.path === path && item.sha256 === digest)) {
+        approvedNativeCallerShas.push(caller.sha);
+      }
+    }
+    const bridge = entries.find((entry) => entry.path === bridgePath);
+    if (bridge) {
+      const contents = git(targetRoot, ["show", `${sha}:${bridgePath}`]);
+      const digest = createHash("sha256").update(contents).digest("hex");
+      if (
+        policy.approved_workflows.some(
+          (item) => item.path === bridgePath && item.sha256 === digest
+        ) &&
+        !approvedBridgeBlobShas.includes(bridge.sha)
+      ) {
+        approvedBridgeBlobShas.push(bridge.sha);
+      }
     }
   }
   verifyPrivateDocsTrees(
@@ -395,7 +427,8 @@ export function verifyPrivateDocsBootstrap(
     isRefCheck,
     isNativeCi ? sourceCallerSha : "",
     approvedNativeCallerShas,
-    approvedMainCallerShas
+    approvedMainCallerShas,
+    approvedBridgeBlobShas
   );
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const file of requiredFiles) {

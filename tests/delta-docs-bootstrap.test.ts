@@ -104,7 +104,7 @@ test("the verified fallback is only reachable when the trusted execution manifes
   assert.match(executor, /verifyDeltaDocsBootstrap\(targetRoot, controlRoot, base, head, shard\)/);
 });
 
-test("docs-only Delta bootstrap permits an unchanged pinned approved bridge but no modified bridge", () => {
+test("docs-only Delta bootstrap permits only the exact pinned bridge template", () => {
   const trusted = "b".repeat(40);
   const bridge = {
     mode: "100644",
@@ -113,16 +113,46 @@ test("docs-only Delta bootstrap permits an unchanged pinned approved bridge but 
     path: ".github/workflows/notify-action-worker.yml",
   };
   assert.doesNotThrow(() => verifyDeltaDocsTree([...entries, bridge], additions, trusted));
-  assert.throws(() => verifyDeltaDocsTree([...entries, bridge], additions, "c".repeat(40)));
-  assert.throws(() =>
+  assert.doesNotThrow(() =>
     verifyDeltaDocsTree(
       [...entries, bridge],
-      ["M\t.github/workflows/notify-action-worker.yml"],
+      ["M\\t.github/workflows/notify-action-worker.yml"],
       trusted
     )
   );
+  assert.throws(() => verifyDeltaDocsTree([...entries, bridge], additions, "c".repeat(40)));
   assert.throws(() =>
     verifyDeltaDocsTree([...entries, { ...bridge, mode: "100755" }], additions, trusted)
+  );
+});
+
+test("private docs CI permits only an exact approved bridge template refresh", () => {
+  const previousBridgeSha = "d".repeat(40);
+  const trustedBridgeSha = "c".repeat(40);
+  const path = ".github/workflows/notify-action-worker.yml";
+  const previousBridge = { mode: "100644", type: "blob", sha: previousBridgeSha, path };
+  const trustedBridge = { mode: "100644", type: "blob", sha: trustedBridgeSha, path };
+  const base = [...entries, previousBridge];
+  const head = [...entries, trustedBridge];
+  const changes = [`M\\t${path}`, "M\\tCHANGELOG.md"];
+
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(base, head, changes, trustedBridgeSha, false, "", [], [], [
+      previousBridgeSha,
+    ])
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(base, head, changes, trustedBridgeSha, false)
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(base, head, changes, "e".repeat(40), false, "", [], [], [
+      previousBridgeSha,
+    ])
+  );
+  assert.throws(() =>
+    verifyPrivateDocsTrees(base, base, changes, trustedBridgeSha, false, "", [], [], [
+      previousBridgeSha,
+    ])
   );
 });
 
