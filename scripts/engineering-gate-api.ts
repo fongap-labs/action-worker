@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type ChangedFile,
+  filterReviewedNpmLockBootstrap,
   filterVerifiedPluginNameOnlyChanges,
   filterVerifiedPluginUiMigrationChanges,
   inspectEngineeringOwnership,
@@ -532,6 +533,7 @@ export async function checkGithubEngineeringOwnership(
     files,
     isTargetPublic
   );
+  files = filterReviewedNpmLockBootstrap(repository, base, files, isTargetPublic);
   // Private workflow pins are checked using GitHub's commit-bound blob identity.
   // Never fetch private workflow contents into the public control runner.
   const contents = new Map<string, string>();

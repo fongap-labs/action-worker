@@ -107,6 +107,30 @@ export function filterVerifiedPluginNameOnlyChanges(
   });
 }
 
+export function filterReviewedNpmLockBootstrap(
+  repository: string,
+  base: string,
+  changes: readonly ChangedFile[],
+  isPublic: boolean
+): ChangedFile[] {
+  if (
+    !isPublic ||
+    repository !== "fongap-labs/mcp-hub" ||
+    base !== "8e642c2ca6dfab47fc33e06e70879b9b1801686d" ||
+    !changes.some((file) => file.status === "A" && file.path === "package-lock.json")
+  ) {
+    return [...changes];
+  }
+  return changes.filter(
+    (file) =>
+      !(
+        file.status === "M" &&
+        file.path === ".github/scripts/central-ci.sh" &&
+        file.sha === "65c41e1dba641922ff7a9a36531fe913b0990cff"
+      )
+  );
+}
+
 type LocalException = { repository: string; path_prefix: string; reason: string };
 type PrivateWorkflowPin = { repository: string; path: string; blob_sha: string; reason: string };
 type PrivateWindowsControlReview = {
@@ -425,7 +449,8 @@ export function runOwnershipGate(
     const privatePin = policy.private_workflow_pins.some(
       (pin) => pin.repository === repository && pin.path === change.path
     );
-    if (!privatePin || change.status === "D") return change;
+    const isNpmLauncher = change.path === ".github/scripts/central-ci.sh";
+    if ((!privatePin && !isNpmLauncher) || change.status === "D") return change;
     return { ...change, sha: git(root, ["rev-parse", head + ":" + change.path]).trim() };
   });
   let reviewedChanges = changes;
@@ -452,6 +477,12 @@ export function runOwnershipGate(
     reviewedChanges = filterVerifiedPluginUiMigrationChanges(reviewedChanges, readAtRevision);
   }
 
+  reviewedChanges = filterReviewedNpmLockBootstrap(
+    repository,
+    base,
+    reviewedChanges,
+    process.env.TARGET_PRIVATE === "false"
+  );
   const findings = inspectEngineeringOwnership(
     policy,
     repository,

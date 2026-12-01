@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   type ChangedFile,
   centralOwnershipComparisonBase,
+  filterReviewedNpmLockBootstrap,
   filterVerifiedPluginUiMigrationChanges,
   inspectEngineeringOwnership,
   isPinnedPluginRenameCandidate,
@@ -184,6 +185,31 @@ test("private source workflow pins require an exact reviewed blob and never acce
     ]).map((x) => x.code),
     ["workflow-outside-control"]
   );
+});
+
+test("reviewed npm bootstrap only accepts the pinned launcher with an added lockfile", () => {
+  const repository = "fongap-labs/mcp-hub";
+  const base = "8e642c2ca6dfab47fc33e06e70879b9b1801686d";
+  const launcher: ChangedFile = {
+    status: "M",
+    path: ".github/scripts/central-ci.sh",
+    sha: "65c41e1dba641922ff7a9a36531fe913b0990cff",
+  };
+  const lock: ChangedFile = { status: "A", path: "package-lock.json" };
+  const changes = [launcher, lock];
+  assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, changes, true), [lock]);
+  assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, [launcher], true), [launcher]);
+  assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, changes, false), changes);
+  assert.deepEqual(
+    filterReviewedNpmLockBootstrap(repository, "a".repeat(40), changes, true),
+    changes
+  );
+  assert.deepEqual(
+    filterReviewedNpmLockBootstrap("fongap-labs/other", base, changes, true),
+    changes
+  );
+  const modified = [{ ...launcher, sha: "b".repeat(40) }, lock];
+  assert.deepEqual(filterReviewedNpmLockBootstrap(repository, base, modified, true), modified);
 });
 
 test("private Windows control reviews bind an existing launcher to exact private revisions", () => {
