@@ -16,6 +16,7 @@ function Invoke-Checked {
   try {
     $timeoutSeconds = switch ($script:stage) {
       'product-policy' { 120 }
+      'portable-source-preflight' { 120 }
       'release-build' { 3600 }
       'package-closure-regression' { 300 }
       'release-acceptance' { 900 }
@@ -80,6 +81,13 @@ try {
   # Verify product policy without the CI-only pnpm child process path.
   # Frozen install and all builds are executed explicitly below via pnpm.cmd.
   Invoke-Checked 'node.exe' @('scripts/delta-verify.mjs')
+  # Reject source-level release metadata mismatches before the expensive Electron build.
+  $releaseVersion = '0.0.0-beta.1'
+  $expectedHarnessSource = '4b399c39a6d1479cd84ca591b4d7c88e24d38a96'
+  $stage = 'portable-source-preflight'
+  Write-Host "Delta Windows CI start stage=$stage"
+  Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-portable-preflight.mjs'),
+    $root, $expectedHarnessSource, $releaseVersion)
   # CI must build exactly the same archive that the release worker builds.
   # No pre-built Electron output, alternate package command or reuse flags.
   $stage = 'release-build'
@@ -88,7 +96,6 @@ try {
   $releaseOutput = Join-Path $runnerTemp ("delta-release-ci-" + [guid]::NewGuid().ToString('N'))
   $portableOutput = Join-Path $releaseOutput 'extracted'
   New-Item -ItemType Directory -Force -Path $releaseOutput, $portableOutput | Out-Null
-  $releaseVersion = '0.0.0-beta.1'
   Invoke-Checked 'pwsh.exe' @('-NoProfile', '-File', (Join-Path $root 'apps/desktop/scripts/build-delta-release.ps1'),
     '-Target', 'x86_64-pc-windows-msvc', '-Version', $releaseVersion, '-OutputDir', $releaseOutput)
   # Optional bounded numeric diagnostics, never a substitute for acceptance.
@@ -120,7 +127,7 @@ try {
   Write-Host "Delta Windows CI start stage=$stage"
   $children = @(Get-ChildItem -LiteralPath $portableOutput -Force | Select-Object -ExpandProperty Name | Sort-Object -CaseSensitive)
   if (($children -join ',') -cne 'App,Data,Other') {
-    throw 'Delta portable output must contain exactly App, Data and Other directories.'
+    throw 'DELTA_PORTABLE_LAYOUT_ROOT_ENTRIES'
   }
   foreach ($relative in @(
     'App/Delta.exe', 'App/delta.cmd', 'App/resources/app.asar',
@@ -129,12 +136,12 @@ try {
     'Other/DEEPSEEK-HARNESS-MIT.txt', 'Other/THIRD_PARTY_NOTICES.md', 'Other/SHA256SUMS.txt'
   )) {
     $path = Join-Path $portableOutput ($relative -replace '/', [System.IO.Path]::DirectorySeparatorChar)
-    if (-not (Test-Path -LiteralPath $path)) { throw "Delta portable output is missing a required path: $relative" }
+    if (-not (Test-Path -LiteralPath $path)) { throw 'DELTA_PORTABLE_REQUIRED_PATH_MISSING' }
   }
   $versionRecord = Get-Content -Raw -LiteralPath (Join-Path $portableOutput 'Other/VERSION.json') | ConvertFrom-Json
   if ($versionRecord.product -cne 'Delta' -or $versionRecord.version -cne $releaseVersion -or $versionRecord.platform -cne 'win32-x64' -or
-      $versionRecord.harnessSource -cne '4b399c39a6d1479cd84ca591b4d7c88e24d38a96') {
-    throw 'Delta portable version record does not match the approved Windows x64 source.'
+      $versionRecord.harnessSource -cne $expectedHarnessSource) {
+    throw 'DELTA_PORTABLE_VERSION_RECORD_MISMATCH'
   }
 
   $stage = 'portable-checksum-verification'
@@ -233,6 +240,19 @@ try {
 }
 catch {
   # Fixed phase names only; logs must never disclose file paths, command arguments or credentials.
+  $failureCode = [regex]::Match([string]$_.Exception.Message, '^DELTA_[A-Z0-9_]+
+}
+finally {
+  Pop-Location
+  if ((Get-Variable isolated -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $isolated)) {
+    Remove-Item -LiteralPath $isolated -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ((Get-Variable releaseOutput -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $releaseOutput)) {
+    Remove-Item -LiteralPath $releaseOutput -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+)
+  if ($failureCode.Success) { Write-Host "Delta Windows CI failure_code=$($failureCode.Value)" }
   Write-Host "Delta Windows CI failed at stage: $stage"
   throw
 }
