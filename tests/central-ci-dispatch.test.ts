@@ -41,7 +41,7 @@ test("main CI reuses successful evidence before heavy jobs", () => {
   );
   assert.match(
     workflow,
-    /Central CI \/ Linux[\s\S]*?if: needs\.prepare\.outputs\.should_run != 'false'/
+    /Central CI \/ Linux[\s\S]*?needs\.security\.outputs\.run_linux == 'true'[\s\S]*?needs\.prepare\.outputs\.should_run != 'false'/
   );
   assert.match(
     workflow,
@@ -58,7 +58,13 @@ test("fast source screening and security gates must pass before platform CI star
     workflow.indexOf("  security:"),
     workflow.indexOf("\n  windows:")
   );
+  assert.match(security, /- name: Resolve trusted CI execution plan/);
+  assert.match(security, /node scripts\/central-ci-plan\.ts/);
   assert.match(security, /- name: Fast source syntax screen/);
+  assert.ok(
+    security.indexOf("Resolve trusted CI execution plan") <
+      security.indexOf("Fast source syntax screen")
+  );
   assert.match(security, /node scripts\/fast-screen-target\.ts/);
   assert.match(security, /- name: Scan the change for secrets/);
   assert.match(security, /- name: Enforce central engineering ownership/);
@@ -96,6 +102,16 @@ test("an unsharded project keeps the exact target argument through the trusted C
 test("finalization waits for every Linux shard", () => {
   assert.match(workflow, /LINUX_RESULT: \$\{\{ needs\.linux\.result \}\}/);
   assert.match(workflow, /if node scripts\/ci-required-jobs\.ts "\$LINUX_RESULT"/);
+});
+
+test("fast-only change plans are published and validated by the final gate", () => {
+  const finalize = workflow.slice(
+    workflow.indexOf("  finalize:"),
+    workflow.indexOf("  prepare-failure:")
+  );
+  assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.security.outputs.full_ci_required }}"));
+  assert.ok(finalize.includes('"$HAS_WINDOWS" "$FULL_CI_REQUIRED"'));
+  assert.ok(finalize.includes('description="Central CI passed (fast-only)"'));
 });
 
 test("jobs that execute change code reference no central credential", () => {
@@ -154,7 +170,16 @@ test("CI follow-ups are dispatched independently when Windows is skipped", () =>
     workflow.indexOf("\n  windows:\n"),
     workflow.indexOf("  finalize:")
   );
-  assert.match(windows, /has_windows == 'true'/, "the windows job is conditional");
+  assert.match(
+    windows,
+    /needs\.security\.outputs\.run_windows == 'true'/,
+    "the execution plan controls Windows scheduling"
+  );
+  assert.match(
+    windows,
+    /has_windows == 'true'/,
+    "the trusted manifest still controls Windows capability"
+  );
   const finalize = workflow.slice(
     workflow.indexOf("  finalize:"),
     workflow.indexOf("  prepare-failure:")

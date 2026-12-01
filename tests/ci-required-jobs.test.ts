@@ -22,6 +22,21 @@ test("missing, failed or skipped mandatory Linux and Security block the final ga
   }
 });
 
+test("fast-only runs require a successful security gate and intentionally skipped platform suites", () => {
+  assert.equal(requiredCiJobsPassed("skipped", "success", "skipped", "true", "false"), true);
+  assert.equal(requiredCiJobsPassed("skipped", "success", "skipped", "false", "false"), true);
+  const invalidCases: Array<[string, string, string, string, string]> = [
+    ["success", "success", "skipped", "true", "false"],
+    ["skipped", "failure", "skipped", "true", "false"],
+    ["skipped", "success", "failure", "true", "false"],
+    ["skipped", "success", "skipped", "unknown", "false"],
+    ["skipped", "success", "skipped", "true", ""],
+  ];
+  for (const [linux, security, windows, hasWindows, full] of invalidCases) {
+    assert.equal(requiredCiJobsPassed(linux, security, windows, hasWindows, full), false);
+  }
+});
+
 test("CI finalization actually invokes the strict verdict helper", () => {
   const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
   const finalize = workflow.slice(
@@ -30,4 +45,10 @@ test("CI finalization actually invokes the strict verdict helper", () => {
   );
   assert.match(finalize, /HAS_WINDOWS: \$\{\{ needs\.prepare\.outputs\.has_windows \}\}/);
   assert.match(finalize, /if node scripts\/ci-required-jobs\.ts/);
+  assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.security.outputs.full_ci_required }}"));
+  assert.ok(
+    finalize.includes(
+      'if node scripts/ci-required-jobs.ts "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then'
+    )
+  );
 });
