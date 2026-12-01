@@ -127,6 +127,16 @@ test("release privacy scan accepts ordinary relative files without reporting ide
   const result = run(directory);
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /"privacy_findings": 0/);
+  const summaryLine = result.output
+    .split(/\r?\n/)
+    .find((line) => line.startsWith('{"schema_version": 1,'));
+  assert.ok(summaryLine, "privacy scan must emit its bounded numeric summary");
+  const summary = JSON.parse(summaryLine) as { expanded_bytes: number };
+  assert.equal(summary.expanded_bytes, Buffer.byteLength("Relative path: src/core/runtime.ts\n"));
+  assert.match(
+    result.output,
+    /Release privacy scan summary files=1 archives=0 expanded_bytes=\d+ opaque=0 findings=0/
+  );
 });
 
 test("release privacy scan blocks user or developer addresses inside zip archives", async (context) => {
@@ -234,6 +244,54 @@ test("release privacy scan rejects unresolved, forward, chained, traversing and 
     assert.match(result.output, /unsafe-archive-(?:hardlink|path|entry)/);
     assert.doesNotMatch(result.output, /zone\/alias|runtime\/timezones/);
   }
+});
+
+
+test("release privacy scan prefilters configured rules without skipping matches", () => {
+  const code = [
+    "import re,runpy,sys",
+    "from pathlib import Path",
+    "module=runpy.run_path(sys.argv[1])",
+    "rules,contexts,prefilters=module['load_patterns'](Path(sys.argv[2]))",
+    "samples={",
+    " 'privacy-email-address': ['developer','example.invalid'].join('@'),",
+    " 'privacy-unix-home-path': ['', 'home', 'developer', 'settings.json'].join('/'),",
+    " 'privacy-windows-home-path': ['C:', 'Users', 'developer', 'Desktop', 'notes.txt'].join(chr(92)),",
+    " 'privacy-local-file-uri': ['file://', 'home', 'developer', 'settings.json'].join('/'),",
+    " 'private-key': ''.join(['-----','BEGIN',' ','PRIVATE KEY','-----']),",
+    " 'github-token': ''.join(['github','_pat_','a'*20]),",
+    " 'aws-access-key': ''.join(['AKIA','A'*16]),",
+    " 'google-api-key': 'AIza'+'a'*35,",
+    " 'slack-token': ''.join(['xoxb-','a'*20]),",
+    " 'stripe-live-key': ''.join(['sk','_live_','a'*16]),",
+    " 'openai-anthropic-key': ''.join(['sk-','a'*32]),",
+    " 'nvidia-api-key': ''.join(['nvapi-','a'*20]),",
+    " 'huggingface-token': ''.join(['hf_','a'*30]),",
+    " 'tailscale-auth-key': ''.join(['tskey-','a'*20]),",
+    " 'cloudflare-api-token': ''.join(['CLOUDFLARE_API_TOKEN=','a'*30]),",
+    " 'jwt': ''.join(['eyJ','a'*8,'.eyJ','a'*8,'.','a'*8]),",
+    "}",
+    "assert set(prefilters)=={name for name,_ in rules}",
+    "for name,expression in rules:",
+    " sample=samples[name]",
+    " assert expression.search(sample), name",
+    " assert any(literal in sample for literal in prefilters[name]), name",
+    " scanner=module['Scanner']([(name,expression)],False,False,False,{}, {name:prefilters[name]})",
+    " scanner.check_text(sample,('other','text'),'1','content',1,(),True)",
+    " assert scanner.counts=={name:1}, (name,scanner.counts)",
+    "class CountingRule:",
+    " def __init__(self): self.calls=0",
+    " def finditer(self,text): self.calls+=1; return re.finditer('marker',text)",
+    "rule=CountingRule()",
+    "scanner=module['Scanner']([('fixture',rule)],False,False,False,{}, {'fixture':('marker',)})",
+    "origin=('other','text')",
+    "scanner.check_text('ordinary text '*1024,origin,'2','content',1,(),True)",
+    "assert rule.calls==0",
+    "scanner.check_text('marker',origin,'3','content',1,(),True)",
+    "assert rule.calls==1 and scanner.counts=={'fixture':1}",
+  ].join('\n');
+  const result = spawnSync('python3', ['-c', code, script, policy], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test("privacy scan reuses only exact clean windows and preserves repeated findings", () => {
