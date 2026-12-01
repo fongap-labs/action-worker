@@ -374,10 +374,7 @@ test("dev merge validation is finalized only after read-only admission", async (
   );
   const finalGate = steps[finalGateIndex];
   assert.match(String(finalGate?.if), /always\(\)/);
-  assert.match(
-    String(finalGate?.env?.STATE),
-    /steps\.dev_admission\.outputs\.admitted == 'true'/
-  );
+  assert.match(String(finalGate?.env?.STATE), /steps\.dev_admission\.outputs\.admitted == 'true'/);
 });
 test("legacy dev notifications wake intake without entering main governance", async () => {
   const dispatch = await workflow("handle-pr-dispatch.yml");

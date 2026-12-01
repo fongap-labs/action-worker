@@ -47,10 +47,10 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
 
 test("dev cleanup also fails an unfinished final merge-validation status", () => {
   const contract = loadGateContract();
-  assert.deepEqual(
-    unfinishedGateContexts(contract, "dev"),
-    ["Dev PR Governance", "validate-merge-dev"]
-  );
+  assert.deepEqual(unfinishedGateContexts(contract, "dev"), [
+    "Dev PR Governance",
+    "validate-merge-dev",
+  ]);
   assert.deepEqual(unfinishedGateContexts(contract, "main"), ["PR Governance"]);
   const pending = attestFixtureStatuses(
     {
