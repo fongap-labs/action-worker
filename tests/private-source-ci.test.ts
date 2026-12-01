@@ -10,6 +10,8 @@ type Step = {
 };
 type Job = {
   if?: string;
+  needs?: string[];
+  outputs?: Record<string, string>;
   strategy?: { matrix?: { shard?: string } };
   steps: Step[];
 };
@@ -106,6 +108,57 @@ test("private caller pins PR merge parents and executes mandatory private securi
   assert.match(JSON.stringify(verification), /Trusted security policy commit:/);
   assert.ok(JSON.stringify(gate).includes("GITHUB_WORKSPACE/policy/policies/security.json"));
   assert.ok(!JSON.stringify(gate).includes("GITHUB_WORKSPACE/aw/policies/security.json"));
+});
+
+
+test("private source changes are screened before security and platform suites", async () => {
+  const workflow = parse(
+    await readFile(".github/workflows/private-source-ci.yml", "utf8")
+  ) as Workflow;
+  const prepare = workflow.jobs.prepare;
+  const linux = workflow.jobs.linux;
+  const security = workflow.jobs.security;
+  const windows = workflow.jobs.windows;
+  assert.equal(
+    prepare.outputs?.full_ci_required,
+    "${{ steps.change_tier.outputs.full_ci_required }}"
+  );
+  assert.equal(prepare.outputs?.run_linux, "${{ steps.change_tier.outputs.run_linux }}");
+  assert.equal(prepare.outputs?.run_windows, "${{ steps.change_tier.outputs.run_windows }}");
+  const steps = prepare.steps;
+  const plan = steps.find((step) => step.name === "Resolve change-based CI tier");
+  const install = steps.find((step) => step.name === "Install central fast-screen parser");
+  const screen = steps.find((step) => step.name === "Fast source syntax screen");
+  assert.ok(plan?.run?.includes("aw/scripts/central-ci-plan.ts"));
+  assert.ok(install?.run?.includes("npm ci --ignore-scripts"));
+  assert.ok(screen?.run?.includes("aw/scripts/fast-screen-target.ts"));
+  assert.ok(steps.indexOf(plan!) < steps.indexOf(install!));
+  assert.ok(steps.indexOf(install!) < steps.indexOf(screen!));
+  assert.ok(linux.needs?.includes("security"));
+  assert.ok(windows.needs?.includes("security"));
+  assert.match(linux.if ?? "", /run_linux == 'true'/);
+  assert.match(linux.if ?? "", /is_docs_only == 'true'/);
+  assert.match(windows.if ?? "", /run_windows == 'true'/);
+  assert.ok(security.needs?.includes("prepare"));
+});
+
+test("private final gate distinguishes full, fast and documentation-baseline runs", async () => {
+  const workflow = parse(
+    await readFile(".github/workflows/private-source-ci.yml", "utf8")
+  ) as Workflow;
+  const finalizer = workflow.jobs.finalize;
+  assert.equal(finalizer.if, "always()");
+  for (const dependency of ["prepare", "linux", "security", "windows"]) {
+    assert.ok(finalizer.needs?.includes(dependency), dependency);
+  }
+  const aggregate = finalizer.steps.find((step) => step.name === "Aggregate private CI result");
+  assert.match(JSON.stringify(aggregate), /FULL_CI_REQUIRED/);
+  assert.match(JSON.stringify(aggregate), /IS_DOCS_ONLY/);
+  assert.match(JSON.stringify(aggregate), /HAS_WINDOWS/);
+  assert.ok(aggregate?.run?.includes('true)'));
+  assert.ok(aggregate?.run?.includes('false)'));
+  assert.ok(aggregate?.run?.includes('"skipped"'));
+  assert.ok(aggregate?.run?.includes('"success"'));
 });
 
 test("pinned private caller is read-only and matches audited workflow hash", async () => {
