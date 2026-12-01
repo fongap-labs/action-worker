@@ -239,19 +239,8 @@ try {
   Write-Host 'Delta Windows unsigned portable build and isolated runtime smoke passed.'
 }
 catch {
-  # Fixed phase names only; logs must never disclose file paths, command arguments or credentials.
-  $failureCode = [regex]::Match([string]$_.Exception.Message, '^DELTA_[A-Z0-9_]+
-}
-finally {
-  Pop-Location
-  if ((Get-Variable isolated -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $isolated)) {
-    Remove-Item -LiteralPath $isolated -Recurse -Force -ErrorAction SilentlyContinue
-  }
-  if ((Get-Variable releaseOutput -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $releaseOutput)) {
-    Remove-Item -LiteralPath $releaseOutput -Recurse -Force -ErrorAction SilentlyContinue
-  }
-}
-)
+  # Emit only stable allowlisted codes; never expose paths, command arguments or credentials.
+  $failureCode = [regex]::Match([string]$_.Exception.Message, '\ADELTA_[A-Z0-9_]+\z')
   if ($failureCode.Success) { Write-Host "Delta Windows CI failure_code=$($failureCode.Value)" }
   Write-Host "Delta Windows CI failed at stage: $stage"
   throw
