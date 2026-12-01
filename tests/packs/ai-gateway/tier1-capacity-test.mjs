@@ -673,11 +673,17 @@ test('an isolate rereads the shared cooldowns at most once every 5 minutes', asy
   const kv = memoryKv();
   const env = tier1OnlyEnv(['solo'], { TIER1_AFFINITY: kv });
   const start = Date.now();
-  await hydrateSharedTier1Cooldowns(env, start, ['solo']);
-  await hydrateSharedTier1Cooldowns(env, start + 4 * 60_000, ['solo']);
-  assert.equal(kv.gets, 1);
-  await hydrateSharedTier1Cooldowns(env, start + 5 * 60_000, ['solo']);
-  assert.equal(kv.gets, 2);
+  const originalNow = Date.now;
+  Date.now = () => start;
+  try {
+    await hydrateSharedTier1Cooldowns(env, start, ['solo']);
+    await hydrateSharedTier1Cooldowns(env, start + 4 * 60_000, ['solo']);
+    assert.equal(kv.gets, 1);
+    await hydrateSharedTier1Cooldowns(env, start + 5 * 60_000, ['solo']);
+    assert.equal(kv.gets, 2);
+  } finally {
+    Date.now = originalNow;
+  }
 });
 
 const messages = (env, extra = {}) =>
