@@ -116,7 +116,7 @@ test("docs-only Delta bootstrap permits only the exact pinned bridge template", 
   assert.doesNotThrow(() =>
     verifyDeltaDocsTree(
       [...entries, bridge],
-      ["M\\t.github/workflows/notify-action-worker.yml"],
+      ["M\t.github/workflows/notify-action-worker.yml"],
       trusted
     )
   );
@@ -134,7 +134,7 @@ test("private docs CI permits only an exact approved bridge template refresh", (
   const trustedBridge = { mode: "100644", type: "blob", sha: trustedBridgeSha, path };
   const base = [...entries, previousBridge];
   const head = [...entries, trustedBridge];
-  const changes = [`M\\t${path}`, "M\\tCHANGELOG.md"];
+  const changes = [`M\t${path}`, "M\tCHANGELOG.md"];
 
   assert.doesNotThrow(() =>
     verifyPrivateDocsTrees(base, head, changes, trustedBridgeSha, false, "", [], [], [
