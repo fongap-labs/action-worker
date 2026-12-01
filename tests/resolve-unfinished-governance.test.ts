@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { loadGateContract } from "../scripts/governance-gate-contract.ts";
 import {
   isUnfinished,
   latestGovernanceStatus,
   targetRunId,
+  unfinishedGateContexts,
 } from "../scripts/resolve-unfinished-governance.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
@@ -43,6 +45,32 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
   assert.equal(latestGovernanceStatus({ statuses: [] }, repository, sha), null);
 });
 
+test("dev cleanup also fails an unfinished final merge-validation status", () => {
+  const contract = loadGateContract();
+  assert.deepEqual(unfinishedGateContexts(contract, "dev"), [
+    "Dev PR Governance",
+    "validate-merge-dev",
+  ]);
+  assert.deepEqual(unfinishedGateContexts(contract, "main"), ["PR Governance"]);
+  const pending = attestFixtureStatuses(
+    {
+      statuses: [
+        {
+          context: "validate-merge-dev",
+          state: "pending",
+          created_at: "2026-10-26T13:29:28Z",
+          target_url: ownRun,
+        },
+      ],
+    },
+    repository,
+    sha
+  );
+  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, "validate-merge-dev"), {
+    state: "pending",
+    target: ownRun,
+  });
+});
 test("a status points at a run only when that run is in the control repository", () => {
   assert.equal(
     targetRunId(`https://github.com/${control}/actions/runs/40330992012`, control),

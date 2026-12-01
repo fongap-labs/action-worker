@@ -1514,7 +1514,7 @@ test("deploy and task entrypoints execute with scoped credentials", async () => 
 test("a cancelled PR Governance run still resolves the status it owns", async () => {
   // A status left pending by a cancelled run blocks the Main Write Audit for that merged head.
   const governance = await text(".github/workflows/handle-pr-dispatch.yml");
-  for (const step of ["Update final gate", "Update central merge gate"]) {
+  for (const step of ["Update final gate", "Finalize central merge gate"]) {
     const start = governance.indexOf(`- name: ${step}\n`);
     assert.ok(start >= 0, step);
     const block = governance.slice(start, governance.indexOf("\n      - name:", start + 1));

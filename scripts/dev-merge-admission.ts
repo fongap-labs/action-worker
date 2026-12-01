@@ -21,8 +21,16 @@ import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
 
-const devGates = ["Dev PR Governance", "validate-merge-dev"] as const;
+const devAdmissionGates = ["Dev PR Governance"] as const;
+const devWriteGates = ["Dev PR Governance", "validate-merge-dev"] as const;
+const devGateStatusRetryDelaysMs = [250, 500, 1000, 1500] as const;
 const shaPattern = /^[0-9a-f]{40}$/;
+
+class DevGateStatusPendingError extends CliError {
+  constructor(context: string) {
+    super(`Dev merge gate status is not yet available as a valid signed receipt: ${context}.`, 75);
+  }
+}
 
 function titleFingerprint(pull: unknown): string {
   const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
@@ -59,26 +67,64 @@ function assertDevGates(
   scope: PrCiScope,
   fingerprint: string,
   runUrl: string,
+  contexts: readonly string[],
   mergedAt = Number.POSITIVE_INFINITY
 ): void {
   const expected = devGovernanceReceipt(scope, fingerprint);
-  for (const context of devGates) {
+  for (const context of contexts) {
     const status = latestAttestedStatus(response, {
       repository: scope.repository,
       sha: scope.headSha,
       context,
     });
+    if (!status) throw new DevGateStatusPendingError(context);
     const created = Date.parse(getJsonString(status, "created_at"));
     if (
-      status?.state !== "success" ||
-      originalStatusDescription(status) !== expected ||
+      status.state === "pending" ||
       getJsonString(status, "target_url") !== runUrl ||
-      !Number.isFinite(created) ||
+      !Number.isFinite(created)
+    ) {
+      throw new DevGateStatusPendingError(context);
+    }
+    if (
+      status.state !== "success" ||
+      originalStatusDescription(status) !== expected ||
       created > mergedAt
     ) {
-      throw new CliError("Dev merge lacks current signed governance scope.", 75);
+      throw new CliError(`Dev merge lacks current signed governance scope: ${context}.`, 75);
     }
   }
+}
+
+async function readDevGateStatuses(
+  reader: JsonReader,
+  scope: PrCiScope,
+  fingerprint: string,
+  runUrl: string,
+  contexts: readonly string[],
+  mergedAt = Number.POSITIVE_INFINITY
+): Promise<unknown> {
+  let lastPendingError: DevGateStatusPendingError | undefined;
+  for (let attempt = 0; attempt <= devGateStatusRetryDelaysMs.length; attempt += 1) {
+    const response = await reader.get(`repos/${scope.repository}/commits/${scope.headSha}/status`);
+    try {
+      assertDevGates(response, scope, fingerprint, runUrl, contexts, mergedAt);
+      return response;
+    } catch (error) {
+      if (
+        !(error instanceof DevGateStatusPendingError) ||
+        attempt === devGateStatusRetryDelaysMs.length
+      ) {
+        throw error;
+      }
+      lastPendingError = error;
+      console.log(
+        `Dev merge gate status is not visible yet; retrying read (${attempt + 1}/${devGateStatusRetryDelaysMs.length}).`
+      );
+      await new Promise((resolve) => setTimeout(resolve, devGateStatusRetryDelaysMs[attempt]));
+    }
+  }
+  throw lastPendingError ?? new CliError("Dev merge gate status could not be verified.", 75);
 }
 
 async function requireDevCi(
@@ -121,8 +167,7 @@ export async function verifyDevMergeAdmission(
   const pull = await reader.get(path);
   assertDevPull(pull, scope, false);
   const title = titleFingerprint(pull);
-  const statuses = await reader.get(`repos/${repository}/commits/${headSha}/status`);
-  assertDevGates(statuses, scope, title, runUrl);
+  const statuses = await readDevGateStatuses(reader, scope, title, runUrl, devAdmissionGates);
   await requireDevCi(reader, statuses, scope, controlRepository);
   const current = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "dev");
   if (!current || prCiScopeDescription(current) !== prCiScopeDescription(scope)) {
@@ -204,8 +249,14 @@ export async function verifyDevSquashWrite(
   }
   const pull = await verifyDevSquashCommit(reader, scope, writeSha);
   const mergedAt = Date.parse(getJsonString(pull, "merged_at"));
-  const statuses = await reader.get(`repos/${scope.repository}/commits/${scope.headSha}/status`);
-  assertDevGates(statuses, scope, fingerprint, runUrl, mergedAt);
+  const statuses = await readDevGateStatuses(
+    reader,
+    scope,
+    fingerprint,
+    runUrl,
+    devWriteGates,
+    mergedAt
+  );
   const ci = latestAttestedStatus(statuses, {
     repository: scope.repository,
     sha: scope.headSha,
@@ -216,7 +267,7 @@ export async function verifyDevSquashWrite(
     throw new CliError("Dev write CI must precede merge.", 75);
   }
   await requireDevCi(reader, statuses, scope, controlRepository);
-  for (const context of devGates) {
+  for (const context of devWriteGates) {
     if (
       !(await hasVerifiedControlStatus(reader, statuses, context, {
         controlRepository,
