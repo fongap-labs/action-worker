@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { validatePortableSource } from "../scripts/delta-portable-preflight.mjs";
 
@@ -17,8 +17,12 @@ function fixture({ includeHarnessSource = true, upstreamCommit = harnessSource }
     upstream: { commit: upstreamCommit },
   }));
   const harnessField = includeHarnessSource ? "  harnessSource: harnessSourceCommit,\n" : "";
+  const harnessBinding = [
+    "const harnessSourceCommit = JSON.parse(readFileSync(join(repositoryRoot,",
+    " 'upstream.lock.json'), 'utf8')).upstream.commit",
+  ].join("");
   writeFileSync(join(root, "apps/desktop/scripts/package-delta-portable.mjs"), [
-    "const harnessSourceCommit = JSON.parse(readFileSync(join(repositoryRoot, 'upstream.lock.json'), 'utf8')).upstream.commit",
+    harnessBinding,
     "writeFileSync(join(otherOutput, 'VERSION.json'), `${JSON.stringify({",
     "  product: 'Delta',",
     "  version: releaseVersion,",
@@ -30,8 +34,10 @@ function fixture({ includeHarnessSource = true, upstreamCommit = harnessSource }
     "writeFileSync(join(otherOutput, 'README.md'), 'Delta')",
   ].filter(Boolean).join("\n"));
   writeFileSync(join(root, "apps/desktop/scripts/verify-delta-release.mjs"), [
-    "if (metadata.product !== 'Delta' || metadata.version !== values.version || metadata.platform !== 'win32-x64'",
-    "  || !/^[a-f0-9]{40}$/.test(metadata.sourceCommit) || typeof metadata.sourceDirty !== 'boolean') {",
+    "if (metadata.product !== 'Delta' || metadata.version !== values.version",
+    "  || metadata.platform !== 'win32-x64'",
+    "  || !/^[a-f0-9]{40}$/.test(metadata.sourceCommit)",
+    "  || typeof metadata.sourceDirty !== 'boolean') {",
   ].join("\n"));
   return root;
 }
