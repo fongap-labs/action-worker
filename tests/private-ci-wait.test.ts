@@ -200,7 +200,9 @@ test("private PR CI snapshots once and resumes on source completion", () => {
   assert.match(section, /id: verify/);
   assert.match(section, /--snapshot/);
   assert.doesNotMatch(section, /AW_NATIVE_PRIVATE_CI_WAIT_SECONDS/);
-  assert.ok(section.includes("private_ci_pending: ${{ steps.verify.outputs.native_private_ci_pending }}"));
+  assert.ok(
+    section.includes("private_ci_pending: ${{ steps.verify.outputs.native_private_ci_pending }}")
+  );
   assert.match(workflow, /NATIVE_PRIVATE_PENDING:.*private_ci_pending/);
   assert.match(workflow, /Private CI pending; awaiting completion notification/);
   assert.match(section, /node scripts\/private-ci-gate\.ts/);
