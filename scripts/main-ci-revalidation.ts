@@ -25,11 +25,78 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // The reviewed fix for private documentation baseline CI (PR #2190).
 export const privateDocsRepairSha = "c9385dd9dff988c6897d30d65e435d1c80697181";
+const firstRevalidationSha = "81108dafc25abffcfef18634c5830660af8e07cc";
 
 export function isPrivateDocsControlFailure(log: string): boolean {
   return /^\S+Z Private docs baseline contains an unapproved tracked file\.\r?\n\S+Z ##\[error\]Process completed with exit code 65\.\r?$/m.test(
     log
   );
+}
+
+async function originalPrivateDocsFailure(
+  reader: JsonReader,
+  repository: string,
+  sha: string,
+  controlRepository: string,
+  response: unknown
+): Promise<unknown> {
+  const latest = latestCiStatus(response, "CI Evidence");
+  if (
+    getJsonString(latest, "state") !== "failure" ||
+    originalStatusDescription(latest) !==
+      "Central CI stopped before running tests; open the run for the reason"
+  ) {
+    return latest;
+  }
+  const runId = trustedControlRunId(getJsonString(latest, "target_url"), controlRepository);
+  const attempt = statusRunAttempt(latest);
+  if (!runId || !attempt) return latest;
+  const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
+  if (
+    !isVerifiedCiFailureRun(run, latest, {
+      controlRepository,
+      targetRepository: repository,
+      targetSha: sha,
+    }) ||
+    getJsonString(run, "head_sha") !== firstRevalidationSha ||
+    getJsonNumber(run, "run_attempt") !== attempt
+  ) {
+    return latest;
+  }
+  const jobsResponse = await reader.get(
+    `repos/${controlRepository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
+  );
+  const jobs = getJsonArray(jobsResponse, "jobs").filter(isJsonRecord);
+  const failed = jobs.filter((job) => getJsonString(job, "conclusion") === "failure");
+  if (
+    jobs.length >= 100 ||
+    failed.length !== 1 ||
+    getJsonString(failed[0], "name") !== "Prepare Central CI"
+  ) {
+    return latest;
+  }
+  const steps = getJsonArray(failed[0], "steps").filter(
+    (step) => getJsonString(step, "conclusion") === "failure"
+  );
+  if (
+    steps.length !== 1 ||
+    getJsonString(steps[0], "name") !== "Enforce central engineering ownership before CI routing"
+  ) {
+    return latest;
+  }
+  const history = await reader.get(`repos/${repository}/commits/${sha}/statuses?per_page=100&page=1`);
+  if (!Array.isArray(history) || history.length >= 100) return latest;
+  const ciStatuses = history
+    .filter(isJsonRecord)
+    .filter((status) => getJsonString(status, "context") === "CI Evidence");
+  if (
+    getJsonNumber(ciStatuses[0], "id") !== getJsonNumber(latest, "id") ||
+    getJsonNumber(latest, "id") <= 0
+  ) {
+    return latest;
+  }
+  // The next status must be the original signed failure, not an unrelated historic attempt.
+  return ciStatuses[1] ?? latest;
 }
 
 export async function canRevalidateMainCi(
@@ -50,7 +117,13 @@ export async function canRevalidateMainCi(
   ) {
     return false;
   }
-  const status = latestCiStatus(response, "CI Evidence");
+  const status = await originalPrivateDocsFailure(
+    reader,
+    repository,
+    sha,
+    controlRepository,
+    response
+  );
   const marker = parseCiFailureMarker(originalStatusDescription(status));
   if (getJsonString(status, "state") !== "failure" || !marker || marker.retryable) return false;
   const runId = trustedControlRunId(getJsonString(status, "target_url"), controlRepository);
