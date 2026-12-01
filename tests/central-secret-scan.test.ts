@@ -219,14 +219,24 @@ test("actionlint falls back to its verified official GitHub asset without weaken
 
 test("a pinned historical test pack cannot downgrade the current central security scanner", async () => {
   const workflow = await readFile(".github/workflows/central-ci-sandbox.yml", "utf8");
-  const securityCheckout = workflow.indexOf("- name: Checkout current central security scanner");
+  const checkout = workflow.indexOf("- name: Checkout central test pack");
+  const security = workflow.indexOf("- name: Materialize current central security worktree");
   const pinnedPack = workflow.indexOf("- name: Pin central test pack");
   const scannerRun = workflow.indexOf("node aw-security/scripts/central-secret-scan.ts");
-  assert.ok(securityCheckout >= 0 && pinnedPack > securityCheckout && scannerRun > pinnedPack);
-  const securityBlock = workflow.slice(securityCheckout, pinnedPack);
-  assert.match(securityBlock, /ref: \$\{\{ github\.sha \}\}/);
-  assert.match(securityBlock, /path: aw-security/);
-  assert.match(securityBlock, /persist-credentials: false/);
+  assert.ok(checkout >= 0 && security > checkout);
+  assert.ok(pinnedPack > security && scannerRun > pinnedPack);
+  const checkoutBlock = workflow.slice(checkout, security);
+  assert.match(checkoutBlock, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(checkoutBlock, /path: aw\b/);
+  assert.match(checkoutBlock, /persist-credentials: false/);
+  const securityBlock = workflow.slice(security, pinnedPack);
+  assert.ok(securityBlock.includes('[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]'));
+  assert.ok(
+    securityBlock.includes('git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"')
+  );
+  assert.ok(
+    securityBlock.includes('[[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]')
+  );
   assert.doesNotMatch(workflow, /node aw\/scripts\/central-secret-scan\.ts/);
 });
 
