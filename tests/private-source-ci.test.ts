@@ -111,7 +111,6 @@ test("private caller pins PR merge parents and executes mandatory private securi
   assert.ok(!JSON.stringify(gate).includes("GITHUB_WORKSPACE/aw/policies/security.json"));
 });
 
-
 test("private source changes are screened before security and platform suites", async () => {
   const workflow = parse(
     await readFile(".github/workflows/private-source-ci.yml", "utf8")
@@ -161,8 +160,8 @@ test("private final gate distinguishes full, fast and documentation-baseline run
   assert.match(JSON.stringify(aggregate), /FULL_CI_REQUIRED/);
   assert.match(JSON.stringify(aggregate), /IS_DOCS_ONLY/);
   assert.match(JSON.stringify(aggregate), /HAS_WINDOWS/);
-  assert.ok(aggregate?.run?.includes('true)'));
-  assert.ok(aggregate?.run?.includes('false)'));
+  assert.ok(aggregate?.run?.includes("true)"));
+  assert.ok(aggregate?.run?.includes("false)"));
   assert.ok(aggregate?.run?.includes('"skipped"'));
   assert.ok(aggregate?.run?.includes('"success"'));
 });
