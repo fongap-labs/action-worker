@@ -41,7 +41,6 @@ test("native private CI CLI rejects incomplete, mutable, or malformed identities
   for (const args of broken) assert.throws(() => parseNativePrivateCiArgs(args));
 });
 
-
 test("snapshot verification defers only pending evidence and never retries", async () => {
   let calls = 0;
   assert.deepEqual(
