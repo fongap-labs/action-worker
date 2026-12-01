@@ -6,6 +6,7 @@
   "tiers": {
     "gate": [
       "two-tier-contract-test.mjs",
+      "benchmark-usage-test.mjs",
       "scheduler-stability-test.mjs",
       "integration-test.mjs",
       "perception-center-test.mjs",
