@@ -81,9 +81,11 @@ jobs:
             main|dev) ;;
             *) target_branch=unsupported ;;
           esac
-          echo "merged=$merged" >> "$GITHUB_OUTPUT"
-          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-          echo "target_branch=$target_branch" >> "$GITHUB_OUTPUT"
+          {
+            echo "merged=$merged"
+            echo "head_sha=$head_sha"
+            echo "target_branch=$target_branch"
+          } >> "$GITHUB_OUTPUT"
 
   # A merged pull request keeps its governance run: the Main Write Guard proves the main write
   # from the PR Governance status on the merged head, so cancelling the run on merge left that

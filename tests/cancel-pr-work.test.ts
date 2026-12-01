@@ -31,8 +31,12 @@ test("central CI cleanup uses the pinned head and preserves merged revisions", (
     section,
     /target_branch == 'main' \|\| needs\.validate\.outputs\.target_branch == 'dev'/
   );
-  assert.ok(section.includes("${{ needs.validate.outputs.target_branch == 'dev' && '-dev' || '' }}"));
-  assert.ok(ci.includes("${{ github.event.client_payload.target_branch == 'dev' && '-dev' || '' }}"));
+  assert.ok(
+    section.includes("${{ needs.validate.outputs.target_branch == 'dev' && '-dev' || '' }}")
+  );
+  assert.ok(
+    ci.includes("${{ github.event.client_payload.target_branch == 'dev' && '-dev' || '' }}")
+  );
   assert.match(cleanup, /target_branch="\$\(jq -r '\.base\.ref'/);
   assert.equal(cleanup.match(/gh api "repos\/\$REPOSITORY\/pulls\/\$PR_NUMBER"/g)?.length, 1);
 });
