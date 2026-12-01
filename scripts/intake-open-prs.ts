@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
-import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
+import {
+  assertOrdinaryDevelopmentTarget,
+  isDevEnabled,
+  readBranchPolicy,
+} from "./branch-publication-policy.ts";
 import { trustedControlRunId } from "./ci-evidence.ts";
 import {
   devGovernanceReceipt,
@@ -608,6 +612,22 @@ export async function scanOpenPullRequests(
           `::warning::PR ${repository}#${pull.number} is outside ordinary main governance; dispatch withheld.`
         );
         continue;
+      }
+      if (baseRef === "main") {
+        try {
+          await assertOrdinaryDevelopmentTarget(
+            (path) => reader.get(path),
+            repository,
+            "main",
+            rulesetPolicy ?? readBranchPolicy()
+          );
+        } catch {
+          result.blocked_unauthorized += 1;
+          console.warn(
+            `::warning::PR ${repository}#${pull.number} has no verified ordinary main target; dispatch withheld.`
+          );
+          continue;
+        }
       }
       const statuses = statusMap(
         await reader.get(`repos/${repository}/commits/${pull.headSha}/status`),

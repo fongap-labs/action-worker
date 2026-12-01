@@ -1,3 +1,4 @@
+import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   decodeGithubContent,
   parseDependencyRepairManifest,
@@ -39,6 +40,12 @@ async function main(): Promise<void> {
 
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const facts = await resolveDependencyRepairFacts(reader, request);
+  await assertOrdinaryDevelopmentTarget(
+    (path) => reader.get(path),
+    facts.repository,
+    facts.base_ref,
+    readBranchPolicy()
+  );
   const manifestResponse = await reader.get(
     `repos/${request.repository}/contents/.github/dependency-repair.json?ref=${facts.base_sha}`
   );

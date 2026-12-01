@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { scanOpenPullRequests, shouldResumeDevMerge } from "../scripts/intake-open-prs.ts";
+import { GithubHttpError } from "../scripts/github-api.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
@@ -971,10 +972,13 @@ test("intake honors disabled dev repositories without changing ordinary main gov
       (name: string) => name !== control
     ),
   };
-  for (const [repository, rules, expected, blocked] of [
-    [control, policy, [], 0],
-    [control, enabled, [[control, 1, shaA, "dev"]], 1],
-    ["fongap-labs/ai-gateway", policy, [["fongap-labs/ai-gateway", 2, shaA]], 2],
+  for (const [repository, rules, devStatus, expected, blocked] of [
+    [control, policy, 404, [], 0],
+    [control, enabled, 200, [[control, 1, shaA, "dev"]], 1],
+    ["fongap-labs/ai-gateway", policy, 404, [["fongap-labs/ai-gateway", 2, shaA]], 2],
+    ["fongap-labs/ai-gateway", policy, 200, [], 3],
+    ["fongap-labs/ai-gateway", policy, 403, [], 3],
+    ["fongap-labs/example", policy, 200, [["fongap-labs/example", 1, shaA, "dev"]], 2],
   ] as const) {
     const base = { ref: "dev", sha: shaB, repo: { full_name: repository, private: false } };
     const head = { ref: "fix/example", sha: shaA, repo: { full_name: repository } };
@@ -990,6 +994,13 @@ test("intake honors disabled dev repositories without changing ordinary main gov
               { number: 2, author_association: "MEMBER", base: { ...base, ref: "main" }, head },
               { number: 3, author_association: "MEMBER", base, head: { ...head, ref: "main" } },
             ];
+          }
+          if (path === `repos/${repository}/branches/main`) {
+            return { name: "main", commit: { sha: shaB, commit: { tree: { sha: shaC } } } };
+          }
+          if (path === `repos/${repository}/branches/dev`) {
+            if (devStatus !== 200) throw new GithubHttpError(devStatus);
+            return { name: "dev", commit: { sha: shaB, commit: { tree: { sha: shaC } } } };
           }
           assert.equal(path, `repos/${repository}/commits/${shaA}/status`);
           return { statuses: [] };
