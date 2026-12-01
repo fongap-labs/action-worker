@@ -134,7 +134,7 @@ test("pinned private caller is read-only and matches audited workflow hash", asy
     caller,
     /github\.event\.pull_request\.title|github\.event\.inputs|workflow_dispatch/
   );
-  const approvedCodeSha = "a83f9582be4a23f705b2e99f5101cba55302b63f";
+  const approvedCodeSha = "f0dba48f6fe51318222113b522e18bf85e2dda6f";
   assert.ok(caller.includes(`private-source-ci.yml@${approvedCodeSha}`));
   assert.ok(caller.includes(`action_worker_sha: ${approvedCodeSha}`));
   assert.match(caller, /private-source-ci\.yml@[0-9a-f]{40}/);

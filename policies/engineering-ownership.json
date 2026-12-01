@@ -51,7 +51,7 @@
     {
       "repository": "fongap-labs/app-source",
       "base_sha": "ffa94825592138330d54fd5bda24a01a7d4c7715",
-      "head_sha": "a2ed7b1ca8bdb9865c23d9e572d3a713ef546791",
+      "head_sha": "39ffae7c7581f85ce5b9a6d551299043f49ff249",
       "reason": "Review app-source Windows CI scope routing; workflow-only changes run shared tests while mixed and control changes retain full validation."
     }
   ]
