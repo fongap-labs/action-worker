@@ -116,7 +116,9 @@ async function main(): Promise<void> {
     `native_private_ci_run_id=${verified.runId}`,
     `native_private_ci_attempt=${verified.runAttempt}`,
   ]);
-  console.log(JSON.stringify({ verified: true, runId: verified.runId, attempt: verified.runAttempt }));
+  console.log(
+    JSON.stringify({ verified: true, runId: verified.runId, attempt: verified.runAttempt })
+  );
 }
 
 if (isMain(import.meta.url)) {
