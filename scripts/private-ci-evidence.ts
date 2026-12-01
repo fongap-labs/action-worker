@@ -418,12 +418,8 @@ export async function fetchAndVerifyPrivateCiForPull(
     getJsonString(repository, "full_name") !== repo ||
     !isJsonRecord(pull) ||
     getJsonNumber(pull, "number") !== request.prNumber ||
-    getJsonString(pull, "state") !== "open" ||
     !isJsonRecord(pull.base) ||
     !isJsonRecord(pull.head) ||
-    getJsonString(pull.base, "ref") !== (request.targetBranch ?? "main") ||
-    getJsonString(pull.base, "sha") !== request.baseSha ||
-    getJsonString(pull.head, "sha") !== request.headSha ||
     !isJsonRecord(pull.base.repo) ||
     !isJsonRecord(pull.head.repo) ||
     getJsonString(pull.base.repo, "full_name") !== repo ||
@@ -432,6 +428,26 @@ export async function fetchAndVerifyPrivateCiForPull(
     getJsonString(merge, "sha") !== request.mergeSha
   ) {
     fail();
+  }
+  const state = getJsonString(pull, "state");
+  const baseRef = getJsonString(pull.base, "ref");
+  const baseSha = getJsonString(pull.base, "sha");
+  const headSha = getJsonString(pull.head, "sha");
+  if (
+    (state !== "open" && state !== "closed") ||
+    !baseRef ||
+    !shaPattern.test(baseSha) ||
+    !shaPattern.test(headSha)
+  ) {
+    fail();
+  }
+  if (
+    state === "closed" ||
+    baseRef !== (request.targetBranch ?? "main") ||
+    baseSha !== request.baseSha ||
+    headSha !== request.headSha
+  ) {
+    throw new CliError("Private CI verification snapshot is no longer current.", 75);
   }
   const parents = getJsonArray(merge, "parents");
   if (

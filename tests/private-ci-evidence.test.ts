@@ -291,21 +291,35 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
     sha: string;
     parents: Array<{ sha: string }>;
   };
-  const invalids: Array<() => void> = [
+  const obsolete: Array<() => void> = [
     () => {
       pull.base.ref = "dev";
-    },
-    () => {
-      repos.private = false;
     },
     () => {
       pull.state = "closed";
     },
     () => {
-      pull.head.repo.full_name = "outside/fork";
+      pull.base.sha = "c".repeat(40);
     },
     () => {
-      pull.base.sha = "c".repeat(40);
+      pull.head.sha = "c".repeat(40);
+    },
+  ];
+  for (const mutate of obsolete) {
+    const before = structuredClone(pull);
+    mutate();
+    await assert.rejects(fetchAndVerifyPrivateCiForPull(reader, request), {
+      name: "CliError",
+      exitCode: 75,
+    });
+    Object.assign(pull, before);
+  }
+  const invalids: Array<() => void> = [
+    () => {
+      repos.private = false;
+    },
+    () => {
+      pull.head.repo.full_name = "outside/fork";
     },
     () => {
       merge.parents[0]!.sha = "c".repeat(40);
