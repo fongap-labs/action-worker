@@ -94,6 +94,7 @@ jobs:
         env:
           AW_CI_EVENT_NAME: ${{ inputs.dev_merge_sha != '' && 'pull_request' || github.event_name }}
           PR_BASE_SHA: ${{ inputs.dev_base_sha || github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_SHA: ${{ github.sha }}
@@ -159,6 +160,7 @@ jobs:
         env:
           AW_CI_EVENT_NAME: ${{ inputs.dev_merge_sha != '' && 'pull_request' || github.event_name }}
           PR_BASE_SHA: ${{ inputs.dev_base_sha || github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_SHA: ${{ github.sha }}
@@ -215,6 +217,7 @@ jobs:
         env:
           AW_CI_EVENT_NAME: ${{ inputs.dev_merge_sha != '' && 'pull_request' || github.event_name }}
           PR_BASE_SHA: ${{ inputs.dev_base_sha || github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_SHA: ${{ github.sha }}

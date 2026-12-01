@@ -5,6 +5,7 @@ import { handleError, isMain } from "./runtime-command.ts";
 export type CiRangeInputs = {
   event: string;
   prBase: string;
+  prBaseRef?: string;
   prHead: string;
   pushBefore: string;
   sha: string;
@@ -28,7 +29,11 @@ function rootCommit(sha: string, git: GitRead): string {
 /** Exactly matches the previous Naming/Security workflow ranges for each event. */
 export function resolveCiChangeRange(input: CiRangeInputs, git: GitRead = readGit): CiRange {
   if (input.event === "pull_request") {
-    return { base: input.prBase, head: input.prHead };
+    if (!input.prBaseRef) return { base: input.prBase, head: input.prHead };
+    const remoteBaseRef = `refs/remotes/origin/${input.prBaseRef}`;
+    git(["check-ref-format", remoteBaseRef]);
+    const baseTip = git(["rev-parse", "--verify", `${remoteBaseRef}^{commit}`]);
+    return { base: git(["merge-base", baseTip, input.prHead]), head: input.prHead };
   }
   if (input.event === "push") {
     return {
@@ -51,6 +56,7 @@ function main(): void {
   const range = resolveCiChangeRange({
     event: process.env.AW_CI_EVENT_NAME ?? process.env.GITHUB_EVENT_NAME ?? "",
     prBase: process.env.PR_BASE_SHA ?? "",
+    prBaseRef: process.env.PR_BASE_REF ?? "",
     prHead: process.env.PR_HEAD_SHA ?? "",
     pushBefore: process.env.PUSH_BEFORE_SHA ?? "",
     sha: process.env.GITHUB_SHA ?? "",

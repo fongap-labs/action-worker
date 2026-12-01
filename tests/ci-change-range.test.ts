@@ -21,6 +21,34 @@ test("CI range resolver preserves pull request and regular push heads", () => {
   assert.deepEqual(resolveCiChangeRange({ ...input, event: "push" }, noGit), { base, head });
 });
 
+
+test("CI range resolver uses the current base branch merge base for pull requests", () => {
+  const baseTip = "d".repeat(40);
+  const calls: string[][] = [];
+  const range = resolveCiChangeRange({ ...input, prBaseRef: "main" }, (args) => {
+    calls.push(args);
+    if (args[0] === "rev-parse") return baseTip;
+    if (args[0] === "merge-base") return base;
+    return "";
+  });
+  assert.deepEqual(range, { base, head });
+  assert.deepEqual(calls, [
+    ["check-ref-format", "refs/remotes/origin/main"],
+    ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+    ["merge-base", baseTip, head],
+  ]);
+});
+
+test("CI range resolver does not fall back to a stale PR base when the current base is unavailable", () => {
+  assert.throws(
+    () =>
+      resolveCiChangeRange({ ...input, prBaseRef: "main" }, (args) => {
+        if (args[0] === "rev-parse") throw new Error("base ref unavailable");
+        return "";
+      }),
+    /base ref unavailable/
+  );
+});
 test("CI range resolver recovers the root on a zero-before initial push", () => {
   const calls: string[][] = [];
   const range = resolveCiChangeRange(

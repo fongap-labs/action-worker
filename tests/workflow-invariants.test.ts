@@ -107,6 +107,13 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
     validate.concurrency?.["cancel-in-progress"],
     "${{ github.event_name == 'pull_request' }}"
   );
+  const changeRangeSteps = Object.values(validate.jobs).flatMap((job) =>
+    (job.steps ?? []).filter((step) => step.run === "node scripts/ci-change-range.ts")
+  );
+  assert.equal(changeRangeSteps.length, 3);
+  for (const step of changeRangeSteps) {
+    assert.equal(step.env?.PR_BASE_REF, "${{ github.event.pull_request.base.ref }}");
+  }
   const dispatch = await workflow("handle-pr-dispatch.yml");
   assert.equal(
     dispatch.concurrency?.group,
