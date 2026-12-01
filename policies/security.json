@@ -128,6 +128,10 @@
     {
       "path": ".github/workflows/private-source-ci.yml",
       "sha256": "269eb151ee2230b2e72f228e46fe80e208535db4511222697fe8b4efe12d9e13"
+    },
+    {
+      "path": ".github/workflows/private-source-ci.yml",
+      "sha256": "b0d6e87ea9d2e65a157563ca1b8146789c16d2b00131fb4ea86fa393e2c50630"
     }
   ],
   "privacy_patterns": [
