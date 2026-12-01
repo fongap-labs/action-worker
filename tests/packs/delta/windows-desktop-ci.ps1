@@ -143,6 +143,7 @@ try {
   $sumLines = @(Get-Content -LiteralPath $sumPath)
   if ($sumLines.Count -lt 10) { throw 'Delta portable checksum manifest is unexpectedly small.' }
   $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+  $portablePrefix = $portableOutput.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
   foreach ($line in $sumLines) {
     if ($line -cnotmatch '^([0-9a-f]{64})  (App|Other)[\\/](.+)$') {
       throw 'Delta portable checksum manifest contains an invalid entry.'
@@ -151,7 +152,6 @@ try {
     $relative = $Matches[2] + [System.IO.Path]::DirectorySeparatorChar + ($Matches[3] -replace '[\\/]', [System.IO.Path]::DirectorySeparatorChar)
     if (-not $seen.Add($relative)) { throw 'Delta portable checksum manifest contains a duplicate path.' }
     $path = [System.IO.Path]::GetFullPath((Join-Path $portableOutput $relative))
-    $portablePrefix = $portableOutput.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
     if (-not $path.StartsWith($portablePrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
         -not (Test-Path -LiteralPath $path -PathType Leaf)) {
       throw 'Delta portable checksum entry escapes the package or names a missing file.'
@@ -166,13 +166,12 @@ try {
   }
   Write-Host 'Delta Windows CI unsigned build and App/Data/Other staging completed.'
 
-  # Copy the packaged directory to prove it is not bound to its build path.
-  # Redirect application data for the brief --version launch; do not inspect,
-  # migrate, or delete the runner account's normal profile.
+  # Relocate the verified package without retaining its original path.
+  # Redirect application data away from the runner account's normal profile.
   $stage = 'portable-relocation'
   Write-Host "Delta Windows CI start stage=$stage"
   $runnerTemp = [System.IO.Path]::GetFullPath($env:RUNNER_TEMP)
-  $isolated = [System.IO.Path]::GetFullPath((Join-Path $runnerTemp 'delta-windows-portable'))
+  $isolated = [System.IO.Path]::GetFullPath((Join-Path $runnerTemp ("delta-windows-portable-" + [guid]::NewGuid().ToString('N'))))
   $runnerTempPrefix = $runnerTemp.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
   if (-not $isolated.StartsWith($runnerTempPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw 'Delta Windows CI relocation path escaped the runner temporary directory.'
@@ -180,11 +179,12 @@ try {
   $relocated = Join-Path $isolated 'relocated'
   $appdata = Join-Path $isolated 'appdata'
   $localdata = Join-Path $isolated 'localdata'
-  New-Item -ItemType Directory -Force -Path $relocated, $appdata, $localdata | Out-Null
+  New-Item -ItemType Directory -Force -Path $isolated, $appdata, $localdata | Out-Null
   $relocationWatch = [System.Diagnostics.Stopwatch]::StartNew()
   try {
-    Get-ChildItem -LiteralPath $portableOutput -Force | ForEach-Object {
-      Copy-Item -LiteralPath $_.FullName -Destination $relocated -Recurse -Force
+    [System.IO.Directory]::Move($portableOutput, $relocated)
+    if (Test-Path -LiteralPath $portableOutput) {
+      throw 'Portable relocation left the original package path available.'
     }
   }
   finally {
@@ -228,7 +228,6 @@ try {
     Remove-Item Env:DELTA_PORTABLE_ROOT -ErrorAction SilentlyContinue
     Remove-Item Env:DSH_HOME -ErrorAction SilentlyContinue
     Remove-Item Env:DSH_DESKTOP_USER_DATA_DIR -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $isolated -Recurse -Force -ErrorAction SilentlyContinue
   }
   Write-Host 'Delta Windows unsigned portable build and isolated runtime smoke passed.'
 }
@@ -239,6 +238,9 @@ catch {
 }
 finally {
   Pop-Location
+  if ((Get-Variable isolated -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $isolated)) {
+    Remove-Item -LiteralPath $isolated -Recurse -Force -ErrorAction SilentlyContinue
+  }
   if ((Get-Variable releaseOutput -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $releaseOutput)) {
     Remove-Item -LiteralPath $releaseOutput -Recurse -Force -ErrorAction SilentlyContinue
   }

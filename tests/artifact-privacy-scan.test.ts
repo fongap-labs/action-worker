@@ -236,6 +236,33 @@ test("release privacy scan rejects unresolved, forward, chained, traversing and 
   }
 });
 
+test("privacy scan reuses only exact clean windows and preserves repeated findings", () => {
+  const code = [
+    "import io,re,runpy,sys",
+    "scanner_class=runpy.run_path(sys.argv[1])['Scanner']",
+    "class CountingRule:",
+    "  def __init__(self): self.calls=0",
+    "  def finditer(self,text):",
+    "    self.calls+=1",
+    "    return re.finditer('marker',text)",
+    "rule=CountingRule()",
+    "scanner=scanner_class([('fixture',rule)],False,True)",
+    "origin=('other','binary')",
+    "for locator in ('1','2'):",
+    "  scanner.scan_stream(io.BytesIO(b'x'*65536),origin,locator,())",
+    "assert rule.calls==1",
+    "assert scanner.checked_files==2 and scanner.expanded_bytes==131072",
+    "scanner.check_text('marker',origin,'3','content',1,(),False)",
+    "assert not scanner.counts",
+    "scanner.check_text('marker',origin,'3','content',2,(),True)",
+    "scanner.check_text('marker',origin,'4','content',1,(),True)",
+    "assert rule.calls==4 and scanner.counts=={'fixture':2}",
+    "assert len(scanner.details)==2",
+  ].join("\n");
+  const result = spawnSync("python3", ["-c", code, script], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("release privacy scan preserves invalid byte boundaries without hiding real findings", async (context) => {
   const directory = await mkdtemp(join(tmpdir(), "release-privacy-"));
   context.after(() => rm(directory, { recursive: true, force: true }));

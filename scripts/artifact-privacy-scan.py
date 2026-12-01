@@ -15,6 +15,7 @@ import zipfile
 
 CHUNK_BYTES = 65536
 OVERLAP_BYTES = 8192
+MAX_CLEAN_WINDOWS = 64
 MAX_FILES = 40000
 MAX_EXPANDED_BYTES = 2 * 1024 * 1024 * 1024
 MAX_NESTED_ARCHIVE_BYTES = 128 * 1024 * 1024
@@ -138,6 +139,7 @@ class Scanner:
         self.details = {}
         self.is_details_truncated = False
         self.object_count = 0
+        self.clean_windows = {}
 
     def record_detail(self, locator, origin, rule, source, window, names, context_hashes=()):
         if not self.diagnostics:
@@ -170,10 +172,14 @@ class Scanner:
         self.details[key] = row
 
     def check_text(self, text, origin, locator, source, window, names, final_window=True):
+        if source == "content" and text in self.clean_windows:
+            return
+        has_raw_match = False
         for name, expression in self.rules:
             matches = list(expression.finditer(text))
             if not matches:
                 continue
+            has_raw_match = True
             # Do not decide on matches whose trailing context may continue in the next stream
             # window. The overlap guarantees they will be checked again with complete context.
             if not final_window:
@@ -198,6 +204,12 @@ class Scanner:
                 locator, origin, name, source, window, names,
                 sorted(set(unapproved_contexts)) if name.startswith("privacy-") else (),
             )
+
+        # A raw match deferred at a stream boundary or allowed by context is not a cacheable miss.
+        if source == "content" and not has_raw_match:
+            if len(self.clean_windows) >= MAX_CLEAN_WINDOWS:
+                del self.clean_windows[next(iter(self.clean_windows))]
+            self.clean_windows[text] = None
 
     def check_name(self, name, origin, locator, names, source="name"):
         normalized = name.replace("\\", "/")
