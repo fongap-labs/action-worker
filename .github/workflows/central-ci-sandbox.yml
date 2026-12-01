@@ -740,7 +740,7 @@ jobs:
           $isPublicDelta = $env:TARGET_PRIVATE -eq "false" -and
             $routeMatches.Count -eq 1 -and $relative -eq 'tests/packs/delta/windows-desktop-ci.ps1'
           $liveStages = @(
-            'toolchain-preflight', 'product-policy', 'release-build', 'package-closure-regression',
+            'toolchain-preflight', 'product-policy', 'portable-source-preflight', 'release-build', 'package-closure-regression',
             'release-acceptance', 'release-privacy', 'release-archive-extraction',
             'portable-output-layout', 'portable-checksum-verification',
             'portable-relocation', 'relocated-executable-startup'
@@ -787,7 +787,7 @@ jobs:
               $relative -eq 'tests/packs/delta/windows-desktop-ci.ps1' -and
               (Test-Path -LiteralPath $log)) {
             $allowlistedStages = @(
-              'product-policy', 'release-privacy', 'frozen-install', 'host-build',
+              'product-policy', 'portable-source-preflight', 'release-privacy', 'frozen-install', 'host-build',
               'shared-plugin-build', 'delta-code-build', 'desktop-build',
             'local-diagnostics-smoke', 'unsigned-directory-pack-and-host-smoke',
             'electron-output-reuse',

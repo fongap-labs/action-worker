@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: Delta Windows CI 在昂贵 Release Build 前执行便携包源码快检，提前校验版本记录字段、上游提交 pin 与验收脚本契约；保留完整构建、隐私扫描和产物验收，并输出安全的失败代码。
+
 - 新增: 私有 PR CI 改为完成事件唤醒；中央控制器只做一次有界证据快照，源仓 `workflow_run.completed` 通知后重新核验，避免 Runner 每 90 秒轮询占用。
 
 - 新增: 中央 AI Gateway 测试包覆盖性能基线 usage 完整性与成功 Token/物理派发计算；失败请求派发计入效率分母，缺失证据不伪装为完整指标。
