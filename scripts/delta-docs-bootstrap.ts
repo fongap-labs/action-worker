@@ -205,9 +205,11 @@ export function verifyPrivateDocsTrees(
   trustedBridgeBlobSha: string,
   isRefCheck: boolean,
   trustedNativeCallerSha = "",
-  approvedRefCallerShas: readonly string[] = []
+  approvedRefCallerShas: readonly string[] = [],
+  approvedMainCallerShas: readonly string[] = []
 ): void {
   const nativeCallerPath = ".github/workflows/private-source-ci.yml";
+  const mainCallerPath = ".github/workflows/private-ref-ci.yml";
   for (const entries of [baseEntries, headEntries]) {
     const paths = new Set<string>();
     for (const entry of entries) {
@@ -218,7 +220,8 @@ export function verifyPrivateDocsTrees(
             entry.path === nativeCallerPath &&
             ((trustedNativeCallerSha !== "" && entry.sha === trustedNativeCallerSha) ||
               (isRefCheck && approvedRefCallerShas.includes(entry.sha)))
-          )) ||
+          ) &&
+          !(entry.path === mainCallerPath && approvedMainCallerShas.includes(entry.sha))) ||
         paths.has(entry.path) ||
         entry.mode !== "100644" ||
         entry.type !== "blob" ||
@@ -248,6 +251,11 @@ export function verifyPrivateDocsTrees(
         !(
           (["A", "M"].includes(fields[0] ?? "") && editableDocs.has(fields[1] ?? "")) ||
           (fields[0] === "A" && fields[1] === "LICENSE") ||
+          (["A", "M"].includes(fields[0] ?? "") &&
+            fields[1] === mainCallerPath &&
+            headEntries.some(
+              (entry) => entry.path === mainCallerPath && approvedMainCallerShas.includes(entry.sha)
+            )) ||
           (isRefCheck &&
             ["A", "M"].includes(fields[0] ?? "") &&
             fields[1] === nativeCallerPath &&
@@ -343,6 +351,17 @@ export function verifyPrivateDocsBootstrap(
       .update(bytes)
       .digest("hex");
   }
+  const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const mainCaller = readFileSync(join(workerRoot, "templates/bridge/private-ref-ci.yml"), "utf8");
+  const workerSha = git(workerRoot, ["rev-parse", "HEAD"]).toString("utf8").trim();
+  if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
+  const pinnedMainCaller = mainCaller
+    .replace(/private-ref-ci\.yml@[a-f0-9]{40}/, "private-ref-ci.yml@" + workerSha)
+    .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
+  const approvedMainCallerShas = [mainCaller, pinnedMainCaller].map((text) => {
+    const bytes = Buffer.from(text);
+    return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+  });
   const baseEntries = readTree(base);
   const headEntries = readTree(head);
   const approvedRefCallerShas: string[] = [];
@@ -372,7 +391,8 @@ export function verifyPrivateDocsBootstrap(
     bridgeSha,
     isRefCheck,
     nativeCallerSha,
-    approvedRefCallerShas
+    approvedRefCallerShas,
+    approvedMainCallerShas
   );
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const file of requiredFiles) {

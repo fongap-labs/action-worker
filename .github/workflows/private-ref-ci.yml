@@ -26,6 +26,7 @@ jobs:
     outputs:
       linux_shards: ${{ steps.plan.outputs.linux_shards }}
       has_windows: ${{ steps.plan.outputs.has_windows }}
+      is_docs_only: ${{ steps.plan.outputs.is_docs_only }}
     steps:
       - name: Reject non-private or unpinned main events
         shell: bash
@@ -106,6 +107,7 @@ jobs:
         with:
           ref: ${{ inputs.ref_sha }}
           path: target
+          fetch-depth: 2
           persist-credentials: false
       - name: Checkout pinned public test pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,9 +134,19 @@ jobs:
           HEAD_SHA: ${{ inputs.ref_sha }}
           CENTRAL_CI_SHARD: ${{ matrix.shard }}
           CENTRAL_CI_AW_ROOT: ${{ github.workspace }}/aw
+          CENTRAL_CI_BASE_SHA: ${{ inputs.before_sha }}
+          CENTRAL_CI_HEAD_SHA: ${{ inputs.ref_sha }}
+          CENTRAL_CI_PR_NUMBER: "0"
+          TARGET_REPOSITORY: ${{ github.repository }}
+          TARGET_PRIVATE: "true"
+          IS_DOCS_ONLY: ${{ needs.prepare.outputs.is_docs_only }}
         run: |
           set -Eeuo pipefail
           test "$(git -C target rev-parse HEAD)" = "$HEAD_SHA"
+          if [ "$IS_DOCS_ONLY" = "true" ]; then
+            node aw/scripts/private-ci-plan.ts --verify-docs-ref "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/target"
+            exit 0
+          fi
           args=("$GITHUB_WORKSPACE/target")
           if [ "$CENTRAL_CI_SHARD" != "all" ]; then
             args+=("$CENTRAL_CI_SHARD")
