@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
+import { posix } from "node:path";
+import { CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
 
 // Offline integrity checks only: never contact a registry or run target install scripts.
 // This is a supply-chain preflight, not a replacement for a vulnerability database scan.
@@ -72,42 +71,59 @@ export async function checkChangedNpmLocks(
   if (!/^[a-f0-9]{40}$/.test(base) || !/^[a-f0-9]{40}$/.test(head)) {
     throw new CliError("Dependency gate requires full commit SHAs.", 64);
   }
-  const diff = await runText(
+  const diff = await runCommand(
     "git",
-    ["diff", "--name-only", "--diff-filter=ACMR", base, head, "--"],
+    ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head, "--"],
     { cwd: root }
   );
+  const changedPaths = diff.toString("utf8");
+  if (!Buffer.from(changedPaths).equals(diff)) {
+    throw new CliError("Dependency change paths are not valid UTF-8.", 65);
+  }
   const dirs = new Set<string>();
-  for (const path of diff.split(/\r?\n/)) {
+  for (const path of changedPaths.split("\0")) {
     if (/(^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json)$/.test(path)) {
-      dirs.add(dirname(path));
+      dirs.add(posix.dirname(path));
     }
   }
-  const findings: string[] = [];
-  for (const dir of dirs) {
-    const filePath = join(root, dir, "npm-shrinkwrap.json");
-    const alternate = join(root, dir, "package-lock.json");
-    let text: string;
-    try {
-      text = await readFile(filePath, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw new CliError("npm lockfile read failed.", 65);
-      }
-      try {
-        text = await readFile(alternate, "utf8");
-      } catch (other) {
-        if ((other as NodeJS.ErrnoException).code === "ENOENT") continue;
-        throw new CliError("npm lockfile read failed.", 65);
-      }
+  if (dirs.size === 0) return [];
+  const candidates = [...dirs].map((dir): [string, string] => [
+    posix.join(dir, "npm-shrinkwrap.json"),
+    posix.join(dir, "package-lock.json"),
+  ]);
+  const tree = await runCommand(
+    "git",
+    ["--literal-pathspecs", "ls-tree", "--full-tree", "-z", head, "--", ...candidates.flat()],
+    { cwd: root }
+  );
+  const entries = new Map<string, { mode: string; type: string; sha: string }>();
+  for (const entry of tree.toString("utf8").split("\0")) {
+    if (!entry) continue;
+    const match = /^(\d+) (\S+) ([a-f0-9]{40})\t([\s\S]+)$/.exec(entry);
+    const [, mode, type, sha, path] = match ?? [];
+    if (!mode || !type || !sha || !path || entries.has(path)) {
+      throw new CliError("Dependency lockfile tree entry is invalid.", 65);
     }
+    entries.set(path, { mode, type, sha });
+  }
+  const findings: string[] = [];
+  const inspected = new Set<string>();
+  for (const [preferred, alternate] of candidates) {
+    const entry = entries.get(preferred) ?? entries.get(alternate);
+    if (!entry) continue;
+    if (entry.type !== "blob" || !["100644", "100755"].includes(entry.mode)) {
+      throw new CliError("Dependency lockfile is not a regular Git blob.", 65);
+    }
+    if (inspected.has(entry.sha)) continue;
+    const content = await runCommand("git", ["cat-file", "blob", entry.sha], { cwd: root });
     let lock: unknown;
     try {
-      lock = JSON.parse(text);
+      lock = JSON.parse(content.toString("utf8"));
     } catch {
       throw new CliError("npm lockfile is malformed.", 65);
     }
     findings.push(...inspectNpmLock(lock));
+    inspected.add(entry.sha);
   }
   return [...new Set(findings)].sort();
 }
@@ -131,5 +147,11 @@ async function main(): Promise<void> {
 }
 
 if (isMain(import.meta.url)) {
-  main().catch(handleError);
+  main().catch((error: unknown) => {
+    handleError(
+      error instanceof CliError && error.message.startsWith("Dependency integrity gate failed")
+        ? error
+        : new CliError("Dependency integrity verification failed; source details suppressed.", 65)
+    );
+  });
 }

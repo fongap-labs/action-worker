@@ -54,6 +54,15 @@ export async function compareDependencyTrees(
   today: string
 ): Promise<{ changed: number; introduced: number }> {
   const paths = [...new Set([...before.keys(), ...after.keys()])].filter(isManifest);
+  const contents = new Map<string, string>();
+  const readOnce = async (blob: Blob): Promise<string> => {
+    const key = JSON.stringify([blob.sha, blob.size]);
+    const cached = contents.get(key);
+    if (cached !== undefined) return cached;
+    const content = await read(blob);
+    contents.set(key, content);
+    return content;
+  };
   let changed = 0;
   let introduced = 0;
   for (const path of paths) {
@@ -65,9 +74,9 @@ export async function compareDependencyTrees(
       throw new CliError("Dependency change scan is too large.", 65);
     if (!next) continue;
     const previous = old
-      ? drift(policy, repository, branch, path, await read(old), today)
+      ? drift(policy, repository, branch, path, await readOnce(old), today)
       : new Map<string, number>();
-    const candidate = drift(policy, repository, branch, path, await read(next), today);
+    const candidate = drift(policy, repository, branch, path, await readOnce(next), today);
     for (const [identity, count] of candidate) {
       introduced += Math.max(0, count - (previous.get(identity) ?? 0));
     }

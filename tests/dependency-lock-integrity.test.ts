@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inspectNpmLock } from "../scripts/dependency-lock-integrity.ts";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkChangedNpmLocks, inspectNpmLock } from "../scripts/dependency-lock-integrity.ts";
 
 const integrity = `sha512-${"a".repeat(64)}`;
 const make = (entries: Record<string, unknown>) => ({
@@ -49,6 +53,47 @@ test("offline integrity gate rejects mutable git revisions and malformed lockfil
   );
   assert.throws(() => inspectNpmLock({ lockfileVersion: 1, packages: {} }));
   assert.throws(() => inspectNpmLock({ lockfileVersion: 3 }));
+});
+
+test("lock integrity uses committed blobs and checks the fallback after a deletion", async (context) => {
+  const root = mkdtempSync(join(tmpdir(), "lock-integrity-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const commit = () => {
+    git("add", "-A");
+    git("commit", "-qm", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  const dir = "nested[1]";
+  mkdirSync(join(root, dir));
+  const safe = JSON.stringify(make({}));
+  const unsafe = JSON.stringify(
+    make({ "node_modules/a": { resolved: "http://registry.invalid/a.tgz", integrity } })
+  );
+  const lock = join(root, dir, "package-lock.json");
+  const shrinkwrap = join(root, dir, "npm-shrinkwrap.json");
+  writeFileSync(lock, unsafe);
+  writeFileSync(shrinkwrap, safe);
+  const base = commit();
+  rmSync(shrinkwrap);
+  const head = commit();
+  writeFileSync(lock, safe);
+  assert.deepEqual(await checkChangedNpmLocks(root, base, head), [
+    "insecure-registry-transport",
+    "unsupported-remote-transport",
+  ]);
+  assert.deepEqual(await checkChangedNpmLocks(root, head, head), []);
+  rmSync(lock);
+  if (process.platform !== "win32") {
+    symlinkSync("untracked.json", lock);
+    const linked = commit();
+    await assert.rejects(checkChangedNpmLocks(root, head, linked), /not a regular Git blob/);
+  }
+  await assert.rejects(checkChangedNpmLocks(root, "f".repeat(40), head));
 });
 
 test("the dependency integrity gate makes no network requests or npm install", async () => {
