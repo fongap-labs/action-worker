@@ -81,13 +81,19 @@ try {
   # Verify product policy without the CI-only pnpm child process path.
   # Frozen install and all builds are executed explicitly below via pnpm.cmd.
   Invoke-Checked 'node.exe' @('scripts/delta-verify.mjs')
-  # Reject source-level release metadata mismatches before the expensive Electron build.
-  $releaseVersion = '0.0.0-beta.1'
-  $expectedHarnessSource = '4b399c39a6d1479cd84ca591b4d7c88e24d38a96'
+  # Load centrally reviewed release pins before the expensive Electron build.
   $stage = 'portable-source-preflight'
   Write-Host "Delta Windows CI start stage=$stage"
+  $portablePolicyPath = Join-Path $env:CENTRAL_CI_AW_ROOT 'policies/delta-portable-release.json'
+  $portablePolicy = Get-Content -Raw -LiteralPath $portablePolicyPath | ConvertFrom-Json
+  $releaseVersion = [string]$portablePolicy.release_version
+  if ($portablePolicy.schema_version -ne 1 -or
+      $releaseVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$' -or
+      [string]$portablePolicy.harness_source -cnotmatch '^[a-f0-9]{40}$') {
+    throw 'Invalid central Delta portable release policy.'
+  }
   Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-portable-preflight.mjs'),
-    $root, $expectedHarnessSource, $releaseVersion)
+    $root, $portablePolicyPath)
   # CI must build exactly the same archive that the release worker builds.
   # No pre-built Electron output, alternate package command or reuse flags.
   $stage = 'release-build'
@@ -140,7 +146,7 @@ try {
   }
   $versionRecord = Get-Content -Raw -LiteralPath (Join-Path $portableOutput 'Other/VERSION.json') | ConvertFrom-Json
   if ($versionRecord.product -cne 'Delta' -or $versionRecord.version -cne $releaseVersion -or $versionRecord.platform -cne 'win32-x64' -or
-      $versionRecord.harnessSource -cne $expectedHarnessSource) {
+      $versionRecord.harnessSource -cne $portablePolicy.harness_source) {
     throw 'DELTA_PORTABLE_VERSION_RECORD_MISMATCH'
   }
 

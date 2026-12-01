@@ -3,9 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { validatePortableSource } from "../scripts/delta-portable-preflight.mjs";
+import {
+  readPortablePolicy,
+  validatePortableSource,
+} from "../scripts/delta-portable-preflight.mjs";
 
-const harnessSource = "4b399c39a6d1479cd84ca591b4d7c88e24d38a96";
+const policy = {
+  releaseVersion: "0.0.0-beta.1",
+  harnessSource: "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+};
+const harnessSource = policy.harnessSource;
 
 function fixture({ includeHarnessSource = true, upstreamCommit = harnessSource } = {}) {
   const root = mkdtempSync(join(tmpdir(), "delta-portable-preflight-"));
@@ -59,16 +66,13 @@ function fixture({ includeHarnessSource = true, upstreamCommit = harnessSource }
 test("Delta portable source preflight accepts the current metadata contract", (t) => {
   const root = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  assert.deepEqual(validatePortableSource(root, harnessSource, "0.0.0-beta.1"), {
-    releaseVersion: "0.0.0-beta.1",
-    harnessSource,
-  });
+  assert.deepEqual(validatePortableSource(root, policy), policy);
 });
 
 test("Delta portable source preflight catches a missing harness source before build", (t) => {
   const root = fixture({ includeHarnessSource: false });
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  assert.throws(() => validatePortableSource(root, harnessSource, "0.0.0-beta.1"), {
+  assert.throws(() => validatePortableSource(root, policy), {
     message: "DELTA_PORTABLE_PREFLIGHT_VERSION_FIELDS_MISMATCH",
   });
 });
@@ -76,7 +80,34 @@ test("Delta portable source preflight catches a missing harness source before bu
 test("Delta portable source preflight rejects an upstream pin mismatch", (t) => {
   const root = fixture({ upstreamCommit: "0000000000000000000000000000000000000000" });
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  assert.throws(() => validatePortableSource(root, harnessSource, "0.0.0-beta.1"), {
+  assert.throws(() => validatePortableSource(root, policy), {
     message: "DELTA_PORTABLE_PREFLIGHT_UPSTREAM_PIN_MISMATCH",
+  });
+});
+
+test("Delta portable source preflight loads a strictly validated central policy", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "delta-portable-policy-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "policy.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      schema_version: 1,
+      release_version: policy.releaseVersion,
+      harness_source: policy.harnessSource,
+    })
+  );
+  assert.deepEqual(readPortablePolicy(path), policy);
+  writeFileSync(
+    path,
+    JSON.stringify({
+      schema_version: 1,
+      release_version: policy.releaseVersion,
+      harness_source: policy.harnessSource,
+      ignored_override: true,
+    })
+  );
+  assert.throws(() => readPortablePolicy(path), {
+    message: "DELTA_PORTABLE_PREFLIGHT_POLICY_INVALID",
   });
 });

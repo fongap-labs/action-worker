@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 const windows = readFileSync("tests/packs/delta/windows-desktop-ci.ps1", "utf8");
 const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
+const portablePolicy = JSON.parse(readFileSync("policies/delta-portable-release.json", "utf8"));
 
 test("Delta Windows full verification retains all mandatory stages with timing", () => {
   const phases = [
@@ -51,6 +52,14 @@ test("Delta portable source preflight runs before the expensive release build", 
   const buildIndex = windows.indexOf("$stage = 'release-build'");
   assert.ok(policyIndex >= 0 && preflightIndex > policyIndex && buildIndex > preflightIndex);
   assert.ok(windows.includes("delta-portable-preflight.mjs"));
+  assert.ok(windows.includes("policies/delta-portable-release.json"));
+  assert.doesNotMatch(windows, /0\.0\.0-beta\.1|4b399c39a6d1479cd84ca591b4d7c88e24d38a96/);
+  assert.equal(portablePolicy.schema_version, 1);
+  assert.match(
+    portablePolicy.release_version,
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/
+  );
+  assert.match(portablePolicy.harness_source, /^[a-f0-9]{40}$/);
   assert.ok(windows.includes("'portable-source-preflight' { 120 }"));
   assert.match(windows, /failure_code=/);
   assert.match(windows, /DELTA_PORTABLE_VERSION_RECORD_MISMATCH/);
