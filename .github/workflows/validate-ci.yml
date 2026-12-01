@@ -27,11 +27,10 @@ on:
 permissions:
   contents: read
 
-# A newer pull request head makes the older run stale, so it is cancelled. A newer push to main
-# must not cancel the validation of an earlier main commit, which would leave that commit without
-# a verdict.
+# PR revisions supersede one another; main commits need distinct groups because GitHub
+# replaces pending runs even when cancel-in-progress is false.
 concurrency:
-  group: validate-ci-${{ inputs.dev_merge_sha || github.ref }}
+  group: validate-ci-${{ inputs.dev_merge_sha || (github.event_name == 'pull_request' && github.ref || github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
