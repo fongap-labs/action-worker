@@ -810,6 +810,8 @@ test("intake routes trusted dev PRs only when a private base has its approved ca
   const head = { ref: "feat/dev-task", sha: shaA, repo: { full_name: repository } };
   const privateBase = { ...base, sha: shaB, repo: { ...base.repo, private: true } };
   const privateHead = { ...head, sha: shaC };
+  const anotherHead = "d".repeat(40);
+  let callerReads = 0;
   const callerPath = ".github/workflows/private-source-ci.yml";
   const callerContent = readFileSync("templates/bridge/private-source-ci.yml", "utf8");
   const result = await scanOpenPullRequests(
@@ -827,9 +829,16 @@ test("intake routes trusted dev PRs only when a private base has its approved ca
               head,
             },
             { number: 4, author_association: "MEMBER", base: privateBase, head: privateHead },
+            {
+              number: 5,
+              author_association: "MEMBER",
+              base: privateBase,
+              head: { ...privateHead, sha: anotherHead },
+            },
           ];
         }
         if (path === `repos/${repository}/contents/${callerPath}?ref=${shaB}`) {
+          callerReads += 1;
           return {
             path: callerPath,
             type: "file",
@@ -841,6 +850,7 @@ test("intake routes trusted dev PRs only when a private base has its approved ca
           [
             `repos/${repository}/commits/${shaA}/status`,
             `repos/${repository}/commits/${shaC}/status`,
+            `repos/${repository}/commits/${anotherHead}/status`,
           ].includes(path)
         );
         return attestFixtureResponseForPath(path, {
@@ -864,9 +874,11 @@ test("intake routes trusted dev PRs only when a private base has its approved ca
   assert.deepEqual(dispatched, [
     [repository, 1, shaA, "dev"],
     [repository, 4, shaC, "dev"],
+    [repository, 5, anotherHead, "dev"],
   ]);
-  assert.deepEqual(reserved, ["Dev PR Governance", "Dev PR Governance"]);
-  assert.equal(result.dispatched, 2);
+  assert.deepEqual(reserved, ["Dev PR Governance", "Dev PR Governance", "Dev PR Governance"]);
+  assert.equal(callerReads, 1);
+  assert.equal(result.dispatched, 3);
   assert.equal(result.blocked_unauthorized, 2);
 });
 
