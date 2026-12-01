@@ -8,6 +8,7 @@ const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8")
 test("Delta Windows full verification retains all mandatory stages with timing", () => {
   const phases = [
     "product-policy",
+    "portable-source-preflight",
     "release-build",
     "package-closure-regression",
     "release-acceptance",
@@ -42,6 +43,19 @@ test("Delta Windows full verification retains all mandatory stages with timing",
   assert.doesNotMatch(windows, /Copy-Item -LiteralPath \$_\.FullName -Destination \$relocated/);
   assert.match(windows, /throw 'Relocated Delta\.exe did not exit/);
   assert.match(windows, /throw "Relocated Delta\.exe failed its startup probe/);
+});
+
+test("Delta portable source preflight runs before the expensive release build", () => {
+  const policyIndex = windows.indexOf("$stage = 'product-policy'");
+  const preflightIndex = windows.indexOf("$stage = 'portable-source-preflight'");
+  const buildIndex = windows.indexOf("$stage = 'release-build'");
+  assert.ok(policyIndex >= 0 && preflightIndex > policyIndex && buildIndex > preflightIndex);
+  assert.match(windows, /delta-portable-preflight\\.mjs/);
+  assert.match(windows, /'portable-source-preflight' \\{ 120 \\}/);
+  assert.match(windows, /failure_code=/);
+  assert.match(windows, /DELTA_PORTABLE_VERSION_RECORD_MISMATCH/);
+  assert.match(sandbox, /'toolchain-preflight', 'product-policy', 'portable-source-preflight', 'release-build'/);
+  assert.match(sandbox, /'product-policy', 'portable-source-preflight', 'release-privacy'/);
 });
 
 test("public success prints only bounded numeric timings and never private logs", () => {
