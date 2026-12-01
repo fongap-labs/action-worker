@@ -66,10 +66,10 @@ test("dev cleanup also fails an unfinished final merge-validation status", () =>
     repository,
     sha
   );
-  assert.deepEqual(
-    latestGovernanceStatus(pending, repository, sha, "validate-merge-dev"),
-    { state: "pending", target: ownRun }
-  );
+  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, "validate-merge-dev"), {
+    state: "pending",
+    target: ownRun,
+  });
 });
 test("a status points at a run only when that run is in the control repository", () => {
   assert.equal(
