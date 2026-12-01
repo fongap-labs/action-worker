@@ -225,7 +225,7 @@ test("native private docs CI permits only an exact approved caller update", () =
   const trustedCaller = { mode: "100644", type: "blob", sha: trustedCallerSha, path };
   const base = [...entries, bridge, previousCaller];
   const head = [...entries, bridge, trustedCaller];
-  const changes = [`M\\t${path}`, "M\\tCHANGELOG.md"];
+  const changes = [`M\t${path}`, "M\tCHANGELOG.md"];
 
   assert.doesNotThrow(() =>
     verifyPrivateDocsTrees(base, head, changes, bridgeSha, false, trustedCallerSha, [
