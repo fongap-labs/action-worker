@@ -280,3 +280,28 @@ test("large repositories do not lose incidents beyond the first thousand issue r
   assert.equal(await shouldCreateIncident(reader, repository, sha, "dev"), false);
   assert.equal(pages, 22);
 });
+
+test("incident cleanup selects only explicitly resolved incidents of the requested branch", async () => {
+  const issues = [
+    { ...incident, number: 1, title: incidentTitle(sha) },
+    { ...incident, number: 2, title: incidentTitle(sha) },
+    { ...incident, number: 3, title: incidentTitle(sha, "dev") },
+  ];
+  const closed: number[] = [];
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path.includes("/issues/1/comments?")) {
+        return [{ body: "/resolve", author_association: "MEMBER" }];
+      }
+      if (path.includes("/issues/2/comments?")) {
+        return [{ body: "/resolve", author_association: "NONE" }];
+      }
+      return issues;
+    },
+  };
+  const active = await findActiveIncidents(reader, "org/repo", "main", async (number) => {
+    closed.push(number);
+  });
+  assert.deepEqual(closed, [1]);
+  assert.deepEqual(active, [issues[1]]);
+});

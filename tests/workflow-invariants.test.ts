@@ -300,7 +300,13 @@ test("manual release and deploy cannot bypass unresolved main-write incidents", 
       /isIncidentBypassEnabled|bypassIncidents|MAIN_WRITE_GUARD_BYPASS/,
       name
     );
-    if (name.endsWith("audit-main-writes.ts") || name.endsWith("main-write-guard.ts")) {
+    if (name.endsWith("audit-main-writes.ts")) {
+      assert.match(
+        code,
+        /await assertNoOpenMainWriteIncidents\(reader, repository, issueToken\)/,
+        name
+      );
+    } else if (name.endsWith("main-write-guard.ts")) {
       assert.match(code, /await assertNoOpenMainWriteIncidents\(reader, repository\)/, name);
     }
   }

@@ -1,4 +1,10 @@
-import { GithubHttpError, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import {
+  GithubHttpError,
+  getJsonNumber,
+  getJsonString,
+  isJsonRecord,
+  runGithubCli,
+} from "./github-api.ts";
 import { type ManagedBranch, managedBranchLabel } from "./managed-branch-provenance.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -100,13 +106,17 @@ export async function findIncidents(
 export async function findActiveIncidents(
   reader: Reader,
   repository: string,
-  branch: ManagedBranch = "main"
+  branch: ManagedBranch = "main",
+  onResolved?: (number: number) => Promise<void>
 ): Promise<Issue[]> {
   const openIncidents = await findIncidents(reader, repository, "open", branch);
   const active: Issue[] = [];
   for (const incident of openIncidents) {
     const number = getJsonNumber(incident, "number");
-    if (number > 0 && (await isResolvedByComment(reader, repository, number))) continue;
+    if (number > 0 && (await isResolvedByComment(reader, repository, number))) {
+      await onResolved?.(number);
+      continue;
+    }
     active.push(incident);
   }
   return active;
@@ -115,9 +125,35 @@ export async function findActiveIncidents(
 export async function assertNoOpenManagedWriteIncidents(
   reader: Reader,
   repository: string,
-  branch: ManagedBranch
+  branch: ManagedBranch,
+  issueToken?: string
 ): Promise<void> {
-  const incidents = await findActiveIncidents(reader, repository, branch);
+  const incidents = await findActiveIncidents(
+    reader,
+    repository,
+    branch,
+    issueToken
+      ? async (number) => {
+          try {
+            await runGithubCli(
+              [
+                "api",
+                "--method",
+                "PATCH",
+                `repos/${repository}/issues/${number}`,
+                "-f",
+                "state=closed",
+                "-f",
+                "state_reason=completed",
+              ],
+              issueToken
+            );
+          } catch {
+            console.warn("::warning::Could not close a maintainer-resolved write incident.");
+          }
+        }
+      : undefined
+  );
   if (incidents.length === 0) return;
   const numbers = incidents.map((issue) => getJsonNumber(issue, "number")).filter((n) => n > 0);
   throw new CliError(
@@ -130,9 +166,10 @@ export async function assertNoOpenManagedWriteIncidents(
 
 export async function assertNoOpenMainWriteIncidents(
   reader: Reader,
-  repository: string
+  repository: string,
+  issueToken?: string
 ): Promise<void> {
-  await assertNoOpenManagedWriteIncidents(reader, repository, "main");
+  await assertNoOpenManagedWriteIncidents(reader, repository, "main", issueToken);
 }
 
 export function incidentTitle(sha: string, branch: ManagedBranch = "main"): string {
