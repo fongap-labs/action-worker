@@ -27,6 +27,7 @@ import { findActiveIncidents } from "./main-write-incidents.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
+import { cacheImmutablePrivateEvidence } from "./private-ci-wait.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
@@ -505,6 +506,7 @@ export async function scanOpenPullRequests(
   onlyRepository = "",
   rulesetPolicy?: unknown
 ): Promise<IntakeResult> {
+  const admissionReader = cacheImmutablePrivateEvidence(reader);
   const repositories = repositoriesForCapability(policyValue, "pr").filter(
     (repository) =>
       (!onlyRepository || repository === onlyRepository) &&
@@ -547,7 +549,7 @@ export async function scanOpenPullRequests(
         if (
           baseRepo.private === true &&
           !(await hasAdmittedPrivateDevCi(
-            reader,
+            admissionReader,
             repository,
             pull.number,
             getJsonString(pull.pull.base, "sha"),
