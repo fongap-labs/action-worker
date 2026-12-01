@@ -84,10 +84,14 @@ test("both sandbox jobs resolve versions after the trusted checkout and before s
       )
     );
     assert.ok(
-      steps[control]?.run?.includes('git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"')
+      steps[control]?.run?.includes(
+        'git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"'
+      )
     );
     assert.ok(
-      steps[control]?.run?.includes('[[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]')
+      steps[control]?.run?.includes(
+        '[[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]'
+      )
     );
     assert.equal(
       steps.some((step) => step.with?.path === "ci-control"),
