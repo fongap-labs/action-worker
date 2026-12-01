@@ -103,7 +103,7 @@ const failureRules: readonly FailureRule[] = [
     recoverability: "do_not_retry",
     recommendation: "Fix the source or test failure and rerun the unchanged merge gate.",
     pattern:
-      /AssertionError|\bnot ok \d|test(?:s)? failed|typecheck failed|typescript error|\berror TS\d+\b|lint failed|biome check failed|contract assertion/i,
+      /AssertionError|\bnot ok \d|test(?:s)? failed|typecheck failed|typescript error|\berror TS\d+\b|lint failed|biome check failed|central-ci: phase=biome status=failed|engineering identifiers and comments must use English|contract assertion/i,
   },
   {
     kind: "api_rate_limit",

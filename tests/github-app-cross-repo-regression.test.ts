@@ -34,6 +34,16 @@ test("PR Governance retains independently scoped read, status, dispatch and issu
   assert.equal(read.with?.["permission-actions"], "read");
   assert.equal(read.with?.["permission-statuses"], "read");
   assert.match(read.with?.repositories ?? "", /format\('\{0\},\{1\}'/);
+  const refresh = requireStep(steps, "Mint PR branch refresh token");
+  assert.deepEqual(
+    Object.keys(refresh.with ?? {})
+      .filter((key) => key.startsWith("permission-"))
+      .sort(),
+    ["permission-contents", "permission-pull-requests"]
+  );
+  assert.equal(refresh.with?.["permission-contents"], "write");
+  assert.equal(refresh.with?.["permission-pull-requests"], "write");
+  assert.equal(refresh.with?.repositories, "${{ steps.api_scope.outputs.repository_name }}");
   assert.equal(
     requireStep(steps, "Mint pending status token").with?.["permission-statuses"],
     "write"

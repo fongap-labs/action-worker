@@ -64,6 +64,8 @@ test("job error text distinguishes temporary faults from permanent blockers", ()
       "do_not_retry",
     ],
     ["AssertionError: expected 2 to equal 3", "source_test", "do_not_retry"],
+    ["central-ci: phase=biome status=failed exit=1", "source_test", "do_not_retry"],
+    ["Engineering identifiers and comments must use English.", "source_test", "do_not_retry"],
     ["Secret scanning security gate failed", "security_gate", "do_not_retry"],
     ["Task expired because the head SHA was superseded", "stale_task", "do_not_retry"],
     ["Unexpected gateway response", "unknown", "unknown"],
@@ -82,6 +84,7 @@ test("earlier deterministic failures prevent retry even after many transient err
   for (const [line, kind] of [
     ["not ok 1 - source regression", "source_test"],
     ["AIG_PUBLIC_URL is invalid", "configuration"],
+    ["central-ci: phase=biome status=failed exit=1", "source_test"],
   ]) {
     const log = [line, ...Array(81).fill("Error: ECONNRESET")].join("\n");
     const findings = summarizeFailures([job], new Map([[job.id, log]]));
