@@ -59,14 +59,29 @@ export function projectTypeForPath(path: string): string | null {
   if (lower.startsWith(".github/workflows/")) return "github-automation";
   if (["Cargo.toml", "Cargo.lock"].includes(name) || lower.endsWith(".rs")) return "rust";
   if (
-    ["pyproject.toml", "requirements.txt", "uv.lock", "poetry.lock", "Pipfile", "Pipfile.lock"].includes(name) ||
+    [
+      "pyproject.toml",
+      "requirements.txt",
+      "uv.lock",
+      "poetry.lock",
+      "Pipfile",
+      "Pipfile.lock",
+    ].includes(name) ||
     /^requirements(?:-[a-z0-9-]+)?\.lock$/.test(name) ||
     lower.endsWith(".py")
   ) {
     return "python";
   }
   if (
-    ["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].includes(name) ||
+    [
+      "package.json",
+      "package-lock.json",
+      "npm-shrinkwrap.json",
+      "pnpm-lock.yaml",
+      "yarn.lock",
+      "bun.lock",
+      "bun.lockb",
+    ].includes(name) ||
     lower.endsWith(".ts") ||
     lower.endsWith(".tsx") ||
     lower.endsWith(".js") ||
