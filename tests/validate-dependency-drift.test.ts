@@ -82,6 +82,25 @@ test("published child runtime contracts do not bypass actual Node toolchain pins
   );
 });
 
+test("reuse identical manifests without ignoring path-specific drift", async () => {
+  const manifest = '{"private":false,"engines":{"node":">=20"}}';
+  const reads: string[] = [];
+  const result = await compareDependencyTrees(
+    policy,
+    repo,
+    "main",
+    tree({}),
+    tree({ "package.json": manifest, "packages/library/package.json": manifest }),
+    async (blob) => {
+      reads.push(blob.sha);
+      return blob.sha;
+    },
+    today
+  );
+  assert.deepEqual(reads, [manifest]);
+  assert.deepEqual(result, { changed: 2, introduced: 1 });
+});
+
 test("native compiler aliases obey the same central version gate", async () => {
   const path = "package.json";
   const manifest = (version: string) =>
