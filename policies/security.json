@@ -24,12 +24,12 @@
     {
       "name": "github-token",
       "pattern": "(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})",
-      "prefilter": ["github_pat_","ghp_","gho_","ghu_","ghs_","ghr_"]
+      "prefilter": ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
     },
     {
       "name": "aws-access-key",
       "pattern": "(?:AKIA|ASIA)[0-9A-Z]{16}",
-      "prefilter": ["AKIA","ASIA"]
+      "prefilter": ["AKIA", "ASIA"]
     },
     {
       "name": "google-api-key",
@@ -44,7 +44,7 @@
     {
       "name": "stripe-live-key",
       "pattern": "(?:sk|rk)_live_[A-Za-z0-9]{16,}",
-      "prefilter": ["sk_live_","rk_live_"]
+      "prefilter": ["sk_live_", "rk_live_"]
     },
     {
       "name": "openai-anthropic-key",
@@ -135,12 +135,12 @@
     {
       "name": "unix-home-path",
       "pattern": "/(?:home|Users)/[A-Za-z0-9._-]+(?:/[^\\s\"'<>]*)?",
-      "prefilter": ["/home/","/Users/"]
+      "prefilter": ["/home/", "/Users/"]
     },
     {
       "name": "windows-home-path",
       "pattern": "[A-Za-z]:\\\\(?:Users|Documents and Settings)\\\\[^\\s\"'<>]+",
-      "prefilter": [":\\Users\\",":\\Documents and Settings\\"]
+      "prefilter": [":\\Users\\", ":\\Documents and Settings\\"]
     },
     {
       "name": "local-file-uri",
