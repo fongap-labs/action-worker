@@ -131,6 +131,7 @@ test("release privacy scan accepts ordinary relative files without reporting ide
   assert.ok(summaryLine, "privacy scan must emit its bounded numeric summary");
   const summary = JSON.parse(summaryLine) as { expanded_bytes: number };
   assert.equal(summary.expanded_bytes, Buffer.byteLength("Relative path: src/core/runtime.ts\n"));
+  assert.match(result.output, /Release privacy scan summary files=1 archives=0 expanded_bytes=\d+ opaque=0 findings=0/);
 });
 
 test("release privacy scan blocks user or developer addresses inside zip archives", async (context) => {

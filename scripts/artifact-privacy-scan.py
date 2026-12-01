@@ -400,6 +400,15 @@ def main():
         "expanded_bytes": scanner.expanded_bytes,
         "privacy_findings": sum(scanner.counts.values()),
     }))
+    print(
+        "Release privacy scan summary files={} archives={} expanded_bytes={} opaque={} findings={}".format(
+            scanner.checked_files,
+            scanner.archives,
+            scanner.expanded_bytes,
+            scanner.opaque_files,
+            sum(scanner.counts.values()),
+        )
+    )
     return 1 if scanner.counts else 0
 
 
