@@ -54,17 +54,20 @@ const credentials: Array<[string, string]> = [
   ],
 ];
 
-for (const [rule, value] of credentials) {
-  test(`secret pattern ${rule} reports a ${value.slice(0, 5)}... credential without echoing it`, async (context) => {
-    const violations = await scan(context, "src/config.txt", `value = ${value}\n`);
-    assert.equal(
-      violations.some((item) => item.rule === rule && item.path === "src/config.txt"),
-      true,
-      JSON.stringify(violations)
+test("secret patterns report every credential format without echoing values", async (context) => {
+  const path = "src/config.txt";
+  const content = credentials.map(([, value]) => `value = ${value}\n`).join("");
+  const violations = await scan(context, path, content);
+  for (const [index, [rule, value]] of credentials.entries()) {
+    assert.ok(
+      violations.some(
+        (item) => item.rule === rule && item.path === path && item.line === index + 1
+      ),
+      `Missing ${rule} at line ${index + 1}`
     );
     assert.equal(JSON.stringify(violations).includes(value), false);
-  });
-}
+  }
+});
 
 test("streamed large diffs preserve distant secret and privacy line numbers", async (context) => {
   const padding = "ordinary project data\n".repeat(6000);
