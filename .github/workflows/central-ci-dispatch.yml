@@ -41,6 +41,8 @@ jobs:
       linux_shards: ${{ steps.capabilities.outputs.linux_shards }}
       private_windows_numeric_diagnostic: ${{ steps.capabilities.outputs.private_windows_numeric_diagnostic }}
       should_run: ${{ steps.ref_facts.outputs.should_run || 'true' }}
+      revalidation: ${{ steps.ref_facts.outputs.revalidation || 'false' }}
+      historical: ${{ steps.ref_facts.outputs.historical || 'false' }}
       native_private_pilot: ${{ steps.native_pilot.outputs.enabled || 'false' }}
       native_private_ref: ${{ steps.native_ref.outputs.enabled || 'false' }}
 
@@ -133,6 +135,7 @@ jobs:
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           SCHEMA_VERSION: ${{ github.event.client_payload.schema_version }}
           REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || 'main' }}
+          REVALIDATION: ${{ github.event.client_payload.revalidation == true }}
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
         shell: bash
         run: |
@@ -158,13 +161,19 @@ jobs:
             exit 75
           fi
           default_sha="$(gh api "repos/$REPOSITORY/commits/$default_branch" --jq '.sha')"
-          if [ "$REQUESTED_HEAD_SHA" != "$default_sha" ]; then
-            echo "::error::Central CI request is stale; default branch has moved." >&2
-            exit 75
+          historical=false
+          if [ "$REVALIDATION" = "true" ]; then
+            should_run="$(node scripts/main-ci-revalidation.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$default_sha")"
+            if [ "$REQUESTED_HEAD_SHA" != "$default_sha" ]; then historical=true; fi
+          else
+            if [ "$REQUESTED_HEAD_SHA" != "$default_sha" ]; then
+              echo "::error::Central CI request is stale; default branch has moved." >&2
+              exit 75
+            fi
+            should_run="$(node scripts/should-run-central-ci.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA")"
           fi
-
+          [[ "$should_run" == "true" || "$should_run" == "false" ]] || exit 65
           base_sha="$(gh api "repos/$REPOSITORY/commits/$REQUESTED_HEAD_SHA" --jq '.parents[0].sha // .sha')"
-          should_run="$(node scripts/should-run-central-ci.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA")"
           {
             echo "repository=$REPOSITORY"
             echo "pr_number=0"
@@ -172,6 +181,8 @@ jobs:
             echo "head_sha=$REQUESTED_HEAD_SHA"
             echo "control_ref=$REQUESTED_HEAD_SHA"
             echo "should_run=$should_run"
+            echo "revalidation=$REVALIDATION"
+            echo "historical=$historical"
           } >> "$GITHUB_OUTPUT"
 
       - name: Validate central CI target
@@ -846,6 +857,7 @@ jobs:
           NATIVE_PRIVATE_RESULT: ${{ needs['native-private-pilot'].result }}
           NATIVE_PRIVATE_REF: ${{ needs.prepare.outputs.native_private_ref }}
           NATIVE_PRIVATE_REF_RESULT: ${{ needs['native-private-ref'].result }}
+          HISTORICAL: ${{ needs.prepare.outputs.historical }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
@@ -922,6 +934,9 @@ jobs:
 
           fi
 
+          if [[ "$state" == "success" && "$HISTORICAL" == "true" ]]; then
+            description="Historical CI revalidated"
+          fi
           context="CI Evidence"
           if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" "$state" \
@@ -938,7 +953,7 @@ jobs:
           fi
 
       - name: Dispatch asynchronous CI follow-ups
-        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
         uses: ./.github/actions/mint-app-token
         id: followup_dispatch_app
         with:
@@ -949,7 +964,7 @@ jobs:
           permission-contents: write
 
       - name: Send CI follow-up event
-        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
