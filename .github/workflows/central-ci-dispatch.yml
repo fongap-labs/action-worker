@@ -735,7 +735,7 @@ jobs:
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
           CONTROLLER_DEV: ${{ needs.prepare.outputs.controller_dev }}
-        run: node scripts/ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" "$CONTROLLER_DEV"
+        run: node scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" "$CONTROLLER_DEV"
 
       - name: Fast source syntax screen
         env:

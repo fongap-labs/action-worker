@@ -24,6 +24,9 @@ export function resolveCentralCiPlan(
   hasWindows: boolean,
   isControllerDev: boolean
 ): CentralCiPlan {
+  if (typeof hasWindows !== "boolean" || typeof isControllerDev !== "boolean") {
+    throw new CliError("Central CI capability flags must be booleans.", 65);
+  }
   if (
     !Array.isArray(context.changed_files) ||
     !context.changed_files.every((path) => typeof path === "string") ||
@@ -64,7 +67,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length !== 6) {
     throw new CliError(
-      "Usage: resolve-central-ci-plan.ts <base-sha> <head-sha> <target-root> <policy-dir> <true|false has-windows> <true|false controller-dev>",
+      "Usage: central-ci-plan.ts <base-sha> <head-sha> <target-root> <policy-dir> <true|false has-windows> <true|false controller-dev>",
       64
     );
   }

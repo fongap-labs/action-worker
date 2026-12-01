@@ -57,7 +57,7 @@ test("mixed documentation and source changes require complete validation", () =>
 });
 
 test("workflow, policy, test, dependency and security changes fail closed to full CI", () => {
-  for (const area of ["workflow", "script", "test", "source", "container", "security"]) {
+  for (const area of ["workflow", "policy", "script", "test", "dependency", "source", "container", "security"]) {
     const plan = resolveCentralCiPlan(
       context({
         changed_files: ["change-" + area],
