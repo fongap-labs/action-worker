@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isProtectedBranch, parseBranchPruneManifest } from "../scripts/prune-stale-branches.ts";
+import {
+  isProtectedBranch,
+  mergedDevReceipt,
+  parseBranchPruneManifest,
+} from "../scripts/prune-stale-branches.ts";
 
 test("branch pruner always preserves managed, default and legacy branches", () => {
   assert.equal(isProtectedBranch("main", "main"), true);
@@ -52,5 +56,42 @@ test("a source manifest cannot supersede dev even when it is identical to main",
       JSON.stringify({ schema_version: "1", superseded_branches: ["dev"] }),
       "main"
     )
+  );
+});
+
+test("dev pruning requires a merged PR for the exact repository and branch head", () => {
+  const repository = "example/repo";
+  const branch = "chore/example";
+  const headSha = "a".repeat(40);
+  const mergeSha = "b".repeat(40);
+  const pull = {
+    head: { ref: branch, sha: headSha, repo: { full_name: repository } },
+    base: { ref: "dev", repo: { full_name: repository } },
+    merged_at: "2026-12-01T00:00:00Z",
+    merge_commit_sha: mergeSha,
+  };
+  assert.equal(mergedDevReceipt([pull], repository, branch, headSha), mergeSha);
+  assert.equal(mergedDevReceipt([pull], repository, branch, "c".repeat(40)), undefined);
+  assert.equal(
+    mergedDevReceipt([{ ...pull, merged_at: null }], repository, branch, headSha),
+    undefined
+  );
+  assert.equal(
+    mergedDevReceipt(
+      [{ ...pull, base: { ...pull.base, ref: "main" } }],
+      repository,
+      branch,
+      headSha
+    ),
+    undefined
+  );
+  assert.equal(
+    mergedDevReceipt(
+      [{ ...pull, head: { ...pull.head, repo: { full_name: "other/repo" } } }],
+      repository,
+      branch,
+      headSha
+    ),
+    undefined
   );
 });
