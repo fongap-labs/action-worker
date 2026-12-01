@@ -36,6 +36,39 @@ test("CI polling abandons a superseded pull request before checking stale eviden
   assert.deepEqual(calls, [`repos/${repository}/pulls/7`]);
 });
 
+test("advisory CI snapshot never polls for missing evidence", async () => {
+  const calls: string[] = [];
+  await waitForCentralStatus(
+    repository,
+    original,
+    { status_context: "CI Evidence" },
+    {
+      async get(path: string): Promise<unknown> {
+        calls.push(path);
+        if (path === `repos/${repository}/pulls/7`) {
+          return {
+            state: "open",
+            base: { ref: "main" },
+            head: { sha: original, ref: "fix/example" },
+          };
+        }
+        assert.equal(path, `repos/${repository}/commits/${original}/status`);
+        return { statuses: [] };
+      },
+    },
+    "example/control",
+    5,
+    120,
+    7,
+    "main",
+    true
+  );
+  assert.deepEqual(calls, [
+    `repos/${repository}/pulls/7`,
+    `repos/${repository}/commits/${original}/status`,
+  ]);
+});
+
 test("CI polling refuses a closed pull request even when its head is unchanged", async () => {
   await assert.rejects(
     assertCurrentPullHead(
@@ -148,7 +181,8 @@ test("PR governance and advisory review pass their exact PR number and branch to
         step.run?.startsWith("node scripts/wait-ci-evidence.ts")
     );
     assert.equal(waits.length, 1, file);
-    const command = job === "govern" ? `${expectedCommand} "$TARGET_BRANCH"` : expectedCommand;
+    const command =
+      job === "govern" ? `${expectedCommand} "$TARGET_BRANCH"` : `${expectedCommand} --snapshot`;
     assert.equal(waits[0]!.run, command, file);
     assert.equal(waits[0]!.env?.PR_NUMBER, numberExpression, file);
     assert.equal(
