@@ -53,6 +53,23 @@ test("main CI reuses successful evidence before heavy jobs", () => {
   );
 });
 
+test("fast source screening and security gates must pass before platform CI starts", () => {
+  const security = workflow.slice(
+    workflow.indexOf("  security:"),
+    workflow.indexOf("\n  windows:")
+  );
+  assert.match(security, /- name: Fast source syntax screen/);
+  assert.match(security, /node scripts\/fast-screen-target\.ts/);
+  assert.match(security, /- name: Scan the change for secrets/);
+  assert.match(security, /- name: Enforce central engineering ownership/);
+  assert.match(security, /- name: Check dependency lockfile integrity/);
+  for (const job of ["linux", "windows"]) {
+    const start = workflow.indexOf(`  ${job}:\n`);
+    const end = workflow.indexOf(job === "linux" ? "\n  security:" : "\n  finalize:", start);
+    assert.match(workflow.slice(start, end), /needs: \[prepare, security\]/);
+  }
+});
+
 test("Linux CI fans out over the shards resolved from the trusted manifest", () => {
   assert.match(workflow, /linux_shards: \$\{\{ steps\.capabilities\.outputs\.linux_shards \}\}/);
   assert.match(
@@ -249,7 +266,8 @@ test("PR diff base and pinned merge base remain separate", () => {
   assert.ok(pinStep.includes('echo "base_sha=$merge_base_sha"'));
   assert.ok(workflow.includes("diff_base_sha: ${{ needs.prepare.outputs.diff_base_sha }}"));
   assert.ok(workflow.includes("BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}"));
-  assert.ok(sandbox.includes("SCAN_BASE_SHA: ${{ inputs.diff_base_sha }}"));
+  assert.ok(workflow.includes("SCAN_BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}"));
+  assert.ok(workflow.includes("SCAN_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}"));
   assert.ok(sandbox.includes("PINNED_BASE_SHA: ${{ inputs.base_sha }}"));
 });
 

@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  describeFastScreenFailure,
+  fastScreenParser,
+  isDeferredFastScreenPath,
+  isValidJsonc,
+  screenChangedFiles,
+} from "../scripts/fast-screen-target.ts";
+
+function createRepository(): { root: string; commit: () => string } {
+  const root = mkdtempSync(join(tmpdir(), "fast-screen-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  git("init", "-q");
+  git("config", "user.name", "Fast screen test");
+  git("config", "user.email", "fixture");
+  const commit = (): string => {
+    git("add", "-A");
+    git("commit", "-qm", "fixture");
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+  };
+  writeFileSync(join(root, "README.md"), "fixture\n");
+  commit();
+  return { root, commit };
+}
+
+test("fast screen selects common syntax formats and defers compiled languages", () => {
+  assert.equal(fastScreenParser("src/app.mjs"), "javascript");
+  assert.equal(fastScreenParser("package.json"), "json");
+  assert.equal(fastScreenParser("tsconfig.json"), "jsonc");
+  assert.equal(fastScreenParser("tsconfig.build.json"), "jsonc");
+  assert.equal(fastScreenParser("wrangler.jsonc"), "jsonc");
+  assert.equal(fastScreenParser(".github/workflows/ci.yml"), "yaml");
+  assert.equal(fastScreenParser("pyproject.toml"), "toml");
+  assert.equal(fastScreenParser("src/app.py"), "python");
+  assert.equal(fastScreenParser("scripts/check.sh"), "shell");
+  assert.equal(fastScreenParser("src/app.ts"), "typescript");
+  assert.equal(fastScreenParser("src/app.tsx"), "typescript");
+  assert.equal(fastScreenParser("src/app.jsx"), "typescript");
+  assert.equal(fastScreenParser("src/app.go"), "go");
+  assert.equal(fastScreenParser("docs/feed.xml"), "xml");
+  assert.equal(isDeferredFastScreenPath("src/app.ts"), false);
+  assert.equal(isDeferredFastScreenPath("src/app.tsx"), false);
+  assert.equal(isDeferredFastScreenPath("src/app.rs"), true);
+  assert.equal(fastScreenParser("README.md"), undefined);
+});
+
+test("JSONC parsing handles comments, trailing commas and comment-like strings", () => {
+  assert.equal(
+    isValidJsonc('{ /* config */ "url": "https://example.invalid/a", "enabled": true, }'),
+    true
+  );
+  assert.equal(isValidJsonc('{ "enabled": true, // trailing comment\n }'), true);
+  assert.equal(isValidJsonc('{ "enabled": true /* never closed */'), false);
+});
+
+test("fast screen parses changed files without executing target code", (context) => {
+  const { root, commit } = createRepository();
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const marker = join(root, "must-not-exist");
+  mkdirSync(join(root, "src"));
+  writeFileSync(
+    join(root, "src", "entry.mjs"),
+    `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "executed");\n`
+  );
+  writeFileSync(join(root, "src", "config.json"), '{"enabled":true}\n');
+  writeFileSync(
+    join(root, "src", "tsconfig.json"),
+    '{ /* JSONC */ "compilerOptions": { "strict": true, }, }\n'
+  );
+  writeFileSync(join(root, "src", "wrangler.jsonc"), '{ "name": "worker", // comment\n }\n');
+  writeFileSync(join(root, "src", "config.yml"), "enabled: true\n");
+  writeFileSync(join(root, "src", "config.toml"), "enabled = true\n");
+  writeFileSync(join(root, "src", "module.py"), "value = True\n");
+  writeFileSync(join(root, "src", "types.ts"), "const enabled: boolean = true;\n");
+  writeFileSync(join(root, "src", "view.tsx"), "export const View = () => <main />;\n");
+  writeFileSync(join(root, "src", "check.sh"), "set -eu\necho checked\n");
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  const head = commit();
+
+  const result = screenChangedFiles(root, base, head);
+  assert.deepEqual(result.failures, []);
+  assert.ok(result.checked >= 10);
+  assert.equal(existsSync(marker), false);
+});
+
+test("fast screen blocks malformed source and redacts private paths", (context) => {
+  const { root, commit } = createRepository();
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "private"));
+  writeFileSync(join(root, "private", "settings.json"), '{"enabled":true}\n');
+  writeFileSync(join(root, "private", "broken.ts"), "const enabled: boolean = true;\n");
+  const base = commit();
+  writeFileSync(join(root, "private", "settings.json"), '{"enabled":}\n');
+  writeFileSync(join(root, "private", "broken.ts"), "const enabled: boolean = ;\n");
+  const head = commit();
+
+  const result = screenChangedFiles(root, base, head);
+  assert.equal(result.failures.length, 2);
+  assert.ok(result.failures.every((failure) => failure.reason === "syntax"));
+  const message = describeFastScreenFailure(result.failures[0]!, true);
+  assert.match(message, /private path redacted/);
+  assert.equal(message.includes("settings.json"), false);
+  assert.match(describeFastScreenFailure(result.failures[0]!, false), /settings\.json/);
+});

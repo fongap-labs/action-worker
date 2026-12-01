@@ -137,6 +137,24 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
   );
 });
 
+test("controller CI runs fast checks before detailed contract and integration validation", async () => {
+  const validate = await workflow("validate-ci.yml");
+  const fast = ["change-governance", "naming", "security", "static"].sort();
+  for (const name of ["contracts", "private-sandbox-integration", "downstream-compatibility"]) {
+    const needs = validate.jobs[name]?.needs;
+    assert.ok(Array.isArray(needs), `${name} must declare fast-screen dependencies`);
+    assert.deepEqual([...needs].sort(), fast, `${name} must wait for every fast check`);
+  }
+  const staticSteps = validate.jobs.static?.steps ?? [];
+  const contractSteps = validate.jobs.contracts?.steps ?? [];
+  assert.equal(
+    staticSteps.some((step) => step.name === "Dry-run direct ingress Worker bundle"),
+    false,
+    "the network-backed Worker bundle belongs after the quick screen"
+  );
+  assert.ok(contractSteps.some((step) => step.name === "Dry-run direct ingress Worker bundle"));
+});
+
 test("the CI sandbox references only the App key used to mint a scoped read token", async () => {
   const sandbox = await workflow("central-ci-sandbox.yml");
   assert.deepEqual([...new Set(secretNames(sandbox))], ["app_private_key"]);

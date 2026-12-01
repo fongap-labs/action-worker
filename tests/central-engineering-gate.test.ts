@@ -378,15 +378,24 @@ test("real git rename into a local tests directory is not mistaken for an allowe
   }
 });
 
-test("Linux central sandbox runs trusted ownership policy before project-controlled CI", () => {
-  const workflow = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
-  const policyStep = workflow.indexOf("- name: Enforce central engineering ownership");
-  const ciStep = workflow.indexOf("- name: Run trusted Linux CI");
-  assert.ok(policyStep > workflow.indexOf("- name: Checkout current central security scanner"));
-  assert.ok(policyStep < ciStep);
-  assert.match(workflow, /node aw-security\/scripts\/central-engineering-gate\.ts/);
-  assert.match(workflow, /POLICY_BASE_SHA: \$\{\{ inputs\.diff_base_sha \}\}/);
-  assert.match(workflow, /POLICY_HEAD_SHA: \$\{\{ inputs\.head_sha \}\}/);
+test("central engineering ownership is checked before either platform sandbox starts", () => {
+  const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
+  const security = workflow.slice(
+    workflow.indexOf("  security:"),
+    workflow.indexOf("\n  windows:")
+  );
+  const policyStep = security.indexOf("- name: Enforce central engineering ownership");
+  const fastScreen = security.indexOf("- name: Fast source syntax screen");
+  assert.ok(fastScreen >= 0 && policyStep > fastScreen);
+  assert.match(security, /node scripts\/central-engineering-gate\.ts/);
+  assert.match(security, /POLICY_BASE_SHA: \$\{\{ needs\.prepare\.outputs\.diff_base_sha \}\}/);
+  assert.match(security, /POLICY_HEAD_SHA: \$\{\{ needs\.prepare\.outputs\.head_sha \}\}/);
+  for (const job of ["linux", "windows"]) {
+    const jobStart = workflow.indexOf(`  ${job}:\n`);
+    const jobEnd = workflow.indexOf(job === "linux" ? "\n  security:" : "\n  finalize:", jobStart);
+    const section = workflow.slice(jobStart, jobEnd);
+    assert.match(section, /needs: \[prepare, security\]/);
+  }
 });
 
 test("Delta desktop builder has valid shell syntax", () => {

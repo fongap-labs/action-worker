@@ -69,9 +69,12 @@ test("both sandbox jobs resolve versions after the trusted checkout and before s
   for (const job of ["linux", "windows"]) {
     const steps = workflow.jobs[job]!.steps;
     const pack = steps.findIndex((step) => step.with?.path === "aw");
-    const checkout = steps.findIndex(
-      (step) => step.name === "Materialize current central security worktree"
-    );
+    const runtimeDirectory = job === "linux" ? "aw-runtime" : "aw-security";
+    const checkoutName =
+      job === "linux"
+        ? "Materialize current central runtime worktree"
+        : "Materialize current central security worktree";
+    const checkout = steps.findIndex((step) => step.name === checkoutName);
     const pin = steps.findIndex((step) => step.name === "Pin central test pack");
     const control = steps.findIndex((step) => step.name === "Materialize pinned target CI control");
     const runtime = steps.findIndex((step) => step.id === "runtime");
@@ -109,17 +112,17 @@ test("both sandbox jobs resolve versions after the trusted checkout and before s
     assert.equal(steps[checkout]?.["working-directory"], "aw");
     assert.ok(
       steps[checkout]?.run?.includes(
-        'git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"'
+        `git worktree add --detach --quiet ../${runtimeDirectory} "$GITHUB_SHA"`
       )
     );
     assert.ok(
       steps[checkout]?.run?.includes(
-        '[[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]'
+        `[[ "$(git -C ../${runtimeDirectory} rev-parse HEAD)" == "$GITHUB_SHA" ]]`
       )
     );
     assert.equal(
       steps[runtime]?.run,
-      "node aw-security/scripts/resolve-runtime-versions.mjs --github-output ci-control"
+      `node ${runtimeDirectory}/scripts/resolve-runtime-versions.mjs --github-output ci-control`
     );
     assert.equal(steps[node]?.with?.["node-version"], "${{ steps.runtime.outputs.node }}");
   }

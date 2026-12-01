@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 新增: 中央 CI 先执行变更文件语法与配置快筛，并前置密钥、归属及锁文件门禁；全部通过后才启动 Linux/Windows 沙箱、完整测试与集成验证。
+
 - 修复: Delta Windows CI 在昂贵 Release Build 前执行便携包源码快检，提前校验版本记录字段、上游提交 pin 与验收脚本契约；保留完整构建、隐私扫描和产物验收，并输出安全的失败代码。
 
 - 维护: 将 Delta Windows 便携发布版本与 Harness 来源提交 pin 移入中央策略文件，PowerShell 快检与构建验收共用同一配置，减少重复硬编码。

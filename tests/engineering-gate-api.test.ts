@@ -460,15 +460,23 @@ test("Delta desktop host tests remain package-local and build runner is central"
 
 test("Delta first import executes central product CI after safety gates with pinned tooling", () => {
   const workflow = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
+  const dispatch = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
   const builder = readFileSync("tests/packs/delta/desktop-build-ci.sh", "utf8");
   assert.match(workflow, /node-version: \$\{\{ steps\.runtime\.outputs\.node \}\}/);
   assert.match(workflow, /PNPM_VERSION: \$\{\{ steps\.runtime\.outputs\.pnpm \}\}/);
   assert.match(workflow, /"pnpm@\$PNPM_VERSION"/);
   assert.match(workflow, /"pnpm@\$env:PNPM_VERSION"/);
-  const scan = workflow.indexOf("- name: Scan the change for secrets");
-  const gate = workflow.indexOf("- name: Enforce central engineering ownership");
+  const security = dispatch.slice(
+    dispatch.indexOf("  security:"),
+    dispatch.indexOf("\n  windows:")
+  );
+  const scan = security.indexOf("- name: Scan the change for secrets");
+  const gate = security.indexOf("- name: Enforce central engineering ownership");
+  const linux = dispatch.slice(dispatch.indexOf("  linux:"), dispatch.indexOf("\n  security:"));
+  assert.ok(scan >= 0 && scan < gate);
+  assert.match(linux, /needs: \[prepare, security\]/);
   const build = workflow.indexOf("- name: Run trusted Linux CI");
-  assert.ok(scan >= 0 && scan < gate && gate < build);
+  assert.ok(build >= 0);
   const step = workflow.slice(build);
   assert.match(step, /TARGET_REPOSITORY.*fongap-labs\/delta/);
   assert.match(step, /3effeb139e9af5198bfa5d380b1d3457caea4fcb/);
