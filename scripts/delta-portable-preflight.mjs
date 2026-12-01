@@ -25,14 +25,16 @@ function readJson(root, relativePath, code) {
   }
 }
 
-export function validatePortableSource(targetRoot, expectedHarnessSource) {
+export function validatePortableSource(targetRoot, expectedHarnessSource, expectedReleaseVersion) {
   const root = resolve(targetRoot);
   if (!commitPattern.test(expectedHarnessSource ?? "")) {
     fail("DELTA_PORTABLE_PREFLIGHT_INVALID_POLICY_PIN");
   }
 
   const product = readJson(root, "apps/desktop/package.json", "DELTA_PORTABLE_PREFLIGHT_PACKAGE_JSON_INVALID");
-  if (!releaseVersionPattern.test(product.deltaReleaseVersion ?? "")) {
+  if (!releaseVersionPattern.test(product.deltaReleaseVersion ?? "") ||
+      product.deltaReleaseVersion !== expectedReleaseVersion ||
+      !releaseVersionPattern.test(expectedReleaseVersion ?? "")) {
     fail("DELTA_PORTABLE_PREFLIGHT_RELEASE_VERSION_INVALID");
   }
 
@@ -89,10 +91,10 @@ export function validatePortableSource(targetRoot, expectedHarnessSource) {
 }
 
 if (import.meta.main) {
-  const [, , targetRoot, expectedHarnessSource] = process.argv;
+  const [, , targetRoot, expectedHarnessSource, expectedReleaseVersion] = process.argv;
   try {
     if (!targetRoot) fail("DELTA_PORTABLE_PREFLIGHT_ARGUMENTS_INVALID");
-    validatePortableSource(targetRoot, expectedHarnessSource);
+    validatePortableSource(targetRoot, expectedHarnessSource, expectedReleaseVersion);
     console.log("Delta portable source preflight passed.");
   } catch (error) {
     const message = error instanceof Error && /^DELTA_[A-Z0-9_]+$/.test(error.message)
