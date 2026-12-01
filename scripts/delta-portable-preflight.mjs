@@ -58,7 +58,8 @@ export function validatePortableSource(targetRoot, expectedHarnessSource, expect
   }
 
   const lock = readJson(root, "upstream.lock.json", "DELTA_PORTABLE_PREFLIGHT_UPSTREAM_LOCK_INVALID");
-  if (!isRecord(lock.upstream) || lock.upstream.commit !== expectedHarnessSource) {
+  const upstream = lock.upstream;
+  if (!isRecord(upstream) || upstream.commit !== expectedHarnessSource) {
     fail("DELTA_PORTABLE_PREFLIGHT_UPSTREAM_PIN_MISMATCH");
   }
 
