@@ -39,6 +39,7 @@ def load_patterns(policy_path: Path):
         if not privacy or not isinstance(privacy, list) or not isinstance(secrets, list):
             raise ValueError("missing rules")
         rules = []
+        prefilters = {}
         for section, prefix in ((privacy, "privacy-"), (secrets, "")):
             for item in section:
                 name = item["name"]
@@ -46,6 +47,23 @@ def load_patterns(policy_path: Path):
                 if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", name):
                     raise ValueError("bad rule id")
                 rules.append((prefix + name, re.compile(expression)))
+                literals = item.get("prefilter")
+                if literals is not None:
+                    if (
+                        not isinstance(literals, list)
+                        or not literals
+                        or len(literals) > 16
+                        or any(
+                            not isinstance(literal, str)
+                            or not literal
+                            or not literal.isascii()
+                            or len(literal) > 128
+                            for literal in literals
+                        )
+                        or len(set(literals)) != len(literals)
+                    ):
+                        raise ValueError("bad rule prefilter")
+                    prefilters[prefix + name] = tuple(literals)
         allowlist = policy.get("artifact_context_allowlist", [])
         if not isinstance(allowlist, list):
             raise ValueError("bad artifact context allowlist")
@@ -70,7 +88,7 @@ def load_patterns(policy_path: Path):
             ):
                 raise ValueError("bad artifact context allowance")
             contexts.setdefault(item["rule"], set()).update(item["context_sha256"])
-        return rules, contexts
+        return rules, contexts, prefilters
     except (OSError, ValueError, KeyError, TypeError, re.error) as error:
         raise PrivacyScanError("invalid-policy") from error
 
@@ -124,9 +142,10 @@ def finding_origin(name, inherited="other"):
 
 
 class Scanner:
-    def __init__(self, rules, strict_opaque, diagnostics=False, local_paths=False, contexts=None):
+    def __init__(self, rules, strict_opaque, diagnostics=False, local_paths=False, contexts=None, prefilters=None):
         self.rules = rules
         self.contexts = contexts or {}
+        self.prefilters = prefilters or {}
         self.strict_opaque = strict_opaque
         self.counts = {}
         self.origin_counts = {}
@@ -176,6 +195,9 @@ class Scanner:
             return
         has_raw_match = False
         for name, expression in self.rules:
+            literals = self.prefilters.get(name)
+            if literals and not any(literal in text for literal in literals):
+                continue
             matches = list(expression.finditer(text))
             if not matches:
                 continue
@@ -325,8 +347,8 @@ class Scanner:
 def scan_directory(directory, policy_path, strict_opaque, diagnostics=False, local_paths=False):
     if not directory.is_dir() or directory.is_symlink():
         raise PrivacyScanError("invalid-asset-directory")
-    rules, contexts = load_patterns(policy_path)
-    scanner = Scanner(rules, strict_opaque, diagnostics, local_paths, contexts)
+    rules, contexts, prefilters = load_patterns(policy_path)
+    scanner = Scanner(rules, strict_opaque, diagnostics, local_paths, contexts, prefilters)
     for path in sorted(directory.rglob("*"), key=lambda item: item.relative_to(directory).as_posix()):
         if path.is_symlink():
             raise PrivacyScanError("symlinked-release-asset")
