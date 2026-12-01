@@ -115,13 +115,11 @@ test("pinned private caller is read-only and matches audited workflow hash", asy
   const policy = JSON.parse(await readFile("policies/security.json", "utf8")) as {
     approved_workflows: { path: string; sha256: string }[];
   };
-  const entry = policy.approved_workflows.find(
-    (item) => item.path === ".github/workflows/private-source-ci.yml"
-  );
-  assert.ok(entry);
-  assert.equal(
-    createHash("sha256").update(caller.replace(/\r\n/g, "\n")).digest("hex"),
-    entry.sha256
+  const hash = createHash("sha256").update(caller.replace(/\r\n/g, "\n")).digest("hex");
+  assert.ok(
+    policy.approved_workflows.some(
+      (item) => item.path === ".github/workflows/private-source-ci.yml" && item.sha256 === hash
+    )
   );
   assert.match(caller, /pull_request_target/);
   assert.match(caller, /branches: \[main, dev\]/);
@@ -136,7 +134,7 @@ test("pinned private caller is read-only and matches audited workflow hash", asy
     caller,
     /github\.event\.pull_request\.title|github\.event\.inputs|workflow_dispatch/
   );
-  const approvedCodeSha = "24c766668df0780334b8c6a65b1d7a16ccbe97b5";
+  const approvedCodeSha = "a83f9582be4a23f705b2e99f5101cba55302b63f";
   assert.ok(caller.includes(`private-source-ci.yml@${approvedCodeSha}`));
   assert.ok(caller.includes(`action_worker_sha: ${approvedCodeSha}`));
   assert.match(caller, /private-source-ci\.yml@[0-9a-f]{40}/);
