@@ -33,6 +33,8 @@ function keys() {
   };
 }
 
+const publicationPair = keys();
+
 test("task publication is confidential across the runner boundary and bound to source identity", async () => {
   const root = await mkdtemp(join(tmpdir(), "aw-publication-test-"));
   try {
@@ -44,7 +46,7 @@ test("task publication is confidential across the runner boundary and bound to s
       JSON.stringify({ target_repository: "fongap-labs/target" })
     );
     await writeFile(join(input, "payload", "nested", "sensitive.txt"), "private-results");
-    const pair = keys();
+    const pair = publicationPair;
     const sealed = await sealTaskPublication(input, identity, pair.publicKey);
     assert.doesNotMatch(
       sealed.toString("utf8"),
@@ -98,7 +100,7 @@ test("task publication is confidential across the runner boundary and bound to s
 });
 
 test("publication key pairing fails closed for a mismatched RSA key", () => {
-  const good = keys();
+  const good = publicationPair;
   const wrong = keys();
   assert.doesNotThrow(() => verifyPublicationKeyPair(good.publicKey, good.privateKey));
   assert.throws(
@@ -113,7 +115,7 @@ test("task publication sealing refuses symbolic links instead of archiving escap
     await mkdir(join(root, "payload"), { recursive: true });
     await writeFile(join(root, "manifest.json"), "{}");
     await symlink("/etc/passwd", join(root, "payload", "leak"));
-    await assert.rejects(sealTaskPublication(root, identity, keys().publicKey), /symbolic links/);
+    await assert.rejects(sealTaskPublication(root, identity, publicationPair.publicKey), /symbolic links/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -302,7 +304,7 @@ test("task publication CLI seals in executor and opens on a separate clean publi
       JSON.stringify({ target_repository: "fongap-labs/target" })
     );
     await writeFile(join(staged, "payload", "result.txt"), "confidential-output");
-    const pair = keys();
+    const pair = publicationPair;
     const sourceEnv = {
       ...process.env,
       TASK_SOURCE_REPOSITORY: identity.repository,

@@ -29,8 +29,10 @@ function keypair(bits = 3072): { publicKey: string; privateKey: string } {
   };
 }
 
+const transferPair = keypair();
+
 test("task transfer encrypts data without exposing private source or task output", () => {
-  const pair = keypair();
+  const pair = transferPair;
   const plain = Buffer.from("a private task output not intended for public artifacts");
   const encrypted = sealTaskTransfer(plain, identity, pair.publicKey);
   assert.doesNotMatch(encrypted.toString("utf8"), /private-source|private task output|sample/);
@@ -38,7 +40,7 @@ test("task transfer encrypts data without exposing private source or task output
 });
 
 test("task transfer rejects cross-project, run and purpose replay", () => {
-  const pair = keypair();
+  const pair = transferPair;
   const encrypted = sealTaskTransfer(Buffer.from("private state"), identity, pair.publicKey);
   const wrong: TransferIdentity[] = [
     { ...identity, project: "other" },
@@ -57,7 +59,7 @@ test("task transfer rejects cross-project, run and purpose replay", () => {
 });
 
 test("task transfer rejects malformed, duplicate-key equivalent and tampered envelopes", () => {
-  const pair = keypair();
+  const pair = transferPair;
   const encrypted = sealTaskTransfer(Buffer.from("payload"), identity, pair.publicKey);
   const parsed = JSON.parse(encrypted.toString("utf8")) as Record<string, string>;
   assert.throws(() => openTaskTransfer(Buffer.from("not-json"), identity, pair.privateKey));
@@ -99,7 +101,7 @@ test("task transfer refuses weak RSA keys and oversized input", () => {
     () => sealTaskTransfer(Buffer.from("payload"), identity, weak.publicKey),
     /RSA-3072/
   );
-  const good = keypair();
+  const good = transferPair;
   assert.throws(
     () => sealTaskTransfer(Buffer.alloc(16 * 1024 * 1024 + 1), identity, good.publicKey),
     /size limit/
@@ -111,7 +113,7 @@ test("task transfer refuses weak RSA keys and oversized input", () => {
 });
 
 test("task transfer rejects malformed context before encryption", () => {
-  const pair = keypair();
+  const pair = transferPair;
   assert.throws(
     () => sealTaskTransfer(Buffer.from("data"), { ...identity, run_id: "0" }, pair.publicKey),
     /identity/
@@ -124,7 +126,7 @@ test("task transfer rejects malformed context before encryption", () => {
 });
 
 test("dev transfer cannot be opened using the main identity", () => {
-  const pair = keypair();
+  const pair = transferPair;
   const plain = Buffer.from("branch-specific state");
   const dev: TransferIdentity = { ...identity, target_branch: "dev" };
   const sealed = sealTaskTransfer(plain, dev, pair.publicKey);

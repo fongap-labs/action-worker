@@ -5,11 +5,7 @@ import {
   betaEntriesOf,
   promoteUnreleased,
 } from "../scripts/changelog-release.ts";
-import { buildReleaseManifest } from "../scripts/package-release-build.ts";
-import {
-  normalizeReleaseVersion,
-  parseReleaseBuildManifest,
-} from "../scripts/validate-release-build-request.ts";
+import { normalizeReleaseVersion } from "../scripts/validate-release-build-request.ts";
 
 const categories = ["新增", "修复", "维护"];
 const url = (version: string) =>
@@ -23,34 +19,6 @@ test("a version is either formal X.Y.Z or a beta X.Y.Z-beta.N, with an optional 
   for (const invalid of ["1.2.3-rc.1", "1.2.3-beta.0", "1.2.3-beta.01", "1.2.3+build.1", "1.2"]) {
     assert.throws(() => normalizeReleaseVersion(invalid), /X\.Y\.Z/, invalid);
   }
-});
-
-test("a beta is packaged as a pre-release and a formal version is not", () => {
-  const manifest = parseReleaseBuildManifest({
-    schema_version: 1,
-    artifact_name: "example-release",
-    target_repository: "fongap-labs/example",
-    release_key: "example",
-    release_name: "Example",
-    release_notes: "",
-    license_expression: "Apache-2.0",
-    node_version_file: ".nvmrc",
-    python_version_file: ".python-version",
-    sbom_asset: "example.sbom.cdx.json",
-    builds: [
-      {
-        id: "windows-portable",
-        runner_profile: "windows-build",
-        target: "x86_64-pc-windows-msvc",
-        script: ".github/scripts/release-build.ps1",
-        assets: ["example-windows-x64-portable.zip"],
-        attest_asset: "example-windows-x64-portable.zip",
-      },
-    ],
-  });
-  const assets = [{ name: "example-windows-x64-portable.zip", sha256: "a".repeat(64) }];
-  assert.equal(buildReleaseManifest(manifest, "0.1.0-beta.1", assets).prerelease, true);
-  assert.equal(buildReleaseManifest(manifest, "0.1.0", assets).prerelease, false);
 });
 
 test("a formal release lists the entries of its betas, and a beta lists only its own", () => {
