@@ -196,6 +196,7 @@ function checkTypeScript(
       "--noEmit",
       "--noCheck",
       "--noResolve",
+      "--ignoreConfig",
       "--skipLibCheck",
       "--pretty",
       "false",
@@ -224,9 +225,8 @@ function checkTypeScript(
     const invalid = files.filter((file) => normalized.includes(file.replaceAll("\\", "/")));
     return { unavailable: false, invalid: invalid.length > 0 ? invalid : [files[0]!] };
   }
-  if (result.status === 0 || (result.status === 1 && codes.length > 0))
-    return { unavailable: false, invalid: [] };
-  return { unavailable: true, invalid: [] };
+  if (codes.length > 0 || result.status !== 0) return { unavailable: true, invalid: [] };
+  return { unavailable: false, invalid: [] };
 }
 
 export function screenChangedFiles(
