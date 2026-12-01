@@ -71,6 +71,7 @@ test("fast screen parses changed files without executing target code", (context)
     `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "executed");\n`
   );
   writeFileSync(join(root, "src", "config.json"), '{"enabled":true}\n');
+  writeFileSync(join(root, "tsconfig.json"), '{ "compilerOptions": { "strict": true } }\n');
   writeFileSync(
     join(root, "src", "tsconfig.json"),
     '{ /* JSONC */ "compilerOptions": { "strict": true, }, }\n'
