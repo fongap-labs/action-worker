@@ -87,10 +87,9 @@ function expectedJobNames(identity: PrivateCiIdentity): Set<string> {
   ]);
 }
 
-export function verifyPrivateCiEvidence(
+function selectSuccessfulPrivateCiRun(
   identity: PrivateCiIdentity,
-  runsResponse: unknown,
-  jobsResponse: unknown
+  runsResponse: unknown
 ): VerifiedPrivateCi {
   assertIdentity(identity);
   if (!isJsonRecord(runsResponse)) fail();
@@ -117,6 +116,15 @@ export function verifyPrivateCiEvidence(
   const runAttempt = getJsonNumber(run, "run_attempt");
   if (!Number.isSafeInteger(runAttempt) || runAttempt < 1) fail();
 
+  return { runId, runAttempt };
+}
+
+export function verifyPrivateCiEvidence(
+  identity: PrivateCiIdentity,
+  runsResponse: unknown,
+  jobsResponse: unknown
+): VerifiedPrivateCi {
+  const { runId, runAttempt } = selectSuccessfulPrivateCiRun(identity, runsResponse);
   if (!isJsonRecord(jobsResponse)) fail();
   const jobs = getJsonArray(jobsResponse, "jobs");
   if (
@@ -362,14 +370,7 @@ export async function fetchAndVerifyPrivateCiEvidence(
   const runs = await reader.get(
     `repos/${repo}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&head_sha=${identity.headSha}&per_page=100`
   );
-  if (!isJsonRecord(runs)) fail();
-  const items = getJsonArray(runs, "workflow_runs");
-  const matching = items
-    .filter((run) => matchingRun(run, identity))
-    .sort((a, b) => getJsonNumber(b, "id") - getJsonNumber(a, "id"));
-  if (matching.length === 0) fail();
-  const latest = matching[0];
-  const runId = getJsonNumber(latest, "id");
+  const { runId } = selectSuccessfulPrivateCiRun(identity, runs);
   const jobs = await reader.get(
     `repos/${repo}/actions/runs/${runId}/jobs?per_page=100&filter=latest`
   );
