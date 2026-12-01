@@ -201,8 +201,10 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$(pwd -P)" == "$(pwd -L)" ]]
-          [[ -f package.json && ! -L package.json && -f package-lock.json && ! -L package-lock.json ]]
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --no-update-notifier
+          [[ -f package.json && ! -L package.json && ! -L package-lock.json ]]
+          [[ ! -e package-lock.json || -f package-lock.json ]]
+          npm install --package-lock --package-lock-only --ignore-scripts --no-audit --no-fund --no-update-notifier --registry https://registry.npmjs.org
+          [[ -f package-lock.json && ! -L package-lock.json ]]
 
       - name: Run pnpm lock adapter
         if: needs.prepare.outputs.adapter == 'pnpm-lock'
