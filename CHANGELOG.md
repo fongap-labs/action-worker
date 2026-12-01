@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 新增: 私有 PR CI 改为完成事件唤醒；中央控制器只做一次有界证据快照，源仓 `workflow_run.completed` 通知后重新核验，避免 Runner 每 90 秒轮询占用。
+
 - 新增: 中央 AI Gateway 测试包覆盖性能基线 usage 完整性与成功 Token/物理派发计算；失败请求派发计入效率分母，缺失证据不伪装为完整指标。
 
 - 维护: 将 app-source 私有 PR CI 可信调用模板同步到同一不可变 Action Worker 提交，并更新固定版本回归断言；为当前 CI 控制修订保留精确 base/head 审查，不放宽其他路径权限。

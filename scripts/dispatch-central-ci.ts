@@ -52,6 +52,10 @@ export async function assertDevCiDispatchSource(
   }
 }
 
+export function isPrivateCiCompletionWake(requestId: string): boolean {
+  return /^private-ci-completed-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*$/.test(requestId);
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length !== 6 && args.length !== 7) {
@@ -138,8 +142,10 @@ async function main(): Promise<void> {
     return;
   }
 
+  const privateCiCompletionWake = isPrivateCiCompletionWake(requestId);
   if (
-    await hasActiveCiEvidenceReservation(
+    !privateCiCompletionWake &&
+    (await hasActiveCiEvidenceReservation(
       currentStatus,
       reader,
       controlRepository,
@@ -147,11 +153,15 @@ async function main(): Promise<void> {
       headSha,
       Date.now(),
       branchContext
-    )
+    ))
   ) {
     console.log(`Central CI already active or reserved: ${repository}@${headSha}`);
     await appendLines(process.env.GITHUB_OUTPUT, ["deferred=true"]);
     return;
+  }
+
+  if (privateCiCompletionWake) {
+    console.log(`Private CI completion wake-up; re-verifying ${repository}#${prNumber}.`);
   }
 
   if (

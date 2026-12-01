@@ -6,6 +6,7 @@ import {
 import {
   cacheImmutablePrivateEvidence,
   configuredPrivateCiWait,
+  PrivateCiPendingError,
   waitForPrivateCiEvidence,
 } from "./private-ci-wait.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
@@ -16,7 +17,7 @@ const repoPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export function parseNativePrivateCiArgs(args: readonly string[]): NativePrivateCiRequest {
   if (args.length !== 7 && args.length !== 8) {
     throw new CliError(
-      "Usage: private-ci-gate.ts <owner/repository> <pr> <base-sha> <head-sha> <merge-sha> <linux-shards-json> <has-windows> [main|dev]",
+      "Usage: private-ci-gate.ts <owner/repository> <pr> <base-sha> <head-sha> <merge-sha> <linux-shards-json> <has-windows> [main|dev] [--snapshot]",
       64
     );
   }
@@ -69,19 +70,43 @@ export function parseNativePrivateCiArgs(args: readonly string[]): NativePrivate
   };
 }
 
+export async function verifyPrivateCiSnapshot<T>(
+  verify: () => Promise<T>
+): Promise<{ pending: true } | { result: T }> {
+  try {
+    return { result: await verify() };
+  } catch (error) {
+    if (error instanceof PrivateCiPendingError) return { pending: true };
+    throw error;
+  }
+}
+
 async function main(): Promise<void> {
   const token = process.env.AW_NATIVE_PRIVATE_CI_READ_TOKEN ?? "";
   if (!token) {
     throw new CliError("Native private CI requires a narrowly scoped source-read token.", 77);
   }
-  const request = parseNativePrivateCiArgs(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  const snapshotOnly = args.at(-1) === "--snapshot";
+  if (snapshotOnly) args.pop();
+  const request = parseNativePrivateCiArgs(args);
   const reader = cacheImmutablePrivateEvidence(
     new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token)
   );
   const verify = () => fetchAndVerifyPrivateCiForPull(reader, request);
-  const wait = configuredPrivateCiWait(process.env.AW_NATIVE_PRIVATE_CI_WAIT_SECONDS, 90_000);
-  const result = wait ? await waitForPrivateCiEvidence(verify, wait) : await verify();
-  if ("bootstrap" in result) {
+  const wait = snapshotOnly
+    ? undefined
+    : configuredPrivateCiWait(process.env.AW_NATIVE_PRIVATE_CI_WAIT_SECONDS, 90_000);
+  const result = snapshotOnly
+    ? await verifyPrivateCiSnapshot(verify)
+    : { result: wait ? await waitForPrivateCiEvidence(verify, wait) : await verify() };
+  if ("pending" in result) {
+    await appendLines(process.env.GITHUB_OUTPUT, ["native_private_ci_pending=true"]);
+    console.log(JSON.stringify({ pending: true }));
+    return;
+  }
+  const verified = result.result;
+  if ("bootstrap" in verified) {
     await appendLines(process.env.GITHUB_OUTPUT, ["private_ci_bootstrap_verified=true"]);
     console.log(
       "Exact approved private CI caller initialization verified; no source code changed or executed."
@@ -90,10 +115,12 @@ async function main(): Promise<void> {
   }
   await appendLines(process.env.GITHUB_OUTPUT, [
     `native_private_ci_verified=true`,
-    `native_private_ci_run_id=${result.runId}`,
-    `native_private_ci_attempt=${result.runAttempt}`,
+    `native_private_ci_run_id=${verified.runId}`,
+    `native_private_ci_attempt=${verified.runAttempt}`,
   ]);
-  console.log(JSON.stringify({ verified: true, runId: result.runId, attempt: result.runAttempt }));
+  console.log(
+    JSON.stringify({ verified: true, runId: verified.runId, attempt: verified.runAttempt })
+  );
 }
 
 if (isMain(import.meta.url)) {
