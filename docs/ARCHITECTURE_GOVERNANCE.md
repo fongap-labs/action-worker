@@ -171,7 +171,7 @@ merge
 
 Intake 的 PR 对账对于相同的 `repository + PR + head SHA` 必须幂等。在发送 Governance 或 Dependency Repair 分发之前，Intake 先发布一个带有短租约的待处理预留；只要租约仍有效或对应的中央运行仍在进行，后续扫描不得再次分发。同一 head 的重复分发，不能依赖运行之间互相取消来保证幂等，因为这会产生误报失败并浪费 CI 分钟数。
 
-重新分发只由 PR head 的状态触发，不由默认分支（控制版本）的移动触发：head 已有完整的 `PR Governance`、`CI Evidence` 与 `validate-merge` 结论时，即使 main 已前进，Intake 也不再为该 head 分发，因为这会取消同一 PR 正在运行的中央 CI。待处理预留所指向的运行若已被取消，同样不再分发；只有租约已过期、且对应运行已结束但没有留下结论的预留，才会被重新分发。
+重新分发由 PR head 状态变化触发；对于已登记的私有源仓 PR CI，源仓 `Private source CI` 完成事件也可以唤醒同一 head 的中央复核，但不由默认分支（控制版本）的移动触发：head 已有完整的 `PR Governance`、`CI Evidence` 与 `validate-merge` 结论时，即使 main 已前进，Intake 也不再为该 head 分发。私有 CI 完成通知只携带当前 PR 的 target branch/head SHA，作为唤醒信号而非通过证据；中央必须重新读取 PR、精确匹配源工作流运行及全部必需 job 后才能发布最终结论。私有 CI 尚未完成时，中央只做一次有界证据快照，写入带签名的 pending `CI Evidence` 后结束本次 Runner；源仓现有通知工作流通过 `workflow_run.completed` 触发复核，不再占用中央 Runner 进行 90 秒轮询。待处理预留所指向的运行若已被取消，同样不再分发；除上述已验证的私有 CI 完成唤醒外，只有租约已过期、且对应运行已结束但没有留下结论的预留，才会被重新分发。
 
 中央 main 分支 CI 对不可变的 `repository + head SHA` 同样必须幂等。Intake 的 main CI 对账（以及 Release、Deploy、Task 入口为源仓库申请 CI 时使用的同一脚本）在发送 `run-central-ci-ref` 之前，先发布一个 `CI Evidence=pending` 的预留并带有短租约；只要租约仍有效或对应的中央运行仍在进行，不得再次分发。针对同一 main SHA 的重复请求，不得互相取消；如果后来的请求发现该 SHA 已有成功的 `CI Evidence`，则复用该证据并跳过重型 CI。PR CI 仍允许新 head 取消旧 head，因为旧 head 是源身份已经改变的过期工作。
 
