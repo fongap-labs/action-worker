@@ -249,6 +249,36 @@ jobs:
           node aw-security/scripts/central-engineering-gate.ts \
             "$GITHUB_WORKSPACE/target" "$POLICY_BASE_SHA" "$POLICY_HEAD_SHA" "$TARGET_REPOSITORY"
 
+      - name: Resolve public npm download cache
+        id: public_npm_cache_key
+        if: inputs.is_private == 'false' && inputs.owner == 'fongap-labs'
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          NODE_VERSION: ${{ steps.runtime.outputs.node }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$TARGET_REPOSITORY" =~ ^fongap-labs/[a-z0-9-]+$ ]] || exit 0
+          [[ "$NODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          lock="$GITHUB_WORKSPACE/target/package-lock.json"
+          [[ -f "$lock" && ! -L "$lock" ]] || exit 0
+          digest="$(sha256sum "$lock" | cut -d ' ' -f 1)"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 0
+          mkdir -p "$RUNNER_TEMP/public-npm-cache"
+          echo "npm_config_cache=$RUNNER_TEMP/public-npm-cache" >> "$GITHUB_ENV"
+          repository_name="${TARGET_REPOSITORY#*/}"
+          echo "key=public-npm-linux-$RUNNER_ARCH-$repository_name-node$NODE_VERSION-$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Restore public npm download cache
+        id: public_npm_cache
+        if: inputs.is_private == 'false' && steps.public_npm_cache_key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-npm-cache/_cacache
+          key: ${{ steps.public_npm_cache_key.outputs.key }}
+
       - name: Run trusted Linux CI
         env:
           CENTRAL_CI_AW_ROOT: ${{ github.workspace }}/aw
@@ -397,6 +427,34 @@ jobs:
               "$CENTRAL_CI_AW_ROOT/tests/inventory/$baseline_file" "$log"
           fi
           echo "Trusted overlay pack passed."
+
+      - name: Verify public npm main cache seed
+        id: public_npm_cache_seed
+        if: success() && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.public_npm_cache_key.outputs.key != '' && steps.public_npm_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          EXPECTED_HEAD_SHA: ${{ inputs.head_sha }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$TARGET_REPOSITORY" =~ ^fongap-labs/[a-z0-9-]+$ ]] || exit 0
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 0
+          [[ "$(git -C target rev-parse HEAD)" == "$EXPECTED_HEAD_SHA" ]] || exit 0
+          git -C target diff --quiet HEAD -- package-lock.json || exit 0
+          remote="$(git -c credential.helper= ls-remote --exit-code "https://github.com/$TARGET_REPOSITORY.git" refs/heads/main)"
+          read -r actual ref extra <<< "$remote"
+          [[ "$actual" == "$EXPECTED_HEAD_SHA" && "$ref" == refs/heads/main && -z "$extra" ]] || exit 0
+          [[ -d "$RUNNER_TEMP/public-npm-cache/_cacache" && ! -L "$RUNNER_TEMP/public-npm-cache/_cacache" ]] || exit 0
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save verified public npm download cache
+        if: success() && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.public_npm_cache_seed.outputs.eligible == 'true' && steps.public_npm_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-npm-cache/_cacache
+          key: ${{ steps.public_npm_cache_key.outputs.key }}
 
   windows:
     name: Windows

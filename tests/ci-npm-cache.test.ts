@@ -25,3 +25,20 @@ test("npm cache does not replace any contract verification or install", () => {
   assert.match(aggregate, /needs:\s+- change-governance/);
   assert.match(aggregate, /\s+- contracts\s+/);
 });
+
+test("public Linux npm caches contain only downloads and require verified main to save", () => {
+  const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
+  const linux = sandbox.slice(sandbox.indexOf("  linux:"), sandbox.indexOf("  windows:"));
+  assert.match(
+    linux,
+    /Resolve public npm download cache[\s\S]*?if: inputs\.is_private == 'false' && inputs\.owner == 'fongap-labs'/
+  );
+  assert.match(linux, /path: \$\{\{ runner\.temp \}\}\/public-npm-cache\/_cacache/);
+  assert.match(
+    linux,
+    /Save verified public npm download cache[\s\S]*?inputs\.pr_number == '0'[\s\S]*?steps\.public_npm_cache_seed\.outputs\.eligible == 'true'/
+  );
+  assert.match(linux, /git -C target diff --quiet HEAD -- package-lock\.json/);
+  assert.match(linux, /ls-remote --exit-code .*refs\/heads\/main/);
+  assert.doesNotMatch(linux, /restore-keys:/);
+});
