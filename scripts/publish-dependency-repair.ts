@@ -128,7 +128,7 @@ async function main(): Promise<void> {
   await assertOrdinaryDevelopmentTarget(
     (path) => reader.get(path),
     facts.repository,
-    facts.base_ref,
+    facts.base_ref ?? "",
     readBranchPolicy()
   );
   if (facts.base_sha !== baseSha || facts.head_ref !== headRef) {
@@ -213,7 +213,7 @@ async function main(): Promise<void> {
   await assertOrdinaryDevelopmentTarget(
     (path) => reader.get(path),
     repository,
-    latest.base_ref,
+    latest.base_ref ?? "",
     readBranchPolicy()
   );
   await runText("git", ["push", "origin", `HEAD:refs/heads/${headRef}`], {

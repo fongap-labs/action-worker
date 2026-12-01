@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   await assertOrdinaryDevelopmentTarget(
     (path) => reader.get(path),
     facts.repository,
-    facts.base_ref,
+    facts.base_ref ?? "",
     readBranchPolicy()
   );
   const manifestResponse = await reader.get(
