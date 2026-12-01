@@ -558,7 +558,8 @@ export async function checkGithubEngineeringOwnership(
         throw new CliError("Missing workflow contents in verified compare.", 65);
       return content;
     },
-    readTrustedTemplate
+    readTrustedTemplate,
+    !isTargetPublic && process.env.TARGET_PRIVATE === "true" ? { base, head } : undefined
   );
   if (findings.length > 0) {
     const detail =
