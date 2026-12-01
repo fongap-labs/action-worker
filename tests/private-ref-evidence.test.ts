@@ -63,7 +63,10 @@ test("private main policy pins guarded source-owned callers to the trusted templ
   };
   assert.equal(policy.schema_version, 1);
   const expectedHash = createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
-  assert.equal(new Set(policy.callers.map((caller) => caller.repository)).size, policy.callers.length);
+  assert.equal(
+    new Set(policy.callers.map((caller) => caller.repository)).size,
+    policy.callers.length
+  );
   for (const caller of policy.callers) {
     assert.equal(caller.path, ".github/workflows/private-ref-ci.yml");
     assert.equal(caller.sha256, expectedHash);

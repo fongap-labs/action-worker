@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { resolveNativeCiPilot } from "../scripts/native-ci-enrollment.ts";
 
 type Job = {
   if?: string;
@@ -62,10 +63,11 @@ test("signed private CI verdict cannot fall back to public runner success", () =
 });
 
 test("unlisted targets retain the existing execution flow", () => {
-  const policy = JSON.parse(readFileSync("policies/private-ci-pilots.json", "utf8")) as {
-    repositories: string[];
-  };
-  assert.deepEqual(policy.repositories, []);
+  const policy: unknown = JSON.parse(readFileSync("policies/private-ci-pilots.json", "utf8"));
+  assert.equal(
+    resolveNativeCiPilot(policy, "fongap-labs/private-fixture", "true", "run-central-ci", "1"),
+    false
+  );
   assert.ok(source.includes("EVENT_ACTION: ${{ github.event.action }}"));
   assert.ok(source.includes("node scripts/native-ci-enrollment.ts"));
   assert.match(
