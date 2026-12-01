@@ -69,3 +69,24 @@ test("cache never replaces frozen install, full Windows packaging, or executable
   }
   assert.doesNotMatch(windows, /node_modules\s*$/m);
 });
+
+test("public Linux pnpm cache is isolated and only verified main may save", () => {
+  const linux = workflow.slice(workflow.indexOf("  linux:"), workflow.indexOf("  windows:"));
+  assert.match(
+    linux,
+    /Resolve public pnpm store[\s\S]*?inputs\.is_private == 'false'[\s\S]*?requires_pnpm == 'true'/
+  );
+  assert.match(linux, /pnpm_config_store_dir=\$RUNNER_TEMP\/public-pnpm-store/);
+  assert.match(linux, /pnpm_config_side_effects_cache=false/);
+  assert.match(linux, /Restore public pnpm baseline store/);
+  assert.match(linux, /git -C target diff --quiet HEAD -- pnpm-lock\.yaml pnpm-workspace\.yaml/);
+  assert.match(
+    linux,
+    /Save verified public pnpm store[\s\S]*?inputs\.pr_number == '0'[\s\S]*?public_pnpm_seed\.outputs\.eligible == 'true'/
+  );
+  const restore = linux.indexOf("- name: Restore public pnpm store");
+  const run = linux.indexOf("- name: Run trusted Linux CI");
+  const verify = linux.indexOf("- name: Verify public pnpm main cache seed");
+  const save = linux.indexOf("- name: Save verified public pnpm store");
+  assert.ok(restore >= 0 && restore < run && run < verify && verify < save);
+});
