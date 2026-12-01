@@ -113,6 +113,11 @@ test("project path classifier recognizes nested language sources", () => {
   assert.equal(projectTypeForPath("services/api/uv.lock"), "python");
   assert.equal(projectTypeForPath("services/api/go.sum"), "go");
   assert.equal(projectTypeForPath("docs/ARCHITECTURE.md"), null);
+  assert.equal(changeAreaForPath("assets/logo.png", [".github/"], "CHANGELOG.md"), "static-assets");
+  assert.equal(changeAreaForPath("assets/brand.woff2", [".github/"], "CHANGELOG.md"), "static-assets");
+  assert.equal(changeAreaForPath("assets/logo.svg", [".github/"], "CHANGELOG.md"), "source");
+  assert.equal(changeAreaForPath(".github/scripts/ci.sh", [".github/"], "CHANGELOG.md"), "workflow");
+  assert.equal(changeAreaForPath("AGENTS.md", [".github/"], "CHANGELOG.md"), "workflow");
 });
 
 test("impact detection reads new CHANGELOG entries only", async () => {

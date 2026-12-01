@@ -588,7 +588,7 @@ jobs:
   linux:
     name: Central CI / Linux (${{ matrix.shard }})
     needs: [prepare, security]
-    if: needs.prepare.outputs.controller_dev != 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
+    if: needs.prepare.outputs.controller_dev != 'true' && needs.security.outputs.run_linux == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -618,6 +618,11 @@ jobs:
     if: needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
+      run_linux: ${{ steps.execution_plan.outputs.run_linux }}
+      run_windows: ${{ steps.execution_plan.outputs.run_windows }}
+      tier: ${{ steps.execution_plan.outputs.tier }}
 
     steps:
       - name: Mask target repository and commit identities
@@ -723,6 +728,15 @@ jobs:
           git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"
           [[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]
 
+      - name: Resolve trusted CI execution plan
+        id: execution_plan
+        env:
+          BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
+          CONTROLLER_DEV: ${{ needs.prepare.outputs.controller_dev }}
+        run: node scripts/ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" "$CONTROLLER_DEV"
+
       - name: Fast source syntax screen
         env:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
@@ -775,7 +789,7 @@ jobs:
   windows:
     name: Central CI / Windows
     needs: [prepare, security]
-    if: needs.prepare.outputs.controller_dev != 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.has_windows == 'true' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
+    if: needs.prepare.outputs.controller_dev != 'true' && needs.security.outputs.run_windows == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.has_windows == 'true' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     uses: ./.github/workflows/central-ci-sandbox.yml
     with:
       platform: windows
@@ -903,6 +917,7 @@ jobs:
           SECURITY_RESULT: ${{ needs.security.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
+          FULL_CI_REQUIRED: ${{ needs.security.outputs.full_ci_required }}
           WINDOWS_DIAGNOSTIC: ${{ needs.windows.outputs.windows_diagnostic || '' }}
           NATIVE_PRIVATE_PILOT: ${{ needs.prepare.outputs.native_private_pilot }}
           NATIVE_PRIVATE_RESULT: ${{ needs['native-private-pilot'].result }}
@@ -978,9 +993,13 @@ jobs:
               count="${BASH_REMATCH[3]}"
               description="Windows regression failed cases ${numbers//./,} ($count failures)"
             fi
-            if node scripts/ci-required-jobs.ts "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS"; then
+            if node scripts/ci-required-jobs.ts "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then
               state=success
-              description="Central CI passed"
+              if [[ "$FULL_CI_REQUIRED" == "true" ]]; then
+                description="Central CI passed"
+              else
+                description="Central CI passed (fast-only)"
+              fi
             fi
 
           fi
