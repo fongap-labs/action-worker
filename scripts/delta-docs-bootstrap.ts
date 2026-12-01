@@ -81,7 +81,9 @@ export function verifyDeltaDocsTree(
           (trustedBridgeBlobSha !== "" &&
             ["A", "M"].includes(fields[0] ?? "") &&
             fields[1] === bridgePath &&
-            entries.some((entry) => entry.path === bridgePath && entry.sha === trustedBridgeBlobSha))
+            entries.some(
+              (entry) => entry.path === bridgePath && entry.sha === trustedBridgeBlobSha
+            ))
         )
       );
     })
