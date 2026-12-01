@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 维护: 为 app-source Windows CI 范围路由登记一次性控制变更审查，精确绑定 base/head SHA，不授予后续控制脚本修改权限。
+
 - 维护: 将 app-source 私有 PR CI 调用文件的新 SHA-256 加入精确批准清单；不放宽 pull_request_target、权限或不可变 Action Worker 引用检查。
 
 - 维护: 为 app-source Windows CI 增加受信任的项目范围回归验证，覆盖仅工作流变更、项目级变更及混合变更，防止无关产品构建占用 Windows 运行器。
