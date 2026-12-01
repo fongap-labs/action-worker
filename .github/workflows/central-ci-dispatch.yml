@@ -953,7 +953,7 @@ jobs:
           fi
 
       - name: Dispatch asynchronous CI follow-ups
-        if: success() && needs.prepare.outputs.revalidation != 'true' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
         uses: ./.github/actions/mint-app-token
         id: followup_dispatch_app
         with:
@@ -964,7 +964,7 @@ jobs:
           permission-contents: write
 
       - name: Send CI follow-up event
-        if: success() && needs.prepare.outputs.revalidation != 'true' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
