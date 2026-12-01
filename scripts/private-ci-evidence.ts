@@ -331,18 +331,21 @@ export async function isApprovedPrivateCiBootstrap(
     return false;
   const oldLog = decodeGithubContent(before);
   const anchor = "## [Unreleased]\n";
+  let entry = isUpgrade
+    ? "- 维护: 升级中央批准的私有源码持续集成调用入口。"
+    : "- 维护: 初始化中央批准的私有源码持续集成调用入口。";
+  const previousEntries = oldLog.split("\n");
+  if (isUpgrade && previousEntries.includes(entry)) {
+    const pin = /private-source-ci\.yml@([a-f0-9]{40})/.exec(template)?.[1];
+    if (!pin) return false;
+    entry = `- 维护: 升级中央批准的私有源码持续集成调用入口至 ${pin}。`;
+  }
   return (
     decodeGithubContent(caller) === template &&
     (await hasApprovedPrivateCiCaller(reader, repository, headSha)) &&
     oldLog.split(anchor).length === 2 &&
-    decodeGithubContent(after) ===
-      oldLog.replace(
-        anchor,
-        anchor +
-          (isUpgrade
-            ? "\n- 维护: 升级中央批准的私有源码持续集成调用入口。\n"
-            : "\n- 维护: 初始化中央批准的私有源码持续集成调用入口。\n")
-      )
+    !previousEntries.includes(entry) &&
+    decodeGithubContent(after) === oldLog.replace(anchor, `${anchor}\n${entry}\n`)
   );
 }
 
