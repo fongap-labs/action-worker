@@ -39,7 +39,7 @@ function fixture({ includeHarnessSource = true, upstreamCommit = harnessSource }
 test("Delta portable source preflight accepts the current metadata contract", (t) => {
   const root = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  assert.deepEqual(validatePortableSource(root, harnessSource), {
+  assert.deepEqual(validatePortableSource(root, harnessSource, "0.0.0-beta.1"), {
     releaseVersion: "0.0.0-beta.1",
     harnessSource,
   });
@@ -49,7 +49,7 @@ test("Delta portable source preflight catches a missing harness source before bu
   const root = fixture({ includeHarnessSource: false });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.throws(
-    () => validatePortableSource(root, harnessSource),
+    () => validatePortableSource(root, harnessSource, "0.0.0-beta.1"),
     { message: "DELTA_PORTABLE_PREFLIGHT_VERSION_FIELDS_MISMATCH" },
   );
 });
@@ -58,7 +58,7 @@ test("Delta portable source preflight rejects an upstream pin mismatch", (t) => 
   const root = fixture({ upstreamCommit: "0000000000000000000000000000000000000000" });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.throws(
-    () => validatePortableSource(root, harnessSource),
+    () => validatePortableSource(root, harnessSource, "0.0.0-beta.1"),
     { message: "DELTA_PORTABLE_PREFLIGHT_UPSTREAM_PIN_MISMATCH" },
   );
 });
