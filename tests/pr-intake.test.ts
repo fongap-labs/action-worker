@@ -565,6 +565,71 @@ test("central PR intake routes matching source-owned dependency repair before go
   assert.equal(result.repair_blocked, 0);
 });
 
+test("completed public main failures still admit one previously undispatched dependency repair", async () => {
+  const repository = "fongap-labs/mcp-hub";
+  const publicRepo = { full_name: repository, private: false, visibility: "public" };
+  const pull = {
+    number: 122,
+    state: "open",
+    user: { login: "fongap" },
+    head: { sha: shaA, ref: "fix/npm-lock-bootstrap", repo: publicRepo },
+    base: { sha: shaB, ref: "main", repo: publicRepo },
+  };
+  const manifest = {
+    schema_version: "1",
+    repairs: [
+      {
+        id: "npm-lock",
+        adapter: "npm-lock",
+        runner_profile: "linux-standard",
+        trusted_actor: "fongap",
+        trigger_paths: ["package.json"],
+        output_paths: ["package-lock.json"],
+        tool_version: "central",
+        head_prefix: "fix/npm-lock-",
+        working_directory: ".",
+      },
+    ],
+  };
+  const statuses = ["PR Governance", "CI Evidence", "validate-merge"].map((context) => ({
+    context,
+    state: "failure",
+    target_url: "https://github.com/fongap-labs/action-worker/actions/runs/55",
+  }));
+  const repairs: number[] = [];
+  const result = await scanOpenPullRequests(
+    { [repository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        if (path.includes("/pulls?")) return [pull];
+        if (path.endsWith("/branches/main")) {
+          return { name: "main", commit: { sha: shaB, commit: { tree: { sha: shaC } } } };
+        }
+        if (path.endsWith("/branches/dev")) throw new GithubHttpError(404);
+        if (path.endsWith(`/commits/${shaA}/status`)) {
+          return attestFixtureResponseForPath(path, { statuses });
+        }
+        if (path.endsWith("/pulls/122")) return pull;
+        if (path.includes("/pulls/122/files")) return [{ filename: "package.json" }];
+        if (path.includes("/contents/.github/dependency-repair.json?ref=")) {
+          return {
+            encoding: "base64",
+            content: Buffer.from(JSON.stringify(manifest), "utf8").toString("base64"),
+          };
+        }
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async () => assert.fail("unexpected governance dispatch"),
+    "fongap-labs/action-worker",
+    async (_repository, pr) => {
+      repairs.push(pr);
+    }
+  );
+  assert.deepEqual(repairs, [122]);
+  assert.equal(result.repair_dispatched, 1);
+});
+
 test("central PR intake leaves unauthorized heads blocked without reading PR reviews", async () => {
   const repository = "fongap-labs/private-one";
   const rejected = {
