@@ -46,10 +46,10 @@ export async function listChangedFiles(
 ): Promise<string[]> {
   const changedText = await runText(
     "git",
-    ["diff", "--name-only", "--diff-filter=ACDMR", base, head],
+    ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head, "--"],
     { cwd: root }
   );
-  return changedText ? changedText.split(/\r?\n/).filter(Boolean) : [];
+  return changedText.split("\0").filter(Boolean);
 }
 
 export function projectTypeForPath(path: string): string | null {
@@ -57,11 +57,16 @@ export function projectTypeForPath(path: string): string | null {
   const lower = path.toLowerCase();
 
   if (lower.startsWith(".github/workflows/")) return "github-automation";
-  if (name === "Cargo.toml" || lower.endsWith(".rs")) return "rust";
-  if (name === "pyproject.toml" || name === "requirements.txt" || lower.endsWith(".py"))
-    return "python";
+  if (["Cargo.toml", "Cargo.lock"].includes(name) || lower.endsWith(".rs")) return "rust";
   if (
-    name === "package.json" ||
+    ["pyproject.toml", "requirements.txt", "uv.lock", "poetry.lock", "Pipfile", "Pipfile.lock"].includes(name) ||
+    /^requirements(?:-[a-z0-9-]+)?\.lock$/.test(name) ||
+    lower.endsWith(".py")
+  ) {
+    return "python";
+  }
+  if (
+    ["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].includes(name) ||
     lower.endsWith(".ts") ||
     lower.endsWith(".tsx") ||
     lower.endsWith(".js") ||
@@ -69,7 +74,7 @@ export function projectTypeForPath(path: string): string | null {
     lower.endsWith(".cjs")
   )
     return "node";
-  if (name === "go.mod" || lower.endsWith(".go")) return "go";
+  if (["go.mod", "go.sum"].includes(name) || lower.endsWith(".go")) return "go";
   if (name === "Dockerfile" || /(^|\/)(?:docker-compose|compose)\.ya?ml$/.test(path))
     return "container";
   return null;

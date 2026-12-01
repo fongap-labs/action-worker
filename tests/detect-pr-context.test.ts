@@ -14,7 +14,7 @@ import {
 
 const exec = promisify(execFile);
 
-test("deleted workflow files remain part of PR context", async () => {
+test("deleted and moved workflow files remain part of PR context", async () => {
   const root = await mkdtemp(join(tmpdir(), "action-worker-pr-context-"));
   try {
     await exec("git", ["init", "-q"], { cwd: root });
@@ -27,13 +27,14 @@ test("deleted workflow files remain part of PR context", async () => {
     await exec("git", ["commit", "-qm", "base"], { cwd: root });
     const { stdout: base } = await exec("git", ["rev-parse", "HEAD"], { cwd: root });
 
-    await rm(workflow);
+    await mkdir(join(root, "docs"), { recursive: true });
+    await exec("git", ["mv", ".github/workflows/legacy.yml", "docs/legacy.md"], { cwd: root });
     await exec("git", ["add", "-A"], { cwd: root });
     await exec("git", ["commit", "-qm", "delete workflow"], { cwd: root });
     const { stdout: head } = await exec("git", ["rev-parse", "HEAD"], { cwd: root });
 
     const changed = await listChangedFiles(base.trim(), head.trim(), root);
-    assert.deepEqual(changed, [".github/workflows/legacy.yml"]);
+    assert.deepEqual(changed, [".github/workflows/legacy.yml", "docs/legacy.md"]);
     assert.equal(
       changeAreaForPath(changed[0]!, [".github/workflows/"], "CHANGELOG.md"),
       "workflow"
@@ -105,6 +106,12 @@ test("project path classifier recognizes nested language sources", () => {
   assert.equal(projectTypeForPath("packages/sdk/context.py"), "python");
   assert.equal(projectTypeForPath("apps/desktop/src/App.tsx"), "node");
   assert.equal(projectTypeForPath(".github/workflows/validate.yml"), "github-automation");
+  assert.equal(projectTypeForPath("projects/AIBridge/Cargo.lock"), "rust");
+  assert.equal(projectTypeForPath("projects/Steno/package-lock.json"), "node");
+  assert.equal(projectTypeForPath("packages/desktop/pnpm-lock.yaml"), "node");
+  assert.equal(projectTypeForPath("services/license/requirements-ci.lock"), "python");
+  assert.equal(projectTypeForPath("services/api/uv.lock"), "python");
+  assert.equal(projectTypeForPath("services/api/go.sum"), "go");
   assert.equal(projectTypeForPath("docs/ARCHITECTURE.md"), null);
 });
 
