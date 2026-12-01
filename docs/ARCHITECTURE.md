@@ -127,6 +127,8 @@ Action Worker 接收到任务后必须：
 
 中央 CI 的沙箱作业位于 `central-ci-sandbox.yml`（一个可复用的工作流）。沙箱作业不直接引用任何中央密钥。
 
+main/dev 的 PR 控制引用均固定为本次合并快照的 base SHA，经过信任校验的控制文件变更则固定为 head SHA；分支 CI 固定为请求的 head SHA。Linux 与 Windows 沙箱从已下载的 Git 对象建立独立控制工作树，不再读取可变分支名或重复下载目标仓库。
+
 - 检出方式：公开目标使用本次运行的只读 `github.token`。只有私有目标，调用方才会传入 `checkout_token`，即只读的 `AW_CHECKOUT_TOKEN`（仅有 `Contents: Read` 权限，且仅限私有的受管仓库）。GitHub 在服务端评估该令牌，公开目标收到的值为空。
 - 执行目标源码的作业（沙箱与依赖修复的计算作业）不得引用 `AW_CONTROL_TOKEN` 或 `AW_ADMIN_TOKEN`。
 - 每个 `actions/checkout` 都使用 `persist-credentials: false`；唯一例外是需要提交的 `update-work-metrics.yml`。

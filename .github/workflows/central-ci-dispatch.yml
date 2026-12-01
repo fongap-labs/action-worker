@@ -351,8 +351,6 @@ jobs:
             exit 75
           fi
 
-      # Applies to both central sandboxes and source-owned native private CI evidence.
-      # No target code is checked out or executed in this privileged preparation job.
       - name: Resolve CI capabilities
         id: capabilities
         env:
@@ -362,6 +360,8 @@ jobs:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
         run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"
 
+      # Applies to both central sandboxes and source-owned native private CI evidence.
+      # No target code is checked out or executed in this privileged preparation job.
       - name: Enforce central engineering ownership before CI routing
         if: steps.ref_facts.outputs.should_run != 'false'
         env:
