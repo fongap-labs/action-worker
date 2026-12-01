@@ -1,5 +1,6 @@
 import { copyFile, lstat, readdir, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
+import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   type DependencyRepairRequest,
   decodeGithubContent,
@@ -124,6 +125,12 @@ async function main(): Promise<void> {
   };
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const facts = await resolveDependencyRepairFacts(reader, request);
+  await assertOrdinaryDevelopmentTarget(
+    (path) => reader.get(path),
+    facts.repository,
+    facts.base_ref ?? "",
+    readBranchPolicy()
+  );
   if (facts.base_sha !== baseSha || facts.head_ref !== headRef) {
     throw new CliError("Dependency repair PR moved before publication.", 75);
   }
@@ -194,6 +201,20 @@ async function main(): Promise<void> {
       "同步声明依赖对应的生成文件，修复已验证的依赖偏离。",
     ],
     { cwd: targetRoot }
+  );
+  const latest = await resolveDependencyRepairFacts(reader, request);
+  if (
+    latest.base_ref !== facts.base_ref ||
+    latest.base_sha !== baseSha ||
+    latest.head_ref !== headRef
+  ) {
+    throw new CliError("Dependency repair PR moved before push.", 75);
+  }
+  await assertOrdinaryDevelopmentTarget(
+    (path) => reader.get(path),
+    repository,
+    latest.base_ref ?? "",
+    readBranchPolicy()
   );
   await runText("git", ["push", "origin", `HEAD:refs/heads/${headRef}`], {
     cwd: targetRoot,
