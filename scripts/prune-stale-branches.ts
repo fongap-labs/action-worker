@@ -8,7 +8,6 @@ import {
   getJsonString,
   githubEnvironment,
   isJsonRecord,
-  runGithubCli,
 } from "./github-api.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
@@ -68,14 +67,104 @@ export function isProtectedBranch(branch: string, defaultBranch: string): boolea
   );
 }
 
-function openPullHeads(value: unknown): Set<string> {
-  const heads = new Set<string>();
-  for (const item of getJsonArray(value)) {
-    if (!isJsonRecord(item) || !isJsonRecord(item.head)) continue;
-    const ref = getJsonString(item.head, "ref");
-    if (ref) heads.add(ref);
+async function openPullRefs(reader: GithubReader, repository: string): Promise<Set<string>> {
+  const refs = new Set<string>();
+  for (let page = 1; ; page += 1) {
+    const pulls = getJsonArray(
+      await reader.get(`repos/${repository}/pulls?state=open&per_page=100&page=${page}`)
+    );
+    for (const item of pulls) {
+      if (!isJsonRecord(item)) continue;
+      for (const end of [item.head, item.base]) {
+        if (!isJsonRecord(end)) continue;
+        const ref = getJsonString(end, "ref");
+        if (ref) refs.add(ref);
+      }
+    }
+    if (pulls.length < 100) return refs;
   }
-  return heads;
+}
+
+export function mergedDevReceipt(
+  value: unknown,
+  repository: string,
+  branch: string,
+  headSha: string
+): string | undefined {
+  for (const item of getJsonArray(value)) {
+    if (!isJsonRecord(item) || !isJsonRecord(item.head) || !isJsonRecord(item.base)) continue;
+    const { head, base } = item;
+    if (
+      !isJsonRecord(head.repo) ||
+      !isJsonRecord(base.repo) ||
+      getJsonString(head.repo, "full_name") !== repository ||
+      getJsonString(base.repo, "full_name") !== repository ||
+      getJsonString(head, "ref") !== branch ||
+      getJsonString(head, "sha") !== headSha ||
+      getJsonString(base, "ref") !== "dev" ||
+      !getJsonString(item, "merged_at")
+    ) {
+      continue;
+    }
+    const mergeSha = getJsonString(item, "merge_commit_sha");
+    if (/^[a-f0-9]{40}$/.test(mergeSha)) return mergeSha;
+  }
+}
+
+async function hasMergedDevReceipt(
+  reader: GithubReader,
+  repository: string,
+  mirrorPath: string,
+  branch: string,
+  headSha: string
+): Promise<boolean> {
+  const owner = repository.split("/")[0];
+  const head = encodeURIComponent(`${owner}:${branch}`);
+  const pulls = await reader.get(
+    `repos/${repository}/pulls?state=closed&base=dev&head=${head}&per_page=100`
+  );
+  const mergeSha = mergedDevReceipt(pulls, repository, branch, headSha);
+  if (!mergeSha) return false;
+  try {
+    await runText("git", [
+      "-C",
+      mirrorPath,
+      "merge-base",
+      "--is-ancestor",
+      mergeSha,
+      "refs/heads/dev",
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function deleteBranchWithLease(
+  mirrorPath: string,
+  branch: string,
+  headSha: string,
+  token: string
+): Promise<void> {
+  const ref = `refs/heads/${branch}`;
+  await runText(
+    "git",
+    [
+      "-C",
+      mirrorPath,
+      "-c",
+      "remote.origin.mirror=false",
+      "-c",
+      "credential.helper=",
+      "-c",
+      "credential.helper=!gh auth git-credential",
+      "push",
+      `--force-with-lease=${ref}:${headSha}`,
+      "origin",
+      `:${ref}`,
+    ],
+    { env: { ...githubEnvironment(token), GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 30_000 }
+  );
 }
 
 async function mergedTreeIsDefault(
@@ -159,15 +248,17 @@ async function main(): Promise<void> {
       }
 
       const branches = getJsonArray(await reader.get(`repos/${repository}/branches?per_page=100`));
-      const openHeads = openPullHeads(
-        await reader.get(`repos/${repository}/pulls?state=open&per_page=100`)
+      const openRefs = await openPullRefs(reader, repository);
+      const hasDev = branches.some(
+        (item) => isJsonRecord(item) && getJsonString(item, "name") === "dev"
       );
       const candidates = branches
         .filter(isJsonRecord)
+        .filter((item) => item.protected !== true)
         .map((item) => getJsonString(item, "name"))
-        .filter(Boolean)
+        .filter((name) => branchPattern.test(name))
         .filter((name) => !isProtectedBranch(name, defaultBranch))
-        .filter((name) => !openHeads.has(name));
+        .filter((name) => !openRefs.has(name));
 
       if (candidates.length === 0) continue;
 
@@ -180,21 +271,35 @@ async function main(): Promise<void> {
         const isSubsumed = isExplicitlySuperseded
           ? false
           : await mergedTreeIsDefault(mirrorPath, defaultBranch, branch);
-        if (!isExplicitlySuperseded && !isSubsumed) {
+        const headSha = (
+          await runText("git", ["-C", mirrorPath, "rev-parse", `refs/heads/${branch}`])
+        ).trim();
+        const hasDevReceipt =
+          !isExplicitlySuperseded &&
+          !isSubsumed &&
+          hasDev &&
+          (await hasMergedDevReceipt(reader, repository, mirrorPath, branch, headSha));
+        if (!isExplicitlySuperseded && !isSubsumed && !hasDevReceipt) {
           decisions.push({
             repository,
             branch,
             result: "kept",
-            reason: "merge-tree changes default branch or conflicts",
+            reason: "not subsumed by default branch and no current dev merge receipt",
           });
           continue;
         }
 
         if (!dryRun) {
-          await runGithubCli(
-            ["api", "--method", "DELETE", `repos/${repository}/git/refs/heads/${branch}`],
-            token
-          );
+          if ((await openPullRefs(reader, repository)).has(branch)) {
+            decisions.push({
+              repository,
+              branch,
+              result: "kept",
+              reason: "branch is referenced by an open pull request",
+            });
+            continue;
+          }
+          await deleteBranchWithLease(mirrorPath, branch, headSha, token);
         }
         decisions.push({
           repository,
@@ -204,7 +309,9 @@ async function main(): Promise<void> {
             ? "safe to delete (dry run)"
             : isExplicitlySuperseded
               ? "source-owned manifest marks branch superseded"
-              : "fully subsumed by default branch",
+              : hasDevReceipt
+                ? "exact head merged into dev"
+                : "fully subsumed by default branch",
         });
       }
     }
