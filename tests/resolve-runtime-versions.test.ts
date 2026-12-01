@@ -82,13 +82,20 @@ test("both sandbox jobs resolve versions after the trusted checkout and before s
     assert.equal(steps[pack]?.with?.["fetch-depth"], 0);
     assert.equal(steps[pack]?.with?.["persist-credentials"], false);
     assert.equal(steps.filter((step) => step.with?.path === "aw").length, 1);
-    assert.equal(steps.some((step) => step.with?.path === "aw-security"), false);
+    assert.equal(
+      steps.some((step) => step.with?.path === "aw-security"),
+      false
+    );
     assert.equal(steps[checkout]?.["working-directory"], "aw");
     assert.ok(
-      steps[checkout]?.run?.includes('git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"')
+      steps[checkout]?.run?.includes(
+        'git worktree add --detach --quiet ../aw-security "$GITHUB_SHA"'
+      )
     );
     assert.ok(
-      steps[checkout]?.run?.includes('[[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]')
+      steps[checkout]?.run?.includes(
+        '[[ "$(git -C ../aw-security rev-parse HEAD)" == "$GITHUB_SHA" ]]'
+      )
     );
     assert.equal(
       steps[runtime]?.run,
