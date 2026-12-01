@@ -755,6 +755,9 @@ jobs:
                   $line = [string]$_
                   $progress = [regex]::Match($line, '^Delta Windows CI (?:start stage=([a-z-]+)|heartbeat stage=([a-z-]+) elapsed_s=[0-9]{1,5}|timing stage=([a-z-]+) duration_ms=[0-9]{1,12})$')
                   if ($line -cmatch '^Release privacy scan summary files=[0-9]{1,12} archives=[0-9]{1,12} expanded_bytes=[0-9]{1,12} opaque=[0-9]{1,12} findings=[0-9]{1,12}\z') {
+                    Write-Host $line
+                  }
+                  elseif ($progress.Success) {
                     $phase = @($progress.Groups[1].Value, $progress.Groups[2].Value, $progress.Groups[3].Value) | Where-Object { $_ } | Select-Object -First 1
                     if ($liveStages -ccontains $phase) { Write-Host $line }
                   }
