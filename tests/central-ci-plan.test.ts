@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveCentralCiPlan } from "../scripts/central-ci-plan.ts";
 
-function context(overrides: Partial<{
-  changed_files: string[];
-  change_areas: string[];
-  declared_impacts: string[];
-  risk: "low" | "medium" | "high";
-}> = {}) {
+function context(
+  overrides: Partial<{
+    changed_files: string[];
+    change_areas: string[];
+    declared_impacts: string[];
+    risk: "low" | "medium" | "high";
+  }> = {}
+) {
   return {
     changed_files: ["README.md"],
     change_areas: ["documentation"],
@@ -57,7 +59,16 @@ test("mixed documentation and source changes require complete validation", () =>
 });
 
 test("workflow, policy, test, dependency and security changes fail closed to full CI", () => {
-  for (const area of ["workflow", "policy", "script", "test", "dependency", "source", "container", "security"]) {
+  for (const area of [
+    "workflow",
+    "policy",
+    "script",
+    "test",
+    "dependency",
+    "source",
+    "container",
+    "security",
+  ]) {
     const plan = resolveCentralCiPlan(
       context({
         changed_files: ["change-" + area],

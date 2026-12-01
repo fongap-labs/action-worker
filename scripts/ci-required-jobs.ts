@@ -13,10 +13,7 @@ export function requiredCiJobsPassed(
   }
   if (fullCiRequired !== "true") return false;
   return (
-    linux === "success" &&
-    (hasWindows === "true"
-      ? windows === "success"
-      : windows === "skipped")
+    linux === "success" && (hasWindows === "true" ? windows === "success" : windows === "skipped")
   );
 }
 

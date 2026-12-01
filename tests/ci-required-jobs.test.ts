@@ -46,5 +46,9 @@ test("CI finalization actually invokes the strict verdict helper", () => {
   assert.match(finalize, /HAS_WINDOWS: \$\{\{ needs\.prepare\.outputs\.has_windows \}\}/);
   assert.match(finalize, /if node scripts\/ci-required-jobs\.ts/);
   assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.security.outputs.full_ci_required }}"));
-  assert.ok(finalize.includes('if node scripts/ci-required-jobs.ts "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then'));
+  assert.ok(
+    finalize.includes(
+      'if node scripts/ci-required-jobs.ts "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then'
+    )
+  );
 });

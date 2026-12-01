@@ -16,7 +16,10 @@ export type CentralCiPlan = {
   run_linux: boolean;
   run_windows: boolean;
   change_areas: string[];
-  reason: "documentation-or-static-assets-only" | "full-validation-required" | "controller-self-validation";
+  reason:
+    | "documentation-or-static-assets-only"
+    | "full-validation-required"
+    | "controller-self-validation";
 };
 
 export function resolveCentralCiPlan(
@@ -71,7 +74,8 @@ async function main(): Promise<void> {
       64
     );
   }
-  const [base = "", head = "", root = "", policyDir = "", windowsText = "", controllerText = ""] = args;
+  const [base = "", head = "", root = "", policyDir = "", windowsText = "", controllerText = ""] =
+    args;
   if (!shaPattern.test(base) || !shaPattern.test(head) || !root || !policyDir) {
     throw new CliError("Central CI plan requires full commit SHAs and trusted paths.", 64);
   }
@@ -92,11 +96,13 @@ async function main(): Promise<void> {
     ]);
   }
   // Do not emit private paths or source contents into controller logs.
-  console.log(JSON.stringify({
-    ...plan,
-    changed_file_count: context.changed_files.length,
-    risk: context.risk,
-  }));
+  console.log(
+    JSON.stringify({
+      ...plan,
+      changed_file_count: context.changed_files.length,
+      risk: context.risk,
+    })
+  );
 }
 
 if (isMain(import.meta.url)) {
