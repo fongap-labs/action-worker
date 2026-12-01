@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -67,7 +67,7 @@ test("lock integrity checks committed blobs after deletion", async (context) => 
   };
   git("init", "-q");
   git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.invalid");
+  git("config", "user.email", "fixture");
   const dir = "nested[1]";
   mkdirSync(join(root, dir));
   const safe = JSON.stringify(make({}));
