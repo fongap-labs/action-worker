@@ -64,15 +64,15 @@ export function resolveCiControlDecision(
     throw new CliError("Dev CI requires a same-repository task branch.", 75);
   }
   const baseSha = getJsonString(base, "sha");
-  if (targetBranch === "dev" && !shaPattern.test(baseSha)) {
-    throw new CliError("Dev CI requires an immutable base SHA.", 75);
+  if (!shaPattern.test(baseSha)) {
+    throw new CliError("PR CI requires an immutable base SHA.", 75);
   }
   const controlChanged = changedFiles.some((path) => CONTROL_PATHS.has(path));
   if (!controlChanged) {
     return {
       candidate_control: false,
       control_changed: false,
-      control_ref: targetBranch === "dev" ? baseSha : baseRef,
+      control_ref: baseSha,
     };
   }
 

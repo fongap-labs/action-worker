@@ -298,7 +298,15 @@ test("private dev CI requires native evidence and preserves branch continuation"
   assert.ok(workflow.includes('run: node scripts/validate-pr-payload.ts "$PAYLOAD" --central-ci'));
   assert.ok(workflow.includes("Require source-owned private development CI"));
   assert.ok(workflow.includes('test "$NATIVE_PRIVATE" = "true"'));
-  assert.ok(workflow.includes("Dev CI control base changed before snapshot pinning"));
+  assert.ok(workflow.includes("CI control revision changed before snapshot pinning"));
+  assert.ok(workflow.includes('expected_control_sha="$merge_head_sha"'));
+  assert.ok(workflow.includes('expected_control_sha="$merge_base_sha"'));
+  assert.ok(workflow.includes('[[ "$CI_CONTROL_REF" != "$expected_control_sha" ]]'));
+  assert.ok(
+    workflow.indexOf("- name: Resolve CI capabilities") >
+      workflow.indexOf("- name: Pin PR merge snapshot")
+  );
+  assert.doesNotMatch(workflow, /outputs\.control_ref \|\| 'main'/);
   assert.match(workflow, /context="Dev CI Evidence"/);
   for (const name of [
     "Dispatch asynchronous CI follow-ups",

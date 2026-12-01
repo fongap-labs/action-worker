@@ -33,7 +33,7 @@ jobs:
       diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha }}
       head_sha: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha }}
       merge_sha: ${{ steps.merge_ref.outputs.merge_sha || '' }}
-      control_ref: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || 'main' }}
+      control_ref: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref }}
       candidate_control: ${{ steps.ci_control.outputs.candidate_control || 'false' }}
       is_private: ${{ steps.visibility.outputs.is_private }}
       has_windows: ${{ steps.capabilities.outputs.has_windows }}
@@ -228,15 +228,6 @@ jobs:
           AW_CI_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
         run: node scripts/resolve-ci-control-ref.ts "$REPOSITORY" "$PR_NUMBER" "$EXPECTED_HEAD_SHA"
 
-      - name: Resolve CI capabilities
-        id: capabilities
-        env:
-          AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
-          CONTROL_REF: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || 'main' }}
-          IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
-        run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"
-
       # A versioned allowlist, not environment variables, controls opt-in.
       - name: Resolve native private CI pilot
         id: native_pilot
@@ -333,8 +324,13 @@ jobs:
             fi
             break
           done
-          if [[ "$TARGET_BRANCH" == "dev" && "$CANDIDATE_CONTROL" != "true" && "$CI_CONTROL_REF" != "$merge_base_sha" ]]; then
-            echo "::error::Dev CI control base changed before snapshot pinning." >&2
+          if [[ "$CANDIDATE_CONTROL" == "true" ]]; then
+            expected_control_sha="$merge_head_sha"
+          else
+            expected_control_sha="$merge_base_sha"
+          fi
+          if [[ "$CI_CONTROL_REF" != "$expected_control_sha" ]]; then
+            echo "::error::CI control revision changed before snapshot pinning." >&2
             exit 75
           fi
           echo "base_sha=$merge_base_sha" >> "$GITHUB_OUTPUT"
@@ -354,6 +350,15 @@ jobs:
             echo "::error::Central CI request is stale; PR head changed after dispatch." >&2
             exit 75
           fi
+
+      - name: Resolve CI capabilities
+        id: capabilities
+        env:
+          AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
+          CONTROL_REF: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref }}
+          IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
+        run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"
 
       # Applies to both central sandboxes and source-owned native private CI evidence.
       # No target code is checked out or executed in this privileged preparation job.

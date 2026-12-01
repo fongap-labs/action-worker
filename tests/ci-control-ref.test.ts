@@ -8,6 +8,7 @@ function pull(
   options: {
     association?: string;
     baseRef?: string;
+    baseSha?: string;
     headRepo?: string;
     headRef?: string;
     headSha?: string;
@@ -19,7 +20,7 @@ function pull(
     author_association: options.association ?? "MEMBER",
     base: {
       ref: options.baseRef ?? "main",
-      sha: "b".repeat(40),
+      sha: options.baseSha ?? "b".repeat(40),
       repo: { full_name: "fongap-labs/example" },
     },
     head: {
@@ -30,15 +31,21 @@ function pull(
   };
 }
 
-test("normal PRs keep the base branch CI control", () => {
+test("normal PRs pin CI control to the immutable base commit", () => {
   assert.deepEqual(
     resolveCiControlDecision("fongap-labs/example", headSha, pull(), ["src/index.ts"]),
     {
       candidate_control: false,
       control_changed: false,
-      control_ref: "main",
+      control_ref: "b".repeat(40),
     }
   );
+  for (const baseSha of ["main", "", "abc"]) {
+    assert.throws(
+      () => resolveCiControlDecision("fongap-labs/example", headSha, pull({ baseSha }), []),
+      /immutable base SHA/
+    );
+  }
 });
 
 test("trusted same-repository CI control changes self-validate at the immutable head", () => {
