@@ -183,7 +183,9 @@ export async function executeManifestLinuxCi(
     throw new CliError("Trusted Linux CI manifest is missing or invalid.", 65);
   }
   const centralWindowsScript = resolveCentralWindowsScript(
-    JSON.parse(readFileSync(new URL("../policies/ci-windows-routes.json", import.meta.url), "utf8")),
+    JSON.parse(
+      readFileSync(new URL("../policies/ci-windows-routes.json", import.meta.url), "utf8")
+    ),
     process.env.TARGET_REPOSITORY ?? ""
   );
   const selected = chooseLinuxManifestCommand(manifest, targetRoot, shard, centralWindowsScript);
