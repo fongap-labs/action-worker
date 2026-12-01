@@ -18,7 +18,6 @@ permissions:
 jobs:
   preflight:
     name: Private release input verification
-    if: github.event.repository.private == true && github.ref == 'refs/heads/main'
     uses: fongap-labs/action-worker/.github/workflows/private-release-preflight.yml@085b9ddfc1baf690e62402b9f3fa46146407547f
     with:
       source_sha: ${{ github.sha }}

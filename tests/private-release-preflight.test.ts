@@ -85,8 +85,7 @@ test("private release caller is a pinned read-only central template", () => {
   assert.deepEqual(caller.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(caller.jobs), ["preflight"]);
   const job = caller.jobs.preflight;
-  assert.match(job.if, /github\.event\.repository\.private == true/);
-  assert.match(job.if, /refs\/heads\/main/);
+  assert.equal(job.if, undefined);
   assert.match(
     job.uses,
     /^fongap-labs\/action-worker\/\.github\/workflows\/private-release-preflight\.yml@[a-f0-9]{40}$/
@@ -95,5 +94,8 @@ test("private release caller is a pinned read-only central template", () => {
   assert.equal(job.with.source_sha, "${{ github.sha }}");
   assert.equal(job.with.product, "${{ inputs.product }}");
   assert.equal(job.with.requested_version, "${{ inputs.requested_version }}");
-  assert.doesNotMatch(source, /secrets:|secrets\.|id-token:|attestations:|runs-on:|steps:|upload-artifact/);
+  assert.doesNotMatch(
+    source,
+    /secrets:|secrets\.|id-token:|attestations:|runs-on:|steps:|upload-artifact/
+  );
 });
