@@ -37,6 +37,9 @@ test("Delta Windows full verification retains all mandatory stages with timing",
   );
   assert.doesNotMatch(windows, /DELTA_REUSE_ELECTRON_OUTPUT|package:win:x64:dir/);
   assert.match(windows, /throw "Delta Windows CI child process exited with code \$LASTEXITCODE/);
+  assert.ok(windows.includes("[System.IO.Directory]::Move($portableOutput, $relocated)"));
+  assert.match(windows, /Portable relocation left the original package path available/);
+  assert.doesNotMatch(windows, /Copy-Item -LiteralPath \$_\.FullName -Destination \$relocated/);
   assert.match(windows, /throw 'Relocated Delta\.exe did not exit/);
   assert.match(windows, /throw "Relocated Delta\.exe failed its startup probe/);
 });
