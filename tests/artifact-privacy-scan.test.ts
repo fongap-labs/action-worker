@@ -288,8 +288,8 @@ test("release privacy scan prefilters configured rules without skipping matches"
     "assert rule.calls==0",
     "scanner.check_text('marker',origin,'3','content',1,(),True)",
     "assert rule.calls==1 and scanner.counts=={'fixture':1}",
-  ].join('\n');
-  const result = spawnSync('python3', ['-c', code, script, policy], { encoding: 'utf8' });
+  ].join("\n");
+  const result = spawnSync("python3", ["-c", code, script, policy], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
 });
 
