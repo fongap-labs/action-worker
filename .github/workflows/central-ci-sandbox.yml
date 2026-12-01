@@ -279,6 +279,49 @@ jobs:
           path: ${{ runner.temp }}/public-npm-cache/_cacache
           key: ${{ steps.public_npm_cache_key.outputs.key }}
 
+      - name: Resolve public pnpm store
+        id: public_pnpm_key
+        if: inputs.is_private == 'false' && inputs.owner == 'fongap-labs' && steps.runtime.outputs.requires_pnpm == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          NODE_VERSION: ${{ steps.runtime.outputs.node }}
+          PNPM_VERSION: ${{ steps.runtime.outputs.pnpm }}
+          TARGET_LOCK_HASH: ${{ hashFiles('target/pnpm-lock.yaml', 'target/pnpm-workspace.yaml') }}
+          BASE_LOCK_HASH: ${{ hashFiles('ci-control/pnpm-lock.yaml', 'ci-control/pnpm-workspace.yaml') }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$TARGET_REPOSITORY" =~ ^fongap-labs/[a-z0-9-]+$ ]] || exit 0
+          [[ "$NODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$PNPM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          [[ -f target/pnpm-lock.yaml && ! -L target/pnpm-lock.yaml && ! -L target/pnpm-workspace.yaml ]] || exit 0
+          [[ "$TARGET_LOCK_HASH" =~ ^[a-f0-9]{64}$ ]] || exit 0
+          prefix="public-pnpm-linux-$RUNNER_ARCH-${TARGET_REPOSITORY#*/}-node$NODE_VERSION-pnpm$PNPM_VERSION"
+          mkdir -p "$RUNNER_TEMP/public-pnpm-store"
+          echo "pnpm_config_store_dir=$RUNNER_TEMP/public-pnpm-store" >> "$GITHUB_ENV"
+          echo "pnpm_config_side_effects_cache=false" >> "$GITHUB_ENV"
+          echo "key=$prefix-$TARGET_LOCK_HASH" >> "$GITHUB_OUTPUT"
+          if [[ -f ci-control/pnpm-lock.yaml && ! -L ci-control/pnpm-lock.yaml && ! -L ci-control/pnpm-workspace.yaml && "$BASE_LOCK_HASH" =~ ^[a-f0-9]{64}$ && "$BASE_LOCK_HASH" != "$TARGET_LOCK_HASH" ]]; then
+            echo "baseline=$prefix-$BASE_LOCK_HASH" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore public pnpm store
+        id: public_pnpm_cache
+        if: inputs.is_private == 'false' && steps.public_pnpm_key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-pnpm-store
+          key: ${{ steps.public_pnpm_key.outputs.key }}
+
+      - name: Restore public pnpm baseline store
+        if: inputs.is_private == 'false' && steps.public_pnpm_cache.outputs.cache-hit != 'true' && steps.public_pnpm_key.outputs.baseline != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-pnpm-store
+          key: ${{ steps.public_pnpm_key.outputs.baseline }}
+
       - name: Run trusted Linux CI
         env:
           CENTRAL_CI_AW_ROOT: ${{ github.workspace }}/aw
@@ -455,6 +498,34 @@ jobs:
         with:
           path: ${{ runner.temp }}/public-npm-cache/_cacache
           key: ${{ steps.public_npm_cache_key.outputs.key }}
+
+      - name: Verify public pnpm main cache seed
+        id: public_pnpm_seed
+        if: success() && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.public_pnpm_key.outputs.key != '' && steps.public_pnpm_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          EXPECTED_HEAD_SHA: ${{ inputs.head_sha }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$TARGET_REPOSITORY" =~ ^fongap-labs/[a-z0-9-]+$ ]] || exit 0
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 0
+          [[ "$(git -C target rev-parse HEAD)" == "$EXPECTED_HEAD_SHA" ]] || exit 0
+          git -C target diff --quiet HEAD -- pnpm-lock.yaml pnpm-workspace.yaml || exit 0
+          remote="$(git -c credential.helper= ls-remote --exit-code "https://github.com/$TARGET_REPOSITORY.git" refs/heads/main)"
+          read -r actual ref extra <<< "$remote"
+          [[ "$actual" == "$EXPECTED_HEAD_SHA" && "$ref" == refs/heads/main && -z "$extra" ]] || exit 0
+          [[ -d "$RUNNER_TEMP/public-pnpm-store" && ! -L "$RUNNER_TEMP/public-pnpm-store" ]] || exit 0
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save verified public pnpm store
+        if: success() && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.public_pnpm_seed.outputs.eligible == 'true' && steps.public_pnpm_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-pnpm-store
+          key: ${{ steps.public_pnpm_key.outputs.key }}
 
   windows:
     name: Windows
