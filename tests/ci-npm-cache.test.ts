@@ -27,7 +27,11 @@ test("CI contract job reuses trusted lockfile-scoped npm cache", () => {
     )
   );
   assert.equal(downstream.split("git diff --name-only --no-renames").length, 2);
-  assert.ok(downstream.includes("Compare affected public downstream declarations\n        if: steps.ci_manifest_delta.outputs.release_required == 'true'"));
+  assert.ok(
+    downstream.includes(
+      "Compare affected public downstream declarations\n        if: steps.ci_manifest_delta.outputs.release_required == 'true'"
+    )
+  );
 });
 
 test("npm cache does not replace any contract verification or install", () => {
