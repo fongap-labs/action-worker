@@ -16,12 +16,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  recover:
-    if: github.ref == 'refs/heads/main'
-    name: Recover approved Delta dev write
+  authorize:
+    if: github.ref == 'refs/heads/main' && inputs.confirm == true
+    name: Approve the fixed recovery
     environment:
       name: admin-ops
       deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Record admin-ops approval
+        run: echo "admin-ops approval accepted for the fixed Delta #127 recovery."
+
+  recover:
+    if: github.ref == 'refs/heads/main' && inputs.confirm == true
+    needs: authorize
+    name: Recover approved Delta dev write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -46,16 +57,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
-
-      - name: Require explicit confirmation
-        env:
-          DEV_WRITE_RECOVERY_CONFIRM: ${{ inputs.confirm }}
-        shell: bash
-        run: |
-          if [ "$DEV_WRITE_RECOVERY_CONFIRM" != "true" ]; then
-            echo "::error::Explicit confirmation is required." >&2
-            exit 64
-          fi
 
       - name: Resolve approved repository scope
         id: pr_scope
