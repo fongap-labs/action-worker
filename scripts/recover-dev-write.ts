@@ -316,7 +316,7 @@ async function main(): Promise<void> {
   const base = isJsonRecord(pull) && isJsonRecord(pull.base) ? pull.base : undefined;
   const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : undefined;
   const mergedAt = Date.parse(getJsonString(pull, "merged_at"));
-  const title = getJsonString(pull, "title").replace(/[\\r\\n]/g, " ");
+  const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
   if (
     !isJsonRecord(pull) ||
     !base ||
