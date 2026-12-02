@@ -188,7 +188,11 @@ function assertSuccessfulReceipt(
   ].filter((failure): failure is string => Boolean(failure));
   if (failures.length > 0) {
     throw new CliError(
-      "Historical " + context + " status did not match the approved merge (" + failures.join(", ") + ").",
+      "Historical " +
+        context +
+        " status did not match the approved merge (" +
+        failures.join(", ") +
+        ").",
       65
     );
   }
