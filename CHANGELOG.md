@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 按 GitHub Actions API 的真实字段匹配 `pull_request_target` 私有 CI，使用工作流名称、带 ref 的路径和 `display_title` 核验 PR 快照，不再把默认分支 SHA 误当作 PR head。
+
 - 修复: 英文 GitHub 工作流名称按语言校验，不再把合法的 `workflow_run` 过滤条件直接拒绝。
 
 - 修复: 为已批准的 app-source #244 开发基线提供一次性可信凭证恢复，并逐项核对 #242 的私有 CI、中央门禁和改动范围。

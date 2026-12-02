@@ -15,6 +15,7 @@ import { CliError } from "./runtime-command.ts";
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const workflowPath = ".github/workflows/private-source-ci.yml";
+const workflowName = "Private source CI";
 const prefix = "Private source verification / ";
 
 export type PrivateCiIdentity = {
@@ -59,6 +60,10 @@ function expectedRunTitle(identity: PrivateCiIdentity): string {
   return `${lane}-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`;
 }
 
+function matchesWorkflowPath(value: string): boolean {
+  return value === workflowPath || value.startsWith(`${workflowPath}@`);
+}
+
 function matchingRun(value: unknown, identity: PrivateCiIdentity): boolean {
   if (!isJsonRecord(value)) return false;
   const repo = value.repository;
@@ -67,12 +72,10 @@ function matchingRun(value: unknown, identity: PrivateCiIdentity): boolean {
     isJsonRecord(repo) &&
     getJsonString(repo, "full_name") === identity.repository &&
     repoId > 0 &&
-    getJsonString(value, "name") === expectedRunTitle(identity) &&
+    getJsonString(value, "name") === workflowName &&
     getJsonNumber(value, "workflow_id") > 0 &&
-    getJsonString(value, "path") === workflowPath &&
+    matchesWorkflowPath(getJsonString(value, "path")) &&
     getJsonString(value, "event") === "pull_request_target" &&
-    getJsonString(value, "head_sha") === identity.headSha &&
-    getJsonString(value, "head_branch") === identity.headBranch &&
     getJsonNumber(value, "id") > 0 &&
     Number.isSafeInteger(getJsonNumber(value, "id")) &&
     getJsonString(value, "display_title") === expectedRunTitle(identity)
@@ -99,7 +102,7 @@ function selectSuccessfulPrivateCiRun(
     typeof runsResponse.total_count !== "number" ||
     !Number.isSafeInteger(runsResponse.total_count) ||
     runsResponse.total_count < 0 ||
-    runsResponse.total_count > runs.length
+    runsResponse.total_count < runs.length
   ) {
     fail();
   }
@@ -372,7 +375,7 @@ export async function fetchAndVerifyPrivateCiEvidence(
   if (!(await hasApprovedPrivateCiCaller(reader, repo, identity.baseSha))) fail();
 
   const runs = await reader.get(
-    `repos/${repo}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&head_sha=${identity.headSha}&per_page=100`
+    `repos/${repo}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&per_page=100`
   );
   const { runId } = selectSuccessfulPrivateCiRun(identity, runs);
   const jobs = await reader.get(
