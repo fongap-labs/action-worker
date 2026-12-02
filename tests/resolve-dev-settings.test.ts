@@ -80,14 +80,21 @@ test("audit continuation reuses settings workflow and never expands repository p
   );
 });
 
-test("only the exact existing display-name reference is accepted by the language gate", () => {
+test("workflow selectors allow English names and reject non-English names", () => {
   const path = ".github/workflows/apply-repository-settings.yml";
   const intake = parse(readFileSync(".github/workflows/intake.yml", "utf8"));
   const settings = parse(readFileSync(path, "utf8"));
   assert.deepEqual(settings.on.workflow_run.workflows, [intake.name]);
   const reference = `workflows: ["${intake.name}"]`;
   assert.equal(engineeringLineViolation(path, reference), null);
-  assert.notEqual(engineeringLineViolation(".github/workflows/other.yml", reference), null);
+  assert.equal(
+    engineeringLineViolation(".github/workflows/other.yml", 'workflows: ["Private source CI"]'),
+    null
+  );
+  assert.notEqual(
+    engineeringLineViolation(".github/workflows/other.yml", 'workflows: ["自动 · PR 分发"]'),
+    null
+  );
   assert.notEqual(engineeringLineViolation(path, `${reference} # ${intake.name}`), null);
   assert.notEqual(engineeringLineViolation(path, `run: echo "${intake.name}"`), null);
 });

@@ -613,8 +613,18 @@ export function engineeringLineViolation(
         ? "Workflow names and descriptions must use English or Simplified Chinese."
         : null;
     }
-    if (/^\s*workflows\s*:/i.test(line)) {
-      return "Workflow engineering text must use English.";
+    const workflowSelector = /^\s*workflows\s*:\s*(.*)$/i.exec(line);
+    if (workflowSelector) {
+      const selector = workflowSelector[1] ?? "";
+      const values = quotedStringValues(selector);
+      if (
+        containsHan(selector) ||
+        values.some((value) => containsHan(value) || hasNonEnglishEngineeringProse(value)) ||
+        (values.length === 0 && hasNonEnglishEngineeringProse(selector))
+      ) {
+        return "Workflow engineering text must use English.";
+      }
+      return null;
     }
     const runField = /^\s*run\s*:\s*(.*)$/i.exec(line);
     if (runField) {
