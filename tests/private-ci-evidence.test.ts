@@ -44,6 +44,7 @@ function fixture() {
     "Private Linux (checks)",
     "Private Linux (deny)",
     "Private Windows",
+    "Private CI / Final gate",
   ];
   const jobs = names.map((name) => ({
     run_id: 99,
@@ -53,7 +54,7 @@ function fixture() {
   }));
   return {
     runs: { total_count: 1, workflow_runs: [run] },
-    jobs: { total_count: 5, jobs },
+    jobs: { total_count: 6, jobs },
   };
 }
 
@@ -120,6 +121,12 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
       v.jobs.jobs[1]!.conclusion = "failure";
     },
     (v) => {
+      v.jobs.jobs[5]!.conclusion = "failure";
+    },
+    (v) => {
+      v.jobs.jobs[5]!.conclusion = "skipped";
+    },
+    (v) => {
       v.jobs.jobs[1]!.run_id = 100;
     },
     (v) => {
@@ -139,6 +146,16 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
     mutate(current);
     assert.throws(() => verifyPrivateCiEvidence(identity, current.runs, current.jobs));
   }
+});
+
+test("private CI accepts legacy caller runs without the optional final gate", () => {
+  const data = fixture();
+  data.jobs.jobs.pop();
+  data.jobs.total_count = 5;
+  assert.deepEqual(verifyPrivateCiEvidence(identity, data.runs, data.jobs), {
+    runId: 99,
+    runAttempt: 1,
+  });
 });
 
 test("private CI permits a skipped Windows job only when undeclared", () => {
