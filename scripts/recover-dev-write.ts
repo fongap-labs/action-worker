@@ -22,8 +22,8 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
   latestAttestedStatus,
   originalStatusDescription,
-  statusAttestationFingerprint,
   signedStatusDescription,
+  statusAttestationFingerprint,
   statusRunAttempt,
 } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";

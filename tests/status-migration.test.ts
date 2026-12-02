@@ -227,18 +227,13 @@ test("approved recovery CI receipt still requires the successful original publis
     },
   };
   assert.equal(
-    await hasVerifiedControlStatus(
-      failingReader,
-      statuses,
-      subject.context,
-      {
-        targetRepository: subject.repository,
-        targetSha: subject.sha,
-        expectedPrScope: scope,
-        approvedStatusFingerprint: fingerprint,
-        retryDelayMs: 0,
-      }
-    ),
+    await hasVerifiedControlStatus(failingReader, statuses, subject.context, {
+      targetRepository: subject.repository,
+      targetSha: subject.sha,
+      expectedPrScope: scope,
+      approvedStatusFingerprint: fingerprint,
+      retryDelayMs: 0,
+    }),
     false
   );
 });
