@@ -30,7 +30,7 @@ def test_only_approved_delta_workflow_bridges_are_present() -> None:
 
 def test_main_ci_is_dispatch_only_and_never_executes_target_pr_code() -> None:
     source = _source("ci.yml")
-    assert "push:\n    branches: [main]" in source
+    assert "push:\n    branches: [main]" not in source
     assert "workflow_dispatch:" in source
     assert "permissions: {}" in source
     assert "github.ref == 'refs/heads/main'" in source

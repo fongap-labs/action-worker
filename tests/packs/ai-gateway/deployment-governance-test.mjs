@@ -36,6 +36,7 @@ try {
   assert.doesNotMatch(deployScript, /wrangler@\d+\.\d+\.\d+/);
 
   assert.match(ci, /run-central-ci-ref/);
+  assert.doesNotMatch(ci, /^  push:\s*$/m);
   assert.match(ci, /AW_DISPATCH_TOKEN/);
   assert.doesNotMatch(ci, /npm\s+run/);
 
