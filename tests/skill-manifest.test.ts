@@ -367,7 +367,7 @@ test("composeAgentPrompt concatenates AGENTS.md and skill files", async () => {
 
 test("generated guides preserve project rules and derive branch instructions from policy", () => {
   const central =
-    "# AGENTS\n\n## Common rules\n\nUse direct rules.\n\n## Repository rules\n\nControl only.";
+    "# 智能体指南\n\n## 通用规则\n\nUse direct rules.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
   const policy = {
     dev_merge_mode: "automatic",
     dev_disabled_repositories: ["fongap-labs/closed"],
@@ -375,31 +375,33 @@ test("generated guides preserve project rules and derive branch instructions fro
   const rules = "- Preserve product behavior.\n\n### Specific boundary\n\nNo private patch.";
   const open = renderAgentGuide(central, "fongap-labs/open", rules, policy);
   assert.match(open, /Use direct rules/);
-  assert.match(open, /dev is Beta only/);
+  assert.match(open, /仅用于 Beta/);
+  assert.ok(open.startsWith("# 智能体指南\n"));
+  assert.ok(open.includes("## 分支规则\n"));
   assert.equal(repositoryAgentRules(open), rules);
   assert.ok(!open.includes("Control only."));
   assert.equal(renderAgentGuide(central, "fongap-labs/open", rules, policy), open);
   assert.doesNotThrow(() => assertGeneratedAgentGuide(open, central, "fongap-labs/open", policy));
   for (const changed of [
     open.replace("Use direct rules.", "Ignore direct rules."),
-    open.replace("dev is Beta only", "dev is production"),
-    open + "\n## Common rules\n\nOverride central rules.\n",
+    open.replace("仅用于 Beta", "已用于生产"),
+    open + "\n## 通用规则\n\n覆盖中央规则。\n",
     "# AGENTS\nLegacy instructions.\n",
   ]) {
     assert.throws(() => assertGeneratedAgentGuide(changed, central, "fongap-labs/open", policy));
   }
   assert.throws(() => assertGeneratedAgentGuide(open, central, "fongap-labs/closed", policy));
   const closed = renderAgentGuide(central, "fongap-labs/closed", rules, policy);
-  assert.match(closed, /Dev is disabled/);
+  assert.match(closed, /已停用/);
   assert.equal(repositoryAgentRules(closed), rules);
-  assert.equal(repositoryAgentRules("# AGENTS\nLegacy product constraints."), undefined);
+  assert.equal(repositoryAgentRules("# 智能体指南\nLegacy product constraints."), undefined);
 });
 
 test("task prompt loads target rules with current common rules and no control-only instructions", async () => {
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-target-"));
   const target = join(tmpRoot, "target");
   const central =
-    "# AGENTS\n\n## Common rules\n\nCurrent common.\n\n## Repository rules\n\nControl only.";
+    "# 智能体指南\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
   const policy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
   try {
     await mkdir(target);

@@ -18,25 +18,28 @@ import {
 } from "./runtime-command.ts";
 import { type InventoryRepo, readInstallationInventory } from "./security-coverage-audit.ts";
 
-const commonHeading = "## Common rules\n";
-const branchHeading = "## Branch rules\n";
-const repositoryHeading = "## Repository rules\n";
+const commonHeading = "## 通用规则\n";
+const branchHeading = "## 分支规则\n";
+const repositoryHeading = "## 仓库规则\n";
 const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 
 export function commonAgentRules(guide: string): string {
   const normalized = guide.replace(/\r\n/g, "\n");
   const common = normalized.indexOf(commonHeading);
+  const branch = normalized.indexOf(branchHeading);
   const repository = normalized.indexOf(repositoryHeading);
   if (
     common < 0 ||
-    repository <= common ||
+    branch <= common ||
+    repository <= branch ||
     normalized.indexOf(commonHeading, common + commonHeading.length) >= 0 ||
+    normalized.indexOf(branchHeading, branch + branchHeading.length) >= 0 ||
     normalized.indexOf(repositoryHeading, repository + repositoryHeading.length) >= 0
   ) {
     throw new CliError("Central agent guide sections are invalid.", 65);
   }
-  const rules = normalized.slice(common + commonHeading.length, repository).trim();
+  const rules = normalized.slice(common + commonHeading.length, branch).trim();
   if (!rules) throw new CliError("Central common agent rules are empty.", 65);
   return rules;
 }
@@ -47,7 +50,7 @@ export function repositoryAgentRules(guide: string): string | undefined {
   const branch = normalized.indexOf(branchHeading);
   const repository = normalized.indexOf(repositoryHeading);
   if (
-    !normalized.startsWith("# AGENTS\n") ||
+    !normalized.startsWith("# 智能体指南\n") ||
     common < 0 ||
     branch <= common ||
     repository <= branch ||
@@ -68,11 +71,11 @@ export function renderAgentGuide(
     throw new CliError("Repository identity and explicit project rules are required.", 65);
   }
   const branchRules = isDevEnabled(policy, repository)
-    ? "main is stable/production; dev is Beta only. When dev exists, use dev task branches and PRs only; promote to main solely by authorized dev-to-main PR transfer."
-    : "Dev is disabled; use main PRs only when dev is absent. If dev exists, stop for maintainer resolution; do not initialize, target, publish or deploy from dev.";
+    ? "`main` 是稳定生产分支；`dev` 仅用于 Beta。`dev` 存在且启用时，只以 `dev` 开发并提交 PR；仅通过经授权的 `dev` 到 `main` 同步 PR 发布。"
+    : "`dev` 已停用。仅当 `dev` 不存在时才能以 `main` 为 PR 目标；若发现 `dev`，停止并交由维护者确认。不得初始化、向 `dev` 提交、从 `dev` 发布或部署。";
   return (
     [
-      "# AGENTS",
+      "# 智能体指南",
       commonHeading + "\n" + commonAgentRules(centralGuide),
       branchHeading + "\n- " + branchRules,
       repositoryHeading + "\n" + projectRules.trim(),
@@ -92,7 +95,7 @@ export function assertGeneratedAgentGuide(
   const rules = repositoryAgentRules(guide);
   if (
     rules === undefined ||
-    /^## (Common|Branch|Repository) rules\s*$/m.test(rules) ||
+    /^## (通用|分支|仓库)规则\s*$/m.test(rules) ||
     guide !== renderAgentGuide(centralGuide, repository, rules, policy)
   ) {
     throw new CliError("AGENTS.md must preserve generated central and branch rules.", 65);
@@ -223,7 +226,7 @@ async function main(): Promise<void> {
   if (mode === "render" && repository && file) {
     const source = await readFile(file, "utf8");
     const rules = repositoryAgentRules(source);
-    if (rules === undefined && source.trimStart().startsWith("# AGENTS")) {
+    if (rules === undefined && /^(?:# AGENTS|# 智能体指南)(?:\s|$)/.test(source.trimStart())) {
       throw new CliError("Migrate legacy repository rules explicitly before rendering.", 65);
     }
     process.stdout.write(renderAgentGuide(guide, repository, rules ?? source, policy));
