@@ -81,7 +81,7 @@ test('Browser Access denial is explanatory; machine APIs retain JSON and both fa
   assert.match(englishPage,/<html lang="en-US">/);
   assert.match(englishPage,/Cloudflare Access/);
   assert.match(englishPage,/Interface language/);
-  assert.doesNotMatch(englishPage,/简体中文|界面语言/);
+  assert.doesNotMatch(englishPage,/\u7B80\u4F53\u4E2D\u6587|\u754C\u9762\u8BED\u8A00/);
   assert.equal((await worker.fetch(request('/authorize'),{})).status,403);
 
   const api=await worker.fetch(request('/admin/api/status','GET','application/json'),{});
