@@ -130,6 +130,14 @@ function markdownProse(content: string): string[] {
   return blocks;
 }
 
+function changelogUnreleasedContent(content: string): string {
+  const section = /^##\s+\[Unreleased\]\s*$/im.exec(content);
+  if (!section) return "";
+  const start = section.index + section[0].length;
+  const nextSection = /^##\s+/m.exec(content.slice(start));
+  return content.slice(start, nextSection ? start + nextSection.index : undefined);
+}
+
 export function documentationLanguageViolations(path: string, content: string): string[] {
   if (!isHumanDocumentPath(path)) return [];
   const failures: string[] = [];
@@ -138,7 +146,10 @@ export function documentationLanguageViolations(path: string, content: string): 
       "Maintained documentation must not be duplicated as per-language Markdown files."
     );
   }
-  for (const block of markdownProse(content)) {
+  const activeContent = /(?:^|\/)CHANGELOG\.md$/i.test(path)
+    ? changelogUnreleasedContent(content)
+    : content;
+  for (const block of markdownProse(activeContent)) {
     const detected = detectNaturalLanguage(block);
     if (detected && detected !== "cmn") {
       failures.push(

@@ -134,12 +134,15 @@ export function verifyPrivateCiEvidence(
     fail();
   }
   const expected = expectedJobNames(identity);
+  // Older approved callers may not expose the aggregate job. If present, it is
+  // still part of the evidence and must pass; all underlying jobs remain required.
+  const optional = new Set([`${prefix}Private CI / Final gate`]);
   const seen = new Set<string>();
   for (const job of jobs) {
     if (!isJsonRecord(job)) fail();
     const name = getJsonString(job, "name");
     if (
-      !expected.has(name) ||
+      (!expected.has(name) && !optional.has(name)) ||
       seen.has(name) ||
       getJsonNumber(job, "run_id") !== runId ||
       getJsonString(job, "status") !== "completed"
@@ -154,7 +157,7 @@ export function verifyPrivateCiEvidence(
     }
     seen.add(name);
   }
-  if (seen.size !== expected.size) fail();
+  if ([...expected].some((name) => !seen.has(name))) fail();
   return { runId, runAttempt };
 }
 
