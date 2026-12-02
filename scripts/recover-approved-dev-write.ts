@@ -164,6 +164,7 @@ async function verifyFailedAdmissionPublisher(
     trustedControlRunId(expectedUrl, controlRepository) !== runId ||
     !Number.isFinite(runStarted) ||
     !Number.isFinite(runUpdated) ||
+    !Number.isFinite(statusCreatedAt) ||
     statusCreatedAt < runStarted - 120_000 ||
     statusCreatedAt > runUpdated + 120_000
   ) {
@@ -175,21 +176,18 @@ async function verifyFailedAdmissionPublisher(
   );
   const jobs = getJsonArray(response, "jobs").filter(isJsonRecord);
   const failedSteps = jobs.flatMap((job) =>
-    getJsonArray(job, "steps")
-      .filter(
-        (step) =>
-          isJsonRecord(step) &&
-          getJsonString(step, "conclusion") === "failure"
-      )
-      .map((step) => ({
-        job: getJsonString(job, "name"),
-        step: getJsonString(step, "name"),
-      }))
+    getJsonArray(job, "steps").flatMap((step) =>
+      isJsonRecord(step) && getJsonString(step, "conclusion") === "failure"
+        ? [{ job: getJsonString(job, "name"), step: getJsonString(step, "name") }]
+        : []
+    )
   );
+  const failedStep = failedSteps[0];
   if (
     failedSteps.length !== 1 ||
-    failedSteps[0].job !== "PR Governance" ||
-    failedSteps[0].step !== "Verify dev merge admission without write access"
+    !failedStep ||
+    failedStep.job !== "PR Governance" ||
+    failedStep.step !== "Verify dev merge admission without write access"
   ) {
     throw new CliError("Historical gate run failed outside the reviewed status-readback step.", 65);
   }
@@ -235,6 +233,21 @@ async function main(): Promise<void> {
     requireToken("control"),
     statusToken
   );
+  const currentRun = await reader.get(
+    "repos/" + controlRepository + "/actions/runs/" + runId
+  );
+  if (
+    !isJsonRecord(currentRun) ||
+    getJsonNumber(currentRun, "id") !== runId ||
+    getJsonString(currentRun.repository, "full_name") !== controlRepository ||
+    getJsonString(currentRun, "path") !== recoveryWorkflow ||
+    getJsonString(currentRun, "head_branch") !== "main" ||
+    getJsonString(currentRun, "event") !== "workflow_dispatch" ||
+    getJsonString(currentRun, "status") !== "in_progress" ||
+    getJsonNumber(currentRun, "run_attempt") !== 1
+  ) {
+    throw new CliError("Recovery must run once from the protected Action Worker main branch.", 65);
+  }
   await verifyIncidentApproval(reader, recovery);
   await assertNoOpenManagedWriteIncidents(reader, repository, "dev");
 
@@ -243,18 +256,22 @@ async function main(): Promise<void> {
     throw new CliError("The approved dev recovery target is no longer the current branch tip.", 75);
   }
   const pull = await reader.get("repos/" + repository + "/pulls/" + prNumber);
+  const base = isJsonRecord(pull) && isJsonRecord(pull.base) ? pull.base : undefined;
+  const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : undefined;
   const mergedAt = Date.parse(getJsonString(pull, "merged_at"));
-  const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
+  const title = getJsonString(pull, "title").replace(/[\\r\\n]/g, " ");
   if (
     !isJsonRecord(pull) ||
+    !base ||
+    !head ||
     getJsonNumber(pull, "number") !== prNumber ||
     pull.state !== "closed" ||
     pull.merged !== true ||
-    getJsonString(pull.base, "ref") !== "dev" ||
-    getJsonString(pull.base.repo, "full_name") !== repository ||
-    getJsonString(pull.head.repo, "full_name") !== repository ||
-    getJsonString(pull.head, "sha") !== headSha ||
-    getJsonString(pull.merge_commit_sha) !== writeSha ||
+    getJsonString(base, "ref") !== "dev" ||
+    getJsonString(base.repo, "full_name") !== repository ||
+    getJsonString(head.repo, "full_name") !== repository ||
+    getJsonString(head, "sha") !== headSha ||
+    getJsonString(pull, "merge_commit_sha") !== writeSha ||
     !Number.isFinite(mergedAt) ||
     !title
   ) {
