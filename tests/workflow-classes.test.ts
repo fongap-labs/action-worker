@@ -349,19 +349,23 @@ test("only approved entry, diagnostics and private operations expose manual disp
     }
     if (kind === "recovery") {
       assert.deepEqual(Object.keys(triggers), ["workflow_dispatch"], `${file} must be manual-only`);
-      const jobName = file === "recover-dev-write.yml" ? "recover" : "bootstrap";
-      assert.deepEqual(Object.keys(workflow.jobs ?? {}), [jobName], `${file} has one recovery job`);
-      const job = workflow.jobs?.[jobName] as Job & {
-        environment?: { name: string; deployment: boolean };
-        if?: string;
-      };
-      assert.deepEqual(
-        job.environment,
-        { name: "admin-ops", deployment: false },
-        `${file} requires admin-ops`
-      );
-      assert.equal(job.if, "github.ref == 'refs/heads/main'", `${file} requires main`);
       if (file === "recover-dev-write.yml") {
+        assert.deepEqual(Object.keys(workflow.jobs ?? {}), ["authorize", "recover"]);
+        const approval = workflow.jobs?.authorize as Job & {
+          environment?: { name: string; deployment: boolean };
+          if?: string;
+        };
+        const recovery = workflow.jobs?.recover as Job & {
+          environment?: unknown;
+          if?: string;
+          needs?: string;
+        };
+        assert.equal(approval.if, "github.ref == 'refs/heads/main' && inputs.confirm == true");
+        assert.deepEqual(approval.environment, { name: "admin-ops", deployment: false });
+        assert.deepEqual(approval.permissions, {});
+        assert.equal(recovery.if, "github.ref == 'refs/heads/main' && inputs.confirm == true");
+        assert.equal(recovery.needs, "authorize");
+        assert.equal(recovery.environment, undefined);
         const manual = triggers.workflow_dispatch as {
           inputs: Record<string, { type: string; default: boolean; required: boolean }>;
         };
@@ -376,7 +380,24 @@ test("only approved entry, diagnostics and private operations expose manual disp
         );
         const source = await readFile(`${workflowDirectory}/${file}`, "utf8");
         assert.match(source, /inputs[.]confirm/);
+        assert.match(source, /needs: authorize/);
+        continue;
       }
+      assert.deepEqual(
+        Object.keys(workflow.jobs ?? {}),
+        ["bootstrap"],
+        `${file} may only bootstrap`
+      );
+      const job = workflow.jobs?.bootstrap as Job & {
+        environment?: { name: string; deployment: boolean };
+        if?: string;
+      };
+      assert.deepEqual(
+        job.environment,
+        { name: "admin-ops", deployment: false },
+        `${file} requires admin-ops`
+      );
+      assert.equal(job.if, "github.ref == 'refs/heads/main'", `${file} requires main`);
       continue;
     }
     if (kind === "operation") {
