@@ -1430,9 +1430,9 @@ jobs:
           if [ -z "$pr_number" ]; then
               pr_title="chore: ${COMMIT_MESSAGE#chore: }"
               if [ "$TASK_SOURCE_PRIVATE" = "false" ]; then
-                  pr_body="Automated task publication from ${SOURCE_REPOSITORY} project ${PROJECT}. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+                  pr_body="由公开仓库 ${SOURCE_REPOSITORY} 的 ${PROJECT} 项目自动发布任务输出。运行记录：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               else
-                  pr_body="Automated task publication from an approved private source. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+                  pr_body="由已批准的私有源自动发布任务输出。运行记录：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               fi
               pr_number="$(basename "$(gh pr create --repo "$TARGET_REPOSITORY" --base "$target_branch" --head "$branch" --title "$pr_title" --body "$pr_body")")"
           fi

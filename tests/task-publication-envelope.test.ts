@@ -219,6 +219,14 @@ test("task execution has no GitHub App writer and publication runs on a fresh pr
   );
   // A publication PR must never silently skip central CI or governance.
   assert.match(source, /Central governance dispatch failed for publication PR/);
+  assert.match(
+    source,
+    /pr_body="由公开仓库 .* 的 .* 项目自动发布任务输出。运行记录：\$\{GITHUB_SERVER_URL\}\/\$\{GITHUB_REPOSITORY\}\/actions\/runs\/\$\{GITHUB_RUN_ID\}"/
+  );
+  assert.match(
+    source,
+    /pr_body="由已批准的私有源自动发布任务输出。运行记录：\$\{GITHUB_SERVER_URL\}\/\$\{GITHUB_REPOSITORY\}\/actions\/runs\/\$\{GITHUB_RUN_ID\}"/
+  );
   assert.match(source, /Publication destination traverses a target repository symlink/);
   assert.match(source, /Publication destination contains an unsafe existing symlink/);
   const nestedGuard = source.indexOf('find "$target_dir" -type l -print -quit');
