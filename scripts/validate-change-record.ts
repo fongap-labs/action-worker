@@ -130,14 +130,14 @@ export function validatePullRequestBody(body: string): void {
   const visible = normalized.replace(/<!--[\s\S]*?-->/g, " ");
   const violations: number[] = [];
   let hasChineseProse = false;
-  let inFence = false;
+  let isInFence = false;
   for (const [index, line] of visible.split("\n").entries()) {
     const trimmed = line.trim();
     if (/^(?:\x60{3}|~~~)/.test(trimmed)) {
-      inFence = !inFence;
+      isInFence = !isInFence;
       continue;
     }
-    if (inFence || !trimmed) continue;
+    if (isInFence || !trimmed) continue;
     const prose = trimmed
       .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -154,7 +154,7 @@ export function validatePullRequestBody(body: string): void {
     if (/\p{L}/u.test(prose) && !containsHan(prose)) violations.push(index + 1);
   }
 
-  if (inFence) {
+  if (isInFence) {
     throw new CliError("::error::PR description contains an unclosed code fence.", 65);
   }
   if (!hasChineseProse || violations.length > 0) {
