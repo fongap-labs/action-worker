@@ -455,19 +455,20 @@ test("central PR intake reserves governance before dispatch", async () => {
   assert.equal(result.dispatched, 1);
 });
 
-test("central PR intake does not re-dispatch a failed verdict when only the control revision moved", async () => {
-  // A main push changes the control revision but not the PR head. The verdict for this head
-  // stands; re-dispatching it would cancel the central CI that is running for the same PR.
+test("central PR intake re-dispatches completed failures from an older control revision", async () => {
   const repository = "fongap-labs/example";
   const controlRepository = "fongap-labs/action-worker";
+  const currentControlSha = shaC;
+  const runPath = `repos/${controlRepository}/actions/runs/51`;
   const dispatched: number[] = [];
+  let runReads = 0;
 
   const result = await scanOpenPullRequests(
     { [repository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
         if (path.includes("/pulls?")) {
-          return [{ number: 31, head: { sha: shaA } }];
+          return [{ number: 31, author_association: "MEMBER", head: { sha: shaA } }];
         }
         if (path.endsWith(`/commits/${shaA}/status`)) {
           return attestFixtureResponseForPath(path, {
@@ -478,13 +479,86 @@ test("central PR intake does not re-dispatch a failed verdict when only the cont
             })),
           });
         }
+        if (path === runPath) {
+          runReads += 1;
+          return {
+            id: 51,
+            repository: { full_name: controlRepository },
+            path: ".github/workflows/handle-pr-dispatch.yml",
+            event: "repository_dispatch",
+            head_branch: "main",
+            head_sha: shaB,
+            status: "completed",
+            conclusion: "failure",
+          };
+        }
         throw new Error(`unexpected API path: ${path}`);
       },
     },
     async (_repository, pr) => {
       dispatched.push(pr);
     },
-    controlRepository
+    controlRepository,
+    undefined,
+    undefined,
+    "",
+    undefined,
+    currentControlSha
+  );
+
+  assert.deepEqual(dispatched, [31]);
+  assert.equal(runReads, 1);
+  assert.equal(result.dispatched, 1);
+  assert.equal(result.already_processed, 0);
+});
+
+test("central PR intake keeps a failed verdict from the current control revision processed", async () => {
+  const repository = "fongap-labs/example";
+  const controlRepository = "fongap-labs/action-worker";
+  const currentControlSha = shaC;
+  const runPath = `repos/${controlRepository}/actions/runs/52`;
+  const dispatched: number[] = [];
+
+  const result = await scanOpenPullRequests(
+    { [repository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        if (path.includes("/pulls?")) {
+          return [{ number: 32, author_association: "MEMBER", head: { sha: shaA } }];
+        }
+        if (path.endsWith(`/commits/${shaA}/status`)) {
+          return attestFixtureResponseForPath(path, {
+            statuses: ["PR Governance", "CI Evidence", "validate-merge"].map((context) => ({
+              context,
+              state: "failure",
+              target_url: `https://github.com/${controlRepository}/actions/runs/52`,
+            })),
+          });
+        }
+        if (path === runPath) {
+          return {
+            id: 52,
+            repository: { full_name: controlRepository },
+            path: ".github/workflows/handle-pr-dispatch.yml",
+            event: "repository_dispatch",
+            head_branch: "main",
+            head_sha: currentControlSha,
+            status: "completed",
+            conclusion: "failure",
+          };
+        }
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async (_repository, pr) => {
+      dispatched.push(pr);
+    },
+    controlRepository,
+    undefined,
+    undefined,
+    "",
+    undefined,
+    currentControlSha
   );
 
   assert.deepEqual(dispatched, []);
