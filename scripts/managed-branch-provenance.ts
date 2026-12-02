@@ -70,7 +70,9 @@ export async function resolveManagedBranchMerge(
   // Never infer trust from the commit subject alone: verify the claimed PR via
   // its own endpoint and require an exact, immutable merge SHA match.
   let fallbackPr: unknown;
-  if (associated.length === 0 && candidates.length === 0) {
+  if (candidates.length === 0) {
+    // The association endpoint may return an open PR for another target branch
+    // while omitting the already-merged PR. Only exact target-branch merges count.
     const hint = mergedPrNumberHint(commit);
     if (hint !== null) {
       fallbackPr = await reader.get(`repos/${repository}/pulls/${hint}`);
