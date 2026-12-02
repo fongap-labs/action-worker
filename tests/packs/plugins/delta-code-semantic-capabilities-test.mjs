@@ -169,7 +169,7 @@ test('semantic selection stays native, optional and no less secure than legacy r
   const architecture = readTargetText('packages', 'delta-code', 'ARCHITECTURE.md')
   assert.match(routing, /keyword-based hint, not authority/)
   assert.match(guidance, /not just keyword route hints/)
-  assert.match(architecture, /No second runtime/)
+  assert.match(architecture, /\u4E0D\u5B9E\u73B0\u7B2C\u4E8C\u5957 Agent Runtime/)
   const quality = queryCodingCapabilities({ action: 'get', id: 'verified-experience' })
   assert.deepEqual(quality.skills, ['code-experience-review'])
   assert.ok(quality.capabilities[0].intent.includes('verified') ||
