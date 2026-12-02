@@ -276,7 +276,7 @@ test("known compatibility declarations require review after expiry rather than a
 
 test("agent guide proposals preserve project rules and change only drifted generated guides", () => {
   const central =
-    "# AGENTS\n\n## Common rules\n\nCurrent rules.\n\n## Repository rules\n\nControl.";
+    "# 智能体指南\n\n## 通用规则\n\nCurrent rules.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl.";
   const branchPolicy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
   const rules = "- Product boundary.";
   const previous = renderAgentGuide(
