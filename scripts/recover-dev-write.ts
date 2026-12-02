@@ -118,6 +118,45 @@ async function verifyIncidentApproval(
   }
 }
 
+
+async function verifyGovernanceFix(
+  reader: { get(path: string): Promise<unknown> },
+  recovery: Record<string, unknown>,
+  controlRepository: string
+): Promise<void> {
+  const prNumber = getJsonNumber(recovery, "fix_pr_number");
+  const runId = getJsonNumber(recovery, "fix_run_id");
+  const pull = await reader.get("repos/" + controlRepository + "/pulls/" + prNumber);
+  const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : undefined;
+  const base = isJsonRecord(pull) && isJsonRecord(pull.base) ? pull.base : undefined;
+  const mergedAt = Date.parse(getJsonString(pull, "merged_at"));
+  const run = await reader.get("repos/" + controlRepository + "/actions/runs/" + runId);
+  if (
+    !isJsonRecord(pull) ||
+    !head ||
+    !base ||
+    getJsonNumber(pull, "number") !== prNumber ||
+    pull.state !== "closed" ||
+    pull.merged !== true ||
+    getJsonString(base, "ref") !== "main" ||
+    getJsonString(head.repo, "full_name") !== controlRepository ||
+    !Number.isFinite(mergedAt) ||
+    !isJsonRecord(run) ||
+    getJsonNumber(run, "id") !== runId ||
+    getJsonString(run.repository, "full_name") !== controlRepository ||
+    getJsonString(run, "path") !== ".github/workflows/validate-ci.yml" ||
+    getJsonString(run, "head_branch") !== getJsonString(head, "ref") ||
+    getJsonString(run, "head_sha") !== getJsonString(head, "sha") ||
+    getJsonString(run, "event") !== "pull_request" ||
+    getJsonString(run, "status") !== "completed" ||
+    getJsonString(run, "conclusion") !== "success" ||
+    getJsonNumber(run, "run_attempt") !== 1 ||
+    Date.parse(getJsonString(run, "created_at")) > mergedAt
+  ) {
+    throw new CliError("The approved governance fix is not merged with a successful CI run.", 65);
+  }
+}
+
 function assertSuccessfulReceipt(
   status: unknown,
   expectedDescription: string,
@@ -249,6 +288,7 @@ async function main(): Promise<void> {
     throw new CliError("Recovery must run once from the protected Action Worker main branch.", 65);
   }
   await verifyIncidentApproval(reader, recovery);
+  await verifyGovernanceFix(reader, recovery, controlRepository);
   await assertNoOpenManagedWriteIncidents(reader, repository, "dev");
 
   const branch = await reader.get("repos/" + repository + "/branches/dev");
