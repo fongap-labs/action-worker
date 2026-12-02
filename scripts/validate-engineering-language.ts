@@ -819,7 +819,7 @@ export async function validateEngineeringDiff(
     }
     const violation = engineeringLineViolation(path, line, templateComments);
     if (violation) {
-      console.log(`::error file=${path}::${violation}`);
+      console.log(`::error file=${path}::${path}: ${violation}`);
       failures += 1;
     }
   }
