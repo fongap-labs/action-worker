@@ -60,25 +60,47 @@ function expectedRunTitle(identity: PrivateCiIdentity): string {
   return `${lane}-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`;
 }
 
-function matchesWorkflowPath(value: string): boolean {
-  return value === workflowPath || value.startsWith(`${workflowPath}@`);
+function matchingPullRequest(value: unknown, identity: PrivateCiIdentity): boolean {
+  const pullRequests = getJsonArray(value, "pull_requests");
+  if (pullRequests.length === 0) return true;
+  return pullRequests.some((pull) => {
+    if (!isJsonRecord(pull) || !isJsonRecord(pull.head) || !isJsonRecord(pull.base)) return false;
+    return (
+      getJsonNumber(pull, "number") === identity.prNumber &&
+      getJsonString(pull.head, "sha") === identity.headSha &&
+      getJsonString(pull.head, "ref") === identity.headBranch &&
+      getJsonString(pull.base, "sha") === identity.baseSha &&
+      (identity.targetBranch === undefined ||
+        getJsonString(pull.base, "ref") === identity.targetBranch)
+    );
+  });
 }
 
-function matchingRun(value: unknown, identity: PrivateCiIdentity): boolean {
+function matchingRun(value: unknown, identity: PrivateCiIdentity, defaultBranch: string): boolean {
   if (!isJsonRecord(value)) return false;
   const repo = value.repository;
   const repoId = getJsonNumber(repo, "id");
+  const name = getJsonString(value, "name");
+  const displayTitle = getJsonString(value, "display_title");
+  const path = getJsonString(value, "path");
+  const expected = expectedRunTitle(identity);
+  const pathMatches =
+    path === workflowPath ||
+    path === `${workflowPath}@${defaultBranch}` ||
+    path === `${workflowPath}@refs/heads/${defaultBranch}`;
   return (
     isJsonRecord(repo) &&
     getJsonString(repo, "full_name") === identity.repository &&
     repoId > 0 &&
-    getJsonString(value, "name") === workflowName &&
+    name === workflowName &&
     getJsonNumber(value, "workflow_id") > 0 &&
-    matchesWorkflowPath(getJsonString(value, "path")) &&
+    pathMatches &&
     getJsonString(value, "event") === "pull_request_target" &&
+    shaPattern.test(getJsonString(value, "head_sha")) &&
     getJsonNumber(value, "id") > 0 &&
     Number.isSafeInteger(getJsonNumber(value, "id")) &&
-    getJsonString(value, "display_title") === expectedRunTitle(identity)
+    displayTitle === expected &&
+    matchingPullRequest(value, identity)
   );
 }
 
@@ -91,11 +113,15 @@ function expectedJobNames(identity: PrivateCiIdentity): Set<string> {
   ]);
 }
 
+type SelectedPrivateCiRun = VerifiedPrivateCi & { runHeadSha: string };
+
 function selectSuccessfulPrivateCiRun(
   identity: PrivateCiIdentity,
-  runsResponse: unknown
-): VerifiedPrivateCi {
+  runsResponse: unknown,
+  defaultBranch: string
+): SelectedPrivateCiRun {
   assertIdentity(identity);
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(defaultBranch)) fail();
   if (!isJsonRecord(runsResponse) || !Array.isArray(runsResponse.workflow_runs)) fail();
   const runs = getJsonArray(runsResponse, "workflow_runs");
   if (
@@ -106,7 +132,7 @@ function selectSuccessfulPrivateCiRun(
   ) {
     fail();
   }
-  const matches = runs.filter((run) => matchingRun(run, identity));
+  const matches = runs.filter((run) => matchingRun(run, identity, defaultBranch));
   if (matches.length === 0) throw new PrivateCiPendingError();
   const run = matches.sort((a, b) => getJsonNumber(b, "id") - getJsonNumber(a, "id"))[0];
   if (!isJsonRecord(run)) fail();
@@ -115,17 +141,19 @@ function selectSuccessfulPrivateCiRun(
   if (status !== "completed" || getJsonString(run, "conclusion") !== "success") fail();
   const runId = getJsonNumber(run, "id");
   const runAttempt = getJsonNumber(run, "run_attempt");
-  if (!Number.isSafeInteger(runAttempt) || runAttempt < 1) fail();
+  const runHeadSha = getJsonString(run, "head_sha");
+  if (!Number.isSafeInteger(runAttempt) || runAttempt < 1 || !shaPattern.test(runHeadSha)) fail();
 
-  return { runId, runAttempt };
+  return { runId, runAttempt, runHeadSha };
 }
 
 export function verifyPrivateCiEvidence(
   identity: PrivateCiIdentity,
   runsResponse: unknown,
-  jobsResponse: unknown
+  jobsResponse: unknown,
+  defaultBranch = "main"
 ): VerifiedPrivateCi {
-  const { runId, runAttempt } = selectSuccessfulPrivateCiRun(identity, runsResponse);
+  const { runId, runAttempt } = selectSuccessfulPrivateCiRun(identity, runsResponse, defaultBranch);
   if (!isJsonRecord(jobsResponse)) fail();
   const jobs = getJsonArray(jobsResponse, "jobs");
   if (
@@ -372,16 +400,35 @@ export async function fetchAndVerifyPrivateCiEvidence(
 ): Promise<VerifiedPrivateCi> {
   assertIdentity(identity);
   const repo = identity.repository;
+  const repository = await reader.get(`repos/${repo}`);
+  if (!isJsonRecord(repository)) fail();
+  const defaultBranch = getJsonString(repository, "default_branch");
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(defaultBranch)) fail();
   if (!(await hasApprovedPrivateCiCaller(reader, repo, identity.baseSha))) fail();
 
+  const defaultBranchInfo = await reader.get(`repos/${repo}/branches/${defaultBranch}`);
+  if (!isJsonRecord(defaultBranchInfo) || !isJsonRecord(defaultBranchInfo.commit)) fail();
+  const defaultBranchSha = getJsonString(defaultBranchInfo.commit, "sha");
+  if (!shaPattern.test(defaultBranchSha)) fail();
+  if (!(await hasApprovedPrivateCiCaller(reader, repo, defaultBranchSha))) fail();
+
+  // pull_request_target runs execute the default-branch workflow. Their run
+  // metadata is not the PR head identity, so bind the run through its title,
+  // workflow path, associated PR (when exposed), and approved workflow refs.
   const runs = await reader.get(
     `repos/${repo}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&per_page=100`
   );
-  const { runId } = selectSuccessfulPrivateCiRun(identity, runs);
+  const selected = selectSuccessfulPrivateCiRun(identity, runs, defaultBranch);
+  if (
+    selected.runHeadSha !== defaultBranchSha &&
+    !(await hasApprovedPrivateCiCaller(reader, repo, selected.runHeadSha))
+  ) {
+    fail();
+  }
   const jobs = await reader.get(
-    `repos/${repo}/actions/runs/${runId}/jobs?per_page=100&filter=latest`
+    `repos/${repo}/actions/runs/${selected.runId}/jobs?per_page=100&filter=latest`
   );
-  return verifyPrivateCiEvidence(identity, runs, jobs);
+  return verifyPrivateCiEvidence(identity, runs, jobs, defaultBranch);
 }
 
 export type NativePrivateCiRequest = {
