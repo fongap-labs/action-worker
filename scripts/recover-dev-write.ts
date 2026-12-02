@@ -176,17 +176,25 @@ function assertSuccessfulReceipt(
   context: string
 ): void {
   const createdAt = Date.parse(getJsonString(status, "created_at"));
-  if (
-    !isJsonRecord(status) ||
-    getJsonString(status, "context") !== context ||
-    getJsonString(status, "state") !== "success" ||
-    originalStatusDescription(status) !== expectedDescription ||
-    getJsonString(status, "target_url") !== targetUrl ||
-    !Number.isFinite(createdAt) ||
-    createdAt > mergedAt ||
-    statusRunAttempt(status) !== 1
-  ) {
-    throw new CliError("Historical signed status does not match the approved merge.", 65);
+  const failures = [
+    !isJsonRecord(status) && "status_missing",
+    getJsonString(status, "context") !== context && "context",
+    getJsonString(status, "state") !== "success" && "state",
+    originalStatusDescription(status) !== expectedDescription && "description",
+    getJsonString(status, "target_url") !== targetUrl && "target_url",
+    !Number.isFinite(createdAt) && "created_at",
+    Number.isFinite(createdAt) && createdAt > mergedAt && "created_after_merge",
+    statusRunAttempt(status) !== 1 && "run_attempt",
+  ].filter((failure): failure is string => Boolean(failure));
+  if (failures.length > 0) {
+    throw new CliError(
+      "Historical " +
+        context +
+        " status did not match the approved merge (" +
+        failures.join(", ") +
+        ").",
+      65
+    );
   }
 }
 
