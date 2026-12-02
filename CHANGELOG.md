@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 按 GitHub Actions 的 `run-name` 运行标识匹配私有 CI 结果，避免已成功的 Windows/Linux 验证长期停留在 pending。
+
 - 修复: 强化 pull_request_target 私有 CI 证据校验，绑定 PR 快照并核验默认分支调用文件。
 
 - 修复: 将固定的 `en` / `zh` locale 接口键映射到两种受支持语言，并排除测试快照和预期输出，避免目录误判及受保护内容误报。

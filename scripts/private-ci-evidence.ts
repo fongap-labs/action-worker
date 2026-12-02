@@ -15,7 +15,6 @@ import { CliError } from "./runtime-command.ts";
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const workflowPath = ".github/workflows/private-source-ci.yml";
-const workflowName = "Private source CI";
 const prefix = "Private source verification / ";
 
 export type PrivateCiIdentity = {
@@ -80,7 +79,8 @@ function matchingRun(value: unknown, identity: PrivateCiIdentity, defaultBranch:
   if (!isJsonRecord(value)) return false;
   const repo = value.repository;
   const repoId = getJsonNumber(repo, "id");
-  const name = getJsonString(value, "name");
+  // GitHub exposes the workflow run-name override in the REST `name` field.
+  const runName = getJsonString(value, "name");
   const displayTitle = getJsonString(value, "display_title");
   const path = getJsonString(value, "path");
   const expected = expectedRunTitle(identity);
@@ -92,7 +92,7 @@ function matchingRun(value: unknown, identity: PrivateCiIdentity, defaultBranch:
     isJsonRecord(repo) &&
     getJsonString(repo, "full_name") === identity.repository &&
     repoId > 0 &&
-    name === workflowName &&
+    runName === expected &&
     getJsonNumber(value, "workflow_id") > 0 &&
     pathMatches &&
     getJsonString(value, "event") === "pull_request_target" &&
