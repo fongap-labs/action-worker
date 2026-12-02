@@ -956,6 +956,84 @@ test("intake routes trusted dev PRs only when a private base has its approved ca
   assert.equal(result.blocked_unauthorized, 2);
 });
 
+test("dev intake preserves revalidation of failures from an older control revision", async () => {
+  const repository = "fongap-labs/example";
+  const control = "fongap-labs/action-worker";
+  const statusPath = `repos/${repository}/commits/${shaA}/status`;
+  const governanceRunPath = `repos/${control}/actions/runs/55`;
+  const evidenceRunPath = `repos/${control}/actions/runs/56`;
+  const pull = {
+    number: 8,
+    author_association: "MEMBER",
+    base: { ref: "dev", sha: shaB, repo: { full_name: repository, private: false } },
+    head: { ref: "fix/task", sha: shaA, repo: { full_name: repository } },
+  };
+  const failed = {
+    statuses: [
+      {
+        context: "Dev PR Governance",
+        state: "failure",
+        target_url: `https://github.com/${control}/actions/runs/55`,
+      },
+      {
+        context: "Dev CI Evidence",
+        state: "failure",
+        target_url: `https://github.com/${control}/actions/runs/56`,
+      },
+      {
+        context: "validate-merge-dev",
+        state: "failure",
+        target_url: `https://github.com/${control}/actions/runs/55`,
+      },
+    ],
+  };
+  const run = (id: number, path: string) => ({
+    id,
+    repository: { full_name: control },
+    path,
+    event: "repository_dispatch",
+    head_branch: "main",
+    head_sha: shaB,
+    status: "completed",
+    conclusion: "failure",
+  });
+  const dispatched: number[] = [];
+  const reserved: string[] = [];
+
+  const result = await scanOpenPullRequests(
+    { [repository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        if (path.includes("/pulls?")) return [pull];
+        if (path === statusPath) return attestFixtureResponseForPath(path, failed);
+        if (path === governanceRunPath) {
+          return run(55, ".github/workflows/handle-pr-dispatch.yml");
+        }
+        if (path === evidenceRunPath) {
+          return run(56, ".github/workflows/central-ci-dispatch.yml");
+        }
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async (_repository, pr) => {
+      dispatched.push(pr);
+    },
+    control,
+    undefined,
+    async (_repository, _sha, context) => {
+      reserved.push(context);
+    },
+    "",
+    undefined,
+    shaC
+  );
+
+  assert.deepEqual(dispatched, [8]);
+  assert.deepEqual(reserved, ["Dev PR Governance"]);
+  assert.equal(result.dispatched, 1);
+  assert.equal(result.already_processed, 0);
+});
+
 test("dev intake retries only an attested old central CI dispatch failure", async () => {
   const repository = "fongap-labs/example";
   const control = "fongap-labs/action-worker";

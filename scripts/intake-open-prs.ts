@@ -212,7 +212,10 @@ async function needsDispatch(
   currentTitle: string,
   targetBranch = "main",
   currentControlSha = ""
-): Promise<"dispatch" | "in-flight" | "processed"> {
+): Promise<{
+  action: "dispatch" | "in-flight" | "processed";
+  isStaleControlFailure: boolean;
+}> {
   const contract = loadGateContract();
   const contexts = gateContextsForBranch(contract, targetBranch);
   const governance = statuses.get(contexts.pr_governance);
@@ -230,7 +233,7 @@ async function needsDispatch(
     const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
     const runStatus = isJsonRecord(run) && typeof run.status === "string" ? run.status : "";
     if (["queued", "in_progress", "pending", "waiting", "requested"].includes(runStatus)) {
-      return "in-flight";
+      return { action: "in-flight", isStaleControlFailure: false };
     }
     // Only a run that carries out a verdict counts. A reservation written by an intake run names
     // that intake run, and a cancelled intake run must let its reservation expire and be retried.
@@ -244,15 +247,15 @@ async function needsDispatch(
     }
   }
   if (facts.some((item) => item.state === "pending" && pendingLeaseActive(item))) {
-    return "in-flight";
+    return { action: "in-flight", isStaleControlFailure: false };
   }
   // A cancelled verdict run was stopped on purpose, usually by a newer dispatch for the same PR.
   // Retrying it here would cancel the job that is running for this head, so the head is left alone.
   if (cancelledPendingRun.size > 0) {
-    return "processed";
+    return { action: "processed", isStaleControlFailure: false };
   }
   if (pendingRunIds.length > 0) {
-    return "dispatch";
+    return { action: "dispatch", isStaleControlFailure: false };
   }
 
   // A PR title can change without changing its head SHA. Successful and title-bound failure
@@ -264,7 +267,7 @@ async function needsDispatch(
       (fingerprintPrefix && fingerprintPrefix !== expectedPrefix) ||
       (governance.state === "success" && !fingerprintPrefix)
     ) {
-      return "dispatch";
+      return { action: "dispatch", isStaleControlFailure: false };
     }
   }
 
@@ -298,14 +301,14 @@ async function needsDispatch(
         )
       ).every(Boolean)
     ) {
-      return "dispatch";
+      return { action: "dispatch", isStaleControlFailure: true };
     }
   }
 
   if (governance && evidence && mergeGate) {
-    return "processed";
+    return { action: "processed", isStaleControlFailure: false };
   }
-  return "dispatch";
+  return { action: "dispatch", isStaleControlFailure: false };
 }
 
 function isMissingManifest(error: unknown): boolean {
@@ -622,7 +625,7 @@ export async function scanOpenPullRequests(
           repository,
           pull.headSha
         );
-        let action = await needsDispatch(
+        const dispatchDecision = await needsDispatch(
           statuses,
           reader,
           controlRepository,
@@ -630,6 +633,7 @@ export async function scanOpenPullRequests(
           "dev",
           currentControlSha
         );
+        let action = dispatchDecision.action;
         const governance = statuses.get("Dev PR Governance");
         const evidence = statuses.get("Dev CI Evidence");
         const gate = statuses.get("validate-merge-dev");
@@ -673,7 +677,11 @@ export async function scanOpenPullRequests(
             }
           }
         }
-        if (action !== "in-flight" && governance?.state === "failure") {
+        if (
+          action !== "in-flight" &&
+          !dispatchDecision.isStaleControlFailure &&
+          governance?.state === "failure"
+        ) {
           action = "processed";
           if (gate?.state === "failure" && gate.run_id === governance.run_id) {
             const run = await reader.get(
@@ -740,7 +748,7 @@ export async function scanOpenPullRequests(
         repository,
         pull.headSha
       );
-      const governanceAction = await needsDispatch(
+      const dispatchDecision = await needsDispatch(
         statuses,
         reader,
         controlRepository,
@@ -748,6 +756,7 @@ export async function scanOpenPullRequests(
         "main",
         currentControlSha
       );
+      const governanceAction = dispatchDecision.action;
       if (governanceAction === "in-flight") {
         result.in_flight += 1;
         continue;
