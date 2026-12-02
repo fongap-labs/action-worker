@@ -1,0 +1,359 @@
+import { readFileSync } from "node:fs";
+import {
+  ciEvidenceWorkflowPaths,
+  hasVerifiedCiEvidence,
+  prGateWorkflowPaths,
+  trustedControlRunId,
+} from "./ci-evidence.ts";
+import { requireToken } from "./control-token.ts";
+import {
+  devGovernanceReceipt,
+  type PrCiScope,
+  prCiScopeDescription,
+} from "./ci-scope-receipt.ts";
+import {
+  getJsonArray,
+  getJsonNumber,
+  getJsonString,
+  isJsonRecord,
+  statusAwareReader,
+} from "./github-api.ts";
+import { assertTrustedDevWrite } from "./dev-write-guard.ts";
+import { verifyDevSquashCommit } from "./dev-merge-admission.ts";
+import { incidentTitle, assertNoOpenManagedWriteIncidents } from "./main-write-incidents.ts";
+import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
+import { CliError, handleError, isMain } from "./runtime-command.ts";
+import {
+  latestAttestedStatus,
+  originalStatusDescription,
+  signedStatusDescription,
+  statusRunAttempt,
+} from "./status-attestation.ts";
+import { postGithubCommitStatus } from "./status-write-retry.ts";
+
+const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
+const shaPattern = /^[0-9a-f]{40}$/;
+const trustedAssociations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const governanceContexts = ["Dev PR Governance", "validate-merge-dev"] as const;
+const recoveryWorkflow = ".github/workflows/recover-dev-write.yml";
+
+function recoveryPolicy(): Record<string, unknown> {
+  const value: unknown = JSON.parse(
+    readFileSync("policies/dev-write-recoveries.json", "utf8")
+  );
+  const entries = isJsonRecord(value) ? value.recoveries : undefined;
+  if (
+    !isJsonRecord(value) ||
+    value.schema_version !== 1 ||
+    !Array.isArray(entries) ||
+    entries.length !== 1 ||
+    !isJsonRecord(entries[0])
+  ) {
+    throw new CliError("Invalid approved dev write recovery policy.", 65);
+  }
+  return entries[0];
+}
+
+function approvedComment(
+  comment: unknown,
+  includes: readonly string[]
+): boolean {
+  if (
+    !isJsonRecord(comment) ||
+    !trustedAssociations.has(getJsonString(comment, "author_association").toUpperCase())
+  ) {
+    return false;
+  }
+  const body = getJsonString(comment, "body");
+  return includes.every((part) => body.includes(part));
+}
+
+async function verifyIncidentApproval(
+  reader: { get(path: string): Promise<unknown> },
+  recovery: Record<string, unknown>
+): Promise<void> {
+  const repository = getJsonString(recovery, "repository");
+  const sha = getJsonString(recovery, "write_sha");
+  const issueNumber = getJsonNumber(recovery, "incident_number");
+  const auditRunId = getJsonNumber(recovery, "incident_audit_run_id");
+  const fixPrNumber = getJsonNumber(recovery, "fix_pr_number");
+  const fixRunId = getJsonNumber(recovery, "fix_run_id");
+  const issue = await reader.get("repos/" + repository + "/issues/" + issueNumber);
+  if (
+    !isJsonRecord(issue) ||
+    getJsonNumber(issue, "number") !== issueNumber ||
+    getJsonString(issue, "title") !== incidentTitle(sha, "dev") ||
+    !getJsonString(issue, "body").includes(repository + "@" + sha) ||
+    !getJsonString(issue, "body").includes("/runs/" + auditRunId)
+  ) {
+    throw new CliError("Approved development incident does not match the recovery target.", 65);
+  }
+  const response = await reader.get(
+    "repos/" + repository + "/issues/" + issueNumber + "/comments?per_page=100"
+  );
+  if (!Array.isArray(response)) {
+    throw new CliError("Cannot verify development incident approval comments.", 65);
+  }
+  const comments = response.filter(isJsonRecord);
+  const approval = comments.find((comment) =>
+    approvedComment(comment, [
+      "维护者审阅结论",
+      "PR #" + getJsonNumber(recovery, "pr_number"),
+      "action-worker#" + fixPrNumber,
+      "#" + fixRunId,
+      "批准解决本事件",
+    ])
+  );
+  const resolution = comments.find(
+    (comment) =>
+      approvedComment(comment, []) &&
+      getJsonString(comment, "body").trim() === "/resolve"
+  );
+  if (
+    !approval ||
+    !resolution ||
+    getJsonString(approval.user, "login") !== getJsonString(resolution.user, "login")
+  ) {
+    throw new CliError("A trusted maintainer approval and matching /resolve are required.", 65);
+  }
+}
+
+function assertSuccessfulReceipt(
+  status: unknown,
+  expectedDescription: string,
+  targetUrl: string,
+  mergedAt: number,
+  context: string
+): void {
+  const createdAt = Date.parse(getJsonString(status, "created_at"));
+  if (
+    !isJsonRecord(status) ||
+    getJsonString(status, "context") !== context ||
+    getJsonString(status, "state") !== "success" ||
+    originalStatusDescription(status) !== expectedDescription ||
+    getJsonString(status, "target_url") !== targetUrl ||
+    !Number.isFinite(createdAt) ||
+    createdAt > mergedAt ||
+    statusRunAttempt(status) !== 1
+  ) {
+    throw new CliError("Historical signed status does not match the approved merge.", 65);
+  }
+}
+
+async function verifyFailedAdmissionPublisher(
+  reader: { get(path: string): Promise<unknown> },
+  runId: number,
+  expectedUrl: string,
+  controlRepository: string,
+  statusCreatedAt: number
+): Promise<void> {
+  const run = await reader.get("repos/" + controlRepository + "/actions/runs/" + runId);
+  const runStarted = Date.parse(getJsonString(run, "run_started_at"));
+  const runUpdated = Date.parse(getJsonString(run, "updated_at"));
+  if (
+    !isJsonRecord(run) ||
+    getJsonNumber(run, "id") !== runId ||
+    getJsonString(run.repository, "full_name") !== controlRepository ||
+    getJsonString(run, "path") !== ".github/workflows/handle-pr-dispatch.yml" ||
+    !prGateWorkflowPaths.includes(getJsonString(run, "path")) ||
+    getJsonString(run, "head_branch") !== "main" ||
+    getJsonString(run, "event") !== "repository_dispatch" ||
+    getJsonString(run, "status") !== "completed" ||
+    getJsonString(run, "conclusion") !== "failure" ||
+    getJsonNumber(run, "run_attempt") !== 1 ||
+    trustedControlRunId(expectedUrl, controlRepository) !== runId ||
+    !Number.isFinite(runStarted) ||
+    !Number.isFinite(runUpdated) ||
+    statusCreatedAt < runStarted - 120_000 ||
+    statusCreatedAt > runUpdated + 120_000
+  ) {
+    throw new CliError("Historical governance publisher is not the approved failed run.", 65);
+  }
+
+  const response = await reader.get(
+    "repos/" + controlRepository + "/actions/runs/" + runId + "/jobs?per_page=100"
+  );
+  const jobs = getJsonArray(response, "jobs").filter(isJsonRecord);
+  const failedSteps = jobs.flatMap((job) =>
+    getJsonArray(job, "steps")
+      .filter(
+        (step) =>
+          isJsonRecord(step) &&
+          getJsonString(step, "conclusion") === "failure"
+      )
+      .map((step) => ({
+        job: getJsonString(job, "name"),
+        step: getJsonString(step, "name"),
+      }))
+  );
+  if (
+    failedSteps.length !== 1 ||
+    failedSteps[0].job !== "PR Governance" ||
+    failedSteps[0].step !== "Verify dev merge admission without write access"
+  ) {
+    throw new CliError("Historical gate run failed outside the reviewed status-readback step.", 65);
+  }
+}
+
+async function main(): Promise<void> {
+  const controlRepository = process.env.GITHUB_REPOSITORY ?? "";
+  if (
+    controlRepository !== "fongap-labs/action-worker" ||
+    process.env.DEV_WRITE_RECOVERY_CONFIRM !== "true"
+  ) {
+    throw new CliError("Recovery requires the confirmed Action Worker workflow on main.", 77);
+  }
+  const runId = Number(process.env.GITHUB_RUN_ID ?? "");
+  const runUrl = process.env.DEV_WRITE_RECOVERY_RUN_URL ?? "";
+  if (
+    !Number.isSafeInteger(runId) ||
+    runId < 1 ||
+    runUrl !== "https://github.com/" + controlRepository + "/actions/runs/" + runId
+  ) {
+    throw new CliError("Invalid dev write recovery publisher.", 65);
+  }
+  const recovery = recoveryPolicy();
+  const repository = getJsonString(recovery, "repository");
+  const writeSha = getJsonString(recovery, "write_sha");
+  const baseSha = getJsonString(recovery, "base_sha");
+  const headSha = getJsonString(recovery, "head_sha");
+  const mergeSha = getJsonString(recovery, "merge_sha");
+  const prNumber = getJsonNumber(recovery, "pr_number");
+  const ciRunId = getJsonNumber(recovery, "ci_run_id");
+  const gateRunId = getJsonNumber(recovery, "gate_run_id");
+  if (
+    !repositoryPattern.test(repository) ||
+    ![writeSha, baseSha, headSha, mergeSha].every((sha) => shaPattern.test(sha)) ||
+    ![prNumber, ciRunId, gateRunId].every((value) => Number.isSafeInteger(value) && value > 0)
+  ) {
+    throw new CliError("Invalid fixed dev write recovery identity.", 65);
+  }
+
+  const statusToken = requireToken("status");
+  const reader = statusAwareReader(
+    process.env.GITHUB_API_URL ?? "https://api.github.com",
+    requireToken("control"),
+    statusToken
+  );
+  await verifyIncidentApproval(reader, recovery);
+  await assertNoOpenManagedWriteIncidents(reader, repository, "dev");
+
+  const branch = await reader.get("repos/" + repository + "/branches/dev");
+  if (!isJsonRecord(branch) || getJsonString(branch.commit, "sha") !== writeSha) {
+    throw new CliError("The approved dev recovery target is no longer the current branch tip.", 75);
+  }
+  const pull = await reader.get("repos/" + repository + "/pulls/" + prNumber);
+  const mergedAt = Date.parse(getJsonString(pull, "merged_at"));
+  const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
+  if (
+    !isJsonRecord(pull) ||
+    getJsonNumber(pull, "number") !== prNumber ||
+    pull.state !== "closed" ||
+    pull.merged !== true ||
+    getJsonString(pull.base, "ref") !== "dev" ||
+    getJsonString(pull.base.repo, "full_name") !== repository ||
+    getJsonString(pull.head.repo, "full_name") !== repository ||
+    getJsonString(pull.head, "sha") !== headSha ||
+    getJsonString(pull.merge_commit_sha) !== writeSha ||
+    !Number.isFinite(mergedAt) ||
+    !title
+  ) {
+    throw new CliError("Merged PR identity does not match the approved dev write.", 65);
+  }
+  const scope: PrCiScope = {
+    repository,
+    prNumber,
+    targetBranch: "dev",
+    baseSha,
+    headSha,
+    mergeSha,
+  };
+  const description = prCiScopeDescription(scope);
+  const headStatuses = await reader.get("repos/" + repository + "/commits/" + headSha + "/status");
+  const ciStatus = latestAttestedStatus(headStatuses, {
+    repository,
+    sha: headSha,
+    context: "Dev CI Evidence",
+  });
+  const ciUrl = "https://github.com/" + controlRepository + "/actions/runs/" + ciRunId;
+  assertSuccessfulReceipt(ciStatus, description, ciUrl, mergedAt, "Dev CI Evidence");
+  if (
+    !(await hasVerifiedCiEvidence(reader, headStatuses, {
+      controlRepository,
+      targetRepository: repository,
+      targetSha: headSha,
+      expectedPrScope: scope,
+      workflowPaths: ciEvidenceWorkflowPaths,
+      runAttempts: 1,
+    }))
+  ) {
+    throw new CliError("Original successful CI does not verify against the immutable PR scope.", 65);
+  }
+
+  const governanceDescription = devGovernanceReceipt(scope, prTitleFingerprint(title));
+  const gateUrl = "https://github.com/" + controlRepository + "/actions/runs/" + gateRunId;
+  for (const context of governanceContexts) {
+    const status = latestAttestedStatus(headStatuses, {
+      repository,
+      sha: headSha,
+      context,
+    });
+    assertSuccessfulReceipt(status, governanceDescription, gateUrl, mergedAt, context);
+  }
+  const gateStatus = latestAttestedStatus(headStatuses, {
+    repository,
+    sha: headSha,
+    context: governanceContexts[0],
+  });
+  await verifyFailedAdmissionPublisher(
+    reader,
+    gateRunId,
+    gateUrl,
+    controlRepository,
+    Date.parse(getJsonString(gateStatus, "created_at"))
+  );
+
+  const commit = await reader.get("repos/" + repository + "/git/commits/" + writeSha);
+  if (
+    !isJsonRecord(commit) ||
+    getJsonString(commit, "sha") !== writeSha ||
+    !Array.isArray(commit.parents) ||
+    commit.parents.length !== 1 ||
+    getJsonString(commit.parents[0], "sha") !== baseSha
+  ) {
+    throw new CliError("Approved squash commit does not match its recorded base.", 65);
+  }
+  await assertTrustedDevWrite(reader, repository, baseSha, controlRepository);
+  await verifyDevSquashCommit(reader, scope, writeSha);
+
+  const writeStatuses = await reader.get(
+    "repos/" + repository + "/commits/" + writeSha + "/status"
+  );
+  const priorReceipt = latestAttestedStatus(writeStatuses, {
+    repository,
+    sha: writeSha,
+    context: "Dev Merge Receipt",
+  });
+  if (priorReceipt?.state === "success") {
+    throw new CliError("A successful Dev Merge Receipt already exists; recovery is unnecessary.", 65);
+  }
+
+  const status = {
+    repository,
+    sha: writeSha,
+    state: "success" as const,
+    context: "Dev Write Guard",
+    description,
+    targetUrl: runUrl,
+  };
+  await postGithubCommitStatus({
+    ...status,
+    token: statusToken,
+    description: signedStatusDescription(status),
+  });
+  console.log("Approved historical Dev Write Guard recovered for " + repository + "@" + writeSha);
+}
+
+if (isMain(import.meta.url)) {
+  main().catch(handleError);
+}
