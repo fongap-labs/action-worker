@@ -383,7 +383,11 @@ test("only approved entry, diagnostics and private operations expose manual disp
         assert.match(source, /needs: authorize/);
         continue;
       }
-      assert.deepEqual(Object.keys(workflow.jobs ?? {}), ["bootstrap"], `${file} may only bootstrap`);
+      assert.deepEqual(
+        Object.keys(workflow.jobs ?? {}),
+        ["bootstrap"],
+        `${file} may only bootstrap`
+      );
       const job = workflow.jobs?.bootstrap as Job & {
         environment?: { name: string; deployment: boolean };
         if?: string;
