@@ -41,7 +41,7 @@ const classes = {
   // Approved manual-only operations that mutate production Worker Secrets.
   operation: ["ai-gateway-ops.yml"],
   // Protected, manual-only recovery; no repository_dispatch bypass of explicit confirmation.
-  recovery: ["status-signing-recovery.yml"],
+  recovery: ["status-signing-recovery.yml", "recover-dev-write.yml"],
   // Explicit maintainer approval for branch initialization or transfer; never merges code.
   branchAuthorization: ["authorize-branch-transfer.yml"],
   // Automatic read-only audit plus an isolated, explicitly authorized manual proposal lane.
@@ -349,12 +349,9 @@ test("only approved entry, diagnostics and private operations expose manual disp
     }
     if (kind === "recovery") {
       assert.deepEqual(Object.keys(triggers), ["workflow_dispatch"], `${file} must be manual-only`);
-      assert.deepEqual(
-        Object.keys(workflow.jobs ?? {}),
-        ["bootstrap"],
-        `${file} may only bootstrap`
-      );
-      const job = workflow.jobs?.bootstrap as Job & {
+      const jobName = file === "recover-dev-write.yml" ? "recover" : "bootstrap";
+      assert.deepEqual(Object.keys(workflow.jobs ?? {}), [jobName], `${file} has one recovery job`);
+      const job = workflow.jobs?.[jobName] as Job & {
         environment?: { name: string; deployment: boolean };
         if?: string;
       };
@@ -364,6 +361,22 @@ test("only approved entry, diagnostics and private operations expose manual disp
         `${file} requires admin-ops`
       );
       assert.equal(job.if, "github.ref == 'refs/heads/main'", `${file} requires main`);
+      if (file === "recover-dev-write.yml") {
+        const manual = triggers.workflow_dispatch as {
+          inputs: Record<string, { type: string; default: boolean; required: boolean }>;
+        };
+        assert.deepEqual(Object.keys(manual.inputs), ["confirm"]);
+        assert.deepEqual(
+          {
+            type: manual.inputs.confirm?.type,
+            default: manual.inputs.confirm?.default,
+            required: manual.inputs.confirm?.required,
+          },
+          { type: "boolean", default: false, required: true }
+        );
+        const source = await readFile(`${workflowDirectory}/${file}`, "utf8");
+        assert.match(source, /inputs\\.confirm/);
+      }
       continue;
     }
     if (kind === "operation") {
