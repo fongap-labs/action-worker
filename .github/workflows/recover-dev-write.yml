@@ -4,10 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Confirm the reviewed Delta #127 recovery
+        description: Confirm the selected reviewed development write recovery
         required: true
         type: boolean
         default: false
+      recovery_id:
+        description: Select the fixed recovery record
+        required: true
+        type: choice
+        default: delta-127
+        options:
+          - delta-127
+          - app-source-244
 
 permissions: {}
 
@@ -28,7 +36,7 @@ jobs:
     steps:
       - name: Record admin-ops approval
         run: |
-          echo "admin-ops approval accepted for the fixed Delta #127 recovery."
+          echo "admin-ops approval accepted for the selected fixed recovery."
 
   recover:
     if: github.ref == 'refs/heads/main' && inputs.confirm == true
@@ -95,5 +103,6 @@ jobs:
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           DEV_WRITE_RECOVERY_CONFIRM: ${{ inputs.confirm }}
+          DEV_WRITE_RECOVERY_ID: ${{ inputs.recovery_id }}
           DEV_WRITE_RECOVERY_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/recover-dev-write.ts
