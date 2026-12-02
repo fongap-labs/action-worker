@@ -21,6 +21,7 @@ import { type InventoryRepo, readInstallationInventory } from "./security-covera
 const commonHeading = "## 通用规则\n";
 const branchHeading = "## 分支规则\n";
 const repositoryHeading = "## 仓库规则\n";
+const agentGuideHeading = "# 智能体指南";
 const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 
@@ -75,7 +76,7 @@ export function renderAgentGuide(
     : "`dev` 已停用。仅当 `dev` 不存在时才能以 `main` 为 PR 目标；若发现 `dev`，停止并交由维护者确认。不得初始化、向 `dev` 提交、从 `dev` 发布或部署。";
   return (
     [
-      "# 智能体指南",
+      agentGuideHeading,
       commonHeading + "\n" + commonAgentRules(centralGuide),
       branchHeading + "\n- " + branchRules,
       repositoryHeading + "\n" + projectRules.trim(),
@@ -95,7 +96,9 @@ export function assertGeneratedAgentGuide(
   const rules = repositoryAgentRules(guide);
   if (
     rules === undefined ||
-    /^## (通用|分支|仓库)规则\s*$/m.test(rules) ||
+    [commonHeading, branchHeading, repositoryHeading].some((heading) =>
+      rules.includes(heading.trim())
+    ) ||
     guide !== renderAgentGuide(centralGuide, repository, rules, policy)
   ) {
     throw new CliError("AGENTS.md must preserve generated central and branch rules.", 65);
@@ -226,7 +229,11 @@ async function main(): Promise<void> {
   if (mode === "render" && repository && file) {
     const source = await readFile(file, "utf8");
     const rules = repositoryAgentRules(source);
-    if (rules === undefined && /^(?:# AGENTS|# 智能体指南)(?:\s|$)/.test(source.trimStart())) {
+    if (
+      rules === undefined &&
+      (source.trimStart().startsWith("# AGENTS") ||
+        source.trimStart().startsWith(agentGuideHeading))
+    ) {
       throw new CliError("Migrate legacy repository rules explicitly before rendering.", 65);
     }
     process.stdout.write(renderAgentGuide(guide, repository, rules ?? source, policy));

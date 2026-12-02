@@ -375,7 +375,7 @@ test("generated guides preserve project rules and derive branch instructions fro
   const rules = "- Preserve product behavior.\n\n### Specific boundary\n\nNo private patch.";
   const open = renderAgentGuide(central, "fongap-labs/open", rules, policy);
   assert.match(open, /Use direct rules/);
-  assert.match(open, /仅用于 Beta/);
+  assert.ok(open.includes("仅用于 Beta"));
   assert.ok(open.startsWith("# 智能体指南\n"));
   assert.ok(open.includes("## 分支规则\n"));
   assert.equal(repositoryAgentRules(open), rules);
@@ -392,7 +392,7 @@ test("generated guides preserve project rules and derive branch instructions fro
   }
   assert.throws(() => assertGeneratedAgentGuide(open, central, "fongap-labs/closed", policy));
   const closed = renderAgentGuide(central, "fongap-labs/closed", rules, policy);
-  assert.match(closed, /已停用/);
+  assert.ok(closed.includes("已停用"));
   assert.equal(repositoryAgentRules(closed), rules);
   assert.equal(repositoryAgentRules("# 智能体指南\nLegacy product constraints."), undefined);
 });
