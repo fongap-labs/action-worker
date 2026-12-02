@@ -408,7 +408,7 @@ async function main(): Promise<void> {
     token: statusToken,
     description: signedStatusDescription(status),
   });
-  console.log("已恢复 " + repository + " 的 Dev Write Guard：" + writeSha);
+  console.log("Recovered Dev Write Guard for " + repository + ": " + writeSha);
 }
 
 if (isMain(import.meta.url)) {
