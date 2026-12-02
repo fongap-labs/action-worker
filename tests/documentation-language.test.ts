@@ -122,7 +122,10 @@ test("changelogs validate Unreleased prose and preserve published history", () =
     ).length > 0
   );
   assert.deepEqual(
-    documentationLanguageViolations("CHANGELOG.md", "# 更新日志\n\n## 1.0.0\n\nReleased English history."),
+    documentationLanguageViolations(
+      "CHANGELOG.md",
+      "# 更新日志\n\n## 1.0.0\n\nReleased English history."
+    ),
     []
   );
 });
