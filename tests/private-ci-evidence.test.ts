@@ -26,15 +26,15 @@ function fixture() {
   const run = {
     id: 99,
     run_attempt: 1,
-    name: `private-ci-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`,
+    name: "Private source CI",
     workflow_id: 418196779,
     display_title: `private-ci-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`,
-    path: ".github/workflows/private-source-ci.yml",
+    path: ".github/workflows/private-source-ci.yml@main",
     event: "pull_request_target",
     status: "completed",
     conclusion: "success",
-    head_sha: identity.headSha,
-    head_branch: identity.headBranch,
+    head_sha: "c".repeat(40),
+    head_branch: "main",
     repository: { full_name: identity.repository, id: 42 },
     pull_requests: [],
   };
@@ -66,14 +66,20 @@ test("private CI verifies an exact caller run and every declared job", () => {
   });
 });
 
+test("private CI accepts a paginated workflow-run response with a larger total count", () => {
+  const data = fixture();
+  data.runs.total_count = 101;
+  assert.deepEqual(verifyPrivateCiEvidence(identity, data.runs, data.jobs), {
+    runId: 99,
+    runAttempt: 1,
+  });
+});
+
 test("private CI refuses stale, forged, skipped and incomplete evidence", () => {
   type Fixture = ReturnType<typeof fixture>;
   const mutations: Array<(value: Fixture) => void> = [
     (v) => {
       v.runs.workflow_runs[0]!.event = "pull_request";
-    },
-    (v) => {
-      v.runs.workflow_runs[0]!.head_sha = "c".repeat(40);
     },
     (v) => {
       v.runs.workflow_runs[0]!.path = ".github/workflows/untrusted.yml";
@@ -92,7 +98,8 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
       v.runs.workflow_runs[0]!.name = "Untrusted workflow";
     },
     (v) => {
-      v.runs.workflow_runs[0]!.name = "Private source CI";
+      v.runs.workflow_runs[0]!.name =
+        `private-ci-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`;
     },
     (v) => {
       v.runs.workflow_runs[0]!.name =
@@ -112,7 +119,7 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
       v.runs.workflow_runs[0]!.status = "in_progress";
     },
     (v) => {
-      v.runs.total_count = 101;
+      v.runs.total_count = 0;
     },
     (v) => {
       v.jobs.jobs[1]!.conclusion = "skipped";
@@ -182,7 +189,7 @@ test("private CI accepts only the exact audited caller from a protected base SHA
   const { runs, jobs } = fixture();
   const callerContent = await readFile("templates/bridge/private-source-ci.yml", "utf8");
   const callerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${identity.baseSha}`;
-  const runPath = `repos/${identity.repository}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&head_sha=${identity.headSha}&per_page=100`;
+  const runPath = `repos/${identity.repository}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&per_page=100`;
   const jobPath = `repos/${identity.repository}/actions/runs/99/jobs?per_page=100&filter=latest`;
   const caller = {
     path: ".github/workflows/private-source-ci.yml",
@@ -249,7 +256,7 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
   const mergeSha = "d".repeat(40);
   const callerContent = await readFile("templates/bridge/private-source-ci.yml", "utf8");
   const callerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${identity.baseSha}`;
-  const runPath = `repos/${identity.repository}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&head_sha=${identity.headSha}&per_page=100`;
+  const runPath = `repos/${identity.repository}/actions/workflows/private-source-ci.yml/runs?event=pull_request_target&per_page=100`;
   const jobsPath = `repos/${identity.repository}/actions/runs/99/jobs?per_page=100&filter=latest`;
   const request = {
     repository: identity.repository,
@@ -364,8 +371,7 @@ test("private dev run title cannot reuse a main result at identical SHAs", () =>
   const dev = { ...identity, targetBranch: "dev" as const };
   assert.throws(() => verifyPrivateCiEvidence(dev, runs, jobs));
   const run = runs.workflow_runs[0]!;
-  run.name = run.name.replace("private-ci-", "private-ci-dev-");
-  run.display_title = run.name;
+  run.display_title = run.display_title.replace("private-ci-", "private-ci-dev-");
   assert.deepEqual(verifyPrivateCiEvidence(dev, runs, jobs), { runId: 99, runAttempt: 1 });
   assert.throws(() => verifyPrivateCiEvidence(identity, runs, jobs));
 });
