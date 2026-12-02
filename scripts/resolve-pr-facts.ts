@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   assertOrdinaryDevelopmentTarget,
   isDevEnabled,
@@ -11,6 +13,7 @@ type PullFacts = {
   baseSha: string;
   headSha: string;
   title: string;
+  body: string;
 };
 
 export function isManagedBranchRef(ref: string): boolean {
@@ -183,14 +186,22 @@ export async function fetchPullFacts(
     baseSha,
     headSha,
     title: getJsonString(pull, "title").replace(/[\r\n]/g, " "),
+    body: getJsonString(pull, "body"),
   };
 }
 
 async function writeFacts(facts: PullFacts): Promise<void> {
+  const runnerTemp = process.env.RUNNER_TEMP;
+  if (!runnerTemp) {
+    throw new CliError("::error::RUNNER_TEMP is required to snapshot the PR description.", 64);
+  }
+  const bodyPath = join(runnerTemp, "aw-pr-body-" + facts.headSha + ".md");
+  await writeFile(bodyPath, facts.body, { encoding: "utf8", mode: 0o600 });
   await appendLines(process.env.GITHUB_OUTPUT, [
-    `base_sha=${facts.baseSha}`,
-    `head_sha=${facts.headSha}`,
-    `title=${facts.title}`,
+    "base_sha=" + facts.baseSha,
+    "head_sha=" + facts.headSha,
+    "title=" + facts.title,
+    "body_path=" + bodyPath,
   ]);
 }
 
@@ -236,38 +247,49 @@ async function main(): Promise<void> {
   if (stage !== "resolve") {
     throw new CliError("Usage: resolve-pr-facts.ts <route-legacy|fetch|resolve|check-target>", 64);
   }
+  const initialBodyPath = process.env.INITIAL_BODY_PATH ?? "";
+  if (!initialBodyPath) {
+    throw new CliError("::error::Initial PR description snapshot is missing.", 64);
+  }
   const initial: PullFacts = {
     baseSha: process.env.INITIAL_BASE_SHA ?? "",
     headSha: process.env.INITIAL_HEAD_SHA ?? "",
     title: process.env.INITIAL_TITLE ?? "",
+    body: await readFile(initialBodyPath, "utf8"),
   };
   const actual = await runText("git", ["-C", "target", "rev-parse", "HEAD"]);
-  let resolved = initial;
   const targetBranch = process.env.AW_CI_TARGET_BRANCH ?? "main";
+  const current = await fetchPullFacts(repository, prNumber, token, false, targetBranch);
+  if (actual !== current.headSha) {
+    throw new CliError(
+      "::error::PR head is not synchronized: checkout=" + actual + " current=" + current.headSha,
+      65
+    );
+  }
+  if (current.baseSha !== initial.baseSha) {
+    throw new CliError("::error::PR base changed after dispatch.", 75);
+  }
   if (targetBranch === "dev") {
-    const current = await fetchPullFacts(repository, prNumber, token, false, targetBranch);
     if (
       actual !== initial.headSha ||
       current.headSha !== initial.headSha ||
-      current.baseSha !== initial.baseSha ||
       current.title !== initial.title ||
+      current.body !== initial.body ||
       initial.headSha !== process.env.AW_EXPECTED_PR_HEAD
     ) {
       throw new CliError("Dev PR snapshot changed after dispatch.", 75);
     }
-  }
-  if (actual !== initial.headSha) {
-    resolved = await fetchPullFacts(repository, prNumber, token);
-    if (actual !== resolved.headSha) {
-      throw new CliError(
-        `::error::PR head is not synchronized: initial=${initial.headSha} checkout=${actual} current=${resolved.headSha}`,
-        65
-      );
-    }
+  } else if (
+    current.headSha !== initial.headSha ||
+    current.title !== initial.title ||
+    current.body !== initial.body
+  ) {
     console.log(
-      `::notice::PR head changed after dispatch; governance now uses consistent facts: ${initial.headSha} → ${resolved.headSha}`
+      "::notice::PR facts changed after dispatch; governance uses the latest checked snapshot for " +
+        current.headSha
     );
   }
+  const resolved = current;
   if (!/^[0-9a-f]{40}$/.test(resolved.baseSha) || !/^[0-9a-f]{40}$/.test(resolved.headSha)) {
     throw new CliError("::error::Resolved PR base or head SHA is invalid.", 65);
   }

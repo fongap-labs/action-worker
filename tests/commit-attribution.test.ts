@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { runText } from "../scripts/runtime-command.ts";
-import { assertAttributionFree, validateCommitMessage } from "../scripts/validate-change-record.ts";
+import {
+  assertAttributionFree,
+  validateCommitMessage,
+  validatePullRequestBody,
+} from "../scripts/validate-change-record.ts";
 
 const policyDir = resolve("policies");
 
@@ -262,6 +266,36 @@ test("ordinary PR commit history enforces the same message rules as preflight", 
     assertAttributionFree("fix: reject invalid token", base, next, root, policyDir, true),
     /body must contain Chinese text/
   );
+});
+
+test("PR descriptions require Chinese explanatory prose but allow technical identifiers and URLs", () => {
+  const tick = String.fromCharCode(96);
+  const body = [
+    "## 变更内容",
+    "",
+    "- 修复 CI 快检中的 " + tick + "workflow_run" + tick + " 标识。",
+    "- 参考 https://github.com/fongap-labs/action-worker 并说明行为。",
+    "",
+    tick + tick + tick + "yaml",
+    "name: ci",
+    tick + tick + tick,
+  ].join("\n");
+  assert.doesNotThrow(() => validatePullRequestBody(body));
+  assert.throws(
+    () => validatePullRequestBody("## Summary\n\n- Fix the workflow."),
+    /must be written in Chinese/
+  );
+  assert.throws(
+    () => validatePullRequestBody("## 变更内容\n\n- Fix the workflow."),
+    /non-Chinese explanatory lines/
+  );
+  assert.throws(() => validatePullRequestBody(""), /must not be empty/);
+  assert.throws(
+    () => validatePullRequestBody("## 变更内容\n\n- これはにほんごです。"),
+    /non-Chinese explanatory lines/
+  );
+  const unclosed = ["## 变更内容", "", tick + tick + tick + "text", "English"].join("\n");
+  assert.throws(() => validatePullRequestBody(unclosed), /unclosed code fence/);
 });
 
 test("commit preflight requires an English title, blank line and Chinese explanation", () => {

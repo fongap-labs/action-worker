@@ -134,6 +134,8 @@ jobs:
         if: github.event_name == 'pull_request' || inputs.dev_merge_sha != ''
         env:
           PR_TITLE: ${{ inputs.dev_title || github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body || '' }}
+          AW_REQUIRE_PR_BODY: ${{ github.event_name == 'pull_request' }}
           AW_VALIDATED_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}

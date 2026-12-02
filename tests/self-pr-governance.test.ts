@@ -21,7 +21,13 @@ test("controller PR governance reuses shared validators and blocks merge on fail
   );
   assert.match(job, /Validate PR change record\n\s+if: github\.event_name == 'pull_request'/);
   assert.match(job, /node scripts\/validate-change-record\.ts/);
+  assert.ok(job.includes("PR_BODY: ${{ github.event.pull_request.body"));
+  assert.ok(job.includes("AW_REQUIRE_PR_BODY: ${{ github.event_name =="));
   assert.match(job, /node scripts\/validate-engineering-language\.ts/);
+  const dispatchWorkflow = await readFile(".github/workflows/handle-pr-dispatch.yml", "utf8");
+  assert.ok(dispatchWorkflow.includes("INITIAL_BODY_PATH: ${{ steps.facts.outputs.body_path }}"));
+  assert.ok(dispatchWorkflow.includes("PR_BODY_PATH: ${{ steps.resolved.outputs.body_path }}"));
+  assert.ok(dispatchWorkflow.includes('AW_REQUIRE_PR_BODY: "true"'));
   assert.match(workflow, /needs:\n\s+- change-governance\n\s+- naming/);
   assert.match(workflow, /CHANGE_GOVERNANCE_RESULT: \$\{\{ needs\.change-governance\.result \}\}/);
   assert.match(workflow, /if \[ "\$CHANGE_GOVERNANCE_RESULT" != "success" \]/);
