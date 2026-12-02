@@ -22,6 +22,7 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
   latestAttestedStatus,
   originalStatusDescription,
+  statusAttestationFingerprint,
   signedStatusDescription,
   statusRunAttempt,
 } from "./status-attestation.ts";
@@ -36,16 +37,37 @@ const recoveryWorkflow = ".github/workflows/recover-dev-write.yml";
 function recoveryPolicy(): Record<string, unknown> {
   const value: unknown = JSON.parse(readFileSync("policies/dev-write-recoveries.json", "utf8"));
   const entries = isJsonRecord(value) ? value.recoveries : undefined;
+  const statusReceipts =
+    Array.isArray(entries) && isJsonRecord(entries[0]) && isJsonRecord(entries[0].status_receipts)
+      ? entries[0].status_receipts
+      : undefined;
   if (
     !isJsonRecord(value) ||
     value.schema_version !== 1 ||
     !Array.isArray(entries) ||
     entries.length !== 1 ||
-    !isJsonRecord(entries[0])
+    !isJsonRecord(entries[0]) ||
+    !statusReceipts ||
+    Object.keys(statusReceipts).sort().join(",") !==
+      ["Dev CI Evidence", "Dev PR Governance", "validate-merge-dev"].sort().join(",")
   ) {
     throw new CliError("Invalid approved dev write recovery policy.", 65);
   }
   return entries[0];
+}
+
+function recoveryStatusFingerprint(
+  recovery: Record<string, unknown>,
+  context: string,
+  subject: { repository: string; sha: string; context: string }
+): string {
+  const receipts = isJsonRecord(recovery.status_receipts) ? recovery.status_receipts : undefined;
+  const receipt = receipts?.[context];
+  const fingerprint = statusAttestationFingerprint(receipt, subject);
+  if (!fingerprint || statusRunAttempt(receipt) !== 1) {
+    throw new CliError("Invalid fixed historical status receipt.", 65);
+  }
+  return fingerprint;
 }
 
 function approvedComment(comment: unknown, includes: readonly string[]): boolean {
@@ -314,11 +336,9 @@ async function main(): Promise<void> {
   };
   const description = prCiScopeDescription(scope);
   const headStatuses = await reader.get("repos/" + repository + "/commits/" + headSha + "/status");
-  const ciStatus = latestAttestedStatus(headStatuses, {
-    repository,
-    sha: headSha,
-    context: "Dev CI Evidence",
-  });
+  const ciSubject = { repository, sha: headSha, context: "Dev CI Evidence" };
+  const ciFingerprint = recoveryStatusFingerprint(recovery, ciSubject.context, ciSubject);
+  const ciStatus = latestAttestedStatus(headStatuses, ciSubject, ciFingerprint);
   const ciUrl = "https://github.com/" + controlRepository + "/actions/runs/" + ciRunId;
   assertSuccessfulReceipt(ciStatus, description, ciUrl, mergedAt, "Dev CI Evidence");
   if (
@@ -327,6 +347,7 @@ async function main(): Promise<void> {
       targetRepository: repository,
       targetSha: headSha,
       expectedPrScope: scope,
+      approvedStatusFingerprint: ciFingerprint,
       workflowPaths: ciEvidenceWorkflowPaths,
       runAttempts: 1,
     }))
@@ -340,18 +361,22 @@ async function main(): Promise<void> {
   const governanceDescription = devGovernanceReceipt(scope, prTitleFingerprint(title));
   const gateUrl = "https://github.com/" + controlRepository + "/actions/runs/" + gateRunId;
   for (const context of governanceContexts) {
-    const status = latestAttestedStatus(headStatuses, {
-      repository,
-      sha: headSha,
-      context,
-    });
+    const subject = { repository, sha: headSha, context };
+    const fingerprint = recoveryStatusFingerprint(recovery, context, subject);
+    const status = latestAttestedStatus(headStatuses, subject, fingerprint);
     assertSuccessfulReceipt(status, governanceDescription, gateUrl, mergedAt, context);
   }
-  const gateStatus = latestAttestedStatus(headStatuses, {
+  const governanceSubject = {
     repository,
     sha: headSha,
     context: governanceContexts[0],
-  });
+  };
+  const gateFingerprint = recoveryStatusFingerprint(
+    recovery,
+    governanceSubject.context,
+    governanceSubject
+  );
+  const gateStatus = latestAttestedStatus(headStatuses, governanceSubject, gateFingerprint);
   await verifyFailedAdmissionPublisher(
     reader,
     gateRunId,

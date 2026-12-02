@@ -3,9 +3,11 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { hasVerifiedControlStatus } from "../scripts/ci-evidence.ts";
+import { prCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import {
   hasValidStatusAttestation,
   signedStatusDescription,
+  statusAttestationFingerprint,
 } from "../scripts/status-attestation.ts";
 
 const subject = {
@@ -107,6 +109,138 @@ test("legacy aw1 and new aw2 signatures verify without a GitHub API token", () =
     if (originalStatusToken === undefined) delete process.env.AW_STATUS_TOKEN;
     else process.env.AW_STATUS_TOKEN = originalStatusToken;
   }
+});
+
+test("approved recovery receipts accept only the exact reviewed status objects", () => {
+  const policy = JSON.parse(
+    readFileSync(new URL("../policies/dev-write-recoveries.json", import.meta.url), "utf8")
+  );
+  const recovery = policy.recoveries[0];
+  const receipts = recovery.status_receipts as Record<string, Record<string, unknown>>;
+  assert.deepEqual(Object.keys(receipts).sort(), [
+    "Dev CI Evidence",
+    "Dev PR Governance",
+    "validate-merge-dev",
+  ]);
+  for (const [context, receipt] of Object.entries(receipts)) {
+    const subject = {
+      repository: recovery.repository as string,
+      sha: recovery.head_sha as string,
+      context,
+    };
+    const status = { ...receipt };
+    const fingerprint = statusAttestationFingerprint(status, subject);
+    assert.match(fingerprint ?? "", /^[0-9a-f]{64}$/);
+    assert.equal(hasValidStatusAttestation(status, subject), false);
+    assert.equal(hasValidStatusAttestation(status, subject, fingerprint ?? undefined), true);
+    for (const changed of [
+      { id: Number(status.id) + 1 },
+      { state: "failure" },
+      { description: String(status.description) + " changed" },
+      { context: "another status" },
+      { target_url: String(status.target_url) + "0" },
+      { created_at: "2026-12-01T13:14:35Z" },
+    ]) {
+      assert.equal(
+        hasValidStatusAttestation({ ...status, ...changed }, subject, fingerprint ?? undefined),
+        false,
+        context + ": " + JSON.stringify(changed)
+      );
+    }
+    assert.equal(
+      hasValidStatusAttestation(
+        status,
+        { ...subject, repository: "fongap-labs/other" },
+        fingerprint ?? undefined
+      ),
+      false
+    );
+  }
+});
+
+test("approved recovery CI receipt still requires the successful original publisher run", async () => {
+  const policy = JSON.parse(
+    readFileSync(new URL("../policies/dev-write-recoveries.json", import.meta.url), "utf8")
+  );
+  const recovery = policy.recoveries[0];
+  const status = {
+    ...recovery.status_receipts["Dev CI Evidence"],
+    context: "Dev CI Evidence",
+  };
+  const subject = {
+    repository: recovery.repository as string,
+    sha: recovery.head_sha as string,
+    context: status.context,
+  };
+  const fingerprint = statusAttestationFingerprint(status, subject) ?? "";
+  const scope = {
+    repository: recovery.repository as string,
+    prNumber: recovery.pr_number as number,
+    targetBranch: "dev" as const,
+    baseSha: recovery.base_sha as string,
+    headSha: recovery.head_sha as string,
+    mergeSha: recovery.merge_sha as string,
+  };
+  const run = {
+    id: recovery.ci_run_id as number,
+    repository: { full_name: "fongap-labs/action-worker" },
+    path: ".github/workflows/central-ci-dispatch.yml",
+    head_branch: "main",
+    head_sha: "22dfdf0cb1c2ed28eb7c6fb906bf7084264d21f3",
+    event: "repository_dispatch",
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 1,
+    run_started_at: "2026-12-01T13:03:00Z",
+    updated_at: "2026-12-01T13:12:46Z",
+  };
+  const reader = {
+    async get() {
+      return run;
+    },
+  };
+  const statuses = { statuses: [status] };
+  assert.equal(
+    await hasVerifiedControlStatus(reader, statuses, subject.context, {
+      targetRepository: subject.repository,
+      targetSha: subject.sha,
+      expectedPrScope: scope,
+      approvedStatusFingerprint: fingerprint,
+      retryDelayMs: 0,
+    }),
+    true
+  );
+  assert.equal(
+    await hasVerifiedControlStatus(reader, statuses, subject.context, {
+      targetRepository: subject.repository,
+      targetSha: subject.sha,
+      expectedPrScope: scope,
+      approvedStatusFingerprint: "a".repeat(64),
+      retryDelayMs: 0,
+    }),
+    false
+  );
+  assert.equal(prCiScopeDescription(scope), String(status.description).split(" [aw2:")[0]);
+  const failingReader = {
+    async get() {
+      return { ...run, conclusion: "failure" };
+    },
+  };
+  assert.equal(
+    await hasVerifiedControlStatus(
+      failingReader,
+      statuses,
+      subject.context,
+      {
+        targetRepository: subject.repository,
+        targetSha: subject.sha,
+        expectedPrScope: scope,
+        approvedStatusFingerprint: fingerprint,
+        retryDelayMs: 0,
+      }
+    ),
+    false
+  );
 });
 
 test("a migrated status still requires the original successful publishing run and time window", async () => {

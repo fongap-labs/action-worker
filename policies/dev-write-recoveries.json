@@ -12,6 +12,32 @@
       "incident_audit_run_id": 46657169445,
       "ci_run_id": 46652293121,
       "gate_run_id": 46654053379,
+      "status_receipts": {
+        "Dev CI Evidence": {
+          "id": 60321900251,
+          "context": "Dev CI Evidence",
+          "state": "success",
+          "description": "scope-v1=NOZqqDjfygaXcv92Xq-g36XHKQGhnlZZpBbVZ-EDauQ [aw2:k1:1:6aZ3B77nDxqu8ILLElGoqLJNtyaP-r22MosMzSNQ4lM]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46652293121",
+          "created_at": "2026-12-01T13:12:40Z"
+        },
+        "Dev PR Governance": {
+          "id": 60322063824,
+          "context": "Dev PR Governance",
+          "state": "success",
+          "description": "dev-v1=s_F_-VZupPUDBhy_pOdwWElIWgRvSuwWHaxzyt8mozg [aw2:k1:1:aPuoRsK3G50dgs1152q_AG7R5L37X4FEQGyEsIrSDmA]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46654053379",
+          "created_at": "2026-12-01T13:14:32Z"
+        },
+        "validate-merge-dev": {
+          "id": 60322065916,
+          "context": "validate-merge-dev",
+          "state": "success",
+          "description": "dev-v1=s_F_-VZupPUDBhy_pOdwWElIWgRvSuwWHaxzyt8mozg [aw2:k1:1:7DoHUlmPnEq15A16rX3lqa_8r-lt4RV0odAGxdVB_lw]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46654053379",
+          "created_at": "2026-12-01T13:14:34Z"
+        }
+      },
       "fix_pr_number": 2262,
       "fix_run_id": 46702829052
     }
