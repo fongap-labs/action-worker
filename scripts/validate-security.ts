@@ -11,8 +11,8 @@ import {
 } from "./runtime-command.ts";
 import {
   resolveEngineeringDiffBase,
-  type TrustedImportBaseline,
-} from "./validate-engineering-language.ts";
+  type SourceImportBaseline,
+} from "./source-import-baselines.ts";
 
 type NamedPattern = {
   name: string;
@@ -294,7 +294,7 @@ export async function collectSecurityViolations(
   base: string,
   head: string,
   policyPath: string,
-  trusted?: TrustedImportBaseline
+  trusted?: SourceImportBaseline
 ): Promise<SecurityViolation[]> {
   if (!/^[0-9a-f]{40}$/i.test(base) || !/^[0-9a-f]{40}$/i.test(head)) {
     throw new CliError("::error::Security scan requires full base and head commit SHAs.", 64);

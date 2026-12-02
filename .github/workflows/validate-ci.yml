@@ -96,6 +96,16 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Install trusted governance dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -d runtime-control ]; then
+            npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$GITHUB_WORKSPACE/runtime-control"
+          else
+            npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          fi
+
       - name: Resolve change range
         id: range
         env:

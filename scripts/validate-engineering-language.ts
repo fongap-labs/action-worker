@@ -1,3 +1,8 @@
+import { posix } from "node:path";
+import { parse as parseToml } from "smol-toml";
+import { parse as parseYaml } from "yaml";
+import { containsHan } from "./language-characters.ts";
+import { detectNaturalLanguage } from "./natural-language.ts";
 import {
   appendLines,
   CliError,
@@ -7,16 +12,15 @@ import {
   runTextLines,
 } from "./runtime-command.ts";
 import {
-  ensurePinnedImportSourceAvailable,
+  resolveEngineeringDiffBase,
   SOURCE_IMPORT_BASELINES,
   type SourceImportBaseline,
 } from "./source-import-baselines.ts";
 
-const HAN = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u;
 const MARKDOWN = /\.md$/i;
+const HUMAN_DOCUMENT = /\.(?:md|mdx|markdown)$/i;
 const CONTENT_FILE = /\.(?:txt|csv|tsv)$/i;
-const LOCALIZATION =
-  /(^|\/)(?:i18n|locales?|translations?|messages)(\/|$)|(?:^|[._-])zh(?:[-_.](?:CN|Hans))?(?:[._-]|$)/i;
+const LOCALIZATION_DIRECTORY = /(^|\/)(?:i18n|locales?|translations?|messages)(\/|$)/i;
 const WORKFLOW = /^\.github\/workflows\/.*\.ya?ml$/i;
 // Minified third-party bundles are not authored engineering text; their built-in strings (for example
 // a charting library's Chinese locale) cannot be changed by the repository that vendors them.
@@ -32,20 +36,430 @@ const CONFIG_KEY =
 // Quoted object keys are engineering identifiers; quoted string values (including
 // human-facing CHANGELOG fixtures) are not configuration keys.
 const QUOTED_CONFIG_KEY = /["'][^"']*[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF][^"']*["']\s*:/u;
-const MACHINE_TEXT =
-  /\b(?:console\.(?:log|error|warn|info|debug)|logger\w*|log\w*\s*\(|throw\s+new\s+\w*Error|new\s+\w*Error\s*\(|raise\s+\w*Error|logging\.|print\s*\(|describe\s*\(|it\s*\(|test\s*\()/i;
+const DOCUMENT_TRANSLATION_SUFFIX = /\.[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?(?=\.md$)/i;
+const LOCALE_DIRECTORY = /^(?:i18n|locale|locales|translation|translations|messages)$/i;
+const LOCALE_TAG = /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?$/i;
+const LOCALE_FILE =
+  /^(?:(?<stem>.+)\.)?(?<locale>[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?)(?<marker>\.i18n)?\.(?<extension>json|ya?ml|toml|[cm]?[jt]sx?|po|pot|properties|arb|xml|strings|xcstrings|ftl|resx|ini|xlf|xliff)$/i;
+const SUPPORTED_LOCALES = new Set(["en-US", "zh-CN"]);
+const PRESERVED_DOCUMENT_PATH =
+  /^(?:tests\/packs\/|tests\/fixtures\/|vendor\/|third_party\/|third-party\/|output\/)|(?:^|\/)(?:LICENSE|THIRD_PARTY_NOTICES)(?:\.|$)/i;
 
-export function containsHan(value: string): boolean {
-  return HAN.test(value);
+export type LocaleResourceRoute = {
+  canonicalPath: string;
+  extension: string;
+  identity: string;
+  locale: string;
+};
+
+export { containsHan, detectNaturalLanguage };
+
+function isHumanDocumentPath(path: string): boolean {
+  return (
+    HUMAN_DOCUMENT.test(path) &&
+    !PRESERVED_DOCUMENT_PATH.test(path) &&
+    !/(?:^|\/)node_modules\//i.test(path)
+  );
 }
 
-export function assertEnglishText(label: string, value: string): void {
-  if (containsHan(value)) {
-    throw new CliError(
-      `::error::${label} must use English engineering text; rewrite it in English (Chinese belongs in human-facing documents only).`,
-      65
+function markdownWithoutFencedCode(content: string): string {
+  let fence: { character: string; length: number } | null = null;
+  return content
+    .split(/\r?\n/)
+    .map((line) => {
+      if (fence) {
+        const closing = new RegExp(`^\\s*${fence.character}{${fence.length},}\\s*$`);
+        if (closing.test(line)) fence = null;
+        return "";
+      }
+      const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+      if (marker) {
+        fence = { character: marker[0] ?? "`", length: marker.length };
+        return "";
+      }
+      return line;
+    })
+    .join("\n");
+}
+
+function markdownProse(content: string): string[] {
+  const blocks: string[] = [];
+  let current: string[] = [];
+  let inHtmlComment = false;
+
+  const flush = () => {
+    if (current.length > 0) blocks.push(current.join(" "));
+    current = [];
+  };
+
+  for (const raw of markdownWithoutFencedCode(content).split(/\r?\n/)) {
+    let line = raw;
+    if (inHtmlComment) {
+      const end = line.indexOf("-->");
+      if (end < 0) continue;
+      line = line.slice(end + 3);
+      inHtmlComment = false;
+    }
+    while (line.includes("<!--")) {
+      const start = line.indexOf("<!--");
+      const end = line.indexOf("-->", start + 4);
+      if (end < 0) {
+        line = line.slice(0, start);
+        inHtmlComment = true;
+        break;
+      }
+      line = line.slice(0, start) + line.slice(end + 3);
+    }
+
+    const trimmed = line.trim();
+    if (!trimmed || /^\[[^\]]+\]:\s/.test(trimmed)) {
+      flush();
+      continue;
+    }
+    line = line
+      .replace(/`[^`]*`/g, " ")
+      .replace(/!?\[([^\]]*)\]\((?:<([^>]+)>|[^)\s]+)(?:\s+[^)]*)?\)/g, "$1")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "")
+      .replace(/[|*_~]/g, " ")
+      .trim();
+    if (line) current.push(line);
+    else flush();
+  }
+  flush();
+  return blocks;
+}
+
+export function documentationLanguageViolations(path: string, content: string): string[] {
+  if (!isHumanDocumentPath(path)) return [];
+  const failures: string[] = [];
+  if (DOCUMENT_TRANSLATION_SUFFIX.test(path)) {
+    failures.push(
+      "Maintained documentation must not be duplicated as per-language Markdown files."
     );
   }
+  for (const block of markdownProse(content)) {
+    const detected = detectNaturalLanguage(block);
+    if (detected && detected !== "cmn") {
+      failures.push(
+        `Human-facing documentation must use Simplified Chinese; detected ${detected}.`
+      );
+    }
+  }
+  return [...new Set(failures)];
+}
+
+function localeSegmentIndex(path: string): number {
+  const parts = path.split("/");
+  return parts.findIndex((part, index) => LOCALE_DIRECTORY.test(part) && index < parts.length - 1);
+}
+
+export function localeResourceRoute(path: string): LocaleResourceRoute | null {
+  const parts = path.split("/");
+  const directoryIndex = localeSegmentIndex(path);
+  if (directoryIndex < 0) return null;
+
+  const fileName = parts.at(-1) ?? "";
+  const fileMatch = LOCALE_FILE.exec(fileName);
+  if (fileMatch?.groups) {
+    const rawLocale = fileMatch.groups.locale ?? "";
+    const locale = rawLocale.replace("_", "-");
+    const prefix = parts.slice(0, -1).join("/");
+    const stem = fileMatch.groups.stem ? `${fileMatch.groups.stem}.` : "";
+    const marker = fileMatch.groups.marker ?? "";
+    const identity = `${prefix}/${stem}{locale}${marker}.${fileMatch.groups.extension}`;
+    return {
+      canonicalPath: rawLocale === locale ? path : path.replace(rawLocale, locale),
+      extension: (fileMatch.groups.extension ?? "").toLowerCase(),
+      identity,
+      locale,
+    };
+  }
+
+  for (let index = directoryIndex + 1; index < parts.length - 1; index += 1) {
+    if (!LOCALE_TAG.test(parts[index] ?? "")) continue;
+    const rawLocale = parts[index] ?? "";
+    const locale = rawLocale.replace("_", "-");
+    const identityParts = [...parts];
+    identityParts[index] = "{locale}";
+    return {
+      canonicalPath: rawLocale === locale ? path : path.replace(rawLocale, locale),
+      extension: (fileName.split(".").at(-1) ?? "").toLowerCase(),
+      identity: identityParts.join("/"),
+      locale,
+    };
+  }
+  return null;
+}
+
+function flattenResource(
+  value: unknown,
+  prefix = "",
+  keys: string[] = [],
+  strings: string[] = []
+): { keys: string[]; strings: string[] } {
+  if (typeof value === "string") {
+    keys.push(prefix);
+    strings.push(value);
+    return { keys, strings };
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      flattenResource(item, `${prefix}[${index}]`, keys, strings);
+    });
+    if (value.length === 0) keys.push(prefix);
+    return { keys, strings };
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value);
+    if (entries.length === 0) keys.push(prefix);
+    for (const [key, item] of entries) {
+      flattenResource(item, prefix ? `${prefix}.${key}` : key, keys, strings);
+    }
+    return { keys, strings };
+  }
+  keys.push(prefix);
+  return { keys, strings };
+}
+
+function parseLocaleResource(path: string, content: string): { keys: string[]; strings: string[] } {
+  const extension = (path.split(".").at(-1) ?? "").toLowerCase();
+  const parsed =
+    extension === "json"
+      ? JSON.parse(content)
+      : extension === "yaml" || extension === "yml"
+        ? parseYaml(content)
+        : extension === "toml"
+          ? parseToml(content)
+          : null;
+  if (parsed === null) throw new Error(`Unsupported localization resource format: ${path}`);
+  const flattened = flattenResource(parsed);
+  return { keys: [...new Set(flattened.keys)].sort(), strings: flattened.strings };
+}
+
+export function validateLocalizationValues(
+  path: string,
+  content: string,
+  route: LocaleResourceRoute
+): string[] {
+  let resource: { keys: string[]; strings: string[] };
+  try {
+    resource = parseLocaleResource(path, content);
+  } catch {
+    return [`Localization resource is invalid or uses an unsupported format: ${path}.`];
+  }
+  const expectedLanguage = route.locale === "zh-CN" ? "cmn" : "eng";
+  return resource.strings.flatMap((value, index) => {
+    const detected = detectNaturalLanguage(value);
+    return detected && detected !== expectedLanguage
+      ? [`Localization string ${index + 1} must use ${route.locale}; detected ${detected}.`]
+      : [];
+  });
+}
+
+function resourceKeyShape(resource: { keys: string[]; strings: string[] }): string {
+  return JSON.stringify(resource.keys);
+}
+
+export async function validateLocalizationResourceChanges(
+  changedPaths: readonly string[],
+  head: string,
+  root: string
+): Promise<string[]> {
+  const routes = changedPaths.flatMap((path) => {
+    const route = localeResourceRoute(path);
+    return route ? [{ path, route }] : [];
+  });
+  if (routes.length === 0) return [];
+
+  const tree = await runText("git", ["ls-tree", "-r", "--name-only", head], { cwd: root });
+  const trackedPaths = new Set(tree.split("\n").filter(Boolean));
+  const routeByIdentity = new Map<string, Array<{ path: string; route: LocaleResourceRoute }>>();
+  for (const path of trackedPaths) {
+    const route = localeResourceRoute(path);
+    if (!route) continue;
+    const entries = routeByIdentity.get(route.identity) ?? [];
+    entries.push({ path, route });
+    routeByIdentity.set(route.identity, entries);
+  }
+
+  const failures: string[] = [];
+  const inspected = new Set<string>();
+  for (const { path, route } of routes) {
+    if (inspected.has(route.identity)) continue;
+    inspected.add(route.identity);
+    const peers = routeByIdentity.get(route.identity) ?? [];
+    const languages = new Set(peers.map((entry) => entry.route.locale));
+    if (
+      trackedPaths.has(path) &&
+      (!SUPPORTED_LOCALES.has(route.locale) || route.canonicalPath !== path)
+    ) {
+      failures.push(`${path}: localization resources must use the en-US or zh-CN locale ID.`);
+      continue;
+    }
+    if (peers.length === 0) continue;
+    const unexpected = [...languages].filter((language) => !SUPPORTED_LOCALES.has(language));
+    if (unexpected.length > 0) {
+      failures.push(`${path}: unsupported locale resources remain for ${unexpected.join(", ")}.`);
+      continue;
+    }
+    if (languages.size !== SUPPORTED_LOCALES.size) {
+      failures.push(`${path}: both en-US and zh-CN resources must be present.`);
+      continue;
+    }
+    const enPath = peers.find((entry) => entry.route.locale === "en-US")?.path;
+    const zhPath = peers.find((entry) => entry.route.locale === "zh-CN")?.path;
+    if (!enPath || !zhPath) {
+      failures.push(`${path}: both en-US and zh-CN resources must be present.`);
+      continue;
+    }
+    let enText: string;
+    let zhText: string;
+    try {
+      [enText, zhText] = await Promise.all([
+        runText("git", ["show", `${head}:${enPath}`], { cwd: root }),
+        runText("git", ["show", `${head}:${zhPath}`], { cwd: root }),
+      ]);
+    } catch {
+      failures.push(`${path}: localization resources must be readable from the checked commit.`);
+      continue;
+    }
+    let enResource: { keys: string[]; strings: string[] };
+    let zhResource: { keys: string[]; strings: string[] };
+    try {
+      enResource = parseLocaleResource(enPath, enText);
+      zhResource = parseLocaleResource(zhPath, zhText);
+    } catch {
+      failures.push(`${path}: localization resource syntax or format is invalid.`);
+      continue;
+    }
+    if (resourceKeyShape(enResource) !== resourceKeyShape(zhResource)) {
+      failures.push(`${path}: en-US and zh-CN resources must have matching keys.`);
+    }
+    failures.push(
+      ...validateLocalizationValues(
+        enPath,
+        enText,
+        peers.find((entry) => entry.path === enPath)?.route as LocaleResourceRoute
+      )
+    );
+    failures.push(
+      ...validateLocalizationValues(
+        zhPath,
+        zhText,
+        peers.find((entry) => entry.path === zhPath)?.route as LocaleResourceRoute
+      )
+    );
+  }
+  return failures;
+}
+
+function markdownLinkTargets(content: string): string[] {
+  const text = markdownWithoutFencedCode(content)
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/`[^`]*`/g, "");
+  const targets: string[] = [];
+  const pattern = /!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)/g;
+  for (const match of text.matchAll(pattern)) {
+    const target = match[1] ?? match[2];
+    if (target) targets.push(target);
+  }
+  const referencePattern = /^\s*\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/gm;
+  for (const match of text.matchAll(referencePattern)) {
+    const target = match[1] ?? match[2];
+    if (target) targets.push(target);
+  }
+  return targets;
+}
+
+export function markdownLinkViolations(
+  sourcePath: string,
+  content: string,
+  trackedPaths: ReadonlySet<string>
+): string[] {
+  const failures: string[] = [];
+  for (const rawTarget of markdownLinkTargets(content)) {
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(rawTarget) || rawTarget.startsWith("#")) continue;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawTarget);
+    } catch {
+      failures.push(`${sourcePath}: malformed relative Markdown link: ${rawTarget}.`);
+      continue;
+    }
+    const target = decoded.split(/[?#]/, 1)[0] ?? "";
+    if (!target) continue;
+    const candidate = posix
+      .normalize(
+        target.startsWith("/") ? target.slice(1) : posix.join(posix.dirname(sourcePath), target)
+      )
+      .replace(/\/$/, "");
+    const possiblePaths = [candidate, `${candidate}.md`, `${candidate}/README.md`];
+    const isTracked =
+      possiblePaths.some((path) => trackedPaths.has(path)) ||
+      [...trackedPaths].some((path) => path.startsWith(`${candidate}/`));
+    if (!isTracked) failures.push(`${sourcePath}: broken relative Markdown link: ${rawTarget}.`);
+  }
+  return failures;
+}
+
+async function readCommitFile(head: string, path: string, root: string): Promise<string> {
+  return runText("git", ["show", `${head}:${path}`], { cwd: root });
+}
+
+function hasNonEnglishEngineeringProse(value: string): boolean {
+  const detected = detectNaturalLanguage(value);
+  return Boolean(detected && detected !== "eng");
+}
+
+function staticUiCopy(line: string): boolean {
+  const hasMarkup = /<\/?[A-Za-z][^>]*>/u.test(line);
+  const copy = hasMarkup
+    ? line
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/\{\{[\s\S]*?\}\}/g, " ")
+        .replace(/<%[\s\S]*?%>/g, " ")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\{([^{}]*)\}/g, (_match, expression: string) => {
+          const value = expression.trim();
+          if (/\b(?:t|i18n|translate|formatMessage)\s*\(/i.test(value)) return " ";
+          return /^(['"])[\s\S]*\1$/.test(value) ? value.slice(1, -1) : " ";
+        })
+    : "";
+  if (/[\p{L}\p{Script=Han}]/u.test(copy)) return true;
+  const visibleAttribute =
+    /\b(?:alt|aria-label|description|errorMessage|helperText|label|placeholder|title|tooltip|value)\s*=\s*(?:"([^"]+)"|'([^']+)'|\{\s*(['"])([\s\S]*?)\3\s*\})/gi;
+  for (const match of line.matchAll(visibleAttribute)) {
+    const value = match[1] ?? match[2] ?? match[4] ?? "";
+    if (/[\p{L}\p{Script=Han}]/u.test(value)) return true;
+  }
+  return false;
+}
+
+function staticUiFieldCopy(path: string, line: string): boolean {
+  if (/(?:^|\/)(?:tests?|__tests__|fixtures|expected)\//i.test(path)) return false;
+  const field =
+    /\b(?:ariaLabel|buttonText|copy|description|emptyText|errorMessage|helperText|label|message|placeholder|text|title|tooltip|value)\w*\s*(?::|=)\s*(?:"([^"]+)"|'([^']+)'|\{\s*(['"])([\s\S]*?)\3\s*\})/i.exec(
+      line
+    );
+  const value = field?.[1] ?? field?.[2] ?? field?.[4] ?? "";
+  return /[\p{L}\p{Script=Han}]/u.test(value);
+}
+
+function userInterfaceCode(path: string): boolean {
+  const localizationModule =
+    LOCALIZATION_DIRECTORY.test(path) &&
+    localeResourceRoute(path) === null &&
+    /\.[cm]?[jt]sx?$/i.test(path);
+  return (
+    (localizationModule ||
+      /\.(?:html?|jsx|tsx|vue|svelte)$/i.test(path) ||
+      (/(?:^|\/)(?:ui|views?|components?|screens?|pages?|frontend|web|desktop|mobile)(?:\/|$)/i.test(
+        path
+      ) &&
+        /\.[cm]?[jt]sx?$/i.test(path))) &&
+    !/(?:^|\/)(?:tests?|__tests__|fixtures|expected)\//i.test(path)
+  );
 }
 
 function stripQuotedStrings(line: string): string {
@@ -53,6 +467,46 @@ function stripQuotedStrings(line: string): string {
     .replace(/"(?:\\.|[^"\\])*"/g, '""')
     .replace(/'(?:\\.|[^'\\])*'/g, "''")
     .replace(/`(?:\\.|[^`\\])*`/g, "``");
+}
+
+function quotedStringValues(line: string): string[] {
+  return [...line.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g)].map((match) =>
+    (match[0] ?? "").slice(1, -1)
+  );
+}
+
+function engineeringCommentText(path: string, line: string): string {
+  const source = stripQuotedStrings(line);
+  const extension = (path.split(".").at(-1) ?? "").toLowerCase();
+  if (["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "css", "scss"].includes(extension)) {
+    return [...source.matchAll(/\/\*.*?(?:\*\/|$)|\/\/.*$/g)]
+      .map((match) => match[0].replace(/^\/\*|^\/\/|\*\/$/g, ""))
+      .join(" ");
+  }
+  if (["py", "rb", "sh", "bash", "yml", "yaml", "toml", "ini", "ps1"].includes(extension)) {
+    return /^\s*#.*$/.exec(source)?.[0].replace(/^\s*#/, "") ?? "";
+  }
+  if (["sql", "lua"].includes(extension)) {
+    return /--.*$/.exec(source)?.[0].replace(/^--/, "") ?? "";
+  }
+  return "";
+}
+
+function machineTextHasUnsupportedLanguage(line: string): boolean {
+  const outputs =
+    /\b(?:console\.(?:log|error|warn|info|debug)|logger\w*|log\w*\s*\(|throw\s+new\s+\w*Error|new\s+\w*Error\s*\(|raise\s+\w*Error|logging\.|print\s*\()/i.test(
+      line
+    );
+  const testDescription =
+    /\b(?:describe|it|test)\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/i.exec(
+      line
+    );
+  const values = outputs
+    ? quotedStringValues(line)
+    : testDescription
+      ? [testDescription[1] ?? testDescription[2] ?? testDescription[3] ?? ""]
+      : [];
+  return values.some((value) => containsHan(value) || hasNonEnglishEngineeringProse(value));
 }
 
 export type HtmlCommentState = { inComment: false } | { inComment: true; kind: "html" | "hugo" };
@@ -105,35 +559,32 @@ export function engineeringLineViolation(
   line: string,
   templateComments = ""
 ): string | null {
-  if (!containsHan(line)) {
-    return null;
-  }
+  const isStaticUiField = staticUiFieldCopy(path, line);
   if (
     MARKDOWN.test(path) ||
-    LOCALIZATION.test(path) ||
+    localeResourceRoute(path) !== null ||
     CONTENT_FILE.test(path) ||
     MINIFIED_BUNDLE.test(path)
   ) {
     return null;
   }
   if (HTML_TEMPLATE.test(path)) {
-    // Text between tags is user-facing copy; embedded logs and template comments stay English.
-    if (MACHINE_TEXT.test(line)) {
+    if (machineTextHasUnsupportedLanguage(line)) {
       return "Logs, errors, and test descriptions must use English.";
     }
-    if (containsHan(templateComments)) {
+    if (userInterfaceCode(path) && staticUiCopy(line)) {
+      return "User-facing copy must come from the zh-CN or en-US localization resources.";
+    }
+    if (containsHan(templateComments) || hasNonEnglishEngineeringProse(templateComments)) {
       return "Engineering identifiers and comments must use English.";
     }
     return null;
   }
+  if ((userInterfaceCode(path) && staticUiCopy(line)) || isStaticUiField) {
+    return "User-facing copy must come from the zh-CN or en-US localization resources.";
+  }
   if (WORKFLOW.test(path)) {
-    // The name: field and workflow_dispatch input descriptions are user-facing copy
-    // shown in the Actions UI, not engineering identifiers or comments.
-    if (/^\s*(?:name|description)\s*:/i.test(line)) {
-      return null;
-    }
-    // A workflow_run selector must use the existing human-facing workflow display name.
-    // Admit only this exact reference; other workflow engineering text remains checked.
+    // GitHub requires these exact existing display names to select the source workflows.
     if (
       (path === ".github/workflows/apply-repository-settings.yml" &&
         line.trim() === 'workflows: ["自动 · 总控调度"]') ||
@@ -141,7 +592,53 @@ export function engineeringLineViolation(
     ) {
       return null;
     }
-    return "Workflow engineering text must use English.";
+    // The name: field and workflow_dispatch input descriptions are user-facing copy
+    // shown in the Actions UI, not engineering identifiers or comments.
+    const humanField = /^\s*(?:-\s*)?(name|description)\s*:\s*(.*)$/i.exec(line);
+    if (humanField) {
+      const value = (humanField[2] ?? "").replace(/^['"]|['"]$/g, "");
+      const detected = detectNaturalLanguage(value);
+      return detected && detected !== "eng" && detected !== "cmn"
+        ? "Workflow names and descriptions must use English or Simplified Chinese."
+        : null;
+    }
+    if (/^\s*workflows\s*:/i.test(line)) {
+      return "Workflow engineering text must use English.";
+    }
+    const runField = /^\s*run\s*:\s*(.*)$/i.exec(line);
+    if (runField) {
+      const command = runField[1] ?? "";
+      const output = /\b(?:echo|printf)\s+(?:-e\s+)?(.+)$/i.exec(command)?.[1];
+      const values = quotedStringValues(output ?? command);
+      if (
+        containsHan(output ?? command) ||
+        values.some((value) => containsHan(value) || hasNonEnglishEngineeringProse(value)) ||
+        (output && values.length === 0 && hasNonEnglishEngineeringProse(output))
+      ) {
+        return "Workflow engineering text must use English.";
+      }
+      return null;
+    }
+    const inlineOutput = /^\s*(?:echo|printf)\s+(?:-e\s+)?(.+)$/i.exec(line)?.[1];
+    if (
+      inlineOutput &&
+      (containsHan(inlineOutput) ||
+        quotedStringValues(inlineOutput).some(
+          (value) => containsHan(value) || hasNonEnglishEngineeringProse(value)
+        ) ||
+        (quotedStringValues(inlineOutput).length === 0 &&
+          hasNonEnglishEngineeringProse(inlineOutput)))
+    ) {
+      return "Workflow engineering text must use English.";
+    }
+    if (QUOTED_CONFIG_KEY.test(line) || CONFIG_KEY.test(stripQuotedStrings(line))) {
+      return "Configuration keys must use English.";
+    }
+    const commentText = engineeringCommentText(path, line);
+    if (containsHan(commentText) || hasNonEnglishEngineeringProse(commentText)) {
+      return "Workflow engineering comments must use English.";
+    }
+    return null;
   }
   // DOM snapshots contain rendered user-facing text on indented text nodes.
   if (/\.snap$/i.test(path) && /^\s{2,}[^<>/`{}]+\s*$/u.test(line)) {
@@ -155,10 +652,12 @@ export function engineeringLineViolation(
   if (QUOTED_CONFIG_KEY.test(line) || CONFIG_KEY.test(stripQuotedStrings(line))) {
     return "Configuration keys must use English.";
   }
-  if (MACHINE_TEXT.test(line)) {
+  if (machineTextHasUnsupportedLanguage(line)) {
     return "Logs, errors, and test descriptions must use English.";
   }
-  if (containsHan(stripQuotedStrings(line))) {
+  const engineeringText = stripQuotedStrings(line);
+  const commentText = engineeringCommentText(path, line);
+  if (containsHan(engineeringText) || (commentText && hasNonEnglishEngineeringProse(commentText))) {
     return "Engineering identifiers and comments must use English.";
   }
   return null;
@@ -210,42 +709,11 @@ export function diffHeaderPath(header: string): string | null {
   return unquoted.startsWith("b/") ? unquoted.slice(2) : null;
 }
 
-/**
- * Strictly scoped one-time baseline for the Delta Harness import. Both hashes
- * are centrally pinned, not read from PR-controlled lock files or branches.
- * Only the initial bootstrap base commit opts into comparing against the
- * immutable upstream snapshot; later PRs retain the ordinary base-to-head gate.
- */
-export type TrustedImportBaseline = SourceImportBaseline;
-
-/**
- * Select a trusted source baseline only for Delta's initial import. Every
- * subsequent changed line is still inspected; an unavailable pinned Git
- * object fails closed rather than silently skipping validation.
- */
-export async function resolveEngineeringDiffBase(
-  base: string,
-  root: string,
-  trusted: TrustedImportBaseline | readonly TrustedImportBaseline[] = SOURCE_IMPORT_BASELINES
-): Promise<string> {
-  const baselines: readonly TrustedImportBaseline[] = Array.isArray(trusted)
-    ? (trusted as readonly TrustedImportBaseline[])
-    : [trusted as TrustedImportBaseline];
-  const selected = baselines.find((entry) => base === entry.bootstrapSha);
-  if (!selected) return base;
-  if (selected.sourceRepository) {
-    return ensurePinnedImportSourceAvailable(root, selected);
-  }
-  const type = await runText("git", ["cat-file", "-t", selected.upstreamSha], { cwd: root });
-  if (type !== "commit") throw new CliError("Pinned upstream baseline must be a Git commit.", 65);
-  return selected.upstreamSha;
-}
-
 export async function validateEngineeringDiff(
   base: string,
   head: string,
   root: string,
-  trusted: TrustedImportBaseline | readonly TrustedImportBaseline[] = SOURCE_IMPORT_BASELINES
+  trusted: SourceImportBaseline | readonly SourceImportBaseline[] = SOURCE_IMPORT_BASELINES
 ): Promise<{ files: number; additions: number; failures: number }> {
   let path = "";
   let templateCommentState: HtmlCommentState = NO_HTML_COMMENT;
@@ -270,6 +738,16 @@ export async function validateEngineeringDiff(
       if (path && !seen.has(path)) {
         seen.add(path);
         files += 1;
+        if (
+          /[^\p{ASCII}]/u.test(path) &&
+          !PRESERVED_DOCUMENT_PATH.test(path) &&
+          !/(?:^|\/)(?:content|fixtures|uploads|user-content)\//i.test(path)
+        ) {
+          console.log(
+            `::error file=${path}::Maintained filenames and directories must use English.`
+          );
+          failures += 1;
+        }
       }
       continue;
     }
@@ -287,6 +765,44 @@ export async function validateEngineeringDiff(
     const violation = engineeringLineViolation(path, line, templateComments);
     if (violation) {
       console.log(`::error file=${path}::${violation}`);
+      failures += 1;
+    }
+  }
+  const diffNames = await runText(
+    "git",
+    ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=ACDMR", comparisonBase, head],
+    { cwd: root }
+  );
+  const contentPaths = [...new Set([...seen, ...diffNames.split("\0").filter(Boolean)])].filter(
+    (path) => isHumanDocumentPath(path) || localeResourceRoute(path) !== null
+  );
+  if (contentPaths.length > 0) {
+    const tree = await runText("git", ["ls-tree", "-r", "--name-only", head], { cwd: root });
+    const trackedPaths = new Set(tree.split("\n").filter(Boolean));
+    for (const path of contentPaths) {
+      if (isHumanDocumentPath(path) && trackedPaths.has(path)) {
+        let content: string;
+        try {
+          content = await readCommitFile(head, path, root);
+        } catch {
+          console.log(
+            `::error file=${path}::Changed documentation must be readable from the checked commit.`
+          );
+          failures += 1;
+          continue;
+        }
+        for (const violation of documentationLanguageViolations(path, content)) {
+          console.log(`::error file=${path}::${violation}`);
+          failures += 1;
+        }
+        for (const violation of markdownLinkViolations(path, content, trackedPaths)) {
+          console.log(`::error file=${path}::${violation}`);
+          failures += 1;
+        }
+      }
+    }
+    for (const violation of await validateLocalizationResourceChanges(contentPaths, head, root)) {
+      console.log(`::error::${violation}`);
       failures += 1;
     }
   }
@@ -309,7 +825,7 @@ async function main(): Promise<void> {
     `- Added lines: ${result.additions}`,
     `- Violations: ${result.failures}`,
     "",
-    "Rule: engineering diffs and PR titles use English; CHANGELOG entries use Chinese (CHANGELOG_CONVENTIONS §5); documentation, localization, HTML template copy, and plain data content are exempt.",
+    "Rule: engineering identifiers, comments, logs, errors, and PR titles use English; maintained Markdown prose uses Simplified Chinese; UI copy uses complete en-US and zh-CN resources; code samples, URLs, user content, third-party material, and legal text are classified separately.",
   ]);
   if (result.failures > 0) {
     process.exit(1);

@@ -1,80 +1,80 @@
 ---
 name: semantic-refactor
-description: Behavior-preserving structural transformation with a behavioral safety net, step-isolated commits, and zero contract drift. Use when refactoring is the explicit task.
+description: 以行为保护、分步提交和零合同漂移完成结构变更。
 domain: coding
 operations: [task]
 ---
 
-# Semantic Refactor
+# 语义重构
 
-Use when the task is explicitly a refactoring, structural migration, or framework upgrade that must preserve observable behavior.
+仅在任务明确要求重构、结构迁移或需保持可观察行为的框架升级时使用。
 
-`code-minimality` discourages speculative refactoring during other tasks. This skill applies when refactoring IS the task.
+`code-minimality` 不鼓励在其他任务中推测性重构。本技能仅适用于重构本身就是任务目标的情况。
 
-For a defect, use `bug-fix`. For a security vulnerability, use `security-remediation`. This skill owns behavior-preserving transformation.
+缺陷修复使用 `bug-fix`。安全漏洞使用 `security-remediation`。本技能负责保持行为的结构变换。
 
-## 1. Confirm refactoring is the explicit task
+## 1. 确认任务明确要求重构
 
-Before starting:
+开始前确认：
 
-- the task brief must explicitly request refactoring, migration, or structural cleanup;
-- the target behavior must be documented or testable;
-- if the task does not name refactoring as the goal, do not refactor. Follow `code-minimality` section 5.
+- 任务简报明确要求重构、迁移或结构清理；
+- 目标行为已有文档或可测试；
+- 如果任务没有将重构列为目标，就不要重构，遵循 `code-minimality` 第 5 节。
 
-## 2. Establish a behavioral safety net
+## 2. 建立行为保护
 
-Before changing any code:
+修改代码前：
 
-- run the existing test suite and record the green baseline;
-- if test coverage is incomplete for the area being refactored, add characterization tests at the public seam before refactoring;
-- a characterization test captures current observed behavior, not desired behavior;
-- if no test seam exists, use a snapshot, type check, or manual verification script as the safety net;
-- record what the safety net covers and what it does not.
+- 运行现有测试套件并记录绿色基线；
+- 如果重构范围的测试覆盖不完整，在重构前于公开接缝增加特征测试；
+- 特征测试记录当前观察到的行为，而非期望行为；
+- 如果没有测试接缝，使用快照、类型检查或人工验证脚本作为保护；
+- 记录保护覆盖和未覆盖的内容。
 
-Do not start refactoring without a safety net. The safety net is the only evidence that behavior is preserved.
+没有行为保护时不要开始重构。只有该保护可以证明行为得到保留。
 
-## 3. Step-isolated commits
+## 3. 每步单独提交
 
-- each refactoring step is a separate commit;
-- each commit leaves the code in a working state (builds, tests pass);
-- do not mix refactoring with feature addition, bug fixes, or dependency upgrades in the same commit;
-- do not mix refactoring with formatting or naming changes unless the rename is the refactoring goal.
+- 每一步重构使用独立提交；
+- 每个提交都保留可工作的代码状态（构建和测试通过）；
+- 不要在同一提交中混合重构、功能增加、缺陷修复或依赖升级；
+- 除非重命名就是重构目标，否则不要混合格式整理或命名修改。
 
-## 4. Zero contract drift
+## 4. 保持合同不漂移
 
-After each refactoring step:
+每一步重构后确认：
 
-- public API inputs and outputs remain the same;
-- exception types and error codes remain the same;
-- side effects (file writes, network calls, state mutations) remain the same;
-- type signatures remain compatible;
-- the contract test or characterization test passes.
+- 公开 API 输入和输出不变；
+- 异常类型和错误码不变；
+- 副作用（文件写入、网络调用、状态变更）不变；
+- 类型签名保持兼容；
+- 合同测试或特征测试通过。
 
-If the refactoring intentionally changes a contract, it is not a pure refactor. Follow `contract-evolution` for the contract change, and separate it from the structural refactoring.
+如果重构有意改变合同，它就不是纯重构。合同变更按 `contract-evolution` 处理，并与结构重构分开。
 
-## 5. Eliminate duplicate authority
+## 5. 消除重复权威
 
-When the refactoring goal is to consolidate duplicate logic:
+重构目标为合并重复逻辑时：
 
-- identify all duplicate sites (follow `change-impact` for consumers);
-- choose one owner as the single source of truth;
-- update consumers to use the owner;
-- delete the duplicates (follow `code-minimality` section 3 for deletion classification);
-- do not leave the old path as a "temporary fallback" unless a deprecation lifecycle is in place.
+- 识别所有重复位置（按 `change-impact` 检查消费者）；
+- 选定唯一真值来源；
+- 更新消费者使用该来源；
+- 删除重复实现（按 `code-minimality` 第 3 节分类删除）；
+- 除非正在执行弃用流程，不要把旧实现留作“临时回退”。
 
-## 6. Scope discipline
+## 6. 控制范围
 
-- touch only the modules in the refactoring scope;
-- do not opportunistically refactor nearby code that the task did not name;
-- do not upgrade dependencies as part of a structural refactor unless the upgrade is the stated goal;
-- if a newly discovered issue is outside scope, report it separately.
+- 只修改重构范围内的模块；
+- 不要顺手重构任务未提及的相邻代码；
+- 除非依赖升级就是任务目标，否则结构重构中不要升级依赖；
+- 新发现的问题若超出范围，应单独报告。
 
-## 7. Completion
+## 7. 完成标准
 
-The refactoring is complete when:
+满足以下条件后，重构才算完成：
 
-- the behavioral safety net passes before and after every step;
-- no public contract drifted (or contract changes follow `contract-evolution`);
-- each commit is a working state;
-- duplicate authority is eliminated or has a deprecation plan;
-- the diff contains only refactoring, no mixed feature or bug changes.
+- 每一步前后的行为保护均通过；
+- 公开合同没有漂移，或合同变更已遵循 `contract-evolution`；
+- 每个提交都是可工作的状态；
+- 重复权威已经消除，或有弃用计划；
+- 差异只包含重构，没有混入功能或缺陷修改。

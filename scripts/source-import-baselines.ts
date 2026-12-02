@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CliError, runText } from "./runtime-command.ts";
 
 const SHA = /^[a-f0-9]{40}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -72,6 +73,25 @@ export function sourceImportBaselineForSource(sourceSha: string): SourceImportBa
 
 export function resolveSourceImportBase(base: string): string {
   return sourceImportBaselineForBase(base)?.upstreamSha ?? base;
+}
+
+/** Resolve an approved immutable source only for its one-time bootstrap commit. */
+export async function resolveEngineeringDiffBase(
+  base: string,
+  root: string,
+  trusted: SourceImportBaseline | readonly SourceImportBaseline[] = SOURCE_IMPORT_BASELINES
+): Promise<string> {
+  const baselines: readonly SourceImportBaseline[] = Array.isArray(trusted)
+    ? trusted
+    : [trusted as SourceImportBaseline];
+  const selected = baselines.find((entry) => base === entry.bootstrapSha);
+  if (!selected) return base;
+  if (selected.sourceRepository) {
+    return ensurePinnedImportSourceAvailable(root, selected);
+  }
+  const type = await runText("git", ["cat-file", "-t", selected.upstreamSha], { cwd: root });
+  if (type !== "commit") throw new CliError("Pinned upstream baseline must be a Git commit.", 65);
+  return selected.upstreamSha;
 }
 
 /**

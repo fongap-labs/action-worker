@@ -1,87 +1,87 @@
 ---
 name: contract-evolution
-description: Backward-compatible contract evolution: extend-first, deprecation lifecycle, dual-write transitions, and schema compatibility verification. Use when modifying shared contracts, schemas, or public APIs.
+description: 向前兼容地演进合同：先扩展、再弃用，并验证双写迁移和 Schema 兼容性。
 domain: coding
 operations: [task, review]
 ---
 
-# Contract Evolution
+# 合同演进
 
-Use when modifying a shared contract, JSON Schema, public API, configuration schema, or release behavior.
+修改共享合同、JSON Schema、公开 API、配置 Schema 或发布行为时使用本技能。
 
-`change-impact` identifies consumers and classifies impact (`BREAKING`, `REQUIRES_UPDATE`, `COMPATIBLE`, `UNCHANGED`). Run that analysis first. This skill owns the procedure for evolving the contract safely after impact is known.
+`change-impact` 会识别消费者并分类影响（`BREAKING`、`REQUIRES_UPDATE`、`COMPATIBLE`、`UNCHANGED`）。先完成该分析。本技能负责在影响已知后安全地演进合同。
 
-## 1. Prerequisite: run change-impact
+## 1. 前置条件：运行 change-impact
 
-Before evolving a contract:
+演进合同前：
 
-1. follow `change-impact` to identify all consumers;
-2. classify each consumer;
-3. record the door (`ONE_WAY` or `TWO_WAY`) and blast radius.
+1. 按照 `change-impact` 识别所有消费者；
+2. 为每个消费者分类；
+3. 记录变更门（`ONE_WAY` 或 `TWO_WAY`）及影响范围。
 
-If `change-impact` is not yet run, stop and run it. This skill does not bypass impact analysis.
+如果尚未运行 `change-impact`，应停止并先运行。不得借本技能绕过影响分析。
 
-## 2. Extend-first principle
+## 2. 先扩展
 
-When adding capability to an existing contract:
+向现有合同增加能力时：
 
-- add optional fields, never remove existing ones;
-- add new enum values, never narrow existing ones;
-- add new endpoints, never change existing signatures;
-- widen numeric ranges, never narrow them;
-- default new fields to safe values that preserve existing behavior.
+- 增加可选字段，不删除现有字段；
+- 增加枚举值，不缩小现有取值范围；
+- 增加新端点，不更改现有签名；
+- 扩大数值范围，不缩小范围；
+- 新字段默认采用能保持现有行为的安全值。
 
-A field removal or type change is a `ONE_WAY` door. It requires a deprecation lifecycle (section 3), not a single commit.
+删除字段或更改类型属于 `ONE_WAY` 变更，需要执行第 3 节弃用流程，不能只用一个提交完成。
 
-## 3. Deprecation lifecycle
+## 3. 弃用流程
 
-When a field, endpoint, or type must be removed:
+必须移除字段、端点或类型时：
 
 ```text
-1. Announce    — mark deprecated in schema and documentation; keep functional
-2. Dual-write  — accept both old and new forms; prefer new; warn on old
-3. Dual-read   — read from new form; fall back to old with warning
-4. Remove old  — only after every consumer is on the new form (confirmed by change-impact)
+1. 公告       — 在 Schema 和文档中标记为弃用，暂时保持功能
+2. 双写       — 同时接受新旧格式，优先使用新格式，并对旧格式告警
+3. 双读       — 从新格式读取；失败时回退旧格式并告警
+4. 移除旧格式 — 只有所有消费者都已迁移后才执行（由 change-impact 核实）
 ```
 
-Each stage is a separate PR. Do not collapse stages into one commit.
+每个阶段单独建立 PR，不要把多个阶段合成一个提交。
 
-The time between stage 1 and stage 4 must be long enough for every `REQUIRES_UPDATE` consumer to update. If a consumer cannot update within the window, do not proceed to removal.
+第 1 阶段到第 4 阶段之间的时间应足够所有 `REQUIRES_UPDATE` 消费者完成更新。若某消费者无法在时限内更新，不要继续删除。
 
-## 4. Schema compatibility verification
+## 4. 验证 Schema 兼容性
 
-For every contract change:
+每项合同变更都要：
 
-- generate a schema diff against the previous version;
-- classify each diff: additive (safe), narrowing (breaking), removal (breaking);
-- run the contract test suite against both old and new schemas;
-- if the project has golden schema snapshots, update them and verify the diff is intentional.
+- 针对上一版本生成 Schema 差异；
+- 将每项差异分类为新增（安全）、收窄（破坏性）或移除（破坏性）；
+- 使用旧、新 Schema 运行合同测试套件；
+- 项目存在黄金 Schema 快照时更新快照，并确认差异符合预期。
 
-A schema change that passes its own tests but breaks a consumer's parser is not safe.
+只通过合同自身测试，却破坏消费者解析器的 Schema 变更并不安全。
 
-## 5. Versioning
+## 5. 版本管理
 
-- contract schema versions use the project's declared `schema_version` field;
-- a breaking change increments the major schema version;
-- an additive change may keep the same version if the field is optional;
-- record the version transition in the contract's changelog or release notes.
+- 合同 Schema 版本使用项目声明的 `schema_version` 字段；
+- 破坏性变更提升 Schema 主版本；
+- 若字段是可选的，新增兼容字段可保持版本不变；
+- 在合同变更记录或发布说明中记录版本迁移。
 
-## 6. Consumer update verification
+## 6. 验证消费者更新
 
-For every consumer classified `REQUIRES_UPDATE`:
+对于每个分类为 `REQUIRES_UPDATE` 的消费者：
 
-- update the consumer in the same PR or a coordinated sequence;
-- verify the consumer against the new contract;
-- if a consumer is outside this repository, record the migration path and timeline;
-- do not mark the contract evolution complete while a `REQUIRES_UPDATE` consumer remains unverified.
+- 在同一 PR 或协同迁移序列中更新消费者；
+- 使用新合同验证消费者；
+- 消费者不在当前仓库时，记录迁移路径与时间表；
+- 任何 `REQUIRES_UPDATE` 消费者尚未验证时，不得标记合同演进完成。
 
-## 7. Completion
+## 7. 完成标准
 
-The contract evolution is complete when:
+满足以下条件后，合同演进才算完成：
 
-- `change-impact` analysis is recorded;
-- every change is additive, or a deprecation lifecycle is in place for removals;
-- schema diff is classified and verified;
-- contract tests pass against old and new schemas;
-- every `REQUIRES_UPDATE` consumer is updated or has a recorded migration plan;
-- version transition is documented.
+- 已记录 `change-impact` 分析；
+- 所有修改均为新增兼容，或删除操作已执行弃用流程；
+- Schema 差异已分类并验证；
+- 合同测试已针对新旧 Schema 通过；
+- 每个 `REQUIRES_UPDATE` 消费者已更新，或有已记录的迁移计划；
+- 已记录版本迁移。

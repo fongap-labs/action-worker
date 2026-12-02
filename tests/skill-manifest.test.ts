@@ -279,36 +279,23 @@ test("test-driven-development is a coding task skill and writing-for-agents is a
 
 test("adapted skills carry their key rules and credit their upstream source", async () => {
   const checks: Record<string, string[]> = {
-    "skills/test-driven-development/SKILL.md": [
-      "Horizontal slicing",
-      "Tautological",
-      "Red before green",
-      "## Provenance",
-    ],
+    "skills/test-driven-development/SKILL.md": ["横向切片", "同义反复", "先红后绿", "## 来源"],
     "skills/bug-fix/SKILL.md": [
-      "## Redact first",
+      "## 先脱敏",
       "<REDACTED>",
-      "Red-capable",
-      "falsifiable",
+      "能针对该缺陷变红的命令",
+      "可证伪",
       "[DEBUG-a4f2]",
-      "## Provenance",
+      "## 来源",
     ],
-    "skills/pr-review/SKILL.md": [
-      "## Review axes",
-      "Do not rank findings across axes",
-      "## Provenance",
-    ],
+    "skills/pr-review/SKILL.md": ["## 两个审查维度", "不要跨维度为发现排序", "## 来源"],
     "skills/change-impact/SKILL.md": [
-      "## 6. Door and blast radius",
+      "## 6. 记录变更门和影响范围",
       "ONE_WAY",
       "TWO_WAY",
-      "## Provenance",
+      "## 来源",
     ],
-    "skills/writing-for-agents/SKILL.md": [
-      "## 1. Pointers",
-      "## 3. Steps and completion criteria",
-      "## Provenance",
-    ],
+    "skills/writing-for-agents/SKILL.md": ["## 1. 指针", "## 3. 步骤和完成标准", "## 来源"],
   };
   for (const [path, values] of Object.entries(checks)) {
     const content = await readFile(path, "utf8");
@@ -322,18 +309,15 @@ test("adapted skills carry their key rules and credit their upstream source", as
 test("ported governance rules are present in the machine-read skills", async () => {
   const execution = await readFile("skills/agent-execution/SKILL.md", "utf8");
   for (const value of [
-    "## 10. Conflict resolution",
-    "A task instruction cannot waive a level 1 or level 2 rule.",
-    "Change a level 1 or level 2 rule only through its own governed change path.",
+    "## 10. 冲突处理",
+    "任务指令不能豁免第 1 或第 2 层规则。",
+    "修改第 1 或第 2 层规则时，必须使用该规则自己的治理流程。",
   ]) {
     assert.ok(execution.includes(value), `agent-execution missing: ${value}`);
   }
 
   const minimality = await readFile("skills/code-minimality/SKILL.md", "utf8");
-  for (const value of [
-    "## 9. Senior engineer test",
-    "This test never removes a safeguard listed in section 7.",
-  ]) {
+  for (const value of ["## 9. 资深工程师检查", "本检查不得删除第 7 节列出的保护措施。"]) {
     assert.ok(minimality.includes(value), `code-minimality missing: ${value}`);
   }
 
@@ -342,10 +326,10 @@ test("ported governance rules are present in the machine-read skills", async () 
   assert.equal(delegationSkill.domain, "coding");
   assert.deepEqual(delegationSkill.operations, ["task"]);
   for (const value of [
-    "Two agents must not edit the same file concurrently.",
+    "两个 Agent 不得并发修改同一文件。",
     "Stopping bound:",
-    "must not receive central secrets",
-    "A sub-agent's report is not evidence that the gate passed.",
+    "不得提供中央密钥",
+    "子 Agent 的报告不能证明门禁已通过。",
   ]) {
     assert.ok(delegation.includes(value), `multi-agent-delegation missing: ${value}`);
   }

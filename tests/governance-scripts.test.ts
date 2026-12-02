@@ -20,6 +20,7 @@ import {
   parseMainWriteRequest,
   validateMainWriteProvenance,
 } from "../scripts/main-write-guard.ts";
+import { assertEnglishText } from "../scripts/natural-language.ts";
 import {
   buildReview,
   evaluateMergeDisplayGate,
@@ -36,7 +37,6 @@ import { validateEvidence } from "../scripts/validate-ci-evidence.ts";
 import { validateConfigText } from "../scripts/validate-config-naming.ts";
 import { taskConcurrencyGroup, validateDispatch } from "../scripts/validate-dispatch-payload.ts";
 import {
-  assertEnglishText,
   diffHeaderPath,
   engineeringLineViolation,
   scanHtmlComments,
@@ -395,9 +395,13 @@ test("Server Edge external configuration uses its registered owner prefix", () =
   );
 });
 
-test("engineering language rejects Chinese machine text but allows documentation and UI strings", () => {
+test("engineering language uses English and keeps UI copy in localization resources", () => {
   assert.doesNotThrow(() => assertEnglishText("PR title summary", "centralize merge policy"));
   assert.throws(() => assertEnglishText("PR title summary", "统一合并门禁"));
+  assert.throws(
+    () => assertEnglishText("PR title summary", "Ce texte décrit la politique du dépôt."),
+    /must use English engineering text/
+  );
   assert.equal(engineeringLineViolation("CHANGELOG.md", "- 修复: 修复路由。"), null);
   assert.equal(engineeringLineViolation(".github/workflows/ci.yml", "name: 校验"), null);
   // Workflow input descriptions are user-facing copy and stay exempt.
@@ -410,6 +414,38 @@ test("engineering language rejects Chinese machine text but allows documentation
     "Workflow engineering text must use English."
   );
   assert.equal(
+    engineeringLineViolation(".github/workflows/ci.yml", "- name: Install runtime dependencies"),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      ".github/workflows/ci.yml",
+      "run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund"
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      ".github/workflows/ci.yml",
+      "description: Ce texte décrit la politique de sécurité et les étapes du dépôt."
+    ),
+    "Workflow names and descriptions must use English or Simplified Chinese."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/locale.ts",
+      'export const sample = "This English string explains the language detector fixture and its purpose.";'
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/locale.ts",
+      "export function detectNaturalLanguage(value: string): string | null {"
+    ),
+    null
+  );
+  assert.equal(
     engineeringLineViolation("src/router.ts", "// 修复路由"),
     "Engineering identifiers and comments must use English."
   );
@@ -417,7 +453,10 @@ test("engineering language rejects Chinese machine text but allows documentation
     engineeringLineViolation("src/router.ts", 'console.error("上游失败")'),
     "Logs, errors, and test descriptions must use English."
   );
-  assert.equal(engineeringLineViolation("src/router.ts", 'const label = "中文界面";'), null);
+  assert.equal(
+    engineeringLineViolation("src/router.ts", 'const label = "中文界面";'),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
   assert.equal(
     engineeringLineViolation("src/view.test.tsx", "expect(text).toMatch(/^任务执行中，\\d+秒$/)"),
     null
@@ -482,12 +521,40 @@ test("engineering language rejects Chinese machine text but allows documentation
   );
 });
 
-test("engineering language exempts HTML template copy but rejects template comments", () => {
-  // Text between tags is user-facing copy; quoted attribute values are already stripped.
-  assert.equal(engineeringLineViolation("layouts/index.html", "<h2>订阅本站</h2>", ""), null);
+test("engineering language rejects hardcoded HTML copy but permits localized template calls", () => {
+  assert.equal(
+    engineeringLineViolation("layouts/index.html", "<h2>订阅本站</h2>", ""),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
   assert.equal(
     engineeringLineViolation("layouts/page.html", '<p class="note">不含广告与追踪。</p>', ""),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
+  assert.equal(
+    engineeringLineViolation("layouts/page.html", '<p>{{ t "footer_note" }}</p>', ""),
     null
+  );
+  assert.equal(
+    engineeringLineViolation("src/components/action.tsx", "<button>Save</button>"),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
+  assert.equal(
+    engineeringLineViolation("src/components/action.tsx", '<button>{t("save")}</button>'),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "src/i18n/index.ts",
+      'const message = "Select your preferred language.";'
+    ),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "src/i18n/index.ts",
+      "// Ce commentaire décrit les réglages de langue et le chargement du module."
+    ),
+    "Engineering identifiers and comments must use English."
   );
   // Template comments stay English.
   assert.equal(
@@ -600,7 +667,7 @@ test("engineering language reads quoted diff paths instead of reusing the previo
   }
 });
 
-test("engineering language flags template comments and exempts template copy in a diff", async () => {
+test("engineering language flags template comments and hardcoded copy in a diff", async () => {
   const root = await mkdtemp(join(tmpdir(), "engineering-language-html-"));
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
@@ -629,8 +696,8 @@ test("engineering language flags template comments and exempts template copy in 
     );
     git("commit", "-q", "-am", "change");
     const result = await validateEngineeringDiff(base, git("rev-parse", "HEAD").trim(), root);
-    // Only the comment body line fails; the copy between tags is exempt.
-    assert.equal(result.failures, 1);
+    // One comment body line and two hardcoded user-facing lines fail.
+    assert.equal(result.failures, 3);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

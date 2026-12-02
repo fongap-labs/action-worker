@@ -1,125 +1,127 @@
 ---
 name: writing
-description: Baseline discipline for content generation tasks. Use for every writing task.
+description: 内容生成任务的基础规范，适用于每项写作任务。
 domain: writing
 baseline: true
 ---
 
-# Writing
+# 写作
 
-Use this skill for every content-generation task: documentation, briefs, summaries, announcements, release notes, and marketing copy.
+每项内容生成任务都使用本技能，包括文档、简报、摘要、公告、发布说明和营销文案。
 
-## 1. Discover context first
+## 1. 先了解上下文
 
-Before writing anything, inspect only the context relevant to the task:
+动笔前只检查与任务相关的内容：
 
-1. the task brief or project request;
-2. existing content in the target location;
-3. brand voice, terminology, and style references;
-4. audience and distribution channel;
-5. regulatory or compliance constraints when applicable.
+1. 任务简报或项目请求；
+2. 目标位置现有内容；
+3. 品牌语气、术语和风格参考；
+4. 受众和发布渠道；
+5. 适用的监管或合规约束。
 
-Do not fabricate sources, citations, data points, or prior content.
+不要杜撰来源、引文、数据点或既有内容。
 
-## 2. Think before writing
+## 2. 写作前先判断
 
-Resolve what can be verified from repository or project evidence before making assumptions.
+依据仓库或项目证据核实能确认的事实，再作假设。
 
-- State material assumptions.
-- Prefer the simplest structure that satisfies the request.
-- Reuse existing terminology and voice before inventing new ones.
-- Surface materially different interpretations of the brief instead of silently choosing one.
-- Do not invent features, capabilities, metrics, or roadmap items that were not requested or evidenced.
+- 说明会影响结果的假设；
+- 选择满足请求的最简单结构；
+- 优先复用现有术语和语气，不要创造新术语或文风；
+- 简报存在实质不同的解释时明确指出，不要默默选择；
+- 不要编造未被请求或证据支持的功能、能力、指标或路线图。
 
-## 3. Keep changes surgical
+## 3. 精确控制修改范围
 
-Touch only what the task requires.
+只修改任务要求的内容。
 
-Do not:
-- rewrite unrelated sections;
-- rebrand existing content without authorization;
-- change tone or voice in sections outside the task scope;
-- add speculative sections, disclaimers, or boilerplate;
-- remove regulatory or compliance language without verification.
+不得：
 
-A newly discovered issue in existing content may be fixed only when the task requested it, the current change caused it, or the requested content cannot work without it. Otherwise report it separately.
+- 改写无关章节；
+- 未经授权重新定位品牌；
+- 改变任务范围外章节的语气或风格；
+- 增加推测性章节、免责声明或套话；
+- 未经核实删除监管或合规内容。
 
-## 4. Define success before writing
+只有任务明确要求、由本次修改引起，或请求内容离不开该修复时，才能修改现有内容中发现的问题。其他问题单独报告。
 
-Convert the task into verifiable outcomes.
+## 4. 写作前定义完成标准
 
-Examples:
+将任务转化为可验证的结果。
 
-```text
-Write release notes
-→ identify changed version and release scope
-→ read CHANGELOG and PR history
-→ draft notes matching the changelog
-→ verify every claim against merged PRs
-→ confirm target format and audience
-
-Write product brief
-→ identify audience and distribution channel
-→ gather product facts from source material
-→ draft brief
-→ verify all claims against evidence
-→ confirm length and format constraints
-```
-
-Verify narrow to broad:
+示例：
 
 ```text
-fact check against source material
-→ terminology consistency
-→ tone and voice alignment
-→ format and length compliance
-→ required review or approval gate
+撰写发布说明
+→ 确定版本和发布范围
+→ 阅读 CHANGELOG 和 PR 历史
+→ 草拟与变更记录一致的说明
+→ 对照已合并 PR 核验每项陈述
+→ 确认目标格式和受众
+
+撰写产品简报
+→ 确定受众和发布渠道
+→ 从源材料收集产品事实
+→ 撰写简报
+→ 对照证据核验所有陈述
+→ 确认篇幅和格式约束
 ```
 
-## 5. Accuracy and integrity
+从小到大核验：
 
-Every factual claim must trace to a verifiable source. If a claim cannot be verified:
+```text
+对照源材料核验事实
+→ 检查术语一致性
+→ 检查语气和风格
+→ 核对格式与篇幅
+→ 执行必需审查或审批
+```
 
-1. omit it;
-2. or mark it explicitly as unverified and state what evidence is needed.
+## 5. 准确与诚信
 
-Do not present assumptions as facts. Do not conflate estimates with measured values. Do not fabricate quotes, testimonials, case studies, or performance numbers.
+每项事实陈述都必须能追溯到可验证来源。无法核实的陈述应：
 
-## 6. Anti-loop rule
+1. 删除；
+2. 或明确标记为未验证，并说明还需要哪项证据。
 
-One attempt means one evidence-based draft followed by one relevant review pass.
+不得把假设当事实，不得混淆估算值和测量值，也不得编造引语、客户评价、案例研究或性能数据。
 
-If the same feedback remains after two substantially similar revisions:
+## 6. 避免重复修改
 
-1. stop that approach;
-2. inspect the actual gap between request and output;
-3. revisit assumptions about audience, scope, or source material;
-4. choose a materially different evidence-based approach.
+一次尝试是指：依据证据写一版，再进行一次相关审阅。
 
-Do not keep making speculative edits.
+如果经过两次实质相似的修订后，同一问题仍然存在：
 
-## 7. Completion
+1. 停止当前方法；
+2. 检查请求与产出之间的实际差距；
+3. 重新核对受众、范围或源材料假设；
+4. 选择有证据支持且实质不同的方法。
 
-A writing task is complete when:
+不要持续作推测性修改。
 
-- requested content is produced in the agreed format;
-- all factual claims are verified or marked unverified;
-- tone, terminology, and voice are consistent;
-- no unrelated content was changed;
-- required review or approval is documented.
+## 7. 完成标准
 
-Then stop.
+满足以下条件后，写作任务才算完成：
 
-## 8. Reporting
+- 已按约定格式产出所需内容；
+- 所有事实陈述都已核验或标记为未验证；
+- 语气、术语和风格一致；
+- 没有修改无关内容；
+- 已记录必需的审查或审批。
 
-Never claim a source, metric, or review was verified unless it actually was.
+完成后停止。
 
-Report:
-- what was written;
-- what was verified;
-- any remaining risk or unverified claim;
-- unrelated findings not applied.
+## 8. 报告结果
 
-## 9. Safety
+除非真实核验过，否则不得声称已核实来源、指标或审查。
 
-Do not expose secrets, internal URLs, or private information in public-facing content. Do not publish, deploy, or distribute content unless the task authorizes it. Do not remove legal, compliance, or regulatory language without authorization.
+报告内容：
+
+- 写了什么；
+- 核验了什么；
+- 剩余风险或未验证陈述；
+- 未处理的无关发现。
+
+## 9. 安全
+
+面向公众的内容不得泄露密钥、内部 URL 或私人信息。除非任务明确授权，不得发布、部署或分发内容。未经授权不得删除法律、合规或监管文本。

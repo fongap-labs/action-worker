@@ -1,83 +1,86 @@
 ---
 name: test-driven-development
-description: Test-first implementation discipline for code changes that have a test seam. Covers test design at public seams, anti-patterns, and red-green cycles in vertical slices. Use for task operations that change observable behavior.
+description: 有测试接缝的代码变更先写测试，覆盖公开接缝、反模式及红绿循环。
 domain: coding
 operations: [task]
 ---
 
-# Test-Driven Development
+# 测试驱动开发
 
-Use for `task` operations that change observable behavior in code that has a test seam.
+适用于会改变可观察代码行为且存在测试接缝的 `task` 操作。
 
-Skip for configuration-only, workflow-only, or documentation-only changes that have no test seam. For a defect, `bug-fix` owns the reproduction and the root cause. This skill owns how the regression test and any new behavior are designed and built.
+没有测试接缝时，纯配置、工作流或文档任务不使用本技能。缺陷复现和根因由 `bug-fix` 负责；本技能负责回归测试的设计和新行为实现。
 
-## 1. Choose seams
+## 1. 选择接缝
 
-A **seam** is the public boundary where behavior is observed without reaching inside. Tests live at seams, never against internals.
+**接缝**是可观察行为的公开边界。测试应位于接缝上，不要探测内部实现。
 
-Before writing any test, decide the seams yourself:
+写测试前由你自行决定接缝：
 
-- Prefer the highest existing seam that exercises the change.
-- Add a new seam only when no existing seam can observe the behavior, and state why.
-- For each seam, record what it catches and what it misses.
-- If two seams would test materially different readings of the requirement, follow `agent-execution` section 2: surface the difference in the output instead of choosing silently.
+- 优先使用能够覆盖变更的最高现有接缝；
+- 只有现有接缝无法观察行为时才新增，并说明原因；
+- 记录每个接缝能检测什么、不能检测什么；
+- 若两个接缝会对要求产生实质不同的解释，按 `agent-execution` 第 2 节在输出中说明差异，不要默默选择。
 
-## 2. Write good tests
+## 2. 编写有效测试
 
-- Verify behavior through the public interface. The interface is the test surface.
-- Survive internal refactors: a refactor with no behavior change must not break the test.
-- Read like a specification. Name the behavior, not the mechanism: "user can checkout with a valid cart", not "checkout calls the payment service".
-- Take expected values from an independent source: a known literal, a worked example, or the spec.
-- Assert one behavior per test.
+- 通过公开接口验证行为。接口就是测试面；
+- 测试应能经受内部重构：行为不变的重构不应破坏测试；
+- 测试应读起来像规格，名称描述行为而非机制，例如“用户可以使用有效购物车结账”，而非“结账调用支付服务”；
+- 预期值应来自独立来源：已知字面值、完整示例或规格；
+- 每个测试只断言一种行为。
 
-## 3. Reject these anti-patterns
+## 3. 拒绝以下反模式
 
-- **Implementation-coupled**: the test mocks internal collaborators, tests private functions, asserts internal call counts or order, or reads internal storage instead of using the interface. The signal: the test breaks on a refactor while behavior is unchanged.
-- **Tautological**: the expected value recomputes the implementation, for example `expect(add(a, b)).toBe(a + b)`. Such a test passes by construction and cannot disagree with the code.
-- **Horizontal slicing**: all tests are written first, then all code. The tests then describe imagined behavior, and the implementation is fixed before anything is learned. Work in vertical slices instead.
+- **与实现耦合**：测试 mock 内部协作者、测试私有函数、断言内部调用次数或顺序，或绕过接口直接读取内部存储。信号：行为没变，内部重构却会让测试失败。
+- **同义反复**：预期值由实现重新计算，例如 `expect(add(a, b)).toBe(a + b)`。这种测试必然通过，无法发现代码错误。
+- **横向切片**：先一次性写完所有测试，再编写所有代码。测试会描述臆想行为，且在了解过程中无法修正。应逐个完成纵向切片。
 
-## 4. Mock only at system boundaries
+## 4. 只在系统边界使用 mock
 
-Mock:
-- external APIs and services;
-- time and randomness;
-- file system or database access when a real test instance is not practical.
+可以 mock：
 
-Do not mock your own modules or internal collaborators.
+- 外部 API 和服务；
+- 时间和随机数；
+- 测试真实实例不实际时的文件系统或数据库访问。
 
-Design boundaries for mockability:
-- inject external dependencies as parameters instead of constructing them inside the function;
-- prefer one function per external operation over a generic fetcher with conditional logic inside the mock.
+不要 mock 自己的模块或内部协作者。
 
-## 5. Run the red-green loop
+为可 mock 设计边界：
 
-Repeat for each slice:
+- 将外部依赖作为参数注入，不要在函数内部构造；
+- 每个外部操作优先使用单独函数，而非在 mock 中加入条件逻辑的通用 fetcher。
+
+## 5. 执行红绿循环
+
+每个切片重复以下步骤：
 
 ```text
-one seam + one behavior
-→ write one test
-→ run it: it must fail for the expected reason
-→ write the minimal code that makes it pass
-→ run it: it must pass
-→ run the affected test file
-→ next slice
+一个接缝 + 一个行为
+→ 写一个测试
+→ 运行测试：它必须因预期原因失败
+→ 编写使测试通过的最小代码
+→ 再次运行：测试通过
+→ 运行受影响的测试文件
+→ 开始下一个切片
 ```
 
-Rules:
-- Red before green. A failure caused by a typo, a missing import, or a wrong fixture does not count as red.
-- One slice at a time. Do not anticipate future tests or add speculative features.
-- Refactoring is not part of the loop. After the behaviors in scope are green, refactor only within the change scope, as `code-minimality` requires.
+规则：
 
-## 6. Completion
+- 先红后绿。拼写错误、缺少导入或夹具错误导致的失败不算有效红灯；
+- 一次只完成一个切片。不要提前实现未来测试或添加推测性功能；
+- 重构不属于循环。范围内行为全部通过后，按 `code-minimality` 仅在修改范围内重构。
 
-The TDD work is complete when:
+## 6. 完成标准
 
-- every seam recorded in section 1 has the tests it needs;
-- each test was observed failing before its implementation and passing after;
-- the affected test files pass, and the required gate runs as `agent-execution` section 4 requires.
+满足以下条件后，TDD 工作才算完成：
 
-Report the seams, the failing output of the first slice, and any behavior left untested, with the reason.
+- 第 1 节记录的每个接缝都有所需测试；
+- 已观察到每个测试在实现前失败、实现后通过；
+- 受影响测试文件通过，且按 `agent-execution` 第 4 节运行必需门禁。
 
-## Provenance
+报告接缝、首个切片的失败输出，以及未测试的行为和原因。
 
-The seam, test-quality, anti-pattern, and mocking rules are adapted from the `tdd` skill of `mattpocock/skills` (MIT License, Copyright (c) 2026 Matt Pocock). The interview step, the calls to other skills, and the glossary dependency are removed because the task runs unattended.
+## 来源
+
+接缝选择、测试质量、反模式和 mock 规则参考了 `mattpocock/skills` 的 `tdd` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。因任务无人值守，未采用访谈步骤；移除跨技能调用和术语表依赖。

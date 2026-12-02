@@ -4,10 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-  resolveEngineeringDiffBase,
-  validateEngineeringDiff,
-} from "../scripts/validate-engineering-language.ts";
+import { resolveEngineeringDiffBase } from "../scripts/source-import-baselines.ts";
+import { validateEngineeringDiff } from "../scripts/validate-engineering-language.ts";
 
 function git(directory: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim();
