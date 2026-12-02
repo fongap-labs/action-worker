@@ -94,4 +94,4 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           DEV_WRITE_RECOVERY_CONFIRM: ${{ inputs.confirm }}
           DEV_WRITE_RECOVERY_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node scripts/recover-approved-dev-write.ts
+        run: node scripts/recover-dev-write.ts
