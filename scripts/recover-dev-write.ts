@@ -368,7 +368,7 @@ async function main(): Promise<void> {
     token: statusToken,
     description: signedStatusDescription(status),
   });
-  console.log("Approved historical Dev Write Guard recovered for " + repository + "@" + writeSha);
+  console.log("已恢复 " + repository + " 的 Dev Write Guard：" + writeSha);
 }
 
 if (isMain(import.meta.url)) {
