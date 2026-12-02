@@ -285,7 +285,8 @@ async function main(): Promise<void> {
     current.body !== initial.body
   ) {
     console.log(
-      "::notice::PR facts changed after dispatch; governance uses the latest checked snapshot for " + current.headSha
+      "::notice::PR facts changed after dispatch; governance uses the latest checked snapshot for " +
+        current.headSha
     );
   }
   const resolved = current;
