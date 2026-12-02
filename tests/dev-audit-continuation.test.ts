@@ -132,7 +132,10 @@ test("completion only runs the existing dev audit, not the rest of intake", () =
   );
   assert.equal(wake.if, "steps.audit.outputs.beta_push_wake == 'true'");
   assert.match(wake.run, /event_type:"run-intake"/);
-  assert.equal(intake.concurrency.group, "intake");
+  assert.match(intake.concurrency.group, /^intake-\$\{\{ github\.event_name \}\}-/);
+  assert.match(intake.concurrency.group, /github\.event\.client_payload\.repository/);
+  assert.match(intake.concurrency.group, /github\.event\.workflow_run\.id/);
+  assert.match(intake.concurrency.group, /github\.ref/);
   assert.equal(intake.concurrency["cancel-in-progress"], false);
   assert.ok(intake.on.schedule.length);
 });
