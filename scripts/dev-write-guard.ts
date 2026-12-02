@@ -21,7 +21,7 @@ export const devMergeReceiptContext = "Dev Merge Receipt";
 export class DevWritePendingError extends CliError {}
 const context = managedBranchWriteContext("dev");
 const shaPattern = /^[0-9a-f]{40}$/;
-const auditWorkflows = [".github/workflows/intake.yml"];
+const auditWorkflows = [".github/workflows/intake.yml", ".github/workflows/recover-dev-write.yml"];
 
 export async function hasVerifiedDevWriteGuard(
   reader: JsonReader,
