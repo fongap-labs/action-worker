@@ -1,4 +1,4 @@
-import { containsHan } from "./language-characters.ts";
+import { containsHan } from "./contains-han-characters.ts";
 import { CliError } from "./runtime-command.ts";
 
 // CHANGELOG entries and release sections (CHANGELOG_CONVENTIONS §4-§9).

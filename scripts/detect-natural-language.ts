@@ -1,5 +1,5 @@
 import { francAll } from "franc-min";
-import { containsHan } from "./language-characters.ts";
+import { containsHan } from "./contains-han-characters.ts";
 import { CliError } from "./runtime-command.ts";
 
 const LANGUAGE_WORD = /\p{L}/u;

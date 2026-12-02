@@ -1,8 +1,8 @@
 import { posix } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
-import { containsHan } from "./language-characters.ts";
-import { detectNaturalLanguage } from "./natural-language.ts";
+import { containsHan } from "./contains-han-characters.ts";
+import { detectNaturalLanguage } from "./detect-natural-language.ts";
 import {
   appendLines,
   CliError,
@@ -85,7 +85,7 @@ function markdownWithoutFencedCode(content: string): string {
 function markdownProse(content: string): string[] {
   const blocks: string[] = [];
   let current: string[] = [];
-  let inHtmlComment = false;
+  let isInHtmlComment = false;
 
   const flush = () => {
     if (current.length > 0) blocks.push(current.join(" "));
@@ -94,18 +94,18 @@ function markdownProse(content: string): string[] {
 
   for (const raw of markdownWithoutFencedCode(content).split(/\r?\n/)) {
     let line = raw;
-    if (inHtmlComment) {
+    if (isInHtmlComment) {
       const end = line.indexOf("-->");
       if (end < 0) continue;
       line = line.slice(end + 3);
-      inHtmlComment = false;
+      isInHtmlComment = false;
     }
     while (line.includes("<!--")) {
       const start = line.indexOf("<!--");
       const end = line.indexOf("-->", start + 4);
       if (end < 0) {
         line = line.slice(0, start);
-        inHtmlComment = true;
+        isInHtmlComment = true;
         break;
       }
       line = line.slice(0, start) + line.slice(end + 3);

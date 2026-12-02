@@ -11,6 +11,7 @@ import {
   rulesetsForRepository,
   settingsPayload,
 } from "../scripts/apply-repository-settings.ts";
+import { assertEnglishText } from "../scripts/detect-natural-language.ts";
 import { changeAreaForPath } from "../scripts/detect-pr-context.ts";
 import { variableEntries } from "../scripts/export-repository-variables.ts";
 import type { GithubReader } from "../scripts/github-api.ts";
@@ -20,7 +21,6 @@ import {
   parseMainWriteRequest,
   validateMainWriteProvenance,
 } from "../scripts/main-write-guard.ts";
-import { assertEnglishText } from "../scripts/natural-language.ts";
 import {
   buildReview,
   evaluateMergeDisplayGate,

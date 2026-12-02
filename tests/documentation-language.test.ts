@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { containsHan } from "../scripts/language-characters.ts";
+import { containsHan } from "../scripts/contains-han-characters.ts";
 import {
   documentationLanguageViolations,
   localeResourceRoute,

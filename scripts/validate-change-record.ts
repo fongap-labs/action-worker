@@ -8,10 +8,10 @@ import {
   assertScopedReleaseChange,
   parseEntry,
 } from "./changelog-release.ts";
+import { containsHan } from "./contains-han-characters.ts";
+import { assertEnglishText } from "./detect-natural-language.ts";
 import { validateAgentGuideChange } from "./generate-agent-guide.ts";
 import { isJsonRecord } from "./github-api.ts";
-import { containsHan } from "./language-characters.ts";
-import { assertEnglishText } from "./natural-language.ts";
 import {
   appendLines,
   CliError,
