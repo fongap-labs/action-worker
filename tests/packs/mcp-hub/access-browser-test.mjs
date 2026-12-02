@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import worker from '#target/src/index.ts';
 import {accessIdentity} from '#target/src/access.ts';
-import {renderAccessDenied} from '#target/src/i18n/zh-CN.ts';
+import {renderAccessDenied,renderLanguageSwitcher} from '#target/src/admin-render.ts';
+import {getUiCopy,getUiLocale,returnPath} from '#target/src/ui-locale.ts';
+import {escapeHtml} from '#target/src/util.ts';
 import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -64,8 +66,22 @@ test('Browser Access denial is explanatory; machine APIs retain JSON and both fa
   assert.match(browser.headers.get('Content-Security-Policy'),/default-src 'none'/);
   const page=await browser.text();
   assert.match(page,/Cloudflare Access/);
-  assert.equal(page,renderAccessDenied());
+  const deniedRequest=request('/admin');
+  const locale=getUiLocale(deniedRequest);
+  const copy=getUiCopy(deniedRequest);
+  const languageSwitcher=renderLanguageSwitcher(copy,locale,returnPath(deniedRequest),escapeHtml);
+  assert.equal(page,renderAccessDenied(copy,false,languageSwitcher));
   assert.doesNotMatch(page,/MCP_TOTP_SECRET|CF_Authorization=/);
+
+  const englishRequest=request('/admin');
+  englishRequest.headers.set('Cookie','__Host-mcp-hub-locale=en-US');
+  const english=await worker.fetch(englishRequest,{});
+  const englishPage=await english.text();
+  assert.equal(english.status,403);
+  assert.match(englishPage,/<html lang="en-US">/);
+  assert.match(englishPage,/Cloudflare Access/);
+  assert.match(englishPage,/Interface language/);
+  assert.doesNotMatch(englishPage,/简体中文|界面语言/);
   assert.equal((await worker.fetch(request('/authorize'),{})).status,403);
 
   const api=await worker.fetch(request('/admin/api/status','GET','application/json'),{});

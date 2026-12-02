@@ -7,7 +7,8 @@ import {DatabaseSync} from 'node:sqlite';
 import worker from '#target/src/index.ts';
 import {getSession} from '#target/src/admin.ts';
 import {sha,escapeHtml} from '#target/src/util.ts';
-import {renderClientRow} from '#target/src/i18n/zh-CN.ts';
+import {renderClientRow} from '#target/src/admin-render.ts';
+import {getUiCopy} from '#target/src/ui-locale.ts';
 import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
 const migration=filename=>join(process.env.CENTRAL_TEST_TARGET_ROOT,'migrations',filename);
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -169,7 +170,7 @@ test('in-flight GitHub writes block deletion; a D1 batch failure rolls back ever
 });
 
 test('client deletion UI escapes displayed client names and requires an explicit confirmation',()=>{
-  const row=renderClientRow({
+  const row=renderClientRow(getUiCopy(new Request(origin+'/admin')),{
     client_id:firstId,client_name:'ChatGPT "Admin" & <script>',redirect_uris:'[]',
     approved:0,allowed_owners:'[]',allowed_resources:'[]',allowed_tools:'[]',allow_write:0
   },escapeHtml,[]);
