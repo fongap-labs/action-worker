@@ -102,6 +102,34 @@ test("the documentation classifier ignores fenced code and detects other natural
   }
 });
 
+test("changelogs validate Unreleased prose and preserve published history", () => {
+  const content = [
+    "# 更新日志",
+    "",
+    "## [Unreleased]",
+    "",
+    "本次维护说明使用简体中文。",
+    "",
+    "## 1.0.0",
+    "",
+    "This released history remains unchanged.",
+  ].join("\n");
+  assert.deepEqual(documentationLanguageViolations("CHANGELOG.md", content), []);
+  assert.ok(
+    documentationLanguageViolations(
+      "projects/app/CHANGELOG.md",
+      content.replace("本次维护说明使用简体中文。", "This current maintenance note is in English.")
+    ).length > 0
+  );
+  assert.deepEqual(
+    documentationLanguageViolations(
+      "CHANGELOG.md",
+      "# 更新日志\n\n## 1.0.0\n\nReleased English history."
+    ),
+    []
+  );
+});
+
 test("only en-US and zh-CN localization files are accepted and values match their locale", () => {
   const en = localeResourceRoute("src/i18n/en-US.json");
   const zh = localeResourceRoute("src/i18n/zh-CN.json");
