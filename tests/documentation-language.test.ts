@@ -87,6 +87,18 @@ test("the documentation classifier ignores fenced code and detects other natural
     "````",
   ].join("\n");
   assert.deepEqual(documentationLanguageViolations("docs/sample.md", codeSample), []);
+  const expectedOutputPath = "apps/web/tests/expected/additional-locales/fr.expected.md";
+  assert.deepEqual(
+    documentationLanguageViolations(
+      expectedOutputPath,
+      "This snapshot preserves rendered test output from an unsupported locale."
+    ),
+    []
+  );
+  assert.deepEqual(
+    markdownLinkViolations(expectedOutputPath, "[fixture](missing-output.png)", new Set()),
+    []
+  );
 
   for (const sentence of [
     "This paragraph describes the repository maintenance requirements and release process.",
@@ -133,12 +145,22 @@ test("changelogs validate Unreleased prose and preserve published history", () =
 test("only en-US and zh-CN localization files are accepted and values match their locale", () => {
   const en = localeResourceRoute("src/i18n/en-US.json");
   const zh = localeResourceRoute("src/i18n/zh-CN.json");
+  const legacyEn = localeResourceRoute("packages/client/locale/en.json");
+  const legacyZh = localeResourceRoute("packages/client/locale/zh.json");
+  const sourceModule = localeResourceRoute("packages/client/locale/src/client/LanguageRow.tsx");
   const fr = localeResourceRoute("src/i18n/fr.json");
   assert.equal(en?.locale, "en-US");
   assert.equal(zh?.locale, "zh-CN");
+  assert.equal(legacyEn?.locale, "en-US");
+  assert.equal(legacyZh?.locale, "zh-CN");
+  assert.equal(legacyEn?.canonicalPath, "packages/client/locale/en.json");
+  assert.equal(legacyZh?.canonicalPath, "packages/client/locale/zh.json");
+  assert.equal(sourceModule, null);
   assert.equal(fr?.locale, "fr");
   assert.ok(en);
   assert.ok(zh);
+  assert.ok(legacyEn);
+  assert.ok(legacyZh);
   assert.ok(fr);
   assert.deepEqual(
     validateLocalizationValues(
@@ -166,6 +188,24 @@ test("only en-US and zh-CN localization files are accepted and values match thei
       }),
       fr
     ).length > 0
+  );
+  assert.deepEqual(
+    validateLocalizationValues(
+      "packages/client/locale/en.json",
+      JSON.stringify({
+        message: "This setting keeps the selected interface language across sessions.",
+      }),
+      legacyEn
+    ),
+    []
+  );
+  assert.deepEqual(
+    validateLocalizationValues(
+      "packages/client/locale/zh.json",
+      JSON.stringify({ message: "保留用户选择的界面语言，并在以后重新打开应用时继续使用该设置。" }),
+      legacyZh
+    ),
+    []
   );
 });
 
