@@ -27,7 +27,8 @@ jobs:
     permissions: {}
     steps:
       - name: Record admin-ops approval
-        run: echo "admin-ops approval accepted for the fixed Delta #127 recovery."
+        run: |
+          echo "admin-ops approval accepted for the fixed Delta #127 recovery."
 
   recover:
     if: github.ref == 'refs/heads/main' && inputs.confirm == true
