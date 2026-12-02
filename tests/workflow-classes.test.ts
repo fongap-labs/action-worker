@@ -375,7 +375,7 @@ test("only approved entry, diagnostics and private operations expose manual disp
           { type: "boolean", default: false, required: true }
         );
         const source = await readFile(`${workflowDirectory}/${file}`, "utf8");
-        assert.match(source, /inputs\\.confirm/);
+        assert.match(source, /inputs[.]confirm/);
       }
       continue;
     }
