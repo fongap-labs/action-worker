@@ -39,11 +39,24 @@ const QUOTED_CONFIG_KEY = /["'][^"']*[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF][^
 const DOCUMENT_TRANSLATION_SUFFIX = /\.[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?(?=\.md$)/i;
 const LOCALE_DIRECTORY = /^(?:i18n|locale|locales|translation|translations|messages)$/i;
 const LOCALE_TAG = /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?$/i;
+const NON_LOCALE_DIRECTORY = new Set([
+  "src",
+  "lib",
+  "bin",
+  "test",
+  "tests",
+  "fixtures",
+  "expected",
+]);
 const LOCALE_FILE =
   /^(?:(?<stem>.+)\.)?(?<locale>[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?)(?<marker>\.i18n)?\.(?<extension>json|ya?ml|toml|[cm]?[jt]sx?|po|pot|properties|arb|xml|strings|xcstrings|ftl|resx|ini|xlf|xliff)$/i;
 const SUPPORTED_LOCALES = new Set(["en-US", "zh-CN"]);
+const LOCALE_ALIASES = new Map([
+  ["en", "en-US"],
+  ["zh", "zh-CN"],
+]);
 const PRESERVED_DOCUMENT_PATH =
-  /^(?:tests\/packs\/|tests\/fixtures\/|vendor\/|third_party\/|third-party\/|output\/)|(?:^|\/)(?:LICENSE|THIRD_PARTY_NOTICES)(?:\.|$)/i;
+  /^(?:tests\/packs\/|tests\/fixtures\/|vendor\/|third_party\/|third-party\/|output\/)|(?:^|\/)(?:LICENSE|THIRD_PARTY_NOTICES)(?:\.|$)|(?:^|\/)tests\/(?:.*\/)?(?:expected|snapshots?|golden|baselines?)(?:\/|$)|(?:^|\/)tests\/.*\.expected\.md$/i;
 
 export type LocaleResourceRoute = {
   canonicalPath: string;
@@ -174,13 +187,20 @@ export function localeResourceRoute(path: string): LocaleResourceRoute | null {
   const fileMatch = LOCALE_FILE.exec(fileName);
   if (fileMatch?.groups) {
     const rawLocale = fileMatch.groups.locale ?? "";
-    const locale = rawLocale.replace("_", "-");
+    const normalizedLocale = rawLocale.replace("_", "-");
+    const locale = LOCALE_ALIASES.get(normalizedLocale.toLowerCase()) ?? normalizedLocale;
     const prefix = parts.slice(0, -1).join("/");
     const stem = fileMatch.groups.stem ? `${fileMatch.groups.stem}.` : "";
     const marker = fileMatch.groups.marker ?? "";
     const identity = `${prefix}/${stem}{locale}${marker}.${fileMatch.groups.extension}`;
     return {
-      canonicalPath: rawLocale === locale ? path : path.replace(rawLocale, locale),
+      // `en` and `zh` are established locale-module protocol keys in some
+      // managed packages; retain their file names while validating them as
+      // the only two supported locale resource sets.
+      canonicalPath:
+        LOCALE_ALIASES.has(normalizedLocale.toLowerCase()) || rawLocale === normalizedLocale
+          ? path
+          : path.replace(rawLocale, normalizedLocale),
       extension: (fileMatch.groups.extension ?? "").toLowerCase(),
       identity,
       locale,
@@ -188,13 +208,17 @@ export function localeResourceRoute(path: string): LocaleResourceRoute | null {
   }
 
   for (let index = directoryIndex + 1; index < parts.length - 1; index += 1) {
-    if (!LOCALE_TAG.test(parts[index] ?? "")) continue;
     const rawLocale = parts[index] ?? "";
-    const locale = rawLocale.replace("_", "-");
+    if (!LOCALE_TAG.test(rawLocale) || NON_LOCALE_DIRECTORY.has(rawLocale.toLowerCase())) continue;
+    const normalizedLocale = rawLocale.replace("_", "-");
+    const locale = LOCALE_ALIASES.get(normalizedLocale.toLowerCase()) ?? normalizedLocale;
     const identityParts = [...parts];
     identityParts[index] = "{locale}";
     return {
-      canonicalPath: rawLocale === locale ? path : path.replace(rawLocale, locale),
+      canonicalPath:
+        LOCALE_ALIASES.has(normalizedLocale.toLowerCase()) || rawLocale === normalizedLocale
+          ? path
+          : path.replace(rawLocale, normalizedLocale),
       extension: (fileName.split(".").at(-1) ?? "").toLowerCase(),
       identity: identityParts.join("/"),
       locale,
@@ -388,6 +412,7 @@ export function markdownLinkViolations(
   content: string,
   trackedPaths: ReadonlySet<string>
 ): string[] {
+  if (!isHumanDocumentPath(sourcePath)) return [];
   const failures: string[] = [];
   for (const rawTarget of markdownLinkTargets(content)) {
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(rawTarget) || rawTarget.startsWith("#")) continue;
