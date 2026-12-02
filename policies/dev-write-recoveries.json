@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "recoveries": [
+    {
+      "repository": "fongap-labs/delta",
+      "write_sha": "9a5c47e1f9dd41a1980084dc5ba97285c39924e1",
+      "base_sha": "d26dd22eb2f527be6641760abd37f8a300170bb5",
+      "pr_number": 126,
+      "head_sha": "6a22898207a4bdcd544ebf949e9adc147b44b8d9",
+      "merge_sha": "949cfd17814cf7d2a8310c7fd9a7a1d970256437",
+      "incident_number": 127,
+      "incident_audit_run_id": 46657169445,
+      "ci_run_id": 46652293121,
+      "gate_run_id": 46654053379,
+      "fix_pr_number": 2262,
+      "fix_run_id": 46702829052
+    }
+  ]
+}
