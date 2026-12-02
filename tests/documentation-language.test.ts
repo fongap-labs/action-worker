@@ -179,7 +179,7 @@ test("localization changes keep supported resource pairs complete and allow obso
     execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
   try {
     git("init", "-q");
-    git("config", "user.email", "test@example.invalid");
+    git("config", "user.email", "test@invalid");
     git("config", "user.name", "test");
     const directory = join(root, "src", "i18n");
     await mkdir(directory, { recursive: true });
