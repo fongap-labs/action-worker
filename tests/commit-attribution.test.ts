@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { runText } from "../scripts/runtime-command.ts";
-import { assertAttributionFree, validateCommitMessage, validatePullRequestBody } from "../scripts/validate-change-record.ts";
+import {
+  assertAttributionFree,
+  validateCommitMessage,
+  validatePullRequestBody,
+} from "../scripts/validate-change-record.ts";
 
 const policyDir = resolve("policies");
 
@@ -277,10 +281,19 @@ test("PR descriptions require Chinese explanatory prose but allow technical iden
     tick + tick + tick,
   ].join("\n");
   assert.doesNotThrow(() => validatePullRequestBody(body));
-  assert.throws(() => validatePullRequestBody("## Summary\n\n- Fix the workflow."), /must be written in Chinese/);
-  assert.throws(() => validatePullRequestBody("## 变更内容\n\n- Fix the workflow."), /non-Chinese explanatory lines/);
+  assert.throws(
+    () => validatePullRequestBody("## Summary\n\n- Fix the workflow."),
+    /must be written in Chinese/
+  );
+  assert.throws(
+    () => validatePullRequestBody("## 变更内容\n\n- Fix the workflow."),
+    /non-Chinese explanatory lines/
+  );
   assert.throws(() => validatePullRequestBody(""), /must not be empty/);
-  assert.throws(() => validatePullRequestBody("## 变更内容\n\n- これはにほんごです。"), /non-Chinese explanatory lines/);
+  assert.throws(
+    () => validatePullRequestBody("## 变更内容\n\n- これはにほんごです。"),
+    /non-Chinese explanatory lines/
+  );
   const unclosed = ["## 变更内容", "", tick + tick + tick + "text", "English"].join("\n");
   assert.throws(() => validatePullRequestBody(unclosed), /unclosed code fence/);
 });
