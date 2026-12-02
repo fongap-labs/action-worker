@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 当提交关联接口只返回其他目标分支的 PR 时，仍按提交主题提示回查并严格核验原始合并 PR，避免合法 dev 合并被误判为未授权写入。
+
 - 修复: 按 GitHub Actions 的 `run-name` 运行标识匹配私有 CI 结果，避免已成功的 Windows/Linux 验证长期停留在 pending。
 
 - 修复: 强化 pull_request_target 私有 CI 证据校验，绑定 PR 快照并核验默认分支调用文件。
