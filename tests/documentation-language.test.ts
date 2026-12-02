@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { containsHan } from "../scripts/contains-han-characters.ts";
 import {
   documentationLanguageViolations,
+  engineeringLineViolation,
   localeResourceRoute,
   markdownLinkViolations,
   validateLocalizationResourceChanges,
@@ -40,6 +41,79 @@ test("all maintained Markdown, including agent instructions, uses Simplified Chi
     );
   }
   assert.deepEqual(violations, []);
+});
+
+test("TypeScript generic types are not mistaken for JSX copy", () => {
+  const genericLines = [
+    [
+      "apps/desktop/src/network-settings.ts",
+      "export async function applyDesktopNetworkPreference(): Promise<void> {",
+    ],
+    [
+      "apps/desktop/src/settings-file.ts",
+      "const networkPreferenceSchema: z.ZodType<DesktopNetworkPreference> = z.discriminatedUnion('mode', [])",
+    ],
+    [
+      "packages/client/ui-settings-general/src/client/DesktopNetworkRow.tsx",
+      "select(preference: DesktopNetworkPreference): Promise<boolean>",
+    ],
+    [
+      "packages/client/ui-settings-general/src/client/DesktopNetworkRow.tsx",
+      "PropsRuntime<'settings.general.item'> & PropsLocale<'settings'>",
+    ],
+  ] as const;
+  for (const [path, line] of genericLines) {
+    assert.equal(engineeringLineViolation(path, line), null, `${path}: ${line}`);
+  }
+  assert.equal(
+    engineeringLineViolation(
+      "packages/client/ui-example/src/Component.tsx",
+      "return <div>Network settings</div>"
+    ),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "packages/client/ui-example/src/Component.tsx",
+      "return <div className={css.root} />"
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "packages/client/ui-example/src/Component.tsx",
+      "return <div>{t('settings.title')}</div>"
+    ),
+    null
+  );
+  const jsxLines = [
+    [
+      "packages/client/ui-settings-general/src/client/DesktopNetworkRow.tsx",
+      "return <div className={css.root} aria-label={t('desktop.network.title')}>",
+    ],
+    [
+      "packages/client/ui-settings-general/src/client/DesktopNetworkRow.tsx",
+      '<Menu open={isOpen} onClose={() => { setIsOpen(false) }} portal align="end"',
+    ],
+    [
+      "packages/client/ui-settings-general/src/client/DesktopNetworkRow.tsx",
+      "{state.hasFailed && <div role=\"alert\">{t('desktop.network.error')}</div>}",
+    ],
+    [
+      "packages/client/ui-settings-general/src/client/DesktopNetworkRow.tsx",
+      "return <input aria-label={label} />",
+    ],
+  ] as const;
+  for (const [path, line] of jsxLines) {
+    assert.equal(engineeringLineViolation(path, line), null, `${path}: ${line}`);
+  }
+  assert.equal(
+    engineeringLineViolation(
+      "packages/client/ui-example/src/Component.tsx",
+      'return <input aria-label="Network proxy" />'
+    ),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
 });
 
 test("maintained Markdown links resolve within the repository", async () => {

@@ -539,6 +539,14 @@ test("engineering language rejects hardcoded HTML copy but permits localized tem
     "User-facing copy must come from the zh-CN or en-US localization resources."
   );
   assert.equal(
+    engineeringLineViolation("src/components/action.tsx", "<button>Save<span></span></button>"),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
+  assert.equal(
+    engineeringLineViolation("src/components/action.tsx", "<button> Save<span></span></button>"),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
+  assert.equal(
     engineeringLineViolation("src/components/action.tsx", '<button>{t("save")}</button>'),
     null
   );
