@@ -7,6 +7,8 @@ import {
 } from "./ci-evidence.ts";
 import { devGovernanceReceipt, type PrCiScope, prCiScopeDescription } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
+import { verifyDevSquashCommit } from "./dev-merge-admission.ts";
+import { assertTrustedDevWrite } from "./dev-write-guard.ts";
 import {
   getJsonArray,
   getJsonNumber,
@@ -14,8 +16,6 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
-import { verifyDevSquashCommit } from "./dev-merge-admission.ts";
-import { assertTrustedDevWrite } from "./dev-write-guard.ts";
 import { assertNoOpenManagedWriteIncidents, incidentTitle } from "./main-write-incidents.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
