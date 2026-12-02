@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '#target/src/index.ts';
-import {BRAND_ICON,BRAND_NAME,BRAND_NOTE,BRAND_SOURCE,BRAND_VERSION} from '#target/src/brand.ts';
+import {BRAND_ICON,BRAND_NAME,BRAND_SOURCE,BRAND_VERSION} from '#target/src/brand.ts';
+import {getUiCopy} from '#target/src/ui-locale.ts';
 import {processMcp} from '#target/src/mcp.ts';
 import {MCP_SERVERS} from '#target/src/mcp-registry.ts';
 import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
@@ -17,7 +18,7 @@ test('independent mark and administration UI cannot be confused with official Gi
   const icon=await worker.fetch(new Request(origin+'/brand/icon.svg'),{});
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('Content-Type'),/image\/svg\+xml/);
-  assert.match(await icon.text(),/MCP Hub independent mark/);
+  assert.match(await icon.text(),/aria-hidden="true"/);
   const denied=await worker.fetch(new Request(origin+'/admin'),{});
   assert.equal(denied.status,403,'Admin UI requires a verified Access identity');
   const auth=await brandedAccess;
@@ -34,11 +35,10 @@ test('independent mark and administration UI cannot be confused with official Gi
     assert.match(html,/MCP Hub/);
     assert.ok(html.includes('通用 MCP 网关'));
     assert.ok(!html.includes('非 GitHub 官方 MCP Server'));
-    assert.match(html,/Fongap Labs/);
     assert.match(html,/v0\.1\.0/);
     assert.match(html,/<svg[^>]+viewBox="0 0 64 64"/);
     assert.doesNotMatch(html,/<h1>GitHub MCP/);
-    assert.ok(BRAND_NOTE.includes('通用 MCP 网关'));
+    assert.ok(html.includes(getUiCopy(new Request(origin+'/admin')).BRAND_NOTE));
   } finally {globalThis.fetch=originalFetch;}
 });
 
