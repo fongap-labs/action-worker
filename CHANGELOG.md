@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- 修复: UI 文案扫描仅检查真实 JSX 文本和静态属性，忽略 TypeScript 泛型、箭头回调、翻译表达式与代码前缀；语言错误同时显示文件路径。
+
+
 - 修复: 按 GitHub Actions 的 `run-name` 运行标识匹配私有 CI 结果，避免已成功的 Windows/Linux 验证长期停留在 pending。
 
 - 修复: 强化 pull_request_target 私有 CI 证据校验，绑定 PR 快照并核验默认分支调用文件。

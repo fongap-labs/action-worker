@@ -449,9 +449,16 @@ function hasNonEnglishEngineeringProse(value: string): boolean {
 }
 
 function staticUiCopy(line: string): boolean {
-  const hasMarkup = /<\/?[A-Za-z][^>]*>/u.test(line);
+  // TypeScript generic arguments such as Promise<void> are not JSX tags.
+  const markupSource = line
+    .replace(/\b[A-Za-z_$][\w$]*<(?!\/)[^<>]*>/g, (match, offset, source) =>
+      /<\/?[A-Za-z][^>]*>\s*$/.test(source.slice(0, offset)) ? match : " "
+    )
+    .replace(/=>/g, " ");
+  const hasMarkup = /<\/?[A-Za-z][^>]*>/u.test(markupSource);
+  const markupText = markupSource.replace(/^[\s\S]*?(?=<\/?[A-Za-z])/u, " ");
   const copy = hasMarkup
-    ? line
+    ? markupText
         .replace(/<!--[\s\S]*?-->/g, " ")
         .replace(/\{\{[\s\S]*?\}\}/g, " ")
         .replace(/<%[\s\S]*?%>/g, " ")
@@ -466,7 +473,9 @@ function staticUiCopy(line: string): boolean {
   const visibleAttribute =
     /\b(?:alt|aria-label|description|errorMessage|helperText|label|placeholder|title|tooltip|value)\s*=\s*(?:"([^"]+)"|'([^']+)'|\{\s*(['"])([\s\S]*?)\3\s*\})/gi;
   for (const match of line.matchAll(visibleAttribute)) {
-    const value = match[1] ?? match[2] ?? match[4] ?? "";
+    const expression = match[4]?.trim();
+    if (expression !== undefined && !/^(['"])[\s\S]*\1$/.test(expression)) continue;
+    const value = expression === undefined ? (match[1] ?? match[2] ?? "") : expression.slice(1, -1);
     if (/[\p{L}\p{Script=Han}]/u.test(value)) return true;
   }
   return false;
@@ -810,7 +819,7 @@ export async function validateEngineeringDiff(
     }
     const violation = engineeringLineViolation(path, line, templateComments);
     if (violation) {
-      console.log(`::error file=${path}::${violation}`);
+      console.log(`::error file=${path}::${path}: ${violation}`);
       failures += 1;
     }
   }
