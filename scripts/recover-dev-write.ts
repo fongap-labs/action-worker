@@ -6,11 +6,7 @@ import {
   trustedControlRunId,
 } from "./ci-evidence.ts";
 import { requireToken } from "./control-token.ts";
-import {
-  devGovernanceReceipt,
-  type PrCiScope,
-  prCiScopeDescription,
-} from "./ci-scope-receipt.ts";
+import { devGovernanceReceipt, type PrCiScope, prCiScopeDescription } from "./ci-scope-receipt.ts";
 import {
   getJsonArray,
   getJsonNumber,
@@ -18,9 +14,9 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
-import { assertTrustedDevWrite } from "./dev-write-guard.ts";
 import { verifyDevSquashCommit } from "./dev-merge-admission.ts";
-import { incidentTitle, assertNoOpenManagedWriteIncidents } from "./main-write-incidents.ts";
+import { assertTrustedDevWrite } from "./dev-write-guard.ts";
+import { assertNoOpenManagedWriteIncidents, incidentTitle } from "./main-write-incidents.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
@@ -38,9 +34,7 @@ const governanceContexts = ["Dev PR Governance", "validate-merge-dev"] as const;
 const recoveryWorkflow = ".github/workflows/recover-dev-write.yml";
 
 function recoveryPolicy(): Record<string, unknown> {
-  const value: unknown = JSON.parse(
-    readFileSync("policies/dev-write-recoveries.json", "utf8")
-  );
+  const value: unknown = JSON.parse(readFileSync("policies/dev-write-recoveries.json", "utf8"));
   const entries = isJsonRecord(value) ? value.recoveries : undefined;
   if (
     !isJsonRecord(value) ||
@@ -54,10 +48,7 @@ function recoveryPolicy(): Record<string, unknown> {
   return entries[0];
 }
 
-function approvedComment(
-  comment: unknown,
-  includes: readonly string[]
-): boolean {
+function approvedComment(comment: unknown, includes: readonly string[]): boolean {
   if (
     !isJsonRecord(comment) ||
     !trustedAssociations.has(getJsonString(comment, "author_association").toUpperCase())
@@ -106,8 +97,7 @@ async function verifyIncidentApproval(
   );
   const resolution = comments.find(
     (comment) =>
-      approvedComment(comment, []) &&
-      getJsonString(comment, "body").trim() === "/resolve"
+      approvedComment(comment, []) && getJsonString(comment, "body").trim() === "/resolve"
   );
   if (
     !approval ||
@@ -117,7 +107,6 @@ async function verifyIncidentApproval(
     throw new CliError("A trusted maintainer approval and matching /resolve are required.", 65);
   }
 }
-
 
 async function verifyGovernanceFix(
   reader: { get(path: string): Promise<unknown> },
@@ -272,9 +261,7 @@ async function main(): Promise<void> {
     requireToken("control"),
     statusToken
   );
-  const currentRun = await reader.get(
-    "repos/" + controlRepository + "/actions/runs/" + runId
-  );
+  const currentRun = await reader.get("repos/" + controlRepository + "/actions/runs/" + runId);
   if (
     !isJsonRecord(currentRun) ||
     getJsonNumber(currentRun, "id") !== runId ||
@@ -344,7 +331,10 @@ async function main(): Promise<void> {
       runAttempts: 1,
     }))
   ) {
-    throw new CliError("Original successful CI does not verify against the immutable PR scope.", 65);
+    throw new CliError(
+      "Original successful CI does not verify against the immutable PR scope.",
+      65
+    );
   }
 
   const governanceDescription = devGovernanceReceipt(scope, prTitleFingerprint(title));
@@ -392,7 +382,10 @@ async function main(): Promise<void> {
     context: "Dev Merge Receipt",
   });
   if (priorReceipt?.state === "success") {
-    throw new CliError("A successful Dev Merge Receipt already exists; recovery is unnecessary.", 65);
+    throw new CliError(
+      "A successful Dev Merge Receipt already exists; recovery is unnecessary.",
+      65
+    );
   }
 
   const status = {
