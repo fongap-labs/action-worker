@@ -6,11 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { taskPublicationPrDescription } from "../scripts/task-pr-description.ts";
 import {
   openTaskPublication,
   sealTaskPublication,
   verifyPublicationKeyPair,
 } from "../scripts/task-publication-envelope.ts";
+import { validatePullRequestBody } from "../scripts/validate-change-record.ts";
 import { taskConcurrencyGroup } from "../scripts/validate-dispatch-payload.ts";
 import { validateManifest } from "../scripts/validate-task-publication.ts";
 
@@ -219,6 +221,7 @@ test("task execution has no GitHub App writer and publication runs on a fresh pr
   );
   // A publication PR must never silently skip central CI or governance.
   assert.match(source, /Central governance dispatch failed for publication PR/);
+  assert.match(source, /pr_body="\$\(node scripts\/task-pr-description\.ts\)"/);
   assert.match(source, /Publication destination traverses a target repository symlink/);
   assert.match(source, /Publication destination contains an unsafe existing symlink/);
   const nestedGuard = source.indexOf('find "$target_dir" -type l -print -quit');
@@ -231,6 +234,36 @@ test("task execution has no GitHub App writer and publication runs on a fresh pr
     ],
     "write"
   );
+});
+
+test("task publication PR descriptions use Chinese without revealing private source identity", () => {
+  const environment = {
+    GITHUB_REPOSITORY: "fongap-labs/action-worker",
+    GITHUB_RUN_ID: "42",
+    GITHUB_SERVER_URL: "https://github.com",
+    PROJECT: "public-project",
+    SOURCE_REPOSITORY: "fongap-labs/public-source",
+  };
+  const publicDescription = taskPublicationPrDescription({
+    ...environment,
+    TASK_SOURCE_PRIVATE: "false",
+  });
+  assert.ok(
+    publicDescription.includes(
+      "由公开仓库 fongap-labs/public-source 的 public-project 项目自动发布任务输出"
+    )
+  );
+  assert.doesNotThrow(() => validatePullRequestBody(publicDescription));
+
+  const privateDescription = taskPublicationPrDescription({
+    ...environment,
+    PROJECT: "private-project",
+    SOURCE_REPOSITORY: "fongap-labs/private-source",
+    TASK_SOURCE_PRIVATE: "true",
+  });
+  assert.ok(privateDescription.includes("由已批准的私有源自动发布任务输出"));
+  assert.doesNotMatch(privateDescription, /private-project|private-source/);
+  assert.doesNotThrow(() => validatePullRequestBody(privateDescription));
 });
 
 test("publication destination rejects Git metadata and unsafe path segments", () => {
