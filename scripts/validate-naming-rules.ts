@@ -9,8 +9,8 @@ import {
   runCommand,
   runText,
 } from "./runtime-command.ts";
+import { resolveEngineeringDiffBase } from "./source-import-baselines.ts";
 import { validateConfigNames } from "./validate-config-naming.ts";
-import { resolveEngineeringDiffBase } from "./validate-engineering-language.ts";
 
 const nativeNames = new Set([
   "README.md",

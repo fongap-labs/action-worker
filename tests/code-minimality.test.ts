@@ -65,10 +65,10 @@ test("code-minimality states the hard safety boundary that fewer lines can never
     "accessibility",
     "release safety",
     "deterministic gates",
-    "advisory for agent execution and AI review",
-    "must not bypass or lower CI, security, release, permission, or repository-protection gates",
-    "never auto-approves a change",
-    "Deterministic gates remain the only merge authority.",
+    "本技能为 Agent 执行和 AI Review 提供建议",
+    "不得绕过或降低 CI、安全、发布、权限或仓库保护门禁",
+    "也不得自动批准修改",
+    "确定性门禁仍是唯一合并权威",
   ]);
 });
 

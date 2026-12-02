@@ -342,7 +342,7 @@ test("shared governance requires concise Chinese rules and contrasting examples"
   const gov = await text("docs/01_SHARED_GOVERNANCE.md");
   requireText(gov, [
     "## 2. 文档语言",
-    "治理说明只写中文",
+    "人类文档统一简体中文",
     "### ❌ 错误做法 / 反面教材",
     "### ✅ 正确做法 / 规范范例",
     "中央共用规范",
@@ -355,14 +355,8 @@ test("shared governance requires concise Chinese rules and contrasting examples"
 
 test("skills README is beginner-friendly", async () => {
   const readme = await text("skills/README.md");
-  requireText(readme, [
-    "What is a skill",
-    "How to use",
-    "How to add a new skill",
-    "agent_domain",
-    "frontmatter",
-  ]);
-  assert.ok(readme.includes("You do not need to configure anything"));
+  requireText(readme, ["## 技能说明", "## 使用方式", "## 新增技能", "agent_domain", "frontmatter"]);
+  assert.ok(readme.includes("无需额外配置"));
 });
 
 test("runtime and machine policies preserve trust boundaries", async () => {

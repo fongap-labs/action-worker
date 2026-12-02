@@ -1,91 +1,91 @@
 ---
 name: flaky-test-triage
-description: Identify, reproduce, classify, and remediate non-deterministic test failures before modifying source code.
+description: 修改源码前先识别、复现、分类并处理非确定性测试失败。
 domain: coding
 operations: [ci, task]
 ---
 
-# Flaky Test Triage
+# 排查不稳定测试
 
-Use when a test fails intermittently: passes on some runs, fails on others, with no corresponding code change.
+测试间歇性失败时使用本技能：有时通过、有时失败，期间没有对应代码变更。
 
-`ci-diagnose` classifies a failure as `FLAKY`; this skill owns the investigation and remediation procedure that follows.
+`ci-diagnose` 将此类失败分类为 `FLAKY`；本技能负责后续调查和修复流程。
 
-## 1. Confirm non-determinism
+## 1. 确认非确定性
 
-Before treating a failure as flaky, prove it:
+认定失败不稳定前，先证明：
 
-- run the suspect test in isolation, repeated 50 to 100 times;
-- record the pass/fail ratio;
-- if it fails deterministically, it is not flaky — follow `bug-fix`;
-- if it passes most of the time but fails occasionally, proceed.
+- 隔离运行可疑测试 50 至 100 次；
+- 记录通过/失败比例；
+- 若每次都确定性失败，则它不属于 flaky，转由 `bug-fix` 处理；
+- 若多数运行通过、偶尔失败，则继续排查。
 
-A single green run after a red run does not prove flakiness. A single red run after green runs does not prove a regression.
+红灯后单次绿灯不能证明测试不稳定；多次绿灯后单次红灯也不能证明发生了回归。
 
-## 2. Classify the non-deterministic root cause
+## 2. 分类非确定性根因
 
-Check each category before modifying code:
+修改代码前逐项检查：
 
 ```text
-ASYNC_RACE        — missing await, unresolved promise, callback ordering
-TIME_CLOCK        — system time, timezone, daylight saving, mock-clock gap
-SHARED_STATE      — static variables, module-level cache, test pollution across cases
-RANDOM_SEED       — unseeded RNG, float precision drift
-FILESYSTEM_STATE  — leftover temp files, working directory assumption, path collision
-NETWORK_EXTERNAL  — real network calls, DNS timing, third-party service availability
-RESOURCE_EXHAUSTION — memory, file handles, connection pool, thread limit
-ORDER_DEPENDENCY   — tests that pass in one order but fail in another
+ASYNC_RACE         — 缺少 await、未完成的 Promise、回调顺序
+TIME_CLOCK         — 系统时间、时区、夏令时、模拟时钟缺口
+SHARED_STATE       — 静态变量、模块缓存、用例间测试污染
+RANDOM_SEED        — 未固定的随机数生成器、浮点精度漂移
+FILESYSTEM_STATE   — 遗留临时文件、工作目录假设、路径冲突
+NETWORK_EXTERNAL   — 真实网络调用、DNS 时序、第三方服务可用性
+RESOURCE_EXHAUSTION — 内存、文件句柄、连接池或线程上限
+ORDER_DEPENDENCY   — 测试顺序不同导致结果变化
 ```
 
-Record the category with evidence. Do not guess.
+使用证据记录类别，不要猜测。
 
-## 3. Reproduce under stress
+## 3. 加压复现
 
-- run the test with widened timing windows (add delays, parallelism, or load);
-- pin and vary the random seed;
-- run in a clean filesystem state and in a polluted one;
-- run in reversed test order;
-- increase parallelism to surface races.
+- 扩大时序窗口运行测试（增加延迟、并行度或负载）；
+- 固定并调整随机种子；
+- 分别在干净和受污染的文件系统状态中运行；
+- 反转测试顺序运行；
+- 增加并行度以暴露竞态。
 
-The goal is a reproduction rate high enough to debug, not necessarily 100%.
+目标是达到足以调试的复现率，不一定要达到 100%。
 
-## 4. Isolate without blocking
+## 4. 隔离但不阻塞
 
-If the root cause cannot be located quickly:
+如果暂时无法定位根因：
 
-- quarantine the test (skip, annotate with `@quarantine` or the project's equivalent);
-- create a tracking issue with the pass/fail ratio, suspected category, and reproduction steps;
-- do not silently delete the test or remove the assertion;
-- do not weaken the assertion to make it pass.
+- 隔离测试（跳过，或用 `@quarantine` / 项目等效标记）；
+- 在现有故障记录中登记通过/失败比例、疑似类别和复现步骤；不得自动新建 Issue；
+- 不得静默删除测试或断言；
+- 不得通过削弱断言来让测试通过。
 
-Quarantine is a temporary measure. The tracking issue owns the resolution.
+隔离只是临时措施。已有故障记录负责跟进解决。
 
-## 5. Fix the root cause
+## 5. 修复根因
 
-Once the root cause is identified:
+确认根因后：
 
-- fix the owning site, not the symptom (follow `bug-fix` section 3);
-- seed randomness at the test boundary;
-- isolate shared state with proper setup and teardown;
-- replace real network calls with mocks at system boundaries;
-- remove order dependencies by making each test independent.
+- 修复拥有根因的代码位置，而不是症状（参见 `bug-fix` 第 3 节）；
+- 在测试边界固定随机种子；
+- 通过正确的 setup 和 teardown 隔离共享状态；
+- 在系统边界用 mock 替代真实网络调用；
+- 让每个测试彼此独立，消除顺序依赖。
 
-Do not add `retry` logic to a flaky test. Retrying hides the root cause and does not fix it.
+不要给不稳定测试增加 `retry` 逻辑。重试会隐藏根因，并不能修复问题。
 
-## 6. Verify the fix
+## 6. 验证修复
 
-- run the previously flaky test 100 times in isolation — all green;
-- run it in reversed order and under stress — all green;
-- run the full affected test file — all green;
-- remove the quarantine annotation;
-- close the tracking issue.
+- 隔离运行此前不稳定的测试 100 次，全部通过；
+- 反转顺序并加压运行，全部通过；
+- 运行受影响的完整测试文件，全部通过；
+- 移除隔离标记；
+- 更新现有故障记录的处理状态。
 
-## 7. Completion
+## 7. 完成标准
 
-The flaky test is resolved when:
+满足以下条件后，不稳定测试才算解决：
 
-- root cause is identified and classified;
-- fix targets the owning site, not the symptom;
-- the test passes 100 consecutive runs under stress;
-- quarantine is removed;
-- no assertion was weakened or deleted.
+- 根因已经识别并分类；
+- 修复针对责任位置，而非症状；
+- 压力条件下测试连续通过 100 次；
+- 已移除隔离标记；
+- 没有削弱或删除断言。

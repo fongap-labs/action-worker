@@ -1,64 +1,65 @@
 ---
 name: writing-for-agents
-description: Writing documents that an agent consumes, such as skills, AGENTS.md, CLAUDE.md, and docs reached by a pointer. Apply only when the document being written is agent-facing; skip it for any other writing.
+description: 编写 Agent 会读取的技能、AGENTS.md、CLAUDE.md 和指向文档时使用的规则。
 domain: writing
 baseline: true
 ---
 
-# Writing For Agents
+# 编写 Agent 文档
 
-Apply this skill only when the document you write will be read by an agent: a skill, `AGENTS.md`, `CLAUDE.md`, or a doc an agent reaches through a pointer. For any other writing, ignore this skill.
+只有当文档将由 Agent 读取时才使用本技能，例如技能、`AGENTS.md`、`CLAUDE.md` 或 Agent 通过指针进入的文档。其他写作任务忽略本技能。
 
-The packaging differs between these documents, but the writing rules do not. The agent follows the same process on every run, so each rule below makes that process predictable.
+这些文档的打包方式可以不同，但写作规则相同。Agent 每次都要遵循同一流程，以下规则用于让流程保持可预测。
 
-## 1. Pointers
+## 1. 指针
 
-A **context pointer** names material that is outside the agent's context and states the condition for reaching it. A skill description and a line in `AGENTS.md` are both pointers.
+**上下文指针**指明 Agent 上下文之外的材料，并说明何时进入该材料。技能描述和 `AGENTS.md` 中的一行规则都属于指针。
 
-- Front-load the trigger word. The pointer is where it does its triggering work.
-- Use one trigger per branch. Synonyms that name the same branch are one trigger written twice; keep one.
-- Cut identity that the body already carries.
-- Sharpen the wording of a pointer before inlining the material it points to.
+- 将触发词放在开头。指针应明确说明触发条件；
+- 每条分支只用一个触发词。同一分支的同义词等于重复触发，只保留一个；
+- 删除正文已表达的身份信息；
+- 先精简指针措辞，再决定是否内联其指向内容。
 
-## 2. Context load
+## 2. 上下文占用
 
-Every always-loaded line costs on every run, whether or not it applies.
+每行始终载入的文本都会增加每次任务的上下文占用，无论该行是否适用。
 
-- Put reference material behind a pointer when only some branches need it.
-- Split a document by branch or by sequence when one path does not need the other path's content.
-- A long document spreads attention thin across its excess lines. Shorten it before adding to it.
+- 只有部分分支需要的参考内容，应放在指针后面；
+- 某一路径不需要另一条路径的内容时，按分支或步骤拆分文档；
+- 长文会让注意力分散在冗余内容上。先缩短，再增加内容。
 
-## 3. Steps and completion criteria
+## 3. 步骤和完成标准
 
-Every step ends with a completion criterion the agent can check.
+每一步都要以 Agent 可以检查的完成标准结束。
 
-- Turn a vague bound such as "understanding reached" into a checkable condition.
-- State the demand as well as the output. "Every modified model is accounted for" forces more work than "produce a change list".
-- Hide later steps only across a real boundary, such as a subagent dispatch. Hiding them inside the same context does not work.
+- 将“理解已经充分”这类模糊边界改成可核对的条件；
+- 同时写明要求与输出。“每个修改过的模型均已记录”比“生成变更清单”要求更明确；
+- 只有真实边界（如派发给子 Agent）才适合隐藏后续步骤。把后续步骤藏在相同上下文中没有作用。
 
-## 4. Wording
+## 4. 措辞
 
-- State the target behavior positively. A prohibition brings the forbidden behavior into context. Use a prohibition only as a hard guardrail that cannot be stated positively, and pair it with the positive target.
-- Use one standard term for each recurring concept, and define it once. Reuse an established word instead of restating a triad at every site: "fast, deterministic, low-overhead" can become "tight" once it is defined.
+- 正面描述目标行为。禁止语句会把被禁止的行为带入上下文。只有硬性防护无法用正面目标表达时才写禁止规则，并配上正面目标；
+- 每个重复概念只使用一个标准术语，并只定义一次。概念定义后应复用已有词汇，例如将“快速、确定、开销低”定义为“精简”；
+- 使用仓库要求的语言。
 
-## 5. Single source of truth
+## 5. 唯一真值来源
 
-- Keep each meaning in one place. A repeated meaning costs maintenance, and it inflates the apparent importance of the meaning.
-- Do not restate what the environment already states, such as configuration files, scripts, and the directory layout. Write down what cannot be looked up: the unwritten convention, the reason behind a choice, and the gotcha that no configuration records.
+- 每层含义只维护在一个地方。重复含义会增加维护成本，也会夸大其重要程度；
+- 不要复述环境已经明确的内容，例如配置文件、脚本或目录结构。应记录无法直接查到的内容：未写明的约定、选择原因，以及配置没有记录的陷阱。
 
-## 6. Pruning
+## 6. 精简
 
-- Delete no-ops. An instruction the agent already follows by default changes nothing.
-- Check every line for relevance. Remove a line when the behavior it describes has changed.
-- Remove sediment: stale layers kept only because deleting them felt risky.
+- 删除无效果指令。Agent 默认已经会执行的指令不会带来变化；
+- 检查每一行是否相关。行为已经改变时，删除过时规则；
+- 清除因担心风险而保留的陈旧层次。
 
-## 7. Check before finishing
+## 7. 完成前检查
 
-- Each sentence changes behavior compared with the default. If it does not, delete the whole sentence.
-- Each pointer names a clear trigger, and each step has a completion criterion.
-- No meaning appears in two places.
-- The document is written in the language that the repository's rules require for machine-read documents.
+- 每个句子都应改变默认行为；否则删除整句；
+- 每个指针都有明确触发条件，每一步都有完成标准；
+- 同一含义没有出现两次；
+- 文档遵循仓库的语言规则。
 
-## Provenance
+## 来源
 
-Adapted from the `writing-for-agents` skill of `mattpocock/skills` (MIT License, Copyright (c) 2026 Matt Pocock). Its mechanics for skill frontmatter and invocation settings are not included, because Action Worker resolves skills from frontmatter fields of its own.
+参考了 `mattpocock/skills` 的 `writing-for-agents` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。未纳入其关于技能 frontmatter 和调用设置的机制，因为 Action Worker 根据自身 frontmatter 字段解析技能。

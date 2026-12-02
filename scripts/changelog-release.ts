@@ -1,5 +1,5 @@
+import { containsHan } from "./contains-han-characters.ts";
 import { CliError } from "./runtime-command.ts";
-import { containsHan } from "./validate-engineering-language.ts";
 
 // CHANGELOG entries and release sections (CHANGELOG_CONVENTIONS §4-§9).
 // An entry reads `- <category>[ [<attribute>, ...]]: <summary>`. The category is one of the six

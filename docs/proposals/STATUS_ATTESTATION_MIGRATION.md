@@ -10,20 +10,20 @@
 
 | 原始运行 | 发布作业 | 作业日志 |
 |---|---|---|
-| [41648081773](https://github.com/fongap-labs/action-worker/actions/runs/41648081773) | Publish Central CI | [125959436188](https://github.com/fongap-labs/action-worker/actions/runs/41648081773/job/125959436188) |
-| [41648017125](https://github.com/fongap-labs/action-worker/actions/runs/41648017125) | PR Governance | [125958402766](https://github.com/fongap-labs/action-worker/actions/runs/41648017125/job/125958402766) |
-| [41624981015](https://github.com/fongap-labs/action-worker/actions/runs/41624981015) | Publish Central CI | [125885127986](https://github.com/fongap-labs/action-worker/actions/runs/41624981015/job/125885127986) |
-| [41624891050](https://github.com/fongap-labs/action-worker/actions/runs/41624891050) | PR Governance | [125879745065](https://github.com/fongap-labs/action-worker/actions/runs/41624891050/job/125879745065) |
-| [41660681485](https://github.com/fongap-labs/action-worker/actions/runs/41660681485) | Publish Central CI | [126006236663](https://github.com/fongap-labs/action-worker/actions/runs/41660681485/job/126006236663) |
-| [41660618743](https://github.com/fongap-labs/action-worker/actions/runs/41660618743) | PR Governance | [126002510660](https://github.com/fongap-labs/action-worker/actions/runs/41660618743/job/126002510660) |
-| [40693460448](https://github.com/fongap-labs/action-worker/actions/runs/40693460448) | Publish Central CI | [122834914169](https://github.com/fongap-labs/action-worker/actions/runs/40693460448/job/122834914169) |
-| [40693415422](https://github.com/fongap-labs/action-worker/actions/runs/40693415422) | PR Governance | [122833773172](https://github.com/fongap-labs/action-worker/actions/runs/40693415422/job/122833773172) |
-| [41627010822](https://github.com/fongap-labs/action-worker/actions/runs/41627010822) | Publish Central CI | [125887045635](https://github.com/fongap-labs/action-worker/actions/runs/41627010822/job/125887045635) |
-| [41626971733](https://github.com/fongap-labs/action-worker/actions/runs/41626971733) | PR Governance | [125886637792](https://github.com/fongap-labs/action-worker/actions/runs/41626971733/job/125886637792) |
-| [41647957814](https://github.com/fongap-labs/action-worker/actions/runs/41647957814) | Publish Central CI | [125958893674](https://github.com/fongap-labs/action-worker/actions/runs/41647957814/job/125958893674) |
-| [41647920738](https://github.com/fongap-labs/action-worker/actions/runs/41647920738) | PR Governance | [125958924666](https://github.com/fongap-labs/action-worker/actions/runs/41647920738/job/125958924666) |
-| [41473168146](https://github.com/fongap-labs/action-worker/actions/runs/41473168146) | Publish Central CI | [125372948566](https://github.com/fongap-labs/action-worker/actions/runs/41473168146/job/125372948566) |
-| [41473167251](https://github.com/fongap-labs/action-worker/actions/runs/41473167251) | PR Governance | [125373202006](https://github.com/fongap-labs/action-worker/actions/runs/41473167251/job/125373202006) |
+| [41648081773](https://github.com/fongap-labs/action-worker/actions/runs/41648081773) | 发布中央 CI（固定名称：`Publish Central CI`） | [125959436188](https://github.com/fongap-labs/action-worker/actions/runs/41648081773/job/125959436188) |
+| [41648017125](https://github.com/fongap-labs/action-worker/actions/runs/41648017125) | PR 治理（固定名称：`PR Governance`） | [125958402766](https://github.com/fongap-labs/action-worker/actions/runs/41648017125/job/125958402766) |
+| [41624981015](https://github.com/fongap-labs/action-worker/actions/runs/41624981015) | 发布中央 CI（固定名称：`Publish Central CI`） | [125885127986](https://github.com/fongap-labs/action-worker/actions/runs/41624981015/job/125885127986) |
+| [41624891050](https://github.com/fongap-labs/action-worker/actions/runs/41624891050) | PR 治理（固定名称：`PR Governance`） | [125879745065](https://github.com/fongap-labs/action-worker/actions/runs/41624891050/job/125879745065) |
+| [41660681485](https://github.com/fongap-labs/action-worker/actions/runs/41660681485) | 发布中央 CI（固定名称：`Publish Central CI`） | [126006236663](https://github.com/fongap-labs/action-worker/actions/runs/41660681485/job/126006236663) |
+| [41660618743](https://github.com/fongap-labs/action-worker/actions/runs/41660618743) | PR 治理（固定名称：`PR Governance`） | [126002510660](https://github.com/fongap-labs/action-worker/actions/runs/41660618743/job/126002510660) |
+| [40693460448](https://github.com/fongap-labs/action-worker/actions/runs/40693460448) | 发布中央 CI（固定名称：`Publish Central CI`） | [122834914169](https://github.com/fongap-labs/action-worker/actions/runs/40693460448/job/122834914169) |
+| [40693415422](https://github.com/fongap-labs/action-worker/actions/runs/40693415422) | PR 治理（固定名称：`PR Governance`） | [122833773172](https://github.com/fongap-labs/action-worker/actions/runs/40693415422/job/122833773172) |
+| [41627010822](https://github.com/fongap-labs/action-worker/actions/runs/41627010822) | 发布中央 CI（固定名称：`Publish Central CI`） | [125887045635](https://github.com/fongap-labs/action-worker/actions/runs/41627010822/job/125887045635) |
+| [41626971733](https://github.com/fongap-labs/action-worker/actions/runs/41626971733) | PR 治理（固定名称：`PR Governance`） | [125886637792](https://github.com/fongap-labs/action-worker/actions/runs/41626971733/job/125886637792) |
+| [41647957814](https://github.com/fongap-labs/action-worker/actions/runs/41647957814) | 发布中央 CI（固定名称：`Publish Central CI`） | [125958893674](https://github.com/fongap-labs/action-worker/actions/runs/41647957814/job/125958893674) |
+| [41647920738](https://github.com/fongap-labs/action-worker/actions/runs/41647920738) | PR 治理（固定名称：`PR Governance`） | [125958924666](https://github.com/fongap-labs/action-worker/actions/runs/41647920738/job/125958924666) |
+| [41473168146](https://github.com/fongap-labs/action-worker/actions/runs/41473168146) | 发布中央 CI（固定名称：`Publish Central CI`） | [125372948566](https://github.com/fongap-labs/action-worker/actions/runs/41473168146/job/125372948566) |
+| [41473167251](https://github.com/fongap-labs/action-worker/actions/runs/41473167251) | PR 治理（固定名称：`PR Governance`） | [125373202006](https://github.com/fongap-labs/action-worker/actions/runs/41473167251/job/125373202006) |
 
 ## 精确的原始状态
 

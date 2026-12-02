@@ -8,6 +8,8 @@ import {
   assertScopedReleaseChange,
   parseEntry,
 } from "./changelog-release.ts";
+import { containsHan } from "./contains-han-characters.ts";
+import { assertEnglishText } from "./detect-natural-language.ts";
 import { validateAgentGuideChange } from "./generate-agent-guide.ts";
 import { isJsonRecord } from "./github-api.ts";
 import {
@@ -18,7 +20,6 @@ import {
   readJson,
   runText,
 } from "./runtime-command.ts";
-import { assertEnglishText, containsHan } from "./validate-engineering-language.ts";
 
 type ChangeRecord = {
   schema_version: "1";

@@ -1,89 +1,96 @@
 ---
 name: pr-review
-description: Review a pull request for correctness, scope, regression risk, security, architecture, workflow, and release impact.
+description: 审查 Pull Request 的正确性、范围、回归风险、安全、架构、工作流和发布影响。
 domain: coding
 operations: [review]
 ---
 
-# PR Review
+# Pull Request 审查
 
-Use for human or AI pull-request review.
+用于人工或 AI 执行的 Pull Request 审查。
 
-## Review order
+## 审查顺序
 
-### 1. Intent and contract
+### 1. 意图与合同
 
-Determine:
-- requested behavior;
-- changed files;
-- declared change type;
-- affected contracts;
-- required verification.
+确定：
 
-### 2. Scope
+- 请求的行为；
+- 修改的文件；
+- 声明的变更类型；
+- 受影响的合同；
+- 必需的验证。
 
-Flag:
-- unrelated refactors;
-- duplicated shared logic;
-- speculative compatibility;
-- unnecessary dependency changes;
-- generated/debug artifacts.
+### 2. 范围
 
-### 3. Correctness
+指出：
 
-Inspect data flow and failure paths, not only syntax.
+- 无关重构；
+- 重复的共享逻辑；
+- 推测性兼容；
+- 不必要的依赖变更；
+- 生成物或调试产物。
 
-Ask:
-- Does the change modify the owning responsibility?
-- Are invalid states prevented at their source?
-- Are edge cases implied by the contract covered?
-- Is fallback behavior deterministic?
+### 3. 正确性
 
-### 4. Regression protection
+检查数据流和失败路径，不要只看语法。
 
-For bug fixes, require a reproduction/regression guard.
-For shared behavior, require affected consumer evidence.
-For workflow/governance changes, require deterministic checks where possible.
+确认：
 
-### 5. Security and trust boundaries
+- 修改是否落在拥有责任的代码位置？
+- 是否从源头阻止无效状态？
+- 是否覆盖合同暗示的边界情况？
+- 回退行为是否确定？
 
-Check:
-- secret exposure;
-- permission expansion;
-- untrusted code execution;
-- path/network validation;
-- authentication/authorization;
-- artifact integrity;
-- bypasses of required gates.
+### 4. 回归保护
 
-### 6. Architecture
+缺陷修复必须有复现或回归保护。
 
-Reject duplicated authority, hidden coupling, repository-name branching, and new abstraction layers without demonstrated need.
+共享行为必须提供受影响消费者的证据。
 
-### 7. Failure classification
+工作流和治理变更尽可能使用确定性检查。
 
-A failing check blocks only according to the repository's real policy. Diagnose whether it is caused by the PR before requesting unrelated code changes.
+### 5. 安全和信任边界
 
-## Review axes
+检查：
 
-Report two axes separately:
+- 密钥泄露；
+- 权限扩大；
+- 执行不可信代码；
+- 路径和网络校验；
+- 身份认证与授权；
+- 产物完整性；
+- 绕过必需门禁。
 
-- **Intent (spec)**: does the change implement the requested behavior from the originating task brief or issue? Report requirements that are missing or partial, behavior that was not requested, and requirements that look implemented but are implemented wrongly. Quote the requirement for each finding. If no spec is available, say so in the report instead of skipping the axis silently.
-- **Standards**: does the change follow the repository's documented standards? Cite the document and the rule for each finding.
+### 6. 架构
 
-Do not rank findings across axes. A change can pass one axis and fail the other, and one merged ranking hides that.
+拒绝重复权威、隐藏耦合、按仓库名称分支，以及没有明确必要性的新增抽象层。
 
-## Review output
+### 7. 失败分类
 
-Prioritize findings by severity within each axis and provide:
-- concrete file/behavior;
-- failure mechanism;
-- impact;
-- minimal correction;
-- verification needed.
+只有仓库实际策略认定失败检查为阻塞时，才将其作为阻塞。要求修改无关代码前，先诊断失败是否由 PR 引起。
 
-Do not invent findings to fill categories.
+## 两个审查维度
 
-## Provenance
+分别报告以下两个维度：
 
-The two-axis split (intent and standards, reported separately) is adapted from the `code-review` skill of `mattpocock/skills` (MIT License, Copyright (c) 2026 Matt Pocock). Its parallel sub-agents and smell checklist are not included: the review runs as one advisory pass, and a fixed checklist would encourage findings that do not exist.
+- **意图（spec）**：修改是否实现来源任务简报或 Issue 的要求？指出缺失或不完整要求、未请求的行为，以及看似完成但实现错误的要求。每个发现都引用对应要求。没有可用规格时，应在报告中说明，不要默默跳过此维度。
+- **标准**：修改是否遵循仓库文档化标准？每项发现都引用相应文档和规则。
+
+不要跨维度为发现排序。修改可能在一个维度通过、另一个维度失败；合并排序会隐藏这种差别。
+
+## 审查结果
+
+在每个维度内按严重程度排列，并说明：
+
+- 具体文件和行为；
+- 失败机制；
+- 影响；
+- 最小修正；
+- 所需验证。
+
+不要为了填满类别而编造发现。
+
+## 来源
+
+将意图和标准分开报告的双维度结构参考了 `mattpocock/skills` 的 `code-review` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。未包含其并行子 Agent 和代码异味清单：本审查保持为单次建议流程，固定清单也容易诱导审查者报告不存在的问题。

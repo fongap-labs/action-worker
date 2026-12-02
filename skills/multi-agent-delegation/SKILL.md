@@ -1,19 +1,19 @@
 ---
 name: multi-agent-delegation
-description: Rules for delegating work to sub-agents: finite briefs, file ownership, trust boundaries, and coordinator verification. Use only when sub-agents are available and delegation materially improves the task.
+description: 子 Agent 委派规则：限定任务、明确文件归属、划分信任边界并由协调者复核。
 domain: coding
 operations: [task]
 ---
 
-# Multi-Agent Delegation
+# 多 Agent 委派
 
-Use only when the environment supports sub-agents and delegation materially improves the task.
+只有环境支持子 Agent，且委派能实质改善任务效率时才使用。
 
-Default to no delegation or the smallest useful team.
+默认不委派，或只组建最小且有用的团队。
 
-## 1. Finite brief
+## 1. 明确有限任务
 
-Every delegated unit must receive this brief, with every field filled:
+每个委派单元都必须收到下列完整简报，且每个字段都要填写：
 
 ```text
 Goal:
@@ -24,47 +24,47 @@ Verification:
 Stopping bound:
 ```
 
-## 2. Ownership and ordering
+## 2. 文件归属与任务顺序
 
-- Two agents must not edit the same file concurrently.
-- Shared or foundational files have one owner.
-- Do not parallelize work across unresolved producer/consumer, schema/API, migration/runtime, or similar foundational dependencies. Establish the shared contract first.
-- Do not send multiple agents to broadly explore the same area.
-- Give each agent a focused, non-overlapping question or task.
+- 两个 Agent 不得并发修改同一文件。
+- 共享或基础文件只能有一个负责人。
+- 生产者/消费者、Schema/API、迁移/运行时或其他基础依赖尚未明确时，不要并行处理依赖双方。先明确共享合同。
+- 不要让多个 Agent 对同一区域进行宽泛探索。
+- 为每个 Agent 分配聚焦且不重叠的问题或任务。
 
-## 3. Return conditions
+## 3. 返还协调控制权
 
-A sub-agent returns control to the coordinator when it:
+子 Agent 遇到以下任一情况时，应将控制权交还协调者：
 
-- exceeds its scope;
-- reaches its stopping bound;
-- repeats the same failed approach (see the anti-loop rule in `agent-execution`);
-- reaches an architecture-level decision.
+- 超出任务范围；
+- 达到停止界限；
+- 重复同一失败方法（参见 `agent-execution` 的防循环规则）；
+- 需要作出架构级决定。
 
-## 4. Trust boundary
+## 4. 信任边界
 
-Apply the trust boundary in `AGENTS.md` to every delegated unit:
+每个委派单元都遵循 `AGENTS.md` 中的信任边界：
 
 ```text
-if the unit reads GitHub metadata, plans, triages, reviews, evaluates CI evidence, or evaluates the gate:
-  → control domain; it may use central secrets
-if the unit checks out an untrusted change, or builds, tests, or verifies it:
-  → sandbox; it must not receive central secrets
+若单元读取 GitHub 元数据、规划、分诊、审查、评估 CI 证据或评估门禁：
+  → control domain；可使用中央密钥
+若单元检出不可信变更，或构建、测试、验证该变更：
+  → sandbox；不得提供中央密钥
 ```
 
-- A delegated unit never moves sandbox work into the control domain.
-- A delegated unit never executes untrusted pull-request code in the control domain.
-- Delegation never widens the permissions or secrets of the coordinator.
+- 子 Agent 不得把 sandbox 工作转移到 control domain。
+- 子 Agent 不得在 control domain 执行不可信 Pull Request 代码。
+- 委派不得扩大协调者拥有的权限或密钥范围。
 
-## 5. Coordinator verification
+## 5. 协调者验证
 
-The coordinator does not repeat every narrow sub-agent check. The coordinator must:
+协调者无需重复子 Agent 的每一项窄范围检查，但必须：
 
-1. verify the combined diff;
-2. run the repository's required final integration or project-level gate.
+1. 核验合并后的差异；
+2. 运行仓库要求的最终集成或项目级门禁。
 
-A sub-agent's report is not evidence that the gate passed.
+子 Agent 的报告不能证明门禁已通过。
 
-## 6. Honest reporting
+## 6. 如实报告
 
-Do not invent delegation metrics, fairness statistics, or historical call counts that the environment does not expose.
+不要编造环境未提供的委派指标、公平性统计或历史调用次数。

@@ -1,44 +1,45 @@
 ---
 name: change-impact
-description: Determine the blast radius of shared code, interfaces, workflows, policies, releases, and cross-repository changes.
+description: 评估共享代码、接口、工作流、策略、发布和跨仓库变更的影响范围。
 domain: coding
 operations: [review, build, deploy]
 ---
 
-# Change Impact
+# 变更影响
 
-Use before modifying shared contracts, reusable workflows, central governance, public APIs, configuration schemas, or release behavior.
+修改共享合同、可复用工作流、中央治理、公开 API、配置 Schema 或发布行为前使用本技能。
 
-## 1. Identify the changed contract
+## 1. 明确变更合同
 
-Describe exactly what changes:
+准确说明变更内容：
 
 ```text
-producer
-interface / workflow / schema / behavior
-consumers
-compatibility expectation
+生产者
+接口 / 工作流 / Schema / 行为
+消费者
+兼容性预期
 ```
 
-Do not use vague labels such as "shared code" when a concrete contract can be named.
+不要用“共享代码”等含糊名称代替具体合同。
 
-## 2. Find consumers
+## 2. 找出消费者
 
-Check:
-- direct imports/calls;
-- workflow callers;
-- config readers;
-- generated artifacts;
-- release consumers;
-- documentation examples;
-- tests;
-- managed repositories.
+检查：
 
-For Action Worker changes, explicitly consider all repositories that consume the changed central behavior.
+- 直接导入和调用；
+- 工作流调用方；
+- 配置读取方；
+- 生成的产物；
+- 发布消费者；
+- 文档示例；
+- 测试；
+- 受管仓库。
 
-## 3. Classify impact
+修改 Action Worker 时，明确核对所有依赖该中央行为的仓库。
 
-For every consumer:
+## 3. 分类影响
+
+为每个消费者标记：
 
 ```text
 UNCHANGED
@@ -48,45 +49,45 @@ BREAKING
 UNKNOWN
 ```
 
-Resolve UNKNOWN where feasible before editing.
+可行时，编辑前消除 `UNKNOWN`。
 
-## 4. Prefer one authority
+## 4. 保持单一权威
 
-If the behavior is shared by multiple repositories, keep one source of truth and thin consumers.
+多仓库共享某项行为时，保留一个真值来源，消费者只保留精简调用。
 
-Do not solve cross-repository drift by copying the same logic into every repository.
+不要将相同逻辑复制到多个仓库来解决跨仓库漂移。
 
-## 5. Verification plan
+## 5. 验证计划
 
-Map each impacted contract to evidence:
+将每项受影响合同对应到证据：
 
 ```text
-contract change
-→ owner test
-→ consumer test
-→ cross-repository/integration verification
+合同变更
+→ 所属方测试
+→ 消费方测试
+→ 跨仓库或集成验证
 ```
 
-Only run broad checks justified by the blast radius.
+只有影响范围确实需要时才运行大范围检查。
 
-## 6. Door and blast radius
+## 6. 记录变更门和影响范围
 
-Record two fields in the report:
+在报告中记录两个字段：
 
 ```text
 Door: ONE_WAY | TWO_WAY
-Blast radius: one short phrase naming the widest affected scope
+Blast radius: 用一个短语说明受影响范围
 ```
 
-- `ONE_WAY`: a later commit or rollback cannot restore the previous state. Examples: deleted data, published artifacts, destructive migrations, removed public interfaces.
-- `TWO_WAY`: a later commit or rollback restores the previous behavior.
+- `ONE_WAY`：后续提交或回滚无法恢复之前状态。例如删除数据、发布产物、执行破坏性迁移或移除公开接口。
+- `TWO_WAY`：后续提交或回滚可以恢复之前行为。
 
-A `ONE_WAY` change must name its point of no return and the evidence that has to pass before it ships.
+`ONE_WAY` 变更必须说明不可逆点，以及上线前必须通过的证据。
 
-## 7. Completion
+## 7. 完成标准
 
-The change is not complete until every `REQUIRES_UPDATE` consumer is updated or explicitly excluded with evidence, and the door and blast radius are recorded.
+所有标记为 `REQUIRES_UPDATE` 的消费者都已更新，或已依据证据明确排除；报告中还必须记录变更门和影响范围。
 
-## Provenance
+## 来源
 
-The door (one-way or two-way) and blast-radius fields are adapted from the `pr` skill of `mattpocock/skills` (MIT License, Copyright (c) 2026 Matt Pocock). Its pull-request body template is not included, because each managed repository's own template governs the PR body.
+单向/双向变更门和影响范围字段参考了 `mattpocock/skills` 的 `pr` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。未纳入其 PR 正文模板，因为每个受管仓库都由自己的模板定义正文格式。

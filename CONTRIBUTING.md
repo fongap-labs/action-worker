@@ -9,7 +9,10 @@
 - 提交（即 Squash merge 后的 PR 标题）使用 `type(scope): summary` 格式，类型只允许三种：`feat`、`fix`、`chore`。
 - 破坏性变更用 `!`（如 `feat(api)!: drop the v1 protocol`）或正文中的 `BREAKING CHANGE` 脚注声明；安全、迁移等只用中文 CHANGELOG 条目的属性标注，不增加新类型。
 - 摘要使用英文工程文本；标题须符合三类格式，不允许其他类型或图标前缀。
+- Commit 标题和 PR 标题使用英文；Commit 正文和 PR 描述正文使用中文，说明修改原因与内容。
 - 权威定义见 `docs/04_CHANGELOG_CONVENTIONS.md`；本仓库与中央 PR 门禁执行同一套规则，本地的 `.githooks/commit-msg` 与 `commitlint.config.cjs` 用于提前校验格式，CI 仍是唯一门禁。
+
+文档、Agent 指令和维护说明使用简体中文；代码标识符、注释、日志、错误信息及技术接口使用英文。产品界面只提供 `zh-CN` 和 `en-US`，并通过统一资源管理。完整标准见 `docs/01_SHARED_GOVERNANCE.md`，各仓库不得维护重复翻译规范。
 
 本地安装消息校验：
 

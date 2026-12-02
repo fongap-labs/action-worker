@@ -1,95 +1,95 @@
 ---
 name: code-minimality
-description: Prefer reuse, minimal change sets, deletion, and root-cause fixes while writing or changing code. Apply to every code-changing task.
+description: 编写或修改代码时优先复用、精简差异、删除旧实现并修复根因。
 domain: coding
 baseline: true
 ---
 
-# Code Minimality
+# 代码精简
 
-Apply to every task that adds or changes code.
+适用于所有增加或修改代码的任务。
 
-The goal is the minimal necessary implementation, not the least code. Never trade correctness, security, maintainability, accessibility, or existing constraints for fewer lines.
+目标是实现必要的最小方案，而非无条件减少代码。不得为了减少行数而牺牲正确性、安全性、可维护性、无障碍或现有约束。
 
-## 1. Reuse before writing
+## 1. 先复用，再编写
 
-Understand the problem first, then stop at the first step that satisfies the task:
-
-```text
-existing code, helper, module, or tool
-→ standard library
-→ platform-native capability
-→ already-installed dependency
-→ new code
-→ new dependency
-```
-
-Check the existing implementation before adding any new one. Add code only when existing capability cannot satisfy the requirement. A new dependency needs a concrete benefit that no earlier step provides.
-
-## 2. Minimal change set
-
-Default to:
+先理解问题，再按以下顺序选择第一个能满足任务的方案：
 
 ```text
-fewest files
-least new code
-fewest new abstractions
-fewest new dependencies
-smallest impact radius
+现有代码、helper、模块或工具
+→ 标准库
+→ 平台原生能力
+→ 已安装依赖
+→ 新代码
+→ 新依赖
 ```
 
-Do not add wrapper, adapter, factory, registry, manager, service, abstraction layer, or configuration layer for "architectural completeness" unless the current requirement or existing architecture explicitly needs it.
+增加实现前先检查现有能力。只有现有能力无法满足要求时才编写代码。新增依赖必须带来前述方案都无法提供的明确收益。
 
-## 3. Prefer deletion
+## 2. 精简修改集
 
-When removing unused code solves the problem, delete it instead of adding a compatibility layer.
-
-Classify what you delete before deleting it:
+默认追求：
 
 ```text
-code-retirement: source code, duplicate owners, stale fallbacks → delete directly
-derived-state: caches, generated indexes, temporary exports → verify they rebuild first, then delete
-persistent-state: live database rows, source-of-truth files, user or audit records → never delete automatically; stop and require explicit human confirmation
+更少文件
+更少新增代码
+更少新抽象
+更少新依赖
+更小影响范围
 ```
 
-Deleting a migration file is not deleting the database. A generic "clean it up" instruction in the task does not authorize deleting persistent state.
+除非当前需求或既有架构明确要求，否则不要为追求“架构完整”添加包装器、适配器、工厂、注册表、管理器、服务、抽象层或配置层。
 
-## 4. Fix the root cause
+## 3. 优先删除
 
-Locate the first failing point and repair the root cause, keeping the necessary verification. Do not stack a workaround on the symptom, then a special case, then another fallback.
+删除未使用代码可以解决问题时，直接删除，不增加兼容层。
 
-## 5. Regenerate, do not hand-merge generated files
+删除前先分类：
 
-Lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `uv.lock`, `Cargo.lock`, etc.) are machine-generated. When a conflict or inconsistency occurs:
+```text
+code-retirement：源码、重复责任方、过期回退路径 → 直接删除
+derived-state：缓存、生成索引、临时导出 → 先确认可重建，再删除
+persistent-state：在线数据库行、真值文件、用户记录或审计记录 → 不得自动删除；停止并要求人工明确确认
+```
 
-- resolve by re-running the package manager command, not by manually editing the file;
-- never hand-merge lockfile conflict markers;
-- verify the regenerated lockfile matches the declared dependency versions.
+删除迁移文件不等于删除数据库。任务中的一般“清理”要求不授权删除持久状态。
 
-## 6. No speculative extension
+## 4. 修复根因
 
-Do not incidentally:
+定位首个错误点并修复根因，同时保留必要验证。不要先针对症状加临时方案，再加特例，最后再堆一个回退。
 
-- refactor related modules;
-- add new abstractions;
-- modify unrelated APIs;
-- unify unrelated code style;
-- upgrade dependencies;
-- change other business logic.
+## 5. 重新生成文件，不要手工合并生成物
 
-A potential future need is not a current requirement. Make such changes only when the task cannot be completed without them.
+锁文件（`package-lock.json`、`pnpm-lock.yaml`、`uv.lock`、`Cargo.lock` 等）由工具生成。发生冲突或不一致时：
 
-### Prevent comment, test, and document growth
+- 重新运行包管理器命令解决，不要手工编辑文件；
+- 不得手工合并锁文件冲突标记；
+- 核验重新生成的锁文件与声明的依赖版本一致。
 
-- Default to no explanatory comments. Add or retain a comment only when omitting it would cause a concrete, foreseeable mistake that the code cannot communicate clearly by itself. State the specific trap or invariant concisely; delete optional explanations, obvious descriptions, decorative separators, redundant API prose, and commented-out code. Preserve legally required notices, machine directives, and required external interface contracts; these are not optional explanatory comments.
-- Test observable behavior and meaningful failure modes. Reuse or extend an existing test before creating a new file; consolidate equivalent cases where useful. Add regression coverage for changed behavior or a reproduced bug when existing tests do not cover it. Do not add trivial implementation-detail tests, redundant mocks, or source-text assertions unless the text itself is a machine contract.
-- Keep documentation in its existing authoritative location. Do not create task summaries, duplicate guides, or speculative plans as repository artifacts.
-- Review the final diff for unnecessary additions; remove them before submission. For a new comment, identify the mistake that would occur without it; if none, delete it. For a new test, identify the behavior failure that existing coverage cannot detect; if none, reuse or delete the redundant test. Do not add justification comments, test inventories, or a second review call. For deletion, verify references, dynamic entry points, contracts, and affected behavior. Never delete required safety, regression, or integration coverage to satisfy a count or ratio.
-- Temporary compatibility and defensive logic must have a demonstrated need and an explicit retirement condition. Remove retired code together with its obsolete tests and references.
+## 6. 不作推测性扩展
 
-## 7. Hard safety boundary
+不要顺手：
 
-Minimality never justifies removing or weakening:
+- 重构相邻模块；
+- 增加抽象；
+- 修改无关 API；
+- 统一无关代码风格；
+- 升级依赖；
+- 改变其他业务逻辑。
+
+潜在的未来需求不是当前要求。只有任务无法完成时才做此类修改。
+
+### 避免注释、测试和文档无节制增长
+
+- 默认不写解释性注释。只有省略后会产生具体且可预见的错误，且代码本身无法清楚表达时才添加或保留注释。简洁指出具体陷阱或不变量；删除可选解释、显而易见的描述、装饰性分隔符、重复 API 说明和注释掉的代码。保留法律要求声明、机器指令及必要外部接口合同；这些不属于可选解释。
+- 测试可观察行为和有意义的失败模式。新增测试文件前，先复用或扩展现有测试；适当时合并等效用例。现有测试无法覆盖变更行为或已复现缺陷时增加回归覆盖。不要添加琐碎的实现细节测试、重复 mock，或源码文本断言，除非该文本本身是机器合同。
+- 将文档保留在现有权威位置。不要把任务摘要、重复指南或推测性计划保存为仓库产物。
+- 提交前检查最终差异并删除不必要内容。对新增注释，说明省略后会出现的具体错误；没有就删除。对新增测试，说明既有覆盖无法检测的行为失败；没有就复用或删除重复测试。不要增加辩解性注释、测试清单或第二次审查调用。删除代码前核验引用、动态入口、合同和受影响行为。不得为了满足数量或比例而删除必需的安全、回归或集成覆盖。
+- 临时兼容和防御逻辑必须有已证明的需要及明确的退役条件。连同过时测试和引用一起删除已退役逻辑。
+
+## 7. 安全硬边界
+
+精简原则从不授权删除或削弱以下内容：
 
 ```text
 security
@@ -104,27 +104,27 @@ release safety
 deterministic gates
 ```
 
-"Fewer lines" is never a reason to cut input validation, permission checks, exception handling, security checks, or audit records.
+“少几行”永远不是删除输入校验、权限检查、异常处理、安全检查或审计记录的理由。
 
-## 8. Governance position
+## 8. 治理定位
 
-This skill is advisory for agent execution and AI review. It must not bypass or lower CI, security, release, permission, or repository-protection gates, and it never auto-approves a change. Deterministic gates remain the only merge authority.
+本技能为 Agent 执行和 AI Review 提供建议。不得绕过或降低 CI、安全、发布、权限或仓库保护门禁，也不得自动批准修改。确定性门禁仍是唯一合并权威。
 
-## 9. Senior engineer test
+## 9. 资深工程师检查
 
-Before finishing a code change, ask:
+完成代码修改前自问：
 
-> Would a senior engineer consider this overcomplicated?
+> 资深工程师会认为这个方案过于复杂吗？
 
-If yes, reduce the change. Treat the answer as yes when any of these holds:
+若会，就缩小修改。出现以下任一情况时，按“是”处理：
 
-- an abstraction has a single use site and no current requirement needs it;
-- a configuration option or extension point has no current caller;
-- code handles a scenario that the current contract rules out, and the code is outside the hard safety boundary in section 7;
-- the change is larger than the stated behavior requires.
+- 抽象只有一个调用点，当前需求也不需要它；
+- 配置选项或扩展点没有当前调用方；
+- 代码处理了当前合同已排除的场景，且该代码不属于第 7 节安全边界；
+- 修改规模大于所述行为的实际需求。
 
-This test never removes a safeguard listed in section 7. Input validation, error handling, security checks, and permission checks stay even when the current contract makes a case unlikely, because they protect trust boundaries that the contract may not describe.
+本检查不得删除第 7 节列出的保护措施。即使当前合同认为某种情况不太可能，输入校验、错误处理、安全检查和权限检查仍须保留，因为它们保护合同未必描述的信任边界。
 
-## Provenance
+## 来源
 
-The principles are derived from the upstream reference project Ponytail (`DietrichGebert/ponytail`, MIT License) and absorbed as native Action Worker rules. No Ponytail runtime, dependency, plugin, command, state file, or implementation code is included. The deletion classification in section 3 is adapted from the `anti-entropy-governance` skill of `GanyuanRan/Aegis` (MIT License); its data-destruction guard, compat-exception gate, retirement-decision contract, and workspace artifacts are not included, only the deletion classes and the code-versus-data distinction.
+这些原则参考上游项目 Ponytail（`DietrichGebert/ponytail`，MIT License），并改写为 Action Worker 原生规则。未包含 Ponytail 的运行时、依赖、插件、命令、状态文件或实现代码。第 3 节的删除分类参考了 `GanyuanRan/Aegis` 的 `anti-entropy-governance` 技能（MIT License）；未包含其数据销毁保护、兼容例外门禁、退役决策合同或工作区产物，只吸收删除类别和代码/数据区分规则。

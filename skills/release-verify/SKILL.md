@@ -1,57 +1,61 @@
 ---
 name: release-verify
-description: Verify release source identity, CI evidence, manifest, assets, checksums, licensing, publication, and rollback behavior.
+description: 核验发布源码身份、CI 证据、清单、产物、校验和、许可、发布状态和回滚行为。
 domain: coding
 operations: [release]
 ---
 
-# Release Verify
+# 验证发布
 
-Use before or after publishing a release.
+发布前后使用本技能。
 
-## 1. Verify source identity
+## 1. 核验源码身份
 
-Confirm:
-- source repository;
-- immutable source SHA;
-- expected branch/tag relationship;
-- required CI evidence for that SHA.
+确认：
 
-Do not publish from an ambiguous moving ref when policy requires an immutable commit.
+- 源码仓库；
+- 不可变源码 SHA；
+- 预期分支与 tag 的关系；
+- 针对该 SHA 的必需 CI 证据。
 
-## 2. Verify release contract
+策略要求不可变提交时，不得从含义不明确且会移动的引用发布。
 
-Validate:
-- release key;
-- semantic version;
-- tag format;
-- release name/notes;
-- prerelease flag;
-- target repository;
-- license metadata.
+## 2. 核验发布合同
 
-## 3. Verify assets
+验证：
 
-For every asset:
-- expected name exists;
-- size is non-zero when applicable;
-- SHA256 matches manifest;
-- no unexpected assets are silently substituted.
+- 发布密钥；
+- 语义版本；
+- tag 格式；
+- Release 名称和说明；
+- prerelease 标记；
+- 目标仓库；
+- 许可元数据。
 
-## 4. Verify publication
+## 3. 核验产物
 
-After upload:
-- fetch published metadata again;
-- re-download assets when the release process requires it;
-- re-check SHA256;
-- verify tag and release point to the intended source/version.
+逐项核验：
 
-Publication success is not sufficient evidence of artifact integrity.
+- 预期名称的文件存在；
+- 适用时，文件大小不为零；
+- SHA256 与清单一致；
+- 没有未说明地替换其他产物。
 
-## 5. Failure handling
+## 4. 核验发布结果
 
-If a release attempt partially created state, follow the repository's rollback contract. Do not leave an apparently valid tag/release pointing at incomplete assets.
+上传后：
 
-## 6. Cross-repository releases
+- 再次读取已发布元数据；
+- 发布流程要求时重新下载产物；
+- 再次核验 SHA256；
+- 确认 tag 和 Release 指向预期源码及版本。
 
-When source and distribution repositories differ, verify both sides of the contract. Source repositories build and attest artifacts; the central release authority validates and publishes them; distribution repositories do not become the source of program logic.
+发布成功本身不能证明产物完整。
+
+## 5. 失败处理
+
+发布尝试只创建了部分状态时，遵循仓库回滚合同。不得留下看似有效、却指向不完整产物的 tag 或 Release。
+
+## 6. 跨仓库发布
+
+源码仓库与分发仓库不同时，核验合同双方。源码仓库构建并证明产物来源；中央发布权威负责验证和发布；分发仓库不得成为程序逻辑的来源。
