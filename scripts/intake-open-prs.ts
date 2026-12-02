@@ -125,6 +125,28 @@ function pendingLeaseActive(fact: StatusFact, nowMs = Date.now()): boolean {
   );
 }
 
+function isStaleControlFailure(
+  run: unknown,
+  fact: StatusFact,
+  workflowPaths: readonly string[],
+  controlRepository: string,
+  currentControlSha: string
+): boolean {
+  if (fact.state !== "failure" || !isJsonRecord(run)) return false;
+  const headSha = getJsonString(run, "head_sha");
+  return (
+    run.id === fact.run_id &&
+    getJsonString(run.repository, "full_name") === controlRepository &&
+    workflowPaths.includes(getJsonString(run, "path")) &&
+    getJsonString(run, "event") === "repository_dispatch" &&
+    getJsonString(run, "head_branch") === "main" &&
+    getJsonString(run, "status") === "completed" &&
+    getJsonString(run, "conclusion") === "failure" &&
+    shaPattern.test(headSha) &&
+    headSha !== currentControlSha
+  );
+}
+
 function statusMap(
   value: unknown,
   controlRepository: string,
@@ -188,9 +210,11 @@ async function needsDispatch(
   reader: GithubGet,
   controlRepository: string,
   currentTitle: string,
-  targetBranch = "main"
+  targetBranch = "main",
+  currentControlSha = ""
 ): Promise<"dispatch" | "in-flight" | "processed"> {
-  const contexts = gateContextsForBranch(loadGateContract(), targetBranch);
+  const contract = loadGateContract();
+  const contexts = gateContextsForBranch(contract, targetBranch);
   const governance = statuses.get(contexts.pr_governance);
   const evidence = statuses.get(contexts.ci_evidence);
   const mergeGate = statuses.get(contexts.merge_validation);
@@ -244,8 +268,40 @@ async function needsDispatch(
     }
   }
 
-  // A complete set of statuses is the verdict for this head. The control revision (main) is not
-  // part of the trigger: when main moves, a finished verdict is not recomputed for the same head.
+  // Only complete signed verdicts qualify for control-revision revalidation. A same-revision
+  // failure stays processed, so scheduled intake cannot loop on a broken PR.
+  if (governance && evidence && mergeGate && shaPattern.test(currentControlSha)) {
+    const controlRuns = new Map<number, Promise<unknown>>();
+    const failed = [
+      { fact: governance, paths: contract.trusted_workflows.pr_governance },
+      { fact: evidence, paths: contract.trusted_workflows.ci_evidence },
+      { fact: mergeGate, paths: contract.trusted_workflows.pr_governance },
+    ].filter(({ fact }) => fact.state === "failure");
+    if (
+      failed.length > 0 &&
+      (
+        await Promise.all(
+          failed.map(async ({ fact, paths }) => {
+            let run = controlRuns.get(fact.run_id);
+            if (!run) {
+              run = reader.get(`repos/${controlRepository}/actions/runs/${fact.run_id}`);
+              controlRuns.set(fact.run_id, run);
+            }
+            return isStaleControlFailure(
+              await run,
+              fact,
+              paths,
+              controlRepository,
+              currentControlSha
+            );
+          })
+        )
+      ).every(Boolean)
+    ) {
+      return "dispatch";
+    }
+  }
+
   if (governance && evidence && mergeGate) {
     return "processed";
   }
@@ -504,7 +560,8 @@ export async function scanOpenPullRequests(
   dispatchRepair?: Dispatch,
   reserve?: Reserve,
   onlyRepository = "",
-  rulesetPolicy?: unknown
+  rulesetPolicy?: unknown,
+  currentControlSha = ""
 ): Promise<IntakeResult> {
   const admissionReader = cacheImmutablePrivateEvidence(reader);
   const repositories = repositoriesForCapability(policyValue, "pr").filter(
@@ -570,7 +627,8 @@ export async function scanOpenPullRequests(
           reader,
           controlRepository,
           getJsonString(pull.pull, "title"),
-          "dev"
+          "dev",
+          currentControlSha
         );
         const governance = statuses.get("Dev PR Governance");
         const evidence = statuses.get("Dev CI Evidence");
@@ -686,7 +744,9 @@ export async function scanOpenPullRequests(
         statuses,
         reader,
         controlRepository,
-        typeof pull.pull.title === "string" ? pull.pull.title : ""
+        typeof pull.pull.title === "string" ? pull.pull.title : "",
+        "main",
+        currentControlSha
       );
       if (governanceAction === "in-flight") {
         result.in_flight += 1;
@@ -935,7 +995,8 @@ async function main(): Promise<void> {
       );
     },
     target,
-    parseJson(readFileSync("policies/rulesets.json", "utf8"), "Invalid ruleset policy.", 65)
+    parseJson(readFileSync("policies/rulesets.json", "utf8"), "Invalid ruleset policy.", 65),
+    process.env.GITHUB_SHA ?? ""
   );
 
   console.log(JSON.stringify(result));
