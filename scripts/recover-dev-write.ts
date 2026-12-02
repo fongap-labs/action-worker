@@ -5,8 +5,8 @@ import {
   prGateWorkflowPaths,
   trustedControlRunId,
 } from "./ci-evidence.ts";
-import { requireToken } from "./control-token.ts";
 import { devGovernanceReceipt, type PrCiScope, prCiScopeDescription } from "./ci-scope-receipt.ts";
+import { requireToken } from "./control-token.ts";
 import {
   getJsonArray,
   getJsonNumber,
