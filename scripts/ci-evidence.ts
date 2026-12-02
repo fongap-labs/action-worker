@@ -104,6 +104,7 @@ export type VerifiedCiEvidenceOptions = {
   targetRepository?: string;
   targetSha?: string;
   expectedPrScope?: PrCiScope;
+  approvedStatusFingerprint?: string;
   workflowPaths?: readonly string[];
   runAttempts?: number;
   statusAttempts?: number;
@@ -226,7 +227,11 @@ export async function hasVerifiedControlStatus(
   if (
     !targetRepository ||
     !targetSha ||
-    !hasValidStatusAttestation(status, { repository: targetRepository, sha: targetSha, context })
+    !hasValidStatusAttestation(
+      status,
+      { repository: targetRepository, sha: targetSha, context },
+      options.approvedStatusFingerprint
+    )
   ) {
     trace("status-unattested", { context, repository: targetRepository, sha: targetSha });
     return false;

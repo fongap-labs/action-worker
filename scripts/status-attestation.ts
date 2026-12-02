@@ -68,6 +68,50 @@ function hasMigrationReceipt(
   return migrationFingerprints.has(fingerprint);
 }
 
+export function statusAttestationFingerprint(
+  value: unknown,
+  subject: { repository: string; sha: string; context: string }
+): string | null {
+  if (
+    !isJsonRecord(value) ||
+    value.state !== "success" ||
+    !Number.isSafeInteger(value.id) ||
+    Number(value.id) <= 0 ||
+    getJsonString(value, "context") !== subject.context ||
+    typeof value.description !== "string" ||
+    typeof value.target_url !== "string" ||
+    !Number.isFinite(Date.parse(getJsonString(value, "created_at")))
+  )
+    return null;
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "action-worker-status-migration-v1",
+        subject.repository.toLowerCase(),
+        subject.sha.toLowerCase(),
+        subject.context,
+        value.state,
+        value.description,
+        value.target_url,
+        value.id,
+        getJsonString(value, "created_at"),
+      ])
+    )
+    .digest("hex");
+}
+
+function hasApprovedFingerprint(
+  status: Record<string, unknown>,
+  subject: { repository: string; sha: string; context: string },
+  approvedFingerprint?: string
+): boolean {
+  return (
+    typeof approvedFingerprint === "string" &&
+    /^[0-9a-f]{64}$/.test(approvedFingerprint) &&
+    statusAttestationFingerprint(status, subject) === approvedFingerprint
+  );
+}
+
 function statusMessage(status: CommitStatus): string {
   return JSON.stringify([
     "action-worker-status-v1",
@@ -120,7 +164,8 @@ export function signedStatusDescription(status: CommitStatus): string {
 
 export function hasValidStatusAttestation(
   value: unknown,
-  subject: { repository: string; sha: string; context: string }
+  subject: { repository: string; sha: string; context: string },
+  approvedFingerprint?: string
 ): boolean {
   if (!repositoryPattern.test(subject.repository) || !shaPattern.test(subject.sha)) {
     return false;
@@ -140,7 +185,11 @@ export function hasValidStatusAttestation(
     return false;
   }
   const match = signaturePattern.exec(description);
-  if (!match?.[3]) return hasMigrationReceipt(status, subject);
+  if (!match?.[3])
+    return (
+      hasMigrationReceipt(status, subject) ||
+      hasApprovedFingerprint(status, subject, approvedFingerprint)
+    );
   const signedDescription = description.slice(0, match.index).trimEnd();
   const statusInput: CommitStatus = {
     repository: subject.repository,
@@ -164,9 +213,15 @@ export function hasValidStatusAttestation(
   };
   if (keyId) {
     const key = keys?.keys[keyId];
-    return Boolean(key && matches(key, "aw2"));
+    return (
+      Boolean(key && matches(key, "aw2")) ||
+      hasApprovedFingerprint(status, subject, approvedFingerprint)
+    );
   }
-  return (keys?.legacy_tokens ?? []).some((key) => matches(key, "aw1"));
+  return (
+    (keys?.legacy_tokens ?? []).some((key) => matches(key, "aw1")) ||
+    hasApprovedFingerprint(status, subject, approvedFingerprint)
+  );
 }
 
 /** Read only after validating the attestation: the attempt is part of the signed message. */
@@ -177,7 +232,8 @@ export function statusRunAttempt(value: unknown): number | null {
 
 export function latestAttestedStatus(
   response: unknown,
-  subject: { repository: string; sha: string; context: string }
+  subject: { repository: string; sha: string; context: string },
+  approvedFingerprint?: string
 ): JsonRecord | undefined {
   const latest = getJsonArray(response, "statuses")
     .filter(isJsonRecord)
@@ -185,5 +241,7 @@ export function latestAttestedStatus(
     .sort((left, right) =>
       getJsonString(right, "created_at").localeCompare(getJsonString(left, "created_at"))
     )[0];
-  return latest && hasValidStatusAttestation(latest, subject) ? latest : undefined;
+  return latest && hasValidStatusAttestation(latest, subject, approvedFingerprint)
+    ? latest
+    : undefined;
 }
