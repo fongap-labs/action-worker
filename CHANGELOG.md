@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 让插件中央验收包检查中文架构文档，不再依赖已翻译的英文原句。
+
 - 修复: 将 MCP Hub 中央验收包更新为检查成对的 JSON 界面资源和中文、英文切换，并同步新的渲染模块接口。
 
 - 修复: 按 GitHub Actions API 的真实字段匹配 `pull_request_target` 私有 CI，使用工作流名称、带 ref 的路径和 `display_title` 核验 PR 快照，不再把默认分支 SHA 误当作 PR head。
