@@ -2,6 +2,8 @@
   "schema_version": 1,
   "recoveries": [
     {
+      "id": "delta-127",
+      "mode": "merged-write",
       "repository": "fongap-labs/delta",
       "write_sha": "9a5c47e1f9dd41a1980084dc5ba97285c39924e1",
       "base_sha": "d26dd22eb2f527be6641760abd37f8a300170bb5",
@@ -40,6 +42,70 @@
       },
       "fix_pr_number": 2262,
       "fix_run_id": 46702829052
+    },
+    {
+      "id": "app-source-244",
+      "mode": "baseline",
+      "repository": "fongap-labs/app-source",
+      "write_sha": "be8f4f36b119a22fbb0c6eb970e32048e15cec64",
+      "base_sha": "16765c3ae8b8df76a47f924a5379679ef05ac2d3",
+      "pr_number": 242,
+      "head_ref": "ci/private-source-fast-gate-v2",
+      "head_sha": "abfd56e67223f9b7b21c4691d06dd5a547245fb1",
+      "merge_sha": "fb71b315faa86d0e6bb46084eb404b1d39317514",
+      "commit_shas": [
+        "abfe4185a6db9be7ef70a12de7f4c04094f38a24",
+        "9cffd318f8f090bb4f21a7c9958028706c729848",
+        "58cc5bdd3c134b6dd2fe02fce49aabd4d26f93be",
+        "be8f4f36b119a22fbb0c6eb970e32048e15cec64"
+      ],
+      "changed_paths": [
+        ".github/scripts/central-ci.ps1",
+        ".github/scripts/central-ci.sh",
+        ".github/scripts/ci-project-scope.mjs",
+        ".github/scripts/ci-project-scope.ps1",
+        ".github/scripts/test-project-scope.ps1"
+      ],
+      "incident_number": 244,
+      "incident_audit_run_id": 46788634725,
+      "private_ci_run_id": 46795012569,
+      "private_ci_name": "private-ci-dev-242-be8f4f36b119a22fbb0c6eb970e32048e15cec64-abfd56e67223f9b7b21c4691d06dd5a547245fb1",
+      "private_ci_jobs": [
+        "Private source verification / Verify caller and trusted CI plan",
+        "Private source verification / Private Linux (all)",
+        "Private source verification / Private Windows",
+        "Private source verification / Private security and dependency integrity"
+      ],
+      "ci_run_id": 46795193372,
+      "gate_run_id": 46795396687,
+      "gate_run_attempt": 1,
+      "gate_head_sha": "017990bc27cb8c446076f240ca72d765c83169de",
+      "status_receipts": {
+        "Dev CI Evidence": {
+          "id": 60395949686,
+          "context": "Dev CI Evidence",
+          "state": "success",
+          "description": "scope-v1=xOt5uc-H5JhvfASvw946x7ZsXSFyMoAB4EKK91aYIXc [aw2:k1:1:AQVJBKLhGH01oYx-RtUoPtemWQHDefrs6TL0PwFsplA]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46795193372",
+          "created_at": "2026-12-02T02:28:40Z"
+        },
+        "Dev PR Governance": {
+          "id": 60396032279,
+          "context": "Dev PR Governance",
+          "state": "success",
+          "description": "dev-v1=erKl9JNNUbzGPjeUe9qcTPJFUCPMMZClZ2f5pz43IiA [aw2:k1:1:kS47UOa-_2ZgmLGD4-xtcs5HFCCzELaer_EJlp7BehY]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46795396687",
+          "created_at": "2026-12-02T02:30:08Z"
+        },
+        "validate-merge-dev": {
+          "id": 60396036555,
+          "context": "validate-merge-dev",
+          "state": "success",
+          "description": "dev-v1=erKl9JNNUbzGPjeUe9qcTPJFUCPMMZClZ2f5pz43IiA [aw2:k1:1:4XPZRR800N7ScSruiRwO9oPxGzwyBkagesIVpZSjf0Y]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46795396687",
+          "created_at": "2026-12-02T02:30:13Z"
+        }
+      }
     }
   ]
 }

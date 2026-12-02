@@ -158,6 +158,32 @@ test("approved recovery receipts accept only the exact reviewed status objects",
   }
 });
 
+test("the app-source baseline recovery is pinned to the approved CI-only write and PR", () => {
+  const policy = JSON.parse(
+    readFileSync(new URL("../policies/dev-write-recoveries.json", import.meta.url), "utf8")
+  );
+  const recovery = policy.recoveries.find(
+    (entry: Record<string, unknown>) => entry.id === "app-source-244"
+  );
+  assert.ok(recovery);
+  assert.equal(recovery.mode, "baseline");
+  assert.equal(recovery.repository, "fongap-labs/app-source");
+  assert.equal(recovery.incident_number, 244);
+  assert.equal(recovery.pr_number, 242);
+  assert.equal(recovery.write_sha, "be8f4f36b119a22fbb0c6eb970e32048e15cec64");
+  assert.equal(recovery.base_sha, "16765c3ae8b8df76a47f924a5379679ef05ac2d3");
+  assert.equal(recovery.head_sha, "abfd56e67223f9b7b21c4691d06dd5a547245fb1");
+  assert.equal(recovery.private_ci_run_id, 46795012569);
+  assert.equal(recovery.gate_run_id, 46795396687);
+  assert.equal(recovery.commit_shas.length, 4);
+  assert.equal(recovery.changed_paths.length, 5);
+  assert.deepEqual(Object.keys(recovery.status_receipts).sort(), [
+    "Dev CI Evidence",
+    "Dev PR Governance",
+    "validate-merge-dev",
+  ]);
+});
+
 test("approved recovery CI receipt still requires the successful original publisher run", async () => {
   const policy = JSON.parse(
     readFileSync(new URL("../policies/dev-write-recoveries.json", import.meta.url), "utf8")

@@ -367,9 +367,12 @@ test("only approved entry, diagnostics and private operations expose manual disp
         assert.equal(recovery.needs, "authorize");
         assert.equal(recovery.environment, undefined);
         const manual = triggers.workflow_dispatch as {
-          inputs: Record<string, { type: string; default: boolean; required: boolean }>;
+          inputs: Record<
+            string,
+            { type: string; default: boolean | string; required: boolean; options?: string[] }
+          >;
         };
-        assert.deepEqual(Object.keys(manual.inputs), ["confirm"]);
+        assert.deepEqual(Object.keys(manual.inputs), ["confirm", "recovery_id"]);
         assert.deepEqual(
           {
             type: manual.inputs.confirm?.type,
@@ -378,8 +381,23 @@ test("only approved entry, diagnostics and private operations expose manual disp
           },
           { type: "boolean", default: false, required: true }
         );
+        assert.deepEqual(
+          {
+            type: manual.inputs.recovery_id?.type,
+            default: manual.inputs.recovery_id?.default,
+            required: manual.inputs.recovery_id?.required,
+            options: manual.inputs.recovery_id?.options,
+          },
+          {
+            type: "choice",
+            default: "delta-127",
+            required: true,
+            options: ["delta-127", "app-source-244"],
+          }
+        );
         const source = await readFile(`${workflowDirectory}/${file}`, "utf8");
         assert.match(source, /inputs[.]confirm/);
+        assert.match(source, /DEV_WRITE_RECOVERY_ID: \$\{\{ inputs[.]recovery_id \}\}/);
         assert.match(source, /needs: authorize/);
         continue;
       }

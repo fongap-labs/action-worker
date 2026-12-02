@@ -32,14 +32,19 @@ export async function hasVerifiedDevWriteGuard(
 ): Promise<boolean> {
   const status = latestAttestedStatus(statuses, { repository, sha, context });
   const description = originalStatusDescription(status);
-  if (!/^scope-v1=[A-Za-z0-9_-]{43}$/.test(description) && description !== `init-v1=${sha}`) {
+  const isScopeReceipt = /^scope-v1=[A-Za-z0-9_-]{43}$/.test(description);
+  const isInitializationReceipt = description === `init-v1=${sha}`;
+  const isBaselineRecoveryReceipt = description === `baseline-v1=${sha}`;
+  if (!isScopeReceipt && !isInitializationReceipt && !isBaselineRecoveryReceipt) {
     return false;
   }
   return hasVerifiedControlStatus(reader, statuses, context, {
     controlRepository,
     targetRepository: repository,
     targetSha: sha,
-    workflowPaths: auditWorkflows,
+    workflowPaths: isBaselineRecoveryReceipt
+      ? [".github/workflows/recover-dev-write.yml"]
+      : auditWorkflows,
     runAttempts: 1,
   });
 }

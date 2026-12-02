@@ -16,6 +16,7 @@ import {
   verificationRecorder,
 } from "../scripts/ci-evidence.ts";
 import { prCiScopeDescription, readCurrentPrCiScope } from "../scripts/ci-scope-receipt.ts";
+import { hasVerifiedDevWriteGuard } from "../scripts/dev-write-guard.ts";
 import { managedBranchWriteContext } from "../scripts/managed-branch-provenance.ts";
 import { hasValidStatusAttestation } from "../scripts/status-attestation.ts";
 import { waitForCentralStatus } from "../scripts/wait-ci-evidence.ts";
@@ -805,6 +806,95 @@ test("signed write guard identities cannot be reused across branches at the same
       false
     );
   }
+});
+
+test("a baseline recovery receipt is trusted only from the protected recovery workflow", async () => {
+  const createdAt = "2026-11-25T10:00:30Z";
+  const run = {
+    id: 42,
+    repository: { full_name: controlRepository },
+    path: ".github/workflows/recover-dev-write.yml",
+    head_branch: "main",
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 1,
+    run_started_at: "2026-11-25T10:00:00Z",
+    updated_at: "2026-11-25T10:01:00Z",
+  };
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      assert.equal(path, `repos/${controlRepository}/actions/runs/42`);
+      return run;
+    },
+  };
+  const status = (description: string, targetUrl = evidenceRunUrl) =>
+    attestFixtureStatuses(
+      {
+        statuses: [
+          {
+            context: "Dev Write Guard",
+            state: "success",
+            description,
+            target_url: targetUrl,
+            created_at: createdAt,
+          },
+        ],
+      },
+      targetRepository,
+      targetSha
+    );
+  assert.equal(
+    await hasVerifiedDevWriteGuard(
+      reader,
+      targetRepository,
+      targetSha,
+      status(`baseline-v1=${targetSha}`, "https://github.com/fongap-labs/other/actions/runs/42"),
+      controlRepository
+    ),
+    false
+  );
+  const recoveryStatus = status(
+    `baseline-v1=${targetSha}`,
+    `https://github.com/${controlRepository}/actions/runs/42`
+  );
+  assert.equal(
+    await hasVerifiedDevWriteGuard(
+      reader,
+      targetRepository,
+      targetSha,
+      recoveryStatus,
+      controlRepository
+    ),
+    true
+  );
+  const intakeReader = {
+    async get() {
+      return { ...run, path: ".github/workflows/intake.yml" };
+    },
+  };
+  assert.equal(
+    await hasVerifiedDevWriteGuard(
+      intakeReader,
+      targetRepository,
+      targetSha,
+      recoveryStatus,
+      controlRepository
+    ),
+    false
+  );
+  assert.equal(
+    await hasVerifiedDevWriteGuard(
+      reader,
+      targetRepository,
+      targetSha,
+      status(
+        `baseline-v1=${"b".repeat(40)}`,
+        `https://github.com/${controlRepository}/actions/runs/42`
+      ),
+      controlRepository
+    ),
+    false
+  );
 });
 
 test("dev CI requires its own signed status and exact PR scope", async () => {
