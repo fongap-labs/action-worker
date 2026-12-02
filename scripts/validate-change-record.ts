@@ -121,6 +121,50 @@ export function validateCommitMessage(message: string): void {
   }
 }
 
+export function validatePullRequestBody(body: string): void {
+  const normalized = body.replace(/\r\n/g, "\n").trim();
+  if (!normalized) {
+    throw new CliError("::error::PR description must not be empty; write the explanation in Chinese.", 65);
+  }
+
+  const visible = normalized.replace(/<!--[\s\S]*?-->/g, " ");
+  const violations: number[] = [];
+  let hasChineseProse = false;
+  let inFence = false;
+  for (const [index, line] of visible.split("\n").entries()) {
+    const trimmed = line.trim();
+    if (/^(?:\x60{3}|~~~)/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !trimmed) continue;
+    const prose = trimmed
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\x60[^\x60]*\x60/g, " ")
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^[-*+]\s+/, "")
+      .replace(/^\d+[.)]\s+/, "")
+      .replace(/^>\s*/, "")
+      .trim();
+    if (!prose) continue;
+    if (containsHan(prose)) hasChineseProse = true;
+    if (/\p{L}/u.test(prose) && !containsHan(prose)) violations.push(index + 1);
+  }
+
+  if (inFence) {
+    throw new CliError("::error::PR description contains an unclosed code fence.", 65);
+  }
+  if (!hasChineseProse || violations.length > 0) {
+    const locations = violations.length > 0
+      ? " non-Chinese explanatory lines: " + violations.join(", ") + "."
+      : "";
+    throw new CliError("::error::PR description must be written in Chinese." + locations, 65);
+  }
+}
+
 function commitMessageBody(message: string): string {
   const firstLineBreak = message.indexOf("\n");
   if (firstLineBreak < 0) return "";
@@ -531,6 +575,11 @@ async function main(): Promise<void> {
     );
   }
   const [title = "", base = "", head = "", root = "", policyDir = ""] = args;
+  if (process.env.AW_REQUIRE_PR_BODY === "true") {
+    const bodyPath = process.env.PR_BODY_PATH ?? "";
+    const body = bodyPath ? await readFile(bodyPath, "utf8") : process.env.PR_BODY ?? "";
+    validatePullRequestBody(body);
+  }
   const record = await validateChange(title, base, head, root, policyDir, isAuthorizedTransfer);
   const repository = process.env.AW_VALIDATED_REPOSITORY;
   if (repository && repository !== "fongap-labs/action-worker") {
