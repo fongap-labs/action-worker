@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { composeAgentPrompt } from "../scripts/build-agent-prompt.ts";
 import {
   assertGeneratedAgentGuide,
+  commonAgentRules,
   renderAgentGuide,
   repositoryAgentRules,
 } from "../scripts/generate-agent-guide.ts";
@@ -395,6 +396,11 @@ test("generated guides preserve project rules and derive branch instructions fro
   assert.ok(closed.includes("已停用"));
   assert.equal(repositoryAgentRules(closed), rules);
   assert.equal(repositoryAgentRules("# 智能体指南\nLegacy product constraints."), undefined);
+});
+
+test("central agent guide sections match the generated template contract", async () => {
+  const central = await readFile("AGENTS.md", "utf8");
+  assert.doesNotThrow(() => commonAgentRules(central));
 });
 
 test("task prompt loads target rules with current common rules and no control-only instructions", async () => {
