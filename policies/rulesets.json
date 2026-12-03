@@ -110,6 +110,32 @@
           "type": "update"
         }
       ]
+    },
+    {
+      "name": "Protect Next Branch",
+      "target": "branch",
+      "enforcement": "active",
+      "bypass_actors": [],
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": ["refs/heads/next"]
+        }
+      },
+      "rules": [
+        {
+          "type": "creation"
+        },
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "update"
+        }
+      ]
     }
   ]
 }
