@@ -117,61 +117,100 @@ test("TypeScript generic types are not mistaken for JSX copy", () => {
 });
 
 test("engineering language checks classify content by path and executable use", () => {
+  const makeNonEnglishSample = (...codePoints: number[]) => String.fromCodePoint(...codePoints);
+  const catalogDescription = makeNonEnglishSample(
+    0x63d2, 0x4ef6, 0x76ee, 0x5f55, 0x8bf4, 0x660e,
+    0x7531, 0x7ef4, 0x62a4, 0x8005, 0x586b, 0x5199,
+    0x3002
+  );
+  const loggerReference =
+    "ctx.logger " +
+    makeNonEnglishSample(0x4e0e) +
+    " logging.info " +
+    makeNonEnglishSample(
+      0x662f, 0x76ee, 0x5f55, 0x8bb0, 0x5f55, 0x7684, 0x65e5, 0x5fd7, 0x63a5, 0x53e3,
+      0x3002
+    );
+  const regexSample = makeNonEnglishSample(
+    0x4e2d, 0x6587, 0x6837, 0x672c
+  );
+  const configurationKey = makeNonEnglishSample(
+    0x4e2d, 0x6587, 0x952e
+  );
+  const userLabel = makeNonEnglishSample(
+    0x8bbe, 0x7f6e, 0x540d, 0x79f0
+  );
+  const diagnosticMessage = makeNonEnglishSample(
+    0x4e2d, 0x6587, 0x8bca, 0x65ad, 0x6d88, 0x606f
+  );
+  const testTitle = makeNonEnglishSample(
+    0x4e2d, 0x6587, 0x6d4b, 0x8bd5, 0x6807, 0x9898
+  );
+
   assert.equal(
     engineeringLineViolation(
       "scripts/gen-cordis-catalog.ts",
-      'const entry = { description: "插件目录说明由维护者填写。" };'
+      `const entry = { description: "${catalogDescription}" };`
     ),
     null
   );
   assert.equal(
     engineeringLineViolation(
       "scripts/api-catalog.ts",
-      'const note = "ctx.logger 与 logging.info 是目录记录的日志接口。";'
+      `const note = "${loggerReference}";`
     ),
     null
   );
   assert.equal(
     engineeringLineViolation(
       "scripts/verify-doc.ts",
-      "const hasUnsupportedText = /中文样本/u.test(value);"
+      `const hasUnsupportedText = /${regexSample}/u.test(value);`
     ),
     null
   );
   assert.equal(
     engineeringLineViolation(
       "scripts/gen-config-catalog.ts",
-      "const example = '{\"中文键\": \"value\"}';"
+      `const example = '${JSON.stringify({ [configurationKey]: "value" })}';`
     ),
     null
   );
   assert.equal(
-    engineeringLineViolation("config/settings.json", '"中文键": "value",'),
+    engineeringLineViolation(
+      "config/settings.json",
+      `${JSON.stringify(configurationKey)}: "value",`
+    ),
     "Configuration keys must use English."
   );
   assert.equal(
     engineeringLineViolation(
       "packages/client/ui-example/src/client/Item.tsx",
-      'const field = { label: "设置名称" };'
+      `const field = { label: "${userLabel}" };`
     ),
     "User-facing copy must come from the zh-CN or en-US localization resources."
   );
   assert.equal(
     engineeringLineViolation(
       "scripts/diagnostics.ts",
-      'logger.warn("中文诊断消息");'
+      `logger.warn("${diagnosticMessage}");`
     ),
     "Logs, errors, and test descriptions must use English."
   );
   assert.equal(
     engineeringLineViolation(
       "scripts/diagnostics.test.ts",
-      'test("中文测试标题", () => {});'
+      `test("${testTitle}", () => {});`
+    ),
+    "Logs, errors, and test descriptions must use English."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/diagnostics.test.ts",
+      "test(" + String.fromCharCode(96) + testTitle + String.fromCharCode(96) + ", () => {});"
     ),
     "Logs, errors, and test descriptions must use English."
   );
 });
-
 test("maintained Markdown links resolve within the repository", async () => {
   const tracked = new Set(await trackedPaths());
   const violations: string[] = [];
