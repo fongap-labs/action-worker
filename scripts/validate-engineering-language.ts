@@ -95,6 +95,53 @@ function markdownWithoutFencedCode(content: string): string {
     .join("\n");
 }
 
+function markdownTableCells(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|") || !trimmed.endsWith("|")) return null;
+
+  const cells: string[] = [];
+  let current = "";
+  let codeDelimiterLength = 0;
+
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const character = trimmed[index] ?? "";
+    if (character === "\\" && index + 1 < trimmed.length) {
+      current += character + (trimmed[index + 1] ?? "");
+      index += 1;
+      continue;
+    }
+    if (character === "`") {
+      let delimiterLength = 1;
+      while (trimmed[index + delimiterLength] === "`") delimiterLength += 1;
+      if (codeDelimiterLength === 0) codeDelimiterLength = delimiterLength;
+      else if (delimiterLength === codeDelimiterLength) codeDelimiterLength = 0;
+      current += "`".repeat(delimiterLength);
+      index += delimiterLength - 1;
+      continue;
+    }
+    if (character === "|" && codeDelimiterLength === 0) {
+      cells.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  cells.push(current);
+
+  if (cells.length < 4 || cells[0]?.trim() !== "" || cells.at(-1)?.trim() !== "") return null;
+  return cells.slice(1, -1);
+}
+
+function markdownProseLine(line: string): string {
+  return line
+    .replace(/`[^`]*`/g, " ")
+    .replace(/!?\[([^\]]*)\]\((?:<([^>]+)>|[^)\s]+)(?:\s+[^)]*)?\)/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "")
+    .replace(/[|*_~]/g, " ")
+    .trim();
+}
+
 function markdownProse(content: string): string[] {
   const blocks: string[] = [];
   let current: string[] = [];
@@ -129,13 +176,24 @@ function markdownProse(content: string): string[] {
       flush();
       continue;
     }
-    line = line
-      .replace(/`[^`]*`/g, " ")
-      .replace(/!?\[([^\]]*)\]\((?:<([^>]+)>|[^)\s]+)(?:\s+[^)]*)?\)/g, "$1")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "")
-      .replace(/[|*_~]/g, " ")
-      .trim();
+    if (/^#{1,6}\s+@[\w.-]+\/[\w./-]+\s*$/u.test(trimmed)) {
+      flush();
+      continue;
+    }
+
+    const tableCells = markdownTableCells(trimmed);
+    if (tableCells) {
+      flush();
+      if (!tableCells.every((cell) => /^\s*:?-{3,}:?\s*$/.test(cell))) {
+        for (const cell of tableCells) {
+          const prose = markdownProseLine(cell);
+          if (prose) blocks.push(prose);
+        }
+      }
+      continue;
+    }
+
+    line = markdownProseLine(line);
     if (line) current.push(line);
     else flush();
   }
