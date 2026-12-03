@@ -5,13 +5,13 @@ import type { JsonReader } from "./ci-evidence.ts";
 import { devRulesetSnapshot } from "./create-protected-dev.ts";
 import { isClosedDevProtection } from "./dev-bootstrap-authorization.ts";
 import { hasVerifiedDevWriteGuard } from "./dev-write-guard.ts";
-import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import {
   getGithubJsonIfExists,
   getJsonString,
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { findActiveIncidents } from "./main-write-incidents.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import {

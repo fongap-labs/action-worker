@@ -8,9 +8,7 @@
     "fongap-labs/internal-vault",
     "fongap-labs/mcp-hub"
   ],
-  "reserved_branch_rulesets": [
-    { "name": "Protect Next Branch", "ref": "refs/heads/next" }
-  ],
+  "reserved_branch_rulesets": [{ "name": "Protect Next Branch", "ref": "refs/heads/next" }],
   "rulesets": [
     {
       "name": "Protect Main Branch",
