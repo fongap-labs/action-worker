@@ -24,7 +24,7 @@ const LOCALIZATION_DIRECTORY = /(^|\/)(?:i18n|locales?|translations?|messages)(\
 const WORKFLOW = /^\.github\/workflows\/.*\.ya?ml$/i;
 const STRUCTURED_CONFIGURATION = /\.(?:json|ya?ml|toml|ini|properties)$/i;
 const NON_UI_COPY_DATA_PATH =
-  /(?:^|\/)(?:scripts|tests?|__tests__|fixtures|expected|vendor|third_party|third-party|output|node_modules)(?:\/|$)|(?:^|\/)(?:api-catalog|catalog(?:\.generated)?)\.[cm]?[jt]sx?$/i;
+  /(?:^|\/)(?:scripts|tests?|__tests__|fixtures|expected|vendor|third_party|third-party|output|node_modules)(?:\/|$)|(?:^|\/)(?:api-catalog|catalog(?:\.generated)?)\.[cm]?[jt]sx?$|\.(?:spec|test)\.[cm]?[jt]sx?$/i;
 const REGEX_PREFIX_KEYWORDS = new Set([
   "await",
   "case",
@@ -592,7 +592,7 @@ function stripQuotedStrings(line: string): string {
     .replace(/`(?:\\.|[^`\\])*`/g, "``");
 }
 
-function stripCodeLiterals(line: string): string {
+function stripCodeLiterals(line: string, shouldStripRegularExpressions = true): string {
   let result = "";
   let index = 0;
   let previousToken = "";
@@ -631,7 +631,7 @@ function stripCodeLiterals(line: string): string {
       previousSignificant === "" ||
       /[([{,:;=!?&|+*%^~<>-]/.test(previousSignificant) ||
       REGEX_PREFIX_KEYWORDS.has(previousToken);
-    if (character === "/" && canStartRegularExpression) {
+    if (character === "/" && canStartRegularExpression && shouldStripRegularExpressions) {
       let cursor = index + 1;
       let isInCharacterClass = false;
       let isEscaped = false;
@@ -901,7 +901,7 @@ export function engineeringLineViolation(
   if (machineTextHasUnsupportedLanguage(line)) {
     return "Logs, errors, and test descriptions must use English.";
   }
-  const engineeringText = stripCodeLiterals(line);
+  const engineeringText = stripCodeLiterals(line, NON_UI_COPY_DATA_PATH.test(path));
   const commentText = engineeringCommentText(path, line);
   if (containsHan(engineeringText) || (commentText && hasNonEnglishEngineeringProse(commentText))) {
     return "Engineering identifiers and comments must use English.";
