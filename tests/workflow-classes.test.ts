@@ -381,6 +381,12 @@ test("only approved entry, diagnostics and private operations expose manual disp
           },
           { type: "boolean", default: false, required: true }
         );
+        const policy = JSON.parse(await readFile("policies/dev-write-recoveries.json", "utf8")) as {
+          recoveries: Array<{ id: string }>;
+        };
+        const recoveryIds = policy.recoveries.map(({ id }) => id);
+        assert.ok(recoveryIds.length > 0);
+        assert.equal(new Set(recoveryIds).size, recoveryIds.length);
         assert.deepEqual(
           {
             type: manual.inputs.recovery_id?.type,
@@ -392,7 +398,7 @@ test("only approved entry, diagnostics and private operations expose manual disp
             type: "choice",
             default: "delta-127",
             required: true,
-            options: ["delta-127", "app-source-244"],
+            options: recoveryIds,
           }
         );
         const source = await readFile(`${workflowDirectory}/${file}`, "utf8");
