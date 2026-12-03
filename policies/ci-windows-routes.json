@@ -4,17 +4,12 @@
     {
       "repository": "fongap-labs/delta",
       "script": "tests/packs/delta/windows-desktop-ci.ps1",
-      "branches": [
-        "main",
-        "dev"
-      ]
+      "branches": ["main", "dev"]
     },
     {
       "repository": "fongap-labs/delta",
       "script": "tests/packs/delta/windows-next-ci.ps1",
-      "branches": [
-        "next"
-      ]
+      "branches": ["next"]
     }
   ]
 }
