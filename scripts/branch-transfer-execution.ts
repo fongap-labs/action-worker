@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { resolveTransferPrNumber } from "./authorize-branch-operation.ts";
 import { assertManualBranchAuthorization } from "./branch-transfer-approval.ts";
+import { devMergeQueueRule, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   readTransferPlan,
   type TransferIntent,
@@ -28,7 +28,11 @@ import {
   readCurrentTransferScope,
 } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
-import { devMergePolicyEnabled, requireLiveProtection } from "./dev-merge-execution.ts";
+import {
+  devMergePolicyEnabled,
+  executeVerifiedDevQueue,
+  requireLiveProtection,
+} from "./dev-merge-execution.ts";
 import { assertTrustedDevWrite } from "./dev-write-guard.ts";
 import { getJsonNumber, getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
@@ -324,20 +328,16 @@ async function main(): Promise<void> {
       75
     );
   }
-  if (
-    !devMergePolicyEnabled(
-      JSON.parse(readFileSync("policies/rulesets.json", "utf8")),
-      repository,
-      controlRepository
-    )
-  ) {
+  const policy = readBranchPolicy();
+  if (!devMergePolicyEnabled(policy, repository, controlRepository)) {
     throw new CliError(
       "Both managed branches must have enabled strict protected merge policy.",
       75
     );
   }
   const isPrivateBootstrap = repo.private === true;
-  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap);
+  const queue = devMergeQueueRule(policy, repository);
+  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap, queue);
   const originalPr = stagingRef ? Number(process.env.TRANSFER_ORIGINAL_PR ?? "") : prNumber;
   const originalHead = stagingRef ? (process.env.TRANSFER_ORIGINAL_HEAD ?? "") : headSha;
   const originalSnapshot = stagingRef ? (process.env.TRANSFER_ORIGINAL_SNAPSHOT ?? "") : snapshot;
@@ -620,11 +620,44 @@ async function main(): Promise<void> {
       await publish(latest.mergeSha, gateContext, "success", snapshot);
     }
     try {
-      const result = await squashManagedPull(repository, prNumber, headSha, mergeToken);
+      const result =
+        queue && scope.targetBranch === "dev"
+          ? await executeVerifiedDevQueue(
+              reader,
+              latest,
+              mergeToken,
+              async () => {
+                const current = await requireCurrent();
+                const gate = latestCiStatus(
+                  await reader.get(`repos/${repository}/commits/${headSha}/status`),
+                  gateContext
+                );
+                if (
+                  gate?.state !== "success" ||
+                  !hasValidStatusAttestation(gate, {
+                    repository,
+                    sha: headSha,
+                    context: gateContext,
+                  }) ||
+                  statusRunAttempt(gate) !== 1 ||
+                  getJsonString(gate, "target_url") !== runUrl ||
+                  originalStatusDescription(gate) !== snapshot
+                ) {
+                  throw new CliError("Transfer queue requires the current signed head gate.", 75);
+                }
+                return current;
+              },
+              async (sha) => {
+                signedSnapshots.add(sha);
+                await publish(sha, gateContext, "success", snapshot);
+              }
+            )
+          : await squashManagedPull(repository, prNumber, headSha, mergeToken);
       writeSha = result.sha;
     } catch (error) {
       const after = await reader.get(pullPath);
       if (
+        !(queue && scope.targetBranch === "dev") &&
         isJsonRecord(after) &&
         after.merged === true &&
         getJsonString(after.head, "sha") === headSha

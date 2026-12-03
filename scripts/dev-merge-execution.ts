@@ -299,12 +299,10 @@ async function executeQueuedDevMerge(
 ) {
   const prefix = `repos/${scope.repository}`;
   const pullPath = `${prefix}/pulls/${scope.prNumber}`;
-  const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
   const context = gateContextsForBranch(loadGateContract(), "dev").merge_validation;
   const pull = await reader.get(pullPath);
-  const nodeId = getJsonString(pull, "node_id");
   const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
-  if (!nodeId || !title) throw new CliError("Queue PR identity is unavailable.", 75);
+  if (!title) throw new CliError("Queue PR identity is unavailable.", 75);
   const description = devGovernanceReceipt(scope, prTitleFingerprint(title));
   const verifyHead = async () => {
     const current = await verifyDevMergeAdmission(
@@ -331,7 +329,51 @@ async function executeQueuedDevMerge(
       throw new CliError("Queue requires the current signed native head gate.", 75);
     }
   };
-  await verifyHead();
+  return executeVerifiedDevQueue(
+    reader,
+    scope,
+    writeToken,
+    async () => {
+      await verifyHead();
+      return scope;
+    },
+    async (sha) => {
+      const status = {
+        repository: scope.repository,
+        sha,
+        state: "success" as const,
+        context,
+        description,
+        targetUrl: identity.runUrl,
+      };
+      await postGithubCommitStatus({
+        ...status,
+        token: requireToken("status"),
+        description: signedStatusDescription(status),
+      });
+    }
+  );
+}
+
+/** Queue transport is shared by ordinary and explicitly authorized transfer PRs.
+ * Callers must independently revalidate their branch-specific admission before publication. */
+export async function executeVerifiedDevQueue(
+  reader: JsonReader,
+  scope: PrCiScope,
+  writeToken: string,
+  requireCurrent: () => Promise<PrCiScope>,
+  publish: (sha: string) => Promise<void>
+) {
+  if (scope.targetBranch !== "dev") {
+    throw new CliError("Only development queue execution is enrolled.", 75);
+  }
+  const prefix = `repos/${scope.repository}`;
+  const pullPath = `${prefix}/pulls/${scope.prNumber}`;
+  const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
+  const pull = await reader.get(pullPath);
+  const nodeId = getJsonString(pull, "node_id");
+  if (!nodeId) throw new CliError("Queue PR identity is unavailable.", 75);
+  await requireCurrent();
   let queueEntry = "";
   const entry = async () => {
     const current = await readManagedQueueEntry(nodeId, scope.headSha, "dev", writeToken);
@@ -355,24 +397,14 @@ async function executeQueuedDevMerge(
         "workflow_runs"
       ),
     approve: async (run) => {
-      const group = await verifyMergeGroupRun(reader, scope, run, approvedBridge);
+      const current = await requireCurrent();
+      const group = await verifyMergeGroupRun(reader, current, run, approvedBridge, requireCurrent);
       if (!group) return false;
-      await verifyHead();
       if (!(await entry())) throw new CliError("The queue entry could not be verified.", 75);
-      if (!(await verifyMergeGroupRun(reader, scope, run, approvedBridge))) return false;
-      const status = {
-        repository: scope.repository,
-        sha: group.headSha,
-        state: "success" as const,
-        context,
-        description,
-        targetUrl: identity.runUrl,
-      };
-      await postGithubCommitStatus({
-        ...status,
-        token: requireToken("status"),
-        description: signedStatusDescription(status),
-      });
+      if (!(await verifyMergeGroupRun(reader, current, run, approvedBridge, requireCurrent))) {
+        return false;
+      }
+      await publish(group.headSha);
       return true;
     },
     result: async () => {

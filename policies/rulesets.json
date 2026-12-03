@@ -9,7 +9,7 @@
     "fongap-labs/mcp-hub"
   ],
   "dev_merge_queue_pilot": {
-    "repositories": [],
+    "repositories": ["fongap-labs/plugins"],
     "parameters": {
       "check_response_timeout_minutes": 5,
       "grouping_strategy": "ALLGREEN",
