@@ -116,6 +116,62 @@ test("TypeScript generic types are not mistaken for JSX copy", () => {
   );
 });
 
+test("engineering language checks classify content by path and executable use", () => {
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/gen-cordis-catalog.ts",
+      'const entry = { description: "插件目录说明由维护者填写。" };'
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/api-catalog.ts",
+      'const note = "ctx.logger 与 logging.info 是目录记录的日志接口。";'
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/verify-doc.ts",
+      "const hasUnsupportedText = /中文样本/u.test(value);"
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/gen-config-catalog.ts",
+      "const example = '{\"中文键\": \"value\"}';"
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation("config/settings.json", '"中文键": "value",'),
+    "Configuration keys must use English."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "packages/client/ui-example/src/client/Item.tsx",
+      'const field = { label: "设置名称" };'
+    ),
+    "User-facing copy must come from the zh-CN or en-US localization resources."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/diagnostics.ts",
+      'logger.warn("中文诊断消息");'
+    ),
+    "Logs, errors, and test descriptions must use English."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/diagnostics.test.ts",
+      'test("中文测试标题", () => {});'
+    ),
+    "Logs, errors, and test descriptions must use English."
+  );
+});
+
 test("maintained Markdown links resolve within the repository", async () => {
   const tracked = new Set(await trackedPaths());
   const violations: string[] = [];
