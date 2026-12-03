@@ -24,7 +24,7 @@ const LOCALIZATION_DIRECTORY = /(^|\/)(?:i18n|locales?|translations?|messages)(\
 const WORKFLOW = /^\.github\/workflows\/.*\.ya?ml$/i;
 const STRUCTURED_CONFIGURATION = /\.(?:json|ya?ml|toml|ini|properties)$/i;
 const NON_UI_COPY_DATA_PATH =
-  /(?:^|\/)(?:scripts|tests?|__tests__|fixtures|expected|vendor|third_party|third-party|output|node_modules)(?:\/|$)|(?:^|\/)(?:api-catalog|catalog(?:\.generated)?)\.[cm]?[jt]sx?$|\.(?:spec|test)\.[cm]?[jt]sx?$/i;
+  /(?:^|\/)(?:scripts|tests?|__tests__|fixtures|expected|snapshots?|golden|baselines?|vendor|third_party|third-party|output|node_modules)(?:\/|$)|(?:^|\/)(?:api-catalog|catalog(?:\.generated)?)\.[cm]?[jt]sx?$|\.(?:spec|test)\.[cm]?[jt]sx?$/i;
 const REGEX_PREFIX_KEYWORDS = new Set([
   "await",
   "case",
@@ -684,12 +684,11 @@ function stripCodeLiterals(line: string, shouldStripRegularExpressions = true): 
   return result;
 }
 
-function hasStructuredConfigurationKeyViolation(path: string, line: string): boolean {
+function hasConfigurationKeyViolation(path: string, line: string): boolean {
+  const isSourceCode = /\.[cm]?[jt]sx?$/i.test(path);
   if (
-    !STRUCTURED_CONFIGURATION.test(path) ||
-    /(?:^|\/)(?:tests?|__tests__|fixtures|expected|snapshots?|golden|baselines?|vendor|third_party|third-party|output|node_modules)(?:\/|$)|\.(?:spec|test)\.[^/]+$/i.test(
-      path
-    )
+    NON_UI_COPY_DATA_PATH.test(path) ||
+    (!isSourceCode && !STRUCTURED_CONFIGURATION.test(path))
   ) {
     return false;
   }
@@ -895,7 +894,7 @@ export function engineeringLineViolation(
   if (/(?:\.spec|\.test)\.[cm]?[jt]sx?$/i.test(path)) {
     line = line.replace(/(\.toMatch\(\s*)\/(?:\\.|[^/\\])+\/[a-z]*(\s*\))/g, '$1""$2');
   }
-  if (hasStructuredConfigurationKeyViolation(path, line)) {
+  if (hasConfigurationKeyViolation(path, line)) {
     return "Configuration keys must use English.";
   }
   if (machineTextHasUnsupportedLanguage(line)) {
