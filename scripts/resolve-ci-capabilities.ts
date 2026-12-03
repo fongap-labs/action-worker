@@ -50,10 +50,16 @@ export function allowPrivateWindowsNumericDiagnostic(
  * Resolve a Windows script from the central, reviewed test-pack allowlist.
  * A target repository's manifest may opt in, but cannot supply the script.
  */
+const windowsTargetBranches = ["main", "dev", "next"];
+
 export function resolveCentralWindowsScript(
   policyValue: unknown,
-  repository: string
+  repository: string,
+  targetBranch = "main"
 ): string | undefined {
+  if (!windowsTargetBranches.includes(targetBranch)) {
+    throw new CliError("Central Windows route target branch is invalid.", 65);
+  }
   if (
     !isJsonRecord(policyValue) ||
     policyValue.schema_version !== 1 ||
@@ -67,17 +73,29 @@ export function resolveCentralWindowsScript(
   for (const raw of policyValue.routes as unknown[]) {
     if (
       !isJsonRecord(raw) ||
-      Object.keys(raw).length !== 2 ||
+      Object.keys(raw).some((key) => !["repository", "script", "branches"].includes(key)) ||
       typeof raw.repository !== "string" ||
       typeof raw.script !== "string" ||
       !repositoryPattern.test(raw.repository) ||
-      !/^tests\/packs\/[a-z0-9-]+\/[a-z0-9-]+\.ps1$/.test(raw.script) ||
-      names.has(raw.repository)
+      !/^tests\/packs\/[a-z0-9-]+\/[a-z0-9-]+\.ps1$/.test(raw.script)
     ) {
       throw new CliError("Central Windows route entry is invalid.", 65);
     }
-    names.add(raw.repository);
-    if (raw.repository === repository) match = raw.script;
+    const branches: unknown = Object.hasOwn(raw, "branches") ? raw.branches : windowsTargetBranches;
+    if (!Array.isArray(branches) || branches.length === 0) {
+      throw new CliError("Central Windows route branches are invalid.", 65);
+    }
+    for (const branch of branches as unknown[]) {
+      if (typeof branch !== "string" || !windowsTargetBranches.includes(branch)) {
+        throw new CliError("Central Windows route branch is invalid.", 65);
+      }
+      const key = `${raw.repository.toLowerCase()}:${branch}`;
+      if (names.has(key)) {
+        throw new CliError("Duplicate central Windows route.", 65);
+      }
+      names.add(key);
+      if (raw.repository === repository && branch === targetBranch) match = raw.script;
+    }
   }
   return match;
 }
@@ -148,7 +166,8 @@ export async function resolveCiCapabilities(
   repository: string,
   controlRef: string,
   token: string,
-  isPrivate = false
+  isPrivate = false,
+  targetBranch = "main"
 ): Promise<{
   has_windows: boolean;
   linux_shards: string[];
@@ -175,7 +194,7 @@ export async function resolveCiCapabilities(
     "Central Windows route policy is not valid JSON.",
     65
   );
-  const centralWindowsScript = resolveCentralWindowsScript(routePolicy, repository);
+  const centralWindowsScript = resolveCentralWindowsScript(routePolicy, repository, targetBranch);
   // Only an explicit Windows CI declaration on the trusted control ref can
   // enable an allowlisted central suite; untrusted PR content cannot opt in.
   const declaresWindows = manifest !== undefined && declaresWindowsJob(manifest);
@@ -195,7 +214,22 @@ export async function resolveCiCapabilities(
 }
 
 async function main(): Promise<void> {
-  const [repository = "", controlRef = ""] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  if (args[0] === "--route") {
+    if (args.length !== 3 || !args[1] || !args[2]) {
+      throw new CliError("Windows route requires a repository and target branch.", 64);
+    }
+    const policy = parseJson(
+      await readFile(new URL("../policies/ci-windows-routes.json", import.meta.url), "utf8"),
+      "Central Windows route policy is not valid JSON.",
+      65
+    );
+    console.log(
+      JSON.stringify({ script: resolveCentralWindowsScript(policy, args[1], args[2]) ?? "" })
+    );
+    return;
+  }
+  const [repository = "", controlRef = "", targetBranch = "main"] = args;
   const token = process.env.AW_CONTROL_TOKEN ?? "";
   const visibility = process.env.IS_PRIVATE;
   if (visibility !== "true" && visibility !== "false") {
@@ -205,7 +239,8 @@ async function main(): Promise<void> {
     repository,
     controlRef,
     token,
-    visibility === "true"
+    visibility === "true",
+    targetBranch
   );
   await appendLines(process.env.GITHUB_OUTPUT, [
     `has_windows=${capabilities.has_windows}`,

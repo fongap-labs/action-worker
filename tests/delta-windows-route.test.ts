@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { resolveCentralWindowsScript } from "../scripts/resolve-ci-capabilities.ts";
 
 const policy = JSON.parse(readFileSync("policies/ci-windows-routes.json", "utf8"));
 const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
@@ -9,14 +10,8 @@ const nextSuite = readFileSync("tests/packs/delta/windows-next-ci.ps1", "utf8");
 
 test("Delta Windows routes are isolated by validated target branch", () => {
   for (const branch of ["main", "dev", "next"]) {
-    const routes = policy.routes.filter(
-      (route: { repository: string; branches?: string[] }) =>
-        route.repository === "fongap-labs/delta" &&
-        (!route.branches || route.branches.includes(branch))
-    );
-    assert.equal(routes.length, 1);
     assert.equal(
-      routes[0].script,
+      resolveCentralWindowsScript(policy, "fongap-labs/delta", branch),
       branch === "next"
         ? "tests/packs/delta/windows-next-ci.ps1"
         : "tests/packs/delta/windows-desktop-ci.ps1"
@@ -24,8 +19,8 @@ test("Delta Windows routes are isolated by validated target branch", () => {
   }
   assert.ok(dispatch.includes("target_branch: ${{ needs.prepare.outputs.target_branch }}"));
   assert.ok(sandbox.includes("TARGET_BRANCH: ${{ inputs.target_branch }}"));
-  assert.ok(sandbox.includes("$_.branches -ccontains $env:TARGET_BRANCH"));
-  assert.ok(sandbox.includes("Duplicate central Windows route"));
+  assert.ok(sandbox.includes("--route $env:TARGET_REPOSITORY $env:TARGET_BRANCH"));
+  assert.ok(dispatch.includes('"$CONTROL_REF" "$TARGET_BRANCH"'));
 });
 
 test("Next Windows verifies native workspaces with locked dependencies and preserves Python gate", () => {
