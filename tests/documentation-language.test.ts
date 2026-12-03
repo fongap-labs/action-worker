@@ -188,6 +188,35 @@ test("the documentation classifier ignores fenced code and detects other natural
   }
 });
 
+test("Markdown tables are classified by cell and package headings stay technical", () => {
+  const technicalTable = [
+    "| Root Type | Category | SHA-256 | Parsed Type |",
+    "|---|---|---|---|",
+    "| `SessionHeader` | header | `abc` | `HeaderLine` |",
+    "| `SessionEventEnvelope` | envelope | `abc` | `union (3 variants)` |",
+    "| `event:assistant/message` | event | `abc` | `AssistantMessage` |",
+    "| `event:tool/call` | event | `abc` | `ToolCall` |",
+  ].join("\n");
+  assert.deepEqual(
+    documentationLanguageViolations("docs/generated-catalog.md", technicalTable),
+    []
+  );
+
+  const proseTable = [
+    "| Setting | Description |",
+    "|---|---|",
+    "| `retryPolicy` | This setting retries failed requests after a temporary network error. |",
+  ].join("\n");
+  assert.ok(documentationLanguageViolations("docs/example.md", proseTable).length > 0);
+  assert.deepEqual(
+    documentationLanguageViolations(
+      "packages/client/config/README.md",
+      "# @deepseek-ai/dsh-client-config"
+    ),
+    []
+  );
+});
+
 test("changelogs validate Unreleased prose and preserve published history", () => {
   const content = [
     "# 更新日志",
