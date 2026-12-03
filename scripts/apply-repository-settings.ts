@@ -104,7 +104,7 @@ function withBranchMergeGate(
     rules: template.rules.map((rule) => {
       if (!isJsonRecord(rule) || rule.type !== "required_status_checks") return rule;
       if (!isJsonRecord(rule.parameters)) {
-        throw new CliError("Required check ruleset parameters are invalid.", 65);
+        throw new CliError("Invalid check parameters.", 65);
       }
       const checks = rule.parameters.required_status_checks;
       if (
@@ -113,7 +113,7 @@ function withBranchMergeGate(
         !isJsonRecord(checks[0]) ||
         !Number.isSafeInteger(checks[0].integration_id)
       ) {
-        throw new CliError("Trusted merge gate template is invalid.", 65);
+        throw new CliError("Invalid merge gate.", 65);
       }
       return {
         ...rule,
@@ -155,7 +155,7 @@ export function managedRepositoryRulesets(
     throw new CliError("Default dev protection must remain closed.", 65);
   }
   if (!isJsonRecord(policy) || !Array.isArray(policy.reserved_branch_rulesets)) {
-    throw new CliError("Reserved branch policy is missing or invalid.", 65);
+    throw new CliError("Invalid branch policy.", 65);
   }
   const names = new Set(rulesets.map((rule) => rule.name));
   const refs = new Set(["refs/heads/main", "refs/heads/dev"]);
@@ -169,7 +169,7 @@ export function managedRepositoryRulesets(
       !/^refs\/heads\/[a-z][a-z0-9-]*$/.test(reserved.ref) ||
       refs.has(reserved.ref)
     ) {
-      throw new CliError("Reserved branch rule is invalid or overlaps an active branch.", 65);
+      throw new CliError("Invalid or duplicate branch.", 65);
     }
     names.add(reserved.name);
     refs.add(reserved.ref);
@@ -184,7 +184,7 @@ export function managedRepositoryRulesets(
     return scoped;
   }
   const main = rulesets.find((rule) => rule.name === "Protect Main Branch");
-  if (!main) throw new CliError("Main protection template is missing.", 65);
+  if (!main) throw new CliError("Missing main template.", 65);
   const active = withBranchMergeGate(main, "dev");
   return scoped.map((rule) =>
     rule.name === closed.name
