@@ -291,13 +291,14 @@ export function parseOwnershipPolicy(value: unknown): OwnershipPolicy {
   };
 }
 
-function isApprovedPrivateRefCaller(
+function isApprovedPrivateRefWorkflow(
   change: ChangedFile,
   contents: string,
   readTrustedTemplate: (path: string) => string
 ): boolean {
   if (
-    change.path !== ".github/workflows/private-source-ci.yml" ||
+    (change.path !== ".github/workflows/private-source-ci.yml" &&
+      change.path !== ".github/workflows/notify-action-worker.yml") ||
     (change.status !== "A" && change.status !== "M")
   ) {
     return false;
@@ -359,7 +360,7 @@ export function inspectEngineeringOwnership(
           !(
             isPrivateMainRef &&
             privateRevision !== undefined &&
-            isApprovedPrivateRefCaller(change, contents, readTrustedTemplate)
+            isApprovedPrivateRefWorkflow(change, contents, readTrustedTemplate)
           )
         ) {
           findings.push({ code: "workflow-template-mismatch", path });

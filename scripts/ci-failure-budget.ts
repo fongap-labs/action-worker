@@ -9,7 +9,7 @@ import {
   maxCiFailureAttempts,
   parseCiFailureMarker,
 } from "./ci-failure-fingerprint.ts";
-import { getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
+import { getJsonArray, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import {
   hasValidStatusAttestation,
   originalStatusDescription,
@@ -181,15 +181,32 @@ export async function hasStaleCiEvidenceFailure(
 
   const runId = trustedControlRunId(getJsonString(latest, "target_url"), controlRepository);
   if (!runId) return false;
-  const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
+  const runPath = `repos/${controlRepository}/actions/runs/${runId}`;
+  const run = await reader.get(runPath);
+  const attempt = statusRunAttempt(latest);
+  const currentAttempt = getJsonNumber(run, "run_attempt");
+  if (
+    !isJsonRecord(run) ||
+    !attempt ||
+    getJsonString(run, "status") !== "completed" ||
+    getJsonString(run, "head_sha") === currentControlHeadSha
+  ) {
+    return false;
+  }
+  // A skipped rerun must not erase the signed failure from an earlier attempt.
+  const failedRun =
+    currentAttempt > attempt ? await reader.get(`${runPath}/attempts/${attempt}`) : run;
   return (
-    isJsonRecord(run) &&
-    getJsonString(run.repository, "full_name") === controlRepository &&
-    getJsonString(run, "path") === ".github/workflows/central-ci-dispatch.yml" &&
-    getJsonString(run, "event") === "repository_dispatch" &&
-    getJsonString(run, "head_branch") === "main" &&
-    getJsonString(run, "status") === "completed" &&
-    getJsonString(run, "conclusion") === "failure" &&
+    isJsonRecord(failedRun) &&
+    getJsonNumber(failedRun, "id") === runId &&
+    getJsonNumber(failedRun, "run_attempt") === attempt &&
+    getJsonString(failedRun, "head_sha") === getJsonString(run, "head_sha") &&
+    getJsonString(failedRun.repository, "full_name") === controlRepository &&
+    getJsonString(failedRun, "path") === ".github/workflows/central-ci-dispatch.yml" &&
+    getJsonString(failedRun, "event") === "repository_dispatch" &&
+    getJsonString(failedRun, "head_branch") === "main" &&
+    getJsonString(failedRun, "status") === "completed" &&
+    getJsonString(failedRun, "conclusion") === "failure" &&
     /^[0-9a-f]{40}$/.test(getJsonString(run, "head_sha")) &&
     getJsonString(run, "head_sha") !== currentControlHeadSha
   );

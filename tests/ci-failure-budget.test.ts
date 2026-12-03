@@ -156,17 +156,22 @@ test("only legacy failures permit fresh validation after a control revision chan
       },
     ],
   });
+  const runPath = `repos/${controlRepository}/actions/runs/954`;
+  let rerun = false;
   const reader = {
     async get(path: string): Promise<unknown> {
-      assert.equal(path, `repos/${controlRepository}/actions/runs/954`);
+      assert.ok(path === runPath || (rerun && path === `${runPath}/attempts/1`));
+      const isRerun = rerun && path === runPath;
       return {
+        id: 954,
+        run_attempt: isRerun ? 2 : 1,
         repository: { full_name: controlRepository },
         path: ".github/workflows/central-ci-dispatch.yml",
         event: "repository_dispatch",
         head_branch: "main",
         head_sha: controlSha,
         status: "completed",
-        conclusion: "failure",
+        conclusion: isRerun ? "success" : "failure",
       };
     },
   };
@@ -191,6 +196,18 @@ test("only legacy failures permit fresh validation after a control revision chan
       controlSha
     ),
     false
+  );
+  rerun = true;
+  assert.equal(
+    await hasStaleCiEvidenceFailure(
+      response,
+      reader,
+      controlRepository,
+      repository,
+      sha,
+      "c".repeat(40)
+    ),
+    true
   );
   for (const description of [`R0:${"a".repeat(62)}`, `N:${"a".repeat(62)}`]) {
     const marked = attestFixtureResponseForPath(statusPath, {
