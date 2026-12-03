@@ -727,8 +727,9 @@ function machineTextHasUnsupportedLanguage(line: string): boolean {
   const templateDelimiter = String.fromCharCode(96);
   const testDescriptionPattern = new RegExp(
     "\\b(?:describe|it|test)\\s*\\(\\s*(?:'((?:\\\\.|[^'\\\\])*)'|\\x22((?:\\\\.|[^\\x22\\\\])*)\\x22|" +
+      "((?:\\\\.|[^" +
       templateDelimiter +
-      "((?:\\\\.|[^" + templateDelimiter + "\\\\])*)" +
+      "\\\\])*)" +
       templateDelimiter +
       ")",
     "i"
