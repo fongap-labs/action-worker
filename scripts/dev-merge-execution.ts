@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { managedRepositoryRulesets } from "./apply-repository-settings.ts";
+import { devMergeQueueRule } from "./branch-publication-policy.ts";
 import { type JsonReader, latestCiStatus } from "./ci-evidence.ts";
-import { type PrCiScope, prCiScopeDescription } from "./ci-scope-receipt.ts";
+import {
+  devGovernanceReceipt,
+  type PrCiScope,
+  prCiScopeDescription,
+  verifyMergeGroupRun,
+} from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
 import { verifyDevMergeAdmission, verifyDevSquashCommit } from "./dev-merge-admission.ts";
 import { assertTrustedDevWrite, devMergeReceiptContext } from "./dev-write-guard.ts";
@@ -12,12 +19,23 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
-import { squashManagedPull } from "./managed-pr-squash.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { sleep } from "./lib/promise-delay-runtime.ts";
+import {
+  enqueueManagedPull,
+  readManagedQueueEntry,
+  squashManagedPull,
+} from "./managed-pr-squash.ts";
+import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
 import { takeProtectionReadToken, withProtectionReads } from "./protection-read-scope.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
-import { signedStatusDescription } from "./status-attestation.ts";
+import {
+  latestAttestedStatus,
+  originalStatusDescription,
+  signedStatusDescription,
+} from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
 
 const appId = 5609149;
@@ -27,7 +45,8 @@ const shaPattern = /^[0-9a-f]{40}$/;
 export function protectedMergeRuleset(
   value: unknown,
   branch: "main" | "dev",
-  isController = false
+  isController = false,
+  queue?: ReturnType<typeof devMergeQueueRule>
 ): boolean {
   if (
     !isJsonRecord(value) ||
@@ -48,6 +67,10 @@ export function protectedMergeRuleset(
   }
   const rules = value.rules.filter(isJsonRecord);
   if (rules.some((rule) => rule.type === "update")) return false;
+  const queues = rules.filter((rule) => rule.type === "merge_queue");
+  if (queue ? queues.length !== 1 || !isDeepStrictEqual(queues[0], queue) : queues.length !== 0) {
+    return false;
+  }
   if (branch === "dev" && !rules.some((rule) => rule.type === "creation")) return false;
   for (const type of ["deletion", "non_fast_forward", "required_linear_history"]) {
     if (!rules.some((rule) => rule.type === type)) return false;
@@ -80,7 +103,9 @@ export function devMergePolicyEnabled(
   return (
     protectedMergeRuleset(
       rulesets.find((rule) => rule.name === "Protect Dev Branch"),
-      "dev"
+      "dev",
+      false,
+      devMergeQueueRule(policy, repository)
     ) &&
     protectedMergeRuleset(
       rulesets.find((rule) => rule.name === "Protect Main Branch"),
@@ -94,8 +119,12 @@ export async function requireLiveProtection(
   reader: JsonReader,
   repository: string,
   controlRepository: string,
-  isPrivate = false
+  isPrivate = false,
+  queue?: ReturnType<typeof devMergeQueueRule>
 ): Promise<void> {
+  if (isPrivate && queue) {
+    throw new CliError("The merge queue is only available for public repositories.", 75);
+  }
   let listing: unknown;
   try {
     listing = await reader.get(`repos/${repository}/rulesets?includes_parents=false&per_page=100`);
@@ -124,7 +153,14 @@ export async function requireLiveProtection(
     const detail = await reader.get(
       `repos/${repository}/rulesets/${rule.id}?includes_parents=false`
     );
-    if (!protectedMergeRuleset(detail, branch, repository === controlRepository)) {
+    if (
+      !protectedMergeRuleset(
+        detail,
+        branch,
+        repository === controlRepository,
+        branch === "dev" ? queue : undefined
+      )
+    ) {
       throw new CliError("Live branch protection does not match the reviewed merge boundary.", 75);
     }
   }
@@ -163,7 +199,13 @@ export async function authorizeDevMerge(
   ) {
     throw new CliError("Private dev merge requires an approved source-owned CI caller.", 75);
   }
-  await requireLiveProtection(reader, repository, controlRepository, source.private);
+  await requireLiveProtection(
+    reader,
+    repository,
+    controlRepository,
+    source.private,
+    devMergeQueueRule(policy, repository)
+  );
   // The first dev baseline requires its own reviewed authorization. No implicit main trust.
   await assertTrustedDevWrite(reader, repository, baseSha, controlRepository);
   const scope = await verifyDevMergeAdmission(
@@ -213,6 +255,146 @@ export async function executeDevMerge(
   await record(scope, writeSha);
 }
 
+type QueueTransport = {
+  enqueue: () => Promise<string>;
+  entry: () => Promise<string>;
+  runs: () => Promise<unknown[]>;
+  approve: (run: unknown) => Promise<boolean>;
+  result: () => Promise<{ merged: true; sha: string } | undefined>;
+  wait: () => Promise<void>;
+};
+
+/** Never interpret admission to a queue as a completed merge. */
+export async function completeQueuedDevMerge(transport: QueueTransport, attempts = 60) {
+  const entry = (await transport.entry()) || (await transport.enqueue());
+  if (!entry) throw new CliError("Merge queue did not return an entry.", 75);
+  let isApproved = false;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const result = await transport.result();
+    if (result) {
+      if (!isApproved) throw new CliError("Queue merged before central approval.", 75);
+      return result;
+    }
+    if (!isApproved) {
+      if ((await transport.entry()) !== entry) {
+        throw new CliError("Merge queue entry changed or was removed.", 75);
+      }
+      for (const run of await transport.runs()) {
+        if (await transport.approve(run)) {
+          isApproved = true;
+          break;
+        }
+      }
+    }
+    if (attempt + 1 < attempts) await transport.wait();
+  }
+  throw new CliError("Merge queue did not complete within the bounded validation window.", 75);
+}
+
+async function executeQueuedDevMerge(
+  reader: JsonReader,
+  scope: PrCiScope,
+  identity: Identity,
+  writeToken: string
+) {
+  const prefix = `repos/${scope.repository}`;
+  const pullPath = `${prefix}/pulls/${scope.prNumber}`;
+  const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
+  const context = gateContextsForBranch(loadGateContract(), "dev").merge_validation;
+  const pull = await reader.get(pullPath);
+  const nodeId = getJsonString(pull, "node_id");
+  const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
+  if (!nodeId || !title) throw new CliError("Queue PR identity is unavailable.", 75);
+  const description = devGovernanceReceipt(scope, prTitleFingerprint(title));
+  const verifyHead = async () => {
+    const current = await verifyDevMergeAdmission(
+      reader,
+      scope.repository,
+      scope.prNumber,
+      scope.headSha,
+      scope.baseSha,
+      identity.runUrl,
+      identity.controlRepository
+    );
+    const statuses = await reader.get(`${prefix}/commits/${scope.headSha}/status`);
+    const status = latestAttestedStatus(statuses, {
+      repository: scope.repository,
+      sha: scope.headSha,
+      context,
+    });
+    if (
+      prCiScopeDescription(current) !== prCiScopeDescription(scope) ||
+      status?.state !== "success" ||
+      getJsonString(status, "target_url") !== identity.runUrl ||
+      originalStatusDescription(status) !== description
+    ) {
+      throw new CliError("Queue requires the current signed native head gate.", 75);
+    }
+  };
+  await verifyHead();
+  let queueEntry = "";
+  const entry = async () => {
+    const current = await readManagedQueueEntry(nodeId, scope.headSha, "dev", writeToken);
+    if (queueEntry && current !== queueEntry) {
+      throw new CliError("Merge queue entry changed.", 75);
+    }
+    if (current) queueEntry = current;
+    return current;
+  };
+  return completeQueuedDevMerge({
+    entry,
+    enqueue: async () => {
+      queueEntry = await enqueueManagedPull(nodeId, scope.headSha, writeToken);
+      return queueEntry;
+    },
+    runs: async () =>
+      getJsonArray(
+        await reader.get(
+          `${prefix}/actions/workflows/notify-action-worker.yml/runs?event=merge_group&status=success&per_page=20`
+        ),
+        "workflow_runs"
+      ),
+    approve: async (run) => {
+      const group = await verifyMergeGroupRun(reader, scope, run, approvedBridge);
+      if (!group) return false;
+      await verifyHead();
+      if (!(await entry())) throw new CliError("The queue entry could not be verified.", 75);
+      if (!(await verifyMergeGroupRun(reader, scope, run, approvedBridge))) return false;
+      const status = {
+        repository: scope.repository,
+        sha: group.headSha,
+        state: "success" as const,
+        context,
+        description,
+        targetUrl: identity.runUrl,
+      };
+      await postGithubCommitStatus({
+        ...status,
+        token: requireToken("status"),
+        description: signedStatusDescription(status),
+      });
+      return true;
+    },
+    result: async () => {
+      const current = await reader.get(pullPath);
+      const sha = getJsonString(current, "merge_commit_sha");
+      if (isJsonRecord(current) && current.merged === true && shaPattern.test(sha)) {
+        return { merged: true, sha };
+      }
+      if (
+        getJsonString(current, "state") !== "open" ||
+        !isJsonRecord(current) ||
+        getJsonString(current.head, "sha") !== scope.headSha ||
+        getJsonString(current.base, "ref") !== scope.targetBranch
+      ) {
+        throw new CliError("Queue PR changed or closed without a merge.", 75);
+      }
+      return undefined;
+    },
+    wait: () => sleep(5_000),
+  });
+}
+
 async function main(): Promise<void> {
   const protectionToken = takeProtectionReadToken();
   const stage = process.argv[2];
@@ -257,7 +439,10 @@ async function main(): Promise<void> {
     reader,
     policy,
     identity,
-    (scope) => squashManagedPull(scope.repository, scope.prNumber, scope.headSha, writeToken),
+    (scope) =>
+      devMergeQueueRule(policy, scope.repository)
+        ? executeQueuedDevMerge(reader, scope, identity, writeToken)
+        : squashManagedPull(scope.repository, scope.prNumber, scope.headSha, writeToken),
     async (scope, sha) => {
       const status = {
         repository: scope.repository,

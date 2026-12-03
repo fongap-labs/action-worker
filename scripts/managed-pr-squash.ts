@@ -42,3 +42,76 @@ export async function squashManagedPull(
   }
   return { merged: true, sha };
 }
+
+async function queueGraphql(
+  query: string,
+  variables: Record<string, string>,
+  token: string
+): Promise<unknown> {
+  if (!token) throw new CliError("A token with access to the merge queue is required.", 77);
+  const args = ["api", "graphql", "-f", `query=${query}`];
+  for (const [key, value] of Object.entries(variables)) args.push("-f", `${key}=${value}`);
+  const result: unknown = JSON.parse(await runGithubCli(args, token));
+  if (!isJsonRecord(result) || result.errors || !isJsonRecord(result.data)) {
+    throw new CliError("GitHub merge queue GraphQL request failed.", 75);
+  }
+  return result.data;
+}
+
+export async function readManagedQueueEntry(
+  nodeId: string,
+  headSha: string,
+  branch: string,
+  token: string
+): Promise<string> {
+  if (!nodeId || !shaPattern.test(headSha) || branch !== "dev") {
+    throw new CliError("Invalid queue read identity.", 65);
+  }
+  const data = await queueGraphql(
+    `query($id: ID!) {
+      node(id: $id) {
+        ... on PullRequest { id headRefOid baseRefName mergeQueueEntry { id } }
+      }
+    }`,
+    { id: nodeId },
+    token
+  );
+  const pull = isJsonRecord(data) ? data.node : undefined;
+  if (
+    !isJsonRecord(pull) ||
+    pull.id !== nodeId ||
+    pull.headRefOid !== headSha ||
+    pull.baseRefName !== branch
+  ) {
+    throw new CliError("Queue read no longer matches the approved PR.", 75);
+  }
+  if (pull.mergeQueueEntry === null) return "";
+  const entry = getJsonString(pull.mergeQueueEntry, "id");
+  if (!entry) throw new CliError("The queue entry response is invalid.", 75);
+  return entry;
+}
+
+export async function enqueueManagedPull(
+  nodeId: string,
+  headSha: string,
+  token: string
+): Promise<string> {
+  if (!nodeId || !shaPattern.test(headSha)) {
+    throw new CliError("Invalid queue write identity.", 65);
+  }
+  const data = await queueGraphql(
+    `mutation($id: ID!, $head: GitObjectID!) {
+      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+        mergeQueueEntry { id }
+      }
+    }`,
+    { id: nodeId, head: headSha },
+    token
+  );
+  const payload = isJsonRecord(data) ? data.enqueuePullRequest : undefined;
+  const entry = isJsonRecord(payload) ? getJsonString(payload.mergeQueueEntry, "id") : "";
+  if (!entry) {
+    throw new CliError("GitHub did not confirm that the pull request was added to the queue.", 75);
+  }
+  return entry;
+}

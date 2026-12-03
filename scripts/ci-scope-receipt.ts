@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { getGithubJsonIfExists, getJsonString, isJsonRecord } from "./github-api.ts";
+import {
+  decodeGithubContent,
+  getGithubJsonIfExists,
+  getJsonString,
+  isJsonRecord,
+} from "./github-api.ts";
 import {
   isGovernedPullDirection,
   isManagedBranchRef,
@@ -180,6 +185,34 @@ export async function verifyMergeGroupSnapshot(
     currentRef.ref === group.headRef &&
     getJsonString(currentRef.object, "sha") === group.headSha
   );
+}
+
+export async function verifyMergeGroupRun(
+  reader: { get(path: string): Promise<unknown> },
+  approved: PrCiScope,
+  run: unknown,
+  approvedBridge: string
+): Promise<MergeGroupSnapshot | undefined> {
+  const identity = mergeGroupRunIdentity(approved.repository, run);
+  if (
+    !identity ||
+    identity.prNumber !== approved.prNumber ||
+    identity.targetBranch !== approved.targetBranch
+  ) {
+    return undefined;
+  }
+  const group = {
+    baseRef: `refs/heads/${identity.targetBranch}`,
+    baseSha: approved.baseSha,
+    headRef: identity.headRef,
+    headSha: identity.headSha,
+  };
+  const workflow = await getGithubJsonIfExists(
+    `repos/${approved.repository}/contents/${mergeGroupWorkflowPath}?ref=${group.headSha}`,
+    (path) => reader.get(path)
+  );
+  if (workflow === undefined || decodeGithubContent(workflow) !== approvedBridge) return undefined;
+  return (await verifyMergeGroupSnapshot(reader, approved, group)) ? group : undefined;
 }
 
 export async function readCurrentTransferScope(

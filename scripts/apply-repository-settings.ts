@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { formalTagProtection, readBetaReleasePolicy } from "./beta-release-authorization.ts";
-import { isDevEnabled } from "./branch-publication-policy.ts";
+import { devMergeQueueRule, isDevEnabled } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { devRulesetSnapshot } from "./create-protected-dev.ts";
 import { isClosedDevProtection } from "./dev-bootstrap-authorization.ts";
@@ -179,6 +179,7 @@ export function managedRepositoryRulesets(
       conditions: { ref_name: { exclude: [], include: [reserved.ref] } },
     });
   }
+  const queue = devMergeQueueRule(policy, repository);
   const scoped = rulesetsForRepository(rulesets, repository, controlRepository);
   if (!isDevEnabled(policy, repository)) {
     const next = scoped.find((rule) => rule.name === "Protect Next Branch");
@@ -211,7 +212,7 @@ export function managedRepositoryRulesets(
           ...active,
           name: rule.name,
           conditions: rule.conditions,
-          rules: [{ type: "creation" }, ...active.rules],
+          rules: [{ type: "creation" }, ...active.rules, ...(queue ? [queue] : [])],
         }
       : rule
   );

@@ -8,11 +8,10 @@ import { hasVerifiedCiEvidence, trustedControlRunId } from "./ci-evidence.ts";
 import {
   devGovernanceReceipt,
   mergeGroupRunIdentity,
-  mergeGroupWorkflowPath,
   type PrCiScope,
   prCiScopeDescription,
   readCurrentPrCiScope,
-  verifyMergeGroupSnapshot,
+  verifyMergeGroupRun,
 } from "./ci-scope-receipt.ts";
 import {
   decodeGithubContent,
@@ -259,21 +258,7 @@ export async function observeMergeGroups(
       identity.targetBranch
     );
     if (!scope) continue;
-    if (
-      !(await verifyMergeGroupSnapshot(reader, scope, {
-        baseRef: `refs/heads/${identity.targetBranch}`,
-        baseSha: scope.baseSha,
-        headRef: identity.headRef,
-        headSha: identity.headSha,
-      }))
-    ) {
-      continue;
-    }
-    const workflow = await getGithubJsonIfExists(
-      `${prefix}/contents/${mergeGroupWorkflowPath}?ref=${identity.headSha}`,
-      (path) => reader.get(path)
-    );
-    if (workflow === undefined || decodeGithubContent(workflow) !== approvedBridge) continue;
+    if (!(await verifyMergeGroupRun(reader, scope, run, approvedBridge))) continue;
     const statuses = await reader.get(`${prefix}/commits/${scope.headSha}/status`);
     if (
       !(await hasVerifiedCiEvidence(reader, statuses, {

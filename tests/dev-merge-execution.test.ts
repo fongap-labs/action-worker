@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { managedRepositoryRulesets } from "../scripts/apply-repository-settings.ts";
+import { devMergeQueueRule } from "../scripts/branch-publication-policy.ts";
 import { isClosedDevProtection } from "../scripts/dev-bootstrap-authorization.ts";
 import {
   authorizeDevMerge,
+  completeQueuedDevMerge,
   devMergePolicyEnabled,
   executeDevMerge,
   protectedMergeRuleset,
@@ -169,4 +171,60 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
       identity.controlRepository
     )
   );
+});
+
+test("queue pilot is opt-in and retains independent native protection", () => {
+  const pilot = policy.dev_merge_queue_pilot as Record<string, unknown>;
+  assert.equal(devMergeQueueRule(policy, "fongap-labs/plugins"), undefined);
+  const configured = {
+    ...policy,
+    dev_merge_queue_pilot: { ...pilot, repositories: ["fongap-labs/plugins"] },
+  };
+  const queue = devMergeQueueRule(configured, "fongap-labs/plugins");
+  const rules = managedRepositoryRulesets(
+    configured,
+    "fongap-labs/plugins",
+    identity.controlRepository
+  );
+  const dev = rules.find((rule) => rule.name === "Protect Dev Branch");
+  assert.ok(queue);
+  assert.equal(protectedMergeRuleset(dev, "dev", false, queue), true);
+  assert.equal(protectedMergeRuleset(dev, "dev"), false);
+  assert.equal(devMergeQueueRule(configured, "fongap-labs/delta"), undefined);
+});
+
+test("queue admission is not merge success and unverified groups cannot pass", async () => {
+  let isApproved = false;
+  let isMerged = false;
+  let entry = "";
+  const sha = "e".repeat(40);
+  const transport = {
+    enqueue: async () => {
+      entry = "entry";
+      return entry;
+    },
+    entry: async () => entry,
+    runs: async () => ["untrusted", "verified"],
+    approve: async (run: unknown) => {
+      if (run !== "verified") return false;
+      isApproved = true;
+      return true;
+    },
+    result: async () => (isMerged ? { merged: true as const, sha } : undefined),
+    wait: async () => {
+      assert.equal(isApproved, true);
+      entry = "";
+      isMerged = true;
+    },
+  };
+  assert.deepEqual(await completeQueuedDevMerge(transport, 2), { merged: true, sha });
+  isMerged = false;
+  isApproved = false;
+  entry = "";
+  await assert.rejects(
+    completeQueuedDevMerge({ ...transport, approve: async () => false, wait: async () => {} }, 2),
+    /bounded validation window/
+  );
+  isMerged = true;
+  await assert.rejects(completeQueuedDevMerge(transport, 2), /before central approval/);
 });
