@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -133,5 +134,24 @@ test("the bridge categorizes authorization errors without logging API response b
   assert.doesNotMatch(
     result.stderr + result.stdout,
     /SENTINEL-SECRET-NEVER-PRINT|Resource not accessible by personal access token/
+  );
+});
+
+test("merge group bridge records events without credentials or checkout", async () => {
+  const queue = workflow.jobs["merge-group"];
+  assert.ok(queue);
+  assert.deepEqual(queue.steps, [
+    { name: "Record merge group event", run: "echo 'Merge group event observed.'" },
+  ]);
+  assert.match(source, /merge_group:\n {4}types: \[checks_requested\]/);
+  const policy = JSON.parse(await readFile("policies/security.json", "utf8")) as {
+    approved_workflows: { path: string; sha256: string }[];
+  };
+  const digest = createHash("sha256").update(source).digest("hex");
+  assert.ok(
+    policy.approved_workflows.some(
+      (entry) =>
+        entry.path === ".github/workflows/notify-action-worker.yml" && entry.sha256 === digest
+    )
   );
 });

@@ -79,6 +79,39 @@ export type MergeGroupSnapshot = {
   headSha: string;
 };
 
+export const mergeGroupWorkflowPath = ".github/workflows/notify-action-worker.yml";
+
+export function mergeGroupRunIdentity(repository: string, run: unknown) {
+  if (
+    !repositoryPattern.test(repository) ||
+    !isJsonRecord(run) ||
+    !Number.isSafeInteger(run.id) ||
+    Number(run.id) < 1 ||
+    run.event !== "merge_group" ||
+    run.status !== "completed" ||
+    run.conclusion !== "success" ||
+    getJsonString(run.repository, "full_name") !== repository ||
+    getJsonString(run.head_repository, "full_name") !== repository
+  ) {
+    return undefined;
+  }
+  const headBranch = getJsonString(run, "head_branch").replace(/^refs\/heads\//, "");
+  const match = /^gh-readonly-queue\/(main|dev)\/pr-([1-9][0-9]*)-[a-f0-9]{7,64}$/.exec(headBranch);
+  const prNumber = Number(match?.[2]);
+  const headSha = getJsonString(run, "head_sha");
+  const headRef = `refs/heads/${headBranch}`;
+  if (
+    !match ||
+    !Number.isSafeInteger(prNumber) ||
+    !shaPattern.test(headSha) ||
+    (run.path !== mergeGroupWorkflowPath && run.path !== `${mergeGroupWorkflowPath}@${headRef}`)
+  ) {
+    return undefined;
+  }
+  const targetBranch = match[1] === "dev" ? "dev" : "main";
+  return { targetBranch, prNumber, headRef, headSha };
+}
+
 export async function verifyMergeGroupSnapshot(
   reader: { get(path: string): Promise<unknown> },
   approved: PrCiScope,

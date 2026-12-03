@@ -10,6 +10,8 @@ name: Notify Action Worker
 #                                               changed task projects and automatic deploys)
 #   private source CI completed              -> run-pr-governance (re-verify exact PR snapshot)
 on:
+  merge_group:
+    types: [checks_requested]
   pull_request_target:
     types: [opened, synchronize, reopened, closed]
   workflow_run:
@@ -25,6 +27,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  merge-group:
+    name: Observe merge group
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Record merge group event
+        run: echo 'Merge group event observed.'
+
   pull-request:
     name: Notify pull request change
     # Events Dependabot starts get no Actions secrets; central Intake covers those pull requests.
