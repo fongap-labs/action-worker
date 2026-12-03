@@ -39,9 +39,7 @@ export function devMergeQueueRule(policy: unknown, repository: string) {
   const repositories = pilot.repositories;
   const parameters = pilot.parameters;
   if (
-    !repositories.every(
-      (name) => typeof name === "string" && isDevEnabled(policy, name)
-    ) ||
+    !repositories.every((name) => typeof name === "string" && isDevEnabled(policy, name)) ||
     new Set(repositories).size !== repositories.length ||
     !isJsonRecord(parameters) ||
     Object.keys(parameters).length !== 7 ||
@@ -55,9 +53,7 @@ export function devMergeQueueRule(policy: unknown, repository: string) {
   ) {
     throw new CliError("Merge queue pilot requires single-PR squash and bounded checks.", 65);
   }
-  return repositories.includes(repository)
-    ? { type: "merge_queue", parameters }
-    : undefined;
+  return repositories.includes(repository) ? { type: "merge_queue", parameters } : undefined;
 }
 
 export async function resolveOrdinaryDevelopmentBranch(

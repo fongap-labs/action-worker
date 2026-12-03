@@ -266,20 +266,20 @@ type QueueTransport = {
 export async function completeQueuedDevMerge(transport: QueueTransport, attempts = 60) {
   const entry = (await transport.entry()) || (await transport.enqueue());
   if (!entry) throw new CliError("Merge queue did not return an entry.", 75);
-  let approved = false;
+  let isApproved = false;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const result = await transport.result();
     if (result) {
-      if (!approved) throw new CliError("Queue merged before central approval.", 75);
+      if (!isApproved) throw new CliError("Queue merged before central approval.", 75);
       return result;
     }
-    if (!approved) {
+    if (!isApproved) {
       if ((await transport.entry()) !== entry) {
         throw new CliError("Merge queue entry changed or was removed.", 75);
       }
       for (const run of await transport.runs()) {
         if (await transport.approve(run)) {
-          approved = true;
+          isApproved = true;
           break;
         }
       }

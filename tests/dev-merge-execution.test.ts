@@ -194,8 +194,8 @@ test("queue pilot is opt-in and retains independent native protection", () => {
 });
 
 test("queue admission is not merge success and unverified groups cannot pass", async () => {
-  let approved = false;
-  let merged = false;
+  let isApproved = false;
+  let isMerged = false;
   let entry = "";
   const sha = "e".repeat(40);
   const transport = {
@@ -207,24 +207,24 @@ test("queue admission is not merge success and unverified groups cannot pass", a
     runs: async () => ["untrusted", "verified"],
     approve: async (run: unknown) => {
       if (run !== "verified") return false;
-      approved = true;
+      isApproved = true;
       return true;
     },
-    result: async () => (merged ? { merged: true as const, sha } : undefined),
+    result: async () => (isMerged ? { merged: true as const, sha } : undefined),
     wait: async () => {
-      assert.equal(approved, true);
+      assert.equal(isApproved, true);
       entry = "";
-      merged = true;
+      isMerged = true;
     },
   };
   assert.deepEqual(await completeQueuedDevMerge(transport, 2), { merged: true, sha });
-  merged = false;
-  approved = false;
+  isMerged = false;
+  isApproved = false;
   entry = "";
   await assert.rejects(
     completeQueuedDevMerge({ ...transport, approve: async () => false, wait: async () => {} }, 2),
     /bounded validation window/
   );
-  merged = true;
+  isMerged = true;
   await assert.rejects(completeQueuedDevMerge(transport, 2), /before central approval/);
 });
