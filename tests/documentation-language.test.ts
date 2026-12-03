@@ -331,7 +331,7 @@ test("the documentation classifier ignores fenced code and detects other natural
   }
   const englishProseViolations = documentationLanguageViolations(
     "docs/sample.md",
-    "# 说明\\n\\nThis paragraph describes the repository maintenance requirements and release process."
+    "# 说明\n\nThis paragraph describes the repository maintenance requirements and release process."
   );
   assert.ok(
     englishProseViolations.every((message) => message.includes("docs/sample.md")),
