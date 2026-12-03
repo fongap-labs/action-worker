@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -510,7 +511,7 @@ test("pinned Delta UI product migration accepts only exact central CI path updat
   );
 });
 
-test("private main ref ownership accepts only security-approved historical caller bytes", () => {
+test("private main ref ownership accepts only security-approved historical workflow bytes", () => {
   const path = ".github/workflows/private-source-ci.yml";
   const trusted = readFileSync("templates/bridge/private-source-ci.yml", "utf8");
   const historical = trusted
@@ -522,43 +523,63 @@ test("private main ref ownership accepts only security-approved historical calle
       /action_worker_sha: [a-f0-9]{40}/,
       "action_worker_sha: 5355b7de15c7b84096a924fc3b41999fdea7e658"
     );
+  const historicalBridge = notifyTemplate + "# previous approved bridge\n";
+  const security = JSON.parse(template("policies/security.json"));
+  const readPolicy = (name: string): string =>
+    name === "policies/security.json"
+      ? JSON.stringify({
+          ...security,
+          approved_workflows: [
+            ...security.approved_workflows,
+            {
+              path: notifyPath,
+              sha256: createHash("sha256").update(historicalBridge).digest("hex"),
+            },
+          ],
+        })
+      : template(name);
   const revision = { base: "a".repeat(40), head: "b".repeat(40) };
-  for (const status of ["A", "M"] as const) {
-    const change: ChangedFile[] = [{ status, path }];
-    assert.deepEqual(
-      inspectEngineeringOwnership(
-        policy,
-        "fongap-labs/private-fixture",
-        change,
-        () => historical,
-        template,
-        revision,
-        true
-      ),
-      []
-    );
-    assert.equal(
-      inspectEngineeringOwnership(
-        policy,
-        "fongap-labs/private-fixture",
-        change,
-        () => historical,
-        template,
-        revision
-      )[0]?.code,
-      "workflow-template-mismatch"
-    );
-    assert.equal(
-      inspectEngineeringOwnership(
-        policy,
-        "fongap-labs/private-fixture",
-        change,
-        () => historical + "# changed\n",
-        template,
-        revision,
-        true
-      )[0]?.code,
-      "workflow-template-mismatch"
-    );
+  for (const [workflow, contents] of [
+    [path, historical],
+    [notifyPath, historicalBridge],
+  ] as const) {
+    for (const status of ["A", "M"] as const) {
+      const change: ChangedFile[] = [{ status, path: workflow }];
+      assert.deepEqual(
+        inspectEngineeringOwnership(
+          policy,
+          "fongap-labs/private-fixture",
+          change,
+          () => contents,
+          readPolicy,
+          revision,
+          true
+        ),
+        []
+      );
+      assert.equal(
+        inspectEngineeringOwnership(
+          policy,
+          "fongap-labs/private-fixture",
+          change,
+          () => contents,
+          readPolicy,
+          revision
+        )[0]?.code,
+        "workflow-template-mismatch"
+      );
+      assert.equal(
+        inspectEngineeringOwnership(
+          policy,
+          "fongap-labs/private-fixture",
+          change,
+          () => contents + "# changed\n",
+          readPolicy,
+          revision,
+          true
+        )[0]?.code,
+        "workflow-template-mismatch"
+      );
+    }
   }
 });

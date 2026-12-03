@@ -37,6 +37,7 @@ function controlRun(overrides: Record<string, unknown> = {}) {
   const now = new Date().toISOString();
   return {
     id: 1234,
+    run_attempt: 1,
     repository: { full_name: control },
     path: ".github/workflows/central-ci-dispatch.yml",
     event: "repository_dispatch",
