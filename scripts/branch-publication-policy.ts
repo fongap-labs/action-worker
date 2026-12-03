@@ -90,6 +90,24 @@ export async function assertOrdinaryDevelopmentTarget(
   targetBranch: string,
   policy: unknown
 ): Promise<void> {
+  if (targetBranch === "next") {
+    if (!isDevEnabled(policy, repository)) {
+      throw new CliError("Development CI is disabled for this repository.", 77);
+    }
+    const metadata = await get("repos/" + repository);
+    const next = await getGithubJsonIfExists("repos/" + repository + "/branches/next", get);
+    if (
+      !isJsonRecord(metadata) ||
+      metadata.full_name !== repository ||
+      metadata.private !== false ||
+      !isJsonRecord(next) ||
+      next.name !== "next" ||
+      !/^[a-f0-9]{40}$/.test(getJsonString(next.commit, "sha"))
+    ) {
+      throw new CliError("Next CI requires an existing public development branch.", 75);
+    }
+    return;
+  }
   const target = await resolveOrdinaryDevelopmentBranch(get, repository, policy);
   if (target.branch !== targetBranch) {
     throw new CliError(

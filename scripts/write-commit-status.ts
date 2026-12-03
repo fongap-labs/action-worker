@@ -15,10 +15,11 @@ export function resolveCiSuccessDescription(
   const contract = loadGateContract();
   const main = contract.status_contexts.ci_evidence;
   const dev = contract.dev_status_contexts.ci_evidence;
-  if (context !== main && context !== dev) return description;
+  const next = contract.next_status_contexts.ci_evidence;
+  if (![main, dev, next].includes(context)) return description;
   const number = env.AW_CI_SCOPE_PR_NUMBER;
   if (number === undefined || number === "0") {
-    if (context === dev || (env.AW_CI_SCOPE_BRANCH && env.AW_CI_SCOPE_BRANCH !== "main")) {
+    if (context !== main || (env.AW_CI_SCOPE_BRANCH && env.AW_CI_SCOPE_BRANCH !== "main")) {
       throw new CliError("Dev CI success requires an explicit PR snapshot scope.", 65);
     }
     return description;

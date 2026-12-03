@@ -13,7 +13,7 @@ permissions:
 concurrency:
   # Isolate revisions; a duplicate request for the same head must never cancel running tests.
   # GitHub keeps one running and one pending run per group, replacing older pending duplicates.
-  group: central-ci-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.head_sha }}${{ github.event.client_payload.target_branch == 'dev' && '-dev' || '' }}
+  group: central-ci-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.head_sha }}${{ github.event.client_payload.target_branch == 'dev' && '-dev' || github.event.client_payload.target_branch == 'next' && '-next' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -245,6 +245,12 @@ jobs:
           NATIVE_PRIVATE: ${{ steps.native_pilot.outputs.enabled }}
         run: test "$NATIVE_PRIVATE" = "true"
 
+      - name: Require public next CI
+        if: steps.payload.outputs.target_branch == 'next'
+        env:
+          IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
+        run: test "$IS_PRIVATE" = "false"
+
       - name: Resolve source-owned private main
         id: native_ref
         env:
@@ -290,7 +296,7 @@ jobs:
             current_head_sha="$(jq -r '.head.sha // empty' <<< "$pull")"
             head_ref="$(jq -r '.head.ref // empty' <<< "$pull")"
             pull_state="$(jq -r '.state // empty' <<< "$pull")"
-            if [[ "$base_ref" != "$TARGET_BRANCH" || -z "$head_ref" || "$head_ref" == "main" || "$head_ref" == "dev" || "$pull_state" != "open" || "$current_head_sha" != "$EXPECTED_HEAD_SHA" ]]; then
+            if [[ "$base_ref" != "$TARGET_BRANCH" || -z "$head_ref" || "$head_ref" == "main" || "$head_ref" == "dev" || "$head_ref" == "next" || "$pull_state" != "open" || "$current_head_sha" != "$EXPECTED_HEAD_SHA" ]]; then
               echo "::error::PR target branch or head changed while preparing the CI snapshot." >&2
               exit 75
             fi
@@ -432,6 +438,7 @@ jobs:
         run: |
           context="CI Evidence"
           if [[ "$TARGET_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
+          if [[ "$TARGET_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending \
             "$context" "Central CI running; awaiting test verdict" "$RUN_URL"
 
@@ -940,7 +947,7 @@ jobs:
           if [ "$PR_NUMBER" != "0" ]; then
             [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && -n "$GH_TOKEN" ]] || exit 75
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
-            if ! jq -e --arg head "$HEAD_SHA" --arg branch "$AW_CI_SCOPE_BRANCH" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev") and .head.sha == $head' <<< "$pull" >/dev/null; then
+            if ! jq -e --arg head "$HEAD_SHA" --arg branch "$AW_CI_SCOPE_BRANCH" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev" and . != "next") and .head.sha == $head' <<< "$pull" >/dev/null; then
               echo "Central CI PR direction or head changed; no verdict for the stale scope."
               exit 0
             fi
@@ -975,6 +982,7 @@ jobs:
             elif [[ "$NATIVE_PRIVATE_PENDING" == "true" && "$NATIVE_PRIVATE_RESULT" == "success" ]]; then
               context="CI Evidence"
               if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
+              if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
               node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending "$context" "Private CI pending; awaiting completion notification" "$RUN_URL"
               echo "Private source CI is still running; final verification will resume on its completion event."
               exit 0
@@ -1009,6 +1017,7 @@ jobs:
           fi
           context="CI Evidence"
           if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
+          if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" "$state" \
             "$context" "$description" "$RUN_URL"
           echo "published=true" >> "$GITHUB_OUTPUT"
@@ -1087,7 +1096,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           pull="$(GH_TOKEN="$PR_READ_TOKEN" gh api "repos/$TARGET_REPOSITORY/pulls/$TARGET_PR_NUMBER" 2>/dev/null)" || exit 0
-          jq -e --arg branch "$TARGET_BRANCH" --arg head "$TARGET_HEAD_SHA" '.state == "open" and .base.ref == $branch and .head.sha == $head and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev")' <<< "$pull" >/dev/null || exit 0
+          jq -e --arg branch "$TARGET_BRANCH" --arg head "$TARGET_HEAD_SHA" '.state == "open" and .base.ref == $branch and .head.sha == $head and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev" and . != "next")' <<< "$pull" >/dev/null || exit 0
           payload="$(jq -cn \
             --arg repository "$TARGET_REPOSITORY" \
             --arg head_sha "$TARGET_HEAD_SHA" \
@@ -1180,7 +1189,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$REQUESTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
-          [[ "$TARGET_BRANCH" == "main" || "$TARGET_BRANCH" == "dev" ]] || exit 0
+          [[ "$TARGET_BRANCH" == "main" || "$TARGET_BRANCH" == "dev" || "$TARGET_BRANCH" == "next" ]] || exit 0
 
           # A failed PREPARE has no Linux/Windows verdict. Only the immutable
           # source revision that remains current may receive its signed red gate.
@@ -1192,7 +1201,7 @@ jobs:
             current_head="$(gh api "repos/$REPOSITORY/commits/$encoded_branch" --jq '.sha')"
           elif [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
-            if ! jq -e --arg branch "$TARGET_BRANCH" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev")' <<< "$pull" >/dev/null; then
+            if ! jq -e --arg branch "$TARGET_BRANCH" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev" and . != "next")' <<< "$pull" >/dev/null; then
               echo "Central CI PR direction changed; no failure verdict for the stale scope."
               exit 0
             fi
@@ -1207,6 +1216,7 @@ jobs:
 
           context="CI Evidence"
           if [[ "$TARGET_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
+          if [[ "$TARGET_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" failure \
             "$context" "Central CI stopped before running tests; open the run for the reason" "$RUN_URL"
           echo "published=true" >> "$GITHUB_OUTPUT"

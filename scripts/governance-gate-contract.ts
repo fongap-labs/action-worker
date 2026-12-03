@@ -16,6 +16,7 @@ export type GateContract = {
   schema_version: 1;
   status_contexts: Record<GateRole, string>;
   dev_status_contexts: Record<GateRole, string>;
+  next_status_contexts: Record<GateRole, string>;
   trusted_workflows: Record<WorkflowTrustRole, readonly string[]>;
   advisory: { merge_blocked_label: string };
 };
@@ -58,7 +59,14 @@ export function parseGateContract(raw: unknown): GateContract {
   const root = object(raw, "root");
   exactKeys(
     root,
-    ["schema_version", "status_contexts", "dev_status_contexts", "trusted_workflows", "advisory"],
+    [
+      "schema_version",
+      "status_contexts",
+      "dev_status_contexts",
+      "next_status_contexts",
+      "trusted_workflows",
+      "advisory",
+    ],
     "root"
   );
   if (root.schema_version !== 1) {
@@ -77,7 +85,17 @@ export function parseGateContract(raw: unknown): GateContract {
   for (const role of gateRoles) {
     devContexts[role] = nonemptyString(declaredDevContexts[role], `dev_status_contexts.${role}`);
   }
-  const allContexts = [...Object.values(contexts), ...Object.values(devContexts)];
+  const declaredNextContexts = object(root.next_status_contexts, "next_status_contexts");
+  exactKeys(declaredNextContexts, gateRoles, "next_status_contexts");
+  const nextContexts = {} as Record<GateRole, string>;
+  for (const role of gateRoles) {
+    nextContexts[role] = nonemptyString(declaredNextContexts[role], `next_status_contexts.${role}`);
+  }
+  const allContexts = [
+    ...Object.values(contexts),
+    ...Object.values(devContexts),
+    ...Object.values(nextContexts),
+  ];
   if (new Set(allContexts.map((context) => context.toLowerCase())).size !== allContexts.length) {
     throw new CliError("Invalid gate contract: status contexts must be unique.", 65);
   }
@@ -118,6 +136,7 @@ export function parseGateContract(raw: unknown): GateContract {
     schema_version: 1,
     status_contexts: contexts,
     dev_status_contexts: devContexts,
+    next_status_contexts: nextContexts,
     trusted_workflows: workflows,
     advisory: { merge_blocked_label: mergeBlockedLabel },
   };
@@ -143,6 +162,7 @@ export function gateContextsForBranch(
 ): Record<GateRole, string> {
   if (branch === "main") return contract.status_contexts;
   if (branch === "dev") return contract.dev_status_contexts;
+  if (branch === "next") return contract.next_status_contexts;
   throw new CliError("Invalid gate target branch.", 65);
 }
 

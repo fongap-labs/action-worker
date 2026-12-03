@@ -75,9 +75,14 @@ test("branch gate identities are disjoint and legacy callers remain main-only", 
     "Dev CI Evidence",
     "validate-merge-dev",
   ]);
+  assert.deepEqual(requiredGateContexts(contract, "next"), [
+    "Next PR Governance",
+    "Next CI Evidence",
+    "validate-merge-next",
+  ]);
   assert.equal(
-    new Set([...requiredGateContexts(contract), ...requiredGateContexts(contract, "dev")]).size,
-    6
+    new Set(["main", "dev", "next"].flatMap((branch) => requiredGateContexts(contract, branch))).size,
+    9
   );
   assert.throws(() => gateContextsForBranch(contract, "other"), /Invalid gate target branch/);
   const collision = fixture();

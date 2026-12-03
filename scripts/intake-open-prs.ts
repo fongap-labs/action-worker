@@ -54,12 +54,12 @@ type Dispatch = (
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch?: "main" | "dev"
+  targetBranch?: "main" | "dev" | "next"
 ) => Promise<void>;
 type Reserve = (
   repository: string,
   headSha: string,
-  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance",
+  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance" | "Next CI Evidence",
   description: string
 ) => Promise<void>;
 
@@ -100,7 +100,7 @@ async function reserveOrBlock(
   result: IntakeResult,
   repository: string,
   headSha: string,
-  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance",
+  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance" | "Next CI Evidence",
   description: string
 ): Promise<boolean> {
   if (!reserve) return true;
@@ -672,6 +672,88 @@ export async function scanOpenPullRequests(
       const baseRepo = isJsonRecord(pull.pull.base) ? pull.pull.base.repo : undefined;
       const headRepo = isJsonRecord(pull.pull.head) ? pull.pull.head.repo : undefined;
       if (
+        baseRef === "next" &&
+        repository !== controlRepository &&
+        isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository) &&
+        headRef !== "" &&
+        !isReservedMergeSourceRef(headRef) &&
+        isJsonRecord(baseRepo) &&
+        baseRepo.private === false &&
+        baseRepo.full_name === repository &&
+        getJsonString(headRepo, "full_name") === repository &&
+        evaluatePrTrust(pull.pull, [], pull.headSha).trusted
+      ) {
+        const scope = await readCurrentPrCiScope(
+          reader,
+          repository,
+          pull.number,
+          pull.headSha,
+          "next"
+        );
+        if (!scope) {
+          result.blocked_unauthorized += 1;
+          continue;
+        }
+        const response = await reader.get(`repos/${repository}/commits/${pull.headSha}/status`);
+        const context = gateContextsForBranch(loadGateContract(), "next").ci_evidence;
+        const fact = statusMap(response, controlRepository, repository, pull.headSha).get(context);
+        if (
+          fact?.state === "success" &&
+          fact.description === prCiScopeDescription(scope) &&
+          (await hasVerifiedCiEvidence(reader, response, {
+            controlRepository,
+            targetRepository: repository,
+            targetSha: pull.headSha,
+            expectedPrScope: scope,
+            runAttempts: 1,
+          }))
+        ) {
+          result.already_processed += 1;
+          continue;
+        }
+        if (fact?.state === "pending") {
+          const run = await reader.get(`repos/${controlRepository}/actions/runs/${fact.run_id}`);
+          if (
+            pendingLeaseActive(fact) ||
+            ["queued", "in_progress", "pending", "waiting", "requested"].includes(
+              getJsonString(run, "status")
+            )
+          ) {
+            result.in_flight += 1;
+            continue;
+          }
+        }
+        if (fact && ["failure", "error"].includes(fact.state)) {
+          const run = await reader.get(`repos/${controlRepository}/actions/runs/${fact.run_id}`);
+          if (
+            !isStaleControlFailure(
+              run,
+              fact,
+              loadGateContract().trusted_workflows.ci_evidence,
+              controlRepository,
+              currentControlSha
+            )
+          ) {
+            result.already_processed += 1;
+            continue;
+          }
+        }
+        if (
+          await reserveOrBlock(
+            reserve,
+            result,
+            repository,
+            pull.headSha,
+            "Next CI Evidence",
+            "Next PR CI queued by central intake"
+          )
+        ) {
+          await dispatch(repository, pull.number, pull.headSha, "next");
+          result.dispatched += 1;
+        }
+        continue;
+      }
+      if (
         baseRef === "dev" &&
         isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository) &&
         headRef !== "" &&
@@ -981,7 +1063,7 @@ async function reserveStatus(
   token: string,
   repository: string,
   headSha: string,
-  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance",
+  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance" | "Next CI Evidence",
   description: string
 ): Promise<void> {
   const runId = process.env.GITHUB_RUN_ID ?? "";
@@ -1011,7 +1093,7 @@ async function dispatchEvent(
       repository,
       pr_number: prNumber,
       head_sha: headSha,
-      ...(targetBranch === "dev" ? { target_branch: targetBranch } : {}),
+      ...(targetBranch !== "main" ? { target_branch: targetBranch } : {}),
     },
   };
 
@@ -1054,7 +1136,7 @@ async function main(): Promise<void> {
       await dispatchEvent(
         controlRepository,
         dispatchToken,
-        "run-pr-governance",
+        targetBranch === "next" ? "run-central-ci" : "run-pr-governance",
         repository,
         prNumber,
         headSha,

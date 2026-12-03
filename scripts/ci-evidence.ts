@@ -43,6 +43,7 @@ export function controlRepositoryOf(): string {
 const gateContract = loadGateContract();
 const ciEvidenceContext = gateContract.status_contexts.ci_evidence;
 const devCiEvidenceContext = gateContract.dev_status_contexts.ci_evidence;
+const nextCiEvidenceContext = gateContract.next_status_contexts.ci_evidence;
 export const ciEvidenceWorkflowPaths = gateContract.trusted_workflows.ci_evidence;
 export const ciFailureWorkflowPaths = gateContract.trusted_workflows.ci_failure;
 export const prGateWorkflowPaths = gateContract.trusted_workflows.pr_governance;
@@ -242,21 +243,21 @@ export async function hasVerifiedControlStatus(
   }
   // A policy-approved no-CI verdict can pass merge admission, but it proves no CI run occurred.
   if (
-    (context === ciEvidenceContext || context === devCiEvidenceContext) &&
+    [ciEvidenceContext, devCiEvidenceContext, nextCiEvidenceContext].includes(context) &&
     (isCiNotRunVerdict(originalStatusDescription(status)) ||
       isHistoricalCiRevalidation(originalStatusDescription(status)))
   ) {
     trace("ci-not-run", { context });
     return false;
   }
-  if (context === devCiEvidenceContext && !options.expectedPrScope) {
+  if ([devCiEvidenceContext, nextCiEvidenceContext].includes(context) && !options.expectedPrScope) {
     trace("pr-scope-mismatch", { context });
     return false;
   }
   if (options.expectedPrScope) {
     const scope = options.expectedPrScope;
     if (
-      (scope.targetBranch !== "main" && scope.targetBranch !== "dev") ||
+      !["main", "dev", "next"].includes(scope.targetBranch) ||
       context !== gateContextsForBranch(gateContract, scope.targetBranch).ci_evidence ||
       scope.repository.toLowerCase() !== targetRepository.toLowerCase() ||
       scope.headSha !== targetSha ||
@@ -372,7 +373,7 @@ export async function hasVerifiedCiEvidence(
   options: VerifiedCiEvidenceOptions = {}
 ): Promise<boolean> {
   const branch = options.expectedPrScope?.targetBranch ?? "main";
-  if (branch !== "main" && branch !== "dev") return false;
+  if (!["main", "dev", "next"].includes(branch)) return false;
   const context = gateContextsForBranch(gateContract, branch).ci_evidence;
   return hasVerifiedControlStatus(reader, response, context, options);
 }

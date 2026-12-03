@@ -6,7 +6,11 @@ const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const requestPattern = /^[A-Za-z0-9._:-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 
-export function validatePayload(value: unknown, canAllowDevCi = false): void {
+export function validatePayload(
+  value: unknown,
+  canAllowDevCi = false,
+  canAllowNextCi = false
+): void {
   if (!isJsonRecord(value)) {
     throw new CliError("::error::PR dispatch payload does not match contracts/pr-task.json.", 64);
   }
@@ -19,7 +23,9 @@ export function validatePayload(value: unknown, canAllowDevCi = false): void {
     value.schema_version === "1" &&
     (value.target_branch === undefined ||
       (canAllowDevCi &&
-        (value.target_branch === "main" || value.target_branch === "dev") &&
+        (value.target_branch === "main" ||
+          value.target_branch === "dev" ||
+          (canAllowNextCi && value.target_branch === "next")) &&
         typeof value.head_sha === "string")) &&
     typeof value.request_id === "string" &&
     value.request_id.length >= 1 &&
@@ -49,7 +55,7 @@ async function main(): Promise<void> {
     "::error::PR dispatch payload does not match contracts/pr-task.json.",
     64
   );
-  validatePayload(value, canAllowDevCi);
+  validatePayload(value, canAllowDevCi, args[1] === "--central-ci");
   const payload = value as Record<string, unknown>;
   const repositoryPolicy = readRepositoryPolicyText();
   if (!repositoryPolicy) {

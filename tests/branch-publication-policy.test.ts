@@ -120,3 +120,20 @@ test("actual tag and version must match the verified branch before publication",
     assert.throws(() => assertBranchReleaseTag(branch, key, version, prerelease, tag));
   }
 });
+
+test("next CI requires an existing public branch without forcing creation", async () => {
+  const repository = "fongap-labs/example";
+  const policy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
+  const reader = async (path: string) => {
+    if (path === "repos/" + repository) return { full_name: repository, private: false };
+    assert.equal(path, "repos/" + repository + "/branches/next");
+    return { name: "next", commit: { sha: "a".repeat(40) } };
+  };
+  await assert.doesNotReject(assertOrdinaryDevelopmentTarget(reader, repository, "next", policy));
+  await assert.rejects(
+    assertOrdinaryDevelopmentTarget(reader, repository, "next", {
+      ...policy,
+      dev_disabled_repositories: [repository],
+    })
+  );
+});

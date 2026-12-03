@@ -13,7 +13,8 @@ export function resolveNativeCiPilot(
   targetBranch = "main"
 ): boolean {
   if (
-    (targetBranch !== "main" && targetBranch !== "dev") ||
+    !["main", "dev", "next"].includes(targetBranch) ||
+    (targetBranch === "next" && privateFlag !== "false") ||
     !repositoryPattern.test(repository) ||
     (privateFlag !== "true" && privateFlag !== "false") ||
     !/^(?:[1-9][0-9]*|0)$/.test(prNumber)
@@ -32,6 +33,7 @@ export function resolveNativeCiPilot(
     throw new CliError("Invalid native private CI pilot policy.", 65);
   }
   return (
+    targetBranch !== "next" &&
     privateFlag === "true" &&
     eventAction === "run-central-ci" &&
     /^[1-9][0-9]*$/.test(prNumber) &&

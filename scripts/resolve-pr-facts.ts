@@ -74,7 +74,9 @@ export function hasManagedPullHead(pull: unknown): boolean {
 // The existing main-only admission path cannot authorize transfers from a managed branch.
 // Its commit statuses are SHA-scoped and must not overwrite protected branch evidence.
 export function isGovernedPullDirection(pull: unknown, targetBranch = "main"): boolean {
-  if (!isJsonRecord(pull) || !isManagedBranchRef(targetBranch)) return false;
+  if (!isJsonRecord(pull) || (!isManagedBranchRef(targetBranch) && targetBranch !== "next")) {
+    return false;
+  }
   const base = isJsonRecord(pull.base) ? pull.base : {};
   const head = isJsonRecord(pull.head) ? pull.head : {};
   const headRef = getJsonString(head, "ref");
@@ -133,7 +135,7 @@ export async function fetchPullFacts(
   isMergedAllowed = false,
   targetBranch = "main"
 ): Promise<PullFacts> {
-  if (targetBranch === "dev" && !isDevEnabled(readBranchPolicy(), repository)) {
+  if (targetBranch !== "main" && !isDevEnabled(readBranchPolicy(), repository)) {
     throw new CliError("Dev PR governance is disabled for this repository.", 77);
   }
   const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
@@ -149,7 +151,7 @@ export async function fetchPullFacts(
   const base = isJsonRecord(pull.base) ? pull.base : {};
   const head = isJsonRecord(pull.head) ? pull.head : {};
   if (
-    targetBranch === "dev" &&
+    targetBranch !== "main" &&
     (!isJsonRecord(base.repo) ||
       typeof base.repo.private !== "boolean" ||
       getJsonString(head.repo, "full_name") !== repository)
@@ -160,6 +162,9 @@ export async function fetchPullFacts(
     );
   }
   const baseSha = resolvePullDiffBaseSha(base, repository);
+  if (targetBranch === "next" && (!isJsonRecord(base.repo) || base.repo.private !== false)) {
+    throw new CliError("Next CI requires a public repository.", 77);
+  }
   if (
     targetBranch === "dev" &&
     isJsonRecord(base.repo) &&
