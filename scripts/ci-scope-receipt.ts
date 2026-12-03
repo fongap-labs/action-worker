@@ -114,9 +114,8 @@ export async function verifyMergeGroupSnapshot(
   ) {
     return false;
   }
-  const commit = await getGithubJsonIfExists(
-    `${prefix}/git/commits/${group.headSha}`,
-    (path) => reader.get(path)
+  const commit = await getGithubJsonIfExists(`${prefix}/git/commits/${group.headSha}`, (path) =>
+    reader.get(path)
   );
   const snapshot = await reader.get(`${prefix}/git/commits/${approved.mergeSha}`);
   if (
