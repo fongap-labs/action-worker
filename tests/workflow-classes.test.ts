@@ -395,10 +395,10 @@ test("only approved entry, diagnostics and private operations expose manual disp
             options: manual.inputs.recovery_id?.options,
           },
           {
-            type: "choice",
-            default: "delta-127",
+            type: "string",
+            default: undefined,
             required: true,
-            options: recoveryIds,
+            options: undefined,
           }
         );
         const source = await readFile(`${workflowDirectory}/${file}`, "utf8");

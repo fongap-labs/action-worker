@@ -368,7 +368,7 @@ async function main(): Promise<void> {
     if (
       isPrivateBootstrap &&
       plan.kind !== "direct" &&
-      (plan.kind !== "staged" || plan.intent.mode !== "source-tree")
+      (plan.kind !== "staged" || !["source-tree", "private-docs-tree"].includes(plan.intent.mode))
     ) {
       throw new CliError("Private bootstrap requires an exact approved source tree.", 75);
     }
