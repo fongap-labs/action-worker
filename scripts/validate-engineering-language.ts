@@ -686,10 +686,7 @@ function stripCodeLiterals(line: string, shouldStripRegularExpressions = true): 
 
 function hasConfigurationKeyViolation(path: string, line: string): boolean {
   const isSourceCode = /\.[cm]?[jt]sx?$/i.test(path);
-  if (
-    NON_UI_COPY_DATA_PATH.test(path) ||
-    (!isSourceCode && !STRUCTURED_CONFIGURATION.test(path))
-  ) {
+  if (NON_UI_COPY_DATA_PATH.test(path) || (!isSourceCode && !STRUCTURED_CONFIGURATION.test(path))) {
     return false;
   }
   return QUOTED_CONFIG_KEY.test(line) || CONFIG_KEY.test(stripQuotedStrings(line));
