@@ -228,6 +228,36 @@ test("engineering language checks classify content by path and executable use", 
     ),
     "Logs, errors, and test descriptions must use English."
   );
+
+  const englishEngineeringText: Array<[string, string]> = [
+    ["packages/client/ui-user-questions/tests/QuestionReplyView.client.spec.tsx", "it('names answered batches in Chinese', () => {"],
+    ["scripts/cordis-config-files.spec.ts", "it('finds repository Cordis Loader YAML files', () => {"],
+    ["scripts/doc-standard.spec.ts", "it('keeps a single canonical Chinese README', () => {"],
+    ["scripts/gen-config-catalog.spec.ts", "it('renders Chinese prose around generated package data', () => {"],
+    ["scripts/verify-locale-metadata.spec.ts", "it('checks locale resources under a package source directory', () => {"],
+    ["scripts/verify-upgrade-guides.spec.ts", "it('accepts one Chinese changelog with prerelease versions and multiple entries', () => {"],
+    ["scripts/persistence-changes.ts", 'throw new Error("entry heading must match its record id")'],
+    ["scripts/persistence-changes.ts", 'throw new Error("records must be ordered newest first; id follows previous")'],
+    ["scripts/release/families.ts", 'throw new Error("packed no upgrade guide changelog")'],
+    ["scripts/verify-upgrade-guides.ts", "/** Validate the versioned upgrade-guide changelog and additions since a base commit. */"],
+  ];
+  for (const [path, line] of englishEngineeringText) {
+    assert.equal(engineeringLineViolation(path, line), null, line);
+  }
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/diagnostics.ts",
+      'throw new Error("Ce paragraphe décrit les règles de maintenance du dépôt et le processus de publication.");'
+    ),
+    "Logs, errors, and test descriptions must use English."
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/diagnostics.test.ts",
+      'test("Este párrafo describe las reglas de mantenimiento del repositorio.", () => {});'
+    ),
+    "Logs, errors, and test descriptions must use English."
+  );
 });
 test("maintained Markdown links resolve within the repository", async () => {
   const tracked = new Set(await trackedPaths());
@@ -299,6 +329,14 @@ test("the documentation classifier ignores fenced code and detects other natural
       `expected a language violation for: ${sentence}`
     );
   }
+  const englishProseViolations = documentationLanguageViolations(
+    "docs/sample.md",
+    "# 说明\\n\\nThis paragraph describes the repository maintenance requirements and release process."
+  );
+  assert.ok(
+    englishProseViolations.every((message) => message.includes("docs/sample.md")),
+    "documentation diagnostics should identify the affected path"
+  );
 });
 
 test("Markdown tables are classified by cell and package headings stay technical", () => {
