@@ -129,10 +129,14 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
     identity.controlRepository
   );
   const main = controller.find((rule) => rule.name === "Protect Main Branch");
-  const dev = controller.find((rule) => rule.name === "Protect Dev Branch");
+  const reserved = controller.find((rule) => rule.name === "Protect Reserved Branches");
   assert.equal(protectedMergeRuleset(main, "main", true), true);
   assert.equal(protectedMergeRuleset(main, "main"), false);
-  assert.equal(isClosedDevProtection(dev), true);
+  assert.ok(reserved);
+  assert.deepEqual(reserved.conditions.ref_name, {
+    exclude: [],
+    include: ["refs/heads/dev", "refs/heads/next"],
+  });
   for (const repository of [
     "fongap-labs/action-worker",
     "fongap-labs/ai-gateway",
@@ -141,13 +145,14 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
     "fongap-labs/mcp-hub",
   ]) {
     assert.equal(devMergePolicyEnabled(policy, repository, identity.controlRepository), false);
+    const selected = managedRepositoryRulesets(policy, repository, identity.controlRepository);
     assert.equal(
-      isClosedDevProtection(
-        managedRepositoryRulesets(policy, repository, identity.controlRepository).find(
-          (rule) => rule.name === "Protect Dev Branch"
-        )
-      ),
-      true
+      selected.some((rule) => rule.name === "Protect Dev Branch"),
+      false
+    );
+    assert.deepEqual(
+      selected.find((rule) => rule.name === "Protect Reserved Branches"),
+      reserved
     );
   }
   assert.throws(() =>

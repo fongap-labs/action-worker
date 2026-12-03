@@ -808,13 +808,36 @@ test("dev remains locked until independent branch governance is admitted", async
       conditions: { ref_name: { exclude: [], include: ["refs/heads/next"] } },
     }
   );
-  for (const repository of ["fongap-labs/action-worker", "fongap-labs/delta"]) {
-    const scoped = managedRepositoryRulesets(value, repository, "fongap-labs/action-worker", false);
-    assert.deepEqual(
-      scoped.find((ruleset) => ruleset.name === "Protect Dev Branch"),
-      dev
-    );
-  }
+  const scoped = managedRepositoryRulesets(
+    value,
+    "fongap-labs/delta",
+    "fongap-labs/action-worker",
+    false
+  );
+  assert.deepEqual(
+    scoped.find((rule) => rule.name === "Protect Dev Branch"),
+    dev
+  );
+  const disabled = managedRepositoryRulesets(
+    value,
+    "fongap-labs/action-worker",
+    "fongap-labs/action-worker",
+    false
+  );
+  assert.equal(
+    disabled.some(
+      (rule) => rule.name === "Protect Dev Branch" || rule.name === "Protect Next Branch"
+    ),
+    false
+  );
+  assert.deepEqual(
+    disabled.find((rule) => rule.name === "Protect Reserved Branches"),
+    {
+      ...dev,
+      name: "Protect Reserved Branches",
+      conditions: { ref_name: { exclude: [], include: ["refs/heads/dev", "refs/heads/next"] } },
+    }
+  );
 });
 
 test("control repository keeps its original merge gate without a second approval channel", async () => {

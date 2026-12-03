@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   applyRulesets,
   isUnsupportedPrivateRuleset,
+  managedRepositoryRulesets,
   rulesetPayloads,
   settingMatchesPlatform,
   settingsPayload,
@@ -157,5 +158,53 @@ test("GitHub rule order alone does not trigger repeated writes or read-back fail
       ),
       /read-back does not match/
     );
+  }
+});
+
+test("closed branch consolidation verifies replacements before deleting old rules", async () => {
+  const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
+  const repo = "fongap-labs/action-worker";
+  const desired = managedRepositoryRulesets(policy, repo, repo);
+  const reserved = desired.find((rule) => rule.name === "Protect Reserved Branches")!;
+  const split = ["dev", "next"].map((branch, index) => ({
+    ...reserved,
+    id: index + 1,
+    name: branch === "dev" ? "Protect Dev Branch" : "Protect Next Branch",
+    conditions: { ref_name: { exclude: [], include: [`refs/heads/${branch}`] } },
+  }));
+  for (const isDrifted of [false, true]) {
+    const state = new Map<number, unknown>(split.map((rule) => [rule.id, rule]));
+    if (isDrifted) state.set(1, { ...split[0], enforcement: "disabled" });
+    const methods: string[] = [];
+    const run = applyRulesets(
+      repo,
+      "token",
+      false,
+      [reserved],
+      async (method, endpoint, _token, input) => {
+        methods.push(method);
+        if (endpoint.includes("per_page=100")) return [...state.values()];
+        if (method === "POST") {
+          state.set(3, { ...reserved, id: 3 });
+          assert.deepEqual(input, reserved);
+          return { id: 3 };
+        }
+        const id = Number(endpoint.split("/").at(-1)?.split("?")[0]);
+        if (method === "DELETE") {
+          assert.ok(state.has(3));
+          state.delete(id);
+          return {};
+        }
+        return state.get(id);
+      }
+    );
+    if (isDrifted) {
+      await assert.rejects(run, /differs from the closed policy/);
+      assert.equal(methods.includes("DELETE"), false);
+    } else {
+      assert.equal((await run).protectionApplied, true);
+      assert.deepEqual([...state.keys()], [3]);
+      assert.deepEqual(methods.slice(0, 4), ["GET", "POST", "GET", "GET"]);
+    }
   }
 });
