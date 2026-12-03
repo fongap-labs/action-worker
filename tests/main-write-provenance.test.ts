@@ -417,7 +417,7 @@ test("managed branch attribution never accepts a merge into the other branch", a
     ["main", goodPr],
     ["dev", devPr],
   ] as const) {
-    const { reader } = fixture("fix: example (#44)", [pr]);
+    const { reader } = fixture("fix: example (#44)", [pr], pr);
     assert.deepEqual(await resolveManagedBranchMerge(reader, repository, target, mainSha, commit), {
       pr_number: 44,
       pr_head_sha: headSha,
@@ -428,6 +428,24 @@ test("managed branch attribution never accepts a merge into the other branch", a
       /not uniquely attributable/
     );
   }
+});
+
+test("dev attribution resolves the exact merged PR when associations only include another target branch", async () => {
+  const commit = { sha: mainSha, commit: { message: "fix: example (#44)" } };
+  const devPr = { ...goodPr, base: { ref: "dev" } };
+  const otherTargetPr = {
+    number: 246,
+    merged_at: null,
+    merge_commit_sha: "c".repeat(40),
+    base: { ref: "main" },
+    head: { sha: "d".repeat(40) },
+  };
+  const { reader, requests } = fixture("fix: example (#44)", [otherTargetPr], devPr);
+  assert.deepEqual(await resolveManagedBranchMerge(reader, repository, "dev", mainSha, commit), {
+    pr_number: 44,
+    pr_head_sha: headSha,
+  });
+  assert.equal(requests.filter((path) => path.endsWith("/pulls/44")).length, 1);
 });
 
 test("dev attribution rejects a main fallback and ambiguous dev merges", async () => {
