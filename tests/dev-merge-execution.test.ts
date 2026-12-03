@@ -146,7 +146,10 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
   ]) {
     assert.equal(devMergePolicyEnabled(policy, repository, identity.controlRepository), false);
     const selected = managedRepositoryRulesets(policy, repository, identity.controlRepository);
-    assert.equal(selected.some((rule) => rule.name === "Protect Dev Branch"), false);
+    assert.equal(
+      selected.some((rule) => rule.name === "Protect Dev Branch"),
+      false
+    );
     assert.deepEqual(
       selected.find((rule) => rule.name === "Protect Reserved Branches"),
       reserved
