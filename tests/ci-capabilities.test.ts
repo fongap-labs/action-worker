@@ -271,7 +271,10 @@ test("branch-scoped Windows routes reject overlapping and invalid grants", () =>
   }
   for (const routes of [
     [route, { ...route, branches: ["next"] }],
-    [{ ...route, branches: ["dev", "next"] }, { ...route, branches: ["next"] }],
+    [
+      { ...route, branches: ["dev", "next"] },
+      { ...route, branches: ["next"] },
+    ],
   ]) {
     assert.throws(
       () => resolveCentralWindowsScript({ schema_version: 1, routes }, route.repository),
