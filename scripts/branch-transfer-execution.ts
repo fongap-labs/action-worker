@@ -1,6 +1,6 @@
 import { resolveTransferPrNumber } from "./authorize-branch-operation.ts";
-import { assertManualBranchAuthorization } from "./branch-transfer-approval.ts";
 import { devMergeQueueRule, readBranchPolicy } from "./branch-publication-policy.ts";
+import { assertManualBranchAuthorization } from "./branch-transfer-approval.ts";
 import {
   readTransferPlan,
   type TransferIntent,
