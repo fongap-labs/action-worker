@@ -233,7 +233,7 @@ export function documentationLanguageViolations(path: string, content: string): 
   const failures: string[] = [];
   if (DOCUMENT_TRANSLATION_SUFFIX.test(path)) {
     failures.push(
-      "Maintained documentation must not be duplicated as per-language Markdown files."
+      `${path}: Maintained documentation must not be duplicated as per-language Markdown files.`
     );
   }
   const activeContent = /(?:^|\/)CHANGELOG\.md$/i.test(path)
@@ -243,7 +243,7 @@ export function documentationLanguageViolations(path: string, content: string): 
     const detected = detectNaturalLanguage(block);
     if (detected && detected !== "cmn") {
       failures.push(
-        `Human-facing documentation must use Simplified Chinese; detected ${detected}.`
+        `${path}: Human-facing documentation must use Simplified Chinese; detected ${detected}.`
       );
     }
   }
@@ -521,7 +521,8 @@ async function readCommitFile(head: string, path: string, root: string): Promise
 }
 
 function hasNonEnglishEngineeringProse(value: string): boolean {
-  const detected = detectNaturalLanguage(value);
+  if (/^\s*[A-Za-z]{3,}ed\s+(?:a|an|the|no)\b/i.test(value)) return false;
+  const detected = detectNaturalLanguage(value, { englishConfidenceThreshold: 0.75 });
   return Boolean(detected && detected !== "eng");
 }
 

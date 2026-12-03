@@ -20,7 +20,10 @@ function cleanLanguageSample(value: string): string {
 }
 
 /** Detect natural-language prose after the caller classifies its file and purpose. */
-export function detectNaturalLanguage(value: string): string | null {
+export function detectNaturalLanguage(
+  value: string,
+  options: { englishConfidenceThreshold?: number } = {}
+): string | null {
   const sample = cleanLanguageSample(value);
   const letters = [...sample].filter((character) => LANGUAGE_WORD.test(character)).length;
   const words = sample.match(/[\p{L}]{2,}/gu) ?? [];
@@ -39,7 +42,8 @@ export function detectNaturalLanguage(value: string): string | null {
     return "cmn";
   }
   const englishConfidence = guesses.find(([language]) => language === "eng")?.[1] ?? 0;
-  if (detected !== "eng" && englishConfidence >= 0.85) return "eng";
+  const englishConfidenceThreshold = options.englishConfidenceThreshold ?? 0.85;
+  if (detected !== "eng" && englishConfidence >= englishConfidenceThreshold) return "eng";
   return detected;
 }
 
