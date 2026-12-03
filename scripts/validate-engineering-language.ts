@@ -631,7 +631,7 @@ function stripCodeLiterals(line: string): string {
       REGEX_PREFIX_KEYWORDS.has(previousToken);
     if (character === "/" && canStartRegularExpression) {
       let cursor = index + 1;
-      let inCharacterClass = false;
+      let isInCharacterClass = false;
       let isEscaped = false;
       while (cursor < line.length) {
         const current = line[cursor] ?? "";
@@ -639,11 +639,11 @@ function stripCodeLiterals(line: string): string {
           isEscaped = false;
         } else if (current === "\\") {
           isEscaped = true;
-        } else if (current === "[" && !inCharacterClass) {
-          inCharacterClass = true;
-        } else if (current === "]" && inCharacterClass) {
-          inCharacterClass = false;
-        } else if (current === "/" && !inCharacterClass) {
+        } else if (current === "[" && !isInCharacterClass) {
+          isInCharacterClass = true;
+        } else if (current === "]" && isInCharacterClass) {
+          isInCharacterClass = false;
+        } else if (current === "/" && !isInCharacterClass) {
           cursor += 1;
           while (/[a-z]/i.test(line[cursor] ?? "")) cursor += 1;
           break;
