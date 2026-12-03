@@ -230,16 +230,37 @@ test("engineering language checks classify content by path and executable use", 
   );
 
   const englishEngineeringText: Array<[string, string]> = [
-    ["packages/client/ui-user-questions/tests/QuestionReplyView.client.spec.tsx", "it('names answered batches in Chinese', () => {"],
-    ["scripts/cordis-config-files.spec.ts", "it('finds repository Cordis Loader YAML files', () => {"],
+    [
+      "packages/client/ui-user-questions/tests/QuestionReplyView.client.spec.tsx",
+      "it('names answered batches in Chinese', () => {",
+    ],
+    [
+      "scripts/cordis-config-files.spec.ts",
+      "it('finds repository Cordis Loader YAML files', () => {",
+    ],
     ["scripts/doc-standard.spec.ts", "it('keeps a single canonical Chinese README', () => {"],
-    ["scripts/gen-config-catalog.spec.ts", "it('renders Chinese prose around generated package data', () => {"],
-    ["scripts/verify-locale-metadata.spec.ts", "it('checks locale resources under a package source directory', () => {"],
-    ["scripts/verify-upgrade-guides.spec.ts", "it('accepts one Chinese changelog with prerelease versions and multiple entries', () => {"],
+    [
+      "scripts/gen-config-catalog.spec.ts",
+      "it('renders Chinese prose around generated package data', () => {",
+    ],
+    [
+      "scripts/verify-locale-metadata.spec.ts",
+      "it('checks locale resources under a package source directory', () => {",
+    ],
+    [
+      "scripts/verify-upgrade-guides.spec.ts",
+      "it('accepts one Chinese changelog with prerelease versions and multiple entries', () => {",
+    ],
     ["scripts/persistence-changes.ts", 'throw new Error("entry heading must match its record id")'],
-    ["scripts/persistence-changes.ts", 'throw new Error("records must be ordered newest first; id follows previous")'],
+    [
+      "scripts/persistence-changes.ts",
+      'throw new Error("records must be ordered newest first; id follows previous")',
+    ],
     ["scripts/release/families.ts", 'throw new Error("packed no upgrade guide changelog")'],
-    ["scripts/verify-upgrade-guides.ts", "/** Validate the versioned upgrade-guide changelog and additions since a base commit. */"],
+    [
+      "scripts/verify-upgrade-guides.ts",
+      "/** Validate the versioned upgrade-guide changelog and additions since a base commit. */",
+    ],
   ];
   for (const [path, line] of englishEngineeringText) {
     assert.equal(engineeringLineViolation(path, line), null, line);
