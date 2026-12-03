@@ -23,7 +23,10 @@ export function isManagedBranchRef(ref: string): boolean {
 /** The entire namespace is excluded from ordinary CI and merge paths, including malformed names. */
 export function isReservedMergeSourceRef(ref: string): boolean {
   return (
-    isManagedBranchRef(ref) || ref === "next" || ref === "aw-transfer" || ref.startsWith("aw-transfer/")
+    isManagedBranchRef(ref) ||
+    ref === "next" ||
+    ref === "aw-transfer" ||
+    ref.startsWith("aw-transfer/")
   );
 }
 
