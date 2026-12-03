@@ -249,7 +249,7 @@ test("engineering language checks classify content by path and executable use", 
     ],
     [
       "scripts/verify-upgrade-guides.spec.ts",
-      "it('accepts a changelog with prerelease versions and multiple entries', () => {",
+      "it('accepts the changelog because it contains prerelease versions and multiple entries', () => {",
     ],
     ["scripts/persistence-changes.ts", 'throw new Error("entry heading must match its record id")'],
     [
