@@ -180,9 +180,28 @@ export function managedRepositoryRulesets(
     });
   }
   const scoped = rulesetsForRepository(rulesets, repository, controlRepository);
-  if (!isDevEnabled(policy, repository) || !isDevReady) {
-    return scoped;
+  if (!isDevEnabled(policy, repository)) {
+    const next = scoped.find((rule) => rule.name === "Protect Next Branch");
+    if (
+      !next ||
+      !isDeepStrictEqual(next, {
+        ...closed,
+        name: next.name,
+        conditions: { ref_name: { exclude: [], include: ["refs/heads/next"] } },
+      })
+    ) {
+      throw new CliError("Reserved next protection is invalid.", 65);
+    }
+    return [
+      ...scoped.filter((rule) => rule.name !== closed.name && rule.name !== next.name),
+      {
+        ...closed,
+        name: "Protect Reserved Branches",
+        conditions: { ref_name: { exclude: [], include: ["refs/heads/dev", "refs/heads/next"] } },
+      },
+    ];
   }
+  if (!isDevReady) return scoped;
   const main = rulesets.find((rule) => rule.name === "Protect Main Branch");
   if (!main) throw new CliError("Missing main template.", 65);
   const active = withBranchMergeGate(main, "dev");
@@ -245,7 +264,7 @@ function rulesetSnapshot(value: unknown): RulesetPayload {
 }
 
 async function ghJson(
-  method: "GET" | "POST" | "PUT" | "PATCH",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   endpoint: string,
   token: string,
   input?: unknown
@@ -361,6 +380,51 @@ export async function applyRulesets(
     }
     if (opensDev) hasDevChanged = true;
   }
+  const reserved = rulesets.find((rule) => rule.name === "Protect Reserved Branches");
+  const dev = rulesets.find((rule) => rule.name === "Protect Dev Branch");
+  const next = rulesets.find((rule) => rule.name === "Protect Next Branch");
+  const closedTemplate = reserved ?? next;
+  if (closedTemplate) {
+    const obsolete = reserved
+      ? [
+          { name: "Protect Dev Branch", refs: ["refs/heads/dev"] },
+          { name: "Protect Next Branch", refs: ["refs/heads/next"] },
+        ]
+      : dev && next
+        ? [{ name: "Protect Reserved Branches", refs: ["refs/heads/dev", "refs/heads/next"] }]
+        : [];
+    for (const old of obsolete) {
+      const id = existingByName.get(old.name);
+      if (id === undefined) continue;
+      const endpoint = `repos/${repository}/rulesets/${id}`;
+      const current = rulesetSnapshot(
+        await request("GET", `${endpoint}?includes_parents=false`, token)
+      );
+      const expected = rulesetSnapshot({
+        ...closedTemplate,
+        name: old.name,
+        conditions: { ref_name: { exclude: [], include: old.refs } },
+      });
+      if (!isDeepStrictEqual(current, expected)) {
+        throw new CliError("Obsolete ruleset differs from the closed policy; retained.", 75);
+      }
+      await request("DELETE", endpoint, token);
+      const remaining = await request(
+        "GET",
+        `repos/${repository}/rulesets?includes_parents=false&per_page=100`,
+        token
+      );
+      if (
+        !Array.isArray(remaining) ||
+        remaining.length >= 100 ||
+        remaining.some((item) => isJsonRecord(item) && item.id === id)
+      ) {
+        throw new CliError("Obsolete ruleset deletion could not be verified.", 75);
+      }
+      console.log(`repository obsolete ruleset removed: ${repository} / ${old.name}`);
+      if (dev && next) hasDevChanged = true;
+    }
+  }
   return { hasDevChanged, protectionApplied: true };
 }
 
@@ -418,7 +482,7 @@ async function main(): Promise<void> {
   const repositoryPolicy: unknown = JSON.parse(readRepositoryPolicyText());
   validateRepositoryCapability(repository, repositoryPolicy, "pr");
   const dev = rulesets.find((rule) => rule.name === "Protect Dev Branch");
-  if (!isClosedDevProtection(dev)) {
+  if (dev && !isClosedDevProtection(dev)) {
     const reader = statusAwareReader(
       process.env.GITHUB_API_URL ?? "https://api.github.com",
       token,
