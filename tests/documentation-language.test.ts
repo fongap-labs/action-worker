@@ -249,14 +249,14 @@ test("engineering language checks classify content by path and executable use", 
     ],
     [
       "scripts/verify-upgrade-guides.spec.ts",
-      "it('accepts one Chinese changelog with prerelease versions and multiple entries', () => {",
+      "it('accepts a changelog with prerelease versions and multiple entries', () => {",
     ],
     ["scripts/persistence-changes.ts", 'throw new Error("entry heading must match its record id")'],
     [
       "scripts/persistence-changes.ts",
       'throw new Error("records must be ordered newest first; id follows previous")',
     ],
-    ["scripts/release/families.ts", 'throw new Error("packed no upgrade guide changelog")'],
+    ["scripts/release/families.ts", "throw new Error(`${member.name} did not include an upgrade guide changelog in its package`)"],
     [
       "scripts/verify-upgrade-guides.ts",
       "/** Validate the versioned upgrade-guide changelog and additions since a base commit. */",
@@ -358,6 +358,28 @@ test("the documentation classifier ignores fenced code and detects other natural
     englishProseViolations.every((message) => message.includes("docs/sample.md")),
     "documentation diagnostics should identify the affected path"
   );
+});
+
+test("Markdown front matter checks visible copy and ignores machine metadata", () => {
+  const redirectPage = [
+    "---",
+    "layout: false",
+    "head:",
+    "  - meta http-equiv: refresh",
+    '    content: "0; url=./guide/quickstart"',
+    "---",
+    "# DeepSeek Harness",
+  ].join("\\n");
+  assert.deepEqual(documentationLanguageViolations("docs/user/index.md", redirectPage), []);
+
+  const visibleDescription = [
+    "---",
+    'description: "This paragraph describes the repository maintenance requirements and release process."',
+    'kind: "guide"',
+    "---",
+    "# 使用指南",
+  ].join("\\n");
+  assert.ok(documentationLanguageViolations("docs/sample.md", visibleDescription).length > 0);
 });
 
 test("Markdown tables are classified by cell and package headings stay technical", () => {

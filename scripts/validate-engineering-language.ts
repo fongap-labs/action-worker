@@ -228,6 +228,25 @@ function changelogUnreleasedContent(content: string): string {
   return content.slice(start, nextSection ? start + nextSection.index : undefined);
 }
 
+function markdownDocumentContent(content: string): string {
+  const match = /^---[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n---[ \\t]*(?:\\r?\\n|$)/.exec(content);
+  if (!match) return content;
+
+  let metadata: unknown;
+  try {
+    metadata = parseYaml(match[1] ?? "");
+  } catch {
+    return content;
+  }
+  if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) return content;
+
+  const fields = metadata as Record<string, unknown>;
+  const visibleCopy = ["title", "description", "summary", "caption", "alt"]
+    .map((field) => fields[field])
+    .filter((value): value is string => typeof value === "string");
+  return [...visibleCopy, content.slice(match[0].length)].join("\\n");
+}
+
 export function documentationLanguageViolations(path: string, content: string): string[] {
   if (!isHumanDocumentPath(path)) return [];
   const failures: string[] = [];
@@ -238,7 +257,7 @@ export function documentationLanguageViolations(path: string, content: string): 
   }
   const activeContent = /(?:^|\/)CHANGELOG\.md$/i.test(path)
     ? changelogUnreleasedContent(content)
-    : content;
+    : markdownDocumentContent(content);
   for (const block of markdownProse(activeContent)) {
     const detected = detectNaturalLanguage(block);
     if (detected && detected !== "cmn") {
