@@ -23,6 +23,8 @@ const CONTENT_FILE = /\.(?:txt|csv|tsv)$/i;
 const LOCALIZATION_DIRECTORY = /(^|\/)(?:i18n|locales?|translations?|messages)(\/|$)/i;
 const WORKFLOW = /^\.github\/workflows\/.*\.ya?ml$/i;
 const STRUCTURED_CONFIGURATION = /\.(?:json|ya?ml|toml|ini|properties)$/i;
+const NON_UI_COPY_DATA_PATH =
+  /(?:^|\/)(?:scripts|tests?|__tests__|fixtures|expected|vendor|third_party|third-party|output|node_modules)(?:\/|$)|(?:^|\/)(?:api-catalog|catalog(?:\.generated)?)\.[cm]?[jt]sx?$/i;
 const REGEX_PREFIX_KEYWORDS = new Set([
   "await",
   "case",
@@ -557,7 +559,7 @@ function staticUiCopy(line: string): boolean {
 }
 
 function staticUiFieldCopy(path: string, line: string): boolean {
-  if (!userInterfaceCode(path)) return false;
+  if (NON_UI_COPY_DATA_PATH.test(path)) return false;
   const field =
     /\b(?:ariaLabel|buttonText|copy|description|emptyText|errorMessage|helperText|label|message|placeholder|text|title|tooltip|value)\w*\s*(?::|=)\s*(?:"([^"]+)"|'([^']+)'|\{\s*(['"])([\s\S]*?)\3\s*\})/i.exec(
       line
@@ -727,6 +729,7 @@ function machineTextHasUnsupportedLanguage(line: string): boolean {
   const templateDelimiter = String.fromCharCode(96);
   const testDescriptionPattern = new RegExp(
     "\\b(?:describe|it|test)\\s*\\(\\s*(?:'((?:\\\\.|[^'\\\\])*)'|\\x22((?:\\\\.|[^\\x22\\\\])*)\\x22|" +
+      templateDelimiter +
       "((?:\\\\.|[^" +
       templateDelimiter +
       "\\\\])*)" +
