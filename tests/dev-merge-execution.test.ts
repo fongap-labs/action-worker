@@ -177,6 +177,11 @@ test("queue pilot is limited to plugins and retains independent native protectio
   const pilot = policy.dev_merge_queue_pilot as Record<string, unknown>;
   const disabled = { ...policy, dev_merge_queue_pilot: { ...pilot, repositories: [] } };
   assert.equal(devMergeQueueRule(disabled, "fongap-labs/plugins"), undefined);
+  assert.equal(devMergeQueueRule(closedPolicy, "fongap-labs/plugins"), undefined);
+  assert.equal(
+    devMergePolicyEnabled(closedPolicy, "fongap-labs/plugins", identity.controlRepository),
+    false
+  );
   assert.deepEqual(pilot.repositories, ["fongap-labs/plugins"]);
   const configured = policy;
   const queue = devMergeQueueRule(configured, "fongap-labs/plugins");
