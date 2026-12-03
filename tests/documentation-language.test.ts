@@ -236,7 +236,7 @@ test("engineering language checks classify content by path and executable use", 
     ],
     [
       "scripts/cordis-config-files.spec.ts",
-      "it('finds repository Cordis Loader YAML files', () => {",
+      "it('finds the Cordis Loader YAML files in the repository', () => {",
     ],
     ["scripts/doc-standard.spec.ts", "it('keeps a single canonical Chinese README', () => {"],
     [
