@@ -4,17 +4,17 @@
 
 ## 目标来源
 
-在 `fongap-labs/action-worker` 的 **Settings → Secrets and variables → Actions** 中配置：
+在 `fongap-labs/action-worker` 的 `Settings → Secrets and variables → Actions` 中配置：
 
 | GitHub 范围 | 名称 | 用途 |
 |---|---|---|
-| Repository Secrets | `CLOUDFLARE_API_TOKEN_REPOSITORY` | Cloudflare API 发布和只读盘点 |
-| Repository Secrets | `AIG_INFERENCE_AUTH_KEY_REPOSITORY` | Gateway ↔ Inference Center 认证 |
-| Repository Secrets | `AIG_PERCEPTION_AUTH_KEY_REPOSITORY` | Gateway ↔ Perception Center 认证 |
-| Repository Secrets | `AIG_GENERATION_AUTH_KEY_REPOSITORY` | Gateway ↔ Generation Center 认证 |
-| Repository Variables | `CLOUDFLARE_ACCOUNT_ID_REPOSITORY` | Cloudflare Account ID |
-| Repository Variables | `AIG_PUBLIC_URL`、`AIG_MODELS_CONFIG`、`AIG_POLICIES_CONFIG`、`AIG_TIER1_NODES_01` 等 | 非敏感部署配置、路由与模型清单 |
-| Repository Variables | `AIG_AFFINITY_KV_ID`、`AIG_USAGE_D1_ID`、`AIG_ANALYTICS_DATASET`、`AIG_TRACE_HEAD_SAMPLE_RATE` 等 | Cloudflare 资源标识和观测开关 |
+| 仓库机密 | `CLOUDFLARE_API_TOKEN_REPOSITORY` | Cloudflare API 发布和只读盘点 |
+| 仓库机密 | `AIG_INFERENCE_AUTH_KEY_REPOSITORY` | 网关与推理中心之间的认证 |
+| 仓库机密 | `AIG_PERCEPTION_AUTH_KEY_REPOSITORY` | 网关与感知中心之间的认证 |
+| 仓库机密 | `AIG_GENERATION_AUTH_KEY_REPOSITORY` | 网关与生成中心之间的认证 |
+| 仓库变量 | `CLOUDFLARE_ACCOUNT_ID_REPOSITORY` | Cloudflare 账户标识 |
+| 仓库变量 | `AIG_PUBLIC_URL`、`AIG_MODELS_CONFIG`、`AIG_POLICIES_CONFIG`、`AIG_TIER1_NODES_01` 等 | 非敏感部署配置、路由与模型清单 |
+| 仓库变量 | `AIG_AFFINITY_KV_ID`、`AIG_USAGE_D1_ID`、`AIG_ANALYTICS_DATASET`、`AIG_TRACE_HEAD_SAMPLE_RATE` 等 | Cloudflare 资源标识和观测开关 |
 
 必须从 **Repository** 而非 `ai-gateway-ops` GitHub Environment 创建。此前存放在 Environment 的同名配置不得继续作为可信来源。**任何 Token、Credential、Auth Key 均不得存放 Variables，也不得写入代码。** 如曾作为普通 Variable 进入 Actions 日志，应先吊销并重签真实令牌。
 
