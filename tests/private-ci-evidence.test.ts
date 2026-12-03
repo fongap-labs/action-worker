@@ -691,7 +691,10 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   });
   values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "7".repeat(40) } });
   assert.equal(await verifyTransfer(), false);
-  await assert.rejects(readTransferPlan(reader, repository, prNumber, headSha), /exact approved/);
+  await assert.rejects(
+    readTransferPlan(reader, repository, prNumber, headSha),
+    /exact approved snapshot/
+  );
   values.set(`${root}/pulls/${prNumber}`, pull);
   values.set(`${root}/git/commits/${headSha}`, {
     sha: headSha,

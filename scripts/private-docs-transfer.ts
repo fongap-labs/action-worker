@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { TextDecoder } from "node:util";
+import { parseEntry } from "./changelog-release.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
@@ -122,7 +123,17 @@ function preservesChangelog(base: string, source: string): boolean {
   const next = after[1] ?? "";
   if (!next.endsWith(previous)) return false;
   const additions = next.slice(0, next.length - previous.length).split("\n").filter(Boolean);
-  return additions.length > 0 && additions.every((line) => /^- (新增|修复|维护): .+/.test(line));
+  const policy: unknown = JSON.parse(readFileSync("policies/release.json", "utf8"));
+  const categories = getJsonArray(policy, "changelog_categories");
+  return (
+    additions.length > 0 &&
+    additions.every((line) => {
+      const entry = parseEntry(line);
+      return (
+        entry !== null && entry.attributes.length === 0 && categories.includes(entry.category)
+      );
+    })
+  );
 }
 
 function hasCompletionBridge(value: string): boolean {
