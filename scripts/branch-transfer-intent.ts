@@ -7,7 +7,7 @@ import {
 } from "./ci-scope-receipt.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
-import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
+import { hasApprovedPrivateCiCaller, isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
 import { isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -26,8 +26,8 @@ export type TransferIntent = {
 };
 
 export type TransferPlan =
-  | { kind: "direct"; scope: PrCiScope; title: string }
-  | { kind: "staged" | "noop"; intent: TransferIntent; title: string };
+  | { kind: "direct"; scope: PrCiScope; title: string; privateNative?: true }
+  | { kind: "staged" | "noop"; intent: TransferIntent; title: string; privateNative?: true };
 
 export function sourceBranchOf(target: "main" | "dev"): "main" | "dev" {
   return target === "main" ? "dev" : "main";
@@ -233,11 +233,70 @@ export async function readTransferPlan(
     if (repo.delete_branch_on_merge) {
       throw new CliError("Disable automatic head deletion before private managed transfer.", 75);
     }
+    if (targetBranch !== "main") {
+      throw new CliError("Private transfer requires a reviewed dev-to-main direction.", 75);
+    }
     if (
-      targetBranch !== "main" ||
       !(await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, sourceSha, true))
     ) {
-      throw new CliError("Private transfer requires an exact approved CI caller bootstrap.", 75);
+      if (
+        !(await hasApprovedPrivateCiCaller(reader, repository, baseSha)) ||
+        !(await hasApprovedPrivateCiCaller(reader, repository, sourceSha))
+      ) {
+        throw new CliError(
+          "Private transfer requires an exact approved CI caller on both refs.",
+          75
+        );
+      }
+      if (baseTree === sourceTree) {
+        return {
+          kind: "noop",
+          intent: intent("no-change", baseTree, sourceSha),
+          title,
+          privateNative: true,
+        };
+      }
+      const comparison = await reader.get(`${prefix}/compare/${baseSha}...${sourceSha}`);
+      const scope = await readCurrentTransferScope(reader, repository, prNumber, sourceSha);
+      if (
+        !scope ||
+        scope.baseSha !== baseSha ||
+        pull.mergeable !== true ||
+        pull.mergeable_state === "dirty"
+      ) {
+        throw new CliError("Private transfer needs a clean, exact native CI snapshot.", 75);
+      }
+      const integratedTree = mergeTree(
+        scope,
+        await reader.get(`${prefix}/git/commits/${scope.mergeSha}`)
+      );
+      if (integratedTree !== sourceTree) {
+        throw new CliError("Private transfer snapshot must equal the reviewed development tree.", 75);
+      }
+      if (isAncestorComparison(comparison, baseSha)) {
+        return { kind: "direct", scope, title, privateNative: true };
+      }
+      if (
+        !isJsonRecord(comparison) ||
+        comparison.status !== "diverged" ||
+        getJsonNumber(comparison, "ahead_by") < 1 ||
+        getJsonNumber(comparison, "behind_by") < 1
+      ) {
+        throw new CliError("Private transfer ancestry is not verified.", 75);
+      }
+      const anchor = await findSourceTreeAnchor(reader, repository, sourceSha, baseTree);
+      if (!anchor) {
+        throw new CliError(
+          "Private transfer lacks a verified development baseline for the target.",
+          75
+        );
+      }
+      return {
+        kind: "staged",
+        intent: intent("source-tree", sourceTree, anchor),
+        title,
+        privateNative: true,
+      };
     }
     const commit = await reader.get(`${prefix}/git/commits/${sourceSha}`);
     const parent =

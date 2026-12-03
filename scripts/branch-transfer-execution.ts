@@ -34,6 +34,7 @@ import { getJsonNumber, getJsonString, isJsonRecord, statusAwareReader } from ".
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
 import { squashManagedPull } from "./managed-pr-squash.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
+import { fetchAndVerifyPrivateCiForPull } from "./private-ci-evidence.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { takeProtectionReadToken, withProtectionReads } from "./protection-read-scope.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
@@ -336,8 +337,8 @@ async function main(): Promise<void> {
       75
     );
   }
-  const isPrivateBootstrap = repo.private === true;
-  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap);
+  const isPrivateTransfer = repo.private === true;
+  await requireLiveProtection(reader, repository, controlRepository, isPrivateTransfer);
   const originalPr = stagingRef ? Number(process.env.TRANSFER_ORIGINAL_PR ?? "") : prNumber;
   const originalHead = stagingRef ? (process.env.TRANSFER_ORIGINAL_HEAD ?? "") : headSha;
   const originalSnapshot = stagingRef ? (process.env.TRANSFER_ORIGINAL_SNAPSHOT ?? "") : snapshot;
@@ -363,10 +364,12 @@ async function main(): Promise<void> {
   let stagedIntent: TransferIntent | undefined;
   let observed: PrCiScope | undefined;
   let originalTitle = "";
-  if (stage === "prepare" || stagingRef || isPrivateBootstrap) {
+  let nativePrivateScope: PrCiScope | undefined;
+  if (stage === "prepare" || stagingRef || isPrivateTransfer) {
     const plan = await requireOriginalPlan();
     if (
-      isPrivateBootstrap &&
+      isPrivateTransfer &&
+      !plan.privateNative &&
       plan.kind !== "direct" &&
       (plan.kind !== "staged" || plan.intent.mode !== "source-tree")
     ) {
@@ -387,6 +390,38 @@ async function main(): Promise<void> {
         "The protected source is already represented in the target. Neither branch was changed.",
       ]);
       return;
+    }
+    if (plan.privateNative) {
+      const sourceScope =
+        plan.kind === "direct"
+          ? plan.scope
+          : await readCurrentTransferScope(reader, repository, originalPr, originalHead);
+      if (!sourceScope || sourceScope.baseSha !== original.baseSha) {
+        throw new CliError("Native private transfer evidence scope changed.", 75);
+      }
+      const sourceTree = transferSnapshotTree(
+        sourceScope,
+        await reader.get(`repos/${repository}/git/commits/${sourceScope.mergeSha}`)
+      );
+      if (plan.kind === "staged" && sourceTree !== plan.intent.treeSha) {
+        throw new CliError("Native private CI does not cover the staged transfer tree.", 75);
+      }
+      const capabilities = await resolveCiCapabilities(
+        repository,
+        sourceScope.baseSha,
+        controlToken,
+        true
+      );
+      const proof = await fetchAndVerifyPrivateCiForPull(reader, {
+        ...sourceScope,
+        targetBranch: "main",
+        linuxShards: capabilities.linux_shards,
+        hasWindows: capabilities.has_windows,
+      });
+      if ("bootstrap" in proof) {
+        throw new CliError("Regular private transfer requires completed native CI.", 75);
+      }
+      nativePrivateScope = sourceScope;
     }
     if (stage === "prepare" && !isConfirmed) {
       await appendLines(process.env.GITHUB_STEP_SUMMARY, [
@@ -441,6 +476,19 @@ async function main(): Promise<void> {
     throw new CliError("Transfer snapshot changed; a new manual authorization is required.", 75);
   }
   await requireEquivalentTransferSnapshot(reader, scope, observed);
+  if (nativePrivateScope) {
+    const prefix = `repos/${repository}/git/commits/`;
+    const [source, target] = await Promise.all([
+      reader.get(prefix + nativePrivateScope.mergeSha),
+      reader.get(prefix + scope.mergeSha),
+    ]);
+    if (
+      nativePrivateScope.baseSha !== scope.baseSha ||
+      transferSnapshotTree(nativePrivateScope, source) !== transferSnapshotTree(scope, target)
+    ) {
+      throw new CliError("Authorized private transfer tree differs from native CI evidence.", 75);
+    }
+  }
   const pullPath = `repos/${repository}/pulls/${prNumber}`;
   const pull = await reader.get(pullPath);
   const title = assertTransferReady(scope, snapshot, pull, titleFingerprint, stagingRef);
@@ -479,7 +527,7 @@ async function main(): Promise<void> {
   }
 
   if (stage === "prepare") {
-    if (isPrivateBootstrap) {
+    if (isPrivateTransfer) {
       await appendLines(process.env.GITHUB_OUTPUT, [
         `repository=${repository}`,
         `owner=${repository.split("/")[0]}`,
@@ -495,7 +543,7 @@ async function main(): Promise<void> {
         `original_pr=${originalPr}`,
         `original_head=${originalHead}`,
         `original_snapshot=${originalSnapshot}`,
-        "is_private_bootstrap=true",
+        "is_private_transfer=true",
       ]);
       return;
     }
@@ -531,7 +579,7 @@ async function main(): Promise<void> {
         `original_head=${originalHead}`,
         `original_snapshot=${originalSnapshot}`,
         `control_ref=${controlRef}`,
-        "is_private_bootstrap=false",
+        "is_private_transfer=false",
         `has_windows=${capabilities.has_windows}`,
         `linux_shards=${JSON.stringify(capabilities.linux_shards)}`,
       ]);
@@ -554,12 +602,12 @@ async function main(): Promise<void> {
   }
 
   if (
-    !(isPrivateBootstrap
-      ? process.env.TRANSFER_PRIVATE_BOOTSTRAP === "true" &&
+    !(isPrivateTransfer
+      ? process.env.TRANSFER_PRIVATE_TRANSFER === "true" &&
         process.env.TRANSFER_LINUX_RESULT === "skipped" &&
         process.env.TRANSFER_GOVERNANCE_RESULT === "skipped" &&
         process.env.TRANSFER_WINDOWS_RESULT === "skipped"
-      : process.env.TRANSFER_PRIVATE_BOOTSTRAP === "false" &&
+      : process.env.TRANSFER_PRIVATE_TRANSFER === "false" &&
         requiredCiJobsPassed(
           process.env.TRANSFER_LINUX_RESULT ?? "",
           process.env.TRANSFER_GOVERNANCE_RESULT ?? "",
@@ -585,7 +633,7 @@ async function main(): Promise<void> {
     );
   const requireCurrent = async (): Promise<PrCiScope> => {
     await requireStagingProof();
-    if (isPrivateBootstrap) await requireOriginalPlan();
+    if (isPrivateTransfer) await requireOriginalPlan();
     const current = stagingRef
       ? await readCurrentStagedTransferScope(reader, repository, prNumber, headSha, stagingRef)
       : await readCurrentTransferScope(reader, repository, prNumber, headSha);

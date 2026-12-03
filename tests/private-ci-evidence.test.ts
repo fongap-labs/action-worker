@@ -691,7 +691,46 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   });
   values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "7".repeat(40) } });
   assert.equal(await verifyTransfer(), false);
-  await assert.rejects(readTransferPlan(reader, repository, prNumber, headSha), /exact approved/);
+  await assert.rejects(readTransferPlan(reader, repository, prNumber, headSha));
+  // A normal private promotion has an approved caller on both refs and a
+  // clean native CI snapshot, without qualifying for the bootstrap exception.
+  values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "7".repeat(40) } });
+  values.set(`${root}/git/commits/${headSha}`, {
+    sha: headSha,
+    tree: { sha: treeSha },
+    parents: [{ sha: equivalentParent }],
+  });
+  values.set(`${root}/compare/${baseSha}...${headSha}`, {
+    status: "ahead",
+    ahead_by: 2,
+    behind_by: 0,
+    merge_base_commit: { sha: baseSha },
+  });
+  values.set(`${root}/pulls/${prNumber}`, {
+    ...transferPull,
+    title: "chore(sync): promote reviewed development changes",
+    draft: false,
+    mergeable: true,
+    mergeable_state: "clean",
+  });
+  values.set(`${root}/git/ref/pull/${prNumber}/merge`, { object: { sha: mergeSha } });
+  values.set(`${root}/git/commits/${mergeSha}`, {
+    sha: mergeSha,
+    tree: { sha: treeSha },
+    parents: [{ sha: baseSha }, { sha: headSha }],
+  });
+  const native = await readTransferPlan(reader, repository, prNumber, headSha);
+  assert.equal(native.kind, "direct");
+  assert.equal(native.privateNative, true);
+  values.set(`${root}/git/commits/${mergeSha}`, {
+    sha: mergeSha,
+    tree: { sha: "6".repeat(40) },
+    parents: [{ sha: baseSha }, { sha: headSha }],
+  });
+  await assert.rejects(
+    readTransferPlan(reader, repository, prNumber, headSha),
+    /must equal the reviewed development tree/
+  );
   values.set(`${root}/pulls/${prNumber}`, pull);
   values.set(`${root}/git/commits/${headSha}`, {
     sha: headSha,
