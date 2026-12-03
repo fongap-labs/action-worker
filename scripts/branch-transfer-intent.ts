@@ -8,6 +8,7 @@ import {
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
+import { verifyPrivateDocsTransfer } from "./private-docs-transfer.ts";
 import { isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -22,7 +23,7 @@ export type TransferIntent = {
   sourceSha: string;
   treeSha: string;
   basisSha: string;
-  mode: "source-tree" | "merge-tree" | "no-change";
+  mode: "source-tree" | "merge-tree" | "private-docs-tree" | "no-change";
 };
 
 export type TransferPlan =
@@ -40,7 +41,10 @@ export function validateTransferIntent(value: unknown): TransferIntent {
     !Number.isSafeInteger(value.prNumber) ||
     getJsonNumber(value, "prNumber") < 1 ||
     (value.targetBranch !== "main" && value.targetBranch !== "dev") ||
-    (value.mode !== "source-tree" && value.mode !== "merge-tree" && value.mode !== "no-change") ||
+    (value.mode !== "source-tree" &&
+      value.mode !== "merge-tree" &&
+      value.mode !== "private-docs-tree" &&
+      value.mode !== "no-change") ||
     !["baseSha", "sourceSha", "treeSha", "basisSha"].every((key) =>
       shaPattern.test(getJsonString(value, key))
     )
@@ -233,11 +237,16 @@ export async function readTransferPlan(
     if (repo.delete_branch_on_merge) {
       throw new CliError("Disable automatic head deletion before private managed transfer.", 75);
     }
-    if (
-      targetBranch !== "main" ||
-      !(await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, sourceSha, true))
-    ) {
-      throw new CliError("Private transfer requires an exact approved CI caller bootstrap.", 75);
+    if (targetBranch !== "main") {
+      throw new CliError("Private governance transfer must target main.", 75);
+    }
+    if (!(await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, sourceSha, true))) {
+      const comparison = await reader.get(`${prefix}/compare/${baseSha}...${sourceSha}`);
+      const ancestor = isJsonRecord(comparison) ? getJsonString(comparison.merge_base_commit, "sha") : "";
+      const candidate = intent("private-docs-tree", sourceTree, ancestor);
+      await verifyIntentObjects(reader, candidate);
+      await verifyPrivateDocsTransfer(reader, repository, baseSha, sourceSha, ancestor, true);
+      return { kind: "staged", intent: candidate, title };
     }
     const commit = await reader.get(`${prefix}/git/commits/${sourceSha}`);
     const parent =
@@ -373,6 +382,11 @@ export async function verifyIntentObjects(
         75
       );
     }
+  } else if (value.mode === "private-docs-tree") {
+    if (value.targetBranch !== "main" || sourceTree !== value.treeSha) {
+      throw new CliError("Private governance transfer must use the exact source tree.", 75);
+    }
+    await verifyPrivateDocsTransfer(reader, value.repository, value.baseSha, value.sourceSha, value.basisSha);
   } else if (value.mode === "merge-tree") {
     if (
       mergeTree(

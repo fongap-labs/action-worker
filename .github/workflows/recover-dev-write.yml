@@ -9,14 +9,9 @@ on:
         type: boolean
         default: false
       recovery_id:
-        description: Select the fixed recovery record
+        description: Fixed recovery record ID or approved-bridge:<repository>:<incident>
         required: true
-        type: choice
-        default: delta-127
-        options:
-          - delta-127
-          - app-source-244
-          - app-source-247
+        type: string
 
 permissions: {}
 
@@ -42,7 +37,7 @@ jobs:
   recover:
     if: github.ref == 'refs/heads/main' && inputs.confirm == true
     needs: authorize
-    name: Recover approved Delta dev write
+    name: Recover approved development write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   ciEvidenceWorkflowPaths,
   hasVerifiedCiEvidence,
@@ -19,6 +20,8 @@ import {
 } from "./github-api.ts";
 import { assertNoOpenManagedWriteIncidents, incidentTitle } from "./main-write-incidents.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
+import { verifyApprovedBridgeWrite } from "./private-docs-transfer.ts";
+import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
   latestAttestedStatus,
@@ -630,6 +633,74 @@ async function publishRecoveredDevWriteGuard(
   console.log(`Recovered Dev Write Guard for ${repository}: ${writeSha}`);
 }
 
+async function recoverApprovedBridge(
+  reader: { get(path: string): Promise<unknown> },
+  recoveryId: string,
+  controlRepository: string,
+  runUrl: string,
+  statusToken: string
+): Promise<void> {
+  const match = /^approved-bridge:([A-Za-z0-9_.-]+):([1-9][0-9]*)$/.exec(recoveryId);
+  if (!match?.[1] || !match[2]) throw new CliError("Invalid approved bridge recovery identity.", 65);
+  const repository = `${controlRepository.split("/")[0]}/${match[1]}`;
+  const incidentNumber = Number(match[2]);
+  if (!Number.isSafeInteger(incidentNumber)) throw new CliError("Invalid incident number.", 65);
+  validateRepositoryCapability(repository, JSON.parse(readRepositoryPolicyText()), "pr");
+  if (!isDevEnabled(readBranchPolicy(), repository)) {
+    throw new CliError("Development is disabled for this repository.", 75);
+  }
+  const prefix = `repos/${repository}`;
+  const repo = await reader.get(prefix);
+  const branch = await reader.get(`${prefix}/branches/dev`);
+  const writeSha = isJsonRecord(branch) ? getJsonString(branch.commit, "sha") : "";
+  if (
+    !isJsonRecord(repo) ||
+    repo.private !== true ||
+    repo.default_branch !== "main" ||
+    repo.full_name !== repository ||
+    !shaPattern.test(writeSha)
+  ) {
+    throw new CliError("Bridge recovery requires the current managed private dev branch.", 75);
+  }
+  const statuses = await reader.get(`${prefix}/commits/${writeSha}/status`);
+  const failure = latestAttestedStatus(statuses, { repository, sha: writeSha, context: "Dev Write Guard" });
+  const auditRunId = trustedControlRunId(getJsonString(failure, "target_url"), controlRepository);
+  if (failure?.state !== "failure" || !auditRunId || statusRunAttempt(failure) !== 1) {
+    throw new CliError("Bridge recovery requires an attested failed development audit.", 75);
+  }
+  const audit = await reader.get(`repos/${controlRepository}/actions/runs/${auditRunId}`);
+  if (
+    !isJsonRecord(audit) ||
+    audit.id !== auditRunId ||
+    getJsonString(audit.repository, "full_name") !== controlRepository ||
+    audit.path !== ".github/workflows/intake.yml" ||
+    audit.head_branch !== "main" ||
+    audit.run_attempt !== 1 ||
+    audit.status !== "completed" ||
+    audit.conclusion !== "success"
+  ) {
+    throw new CliError("Bridge recovery audit publisher is not verified.", 75);
+  }
+  await verifyBaselineIncidentApproval(reader, {
+    repository,
+    write_sha: writeSha,
+    incident_number: incidentNumber,
+    incident_audit_run_id: auditRunId,
+  });
+  const commit = await reader.get(`${prefix}/git/commits/${writeSha}`);
+  const baseSha = isJsonRecord(commit) && Array.isArray(commit.parents) && commit.parents.length === 1
+    ? getJsonString(commit.parents[0], "sha")
+    : "";
+  if (!shaPattern.test(baseSha)) throw new CliError("Bridge recovery parent is invalid.", 75);
+  await assertTrustedDevWrite(reader, repository, baseSha, controlRepository);
+  await verifyApprovedBridgeWrite(reader, repository, baseSha, writeSha);
+  const current = await reader.get(`${prefix}/branches/dev`);
+  if (!isJsonRecord(current) || getJsonString(current.commit, "sha") !== writeSha) {
+    throw new CliError("Development branch changed during bridge recovery.", 75);
+  }
+  await publishRecoveredDevWriteGuard(reader, repository, writeSha, `baseline-v1=${writeSha}`, runUrl, statusToken);
+}
+
 async function main(): Promise<void> {
   const controlRepository = process.env.GITHUB_REPOSITORY ?? "";
   if (
@@ -648,25 +719,6 @@ async function main(): Promise<void> {
     throw new CliError("Invalid dev write recovery publisher.", 65);
   }
   const recoveryId = process.env.DEV_WRITE_RECOVERY_ID ?? "";
-  const recovery = recoveryPolicy(recoveryId);
-  const recoveryMode = getJsonString(recovery, "mode");
-  const repository = getJsonString(recovery, "repository");
-  const writeSha = getJsonString(recovery, "write_sha");
-  const baseSha = getJsonString(recovery, "base_sha");
-  const headSha = getJsonString(recovery, "head_sha");
-  const mergeSha = getJsonString(recovery, "merge_sha");
-  const prNumber = getJsonNumber(recovery, "pr_number");
-  const ciRunId = getJsonNumber(recovery, "ci_run_id");
-  const gateRunId = getJsonNumber(recovery, "gate_run_id");
-  if (
-    !repositoryPattern.test(repository) ||
-    !["baseline", "merged-write"].includes(recoveryMode) ||
-    ![writeSha, baseSha, headSha, mergeSha].every((sha) => shaPattern.test(sha)) ||
-    ![prNumber, ciRunId, gateRunId].every((value) => Number.isSafeInteger(value) && value > 0)
-  ) {
-    throw new CliError("Invalid fixed dev write recovery identity.", 65);
-  }
-
   const statusToken = requireToken("status");
   const reader = statusAwareReader(
     process.env.GITHUB_API_URL ?? "https://api.github.com",
@@ -686,6 +738,29 @@ async function main(): Promise<void> {
   ) {
     throw new CliError("Recovery must run once from the protected Action Worker main branch.", 65);
   }
+  if (recoveryId.startsWith("approved-bridge:")) {
+    await recoverApprovedBridge(reader, recoveryId, controlRepository, runUrl, statusToken);
+    return;
+  }
+  const recovery = recoveryPolicy(recoveryId);
+  const recoveryMode = getJsonString(recovery, "mode");
+  const repository = getJsonString(recovery, "repository");
+  const writeSha = getJsonString(recovery, "write_sha");
+  const baseSha = getJsonString(recovery, "base_sha");
+  const headSha = getJsonString(recovery, "head_sha");
+  const mergeSha = getJsonString(recovery, "merge_sha");
+  const prNumber = getJsonNumber(recovery, "pr_number");
+  const ciRunId = getJsonNumber(recovery, "ci_run_id");
+  const gateRunId = getJsonNumber(recovery, "gate_run_id");
+  if (
+    !repositoryPattern.test(repository) ||
+    !["baseline", "merged-write"].includes(recoveryMode) ||
+    ![writeSha, baseSha, headSha, mergeSha].every((sha) => shaPattern.test(sha)) ||
+    ![prNumber, ciRunId, gateRunId].every((value) => Number.isSafeInteger(value) && value > 0)
+  ) {
+    throw new CliError("Invalid fixed dev write recovery identity.", 65);
+  }
+
   if (recoveryMode === "baseline") {
     const privateCiRunId = getJsonNumber(recovery, "private_ci_run_id");
     if (!Number.isSafeInteger(privateCiRunId) || privateCiRunId < 1) {
