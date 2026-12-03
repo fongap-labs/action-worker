@@ -137,7 +137,7 @@ test("managed transfers never enter ordinary governance", () => {
   }
   assert.equal(
     isGovernedPullDirection({ head: { ref: "fix/example" }, base: { ref: "next" } }, "next"),
-    false
+    true
   );
 });
 

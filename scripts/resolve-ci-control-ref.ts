@@ -60,7 +60,7 @@ export function resolveCiControlDecision(
   ) {
     throw new CliError("PR is outside the admitted main CI branch direction.", 75);
   }
-  if (targetBranch === "dev" && headRepo !== repository) {
+  if (targetBranch !== "main" && headRepo !== repository) {
     throw new CliError("Dev CI requires a same-repository task branch.", 75);
   }
   const baseSha = getJsonString(base, "sha");

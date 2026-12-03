@@ -31,7 +31,7 @@ export function prCiScopeDescription(scope: PrCiScope): string {
     !repositoryPattern.test(scope.repository) ||
     !Number.isSafeInteger(scope.prNumber) ||
     scope.prNumber < 1 ||
-    !["main", "dev"].includes(scope.targetBranch) ||
+    !["main", "dev", "next"].includes(scope.targetBranch) ||
     ![scope.baseSha, scope.headSha, scope.mergeSha].every((sha) => shaPattern.test(sha))
   ) {
     throw new CliError("Invalid PR CI snapshot scope.", 65);
@@ -72,7 +72,7 @@ export async function readCurrentPrCiScope(
 ): Promise<PrCiScope | undefined> {
   return readPrSnapshot(reader, repository, prNumber, headSha, (pull) => {
     if (!isGovernedPullDirection(pull, targetBranch)) return false;
-    if (targetBranch !== "dev") return true;
+    if (targetBranch === "main") return true;
     return isJsonRecord(pull.head) && getJsonString(pull.head.repo, "full_name") === repository;
   });
 }
