@@ -120,7 +120,15 @@ export function mergeGroupRunIdentity(repository: string, run: unknown) {
 export async function verifyMergeGroupSnapshot(
   reader: { get(path: string): Promise<unknown> },
   approved: PrCiScope,
-  group: MergeGroupSnapshot
+  group: MergeGroupSnapshot,
+  readCurrent = () =>
+    readCurrentPrCiScope(
+      reader,
+      approved.repository,
+      approved.prNumber,
+      approved.headSha,
+      approved.targetBranch
+    )
 ): Promise<boolean> {
   const expected = prCiScopeDescription(approved);
   const refPrefix = `refs/heads/gh-readonly-queue/${approved.targetBranch}/pr-${approved.prNumber}-`;
@@ -135,13 +143,7 @@ export async function verifyMergeGroupSnapshot(
     return false;
   }
   const prefix = `repos/${approved.repository}`;
-  const scope = await readCurrentPrCiScope(
-    reader,
-    approved.repository,
-    approved.prNumber,
-    approved.headSha,
-    approved.targetBranch
-  );
+  const scope = await readCurrent();
   if (!scope || prCiScopeDescription(scope) !== expected) return false;
   const refPath = `${prefix}/git/ref/${group.headRef.slice("refs/".length)}`;
   const queueRef = await getGithubJsonIfExists(refPath, (path) => reader.get(path));
@@ -170,13 +172,7 @@ export async function verifyMergeGroupSnapshot(
   ) {
     return false;
   }
-  const current = await readCurrentPrCiScope(
-    reader,
-    approved.repository,
-    approved.prNumber,
-    approved.headSha,
-    approved.targetBranch
-  );
+  const current = await readCurrent();
   const currentRef = await getGithubJsonIfExists(refPath, (path) => reader.get(path));
   return (
     !!current &&
@@ -191,7 +187,8 @@ export async function verifyMergeGroupRun(
   reader: { get(path: string): Promise<unknown> },
   approved: PrCiScope,
   run: unknown,
-  approvedBridge: string
+  approvedBridge: string,
+  readCurrent?: () => Promise<PrCiScope | undefined>
 ): Promise<MergeGroupSnapshot | undefined> {
   const identity = mergeGroupRunIdentity(approved.repository, run);
   if (
@@ -212,7 +209,7 @@ export async function verifyMergeGroupRun(
     (path) => reader.get(path)
   );
   if (workflow === undefined || decodeGithubContent(workflow) !== approvedBridge) return undefined;
-  return (await verifyMergeGroupSnapshot(reader, approved, group)) ? group : undefined;
+  return (await verifyMergeGroupSnapshot(reader, approved, group, readCurrent)) ? group : undefined;
 }
 
 export async function readCurrentTransferScope(

@@ -173,13 +173,17 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
   );
 });
 
-test("queue pilot is opt-in and retains independent native protection", () => {
+test("queue pilot is limited to plugins and retains independent native protection", () => {
   const pilot = policy.dev_merge_queue_pilot as Record<string, unknown>;
-  assert.equal(devMergeQueueRule(policy, "fongap-labs/plugins"), undefined);
-  const configured = {
-    ...policy,
-    dev_merge_queue_pilot: { ...pilot, repositories: ["fongap-labs/plugins"] },
-  };
+  const disabled = { ...policy, dev_merge_queue_pilot: { ...pilot, repositories: [] } };
+  assert.equal(devMergeQueueRule(disabled, "fongap-labs/plugins"), undefined);
+  assert.equal(devMergeQueueRule(closedPolicy, "fongap-labs/plugins"), undefined);
+  assert.equal(
+    devMergePolicyEnabled(closedPolicy, "fongap-labs/plugins", identity.controlRepository),
+    false
+  );
+  assert.deepEqual(pilot.repositories, ["fongap-labs/plugins"]);
+  const configured = policy;
   const queue = devMergeQueueRule(configured, "fongap-labs/plugins");
   const rules = managedRepositoryRulesets(
     configured,
@@ -191,6 +195,10 @@ test("queue pilot is opt-in and retains independent native protection", () => {
   assert.equal(protectedMergeRuleset(dev, "dev", false, queue), true);
   assert.equal(protectedMergeRuleset(dev, "dev"), false);
   assert.equal(devMergeQueueRule(configured, "fongap-labs/delta"), undefined);
+  assert.equal(
+    devMergePolicyEnabled(configured, "fongap-labs/plugins", identity.controlRepository),
+    true
+  );
 });
 
 test("queue admission is not merge success and unverified groups cannot pass", async () => {

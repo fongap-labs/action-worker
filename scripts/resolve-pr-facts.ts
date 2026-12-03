@@ -163,7 +163,7 @@ export async function fetchPullFacts(
   }
   const baseSha = resolvePullDiffBaseSha(base, repository);
   if (targetBranch === "next" && (!isJsonRecord(base.repo) || base.repo.private !== false)) {
-    throw new CliError("Next CI requires a public repository.", 77);
+    throw new CliError("Next CI needs a public repo.", 77);
   }
   if (
     targetBranch === "dev" &&

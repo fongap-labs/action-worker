@@ -844,6 +844,17 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
       },
     };
     assert.equal(await verifyMergeGroupSnapshot(reader, approved, group), true);
+    assert.equal(
+      await verifyMergeGroupSnapshot(reader, approved, group, async () => approved),
+      true
+    );
+    assert.equal(
+      await verifyMergeGroupSnapshot(reader, approved, group, async () => ({
+        ...approved,
+        baseSha: "f".repeat(40),
+      })),
+      false
+    );
     const run = {
       id: 42,
       event: "merge_group",
