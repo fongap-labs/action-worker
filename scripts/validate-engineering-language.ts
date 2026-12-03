@@ -22,6 +22,25 @@ const HUMAN_DOCUMENT = /\.(?:md|mdx|markdown)$/i;
 const CONTENT_FILE = /\.(?:txt|csv|tsv)$/i;
 const LOCALIZATION_DIRECTORY = /(^|\/)(?:i18n|locales?|translations?|messages)(\/|$)/i;
 const WORKFLOW = /^\.github\/workflows\/.*\.ya?ml$/i;
+const STRUCTURED_CONFIGURATION = /\.(?:json|ya?ml|toml|ini|properties)$/i;
+const NON_UI_COPY_DATA_PATH =
+  /(?:^|\/)(?:scripts|tests?|__tests__|fixtures|expected|snapshots?|golden|baselines?|vendor|third_party|third-party|output|node_modules)(?:\/|$)|(?:^|\/)(?:api-catalog|catalog(?:\.generated)?)\.[cm]?[jt]sx?$|\.(?:spec|test)\.[cm]?[jt]sx?$/i;
+const REGEX_PREFIX_KEYWORDS = new Set([
+  "await",
+  "case",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
 // Minified third-party bundles are not authored engineering text; their built-in strings (for example
 // a charting library's Chinese locale) cannot be changed by the repository that vendors them.
 const MINIFIED_BUNDLE = /\.min\.(?:js|css)$/i;
@@ -540,7 +559,7 @@ function staticUiCopy(line: string): boolean {
 }
 
 function staticUiFieldCopy(path: string, line: string): boolean {
-  if (/(?:^|\/)(?:tests?|__tests__|fixtures|expected)\//i.test(path)) return false;
+  if (NON_UI_COPY_DATA_PATH.test(path)) return false;
   const field =
     /\b(?:ariaLabel|buttonText|copy|description|emptyText|errorMessage|helperText|label|message|placeholder|text|title|tooltip|value)\w*\s*(?::|=)\s*(?:"([^"]+)"|'([^']+)'|\{\s*(['"])([\s\S]*?)\3\s*\})/i.exec(
       line
@@ -561,7 +580,8 @@ function userInterfaceCode(path: string): boolean {
         path
       ) &&
         /\.[cm]?[jt]sx?$/i.test(path))) &&
-    !/(?:^|\/)(?:tests?|__tests__|fixtures|expected)\//i.test(path)
+    !/(?:^|\/)(?:tests?|__tests__|fixtures|expected)\//i.test(path) &&
+    !/\.(?:spec|test)\.[cm]?[jt]sx?$/i.test(path)
   );
 }
 
@@ -570,6 +590,106 @@ function stripQuotedStrings(line: string): string {
     .replace(/"(?:\\.|[^"\\])*"/g, '""')
     .replace(/'(?:\\.|[^'\\])*'/g, "''")
     .replace(/`(?:\\.|[^`\\])*`/g, "``");
+}
+
+function stripCodeLiterals(line: string, shouldStripRegularExpressions = true): string {
+  let result = "";
+  let index = 0;
+  let previousToken = "";
+  let previousSignificant = "";
+
+  while (index < line.length) {
+    const character = line[index] ?? "";
+    const nextCharacter = line[index + 1] ?? "";
+
+    if (character === "/" && (nextCharacter === "/" || nextCharacter === "*")) {
+      result += line.slice(index);
+      break;
+    }
+
+    if (character === "'" || character === '"' || character.charCodeAt(0) === 96) {
+      let cursor = index + 1;
+      while (cursor < line.length) {
+        if (line[cursor] === "\\") {
+          cursor += 2;
+          continue;
+        }
+        if (line[cursor] === character) {
+          cursor += 1;
+          break;
+        }
+        cursor += 1;
+      }
+      result += " ";
+      index = cursor;
+      previousToken = "literal";
+      previousSignificant = "x";
+      continue;
+    }
+
+    const canStartRegularExpression =
+      previousSignificant === "" ||
+      /[([{,:;=!?&|+*%^~<>-]/.test(previousSignificant) ||
+      REGEX_PREFIX_KEYWORDS.has(previousToken);
+    if (character === "/" && canStartRegularExpression && shouldStripRegularExpressions) {
+      let cursor = index + 1;
+      let isInCharacterClass = false;
+      let isEscaped = false;
+      while (cursor < line.length) {
+        const current = line[cursor] ?? "";
+        if (isEscaped) {
+          isEscaped = false;
+        } else if (current === "\\") {
+          isEscaped = true;
+        } else if (current === "[" && !isInCharacterClass) {
+          isInCharacterClass = true;
+        } else if (current === "]" && isInCharacterClass) {
+          isInCharacterClass = false;
+        } else if (current === "/" && !isInCharacterClass) {
+          cursor += 1;
+          while (/[a-z]/i.test(line[cursor] ?? "")) cursor += 1;
+          break;
+        } else if (current === "\n" || current === "\r") {
+          break;
+        }
+        cursor += 1;
+      }
+      if (cursor > index + 1 && line[cursor - 1] !== "\n" && line[cursor - 1] !== "\r") {
+        result += " ";
+        index = cursor;
+        previousToken = "literal";
+        previousSignificant = "x";
+        continue;
+      }
+    }
+
+    if (/[A-Za-z_$]/.test(character)) {
+      let cursor = index + 1;
+      while (/[\w$]/.test(line[cursor] ?? "")) cursor += 1;
+      const token = line.slice(index, cursor);
+      result += token;
+      previousToken = token;
+      previousSignificant = token.at(-1) ?? "";
+      index = cursor;
+      continue;
+    }
+
+    result += /\s/.test(character) ? " " : character;
+    if (!/\s/.test(character)) {
+      previousToken = "";
+      previousSignificant = character;
+    }
+    index += 1;
+  }
+  return result;
+}
+
+function hasConfigurationKeyViolation(path: string, line: string): boolean {
+  const isSourceCode = /\.[cm]?[jt]sx?$/i.test(path);
+  if (NON_UI_COPY_DATA_PATH.test(path) || (!isSourceCode && !STRUCTURED_CONFIGURATION.test(path))) {
+    return false;
+  }
+  return QUOTED_CONFIG_KEY.test(line) || CONFIG_KEY.test(stripQuotedStrings(line));
 }
 
 function quotedStringValues(line: string): string[] {
@@ -596,14 +716,24 @@ function engineeringCommentText(path: string, line: string): string {
 }
 
 function machineTextHasUnsupportedLanguage(line: string): boolean {
+  const executable = stripCodeLiterals(line).replace(/\/\*.*?(?:\*\/|$)|\/\/.*$/g, "");
   const outputs =
-    /\b(?:console\.(?:log|error|warn|info|debug)|logger\w*|log\w*\s*\(|throw\s+new\s+\w*Error|new\s+\w*Error\s*\(|raise\s+\w*Error|logging\.|print\s*\()/i.test(
-      line
+    /\b(?:console\.(?:log|error|warn|info|debug)\s*\(|(?:[A-Za-z_$][\w$]*\.)*logger\w*(?:\.(?:log|error|warn|info|debug))?\s*\(|log\w*\s*\(|throw\s+new\s+\w*Error\b|new\s+\w*Error\s*\(|raise\s+\w*Error\b|logging\.\w+\s*\(|print\s*\()/i.test(
+      executable
     );
-  const testDescription =
-    /\b(?:describe|it|test)\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/i.exec(
-      line
-    );
+  const testCall = /\b(?:describe|it|test)\s*\(/i.test(executable);
+  const templateDelimiter = String.fromCharCode(96);
+  const testDescriptionPattern = new RegExp(
+    "\\b(?:describe|it|test)\\s*\\(\\s*(?:'((?:\\\\.|[^'\\\\])*)'|\\x22((?:\\\\.|[^\\x22\\\\])*)\\x22|" +
+      templateDelimiter +
+      "((?:\\\\.|[^" +
+      templateDelimiter +
+      "\\\\])*)" +
+      templateDelimiter +
+      ")",
+    "i"
+  );
+  const testDescription = testCall ? testDescriptionPattern.exec(line) : null;
   const values = outputs
     ? quotedStringValues(line)
     : testDescription
@@ -611,7 +741,6 @@ function machineTextHasUnsupportedLanguage(line: string): boolean {
       : [];
   return values.some((value) => containsHan(value) || hasNonEnglishEngineeringProse(value));
 }
-
 export type HtmlCommentState = { inComment: false } | { inComment: true; kind: "html" | "hugo" };
 
 const NO_HTML_COMMENT: HtmlCommentState = { inComment: false };
@@ -762,13 +891,13 @@ export function engineeringLineViolation(
   if (/(?:\.spec|\.test)\.[cm]?[jt]sx?$/i.test(path)) {
     line = line.replace(/(\.toMatch\(\s*)\/(?:\\.|[^/\\])+\/[a-z]*(\s*\))/g, '$1""$2');
   }
-  if (QUOTED_CONFIG_KEY.test(line) || CONFIG_KEY.test(stripQuotedStrings(line))) {
+  if (hasConfigurationKeyViolation(path, line)) {
     return "Configuration keys must use English.";
   }
   if (machineTextHasUnsupportedLanguage(line)) {
     return "Logs, errors, and test descriptions must use English.";
   }
-  const engineeringText = stripQuotedStrings(line);
+  const engineeringText = stripCodeLiterals(line, NON_UI_COPY_DATA_PATH.test(path));
   const commentText = engineeringCommentText(path, line);
   if (containsHan(engineeringText) || (commentText && hasNonEnglishEngineeringProse(commentText))) {
     return "Engineering identifiers and comments must use English.";
