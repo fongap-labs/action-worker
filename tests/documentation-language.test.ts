@@ -189,6 +189,10 @@ test("engineering language checks classify content by path and executable use", 
     null
   );
   assert.equal(
+    engineeringLineViolation("src/view.tsx", `const pattern = /${regexSample}/;`),
+    "Engineering identifiers and comments must use English."
+  );
+  assert.equal(
     engineeringLineViolation(
       "scripts/gen-config-catalog.ts",
       `const example = '${JSON.stringify({ [configurationKey]: "value" })}';`
