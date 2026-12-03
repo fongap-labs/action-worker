@@ -106,6 +106,49 @@
           "created_at": "2026-12-02T02:30:13Z"
         }
       }
+    },
+    {
+      "id": "app-source-247",
+      "mode": "merged-write",
+      "repository": "fongap-labs/app-source",
+      "write_sha": "4a2cdb74ef790f5b22a927707c322e510fc11eee",
+      "base_sha": "94f9a19f0c8c18df90083e368b9e3f001a789c43",
+      "pr_number": 245,
+      "head_sha": "cc5e66a191cf857c374e6546f14d32583c7e47db",
+      "merge_sha": "34b2318ea51e355fb7c4ed10493abc1739d7d6da",
+      "incident_number": 247,
+      "incident_audit_run_id": 46989942961,
+      "ci_run_id": 46988667256,
+      "gate_run_id": 46988944557,
+      "gate_failure_stage": "merge-execution",
+      "status_receipts": {
+        "Dev CI Evidence": {
+          "id": 60496216055,
+          "context": "Dev CI Evidence",
+          "state": "success",
+          "description": "scope-v1=HKWH4lcMP06n2L6Z3Evr96XOxNd-DuuqQTV0PVgjYhQ [aw2:k1:1:UR2kxrBPhdV6BuT3yPTdnC-edC109Tr92d084TsLVQQ]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46988667256",
+          "created_at": "2026-12-02T22:49:36Z"
+        },
+        "Dev PR Governance": {
+          "id": 60496329596,
+          "context": "Dev PR Governance",
+          "state": "success",
+          "description": "dev-v1=UceEcTqqBijg4fL0Vt8N2IZ2wsRAFs_KKJmxDED6HWw [aw2:k1:1:NWxhRtZju_93rTqrEVqoZQm6EgqEPhFlVyGGkChi61c]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46988944557",
+          "created_at": "2026-12-02T22:51:00Z"
+        },
+        "validate-merge-dev": {
+          "id": 60496336920,
+          "context": "validate-merge-dev",
+          "state": "success",
+          "description": "dev-v1=UceEcTqqBijg4fL0Vt8N2IZ2wsRAFs_KKJmxDED6HWw [aw2:k1:1:1T1cLaweXic6qIU4vVhsylvFrRnRFDnQ-_0MAvVHoik]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/46988944557",
+          "created_at": "2026-12-02T22:51:05Z"
+        }
+      },
+      "fix_pr_number": 2293,
+      "fix_run_id": 47000110035
     }
   ]
 }

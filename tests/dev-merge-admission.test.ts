@@ -7,6 +7,7 @@ import { devGovernanceReceipt, prCiScopeDescription } from "../scripts/ci-scope-
 import { verifyDevMergeAdmission, verifyDevSquashWrite } from "../scripts/dev-merge-admission.ts";
 import { verifyRecordedDevWrite } from "../scripts/dev-write-guard.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
+import { verifyRecoveryGatePublisher } from "../scripts/recover-dev-write.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const repository = "fongap-labs/example";
@@ -346,4 +347,52 @@ test("Beta release and deploy share current dev proof but not channel permission
   f.entries.set(prefix, { full_name: repository, private: true, default_branch: "main" });
   await assert.rejects(deploy(), /public managed repository/);
   await assert.rejects(release(), /public managed repository/);
+});
+
+test("recovery accepts only the reviewed operational failure after successful governance", async () => {
+  const run = {
+    id: 51,
+    repository: { full_name: control },
+    path: ".github/workflows/handle-pr-dispatch.yml",
+    head_branch: "main",
+    event: "repository_dispatch",
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 1,
+    run_started_at: "2026-11-25T09:50:00Z",
+    updated_at: "2026-11-25T10:10:00Z",
+  };
+  const governance = { name: "PR Governance", conclusion: "success", steps: [] };
+  const boundary = { name: "Verify protected dev execution boundary", conclusion: "success" };
+  const execution = {
+    name: "Development squash merge (operational)",
+    conclusion: "failure",
+    steps: [boundary, { name: "Execute admitted development merge", conclusion: "failure" }],
+  };
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path === `repos/${control}/actions/runs/51`) return run;
+      if (path === `repos/${control}/actions/runs/51/jobs?per_page=100`) {
+        return { jobs: [governance, execution] };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    },
+  };
+  const verify = (stage: string) =>
+    verifyRecoveryGatePublisher(
+      reader,
+      51,
+      runUrl,
+      control,
+      Date.parse("2026-11-25T10:00:00Z"),
+      stage
+    );
+  await verify("merge-execution");
+  await assert.rejects(verify("admission"), /not the approved failed run/);
+  governance.conclusion = "failure";
+  await assert.rejects(verify("merge-execution"), /successful governance and boundary/);
+  governance.conclusion = "success";
+  boundary.conclusion = "failure";
+  await assert.rejects(verify("merge-execution"), /outside the reviewed recovery step/);
+  await assert.rejects(verify("unknown"), /Invalid approved recovery failure stage/);
 });
