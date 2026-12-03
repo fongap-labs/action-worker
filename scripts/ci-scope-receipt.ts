@@ -72,6 +72,84 @@ export async function readCurrentPrCiScope(
   });
 }
 
+export type MergeGroupSnapshot = {
+  baseRef: string;
+  baseSha: string;
+  headRef: string;
+  headSha: string;
+};
+
+export async function verifyMergeGroupSnapshot(
+  reader: { get(path: string): Promise<unknown> },
+  approved: PrCiScope,
+  group: MergeGroupSnapshot
+): Promise<boolean> {
+  const expected = prCiScopeDescription(approved);
+  const refPrefix = `refs/heads/gh-readonly-queue/${approved.targetBranch}/pr-${approved.prNumber}-`;
+  if (
+    group.baseRef !== `refs/heads/${approved.targetBranch}` ||
+    group.baseSha !== approved.baseSha ||
+    !group.headRef.startsWith(refPrefix) ||
+    !/^[a-f0-9]{7,64}$/.test(group.headRef.slice(refPrefix.length)) ||
+    !shaPattern.test(group.headSha) ||
+    [approved.baseSha, approved.headSha, approved.mergeSha].includes(group.headSha)
+  ) {
+    return false;
+  }
+  const prefix = `repos/${approved.repository}`;
+  const scope = await readCurrentPrCiScope(
+    reader,
+    approved.repository,
+    approved.prNumber,
+    approved.headSha,
+    approved.targetBranch
+  );
+  if (!scope || prCiScopeDescription(scope) !== expected) return false;
+  const refPath = `${prefix}/git/ref/${group.headRef.slice("refs/".length)}`;
+  const queueRef = await getGithubJsonIfExists(refPath, (path) => reader.get(path));
+  if (
+    !isJsonRecord(queueRef) ||
+    queueRef.ref !== group.headRef ||
+    getJsonString(queueRef.object, "sha") !== group.headSha
+  ) {
+    return false;
+  }
+  const commit = await getGithubJsonIfExists(
+    `${prefix}/git/commits/${group.headSha}`,
+    (path) => reader.get(path)
+  );
+  const snapshot = await reader.get(`${prefix}/git/commits/${approved.mergeSha}`);
+  if (
+    !isJsonRecord(commit) ||
+    !isJsonRecord(snapshot) ||
+    commit.sha !== group.headSha ||
+    snapshot.sha !== approved.mergeSha ||
+    !Array.isArray(commit.parents) ||
+    ![1, 2].includes(commit.parents.length) ||
+    getJsonString(commit.parents[0], "sha") !== approved.baseSha ||
+    (commit.parents.length === 2 && getJsonString(commit.parents[1], "sha") !== approved.headSha) ||
+    !shaPattern.test(getJsonString(snapshot.tree, "sha")) ||
+    getJsonString(commit.tree, "sha") !== getJsonString(snapshot.tree, "sha")
+  ) {
+    return false;
+  }
+  const current = await readCurrentPrCiScope(
+    reader,
+    approved.repository,
+    approved.prNumber,
+    approved.headSha,
+    approved.targetBranch
+  );
+  const currentRef = await getGithubJsonIfExists(refPath, (path) => reader.get(path));
+  return (
+    !!current &&
+    prCiScopeDescription(current) === expected &&
+    isJsonRecord(currentRef) &&
+    currentRef.ref === group.headRef &&
+    getJsonString(currentRef.object, "sha") === group.headSha
+  );
+}
+
 export async function readCurrentTransferScope(
   reader: { get(path: string): Promise<unknown> },
   repository: string,
