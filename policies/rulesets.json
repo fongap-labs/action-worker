@@ -8,6 +8,18 @@
     "fongap-labs/internal-vault",
     "fongap-labs/mcp-hub"
   ],
+  "dev_merge_queue_pilot": {
+    "repositories": [],
+    "parameters": {
+      "check_response_timeout_minutes": 5,
+      "grouping_strategy": "ALLGREEN",
+      "max_entries_to_build": 1,
+      "max_entries_to_merge": 1,
+      "merge_method": "SQUASH",
+      "min_entries_to_merge": 1,
+      "min_entries_to_merge_wait_minutes": 0
+    }
+  },
   "reserved_branch_rulesets": [{ "name": "Protect Next Branch", "ref": "refs/heads/next" }],
   "rulesets": [
     {
