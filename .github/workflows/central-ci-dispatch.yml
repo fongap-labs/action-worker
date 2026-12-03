@@ -800,6 +800,7 @@ jobs:
     uses: ./.github/workflows/central-ci-sandbox.yml
     with:
       platform: windows
+      target_branch: ${{ needs.prepare.outputs.target_branch }}
       private_windows_numeric_diagnostic: ${{ needs.prepare.outputs.private_windows_numeric_diagnostic }}
       repository: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
       owner: ${{ needs.prepare.outputs.owner }}

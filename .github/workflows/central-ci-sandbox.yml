@@ -11,6 +11,11 @@ on:
         description: Sandbox platform, linux or windows
         required: true
         type: string
+      target_branch:
+        description: Validated target branch for centrally reviewed Windows routing
+        required: false
+        type: string
+        default: main
       shard:
         description: Manifest-declared Linux shard; all runs every phase
         required: false
@@ -655,7 +660,7 @@ jobs:
       # No node_modules, build outputs, credentials or CI evidence is cached.
       - name: Restore Delta Windows pnpm store
         id: delta_pnpm_cache
-        if: inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false'
+        if: inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && steps.runtime.outputs.requires_pnpm == 'true' && hashFiles('target/pnpm-lock.yaml', 'target/pnpm-workspace.yaml') != ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -666,7 +671,7 @@ jobs:
       # All entries still undergo the target's frozen install; never save from a PR.
       - name: Restore Delta Windows baseline pnpm store
         id: delta_pnpm_baseline_cache
-        if: inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && steps.delta_pnpm_cache.outputs.cache-hit != 'true' && hashFiles('ci-control/pnpm-lock.yaml', 'ci-control/pnpm-workspace.yaml') != '' && hashFiles('target/pnpm-lock.yaml', 'target/pnpm-workspace.yaml') != hashFiles('ci-control/pnpm-lock.yaml', 'ci-control/pnpm-workspace.yaml')
+        if: inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && steps.runtime.outputs.requires_pnpm == 'true' && steps.delta_pnpm_cache.outputs.cache-hit != 'true' && hashFiles('ci-control/pnpm-lock.yaml', 'ci-control/pnpm-workspace.yaml') != '' && hashFiles('target/pnpm-lock.yaml', 'target/pnpm-workspace.yaml') != hashFiles('ci-control/pnpm-lock.yaml', 'ci-control/pnpm-workspace.yaml')
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -683,6 +688,7 @@ jobs:
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
           TARGET_PRIVATE: ${{ inputs.is_private }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -690,7 +696,11 @@ jobs:
           # The target PR cannot inject a Windows CI entrypoint.
           $awRoot = Join-Path $env:GITHUB_WORKSPACE 'aw'
           $policy = Get-Content -Raw -LiteralPath (Join-Path $awRoot 'policies/ci-windows-routes.json') | ConvertFrom-Json
-          $routeMatches = @($policy.routes | Where-Object { $_.repository -eq $env:TARGET_REPOSITORY })
+          if ($env:TARGET_BRANCH -cnotin @('main', 'dev', 'next')) { throw "Invalid central Windows target branch." }
+          $routeMatches = @($policy.routes | Where-Object {
+            $_.repository -eq $env:TARGET_REPOSITORY -and
+              ($null -eq $_.branches -or $_.branches -ccontains $env:TARGET_BRANCH)
+          })
           if ($routeMatches.Count -gt 1) { throw "Duplicate central Windows route." }
           if ($routeMatches.Count -eq 1) {
             $relative = [string]$routeMatches[0].script
