@@ -369,7 +369,7 @@ test("Markdown front matter checks visible copy and ignores machine metadata", (
     '    content: "0; url=./guide/quickstart"',
     "---",
     "# DeepSeek Harness",
-  ].join("\\n");
+  ].join("\n");
   assert.deepEqual(documentationLanguageViolations("docs/user/index.md", redirectPage), []);
 
   const visibleDescription = [
@@ -378,7 +378,7 @@ test("Markdown front matter checks visible copy and ignores machine metadata", (
     'kind: "guide"',
     "---",
     "# 使用指南",
-  ].join("\\n");
+  ].join("\n");
   assert.ok(documentationLanguageViolations("docs/sample.md", visibleDescription).length > 0);
 });
 

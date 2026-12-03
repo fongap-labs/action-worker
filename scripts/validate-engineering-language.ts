@@ -229,7 +229,7 @@ function changelogUnreleasedContent(content: string): string {
 }
 
 function markdownDocumentContent(content: string): string {
-  const match = /^---[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n---[ \\t]*(?:\\r?\\n|$)/.exec(content);
+  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(content);
   if (!match) return content;
 
   let metadata: unknown;
@@ -244,7 +244,7 @@ function markdownDocumentContent(content: string): string {
   const visibleCopy = ["title", "description", "summary", "caption", "alt"]
     .map((field) => fields[field])
     .filter((value): value is string => typeof value === "string");
-  return [...visibleCopy, content.slice(match[0].length)].join("\\n");
+  return [...visibleCopy, content.slice(match[0].length)].join("\n");
 }
 
 export function documentationLanguageViolations(path: string, content: string): string[] {
