@@ -4,12 +4,15 @@ import {
   isDevEnabled,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
-import { trustedControlRunId } from "./ci-evidence.ts";
+import { hasVerifiedCiEvidence, trustedControlRunId } from "./ci-evidence.ts";
 import {
   devGovernanceReceipt,
+  mergeGroupRunIdentity,
+  mergeGroupWorkflowPath,
   type PrCiScope,
   prCiScopeDescription,
   readCurrentPrCiScope,
+  verifyMergeGroupSnapshot,
 } from "./ci-scope-receipt.ts";
 import {
   decodeGithubContent,
@@ -19,7 +22,14 @@ import {
 } from "./dependency-repair.ts";
 import { devMergePolicyEnabled } from "./dev-merge-execution.ts";
 import { hasVerifiedDevWriteGuard } from "./dev-write-guard.ts";
-import { getJsonString, githubEnvironment, isJsonRecord, statusAwareReader } from "./github-api.ts";
+import {
+  getGithubJsonIfExists,
+  getJsonArray,
+  getJsonString,
+  githubEnvironment,
+  isJsonRecord,
+  statusAwareReader,
+} from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
@@ -203,6 +213,86 @@ async function openPullRequests(reader: GithubGet, repository: string): Promise<
     if (response.length < 100) break;
   }
   return pulls;
+}
+
+export async function observeMergeGroups(
+  reader: GithubGet,
+  repository: string,
+  pulls: readonly PullFacts[],
+  controlRepository: string,
+  approvedBridge: string
+): Promise<number> {
+  const candidates = pulls.filter((pull) => {
+    const base = isJsonRecord(pull.pull.base) ? pull.pull.base : {};
+    return (
+      pull.pull.draft === false &&
+      isJsonRecord(base.repo) &&
+      base.repo.private === false &&
+      base.repo.full_name === repository &&
+      getJsonString(base, "ref") !== "next" &&
+      !isReservedMergeSourceRef(getJsonString(pull.pull.head, "ref"))
+    );
+  });
+  if (candidates.length === 0) return 0;
+  const prefix = `repos/${repository}`;
+  const runs = await getGithubJsonIfExists(
+    `${prefix}/actions/workflows/notify-action-worker.yml/runs?event=merge_group&status=success&per_page=20`,
+    (path) => reader.get(path)
+  );
+  if (runs === undefined) return 0;
+  let observed = 0;
+  const seen = new Set<string>();
+  for (const run of getJsonArray(runs, "workflow_runs")) {
+    const identity = mergeGroupRunIdentity(repository, run);
+    if (!identity || seen.has(identity.headSha)) continue;
+    const pull = candidates.find(
+      (item) =>
+        item.number === identity.prNumber &&
+        getJsonString(item.pull.base, "ref") === identity.targetBranch
+    );
+    if (!pull) continue;
+    const scope = await readCurrentPrCiScope(
+      reader,
+      repository,
+      pull.number,
+      pull.headSha,
+      identity.targetBranch
+    );
+    if (!scope) continue;
+    if (
+      !(await verifyMergeGroupSnapshot(reader, scope, {
+        baseRef: `refs/heads/${identity.targetBranch}`,
+        baseSha: scope.baseSha,
+        headRef: identity.headRef,
+        headSha: identity.headSha,
+      }))
+    ) {
+      continue;
+    }
+    const workflow = await getGithubJsonIfExists(
+      `${prefix}/contents/${mergeGroupWorkflowPath}?ref=${identity.headSha}`,
+      (path) => reader.get(path)
+    );
+    if (workflow === undefined || decodeGithubContent(workflow) !== approvedBridge) continue;
+    const statuses = await reader.get(`${prefix}/commits/${scope.headSha}/status`);
+    if (
+      !(await hasVerifiedCiEvidence(reader, statuses, {
+        controlRepository,
+        targetRepository: repository,
+        targetSha: scope.headSha,
+        expectedPrScope: scope,
+        runAttempts: 1,
+      }))
+    ) {
+      continue;
+    }
+    seen.add(identity.headSha);
+    observed += 1;
+    console.log(
+      `Merge group CI snapshot observed: ${repository}#${pull.number} ${identity.targetBranch}`
+    );
+  }
+  return observed;
 }
 
 async function needsDispatch(
@@ -564,7 +654,8 @@ export async function scanOpenPullRequests(
   reserve?: Reserve,
   onlyRepository = "",
   rulesetPolicy?: unknown,
-  currentControlSha = ""
+  currentControlSha = "",
+  observe?: (repository: string, pulls: readonly PullFacts[]) => Promise<void>
 ): Promise<IntakeResult> {
   const admissionReader = cacheImmutablePrivateEvidence(reader);
   const repositories = repositoriesForCapability(policyValue, "pr").filter(
@@ -894,6 +985,7 @@ export async function scanOpenPullRequests(
       await dispatch(repository, pull.number, pull.headSha);
       result.dispatched += 1;
     }
+    if (observe) await observe(repository, pulls);
   }
 
   return result;
@@ -968,6 +1060,8 @@ async function main(): Promise<void> {
   const policy = parseJson(policyRaw, "AW_REPOSITORY_POLICY must be valid JSON.", 65);
   const target = trustedIntakeTarget(policy, process.env.AW_INTAKE_TARGET_REPOSITORY ?? "");
   const reader = statusAwareReader(apiUrl, controlToken, statusToken);
+  const branchPolicy = readBranchPolicy();
+  const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
   const result = await scanOpenPullRequests(
     policy,
     reader,
@@ -1004,8 +1098,16 @@ async function main(): Promise<void> {
       );
     },
     target,
-    parseJson(readFileSync("policies/rulesets.json", "utf8"), "Invalid ruleset policy.", 65),
-    process.env.GITHUB_SHA ?? ""
+    branchPolicy,
+    process.env.GITHUB_SHA ?? "",
+    async (repository, pulls) => {
+      if (!isDevEnabled(branchPolicy, repository)) return;
+      try {
+        await observeMergeGroups(reader, repository, pulls, controlRepository, approvedBridge);
+      } catch {
+        console.warn("::warning::Merge group observation unavailable; existing gates unchanged.");
+      }
+    }
   );
 
   console.log(JSON.stringify(result));

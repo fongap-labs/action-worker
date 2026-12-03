@@ -16,6 +16,8 @@ import {
   verificationRecorder,
 } from "../scripts/ci-evidence.ts";
 import {
+  mergeGroupRunIdentity,
+  mergeGroupWorkflowPath,
   prCiScopeDescription,
   readCurrentPrCiScope,
   verifyMergeGroupSnapshot,
@@ -842,6 +844,33 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
       },
     };
     assert.equal(await verifyMergeGroupSnapshot(reader, approved, group), true);
+    const run = {
+      id: 42,
+      event: "merge_group",
+      status: "completed",
+      conclusion: "success",
+      path: mergeGroupWorkflowPath,
+      head_branch: group.headRef.slice("refs/heads/".length),
+      head_sha: group.headSha,
+      repository: { full_name: targetRepository },
+      head_repository: { full_name: targetRepository },
+    };
+    assert.deepEqual(mergeGroupRunIdentity(targetRepository, run), {
+      targetBranch,
+      prNumber: approved.prNumber,
+      headRef: group.headRef,
+      headSha: group.headSha,
+    });
+    for (const changed of [
+      { ...run, event: "push" },
+      { ...run, path: ".github/workflows/other.yml" },
+      { ...run, head_repository: { full_name: "other/repo" } },
+      { ...run, head_branch: "gh-readonly-queue/next/pr-7-aaaaaaa" },
+      { ...run, conclusion: "failure" },
+      { ...run, head_sha: "invalid" },
+    ]) {
+      assert.equal(mergeGroupRunIdentity(targetRepository, changed), undefined);
+    }
     for (const changed of [
       { ...group, baseRef: targetBranch === "dev" ? "refs/heads/main" : "refs/heads/dev" },
       { ...group, baseSha: "f".repeat(40) },
