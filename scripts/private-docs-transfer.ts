@@ -14,7 +14,10 @@ const shaPattern = /^[0-9a-f]{40}$/;
 type Snapshot = ReadonlyMap<string, string>;
 
 function fail(): never {
-  throw new CliError("Private documentation transfer or bridge recovery is not an exact approved snapshot.", 75);
+  throw new CliError(
+    "Private documentation transfer or bridge recovery is not an exact approved snapshot.",
+    75
+  );
 }
 
 function content(snapshot: Snapshot, path: string): string {
@@ -59,9 +62,7 @@ async function readSnapshot(
     }
     blobs.set(path, blob);
   }
-  if (
-    (isAncestor ? documentPaths.some((path) => !blobs.has(path)) : blobs.size !== paths.length)
-  ) {
+  if (isAncestor ? documentPaths.some((path) => !blobs.has(path)) : blobs.size !== paths.length) {
     fail();
   }
   const policy: unknown = JSON.parse(readFileSync("policies/security.json", "utf8"));
@@ -88,12 +89,21 @@ async function readSnapshot(
       fail();
     }
     const value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (!value.endsWith("\n") || value.includes("\0") || (path.endsWith(".md") && !value.startsWith("# "))) {
+    if (
+      !value.endsWith("\n") ||
+      value.includes("\0") ||
+      (path.endsWith(".md") && !value.startsWith("# "))
+    ) {
       fail();
     }
     if (path === bridgePath || path === callerPath) {
       const digest = createHash("sha256").update(bytes).digest("hex");
-      if (!approved.some((entry) => getJsonString(entry, "path") === path && getJsonString(entry, "sha256") === digest)) {
+      if (
+        !approved.some(
+          (entry) =>
+            getJsonString(entry, "path") === path && getJsonString(entry, "sha256") === digest
+        )
+      ) {
         fail();
       }
     }
@@ -119,22 +129,26 @@ function hasCompletionBridge(value: string): boolean {
   return /^  workflow_run:$/m.test(value) && /^  private-ci-completed:$/m.test(value);
 }
 
-export function verifyPrivateDocsMigration(base: Snapshot, source: Snapshot, ancestor: Snapshot): void {
+export function verifyPrivateDocsMigration(
+  base: Snapshot,
+  source: Snapshot,
+  ancestor: Snapshot
+): void {
   const baseBridge = content(base, bridgePath);
   const sourceBridge = content(source, bridgePath);
-  const baseCaller = content(base, callerPath);
-  const sourceCaller = content(source, callerPath);
   if (
-    (baseBridge === sourceBridge && baseCaller === sourceCaller) ||
-    (baseBridge !== sourceBridge &&
-      (hasCompletionBridge(baseBridge) || !hasCompletionBridge(sourceBridge))) ||
+    hasCompletionBridge(baseBridge) ||
+    !hasCompletionBridge(sourceBridge) ||
     !preservesChangelog(content(base, changelogPath), content(source, changelogPath)) ||
     content(base, "LICENSE") !== content(source, "LICENSE")
   ) {
     fail();
   }
   for (const path of documentPaths.filter((path) => path !== changelogPath && path !== "LICENSE")) {
-    if (content(base, path) !== content(source, path) && content(base, path) !== content(ancestor, path)) {
+    if (
+      content(base, path) !== content(source, path) &&
+      content(base, path) !== content(ancestor, path)
+    ) {
       fail();
     }
   }
@@ -194,7 +208,12 @@ export async function verifyApprovedBridgeWrite(
     !hasCompletionBridge(content(source, bridgePath)) ||
     content(base, changelogPath) === content(source, changelogPath) ||
     !preservesChangelog(content(base, changelogPath), content(source, changelogPath)) ||
-    paths.some((path) => path !== bridgePath && path !== changelogPath && content(base, path) !== content(source, path))
+    paths.some(
+      (path) =>
+        path !== bridgePath &&
+        path !== changelogPath &&
+        content(base, path) !== content(source, path)
+    )
   ) {
     fail();
   }

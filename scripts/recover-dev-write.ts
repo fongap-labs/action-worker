@@ -641,7 +641,9 @@ async function recoverApprovedBridge(
   statusToken: string
 ): Promise<void> {
   const match = /^approved-bridge:([A-Za-z0-9_.-]+):([1-9][0-9]*)$/.exec(recoveryId);
-  if (!match?.[1] || !match[2]) throw new CliError("Invalid approved bridge recovery identity.", 65);
+  if (!match?.[1] || !match[2]) {
+    throw new CliError("Invalid approved bridge recovery identity.", 65);
+  }
   const repository = `${controlRepository.split("/")[0]}/${match[1]}`;
   const incidentNumber = Number(match[2]);
   if (!Number.isSafeInteger(incidentNumber)) throw new CliError("Invalid incident number.", 65);
@@ -663,7 +665,11 @@ async function recoverApprovedBridge(
     throw new CliError("Bridge recovery requires the current managed private dev branch.", 75);
   }
   const statuses = await reader.get(`${prefix}/commits/${writeSha}/status`);
-  const failure = latestAttestedStatus(statuses, { repository, sha: writeSha, context: "Dev Write Guard" });
+  const failure = latestAttestedStatus(statuses, {
+    repository,
+    sha: writeSha,
+    context: "Dev Write Guard",
+  });
   const auditRunId = trustedControlRunId(getJsonString(failure, "target_url"), controlRepository);
   if (failure?.state !== "failure" || !auditRunId || statusRunAttempt(failure) !== 1) {
     throw new CliError("Bridge recovery requires an attested failed development audit.", 75);
@@ -688,9 +694,10 @@ async function recoverApprovedBridge(
     incident_audit_run_id: auditRunId,
   });
   const commit = await reader.get(`${prefix}/git/commits/${writeSha}`);
-  const baseSha = isJsonRecord(commit) && Array.isArray(commit.parents) && commit.parents.length === 1
-    ? getJsonString(commit.parents[0], "sha")
-    : "";
+  const baseSha =
+    isJsonRecord(commit) && Array.isArray(commit.parents) && commit.parents.length === 1
+      ? getJsonString(commit.parents[0], "sha")
+      : "";
   if (!shaPattern.test(baseSha)) throw new CliError("Bridge recovery parent is invalid.", 75);
   await assertTrustedDevWrite(reader, repository, baseSha, controlRepository);
   await verifyApprovedBridgeWrite(reader, repository, baseSha, writeSha);
@@ -698,7 +705,14 @@ async function recoverApprovedBridge(
   if (!isJsonRecord(current) || getJsonString(current.commit, "sha") !== writeSha) {
     throw new CliError("Development branch changed during bridge recovery.", 75);
   }
-  await publishRecoveredDevWriteGuard(reader, repository, writeSha, `baseline-v1=${writeSha}`, runUrl, statusToken);
+  await publishRecoveredDevWriteGuard(
+    reader,
+    repository,
+    writeSha,
+    `baseline-v1=${writeSha}`,
+    runUrl,
+    statusToken
+  );
 }
 
 async function main(): Promise<void> {

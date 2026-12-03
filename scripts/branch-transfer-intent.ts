@@ -240,11 +240,14 @@ export async function readTransferPlan(
     if (targetBranch !== "main") {
       throw new CliError("Private governance transfer must target main.", 75);
     }
-    if (!(await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, sourceSha, true))) {
+    if (
+      !(await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, sourceSha, true))
+    ) {
       const comparison = await reader.get(`${prefix}/compare/${baseSha}...${sourceSha}`);
-      const ancestor = isJsonRecord(comparison) ? getJsonString(comparison.merge_base_commit, "sha") : "";
-      const candidate = intent("private-docs-tree", sourceTree, ancestor);
-      await verifyIntentObjects(reader, candidate);
+      const ancestor = isJsonRecord(comparison)
+        ? getJsonString(comparison.merge_base_commit, "sha")
+        : "";
+      const candidate = validateTransferIntent(intent("private-docs-tree", sourceTree, ancestor));
       await verifyPrivateDocsTransfer(reader, repository, baseSha, sourceSha, ancestor, true);
       return { kind: "staged", intent: candidate, title };
     }
@@ -386,7 +389,13 @@ export async function verifyIntentObjects(
     if (value.targetBranch !== "main" || sourceTree !== value.treeSha) {
       throw new CliError("Private governance transfer must use the exact source tree.", 75);
     }
-    await verifyPrivateDocsTransfer(reader, value.repository, value.baseSha, value.sourceSha, value.basisSha);
+    await verifyPrivateDocsTransfer(
+      reader,
+      value.repository,
+      value.baseSha,
+      value.sourceSha,
+      value.basisSha
+    );
   } else if (value.mode === "merge-tree") {
     if (
       mergeTree(

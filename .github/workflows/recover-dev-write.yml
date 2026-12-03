@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
       recovery_id:
-        description: Fixed recovery record ID or approved-bridge:<repository>:<incident>
+        description: 'Fixed recovery record ID or approved-bridge:<repository>:<incident>'
         required: true
         type: string
 

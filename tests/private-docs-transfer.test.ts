@@ -5,7 +5,7 @@ import { verifyPrivateDocsMigration } from "../scripts/private-docs-transfer.ts"
 const bridge = ".github/workflows/notify-action-worker.yml";
 const caller = ".github/workflows/private-source-ci.yml";
 
-test("private governance migration preserves target-only content and requires a completion bridge upgrade", () => {
+test("private governance migration preserves target changes and requires a bridge upgrade", () => {
   const ancestor = new Map([
     ["AGENTS.md", "# Agent\n"],
     ["README.md", "# Readme\n"],
@@ -24,11 +24,20 @@ test("private governance migration preserves target-only content and requires a 
   assert.doesNotThrow(() => verifyPrivateDocsMigration(base, source, ancestor));
   const targetEdit = new Map(base);
   targetEdit.set("AGENTS.md", "# Independent target edit\n");
-  assert.throws(() => verifyPrivateDocsMigration(targetEdit, source, ancestor), /exact approved snapshot/);
+  assert.throws(
+    () => verifyPrivateDocsMigration(targetEdit, source, ancestor),
+    /exact approved snapshot/
+  );
   const lostLog = new Map(source);
   lostLog.set("CHANGELOG.md", "# 更新日志\n\n## [Unreleased]\n");
-  assert.throws(() => verifyPrivateDocsMigration(base, lostLog, ancestor), /exact approved snapshot/);
+  assert.throws(
+    () => verifyPrivateDocsMigration(base, lostLog, ancestor),
+    /exact approved snapshot/
+  );
   const downgraded = new Map(source);
   downgraded.set(bridge, "on:\n  push:\n  pull_request_target:\n");
-  assert.throws(() => verifyPrivateDocsMigration(base, downgraded, ancestor), /exact approved snapshot/);
+  assert.throws(
+    () => verifyPrivateDocsMigration(base, downgraded, ancestor),
+    /exact approved snapshot/
+  );
 });
