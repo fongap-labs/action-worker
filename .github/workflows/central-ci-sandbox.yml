@@ -794,7 +794,7 @@ jobs:
       # attempting to seed a shared cache; target PRs are always read-only.
       - name: Verify current Delta main cache seed
         id: delta_main_cache_seed
-        if: success() && inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.delta_pnpm_cache.outputs.cache-hit != 'true'
+        if: success() && inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && steps.runtime.outputs.requires_pnpm == 'true' && inputs.pr_number == '0' && steps.delta_pnpm_cache.outputs.cache-hit != 'true'
         continue-on-error: true
         shell: pwsh
         env:
