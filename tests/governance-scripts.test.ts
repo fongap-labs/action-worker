@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { parseAiAgentConfig } from "../scripts/ai-agent-config.ts";
 import { applyTriage } from "../scripts/apply-ai-triage.ts";
 import {
+  managedRepositoryRulesets,
   rulesetPayloads,
   rulesetsForRepository,
   settingsPayload,
@@ -798,7 +799,9 @@ test("dev remains locked until independent branch governance is admitted", async
     ],
   });
   assert.deepEqual(
-    rulesets.find((rule) => rule.name === "Protect Next Branch"),
+    managedRepositoryRulesets(value, "fongap-labs/delta", "fongap-labs/action-worker", false).find(
+      (rule) => rule.name === "Protect Next Branch"
+    ),
     {
       ...dev,
       name: "Protect Next Branch",
@@ -806,7 +809,7 @@ test("dev remains locked until independent branch governance is admitted", async
     }
   );
   for (const repository of ["fongap-labs/action-worker", "fongap-labs/delta"]) {
-    const scoped = rulesetsForRepository(rulesets, repository, "fongap-labs/action-worker");
+    const scoped = managedRepositoryRulesets(value, repository, "fongap-labs/action-worker", false);
     assert.deepEqual(
       scoped.find((ruleset) => ruleset.name === "Protect Dev Branch"),
       dev
@@ -819,7 +822,7 @@ test("control repository keeps its original merge gate without a second approval
   const rulesets = rulesetPayloads(value);
   assert.deepEqual(
     rulesets.map((ruleset) => ruleset.name),
-    ["Protect Main Branch", "Protect Legacy Branches", "Protect Dev Branch", "Protect Next Branch"]
+    ["Protect Main Branch", "Protect Legacy Branches", "Protect Dev Branch"]
   );
   const control = rulesetsForRepository(
     rulesets,

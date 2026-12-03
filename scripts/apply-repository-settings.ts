@@ -5,6 +5,7 @@ import type { JsonReader } from "./ci-evidence.ts";
 import { devRulesetSnapshot } from "./create-protected-dev.ts";
 import { isClosedDevProtection } from "./dev-bootstrap-authorization.ts";
 import { hasVerifiedDevWriteGuard } from "./dev-write-guard.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import {
   getGithubJsonIfExists,
   getJsonString,
@@ -92,6 +93,41 @@ export function rulesetPayloads(value: unknown): RulesetPayload[] {
   });
 }
 
+function withBranchMergeGate(
+  template: RulesetPayload,
+  branch: "main" | "dev",
+  integrationId?: number
+): RulesetPayload {
+  const context = gateContextsForBranch(loadGateContract(), branch).merge_validation;
+  return {
+    ...template,
+    rules: template.rules.map((rule) => {
+      if (!isJsonRecord(rule) || rule.type !== "required_status_checks") return rule;
+      if (!isJsonRecord(rule.parameters)) {
+        throw new CliError("Required check ruleset parameters are invalid.", 65);
+      }
+      const checks = rule.parameters.required_status_checks;
+      if (
+        !Array.isArray(checks) ||
+        checks.length !== 1 ||
+        !isJsonRecord(checks[0]) ||
+        !Number.isSafeInteger(checks[0].integration_id)
+      ) {
+        throw new CliError("Trusted merge gate template is invalid.", 65);
+      }
+      return {
+        ...rule,
+        parameters: {
+          ...rule.parameters,
+          required_status_checks: [
+            { context, integration_id: integrationId ?? checks[0].integration_id },
+          ],
+        },
+      };
+    }),
+  };
+}
+
 export function rulesetsForRepository(
   rulesets: readonly RulesetPayload[],
   repository: string,
@@ -100,29 +136,11 @@ export function rulesetsForRepository(
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(controlRepository)) {
     throw new CliError("Trusted control repository is required for ruleset scoping.", 2);
   }
-  return rulesets.map((ruleset) => {
-    // Business statuses are written by fongap-bot (App 5609149). The control
-    // repository's self-CI emits the same check from GitHub Actions (App 15368).
-    if (repository !== controlRepository || ruleset.name !== "Protect Main Branch") {
-      return ruleset;
-    }
-    return {
-      ...ruleset,
-      rules: ruleset.rules.map((rule) => {
-        if (!isJsonRecord(rule) || rule.type !== "required_status_checks") return rule;
-        if (!isJsonRecord(rule.parameters)) {
-          throw new CliError("Required check ruleset parameters are invalid.", 2);
-        }
-        return {
-          ...rule,
-          parameters: {
-            ...rule.parameters,
-            required_status_checks: [{ context: "validate-merge", integration_id: 15368 }],
-          },
-        };
-      }),
-    };
-  });
+  return rulesets.map((ruleset) =>
+    ruleset.name === "Protect Main Branch"
+      ? withBranchMergeGate(ruleset, "main", repository === controlRepository ? 15368 : undefined)
+      : ruleset
+  );
 }
 
 export function managedRepositoryRulesets(
@@ -136,36 +154,48 @@ export function managedRepositoryRulesets(
   if (!closed || !isClosedDevProtection(closed)) {
     throw new CliError("Default dev protection must remain closed.", 65);
   }
+  if (!isJsonRecord(policy) || !Array.isArray(policy.reserved_branch_rulesets)) {
+    throw new CliError("Reserved branch policy is missing or invalid.", 65);
+  }
+  const names = new Set(rulesets.map((rule) => rule.name));
+  const refs = new Set(["refs/heads/main", "refs/heads/dev"]);
+  for (const reserved of policy.reserved_branch_rulesets) {
+    if (
+      !isJsonRecord(reserved) ||
+      typeof reserved.name !== "string" ||
+      !reserved.name.trim() ||
+      names.has(reserved.name) ||
+      typeof reserved.ref !== "string" ||
+      !/^refs\/heads\/[a-z][a-z0-9-]*$/.test(reserved.ref) ||
+      refs.has(reserved.ref)
+    ) {
+      throw new CliError("Reserved branch rule is invalid or overlaps an active branch.", 65);
+    }
+    names.add(reserved.name);
+    refs.add(reserved.ref);
+    rulesets.push({
+      ...closed,
+      name: reserved.name,
+      conditions: { ref_name: { exclude: [], include: [reserved.ref] } },
+    });
+  }
   const scoped = rulesetsForRepository(rulesets, repository, controlRepository);
   if (!isDevEnabled(policy, repository) || !isDevReady) {
     return scoped;
   }
-  const main = scoped.find((rule) => rule.name === "Protect Main Branch");
+  const main = rulesets.find((rule) => rule.name === "Protect Main Branch");
   if (!main) throw new CliError("Main protection template is missing.", 65);
-  return scoped.map((rule) => {
-    if (rule.name !== "Protect Dev Branch") return rule;
-    return {
-      ...main,
-      name: rule.name,
-      conditions: rule.conditions,
-      rules: [
-        { type: "creation" },
-        ...main.rules.map((item) => {
-          if (!isJsonRecord(item) || item.type !== "required_status_checks") return item;
-          if (!isJsonRecord(item.parameters)) {
-            throw new CliError("Main protection check template is invalid.", 65);
-          }
-          return {
-            ...item,
-            parameters: {
-              ...item.parameters,
-              required_status_checks: [{ context: "validate-merge-dev", integration_id: 5609149 }],
-            },
-          };
-        }),
-      ],
-    };
-  });
+  const active = withBranchMergeGate(main, "dev");
+  return scoped.map((rule) =>
+    rule.name === closed.name
+      ? {
+          ...active,
+          name: rule.name,
+          conditions: rule.conditions,
+          rules: [{ type: "creation" }, ...active.rules],
+        }
+      : rule
+  );
 }
 
 /** Live trust, not a static enrollment list, determines whether protection may open to PRs. */
