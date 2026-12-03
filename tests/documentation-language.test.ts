@@ -119,8 +119,18 @@ test("TypeScript generic types are not mistaken for JSX copy", () => {
 test("engineering language checks classify content by path and executable use", () => {
   const makeNonEnglishSample = (...codePoints: number[]) => String.fromCodePoint(...codePoints);
   const catalogDescription = makeNonEnglishSample(
-    0x63d2, 0x4ef6, 0x76ee, 0x5f55, 0x8bf4, 0x660e,
-    0x7531, 0x7ef4, 0x62a4, 0x8005, 0x586b, 0x5199,
+    0x63d2,
+    0x4ef6,
+    0x76ee,
+    0x5f55,
+    0x8bf4,
+    0x660e,
+    0x7531,
+    0x7ef4,
+    0x62a4,
+    0x8005,
+    0x586b,
+    0x5199,
     0x3002
   );
   const loggerReference =
@@ -128,24 +138,23 @@ test("engineering language checks classify content by path and executable use", 
     makeNonEnglishSample(0x4e0e) +
     " logging.info " +
     makeNonEnglishSample(
-      0x662f, 0x76ee, 0x5f55, 0x8bb0, 0x5f55, 0x7684, 0x65e5, 0x5fd7, 0x63a5, 0x53e3,
+      0x662f,
+      0x76ee,
+      0x5f55,
+      0x8bb0,
+      0x5f55,
+      0x7684,
+      0x65e5,
+      0x5fd7,
+      0x63a5,
+      0x53e3,
       0x3002
     );
-  const regexSample = makeNonEnglishSample(
-    0x4e2d, 0x6587, 0x6837, 0x672c
-  );
-  const configurationKey = makeNonEnglishSample(
-    0x4e2d, 0x6587, 0x952e
-  );
-  const userLabel = makeNonEnglishSample(
-    0x8bbe, 0x7f6e, 0x540d, 0x79f0
-  );
-  const diagnosticMessage = makeNonEnglishSample(
-    0x4e2d, 0x6587, 0x8bca, 0x65ad, 0x6d88, 0x606f
-  );
-  const testTitle = makeNonEnglishSample(
-    0x4e2d, 0x6587, 0x6d4b, 0x8bd5, 0x6807, 0x9898
-  );
+  const regexSample = makeNonEnglishSample(0x4e2d, 0x6587, 0x6837, 0x672c);
+  const configurationKey = makeNonEnglishSample(0x4e2d, 0x6587, 0x952e);
+  const userLabel = makeNonEnglishSample(0x8bbe, 0x7f6e, 0x540d, 0x79f0);
+  const diagnosticMessage = makeNonEnglishSample(0x4e2d, 0x6587, 0x8bca, 0x65ad, 0x6d88, 0x606f);
+  const testTitle = makeNonEnglishSample(0x4e2d, 0x6587, 0x6d4b, 0x8bd5, 0x6807, 0x9898);
 
   assert.equal(
     engineeringLineViolation(
@@ -155,10 +164,7 @@ test("engineering language checks classify content by path and executable use", 
     null
   );
   assert.equal(
-    engineeringLineViolation(
-      "scripts/api-catalog.ts",
-      `const note = "${loggerReference}";`
-    ),
+    engineeringLineViolation("scripts/api-catalog.ts", `const note = "${loggerReference}";`),
     null
   );
   assert.equal(
@@ -190,17 +196,11 @@ test("engineering language checks classify content by path and executable use", 
     "User-facing copy must come from the zh-CN or en-US localization resources."
   );
   assert.equal(
-    engineeringLineViolation(
-      "scripts/diagnostics.ts",
-      `logger.warn("${diagnosticMessage}");`
-    ),
+    engineeringLineViolation("scripts/diagnostics.ts", `logger.warn("${diagnosticMessage}");`),
     "Logs, errors, and test descriptions must use English."
   );
   assert.equal(
-    engineeringLineViolation(
-      "scripts/diagnostics.test.ts",
-      `test("${testTitle}", () => {});`
-    ),
+    engineeringLineViolation("scripts/diagnostics.test.ts", `test("${testTitle}", () => {});`),
     "Logs, errors, and test descriptions must use English."
   );
   assert.equal(
