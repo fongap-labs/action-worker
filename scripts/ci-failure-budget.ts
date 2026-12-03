@@ -195,9 +195,7 @@ export async function hasStaleCiEvidenceFailure(
   }
   // A skipped rerun must not erase the signed failure from an earlier attempt.
   const failedRun =
-    currentAttempt > attempt
-      ? await reader.get(`${runPath}/attempts/${attempt}`)
-      : run;
+    currentAttempt > attempt ? await reader.get(`${runPath}/attempts/${attempt}`) : run;
   return (
     isJsonRecord(failedRun) &&
     getJsonNumber(failedRun, "id") === runId &&
