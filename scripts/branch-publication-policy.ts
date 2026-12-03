@@ -36,10 +36,12 @@ export function devMergeQueueRule(policy: unknown, repository: string) {
   if (!isJsonRecord(pilot) || !Array.isArray(pilot.repositories)) {
     throw new CliError("The merge queue policy is invalid.", 65);
   }
+  const isEnabled = isDevEnabled(policy, repository);
+  const enrollment = { ...policy, dev_merge_mode: "automatic" };
   const repositories = pilot.repositories;
   const parameters = pilot.parameters;
   if (
-    !repositories.every((name) => typeof name === "string" && isDevEnabled(policy, name)) ||
+    !repositories.every((name) => typeof name === "string" && isDevEnabled(enrollment, name)) ||
     new Set(repositories).size !== repositories.length ||
     !isJsonRecord(parameters) ||
     Object.keys(parameters).length !== 7 ||
@@ -53,7 +55,8 @@ export function devMergeQueueRule(policy: unknown, repository: string) {
   ) {
     throw new CliError("Merge queue pilot requires single-PR squash and bounded checks.", 65);
   }
-  return repositories.includes(repository) ? { type: "merge_queue", parameters } : undefined;
+  if (!isEnabled || !repositories.includes(repository)) return undefined;
+  return { type: "merge_queue", parameters };
 }
 
 export async function resolveOrdinaryDevelopmentBranch(
