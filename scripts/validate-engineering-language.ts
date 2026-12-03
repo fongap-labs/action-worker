@@ -521,7 +521,8 @@ async function readCommitFile(head: string, path: string, root: string): Promise
 }
 
 function hasNonEnglishEngineeringProse(value: string): boolean {
-  const detected = detectNaturalLanguage(value, { englishConfidenceThreshold: 0.5 });
+  if (/^\s*[A-Za-z]{3,}ed\s+(?:a|an|the|no)\b/i.test(value)) return false;
+  const detected = detectNaturalLanguage(value, { englishConfidenceThreshold: 0.65 });
   return Boolean(detected && detected !== "eng");
 }
 
