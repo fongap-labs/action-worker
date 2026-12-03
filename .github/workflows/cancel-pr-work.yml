@@ -78,7 +78,7 @@ jobs:
           [[ "$merged" == true || "$merged" == false ]] || exit 65
           [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || exit 65
           case "$target_branch" in
-            main|dev) ;;
+            main|dev|next) ;;
             *) target_branch=unsupported ;;
           esac
           {
@@ -122,15 +122,15 @@ jobs:
           PR_NUMBER: ${{ needs.validate.outputs.pr_number }}
         run: echo "Cancelled stale PR Review work for $REPOSITORY#$PR_NUMBER."
 
-  # Preserve CI needed by an already merged head's Main Write evidence.
+  # Preserve CI for merged PR heads; main additionally relies on Main Write evidence.
   central-ci:
     name: Cancel Central CI
     needs: validate
-    if: needs.validate.outputs.merged != 'true' && (needs.validate.outputs.target_branch == 'main' || needs.validate.outputs.target_branch == 'dev')
+    if: needs.validate.outputs.merged != 'true' && (needs.validate.outputs.target_branch == 'main' || needs.validate.outputs.target_branch == 'dev' || needs.validate.outputs.target_branch == 'next')
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     concurrency:
-      group: central-ci-${{ needs.validate.outputs.repository }}-${{ needs.validate.outputs.head_sha }}${{ needs.validate.outputs.target_branch == 'dev' && '-dev' || '' }}
+      group: central-ci-${{ needs.validate.outputs.repository }}-${{ needs.validate.outputs.head_sha }}${{ needs.validate.outputs.target_branch == 'dev' && '-dev' || needs.validate.outputs.target_branch == 'next' && '-next' || '' }}
       cancel-in-progress: true
     steps:
       - env:
