@@ -256,7 +256,10 @@ test("engineering language checks classify content by path and executable use", 
       "scripts/persistence-changes.ts",
       'throw new Error("records must be ordered newest first; id follows previous")',
     ],
-    ["scripts/release/families.ts", "throw new Error(`${member.name} did not include an upgrade guide changelog in its package`)"],
+    [
+      "scripts/release/families.ts",
+      "throw new Error(`${member.name} did not include an upgrade guide changelog in its package`)",
+    ],
     [
       "scripts/verify-upgrade-guides.ts",
       "/** Validate the versioned upgrade-guide changelog and additions since a base commit. */",
