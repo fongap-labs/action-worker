@@ -797,6 +797,11 @@ test("dev remains locked until independent branch governance is admitted", async
       { type: "update" },
     ],
   });
+  assert.deepEqual(rulesets.find((rule) => rule.name === "Protect Next Branch"), {
+    ...dev,
+    name: "Protect Next Branch",
+    conditions: { ref_name: { exclude: [], include: ["refs/heads/next"] } },
+  });
   for (const repository of ["fongap-labs/action-worker", "fongap-labs/delta"]) {
     const scoped = rulesetsForRepository(rulesets, repository, "fongap-labs/action-worker");
     assert.deepEqual(
@@ -811,7 +816,12 @@ test("control repository keeps its original merge gate without a second approval
   const rulesets = rulesetPayloads(value);
   assert.deepEqual(
     rulesets.map((ruleset) => ruleset.name),
-    ["Protect Main Branch", "Protect Legacy Branches", "Protect Dev Branch"]
+    [
+      "Protect Main Branch",
+      "Protect Legacy Branches",
+      "Protect Dev Branch",
+      "Protect Next Branch",
+    ]
   );
   const control = rulesetsForRepository(
     rulesets,

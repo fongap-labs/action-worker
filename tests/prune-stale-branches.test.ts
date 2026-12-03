@@ -9,6 +9,7 @@ import {
 test("branch pruner always preserves managed, default and legacy branches", () => {
   assert.equal(isProtectedBranch("main", "main"), true);
   assert.equal(isProtectedBranch("dev", "main"), true);
+  assert.equal(isProtectedBranch("next", "main"), true);
   assert.equal(isProtectedBranch("aw-transfer/dev/103/42", "main"), true);
   assert.equal(isProtectedBranch("main", "dev"), true);
   assert.equal(isProtectedBranch("legacy/v1.0.0", "main"), true);
