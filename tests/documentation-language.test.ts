@@ -249,7 +249,7 @@ test("engineering language checks classify content by path and executable use", 
     ],
     [
       "scripts/verify-upgrade-guides.spec.ts",
-      "it('accepts a guide with multiple entries for a release candidate version', () => {",
+      "it('accepts a guide with several entries for a version not released yet', () => {",
     ],
     ["scripts/persistence-changes.ts", 'throw new Error("entry heading must match its record id")'],
     [
