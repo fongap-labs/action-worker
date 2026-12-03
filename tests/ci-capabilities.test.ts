@@ -242,7 +242,43 @@ test("central Windows route policy rejects unreviewed paths and duplicate reposi
   for (const value of invalid) {
     assert.throws(
       () => resolveCentralWindowsScript(value, "fongap-labs/delta"),
-      /Central Windows route/
+      /[Cc]entral Windows route/
+    );
+  }
+});
+
+test("branch-scoped Windows routes reject overlapping and invalid grants", () => {
+  const route = {
+    repository: "fongap-labs/delta",
+    script: "tests/packs/delta/windows-next-ci.ps1",
+  };
+  const policy = { schema_version: 1, routes: [{ ...route, branches: ["next"] }] };
+  assert.equal(resolveCentralWindowsScript(policy, route.repository, "main"), undefined);
+  assert.equal(resolveCentralWindowsScript(policy, route.repository, "next"), route.script);
+  assert.throws(
+    () => resolveCentralWindowsScript(policy, route.repository, "unknown"),
+    /Central Windows route/
+  );
+  for (const branches of [null, [], ["next", "next"], ["unknown"], "next"]) {
+    assert.throws(
+      () =>
+        resolveCentralWindowsScript(
+          { schema_version: 1, routes: [{ ...route, branches }] },
+          route.repository
+        ),
+      /[Cc]entral Windows route/
+    );
+  }
+  for (const routes of [
+    [route, { ...route, branches: ["next"] }],
+    [
+      { ...route, branches: ["dev", "next"] },
+      { ...route, branches: ["next"] },
+    ],
+  ]) {
+    assert.throws(
+      () => resolveCentralWindowsScript({ schema_version: 1, routes }, route.repository),
+      /Duplicate central Windows route/
     );
   }
 });
