@@ -16,6 +16,7 @@ on:
         options:
           - delta-127
           - app-source-244
+          - app-source-247
 
 permissions: {}
 

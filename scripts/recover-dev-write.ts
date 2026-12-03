@@ -252,13 +252,18 @@ function assertSuccessfulReceipt(
   }
 }
 
-async function verifyFailedAdmissionPublisher(
+export async function verifyRecoveryGatePublisher(
   reader: { get(path: string): Promise<unknown> },
   runId: number,
   expectedUrl: string,
   controlRepository: string,
-  statusCreatedAt: number
+  statusCreatedAt: number,
+  failureStage: string
 ): Promise<void> {
+  if (failureStage !== "admission" && failureStage !== "merge-execution") {
+    throw new CliError("Invalid approved recovery failure stage.", 65);
+  }
+  const isMergeExecution = failureStage === "merge-execution";
   const run = await reader.get("repos/" + controlRepository + "/actions/runs/" + runId);
   const runStarted = Date.parse(getJsonString(run, "run_started_at"));
   const runUpdated = Date.parse(getJsonString(run, "updated_at"));
@@ -271,7 +276,7 @@ async function verifyFailedAdmissionPublisher(
     getJsonString(run, "head_branch") !== "main" ||
     getJsonString(run, "event") !== "repository_dispatch" ||
     getJsonString(run, "status") !== "completed" ||
-    getJsonString(run, "conclusion") !== "failure" ||
+    getJsonString(run, "conclusion") !== (isMergeExecution ? "success" : "failure") ||
     getJsonNumber(run, "run_attempt") !== 1 ||
     trustedControlRunId(expectedUrl, controlRepository) !== runId ||
     !Number.isFinite(runStarted) ||
@@ -295,13 +300,37 @@ async function verifyFailedAdmissionPublisher(
     )
   );
   const failedStep = failedSteps[0];
+  const expectedJob = isMergeExecution ? "Development squash merge (operational)" : "PR Governance";
+  const expectedStep = isMergeExecution
+    ? "Execute admitted development merge"
+    : "Verify dev merge admission without write access";
   if (
     failedSteps.length !== 1 ||
     !failedStep ||
-    failedStep.job !== "PR Governance" ||
-    failedStep.step !== "Verify dev merge admission without write access"
+    failedStep.job !== expectedJob ||
+    failedStep.step !== expectedStep
   ) {
-    throw new CliError("Historical gate run failed outside the reviewed status-readback step.", 65);
+    throw new CliError("Historical gate run failed outside the reviewed recovery step.", 65);
+  }
+  if (isMergeExecution) {
+    const governance = jobs.filter((job) => getJsonString(job, "name") === "PR Governance");
+    const execution = jobs.filter((job) => getJsonString(job, "name") === expectedJob);
+    const boundary = getJsonArray(execution[0], "steps").filter(
+      (step) => getJsonString(step, "name") === "Verify protected dev execution boundary"
+    );
+    if (
+      governance.length !== 1 ||
+      getJsonString(governance[0], "conclusion") !== "success" ||
+      execution.length !== 1 ||
+      getJsonString(execution[0], "conclusion") !== "failure" ||
+      boundary.length !== 1 ||
+      getJsonString(boundary[0], "conclusion") !== "success"
+    ) {
+      throw new CliError(
+        "Historical merge execution lacks successful governance and boundary evidence.",
+        65
+      );
+    }
   }
 }
 
@@ -756,12 +785,13 @@ async function main(): Promise<void> {
     governanceSubject
   );
   const gateStatus = latestAttestedStatus(headStatuses, governanceSubject, gateFingerprint);
-  await verifyFailedAdmissionPublisher(
+  await verifyRecoveryGatePublisher(
     reader,
     gateRunId,
     gateUrl,
     controlRepository,
-    Date.parse(getJsonString(gateStatus, "created_at"))
+    Date.parse(getJsonString(gateStatus, "created_at")),
+    getJsonString(recovery, "gate_failure_stage") || "admission"
   );
 
   const commit = await reader.get(`repos/${repository}/git/commits/${writeSha}`);
