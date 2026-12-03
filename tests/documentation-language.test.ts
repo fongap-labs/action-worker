@@ -169,6 +169,20 @@ test("engineering language checks classify content by path and executable use", 
   );
   assert.equal(
     engineeringLineViolation(
+      "packages/util/official-bundles/src/catalog.generated.ts",
+      `const entry = { description: "${catalogDescription}" };`
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "packages/extensions/cordis-client-runner/src/client/api-catalog.ts",
+      `const entry = { description: "${catalogDescription}" };`
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
       "scripts/verify-doc.ts",
       `const hasUnsupportedText = /${regexSample}/u.test(value);`
     ),
