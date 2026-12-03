@@ -122,22 +122,23 @@ function preservesChangelog(base: string, source: string): boolean {
   const previous = before[1] ?? "";
   const next = after[1] ?? "";
   if (!next.endsWith(previous)) return false;
-  const additions = next.slice(0, next.length - previous.length).split("\n").filter(Boolean);
+  const additions = next
+    .slice(0, next.length - previous.length)
+    .split("\n")
+    .filter(Boolean);
   const policy: unknown = JSON.parse(readFileSync("policies/release.json", "utf8"));
   const categories = getJsonArray(policy, "changelog_categories");
   return (
     additions.length > 0 &&
     additions.every((line) => {
       const entry = parseEntry(line);
-      return (
-        entry !== null && entry.attributes.length === 0 && categories.includes(entry.category)
-      );
+      return entry !== null && entry.attributes.length === 0 && categories.includes(entry.category);
     })
   );
 }
 
 function hasCompletionBridge(value: string): boolean {
-  return /^  workflow_run:$/m.test(value) && /^  private-ci-completed:$/m.test(value);
+  return /^ {2}workflow_run:$/m.test(value) && /^ {2}private-ci-completed:$/m.test(value);
 }
 
 export function verifyPrivateDocsMigration(

@@ -18,7 +18,10 @@ test("private governance migration preserves target changes and requires a bridg
   const base = new Map(ancestor);
   const source = new Map(ancestor);
   source.set("AGENTS.md", "# New agent\n");
-  source.set("CHANGELOG.md", "# 更新日志\n\n## [Unreleased]\n\n- 维护: 更新。\n\n- 维护: 初始化。\n");
+  source.set(
+    "CHANGELOG.md",
+    "# 更新日志\n\n## [Unreleased]\n\n- 维护: 更新。\n\n- 维护: 初始化。\n"
+  );
   source.set(bridge, "on:\n  workflow_run:\njobs:\n  private-ci-completed:\n");
   source.set(caller, "current caller\n");
   assert.doesNotThrow(() => verifyPrivateDocsMigration(base, source, ancestor));
