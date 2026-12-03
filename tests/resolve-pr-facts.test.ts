@@ -150,7 +150,13 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
   };
   assert.equal(isStagedTransferDirection(pull, repository), true);
   assert.equal(isManagedTransferDirection(pull, repository), false);
-  for (const ref of ["aw-transfer", "aw-transfer/invalid", pull.head.ref]) {
+  for (const ref of [
+    "aw-transfer",
+    "aw-transfer/invalid",
+    pull.head.ref,
+    "gh-readonly-queue",
+    "gh-readonly-queue/main/pr-7-example",
+  ]) {
     const candidate = { ...pull, head: { ...pull.head, ref } };
     assert.equal(hasManagedPullHead(candidate), true);
     assert.equal(isGovernedPullDirection(candidate), false);

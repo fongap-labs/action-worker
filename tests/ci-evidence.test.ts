@@ -15,7 +15,11 @@ import {
   trustedControlRunId,
   verificationRecorder,
 } from "../scripts/ci-evidence.ts";
-import { prCiScopeDescription, readCurrentPrCiScope } from "../scripts/ci-scope-receipt.ts";
+import {
+  prCiScopeDescription,
+  readCurrentPrCiScope,
+  verifyMergeGroupSnapshot,
+} from "../scripts/ci-scope-receipt.ts";
 import { hasVerifiedDevWriteGuard } from "../scripts/dev-write-guard.ts";
 import { managedBranchWriteContext } from "../scripts/managed-branch-provenance.ts";
 import { hasValidStatusAttestation } from "../scripts/status-attestation.ts";
@@ -785,6 +789,79 @@ test("live CI scope rejects stale merge parents and unadmitted PR direction", as
     readCurrentPrCiScope(reader, targetRepository, 7, targetSha),
     /no longer matches/
   );
+});
+
+test("merge group validation binds the branch, PR, base, ref and tree", async () => {
+  for (const targetBranch of ["main", "dev"]) {
+    const approved = {
+      repository: targetRepository,
+      prNumber: 7,
+      targetBranch,
+      baseSha: "b".repeat(40),
+      headSha: targetSha,
+      mergeSha: "c".repeat(40),
+    };
+    const prefix = `repos/${targetRepository}`;
+    const group = {
+      baseRef: `refs/heads/${targetBranch}`,
+      baseSha: approved.baseSha,
+      headRef: `refs/heads/gh-readonly-queue/${targetBranch}/pr-7-${approved.headSha}`,
+      headSha: "d".repeat(40),
+    };
+    const queuePath = `${prefix}/git/ref/${group.headRef.slice("refs/".length)}`;
+    const queueCommitPath = `${prefix}/git/commits/${group.headSha}`;
+    const tree = { sha: "e".repeat(40) };
+    const pull = {
+      state: "open",
+      head: { ref: "fix/example", sha: approved.headSha, repo: { full_name: targetRepository } },
+      base: { ref: targetBranch, repo: { full_name: targetRepository } },
+    };
+    const snapshot = {
+      sha: approved.mergeSha,
+      parents: [{ sha: approved.baseSha }, { sha: approved.headSha }],
+      tree,
+    };
+    const queueCommit = {
+      sha: group.headSha,
+      parents: [{ sha: approved.baseSha }],
+      tree,
+    };
+    const queueRef = { ref: group.headRef, object: { sha: group.headSha } };
+    const responses = new Map<string, unknown>([
+      [`${prefix}/pulls/7`, pull],
+      [`${prefix}/branches/${targetBranch}`, { commit: { sha: approved.baseSha } }],
+      [`${prefix}/git/ref/pull/7/merge`, { object: { sha: approved.mergeSha } }],
+      [`${prefix}/git/commits/${approved.mergeSha}`, snapshot],
+      [queuePath, queueRef],
+      [queueCommitPath, queueCommit],
+    ]);
+    const reader = {
+      async get(path: string): Promise<unknown> {
+        assert.ok(responses.has(path), path);
+        return responses.get(path);
+      },
+    };
+    assert.equal(await verifyMergeGroupSnapshot(reader, approved, group), true);
+    for (const changed of [
+      { ...group, baseRef: targetBranch === "dev" ? "refs/heads/main" : "refs/heads/dev" },
+      { ...group, baseSha: "f".repeat(40) },
+      { ...group, headRef: group.headRef.replace("/pr-7-", "/pr-8-") },
+      { ...group, headSha: approved.headSha },
+    ]) {
+      assert.equal(await verifyMergeGroupSnapshot(reader, approved, changed), false);
+    }
+    for (const changed of [
+      { ...queueCommit, tree: { sha: "f".repeat(40) } },
+      { ...queueCommit, parents: [{ sha: "f".repeat(40) }] },
+      { ...queueCommit, parents: [{ sha: approved.baseSha }, { sha: "f".repeat(40) }] },
+    ]) {
+      responses.set(queueCommitPath, changed);
+      assert.equal(await verifyMergeGroupSnapshot(reader, approved, group), false);
+    }
+    responses.set(queueCommitPath, queueCommit);
+    responses.set(queuePath, { ...queueRef, object: { sha: "f".repeat(40) } });
+    assert.equal(await verifyMergeGroupSnapshot(reader, approved, group), false);
+  }
 });
 
 test("signed write guard identities cannot be reused across branches at the same SHA", () => {

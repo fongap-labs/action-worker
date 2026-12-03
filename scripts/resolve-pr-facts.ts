@@ -26,7 +26,9 @@ export function isReservedMergeSourceRef(ref: string): boolean {
     isManagedBranchRef(ref) ||
     ref === "next" ||
     ref === "aw-transfer" ||
-    ref.startsWith("aw-transfer/")
+    ref.startsWith("aw-transfer/") ||
+    ref === "gh-readonly-queue" ||
+    ref.startsWith("gh-readonly-queue/")
   );
 }
 
