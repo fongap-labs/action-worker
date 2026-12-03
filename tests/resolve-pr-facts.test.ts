@@ -129,6 +129,16 @@ test("managed transfers never enter ordinary governance", () => {
     );
   }
   assert.equal(hasManagedPullHead({ head: { ref: "fix/example" } }), false);
+  for (const target of ["main", "dev", "next"]) {
+    const pull = { head: { ref: "next", repo }, base: { ref: target, repo } };
+    assert.equal(hasManagedPullHead(pull), true);
+    assert.equal(isManagedTransferDirection(pull, repository), false);
+    assert.equal(isGovernedPullDirection(pull, target), false);
+  }
+  assert.equal(
+    isGovernedPullDirection({ head: { ref: "fix/example" }, base: { ref: "next" } }, "next"),
+    false
+  );
 });
 
 test("the complete staging namespace is reserved and cannot enter ordinary PR governance", () => {
