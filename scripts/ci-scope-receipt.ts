@@ -96,9 +96,7 @@ export function mergeGroupRunIdentity(repository: string, run: unknown) {
     return undefined;
   }
   const headBranch = getJsonString(run, "head_branch").replace(/^refs\/heads\//, "");
-  const match = /^gh-readonly-queue\/(main|dev)\/pr-([1-9][0-9]*)-[a-f0-9]{7,64}$/.exec(
-    headBranch
-  );
+  const match = /^gh-readonly-queue\/(main|dev)\/pr-([1-9][0-9]*)-[a-f0-9]{7,64}$/.exec(headBranch);
   const prNumber = Number(match?.[2]);
   const headSha = getJsonString(run, "head_sha");
   const headRef = `refs/heads/${headBranch}`;

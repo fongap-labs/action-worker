@@ -143,7 +143,7 @@ test("merge group bridge records events without credentials or checkout", async 
   assert.deepEqual(queue.steps, [
     { name: "Record merge group event", run: "echo 'Merge group event observed.'" },
   ]);
-  assert.match(source, /merge_group:\n    types: \[checks_requested\]/);
+  assert.match(source, /merge_group:\n {4}types: \[checks_requested\]/);
   const policy = JSON.parse(await readFile("policies/security.json", "utf8")) as {
     approved_workflows: { path: string; sha256: string }[];
   };
