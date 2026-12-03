@@ -34,7 +34,7 @@ export function devMergeQueueRule(policy: unknown, repository: string) {
   if (!isJsonRecord(policy) || policy.dev_merge_queue_pilot === undefined) return undefined;
   const pilot = policy.dev_merge_queue_pilot;
   if (!isJsonRecord(pilot) || !Array.isArray(pilot.repositories)) {
-    throw new CliError("Invalid merge queue pilot policy.", 65);
+    throw new CliError("The merge queue policy is invalid.", 65);
   }
   const repositories = pilot.repositories;
   const parameters = pilot.parameters;

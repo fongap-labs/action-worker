@@ -122,7 +122,9 @@ export async function requireLiveProtection(
   isPrivate = false,
   queue?: ReturnType<typeof devMergeQueueRule>
 ): Promise<void> {
-  if (isPrivate && queue) throw new CliError("Merge queue pilot requires a public repository.", 75);
+  if (isPrivate && queue) {
+    throw new CliError("The merge queue is only available for public repositories.", 75);
+  }
   let listing: unknown;
   try {
     listing = await reader.get(`repos/${repository}/rulesets?includes_parents=false&per_page=100`);
@@ -356,7 +358,7 @@ async function executeQueuedDevMerge(
       const group = await verifyMergeGroupRun(reader, scope, run, approvedBridge);
       if (!group) return false;
       await verifyHead();
-      if (!(await entry())) throw new CliError("Queue membership is not confirmed.", 75);
+      if (!(await entry())) throw new CliError("The queue entry could not be verified.", 75);
       if (!(await verifyMergeGroupRun(reader, scope, run, approvedBridge))) return false;
       const status = {
         repository: scope.repository,
