@@ -6,6 +6,10 @@
 
 - 修复: 中央 CI 派发保留 next 目标分支及专属状态上下文，避免 next PR 被误判为 main。
 
+- 修复: Linux 中央 Runner 预装 Bubblewrap，支持需要操作系统沙箱的可信集成测试。
+
+- 修复: 更正 next 治理说明：分支保持开放，PR 合并由独立签名门禁授权，发布权限仍关闭。
+
 - 修复: 工程语言门禁解析 TypeScript 本地化字典，校验中英键集与变更文案。
 
 - 新增: 开放公开仓库 `next` 的独立签名 PR 合并治理，严格绑定 Next CI Evidence、Next PR Governance 与 `validate-merge-next`；保留 PR-only squash 保护并禁止直接更新、强制推送和删除。
