@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def _run_target_suite(suite_name: str) -> None:
     pack_dir = Path(__file__).resolve().parent
@@ -11,6 +13,12 @@ def _run_target_suite(suite_name: str) -> None:
     assert target_value, "CENTRAL_TEST_TARGET_ROOT must identify the target checkout."
     target = Path(target_value)
     assert target.is_absolute()
+    agent_loop_source = target / "packages" / "core" / "agent-loop" / "src"
+    if not all(
+        (agent_loop_source / filename).is_file()
+        for filename in ("constants.ts", "tool-loop-guard.ts")
+    ):
+        pytest.skip("Delta target revision does not contain the TypeScript agent-loop package")
 
     result = subprocess.run(
         [
