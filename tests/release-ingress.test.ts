@@ -420,8 +420,15 @@ test("explicit dev Beta ingress selects only dev for public and private sources"
     sha
   );
   const privateRequest = await resolveManualReleaseBuild(
-    "fongap-labs/example", "1.2.3-beta.1", policy(), privateReader,
-    "123", "1", "", undefined, "dev"
+    "fongap-labs/example",
+    "1.2.3-beta.1",
+    policy(),
+    privateReader,
+    "123",
+    "1",
+    "",
+    undefined,
+    "dev"
   );
   assert.equal(privateRequest.source_sha, sha);
   assert.equal(privateRequest.source_branch, "dev");

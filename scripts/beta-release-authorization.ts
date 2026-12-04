@@ -143,7 +143,9 @@ export async function verifyBetaReleaseSource(
   repositoryPolicy: unknown,
   targetRepository = repository
 ): Promise<number> {
-  if (!betaReleaseEnabled(policy, repository, repositoryPolicy, controlRepository, targetRepository)) {
+  if (
+    !betaReleaseEnabled(policy, repository, repositoryPolicy, controlRepository, targetRepository)
+  ) {
     throw new CliError("Beta publication is disabled for this repository.", 75);
   }
   return verifyCurrentBetaSource(

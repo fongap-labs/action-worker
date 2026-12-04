@@ -193,7 +193,8 @@ test("Beta target accepts scoped targets with explicit dev provenance and reserv
   assert.throws(() => resolve(beta, target, provenance));
   assert.throws(() => resolve(beta, { ...target, prerelease: false }, source));
   assert.equal(
-    resolve(beta, { ...target, target_repository: manifest.target_repository }, source).target_repository,
+    resolve(beta, { ...target, target_repository: manifest.target_repository }, source)
+      .target_repository,
     manifest.target_repository
   );
   assert.throws(() =>

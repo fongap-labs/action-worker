@@ -401,7 +401,10 @@ async function main(): Promise<void> {
       !isJsonRecord(repository) ||
       typeof repository.private !== "boolean")
   ) {
-    throw new CliError("Dev Beta build requires trusted manual control and known source visibility.", 75);
+    throw new CliError(
+      "Dev Beta build requires trusted manual control and known source visibility.",
+      75
+    );
   }
   const commit = await reader.get(`repos/${request.source_repository}/commits/${branch}`);
   const defaultSha = getJsonString(commit, "sha");
@@ -465,7 +468,12 @@ async function main(): Promise<void> {
       manifest.target_repository
     );
 
-  if (branch === "dev" && isJsonRecord(repository) && repository.private === true && !betaReleaseAuthorized) {
+  if (
+    branch === "dev" &&
+    isJsonRecord(repository) &&
+    repository.private === true &&
+    !betaReleaseAuthorized
+  ) {
     throw new CliError("Private Beta build requires an authorized release target.", 77);
   }
 
