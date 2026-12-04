@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 工程语言门禁解析 TypeScript 本地化字典，校验中英键集与变更文案。
+
 - 新增: 开放公开仓库 `next` 的独立签名 PR 合并治理，严格绑定 Next CI Evidence、Next PR Governance 与 `validate-merge-next`；保留 PR-only squash 保护并禁止直接更新、强制推送和删除。
 
 - 修复: 将 Delta 中央回归验证对齐到当前项目目录与 CI 清单，改跑产品 Python 测试并移除已退役的旧路径测试。

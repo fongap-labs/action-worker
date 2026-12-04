@@ -327,33 +327,162 @@ function flattenResource(
   value: unknown,
   prefix = "",
   keys: string[] = [],
-  strings: string[] = []
-): { keys: string[]; strings: string[] } {
+  strings: string[] = [],
+  values = new Map<string, string>()
+): { keys: string[]; strings: string[]; values: Map<string, string> } {
   if (typeof value === "string") {
     keys.push(prefix);
     strings.push(value);
-    return { keys, strings };
+    values.set(prefix, value);
+    return { keys, strings, values };
   }
   if (Array.isArray(value)) {
     value.forEach((item, index) => {
-      flattenResource(item, `${prefix}[${index}]`, keys, strings);
+      flattenResource(item, `${prefix}[${index}]`, keys, strings, values);
     });
     if (value.length === 0) keys.push(prefix);
-    return { keys, strings };
+    return { keys, strings, values };
   }
   if (value && typeof value === "object") {
     const entries = Object.entries(value);
     if (entries.length === 0) keys.push(prefix);
     for (const [key, item] of entries) {
-      flattenResource(item, prefix ? `${prefix}.${key}` : key, keys, strings);
+      flattenResource(item, prefix ? `${prefix}.${key}` : key, keys, strings, values);
     }
-    return { keys, strings };
+    return { keys, strings, values };
   }
   keys.push(prefix);
-  return { keys, strings };
+  return { keys, strings, values };
 }
 
-function parseLocaleResource(path: string, content: string): { keys: string[]; strings: string[] } {
+function findTypeScriptObjectEnd(content: string, openingIndex: number): number {
+  let depth = 0;
+  let quote = "";
+  let isEscaped = false;
+  for (let index = openingIndex; index < content.length; index += 1) {
+    const character = content[index] ?? "";
+    const nextCharacter = content[index + 1] ?? "";
+    if (quote) {
+      if (isEscaped) isEscaped = false;
+      else if (character === "\\") isEscaped = true;
+      else if (character === quote) quote = "";
+      continue;
+    }
+    if (character === '"' || character === "'" || character === "`") {
+      quote = character;
+      continue;
+    }
+    if (character === "/" && nextCharacter === "/") {
+      const newline = content.indexOf("\n", index + 2);
+      index = newline === -1 ? content.length : newline;
+      continue;
+    }
+    if (character === "/" && nextCharacter === "*") {
+      const close = content.indexOf("*/", index + 2);
+      if (close === -1) throw new Error("Unterminated TypeScript comment.");
+      index = close + 1;
+      continue;
+    }
+    if (character === "{") depth += 1;
+    else if (character === "}") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  throw new Error("Unterminated TypeScript localization object.");
+}
+
+function normalizeTypeScriptObject(content: string): string {
+  let uncommented = "";
+  let quote = "";
+  let isEscaped = false;
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index] ?? "";
+    const nextCharacter = content[index + 1] ?? "";
+    if (quote) {
+      uncommented += character;
+      if (isEscaped) isEscaped = false;
+      else if (character === "\\") isEscaped = true;
+      else if (character === quote) quote = "";
+      continue;
+    }
+    if (character === '"' || character === "'" || character === "`") {
+      quote = character;
+      uncommented += character;
+      continue;
+    }
+    if (character === "/" && nextCharacter === "/") {
+      const newline = content.indexOf("\n", index + 2);
+      if (newline === -1) break;
+      uncommented += "\n";
+      index = newline;
+      continue;
+    }
+    if (character === "/" && nextCharacter === "*") {
+      const close = content.indexOf("*/", index + 2);
+      if (close === -1) throw new Error("Unterminated TypeScript comment.");
+      const comment = content.slice(index, close + 2);
+      uncommented += comment.replace(/[^\r\n]/g, " ");
+      index = close + 1;
+      continue;
+    }
+    uncommented += character;
+  }
+
+  let normalized = "";
+  quote = "";
+  isEscaped = false;
+  for (let index = 0; index < uncommented.length; index += 1) {
+    const character = uncommented[index] ?? "";
+    if (quote) {
+      normalized += character;
+      if (isEscaped) isEscaped = false;
+      else if (character === "\\") isEscaped = true;
+      else if (character === quote) quote = "";
+      continue;
+    }
+    if (character === '"' || character === "'" || character === "`") {
+      quote = character;
+      normalized += character;
+      continue;
+    }
+    if (character === ",") {
+      let next = index + 1;
+      while (/\s/.test(uncommented[next] ?? "")) next += 1;
+      if (uncommented[next] === "}" || uncommented[next] === "]") continue;
+    }
+    normalized += character;
+  }
+  return normalized;
+}
+
+function parseTypeScriptLocaleResource(path: string, content: string): unknown {
+  const exportedObjects = [
+    ...content.matchAll(/\bexport\s+const\s+[A-Za-z_$][\w$]*(?:\s*:[^=]+)?\s*=\s*\{/g),
+  ];
+  if (exportedObjects.length !== 1) {
+    throw new Error(`Expected one exported localization object: ${path}`);
+  }
+  const declaration = exportedObjects[0];
+  const openingIndex = (declaration?.index ?? -1) + (declaration?.[0].lastIndexOf("{") ?? -1);
+  if (openingIndex < 0) throw new Error(`Missing localization object: ${path}`);
+  const closingIndex = findTypeScriptObjectEnd(content, openingIndex);
+  const parsed = JSON.parse(
+    normalizeTypeScriptObject(content.slice(openingIndex, closingIndex + 1))
+  );
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Localization resource must export an object: ${path}`);
+  }
+  return parsed;
+}
+
+type ParsedLocaleResource = {
+  keys: string[];
+  strings: string[];
+  values: Map<string, string>;
+};
+
+function parseLocaleResource(path: string, content: string): ParsedLocaleResource {
   const extension = (path.split(".").at(-1) ?? "").toLowerCase();
   const parsed =
     extension === "json"
@@ -362,10 +491,16 @@ function parseLocaleResource(path: string, content: string): { keys: string[]; s
         ? parseYaml(content)
         : extension === "toml"
           ? parseToml(content)
-          : null;
+          : extension === "ts"
+            ? parseTypeScriptLocaleResource(path, content)
+            : null;
   if (parsed === null) throw new Error(`Unsupported localization resource format: ${path}`);
   const flattened = flattenResource(parsed);
-  return { keys: [...new Set(flattened.keys)].sort(), strings: flattened.strings };
+  return {
+    keys: [...new Set(flattened.keys)].sort(),
+    strings: flattened.strings,
+    values: flattened.values,
+  };
 }
 
 export function validateLocalizationValues(
@@ -373,19 +508,42 @@ export function validateLocalizationValues(
   content: string,
   route: LocaleResourceRoute
 ): string[] {
-  let resource: { keys: string[]; strings: string[] };
+  let resource: ParsedLocaleResource;
   try {
     resource = parseLocaleResource(path, content);
   } catch {
     return [`Localization resource is invalid or uses an unsupported format: ${path}.`];
   }
+  return localizationValueViolations(resource, route);
+}
+
+function localizationValueViolations(
+  resource: ParsedLocaleResource,
+  route: LocaleResourceRoute,
+  previousValues?: ReadonlyMap<string, string>
+): string[] {
   const expectedLanguage = route.locale === "zh-CN" ? "cmn" : "eng";
-  return resource.strings.flatMap((value, index) => {
+  return [...resource.values].flatMap(([key, value], index) => {
+    if (previousValues?.get(key) === value) return [];
     const detected = detectNaturalLanguage(value);
     return detected && detected !== expectedLanguage
       ? [`Localization string ${index + 1} must use ${route.locale}; detected ${detected}.`]
       : [];
   });
+}
+
+async function previousLocalizationValues(
+  base: string | undefined,
+  path: string,
+  root: string
+): Promise<ReadonlyMap<string, string> | undefined> {
+  if (!base) return undefined;
+  try {
+    const content = await runText("git", ["show", `${base}:${path}`], { cwd: root });
+    return parseLocaleResource(path, content).values;
+  } catch {
+    return undefined;
+  }
 }
 
 function resourceKeyShape(resource: { keys: string[]; strings: string[] }): string {
@@ -395,7 +553,8 @@ function resourceKeyShape(resource: { keys: string[]; strings: string[] }): stri
 export async function validateLocalizationResourceChanges(
   changedPaths: readonly string[],
   head: string,
-  root: string
+  root: string,
+  base?: string
 ): Promise<string[]> {
   const routes = changedPaths.flatMap((path) => {
     const route = localeResourceRoute(path);
@@ -455,8 +614,8 @@ export async function validateLocalizationResourceChanges(
       failures.push(`${path}: localization resources must be readable from the checked commit.`);
       continue;
     }
-    let enResource: { keys: string[]; strings: string[] };
-    let zhResource: { keys: string[]; strings: string[] };
+    let enResource: ParsedLocaleResource;
+    let zhResource: ParsedLocaleResource;
     try {
       enResource = parseLocaleResource(enPath, enText);
       zhResource = parseLocaleResource(zhPath, zhText);
@@ -467,18 +626,22 @@ export async function validateLocalizationResourceChanges(
     if (resourceKeyShape(enResource) !== resourceKeyShape(zhResource)) {
       failures.push(`${path}: en-US and zh-CN resources must have matching keys.`);
     }
+    const [previousEnValues, previousZhValues] = await Promise.all([
+      previousLocalizationValues(base, enPath, root),
+      previousLocalizationValues(base, zhPath, root),
+    ]);
     failures.push(
-      ...validateLocalizationValues(
-        enPath,
-        enText,
-        peers.find((entry) => entry.path === enPath)?.route as LocaleResourceRoute
+      ...localizationValueViolations(
+        enResource,
+        peers.find((entry) => entry.path === enPath)?.route as LocaleResourceRoute,
+        previousEnValues
       )
     );
     failures.push(
-      ...validateLocalizationValues(
-        zhPath,
-        zhText,
-        peers.find((entry) => entry.path === zhPath)?.route as LocaleResourceRoute
+      ...localizationValueViolations(
+        zhResource,
+        peers.find((entry) => entry.path === zhPath)?.route as LocaleResourceRoute,
+        previousZhValues
       )
     );
   }
@@ -1063,7 +1226,12 @@ export async function validateEngineeringDiff(
         }
       }
     }
-    for (const violation of await validateLocalizationResourceChanges(contentPaths, head, root)) {
+    for (const violation of await validateLocalizationResourceChanges(
+      contentPaths,
+      head,
+      root,
+      comparisonBase
+    )) {
       console.log(`::error::${violation}`);
       failures += 1;
     }
