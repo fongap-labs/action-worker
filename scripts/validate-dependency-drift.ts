@@ -9,7 +9,7 @@ import {
 import { decodeGithubContent, GithubReader, getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError, isMain, runCommand } from "./runtime-command.ts";
 
-type Branch = "main" | "dev";
+type Branch = "main" | "dev" | "next";
 type Reader = Pick<GithubReader, "get">;
 type Blob = { sha: string; size?: number };
 type Tree = ReadonlyMap<string, Blob>;
@@ -180,7 +180,7 @@ async function main(): Promise<void> {
     process.argv.slice(2);
   if (
     !repositoryPattern.test(repository) ||
-    (branch !== "main" && branch !== "dev") ||
+    (branch !== "main" && branch !== "dev" && branch !== "next") ||
     !shaPattern.test(head) ||
     (mode !== "pull" && mode !== "local")
   ) {
