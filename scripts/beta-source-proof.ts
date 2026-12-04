@@ -34,7 +34,12 @@ export async function verifyCurrentBetaSource(
     source.full_name !== repository ||
     source.default_branch !== "main"
   ) {
-    throw new CliError("Beta source requires an authorized managed repository.", 75);
+    throw new CliError(
+      isPrivateAllowed
+        ? "Beta source requires an authorized managed repository."
+        : "Beta source requires a public managed repository.",
+      75
+    );
   }
   const assertCurrent = async () => {
     const head = await reader.get(`repos/${repository}/commits/dev`);
