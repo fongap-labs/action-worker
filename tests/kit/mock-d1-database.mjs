@@ -521,6 +521,37 @@ export function createMockD1({ failWrites = false, failReads = false } = {}) {
         reads.push({ method: "all", sql, params: this._params });
         if (failReads) throw new Error("mock D1 read failure");
 
+        if (
+          groupByModelExpr &&
+          /AS\s+recent_requests/i.test(sql) &&
+          /AS\s+historical_requests/i.test(sql)
+        ) {
+          const [recentStart, historicalStart, scanStart] = this._params;
+          const byModel = new Map();
+          for (const [key, r] of modelRows) {
+            const parsed = parseModelKey(key);
+            if (!parsed || parsed.hour < scanStart) continue;
+            const model = norm(parsed.model);
+            const cur = byModel.get(model) || {
+              total: 0,
+              attempts: 0,
+              recent_requests: 0,
+              historical_requests: 0,
+            };
+            cur.total += r.upstreamTotal || 0;
+            cur.attempts += r.upstreamAttempts || 0;
+            if (parsed.hour >= recentStart && (r.requests || 0) > 0)
+              cur.recent_requests += r.requests;
+            if (parsed.hour >= historicalStart && (r.requests || 0) > 0)
+              cur.historical_requests += r.requests;
+            byModel.set(model, cur);
+          }
+          const results = [...byModel.entries()]
+            .sort((a, b) => b[1].total - a[1].total)
+            .map(([model, values]) => ({ model, ...values }));
+          return { results };
+        }
+
         if (groupByModelExpr && /requests\s*>\s*0/i.test(sql)) {
           const startHour = this._params[0];
           const out = new Map();
