@@ -37,7 +37,7 @@ const read = async (blob: { sha: string }) => blob.sha;
 const check = (
   before: Record<string, string>,
   after: Record<string, string>,
-  branch: "main" | "dev" = "main"
+  branch: "main" | "dev" | "next" = "main"
 ) => compareDependencyTrees(policy, repo, branch, tree(before), tree(after), read, today);
 
 test("ratchet permits unchanged drift and improvements but rejects new or moved drift", async () => {
@@ -49,6 +49,7 @@ test("ratchet permits unchanged drift and improvements but rejects new or moved 
   assert.equal((await check({ [path]: next }, { [path]: old })).introduced, 1);
   assert.equal((await check({ [path]: old }, { "apps/new/package.json": old })).introduced, 1);
   assert.equal((await check({}, { [path]: old }, "dev")).introduced, 0);
+  assert.equal((await check({}, { [path]: old }, "next")).introduced, 1);
 });
 
 test("new engineering ranges and duplicate drifting declarations are blocked", async () => {
