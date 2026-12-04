@@ -695,9 +695,13 @@ try {
     await persistNow(env, { prompt_tokens: 100, completion_tokens: 0 }, h0, 'code-max');
     const [html1, html2] = await Promise.all([pageText(anonRequest(), env), pageText(anonRequest(), env)]);
     assert.equal(html1.replace(/nonce="[^"]*"/g, 'nonce=""'), html2.replace(/nonce="[^"]*"/g, 'nonce=""'));
-    assert.equal(d1._reads.length, 8);
+    assert.equal(d1._reads.length, 6);
+    assert.equal(
+      d1._reads.filter(({ sql }) => /AS\s+recent_requests/i.test(sql) && /AS\s+historical_requests/i.test(sql)).length,
+      1,
+    );
     await pageText(anonRequest(), env);
-    assert.equal(d1._reads.length, 8);
+    assert.equal(d1._reads.length, 6);
   });
   await test('dashboard D1 cache refreshes after TTL expires', async () => {
     const d1 = createMockD1();
@@ -712,17 +716,17 @@ try {
     try {
       const html1 = await pageText(anonRequest(), env);
       assert.ok(html1.includes('code-max'));
-      assert.equal(d1._reads.length, 8);
+      assert.equal(d1._reads.length, 6);
       await persistNow(env, { prompt_tokens: 200, completion_tokens: 0 }, h0, 'ultra');
       fakeNow += 44_000;
       const cached = await pageText(anonRequest(), env);
       assert.ok(!cached.includes('>200<'));
-      assert.equal(d1._reads.length, 8);
+      assert.equal(d1._reads.length, 6);
       fakeNow += 2_000;
       const refreshed = await pageText(anonRequest(), env);
       assert.ok(refreshed.includes('>200<'));
       assert.ok(refreshed.includes('code-max'));
-      assert.equal(d1._reads.length, 16);
+      assert.equal(d1._reads.length, 12);
     } finally {
       Date.now = realNow;
     }
@@ -744,8 +748,8 @@ try {
     const htmlB = await pageText(anonRequest(), envB);
     assert.ok(htmlB.includes('model-b'));
     assert.ok(!htmlB.includes('model-a'));
-    assert.equal(d1a._reads.length, 8);
-    assert.equal(d1b._reads.length, 8);
+    assert.equal(d1a._reads.length, 6);
+    assert.equal(d1b._reads.length, 6);
   });
   await test('public homepage does not leak raw D1 errors in degraded state', async () => {
     __resetDashboardCacheForTests();
