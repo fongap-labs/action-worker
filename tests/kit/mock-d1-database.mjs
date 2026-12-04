@@ -527,6 +527,7 @@ export function createMockD1({ failWrites = false, failReads = false } = {}) {
           /AS\s+historical_requests/i.test(sql)
         ) {
           const [recentStart, historicalStart, scanStart] = this._params;
+          const hasTtft = /successful_ttft_count/i.test(sql);
           const byModel = new Map();
           for (const [key, r] of modelRows) {
             const parsed = parseModelKey(key);
@@ -537,6 +538,14 @@ export function createMockD1({ failWrites = false, failReads = false } = {}) {
               attempts: 0,
               recent_requests: 0,
               historical_requests: 0,
+              total_ttft: 0,
+              b0: 0,
+              b1: 0,
+              b2: 0,
+              b3: 0,
+              b4: 0,
+              b5: 0,
+              b6: 0,
             };
             cur.total += r.upstreamTotal || 0;
             cur.attempts += r.upstreamAttempts || 0;
@@ -544,6 +553,16 @@ export function createMockD1({ failWrites = false, failReads = false } = {}) {
               cur.recent_requests += r.requests;
             if (parsed.hour >= historicalStart && (r.requests || 0) > 0)
               cur.historical_requests += r.requests;
+            if (hasTtft && parsed.hour >= recentStart) {
+              cur.total_ttft += r.successful_ttft_count || 0;
+              cur.b0 += r.ttft_b0 || 0;
+              cur.b1 += r.ttft_b1 || 0;
+              cur.b2 += r.ttft_b2 || 0;
+              cur.b3 += r.ttft_b3 || 0;
+              cur.b4 += r.ttft_b4 || 0;
+              cur.b5 += r.ttft_b5 || 0;
+              cur.b6 += r.ttft_b6 || 0;
+            }
             byModel.set(model, cur);
           }
           const results = [...byModel.entries()]
