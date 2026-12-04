@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 中央 CI 派发保留 next 目标分支及专属状态上下文，避免 next PR 被误判为 main。
+
 - 修复: 工程语言门禁解析 TypeScript 本地化字典，校验中英键集与变更文案。
 
 - 新增: 开放公开仓库 `next` 的独立签名 PR 合并治理，严格绑定 Next CI Evidence、Next PR Governance 与 `validate-merge-next`；保留 PR-only squash 保护并禁止直接更新、强制推送和删除。
