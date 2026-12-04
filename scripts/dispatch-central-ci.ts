@@ -60,7 +60,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length !== 6 && args.length !== 7) {
     throw new CliError(
-      "Usage: dispatch-central-ci.ts <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [main|dev]",
+      "Usage: dispatch-central-ci.ts <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [main|dev|next]",
       64
     );
   }
@@ -98,7 +98,7 @@ async function main(): Promise<void> {
   const policy = await readJson(policyPath);
   const ci = isJsonRecord(policy) && isJsonRecord(policy.ci) ? policy.ci : {};
   const context =
-    targetBranch === "dev"
+    targetBranch === "dev" || targetBranch === "next"
       ? branchContext
       : typeof ci.status_context === "string" && ci.status_context
         ? ci.status_context
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
       repository,
       pr_number: Number(prNumber),
       head_sha: headSha,
-      ...(targetBranch === "dev" ? { target_branch: targetBranch } : {}),
+      ...(targetBranch === "dev" || targetBranch === "next" ? { target_branch: targetBranch } : {}),
     },
   });
 
