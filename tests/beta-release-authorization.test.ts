@@ -102,6 +102,11 @@ test("Beta preparation derives candidates from existing grants without enabling 
   assert.equal(formalTagProtection(closed, repository, grants, control), undefined);
   const sourceOnly = { [repository]: ["pr", "release-source"] };
   assert.equal(betaReleaseEnabled(automatic, repository, sourceOnly, control), false);
+  const target = "fongap-labs/release-vault";
+  const routed = { ...sourceOnly, [target]: grants[repository] };
+  assert.equal(betaReleaseEnabled(automatic, repository, routed, control, target), true);
+  assert.equal(betaReleaseEnabled(closed, repository, routed, control, target), false);
+  assert.equal(betaReleaseEnabled(automatic, repository, routed, control, "fongap-labs/ungranted"), false);
   assert.equal(formalTagProtection(prepare, repository, sourceOnly, control), undefined);
   assert.equal(betaReleaseCandidate(control, { [control]: grants[repository] }, control), false);
   const next = "fongap-labs/new-repository";

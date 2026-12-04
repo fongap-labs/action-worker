@@ -399,9 +399,9 @@ async function main(): Promise<void> {
     (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
       process.env.GITHUB_REF !== "refs/heads/main" ||
       !isJsonRecord(repository) ||
-      repository.private !== false)
+      typeof repository.private !== "boolean")
   ) {
-    throw new CliError("Dev Beta build requires trusted manual control and a public source.", 75);
+    throw new CliError("Dev Beta build requires trusted manual control and known source visibility.", 75);
   }
   const commit = await reader.get(`repos/${request.source_repository}/commits/${branch}`);
   const defaultSha = getJsonString(commit, "sha");
@@ -429,7 +429,14 @@ async function main(): Promise<void> {
     }
     const control = process.env.GITHUB_REPOSITORY ?? defaultControlRepository;
     // Build, release and deployment reconstruct the same immutable dev proof.
-    await verifyCurrentBetaSource(reader, request.source_repository, request.source_sha, control);
+    await verifyCurrentBetaSource(
+      reader,
+      request.source_repository,
+      request.source_sha,
+      control,
+      undefined,
+      true
+    );
   } else {
     await requireVerifiedCiEvidence(
       reader,
@@ -450,13 +457,17 @@ async function main(): Promise<void> {
   const artifactName = branchReleaseArtifactName(branch, manifest.artifact_name);
   const betaReleaseAuthorized =
     branch === "dev" &&
-    manifest.target_repository === request.source_repository &&
     betaReleaseEnabled(
       readBetaReleasePolicy(),
       request.source_repository,
       repositoryPolicy,
-      process.env.GITHUB_REPOSITORY ?? defaultControlRepository
+      process.env.GITHUB_REPOSITORY ?? defaultControlRepository,
+      manifest.target_repository
     );
+
+  if (branch === "dev" && isJsonRecord(repository) && repository.private === true && !betaReleaseAuthorized) {
+    throw new CliError("Private Beta build requires an authorized release target.", 77);
+  }
 
   await appendLines(process.env.GITHUB_OUTPUT, [
     `source_repository=${request.source_repository}`,

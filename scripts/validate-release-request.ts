@@ -176,9 +176,6 @@ export function validateRelease(
     manifest.version,
     manifest.prerelease === true
   );
-  if (request.source_branch === "dev" && manifest.target_repository !== request.source_repository) {
-    throw new CliError("Beta publication requires the source repository as target.", 65);
-  }
   validateRepositoryCapability(manifest.target_repository, repositoryPolicy, "release-target");
 }
 

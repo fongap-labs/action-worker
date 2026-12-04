@@ -444,7 +444,7 @@ async function main(): Promise<void> {
       statusToken
     ),
     protectionToken,
-    isBeta ? [sourceRepository] : []
+    isBeta ? [sourceRepository, approvedTarget] : []
   );
   const betaPolicy = isBeta ? readBetaReleasePolicy() : undefined;
   const betaRepositoryPolicy = isBeta ? JSON.parse(readRepositoryPolicyText()) : undefined;
@@ -455,7 +455,8 @@ async function main(): Promise<void> {
         sourceSha,
         controlRepository,
         betaPolicy,
-        betaRepositoryPolicy
+        betaRepositoryPolicy,
+        approvedTarget
       )
     : (await assertTrustedMainWrite(sourceReader, sourceRepository, sourceSha, true)).pr_number;
   const writeEvidence = isBeta
@@ -625,7 +626,7 @@ async function main(): Promise<void> {
     const targetBranch = getJsonString(targetRepoJson, "default_branch");
     assertMainPublicationBranch(targetBranch);
     const targetCommit = await getGithubJson(
-      `repos/${targetRepository}/commits/${isBeta ? "dev" : targetBranch}`,
+      `repos/${targetRepository}/commits/${isBeta && targetRepository === sourceRepository ? "dev" : targetBranch}`,
       controlToken
     );
     const targetSha = getJsonString(targetCommit, "sha");
@@ -709,11 +710,10 @@ async function main(): Promise<void> {
     if (
       isBeta &&
       (phase.kind !== "read-only" ||
-        targetRepository !== sourceRepository ||
-        targetSha !== sourceSha)
+        (targetRepository === sourceRepository && targetSha !== sourceSha))
     ) {
       throw new CliError(
-        "Beta publication must remain on its exact dev source and cannot stage a changelog.",
+        "Beta publication must preserve its exact source and cannot stage a changelog.",
         75
       );
     }
@@ -750,7 +750,7 @@ async function main(): Promise<void> {
     } else {
       await assertSourceCurrent(sourceRepository, sourceSha, defaultSha, manifest, controlToken);
     }
-    if (!isBeta && (targetRepository !== sourceRepository || targetSha !== sourceSha)) {
+    if (targetRepository !== sourceRepository || (!isBeta && targetSha !== sourceSha)) {
       await assertTrustedMainWrite(sourceReader, targetRepository, targetSha, true);
     }
     let releaseSha = targetSha;
@@ -813,7 +813,8 @@ async function main(): Promise<void> {
         sourceSha,
         controlRepository,
         betaPolicy,
-        betaRepositoryPolicy
+        betaRepositoryPolicy,
+        targetRepository
       );
     }
     const releaseJson = JSON.parse(
@@ -929,7 +930,8 @@ async function main(): Promise<void> {
         sourceSha,
         controlRepository,
         betaPolicy,
-        betaRepositoryPolicy
+        betaRepositoryPolicy,
+        targetRepository
       );
     }
     assertBranchReleaseTag(sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);

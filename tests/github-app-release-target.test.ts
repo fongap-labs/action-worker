@@ -177,7 +177,7 @@ test("a dev build provenance cannot be admitted to the existing formal publicati
   );
 });
 
-test("Beta target accepts only explicit same-repository dev provenance and reserved artifacts", () => {
+test("Beta target accepts scoped targets with explicit dev provenance and reserved artifacts", () => {
   const beta = { ...request, source_branch: "dev", artifact_name: "dev-beta-release" };
   const target = {
     ...manifest,
@@ -192,8 +192,12 @@ test("Beta target accepts only explicit same-repository dev provenance and reser
   assert.equal(resolve(beta, target, source).target_repository, request.source_repository);
   assert.throws(() => resolve(beta, target, provenance));
   assert.throws(() => resolve(beta, { ...target, prerelease: false }, source));
+  assert.equal(
+    resolve(beta, { ...target, target_repository: manifest.target_repository }, source).target_repository,
+    manifest.target_repository
+  );
   assert.throws(() =>
-    resolve(beta, { ...target, target_repository: manifest.target_repository }, source)
+    resolve(beta, { ...target, target_repository: "fongap-labs/ungranted" }, source)
   );
   assert.throws(() => resolve({ ...beta, artifact_name: "release" }, target, source));
 });

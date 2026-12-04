@@ -78,8 +78,8 @@ export async function resolveManualReleaseBuild(
   if (sourceBranch !== "main" && sourceBranch !== "dev") {
     throw new CliError("Invalid release source branch.", 64);
   }
-  if (sourceBranch === "dev" && (repo.private !== false || requestedVersionRaw === "")) {
-    throw new CliError("Dev Beta build requires a public source and explicit version.", 65);
+  if (sourceBranch === "dev" && (typeof repo.private !== "boolean" || requestedVersionRaw.trim() === "")) {
+    throw new CliError("Dev Beta build requires known source visibility and an explicit version.", 65);
   }
   if (requestedVersionRaw !== "") {
     assertBranchReleaseVersion(
