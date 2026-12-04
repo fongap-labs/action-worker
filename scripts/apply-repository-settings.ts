@@ -369,12 +369,8 @@ export async function applyRulesets(
   const next = rulesets.find((rule) => rule.name === "Protect Next Branch");
   const closedTemplate = reserved ?? closedDevTemplate;
   if (closedTemplate) {
-    const obsolete = reserved
-      ? [
-          { name: "Protect Dev Branch", refs: ["refs/heads/dev"] },
-          { name: "Protect Next Branch", refs: ["refs/heads/next"] },
-        ]
-      : dev && next
+    const obsolete =
+      !reserved && dev && next
         ? [{ name: "Protect Reserved Branches", refs: ["refs/heads/dev", "refs/heads/next"] }]
         : [];
     for (const old of obsolete) {

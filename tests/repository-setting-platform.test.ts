@@ -161,57 +161,55 @@ test("GitHub rule order alone does not trigger repeated writes or read-back fail
   }
 });
 
-test("closed branch consolidation verifies replacements before deleting old rules", async () => {
-  const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
+test("reserved branch reconciliation never closes or removes the open next ruleset", async () => {
+  const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as Record<
+    string,
+    unknown
+  >;
   const repo = "fongap-labs/action-worker";
+  policy.reserved_branch_rulesets = [
+    { name: "Protect Reserved Branches", ref: "refs/heads/archive" },
+  ];
   const desired = managedRepositoryRulesets(policy, repo, repo);
-  const closedDev = desired.find((rule) => rule.name === "Protect Dev Branch")!;
-  const reserved = {
-    ...closedDev,
-    name: "Protect Reserved Branches",
-    conditions: {
-      ref_name: { exclude: [], include: ["refs/heads/dev", "refs/heads/next"] },
-    },
-  };
-  const split = ["dev", "next"].map((branch, index) => ({
-    ...reserved,
-    id: index + 1,
-    name: branch === "dev" ? "Protect Dev Branch" : "Protect Next Branch",
-    conditions: { ref_name: { exclude: [], include: [`refs/heads/${branch}`] } },
-  }));
-  for (const isDrifted of [false, true]) {
-    const state = new Map<number, unknown>(split.map((rule) => [rule.id, rule]));
-    if (isDrifted) state.set(1, { ...split[0], enforcement: "disabled" });
-    const methods: string[] = [];
-    const run = applyRulesets(
-      repo,
-      "token",
-      false,
-      [reserved],
-      async (method, endpoint, _token, input) => {
-        methods.push(method);
-        if (endpoint.includes("per_page=100")) return [...state.values()];
-        if (method === "POST") {
-          state.set(3, { ...reserved, id: 3 });
-          assert.deepEqual(input, reserved);
-          return { id: 3 };
-        }
-        const id = Number(endpoint.split("/").at(-1)?.split("?")[0]);
-        if (method === "DELETE") {
-          assert.ok(state.has(3));
-          state.delete(id);
-          return {};
-        }
-        return state.get(id);
-      }
-    );
-    if (isDrifted) {
-      await assert.rejects(run, /differs from the closed policy/);
-      assert.equal(methods.includes("DELETE"), false);
-    } else {
-      assert.equal((await run).protectionApplied, true);
-      assert.deepEqual([...state.keys()], [3]);
-      assert.deepEqual(methods.slice(0, 4), ["GET", "POST", "GET", "GET"]);
+  const next = desired.find((rule) => rule.name === "Protect Next Branch");
+  assert.ok(next);
+  const state = new Map<number, unknown>(
+    desired.map((rule, index) => [index + 1, { ...rule, id: index + 1 }])
+  );
+  const methods: string[] = [];
+  const result = await applyRulesets(repo, "token", false, desired, async (method, endpoint) => {
+    methods.push(method);
+    if (endpoint.includes("per_page=100")) {
+      return [...state.entries()].map(([id, rule]) => ({
+        id,
+        name: (rule as { name: string }).name,
+      }));
     }
-  }
+    const id = Number(endpoint.split("/").at(-1)?.split("?")[0]);
+    if (method === "DELETE") {
+      throw new Error("active branch rulesets must not be deleted");
+    }
+    assert.equal(method, "GET");
+    return state.get(id);
+  });
+  assert.equal(result.protectionApplied, true);
+  assert.equal(methods.includes("DELETE"), false);
+  const storedNext = [...state.entries()].find(
+    ([, rule]) => (rule as { name: string }).name === "Protect Next Branch"
+  );
+  assert.ok(storedNext);
+  assert.deepEqual(storedNext[1], { ...next, id: storedNext[0] });
+
+  assert.throws(
+    () =>
+      managedRepositoryRulesets(
+        {
+          ...policy,
+          reserved_branch_rulesets: [{ name: "Reserve Next", ref: "refs/heads/next" }],
+        },
+        repo,
+        repo
+      ),
+    /Invalid or duplicate branch/
+  );
 });

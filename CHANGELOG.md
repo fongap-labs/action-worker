@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 中央规则同步始终保留开放的 next PR 门禁；保留分支清理与 dev 开关均不得冻结或删除 next。
+
 - 修复: 将 Delta Windows CI 作业超时上限调整为 150 分钟，覆盖完整的发行构建和验收流程。
 - 修复: Delta Agent Loop 合同仅在目标修订包含 TypeScript 包时运行，兼容没有该包的 `next` 布局。
 
