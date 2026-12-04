@@ -307,6 +307,11 @@ jobs:
           path: ${{ runner.temp }}/public-pnpm-store
           key: ${{ steps.public_pnpm_key.outputs.baseline }}
 
+      - name: Install Bubblewrap for Linux sandbox tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+
       - name: Run trusted Linux CI
         env:
           CENTRAL_CI_AW_ROOT: ${{ github.workspace }}/aw
