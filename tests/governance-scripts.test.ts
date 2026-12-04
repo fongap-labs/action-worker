@@ -780,7 +780,7 @@ test("main branch ruleset requires fongap-bot to publish the merge gate", async 
   ]);
 });
 
-test("dev remains locked until independent branch governance is admitted", async () => {
+test("dev remains locked while next receives an independent signed PR gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
   const rulesets = rulesetPayloads(value);
   const dev = rulesets.find((ruleset) => ruleset.name === "Protect Dev Branch");
@@ -798,15 +798,25 @@ test("dev remains locked until independent branch governance is admitted", async
       { type: "update" },
     ],
   });
+  const delta = managedRepositoryRulesets(
+    value,
+    "fongap-labs/delta",
+    "fongap-labs/action-worker",
+    false
+  );
+  const next = delta.find((rule) => rule.name === "Protect Next Branch");
+  assert.ok(next);
+  const nextRef = next.conditions.ref_name as { include: string[] };
+  assert.equal(nextRef.include[0], "refs/heads/next");
+  const nextRules = next.rules as Array<{
+    type: string;
+    parameters?: { required_status_checks?: Array<{ context: string; integration_id: number }> };
+  }>;
+  assert.ok(nextRules.some((rule) => rule.type === "pull_request"));
   assert.deepEqual(
-    managedRepositoryRulesets(value, "fongap-labs/delta", "fongap-labs/action-worker", false).find(
-      (rule) => rule.name === "Protect Next Branch"
-    ),
-    {
-      ...dev,
-      name: "Protect Next Branch",
-      conditions: { ref_name: { exclude: [], include: ["refs/heads/next"] } },
-    }
+    nextRules.find((rule) => rule.type === "required_status_checks")?.parameters
+      ?.required_status_checks,
+    [{ context: "validate-merge-next", integration_id: 5609149 }]
   );
   const scoped = managedRepositoryRulesets(
     value,
@@ -825,19 +835,14 @@ test("dev remains locked until independent branch governance is admitted", async
     false
   );
   assert.equal(
-    disabled.some(
-      (rule) => rule.name === "Protect Dev Branch" || rule.name === "Protect Next Branch"
-    ),
+    disabled.some((rule) => rule.name === "Protect Dev Branch"),
+    true
+  );
+  assert.equal(
+    disabled.some((rule) => rule.name === "Protect Reserved Branches"),
     false
   );
-  assert.deepEqual(
-    disabled.find((rule) => rule.name === "Protect Reserved Branches"),
-    {
-      ...dev,
-      name: "Protect Reserved Branches",
-      conditions: { ref_name: { exclude: [], include: ["refs/heads/dev", "refs/heads/next"] } },
-    }
-  );
+  assert.ok(disabled.some((rule) => rule.name === "Protect Next Branch"));
 });
 
 test("control repository keeps its original merge gate without a second approval channel", async () => {
@@ -845,7 +850,7 @@ test("control repository keeps its original merge gate without a second approval
   const rulesets = rulesetPayloads(value);
   assert.deepEqual(
     rulesets.map((ruleset) => ruleset.name),
-    ["Protect Main Branch", "Protect Legacy Branches", "Protect Dev Branch"]
+    ["Protect Main Branch", "Protect Legacy Branches", "Protect Dev Branch", "Protect Next Branch"]
   );
   const control = rulesetsForRepository(
     rulesets,
@@ -859,6 +864,14 @@ test("control repository keeps its original merge gate without a second approval
   ).find((rule) => rule.type === "required_status_checks");
   assert.deepEqual(controlCheck?.parameters?.required_status_checks, [
     { context: "validate-merge", integration_id: 15368 },
+  ]);
+  const controlNext = control.find((ruleset) => ruleset.name === "Protect Next Branch");
+  assert.ok(controlNext);
+  const controlNextCheck = (
+    controlNext.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
+  ).find((rule) => rule.type === "required_status_checks");
+  assert.deepEqual(controlNextCheck?.parameters?.required_status_checks, [
+    { context: "validate-merge-next", integration_id: 15368 },
   ]);
   const controlPullRequest = (
     controlMain.rules as Array<{ type: string; parameters?: Record<string, unknown> }>

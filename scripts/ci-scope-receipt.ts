@@ -62,6 +62,16 @@ export function devGovernanceReceipt(scope: PrCiScope, titleFingerprint: string)
   return `dev-v1=${digest}`;
 }
 
+export function nextGovernanceReceipt(scope: PrCiScope, titleFingerprint: string): string {
+  if (scope.targetBranch !== "next" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
+    throw new CliError("Invalid next governance receipt scope.", 65);
+  }
+  const digest = createHash("sha256")
+    .update(JSON.stringify(["next-governance-v1", prCiScopeDescription(scope), titleFingerprint]))
+    .digest("base64url");
+  return `next-v1=${digest}`;
+}
+
 /** Resolve the live, independently observed merge snapshot, not a caller-supplied SHA. */
 export async function readCurrentPrCiScope(
   reader: { get(path: string): Promise<unknown> },

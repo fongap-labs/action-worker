@@ -55,7 +55,11 @@ async function main(): Promise<void> {
     "::error::PR dispatch payload does not match contracts/pr-task.json.",
     64
   );
-  validatePayload(value, canAllowDevCi, args[1] === "--central-ci");
+  validatePayload(
+    value,
+    canAllowDevCi,
+    args[1] === "--central-ci" || args[1] === "--pr-governance"
+  );
   const payload = value as Record<string, unknown>;
   const repositoryPolicy = readRepositoryPolicyText();
   if (!repositoryPolicy) {

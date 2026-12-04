@@ -26,6 +26,13 @@ async function main(): Promise<void> {
     } else {
       throw new CliError("Invalid dev PR status role.", 65);
     }
+  } else if (branch === "next") {
+    if (requested === contract.status_contexts.pr_governance) context = contexts.pr_governance;
+    else if (requested === contract.status_contexts.merge_validation) {
+      context = contexts.merge_validation;
+    } else {
+      throw new CliError("Invalid next PR status role.", 65);
+    }
   }
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
     throw new CliError(`::error::Invalid repository: ${repository}.`, 64);
@@ -40,13 +47,26 @@ async function main(): Promise<void> {
   if (branch === "dev" && state === "success" && !/^dev-v1=[A-Za-z0-9_-]{43}$/.test(receipt)) {
     throw new CliError("Dev governance success requires an exact snapshot receipt.", 65);
   }
+  const nextReceipt = process.env.AW_NEXT_GOVERNANCE_RECEIPT ?? "";
+  if (
+    branch === "next" &&
+    state === "success" &&
+    !/^next-v1=[A-Za-z0-9_-]{43}$/.test(nextReceipt)
+  ) {
+    throw new CliError("Next governance success requires an exact snapshot receipt.", 65);
+  }
   const token = requireToken("status");
   const signedDescription = signedStatusDescription({
     repository,
     sha,
     state: state as "pending" | "success" | "failure" | "error",
     context,
-    description: branch === "dev" && state === "success" ? receipt : description,
+    description:
+      branch === "dev" && state === "success"
+        ? receipt
+        : branch === "next" && state === "success"
+          ? nextReceipt
+          : description,
     targetUrl,
   });
   const command = [

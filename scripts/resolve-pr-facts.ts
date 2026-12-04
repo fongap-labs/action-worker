@@ -104,6 +104,21 @@ export function legacyDevIntakeWake(pull: unknown, repository: string): boolean 
   );
 }
 
+export function legacyNextGovernanceWake(pull: unknown, repository: string): boolean {
+  if (!isJsonRecord(pull) || pull.state !== "open" || !isGovernedPullDirection(pull, "next")) {
+    return false;
+  }
+  const base = isJsonRecord(pull.base) ? pull.base : {};
+  const head = isJsonRecord(pull.head) ? pull.head : {};
+  return (
+    isJsonRecord(base.repo) &&
+    base.repo.full_name === repository &&
+    base.repo.private === false &&
+    getJsonString(head.repo, "full_name") === repository &&
+    /^[a-f0-9]{40}$/.test(getJsonString(head, "sha"))
+  );
+}
+
 export function pullAllowsFacts(pull: unknown, isMergedAllowed: boolean): boolean {
   if (!isJsonRecord(pull)) {
     return false;
@@ -135,8 +150,11 @@ export async function fetchPullFacts(
   isMergedAllowed = false,
   targetBranch = "main"
 ): Promise<PullFacts> {
-  if (targetBranch !== "main" && !isDevEnabled(readBranchPolicy(), repository)) {
+  if (targetBranch === "dev" && !isDevEnabled(readBranchPolicy(), repository)) {
     throw new CliError("Dev PR governance is disabled for this repository.", 77);
+  }
+  if (!["main", "dev", "next"].includes(targetBranch)) {
+    throw new CliError("PR governance target branch is invalid.", 65);
   }
   const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
   if (!isJsonRecord(pull) || !pullAllowsFacts(pull, isMergedAllowed)) {
@@ -144,7 +162,7 @@ export async function fetchPullFacts(
   }
   if (!isGovernedPullDirection(pull, targetBranch)) {
     throw new CliError(
-      "::error::PR governance requires an ordinary task branch targeting main; managed branch heads require a separate authorization path.",
+      `::error::PR governance requires an ordinary task branch targeting ${targetBranch}; managed branch heads require a separate authorization path.`,
       65
     );
   }
@@ -157,7 +175,7 @@ export async function fetchPullFacts(
       getJsonString(head.repo, "full_name") !== repository)
   ) {
     throw new CliError(
-      "Dev PR governance requires a same-repository PR with known visibility.",
+      "Non-main PR governance requires a same-repository PR with known visibility.",
       75
     );
   }
@@ -229,8 +247,12 @@ async function main(): Promise<void> {
     const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
     const wake =
       isDevEnabled(readBranchPolicy(), repository) && legacyDevIntakeWake(pull, repository);
+    const wakeNext = legacyNextGovernanceWake(pull, repository);
+    const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : {};
     await appendLines(process.env.GITHUB_OUTPUT, [
       `wake_dev=${String(wake)}`,
+      `wake_next=${String(wakeNext)}`,
+      `head_sha=${getJsonString(head, "sha")}`,
       `managed_head=${String(hasManagedPullHead(pull))}`,
     ]);
     return;
@@ -281,7 +303,7 @@ async function main(): Promise<void> {
   if (current.baseSha !== initial.baseSha) {
     throw new CliError("::error::PR base changed after dispatch.", 75);
   }
-  if (targetBranch === "dev") {
+  if (targetBranch === "dev" || targetBranch === "next") {
     if (
       actual !== initial.headSha ||
       current.headSha !== initial.headSha ||
@@ -289,7 +311,7 @@ async function main(): Promise<void> {
       current.body !== initial.body ||
       initial.headSha !== process.env.AW_EXPECTED_PR_HEAD
     ) {
-      throw new CliError("Dev PR snapshot changed after dispatch.", 75);
+      throw new CliError("Non-main PR snapshot changed after dispatch.", 75);
     }
   } else if (
     current.headSha !== initial.headSha ||

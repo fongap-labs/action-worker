@@ -1030,7 +1030,7 @@ jobs:
           fi
 
       - name: Dispatch asynchronous CI follow-ups
-        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
         uses: ./.github/actions/mint-app-token
         id: followup_dispatch_app
         with:
@@ -1041,7 +1041,7 @@ jobs:
           permission-contents: write
 
       - name: Send CI follow-up event
-        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || (needs.prepare.outputs.target_branch == 'dev' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
@@ -1064,7 +1064,7 @@ jobs:
       # Resume governance to publish a red PR verdict without waiting for intake.
       - name: Mint failed CI PR identity read token
         id: failed_pr_read_app
-        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev') }}
+        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') }}
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -1075,7 +1075,7 @@ jobs:
 
       - name: Mint failed CI PR continuation token
         id: failed_pr_dispatch_app
-        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev') }}
+        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') }}
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -1085,7 +1085,7 @@ jobs:
           permission-contents: write
 
       - name: Resume PR governance after failed CI
-        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev') }}
+        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.failed_pr_dispatch_app.outputs.token }}
@@ -1225,7 +1225,7 @@ jobs:
 
       - name: Mint prepare failure PR continuation token
         id: prepare_pr_dispatch_app
-        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev')
+        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next')
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -1235,7 +1235,7 @@ jobs:
           permission-contents: write
 
       - name: Resume PR governance after CI prepare failure
-        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev')
+        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next')
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.prepare_pr_dispatch_app.outputs.token }}

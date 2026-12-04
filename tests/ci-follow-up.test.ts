@@ -21,6 +21,10 @@ test("CI follow-ups require a complete revision-bound dispatch payload", () => {
     ...request,
     target_branch: "dev",
   });
+  assert.deepEqual(parseFollowUpRequest({ ...request, target_branch: "next" }), {
+    ...request,
+    target_branch: "next",
+  });
   assert.deepEqual(parseFollowUpRequest({ ...request, pr_number: 0 }), {
     ...request,
     pr_number: 0,
@@ -33,6 +37,7 @@ test("CI follow-ups require a complete revision-bound dispatch payload", () => {
     { ...request, unexpected: "value" },
     { ...request, target_branch: "other" },
     { ...request, target_branch: "dev", pr_number: 0 },
+    { ...request, target_branch: "next", pr_number: 0 },
   ]) {
     assert.throws(() => parseFollowUpRequest(invalid));
   }
@@ -197,6 +202,35 @@ test("dev follow-up requires its own signed evidence and ordinary same-repo PR",
   );
   assert.equal(
     matchesFollowUpEvidence(status, controlRepository, runId + 1, repository, sha, "dev"),
+    false
+  );
+});
+
+test("next follow-up requires its own signed evidence and public same-repo PR", () => {
+  const nextRequest = { ...request, target_branch: "next" as const };
+  const pull = {
+    state: "open",
+    base: { ref: "next", repo: { full_name: repository, private: false } },
+    head: { sha, ref: "fix/example", repo: { full_name: repository } },
+  };
+  assert.equal(isCurrentFollowUpTarget(nextRequest, pull), true);
+  assert.equal(isCurrentFollowUpTarget(request, pull), false);
+  assert.equal(
+    isCurrentFollowUpTarget(nextRequest, { ...pull, base: { ...pull.base, ref: "main" } }),
+    false
+  );
+  assert.equal(
+    isCurrentFollowUpTarget(nextRequest, {
+      ...pull,
+      base: { ...pull.base, repo: { ...pull.base.repo, private: true } },
+    }),
+    false
+  );
+  assert.equal(
+    isCurrentFollowUpTarget(nextRequest, {
+      ...pull,
+      head: { ...pull.head, repo: { full_name: "other/fork" } },
+    }),
     false
   );
 });
