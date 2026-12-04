@@ -18,7 +18,7 @@ export function betaReleaseMode(policy: unknown): "closed" | "prepare" | "automa
   return policy.mode;
 }
 
-/** Derive eligibility from existing grants; no parallel list or cross-repository Beta publishing. */
+/** Derive source and target eligibility from existing central grants. */
 export function betaReleaseCandidate(
   repository: string,
   repositoryPolicy: unknown,
@@ -37,12 +37,17 @@ export function betaReleaseEnabled(
   policy: unknown,
   repository: string,
   repositoryPolicy: unknown,
-  controlRepository: string
+  controlRepository: string,
+  targetRepository = repository
 ): boolean {
   return (
     betaReleaseMode(policy) === "automatic" &&
     isDevEnabled(readBranchPolicy(), repository) &&
-    betaReleaseCandidate(repository, repositoryPolicy, controlRepository)
+    /^fongap-labs\/[A-Za-z0-9_.-]+$/.test(repository) &&
+    repository !== controlRepository &&
+    hasRepositoryCapability(repository, repositoryPolicy, "pr") &&
+    hasRepositoryCapability(repository, repositoryPolicy, "release-source") &&
+    betaReleaseCandidate(targetRepository, repositoryPolicy, controlRepository)
   );
 }
 
@@ -135,13 +140,21 @@ export async function verifyBetaReleaseSource(
   sha: string,
   controlRepository: string,
   policy: unknown,
-  repositoryPolicy: unknown
+  repositoryPolicy: unknown,
+  targetRepository = repository
 ): Promise<number> {
-  if (!betaReleaseEnabled(policy, repository, repositoryPolicy, controlRepository)) {
+  if (
+    !betaReleaseEnabled(policy, repository, repositoryPolicy, controlRepository, targetRepository)
+  ) {
     throw new CliError("Beta publication is disabled for this repository.", 75);
   }
-  return verifyCurrentBetaSource(reader, repository, sha, controlRepository, () =>
-    assertFormalTagProtection(reader, repository)
+  return verifyCurrentBetaSource(
+    reader,
+    repository,
+    sha,
+    controlRepository,
+    () => assertFormalTagProtection(reader, targetRepository),
+    true
   );
 }
 

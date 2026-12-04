@@ -346,7 +346,33 @@ test("Beta release and deploy share current dev proof but not channel permission
   f.entries.set(`${prefix}/commits/dev`, { sha: writeSha });
   f.entries.set(prefix, { full_name: repository, private: true, default_branch: "main" });
   await assert.rejects(deploy(), /public managed repository/);
-  await assert.rejects(release(), /public managed repository/);
+  const privatePull = {
+    ...f.closed,
+    base: { ...f.closed.base, repo: { full_name: repository, private: true } },
+  };
+  f.entries.set(`${prefix}/pulls/7`, privatePull);
+  f.entries.set(`${prefix}/commits/${writeSha}/pulls?per_page=100`, [privatePull]);
+  assert.equal(await release(), 7);
+
+  const target = "fongap-labs/release-vault";
+  const routedGrants = {
+    [repository]: ["pr", "release-source"],
+    [target]: ["pr", "release-source", "release-target"],
+  };
+  const routedRelease = () =>
+    verifyBetaReleaseSource(f.reader, repository, writeSha, control, policy, routedGrants, target);
+  f.entries.set(list, []);
+  f.entries.set(`repos/${target}/rulesets?includes_parents=false&per_page=100`, [
+    { id: 12, name: "Protect Formal Tags" },
+  ]);
+  const targetDetail = `repos/${target}/rulesets/12?includes_parents=false`;
+  f.entries.set(targetDetail, rule);
+  assert.equal(await routedRelease(), 7);
+  f.entries.set(targetDetail, { ...rule, bypass_actors: [] });
+  await assert.rejects(routedRelease(), /formal tag protection/);
+  f.entries.set(targetDetail, rule);
+  f.entries.set(`${prefix}/commits/${writeSha}/status`, { statuses: [] });
+  await assert.rejects(routedRelease(), /lacks trusted Dev Write Guard/);
 });
 
 test("recovery accepts only the reviewed operational failure after successful governance", async () => {

@@ -13,7 +13,8 @@ export async function verifyCurrentBetaSource(
   repository: string,
   sha: string,
   controlRepository: string,
-  checkChannel?: () => Promise<void>
+  checkChannel?: () => Promise<void>,
+  isPrivateAllowed = false
 ): Promise<number> {
   if (
     !repositoryPattern.test(repository) ||
@@ -29,11 +30,16 @@ export async function verifyCurrentBetaSource(
   const source = await reader.get(`repos/${repository}`);
   if (
     !isJsonRecord(source) ||
-    source.private !== false ||
+    (source.private !== false && !(isPrivateAllowed && source.private === true)) ||
     source.full_name !== repository ||
     source.default_branch !== "main"
   ) {
-    throw new CliError("Beta source requires a public managed repository.", 75);
+    throw new CliError(
+      isPrivateAllowed
+        ? "Beta source requires an authorized managed repository."
+        : "Beta source requires a public managed repository.",
+      75
+    );
   }
   const assertCurrent = async () => {
     const head = await reader.get(`repos/${repository}/commits/dev`);

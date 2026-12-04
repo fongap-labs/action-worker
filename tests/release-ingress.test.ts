@@ -388,7 +388,7 @@ test("main release ingress rejects Beta and a changed default branch before read
   }
 });
 
-test("explicit public dev Beta ingress selects only dev and never falls back to main", async () => {
+test("explicit dev Beta ingress selects only dev for public and private sources", async () => {
   const reader = rootLayoutReader(
     manifestJson(),
     {
@@ -411,8 +411,30 @@ test("explicit public dev Beta ingress selects only dev and never falls back to 
   assert.equal(request.source_branch, "dev");
   assert.equal(request.source_sha, sha);
   assert.ok(!reader.calls.includes("repos/fongap-labs/example/commits/main"));
+  const privateReader = rootLayoutReader(
+    manifestJson(),
+    {
+      "repos/fongap-labs/example": { default_branch: "main", private: true },
+      "repos/fongap-labs/example/commits/dev": { sha },
+    },
+    sha
+  );
+  const privateRequest = await resolveManualReleaseBuild(
+    "fongap-labs/example",
+    "1.2.3-beta.1",
+    policy(),
+    privateReader,
+    "123",
+    "1",
+    "",
+    undefined,
+    "dev"
+  );
+  assert.equal(privateRequest.source_sha, sha);
+  assert.equal(privateRequest.source_branch, "dev");
   for (const [isPrivate, version] of [
-    [true, "1.2.3-beta.1"],
+    [undefined, "1.2.3-beta.1"],
+    [true, ""],
     [false, ""],
     [false, "1.2.3"],
   ] as const) {

@@ -168,13 +168,14 @@ async function main(): Promise<void> {
           statusToken
         ),
         protectionToken,
-        [source]
+        [source, target.target_repository]
       ),
       source,
       String(request.source_sha),
       controlRepository,
       readBetaReleasePolicy(),
-      policy
+      policy,
+      target.target_repository
     );
   }
   await appendLines(process.env.GITHUB_OUTPUT, [

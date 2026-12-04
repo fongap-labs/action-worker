@@ -48,7 +48,9 @@ export function assertMatchingPublishedRelease(
     getJsonString(tagObject, "type") !== "commit" ||
     !/^[0-9a-f]{40}$/.test(releaseSha) ||
     getJsonString(tagObject, "sha") !== releaseSha ||
-    (request.sourceBranch === "dev" && releaseSha !== request.sourceSha) ||
+    (request.sourceBranch === "dev" &&
+      request.repository === request.sourceRepository &&
+      releaseSha !== request.sourceSha) ||
     getJsonString(release, "tag_name") !== request.tag ||
     release.draft !== false ||
     release.prerelease !== request.isPrerelease ||
