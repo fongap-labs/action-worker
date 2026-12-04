@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - 修复: 将 Delta Windows CI 作业超时上限调整为 150 分钟，覆盖完整的发行构建和验收流程。
+- 修复: Delta Agent Loop 合同仅在目标修订包含 TypeScript 包时运行，兼容没有该包的 `next` 布局。
 
 - 维护: Delta 中央测试包增加 Agent Loop 重复工具批次合同，覆盖参数规范化、调用顺序与错误脱敏。
 
