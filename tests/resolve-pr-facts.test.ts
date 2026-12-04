@@ -6,6 +6,7 @@ import {
   isManagedTransferDirection,
   isStagedTransferDirection,
   legacyDevIntakeWake,
+  legacyNextGovernanceWake,
   resolvePullDiffBaseSha,
 } from "../scripts/resolve-pr-facts.ts";
 
@@ -103,6 +104,34 @@ test("legacy bridge notifications can only wake intake for open same-repository 
   );
   assert.equal(
     legacyDevIntakeWake({ ...pull, head: { ...pull.head, sha: "invalid" } }, repository),
+    false
+  );
+});
+
+test("legacy bridge notifications wake Next governance only for public same-repo PRs", () => {
+  const pull = {
+    state: "open",
+    base: { ref: "next", repo: { private: false, full_name: repository } },
+    head: { ref: "fix/issue", sha: "a".repeat(40), repo: { full_name: repository } },
+  };
+  assert.equal(legacyNextGovernanceWake(pull, repository), true);
+  assert.equal(legacyNextGovernanceWake({ ...pull, state: "closed" }, repository), false);
+  assert.equal(
+    legacyNextGovernanceWake({ ...pull, base: { ...pull.base, ref: "dev" } }, repository),
+    false
+  );
+  assert.equal(
+    legacyNextGovernanceWake(
+      { ...pull, base: { ...pull.base, repo: { ...pull.base.repo, private: true } } },
+      repository
+    ),
+    false
+  );
+  assert.equal(
+    legacyNextGovernanceWake(
+      { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } },
+      repository
+    ),
     false
   );
 });

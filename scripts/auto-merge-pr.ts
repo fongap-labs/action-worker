@@ -1,8 +1,17 @@
 import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
 import { defaultControlRepository, type JsonReader } from "./ci-evidence.ts";
-import { prCiScopeDescription, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
+import {
+  nextGovernanceReceipt,
+  type PrCiScope,
+  prCiScopeDescription,
+  readCurrentPrCiScope,
+} from "./ci-scope-receipt.ts";
 import { getGithubJson, getJsonString, isJsonRecord, runGithubCli } from "./github-api.ts";
-import { loadGateContract, requiredGateContexts } from "./governance-gate-contract.ts";
+import {
+  gateContextsForBranch,
+  loadGateContract,
+  requiredGateContexts,
+} from "./governance-gate-contract.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { squashManagedPull } from "./managed-pr-squash.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
@@ -13,10 +22,6 @@ import { latestAttestedStatus, originalStatusDescription } from "./status-attest
 const SHA = /^[0-9a-f]{40}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const gateContract = loadGateContract();
-const REQUIRED_GATES = requiredGateContexts(gateContract);
-const governanceContext = gateContract.status_contexts.pr_governance;
-const ciEvidenceContext = gateContract.status_contexts.ci_evidence;
-const mergeContext = gateContract.status_contexts.merge_validation;
 
 function isTrustedControlRunUrl(value: string, controlRepository: string): boolean {
   if (!REPOSITORY.test(controlRepository)) return false;
@@ -33,9 +38,13 @@ function assertSignedMergeGates(
   statuses: unknown,
   repository: string,
   headSha: string,
-  governanceRunUrl: string
+  governanceRunUrl: string,
+  targetBranch: "main" | "next",
+  scope?: PrCiScope
 ): void {
-  for (const context of REQUIRED_GATES) {
+  const contexts = gateContextsForBranch(gateContract, targetBranch);
+  const required = requiredGateContexts(gateContract, targetBranch);
+  for (const context of required) {
     const status = latestAttestedStatus(statuses, { repository, sha: headSha, context });
     if (status?.state !== "success") {
       throw new CliError(
@@ -43,17 +52,37 @@ function assertSignedMergeGates(
         75
       );
     }
-    if (context === governanceContext || context === mergeContext) {
+    if (context === contexts.pr_governance || context === contexts.merge_validation) {
       const title = getJsonString(pull, "title");
-      const expected = `title-sha256=${prTitleFingerprint(title)} `;
-      if (!title || !originalStatusDescription(status).startsWith(expected)) {
+      const description = originalStatusDescription(status);
+      const expected =
+        targetBranch === "next" && scope
+          ? nextGovernanceReceipt(scope, prTitleFingerprint(title))
+          : `title-sha256=${prTitleFingerprint(title)} `;
+      if (
+        !title ||
+        (targetBranch === "next" ? description !== expected : !description.startsWith(expected))
+      ) {
         throw new CliError(
           `Automatic merge refused: ${context} was not validated for the current PR title.`,
           75
         );
       }
     }
-    if (context !== ciEvidenceContext && getJsonString(status, "target_url") !== governanceRunUrl) {
+    if (
+      targetBranch === "next" &&
+      context === contexts.ci_evidence &&
+      (!scope || originalStatusDescription(status) !== prCiScopeDescription(scope))
+    ) {
+      throw new CliError(
+        "Automatic merge refused: Next CI Evidence does not attest the exact PR snapshot.",
+        75
+      );
+    }
+    if (
+      context !== contexts.ci_evidence &&
+      getJsonString(status, "target_url") !== governanceRunUrl
+    ) {
       throw new CliError(
         `Automatic merge refused: ${context} belongs to another governance run.`,
         75
@@ -72,7 +101,9 @@ export function assertReadyForAutomaticMerge(
   headSha: string,
   baseSha: string,
   governanceRunUrl: string,
-  controlRepository = defaultControlRepository
+  controlRepository = defaultControlRepository,
+  targetBranch: "main" | "next" = "main",
+  scope?: PrCiScope
 ): void {
   if (
     !REPOSITORY.test(repository) ||
@@ -80,7 +111,15 @@ export function assertReadyForAutomaticMerge(
     prNumber < 1 ||
     !SHA.test(headSha) ||
     !SHA.test(baseSha) ||
-    !isTrustedControlRunUrl(governanceRunUrl, controlRepository)
+    !isTrustedControlRunUrl(governanceRunUrl, controlRepository) ||
+    (targetBranch === "next" &&
+      (!scope ||
+        scope.repository !== repository ||
+        scope.prNumber !== prNumber ||
+        scope.targetBranch !== targetBranch ||
+        scope.baseSha !== baseSha ||
+        scope.headSha !== headSha ||
+        !SHA.test(scope.mergeSha)))
   ) {
     throw new CliError("Invalid immutable automatic-merge identity.", 64);
   }
@@ -98,17 +137,30 @@ export function assertReadyForAutomaticMerge(
   if (
     getJsonString(head, "sha") !== headSha ||
     getJsonString(base, "sha") !== baseSha ||
-    getJsonString(base, "ref") !== "main"
+    getJsonString(base, "ref") !== targetBranch ||
+    (targetBranch === "next" && getJsonString(head.repo, "full_name") !== repository)
   ) {
     throw new CliError("Pull request head or base changed since central CI; revalidate first.", 75);
   }
   if (isReservedMergeSourceRef(getJsonString(head, "ref"))) {
     throw new CliError("Managed branch transfer requires separate human authorization.", 75);
   }
-  assertSignedMergeGates(pull, statuses, repository, headSha, governanceRunUrl);
+  assertSignedMergeGates(
+    pull,
+    statuses,
+    repository,
+    headSha,
+    governanceRunUrl,
+    targetBranch,
+    scope
+  );
 }
 
-export function mustRefreshBehindBranch(pull: unknown, repository: string): boolean {
+export function mustRefreshBehindBranch(
+  pull: unknown,
+  repository: string,
+  targetBranch = "main"
+): boolean {
   if (!isJsonRecord(pull) || pull.mergeable_state !== "behind") return false;
   const head = isJsonRecord(pull.head) ? pull.head : {};
   const base = isJsonRecord(pull.base) ? pull.base : {};
@@ -116,7 +168,8 @@ export function mustRefreshBehindBranch(pull: unknown, repository: string): bool
   const baseRepo = isJsonRecord(base.repo) ? base.repo : {};
   return (
     !isReservedMergeSourceRef(getJsonString(head, "ref")) &&
-    getJsonString(base, "ref") === "main" &&
+    targetBranch === "main" &&
+    getJsonString(base, "ref") === targetBranch &&
     getJsonString(headRepo, "full_name") === repository &&
     getJsonString(baseRepo, "full_name") === repository
   );
@@ -166,7 +219,7 @@ export function authorizeAdvancedBaseRefresh(
   }
   // Signed current-head security/governance/CI proof is still required even
   // for this non-merge branch refresh. No stale result can authorize a merge.
-  assertSignedMergeGates(pull, statuses, repository, headSha, governanceRunUrl);
+  assertSignedMergeGates(pull, statuses, repository, headSha, governanceRunUrl, "main");
   return true;
 }
 
@@ -181,7 +234,9 @@ export function isApprovedCompletedMerge(
   headSha: string,
   baseSha: string,
   governanceRunUrl: string,
-  controlRepository = defaultControlRepository
+  controlRepository = defaultControlRepository,
+  targetBranch: "main" | "next" = "main",
+  scope?: PrCiScope
 ): boolean {
   if (
     !REPOSITORY.test(repository) ||
@@ -197,7 +252,17 @@ export function isApprovedCompletedMerge(
     !SHA.test(getJsonString(pull, "merge_commit_sha")) ||
     getJsonString(pull.head, "sha") !== headSha ||
     isReservedMergeSourceRef(getJsonString(pull.head, "ref")) ||
-    getJsonString(pull.base, "ref") !== "main"
+    getJsonString(pull.base, "ref") !== targetBranch ||
+    (targetBranch === "next" &&
+      (!scope ||
+        scope.repository !== repository ||
+        scope.prNumber !== prNumber ||
+        scope.targetBranch !== targetBranch ||
+        scope.baseSha !== baseSha ||
+        scope.headSha !== headSha ||
+        !SHA.test(scope.mergeSha) ||
+        getJsonString(isJsonRecord(pull.head) ? pull.head.repo : undefined, "full_name") !==
+          repository))
   ) {
     return false;
   }
@@ -206,13 +271,21 @@ export function isApprovedCompletedMerge(
   // A completed PR exposes today's main tip as base.sha, not necessarily the
   // original immutable base used by this run. Require the exact signed head,
   // merge identity, and all approvals *before* the merge instead.
-  for (const context of REQUIRED_GATES) {
+  for (const context of requiredGateContexts(gateContract, targetBranch)) {
     const status = latestAttestedStatus(statuses, { repository, sha: headSha, context });
     const approvedAt = Date.parse(getJsonString(status, "created_at"));
     if (!Number.isFinite(approvedAt) || approvedAt > mergedAt) return false;
   }
   try {
-    assertSignedMergeGates(pull, statuses, repository, headSha, governanceRunUrl);
+    assertSignedMergeGates(
+      pull,
+      statuses,
+      repository,
+      headSha,
+      governanceRunUrl,
+      targetBranch,
+      scope
+    );
     return true;
   } catch {
     return false;
@@ -234,6 +307,8 @@ export async function waitForApprovedCompletedMerge(
     baseSha: string;
     governanceRunUrl: string;
     controlRepository?: string;
+    targetBranch?: "main" | "next";
+    scope?: PrCiScope;
   },
   wait: (milliseconds: number) => Promise<void> = sleep,
   maxChecks = 5
@@ -253,7 +328,9 @@ export async function waitForApprovedCompletedMerge(
         identity.headSha,
         identity.baseSha,
         identity.governanceRunUrl,
-        identity.controlRepository
+        identity.controlRepository,
+        identity.targetBranch ?? "main",
+        identity.scope
       )
     ) {
       return true;
@@ -282,13 +359,14 @@ export async function assertCurrentMergeCiScope(
   repository: string,
   prNumber: number,
   headSha: string,
-  baseSha: string
+  baseSha: string,
+  targetBranch: "main" | "next" = "main"
 ): Promise<void> {
-  const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha);
+  const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, targetBranch);
   const status = latestAttestedStatus(statuses, {
     repository,
     sha: headSha,
-    context: ciEvidenceContext,
+    context: gateContextsForBranch(gateContract, targetBranch).ci_evidence,
   });
   if (
     !scope ||
@@ -305,11 +383,15 @@ async function main(): Promise<void> {
     process.argv.slice(2);
   const readToken = process.env.AW_MERGE_READ_TOKEN ?? "";
   const writeToken = process.env.AW_MERGE_WRITE_TOKEN ?? "";
+  const targetBranch = process.env.AW_PR_TARGET_BRANCH ?? "main";
   if (process.argv.length !== 7 || !readToken || !writeToken || !/^[1-9]\d*$/.test(number)) {
     throw new CliError(
       "Usage: auto-merge-pr.ts <repo> <number> <head-sha> <base-sha> <governance-run-url> (scoped read/write tokens required)",
       64
     );
+  }
+  if (targetBranch !== "main" && targetBranch !== "next") {
+    throw new CliError("Automatic merge target must be main or next.", 64);
   }
   const pullPath = `repos/${repository}/pulls/${number}`;
   const pull = await getGithubJson(pullPath, readToken);
@@ -323,6 +405,7 @@ async function main(): Promise<void> {
   // A competing GitHub auto-merge may have finished between the signed gate
   // publication and this job; the exact approved head still must be proven.
   if (
+    targetBranch === "main" &&
     isApprovedCompletedMerge(
       pull,
       statuses,
@@ -336,21 +419,36 @@ async function main(): Promise<void> {
     console.log(`Already merged exact CI-approved head: ${repository}#${number}@${headSha}.`);
     return;
   }
+  const scope =
+    targetBranch === "next"
+      ? await readCurrentPrCiScope(
+          { get: (path) => getGithubJson(path, readToken) },
+          repository,
+          Number(number),
+          headSha,
+          targetBranch
+        )
+      : undefined;
+  if (targetBranch === "next" && (!scope || scope.baseSha !== baseSha)) {
+    throw new CliError("Next merge admission requires the exact current CI snapshot.", 75);
+  }
   await assertOrdinaryDevelopmentTarget(
     (path) => getGithubJson(path, readToken),
     repository,
-    "main",
+    targetBranch,
     readBranchPolicy()
   );
-  const advancedBaseNeedsRefresh = authorizeAdvancedBaseRefresh(
-    pull,
-    statuses,
-    repository,
-    Number(number),
-    headSha,
-    baseSha,
-    governanceRunUrl
-  );
+  const advancedBaseNeedsRefresh =
+    targetBranch === "main" &&
+    authorizeAdvancedBaseRefresh(
+      pull,
+      statuses,
+      repository,
+      Number(number),
+      headSha,
+      baseSha,
+      governanceRunUrl
+    );
   // Refreshing a behind branch is not a merge, and does not reuse old-base CI.
   // When main advanced during CI, the old base no longer matches; require signed
   // evidence for the unchanged head before performing only the branch refresh.
@@ -362,13 +460,16 @@ async function main(): Promise<void> {
       Number(number),
       headSha,
       baseSha,
-      governanceRunUrl
+      governanceRunUrl,
+      defaultControlRepository,
+      targetBranch,
+      scope
     );
   }
   // A protected main may require this PR branch to include the current base.
   // GitHub's update-branch endpoint atomically checks the old head SHA; this
   // creates a new PR head and triggers fresh CI, rather than merging stale code.
-  if (mustRefreshBehindBranch(pull, repository)) {
+  if (mustRefreshBehindBranch(pull, repository, targetBranch)) {
     await runGithubCli(
       [
         "api",
@@ -391,14 +492,15 @@ async function main(): Promise<void> {
     repository,
     Number(number),
     headSha,
-    baseSha
+    baseSha,
+    targetBranch
   );
   // GitHub still applies protected branch rules. Matching the exact PR head
   // prevents a newer revision from being merged by this older governance run.
   await assertOrdinaryDevelopmentTarget(
     (path) => getGithubJson(path, readToken),
     repository,
-    "main",
+    targetBranch,
     readBranchPolicy()
   );
   try {
@@ -413,6 +515,8 @@ async function main(): Promise<void> {
         headSha,
         baseSha,
         governanceRunUrl,
+        targetBranch,
+        scope,
       }))
     ) {
       throw error;
@@ -426,7 +530,8 @@ async function main(): Promise<void> {
   if (
     !isJsonRecord(after) ||
     after.merged !== true ||
-    getJsonString(after.head, "sha") !== headSha
+    getJsonString(after.head, "sha") !== headSha ||
+    getJsonString(after.base, "ref") !== targetBranch
   ) {
     throw new CliError("GitHub did not confirm the requested immutable-head merge.", 75);
   }

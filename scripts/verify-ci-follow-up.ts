@@ -4,7 +4,11 @@ import { requireStatusToken } from "./control-token.ts";
 import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
-import { isGovernedPullDirection, legacyDevIntakeWake } from "./resolve-pr-facts.ts";
+import {
+  isGovernedPullDirection,
+  legacyDevIntakeWake,
+  legacyNextGovernanceWake,
+} from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { hasValidStatusAttestation } from "./status-attestation.ts";
 
@@ -13,7 +17,7 @@ export type FollowUpRequest = {
   head_sha: string;
   pr_number: number;
   ci_run_id: number;
-  target_branch?: "main" | "dev";
+  target_branch?: "main" | "dev" | "next";
 };
 
 export function parseFollowUpRequest(value: unknown): FollowUpRequest {
@@ -25,8 +29,9 @@ export function parseFollowUpRequest(value: unknown): FollowUpRequest {
     ].includes(Object.keys(value).sort().join(",")) ||
     (value.target_branch !== undefined &&
       value.target_branch !== "main" &&
-      value.target_branch !== "dev") ||
-    (value.target_branch === "dev" && value.pr_number === 0) ||
+      value.target_branch !== "dev" &&
+      value.target_branch !== "next") ||
+    ((value.target_branch === "dev" || value.target_branch === "next") && value.pr_number === 0) ||
     typeof value.repository !== "string" ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repository) ||
     typeof value.head_sha !== "string" ||
@@ -49,7 +54,7 @@ export function matchesFollowUpEvidence(
   runId: number,
   repository: string,
   sha: string,
-  targetBranch: "main" | "dev" = "main"
+  targetBranch: "main" | "dev" | "next" = "main"
 ): boolean {
   const context = gateContextsForBranch(loadGateContract(), targetBranch).ci_evidence;
   const status = latestCiStatus(combined, context);
@@ -63,12 +68,17 @@ export function matchesFollowUpEvidence(
 export function isCurrentFollowUpTarget(request: FollowUpRequest, target: unknown): boolean {
   if (!isJsonRecord(target)) return false;
   if (request.pr_number === 0) {
-    return request.target_branch !== "dev" && getJsonString(target, "sha") === request.head_sha;
+    return (
+      request.target_branch !== "dev" &&
+      request.target_branch !== "next" &&
+      getJsonString(target, "sha") === request.head_sha
+    );
   }
   return (
     getJsonString(target, "state") === "open" &&
     isGovernedPullDirection(target, request.target_branch ?? "main") &&
     (request.target_branch !== "dev" || legacyDevIntakeWake(target, request.repository)) &&
+    (request.target_branch !== "next" || legacyNextGovernanceWake(target, request.repository)) &&
     isJsonRecord(target.head) &&
     getJsonString(target.head, "sha") === request.head_sha
   );

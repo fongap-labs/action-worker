@@ -1,6 +1,6 @@
 import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
-import { isManagedBranchRef, isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
+import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -17,7 +17,7 @@ export function classifyPrMergeability(
   targetBranch = "main"
 ): MergePreflightResult {
   if (
-    !isManagedBranchRef(targetBranch) ||
+    !["main", "dev", "next"].includes(targetBranch) ||
     !repositoryPattern.test(repository) ||
     !Number.isSafeInteger(prNumber) ||
     prNumber < 1 ||
@@ -36,7 +36,10 @@ export function classifyPrMergeability(
     getJsonString(base, "sha") !== baseSha ||
     getJsonString(base, "ref") !== targetBranch
   ) {
-    throw new CliError("::error::PR head or main changed before CI; resolve the new snapshot.", 75);
+    throw new CliError(
+      "::error::PR head or target branch changed before CI; resolve the new snapshot.",
+      75
+    );
   }
   if (isReservedMergeSourceRef(getJsonString(head, "ref"))) {
     throw new CliError(
@@ -47,7 +50,7 @@ export function classifyPrMergeability(
   if (pull.draft === true) return "ready";
   if (pull.mergeable === false || pull.mergeable_state === "dirty") {
     throw new CliError(
-      "::error::PR has merge conflicts with main. Resolve conflicts before expensive CI.",
+      `::error::PR has merge conflicts with ${targetBranch}. Resolve conflicts before expensive CI.`,
       75
     );
   }
@@ -55,8 +58,11 @@ export function classifyPrMergeability(
     return "retry";
   }
   if (pull.mergeable_state === "behind") {
-    if (targetBranch === "dev") {
-      throw new CliError("Dev PR must be refreshed within its own task branch.", 75);
+    if (targetBranch === "dev" || targetBranch === "next") {
+      throw new CliError(
+        `${targetBranch} PR cannot be automatically refreshed; revalidate within its own task branch.`,
+        75
+      );
     }
     const headRepository = getJsonString(head.repo, "full_name");
     const baseRepository = getJsonString(base.repo, "full_name");

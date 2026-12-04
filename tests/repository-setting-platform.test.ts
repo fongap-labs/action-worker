@@ -165,7 +165,14 @@ test("closed branch consolidation verifies replacements before deleting old rule
   const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
   const repo = "fongap-labs/action-worker";
   const desired = managedRepositoryRulesets(policy, repo, repo);
-  const reserved = desired.find((rule) => rule.name === "Protect Reserved Branches")!;
+  const closedDev = desired.find((rule) => rule.name === "Protect Dev Branch")!;
+  const reserved = {
+    ...closedDev,
+    name: "Protect Reserved Branches",
+    conditions: {
+      ref_name: { exclude: [], include: ["refs/heads/dev", "refs/heads/next"] },
+    },
+  };
   const split = ["dev", "next"].map((branch, index) => ({
     ...reserved,
     id: index + 1,

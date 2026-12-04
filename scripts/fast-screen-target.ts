@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseDocument } from "yaml";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -156,8 +157,7 @@ function checkSource(path: string, parser: FastScreenParser, source: string): bo
       source
     );
   }
-  if (parser === "yaml")
-    return run("ruby", ["-e", "require 'yaml'; YAML.parse(STDIN.read)"], source);
+  if (parser === "yaml") return parseDocument(source).errors.length === 0;
   if (parser === "toml")
     return run("python3", ["-c", "import sys,tomllib; tomllib.loads(sys.stdin.read())"], source);
   if (parser === "python")

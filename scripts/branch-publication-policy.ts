@@ -94,9 +94,6 @@ export async function assertOrdinaryDevelopmentTarget(
   policy: unknown
 ): Promise<void> {
   if (targetBranch === "next") {
-    if (!isDevEnabled(policy, repository)) {
-      throw new CliError("Development CI is disabled for this repository.", 77);
-    }
     const metadata = await get("repos/" + repository);
     const next = await getGithubJsonIfExists("repos/" + repository + "/branches/next", get);
     if (
@@ -110,6 +107,9 @@ export async function assertOrdinaryDevelopmentTarget(
       throw new CliError("Next CI requires an existing public development branch.", 75);
     }
     return;
+  }
+  if (targetBranch !== "main" && targetBranch !== "dev") {
+    throw new CliError("Ordinary PR target branch is invalid.", 65);
   }
   const target = await resolveOrdinaryDevelopmentBranch(get, repository, policy);
   if (target.branch !== targetBranch) {

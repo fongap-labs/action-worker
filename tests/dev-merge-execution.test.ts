@@ -131,14 +131,25 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
     identity.controlRepository
   );
   const main = controller.find((rule) => rule.name === "Protect Main Branch");
-  const reserved = controller.find((rule) => rule.name === "Protect Reserved Branches");
+  const next = controller.find((rule) => rule.name === "Protect Next Branch");
   assert.equal(protectedMergeRuleset(main, "main", true), true);
   assert.equal(protectedMergeRuleset(main, "main"), false);
-  assert.ok(reserved);
-  assert.deepEqual(reserved.conditions.ref_name, {
+  assert.ok(next);
+  assert.deepEqual(next.conditions.ref_name, {
     exclude: [],
-    include: ["refs/heads/dev", "refs/heads/next"],
+    include: ["refs/heads/next"],
   });
+  assert.equal(next.enforcement, "active");
+  const nextRules = next.rules as Array<{ type: string }>;
+  assert.ok(nextRules.some((rule) => rule.type === "pull_request"));
+  assert.equal(
+    nextRules.some((rule) => rule.type === "update"),
+    false
+  );
+  assert.equal(
+    controller.some((rule) => rule.name === "Protect Reserved Branches"),
+    false
+  );
   for (const repository of [
     "fongap-labs/action-worker",
     "fongap-labs/ai-gateway",
@@ -148,13 +159,24 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
   ]) {
     assert.equal(devMergePolicyEnabled(policy, repository, identity.controlRepository), false);
     const selected = managedRepositoryRulesets(policy, repository, identity.controlRepository);
+    const selectedNext = selected.find((rule) => rule.name === "Protect Next Branch");
+    assert.ok(selectedNext);
+    const nextCheck = (
+      selectedNext.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
+    ).find((rule) => rule.type === "required_status_checks");
+    assert.deepEqual(nextCheck?.parameters?.required_status_checks, [
+      {
+        context: "validate-merge-next",
+        integration_id: repository === identity.controlRepository ? 15368 : 5609149,
+      },
+    ]);
     assert.equal(
-      selected.some((rule) => rule.name === "Protect Dev Branch"),
-      false
+      isClosedDevProtection(selected.find((rule) => rule.name === "Protect Dev Branch")),
+      true
     );
-    assert.deepEqual(
-      selected.find((rule) => rule.name === "Protect Reserved Branches"),
-      reserved
+    assert.equal(
+      selected.some((rule) => rule.name === "Protect Reserved Branches"),
+      false
     );
   }
   assert.throws(() =>

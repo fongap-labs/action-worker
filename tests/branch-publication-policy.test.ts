@@ -121,7 +121,7 @@ test("actual tag and version must match the verified branch before publication",
   }
 });
 
-test("next CI requires an existing public branch without forcing creation", async () => {
+test("next PR admission is independent of dev and requires an existing public branch", async () => {
   const repository = "fongap-labs/example";
   const policy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
   const reader = async (path: string) => {
@@ -130,10 +130,20 @@ test("next CI requires an existing public branch without forcing creation", asyn
     return { name: "next", commit: { sha: "a".repeat(40) } };
   };
   await assert.doesNotReject(assertOrdinaryDevelopmentTarget(reader, repository, "next", policy));
-  await assert.rejects(
+  await assert.doesNotReject(
     assertOrdinaryDevelopmentTarget(reader, repository, "next", {
       ...policy,
       dev_disabled_repositories: [repository],
     })
+  );
+  await assert.rejects(
+    assertOrdinaryDevelopmentTarget(
+      async (path) =>
+        path === "repos/" + repository ? { full_name: repository, private: true } : undefined,
+      repository,
+      "next",
+      policy
+    ),
+    /existing public development branch/
   );
 });

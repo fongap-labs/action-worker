@@ -98,11 +98,11 @@ export async function waitForCentralStatus(
   isSnapshotOnly = false
 ): Promise<void> {
   const branchContext = gateContextsForBranch(loadGateContract(), targetBranch).ci_evidence;
-  if (targetBranch === "dev" && (!Number.isSafeInteger(prNumber) || (prNumber ?? 0) < 1)) {
-    throw new CliError("Dev CI wait requires an explicit PR number.", 65);
+  if (targetBranch !== "main" && (!Number.isSafeInteger(prNumber) || (prNumber ?? 0) < 1)) {
+    throw new CliError("Branch CI wait requires an explicit PR number.", 65);
   }
   const context =
-    targetBranch === "dev" ? branchContext : getJsonString(ci, "status_context") || branchContext;
+    targetBranch === "main" ? getJsonString(ci, "status_context") || branchContext : branchContext;
   const deadline = Date.now() + timeoutMinutes * 60_000;
 
   // Back off to at most one request per minute while honoring the full
@@ -121,7 +121,7 @@ export async function waitForCentralStatus(
 
     if (
       !status ||
-      (targetBranch === "dev" &&
+      (targetBranch !== "main" &&
         !hasValidStatusAttestation(status, { repository, sha: headSha, context })) ||
       getJsonString(status, "state") === "pending"
     ) {
@@ -208,7 +208,7 @@ async function main(): Promise<void> {
   if (isSnapshotOnly) args.pop();
   if (args.length !== 4 && args.length !== 5) {
     throw new CliError(
-      "Usage: wait-ci-evidence.ts <repository> <head-sha> <policy-file> <pr-number> [main|dev] [--snapshot]",
+      "Usage: wait-ci-evidence.ts <repository> <head-sha> <policy-file> <pr-number> [main|dev|next] [--snapshot]",
       64
     );
   }

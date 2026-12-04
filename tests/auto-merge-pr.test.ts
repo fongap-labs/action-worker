@@ -9,7 +9,7 @@ import {
   mustRefreshBehindBranch,
   waitForApprovedCompletedMerge,
 } from "../scripts/auto-merge-pr.ts";
-import { prCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
+import { nextGovernanceReceipt, prCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
 
@@ -20,6 +20,15 @@ const baseSha = "b".repeat(40);
 const prTitle = "feat(example): add a feature";
 const runUrl = "https://github.com/fongap-labs/action-worker/actions/runs/42769598813";
 const ciUrl = "https://github.com/fongap-labs/action-worker/actions/runs/42769690716";
+const nextBaseSha = "e".repeat(40);
+const nextScope = {
+  repository,
+  prNumber: number,
+  targetBranch: "next",
+  baseSha: nextBaseSha,
+  headSha,
+  mergeSha: "f".repeat(40),
+};
 
 const previousKeyring = process.env.AW_STATUS_KEYRING;
 process.env.AW_STATUS_KEYRING = JSON.stringify({
@@ -78,6 +87,49 @@ function statuses() {
   };
 }
 
+function nextPull() {
+  return {
+    ...pull(),
+    head: { sha: headSha, ref: "fix/example", repo: { full_name: repository } },
+    base: {
+      sha: nextBaseSha,
+      ref: "next",
+      repo: { full_name: repository, private: false },
+    },
+  };
+}
+
+function nextStatus(context: string, targetUrl = runUrl, description?: string) {
+  return {
+    context,
+    state: "success",
+    target_url: targetUrl,
+    created_at: "2026-11-10T07:00:00Z",
+    description: signedStatusDescription({
+      repository,
+      sha: headSha,
+      state: "success",
+      context,
+      description:
+        description ??
+        (context === "Next CI Evidence"
+          ? prCiScopeDescription(nextScope)
+          : nextGovernanceReceipt(nextScope, prTitleFingerprint(prTitle))),
+      targetUrl,
+    }),
+  };
+}
+
+function nextStatuses() {
+  return {
+    statuses: [
+      nextStatus("Next PR Governance"),
+      nextStatus("Next CI Evidence", ciUrl),
+      nextStatus("validate-merge-next"),
+    ],
+  };
+}
+
 function verify(candidatePull: unknown, candidateStatuses: unknown) {
   return assertReadyForAutomaticMerge(
     candidatePull,
@@ -92,6 +144,71 @@ function verify(candidatePull: unknown, candidateStatuses: unknown) {
 
 test("signed current-head CI success authorizes zero-review automatic squash merge", () => {
   assert.doesNotThrow(() => verify(pull(), statuses()));
+});
+
+test("Next squash merge requires its own signed gates and exact immutable CI snapshot", () => {
+  assert.doesNotThrow(() =>
+    assertReadyForAutomaticMerge(
+      nextPull(),
+      nextStatuses(),
+      repository,
+      number,
+      headSha,
+      nextBaseSha,
+      runUrl,
+      undefined,
+      "next",
+      nextScope
+    )
+  );
+  assert.throws(
+    () =>
+      assertReadyForAutomaticMerge(
+        nextPull(),
+        nextStatuses(),
+        repository,
+        number,
+        headSha,
+        nextBaseSha,
+        runUrl,
+        undefined,
+        "next",
+        { ...nextScope, prNumber: number + 1 }
+      ),
+    /Invalid immutable/
+  );
+  assert.throws(
+    () =>
+      assertReadyForAutomaticMerge(
+        nextPull(),
+        nextStatuses(),
+        repository,
+        number,
+        headSha,
+        nextBaseSha,
+        runUrl,
+        undefined,
+        "next",
+        { ...nextScope, baseSha: "d".repeat(40) }
+      ),
+    /Invalid immutable/
+  );
+  assert.throws(
+    () =>
+      assertReadyForAutomaticMerge(
+        nextPull(),
+        { statuses: [nextStatus("Next PR Governance"), nextStatus("validate-merge-next")] },
+        repository,
+        number,
+        headSha,
+        nextBaseSha,
+        runUrl,
+        undefined,
+        "next",
+        nextScope
+      ),
+    /Next CI Evidence lacks/
+  );
 });
 
 test("managed branch transfers cannot reuse signed ordinary merge gates", () => {
@@ -318,6 +435,43 @@ test("exact approved merged PR is an idempotent success, never an authorization 
   assert.equal(verifyMerge(approved, differentRun), false);
 });
 
+test("concurrent Next merge is accepted only for the exact signed PR snapshot", () => {
+  const merged = {
+    ...nextPull(),
+    state: "closed",
+    merged: true,
+    merged_at: "2026-11-12T03:55:19Z",
+    merge_commit_sha: "c".repeat(40),
+    base: {
+      sha: "9".repeat(40),
+      ref: "next",
+      repo: { full_name: repository, private: false },
+    },
+  };
+  const verifyNextMerge = (candidate: unknown, candidateStatuses = nextStatuses()) =>
+    isApprovedCompletedMerge(
+      candidate,
+      candidateStatuses,
+      repository,
+      number,
+      headSha,
+      nextBaseSha,
+      runUrl,
+      undefined,
+      "next",
+      nextScope
+    );
+  assert.equal(verifyNextMerge(merged), true);
+  assert.equal(verifyNextMerge({ ...merged, base: { ...merged.base, ref: "main" } }), false);
+  const forged = nextStatuses();
+  forged.statuses[0] = nextStatus("Next PR Governance", runUrl, "forged receipt");
+  assert.equal(verifyNextMerge(merged, forged), false);
+  assert.equal(
+    verifyNextMerge({ ...merged, head: { ...merged.head, sha: "d".repeat(40) } }),
+    false
+  );
+});
+
 test("concurrent already-approved merge is accepted after bounded stale PR snapshots", async () => {
   const approved = {
     ...pull(),
@@ -528,6 +682,48 @@ test("final merge admission requires signed evidence for the live snapshot", asy
   responses.set(`${prefix}/branches/main`, { commit: { sha: "f".repeat(40) } });
   await assert.rejects(
     verifyScope(signedEvidence(prCiScopeDescription(scope))),
+    /CI snapshot scope changed/
+  );
+});
+
+test("final Next merge admission requires the exact signed next snapshot", async () => {
+  const prefix = `repos/${repository}`;
+  const responses = new Map<string, unknown>([
+    [
+      `${prefix}/pulls/${number}`,
+      {
+        ...nextPull(),
+        head: { sha: headSha, ref: "fix/example", repo: { full_name: repository } },
+      },
+    ],
+    [`${prefix}/branches/next`, { commit: { sha: nextBaseSha } }],
+    [`${prefix}/git/ref/pull/${number}/merge`, { object: { sha: nextScope.mergeSha } }],
+    [
+      `${prefix}/git/commits/${nextScope.mergeSha}`,
+      { sha: nextScope.mergeSha, parents: [{ sha: nextBaseSha }, { sha: headSha }] },
+    ],
+  ]);
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      assert.ok(responses.has(path), path);
+      return responses.get(path);
+    },
+  };
+  await assert.doesNotReject(
+    assertCurrentMergeCiScope(
+      reader,
+      nextStatuses(),
+      repository,
+      number,
+      headSha,
+      nextBaseSha,
+      "next"
+    )
+  );
+  const invalid = nextStatuses();
+  invalid.statuses[1] = nextStatus("Next CI Evidence", ciUrl, "wrong snapshot");
+  await assert.rejects(
+    assertCurrentMergeCiScope(reader, invalid, repository, number, headSha, nextBaseSha, "next"),
     /CI snapshot scope changed/
   );
 });

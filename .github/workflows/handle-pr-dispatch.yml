@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       wake_dev: ${{ steps.route.outputs.wake_dev }}
+      wake_next: ${{ steps.route.outputs.wake_next }}
+      head_sha: ${{ steps.route.outputs.head_sha }}
       managed_head: ${{ steps.route.outputs.managed_head }}
     steps:
       - name: Mask target repository identity
@@ -83,7 +85,7 @@ jobs:
         run: node scripts/resolve-pr-facts.ts route-legacy
 
       - name: Mint scoped intake dispatch token
-        if: steps.route.outputs.wake_dev == 'true'
+        if: steps.route.outputs.wake_dev == 'true' || steps.route.outputs.wake_next == 'true'
         id: dispatch_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -104,9 +106,27 @@ jobs:
           jq -cn --arg repository "$TARGET_REPOSITORY" '{event_type:"run-intake",client_payload:{repository:$repository}}' |
             gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
 
+      - name: Wake central governance for next PR
+        if: steps.route.outputs.wake_next == 'true'
+        env:
+          GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
+          TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
+          PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.route.outputs.head_sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          jq -cn \
+            --arg repository "$TARGET_REPOSITORY" \
+            --arg head_sha "$HEAD_SHA" \
+            --arg request_id "next-pr-${PR_NUMBER}-${HEAD_SHA:0:8}-${GITHUB_RUN_ID}" \
+            --argjson pr_number "$PR_NUMBER" \
+            '{event_type:"run-pr-governance",client_payload:{schema_version:"1",request_id:$request_id,repository:$repository,pr_number:$pr_number,head_sha:$head_sha,target_branch:"next"}}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
+
   govern:
     needs: route-legacy
-    if: ${{ !cancelled() && (needs.route-legacy.result == 'skipped' || (needs.route-legacy.result == 'success' && needs.route-legacy.outputs.wake_dev == 'false' && needs.route-legacy.outputs.managed_head == 'false')) }}
+    if: ${{ !cancelled() && (needs.route-legacy.result == 'skipped' || (needs.route-legacy.result == 'success' && needs.route-legacy.outputs.wake_dev == 'false' && needs.route-legacy.outputs.wake_next == 'false' && needs.route-legacy.outputs.managed_head == 'false')) }}
     name: PR Governance
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -114,6 +134,7 @@ jobs:
       target_branch: ${{ steps.payload.outputs.target_branch }}
       approved: ${{ steps.payload.outputs.target_branch == 'main' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
       dev_approved: ${{ steps.dev_admission.outputs.admitted == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
+      next_approved: ${{ steps.payload.outputs.target_branch == 'next' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.next_scope.outputs.receipt != '' && steps.cancellation.outputs.cancelled != 'true' }}
     env:
       AW_AI_AGENT_CONFIG: ${{ vars.AW_AI_AGENT_CONFIG }}
 
@@ -464,6 +485,20 @@ jobs:
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
         run: node scripts/verify-dev-governance.ts
 
+      - name: Verify current next governance scope
+        id: next_scope
+        if: steps.payload.outputs.target_branch == 'next' && steps.ci_dispatch.outputs.deferred != 'true'
+        env:
+          AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
+          AW_STATUS_API_TOKEN: ${{ steps.app_read.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          REPOSITORY: ${{ steps.payload.outputs.repository }}
+          PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
+          TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
+        run: node scripts/verify-next-governance.ts
+
       - name: Install trusted dependency gate parsers
         if: steps.trust.outputs.trusted == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
         run: npm ci --ignore-scripts
@@ -518,7 +553,7 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          GOVERNANCE_CONTEXT: ${{ steps.payload.outputs.target_branch == 'dev' && 'Dev PR Governance' || 'PR Governance' }}
+          GOVERNANCE_CONTEXT: ${{ steps.payload.outputs.target_branch == 'dev' && 'Dev PR Governance' || steps.payload.outputs.target_branch == 'next' && 'Next PR Governance' || 'PR Governance' }}
         run: node scripts/check-status-owner.ts "$REPOSITORY" "$HEAD_SHA" "$RUN_URL" "$GOVERNANCE_CONTEXT"
 
       # Records a cancelled run. The context is only readable in a step condition, so the final
@@ -556,6 +591,7 @@ jobs:
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           AW_DEV_GOVERNANCE_RECEIPT: ${{ steps.dev_scope.outputs.receipt }}
+          AW_NEXT_GOVERNANCE_RECEIPT: ${{ steps.next_scope.outputs.receipt }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -589,11 +625,12 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          STATE: ${{ steps.cancellation.outputs.cancelled != 'true' && steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_branch != 'dev' || steps.dev_admission.outputs.admitted == 'true') && 'success' || 'failure' }}
-          DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Action Worker merge gate was cancelled' || steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_branch != 'dev' || steps.dev_admission.outputs.admitted == 'true') && 'Action Worker merge gate passed' || steps.trust.outputs.trusted == 'false' && 'Awaiting maintainer approval of the current head commit' || steps.payload.outputs.target_branch == 'dev' && 'Action Worker development merge admission failed' || 'Action Worker merge gate failed' }}
+          STATE: ${{ steps.cancellation.outputs.cancelled != 'true' && steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_branch != 'dev' || steps.dev_admission.outputs.admitted == 'true') && (steps.payload.outputs.target_branch != 'next' || steps.next_scope.outputs.receipt != '') && 'success' || 'failure' }}
+          DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Action Worker merge gate was cancelled' || steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_branch != 'dev' || steps.dev_admission.outputs.admitted == 'true') && (steps.payload.outputs.target_branch != 'next' || steps.next_scope.outputs.receipt != '') && 'Action Worker merge gate passed' || steps.trust.outputs.trusted == 'false' && 'Awaiting maintainer approval of the current head commit' || steps.payload.outputs.target_branch == 'dev' && 'Action Worker development merge admission failed' || steps.payload.outputs.target_branch == 'next' && 'Action Worker next merge admission failed' || 'Action Worker merge gate failed' }}
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           AW_DEV_GOVERNANCE_RECEIPT: ${{ steps.dev_scope.outputs.receipt }}
+          AW_NEXT_GOVERNANCE_RECEIPT: ${{ steps.next_scope.outputs.receipt }}
           PR_STATUS_CONTEXT: validate-merge
         shell: bash
         run: |
@@ -644,7 +681,7 @@ jobs:
   auto-merge:
     name: Automatic squash merge (operational)
     needs: govern
-    if: ${{ !cancelled() && needs.govern.result == 'success' && needs.govern.outputs.approved == 'true' }}
+    if: ${{ !cancelled() && needs.govern.result == 'success' && (needs.govern.outputs.approved == 'true' || needs.govern.outputs.next_approved == 'true') }}
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -709,12 +746,13 @@ jobs:
           permission-issues: read
 
       - name: Fetch exact pull request identity
-        if: needs.govern.outputs.target_branch == 'main'
+        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
         id: facts
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
+          AW_CI_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch }}
           ALLOW_MERGED_PR: "true"
         run: node scripts/resolve-pr-facts.ts fetch
 
@@ -730,7 +768,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Automatically merge CI-green PR
-        if: needs.govern.outputs.target_branch == 'main'
+        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
         env:
           AW_MERGE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_MERGE_WRITE_TOKEN: ${{ steps.merge_app.outputs.token }}
@@ -739,6 +777,7 @@ jobs:
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           HEAD_SHA: ${{ steps.facts.outputs.head_sha }}
           BASE_SHA: ${{ steps.facts.outputs.base_sha }}
+          AW_PR_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/auto-merge-pr.ts "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" "$BASE_SHA" "$RUN_URL"
 

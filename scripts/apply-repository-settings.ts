@@ -95,7 +95,7 @@ export function rulesetPayloads(value: unknown): RulesetPayload[] {
 
 function withBranchMergeGate(
   template: RulesetPayload,
-  branch: "main" | "dev",
+  branch: "main" | "dev" | "next",
   integrationId?: number
 ): RulesetPayload {
   const context = gateContextsForBranch(loadGateContract(), branch).merge_validation;
@@ -139,7 +139,9 @@ export function rulesetsForRepository(
   return rulesets.map((ruleset) =>
     ruleset.name === "Protect Main Branch"
       ? withBranchMergeGate(ruleset, "main", repository === controlRepository ? 15368 : undefined)
-      : ruleset
+      : ruleset.name === "Protect Next Branch"
+        ? withBranchMergeGate(ruleset, "next", repository === controlRepository ? 15368 : undefined)
+        : ruleset
   );
 }
 
@@ -158,7 +160,7 @@ export function managedRepositoryRulesets(
     throw new CliError("Invalid branch policy.", 65);
   }
   const names = new Set(rulesets.map((rule) => rule.name));
-  const refs = new Set(["refs/heads/main", "refs/heads/dev"]);
+  const refs = new Set(["refs/heads/main", "refs/heads/dev", "refs/heads/next"]);
   for (const reserved of policy.reserved_branch_rulesets) {
     if (
       !isJsonRecord(reserved) ||
@@ -181,27 +183,7 @@ export function managedRepositoryRulesets(
   }
   const queue = devMergeQueueRule(policy, repository);
   const scoped = rulesetsForRepository(rulesets, repository, controlRepository);
-  if (!isDevEnabled(policy, repository)) {
-    const next = scoped.find((rule) => rule.name === "Protect Next Branch");
-    if (
-      !next ||
-      !isDeepStrictEqual(next, {
-        ...closed,
-        name: next.name,
-        conditions: { ref_name: { exclude: [], include: ["refs/heads/next"] } },
-      })
-    ) {
-      throw new CliError("Reserved next protection is invalid.", 65);
-    }
-    return [
-      ...scoped.filter((rule) => rule.name !== closed.name && rule.name !== next.name),
-      {
-        ...closed,
-        name: "Protect Reserved Branches",
-        conditions: { ref_name: { exclude: [], include: ["refs/heads/dev", "refs/heads/next"] } },
-      },
-    ];
-  }
+  if (!isDevEnabled(policy, repository)) return scoped;
   if (!isDevReady) return scoped;
   const main = rulesets.find((rule) => rule.name === "Protect Main Branch");
   if (!main) throw new CliError("Missing main template.", 65);
@@ -306,7 +288,8 @@ export async function applyRulesets(
   token: string,
   isPrivate: boolean,
   rulesets: readonly RulesetPayload[],
-  request: typeof ghJson = ghJson
+  request: typeof ghJson = ghJson,
+  closedDevTemplate?: RulesetPayload
 ): Promise<{ hasDevChanged: boolean; protectionApplied: boolean }> {
   let existingValue: unknown;
   try {
@@ -384,7 +367,7 @@ export async function applyRulesets(
   const reserved = rulesets.find((rule) => rule.name === "Protect Reserved Branches");
   const dev = rulesets.find((rule) => rule.name === "Protect Dev Branch");
   const next = rulesets.find((rule) => rule.name === "Protect Next Branch");
-  const closedTemplate = reserved ?? next;
+  const closedTemplate = reserved ?? closedDevTemplate;
   if (closedTemplate) {
     const obsolete = reserved
       ? [
@@ -475,6 +458,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  const closedDevTemplate = rulesetPayloads(rulesetPolicy).find(
+    (rule) => rule.name === "Protect Dev Branch"
+  );
+  if (!closedDevTemplate || !isClosedDevProtection(closedDevTemplate)) {
+    throw new CliError("Default dev protection must remain closed.", 65);
+  }
+
   const token = process.env.GH_TOKEN ?? "";
   if (!token) {
     throw new CliError("GH_TOKEN is required", 2);
@@ -534,7 +524,9 @@ async function main(): Promise<void> {
     repository,
     token,
     response.private === true,
-    rulesets
+    rulesets,
+    ghJson,
+    closedDevTemplate
   );
   await appendLines(process.env.GITHUB_OUTPUT, [
     `dev_protection_changed=${hasDevChanged}`,
