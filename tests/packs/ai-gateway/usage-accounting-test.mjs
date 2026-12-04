@@ -5,7 +5,7 @@ import { ensureModelTtftContainers, fmtModelTtft } from '#target/src/dashboard/m
 import { __resetDashboardCacheForTests, dashboardResponse } from '#target/src/dashboard/pages.ts';
 import { metricsResponse } from '#target/src/observability/diagnostic-endpoints.ts';
 import { reportedUsageFromPayload } from '#target/src/observability/reported-usage.ts';
-import { TTFT_BUCKET_BOUNDARIES_MS, __resetUsageBufferForTests, cleanupModelStats, loadUpstreamSummary, normalizeHour, normalizeModelKey, flushUsageBuffer, persistTokenUsage, persistUpstreamAttemptUsage, queryAllModelsTtftPercentiles, queryModelUsageCoverage, queryRecentModelEvidence, queryTokenDailySeries, queryTokenModelUsage, queryTokenSummary, tokenStatsD1, tokenUsagePayload } from '#target/src/observability/token-usage-store.ts';
+import { TTFT_BUCKET_BOUNDARIES_MS, __resetUsageBufferForTests, cleanupModelStats, loadDashboardModelStats, loadUpstreamSummary, normalizeHour, normalizeModelKey, flushUsageBuffer, persistTokenUsage, persistUpstreamAttemptUsage, queryAllModelsTtftPercentiles, queryModelUsageCoverage, queryRecentModelEvidence, queryTokenDailySeries, queryTokenModelUsage, queryTokenSummary, tokenStatsD1, tokenUsagePayload } from '#target/src/observability/token-usage-store.ts';
 import { __resetTokenStatsForTests, normalizeTokenUsage, normalizeUsageReport, recordTokenUsage, summarizeTokenStats, tokenMetricSeries } from '#target/src/observability/token-usage.ts';
 import { withUsageStreamOptions } from '#target/src/protocol/openai.ts';
 import { observeUpstreamAttemptUsage, recordTokens, recordUndeliveredUpstreamAttempt } from '#target/src/request/attempt/observability.ts';
@@ -695,14 +695,28 @@ try {
     await persistNow(env, { prompt_tokens: 100, completion_tokens: 0 }, h0, 'code-max');
     const [html1, html2] = await Promise.all([pageText(anonRequest(), env), pageText(anonRequest(), env)]);
     assert.equal(html1.replace(/nonce="[^"]*"/g, 'nonce=""'), html2.replace(/nonce="[^"]*"/g, 'nonce=""'));
-    assert.equal(d1._reads.length, 6);
+    assert.equal(d1._reads.length, 5);
     assert.equal(
       d1._reads.filter(({ sql }) => /AS\s+recent_requests/i.test(sql) && /AS\s+historical_requests/i.test(sql)).length,
       1,
     );
     await pageText(anonRequest(), env);
-    assert.equal(d1._reads.length, 6);
+    assert.equal(d1._reads.length, 5);
   });
+  await test('dashboard model scan includes TTFT percentiles without another D1 read', async () => {
+    const d1 = createMockD1();
+    const env = { TOKEN_STATS_DB: d1 };
+    const HOUR = 3_600_000;
+    const h0 = Math.floor(Date.now() / HOUR) * HOUR;
+    for (let i = 0; i < 20; i++) await persistNow(env, { prompt_tokens: 10, completion_tokens: 5 }, h0, 'code-max', 400);
+    const stats = await loadDashboardModelStats(env, h0 + HOUR / 2);
+    const ttft = stats.ttft.get('code-max');
+    assert.equal(d1._reads.length, 1);
+    assert.equal(ttft?.sampleCount, 20);
+    assert.notEqual(ttft?.p50, null);
+    assert.equal(ttft?.p50, ttft?.p95);
+  });
+
   await test('dashboard D1 cache refreshes after TTL expires', async () => {
     const d1 = createMockD1();
     const env = deepClone(ENV);
@@ -716,17 +730,17 @@ try {
     try {
       const html1 = await pageText(anonRequest(), env);
       assert.ok(html1.includes('code-max'));
-      assert.equal(d1._reads.length, 6);
+      assert.equal(d1._reads.length, 5);
       await persistNow(env, { prompt_tokens: 200, completion_tokens: 0 }, h0, 'ultra');
       fakeNow += 44_000;
       const cached = await pageText(anonRequest(), env);
       assert.ok(!cached.includes('>200<'));
-      assert.equal(d1._reads.length, 6);
+      assert.equal(d1._reads.length, 5);
       fakeNow += 2_000;
       const refreshed = await pageText(anonRequest(), env);
       assert.ok(refreshed.includes('>200<'));
       assert.ok(refreshed.includes('code-max'));
-      assert.equal(d1._reads.length, 12);
+      assert.equal(d1._reads.length, 10);
     } finally {
       Date.now = realNow;
     }
@@ -748,8 +762,8 @@ try {
     const htmlB = await pageText(anonRequest(), envB);
     assert.ok(htmlB.includes('model-b'));
     assert.ok(!htmlB.includes('model-a'));
-    assert.equal(d1a._reads.length, 6);
-    assert.equal(d1b._reads.length, 6);
+    assert.equal(d1a._reads.length, 5);
+    assert.equal(d1b._reads.length, 5);
   });
   await test('public homepage does not leak raw D1 errors in degraded state', async () => {
     __resetDashboardCacheForTests();
