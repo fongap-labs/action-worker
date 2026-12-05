@@ -39,7 +39,7 @@ registerHooks({
   },
 });
 
-function process(overrides = {}) {
+function settledProcess(overrides = {}) {
   return {
     status: 'completed',
     exitCode: 0,
@@ -52,7 +52,7 @@ for (const shell of ['bash', 'pwsh']) {
   const background = await import(pathToFileURL(
     join(target, 'packages/shell/tool-' + shell + '/src/background.ts'),
   ).href);
-  const spawnFailure = background.processOutcome(process({
+  const spawnFailure = background.processOutcome(settledProcess({
     status: 'killed',
     exitCode: null,
     providerFailure: 'spawn',
@@ -62,19 +62,19 @@ for (const shell of ['bash', 'pwsh']) {
     detail: 'subprocess provider failed before reporting an outcome',
   });
 
-  const sandboxFailure = background.processOutcome(process({
+  const sandboxFailure = background.processOutcome(settledProcess({
     exitCode: 1,
     sandbox: { mode: 'read-only', denied: false, runnerFailed: true },
   }));
   assert.equal(sandboxFailure.status, 'failed');
   assert.match(sandboxFailure.detail, /sandbox runner itself failed under read-only mode/u);
 
-  assert.deepEqual(background.processOutcome(process({ exitCode: 3 })), {
+  assert.deepEqual(background.processOutcome(settledProcess({ exitCode: 3 })), {
     status: 'completed',
     detail: 'exit code: 3',
     exitCode: 3,
   });
-  assert.deepEqual(background.processOutcome(process({
+  assert.deepEqual(background.processOutcome(settledProcess({
     status: 'killed',
     exitCode: null,
     signal: 'SIGTERM',
