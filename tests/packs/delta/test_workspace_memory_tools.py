@@ -183,7 +183,7 @@ await assert.rejects(
     kind: 'fact',
     text: 'x'.repeat(2001),
   }, makeExec()),
-  /length/u,
+  /Invalid memory text/u,
 );
 assert.equal(approvalRequests.length, beforeInvalidApprovalCount);
 
