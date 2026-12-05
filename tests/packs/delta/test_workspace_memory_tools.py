@@ -174,6 +174,10 @@ await assert.rejects(
   /length limit/u,
 );
 await assert.rejects(
+  search.execute({ workspace_id: 'workspace', query: ' '.repeat(201) }, makeExec()),
+  /length limit/u,
+);
+await assert.rejects(
   search.execute({ workspace_id: 'workspace', limit: 11 }, makeExec()),
   /result limit/u,
 );
