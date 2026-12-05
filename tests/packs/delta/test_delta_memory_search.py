@@ -97,5 +97,7 @@ const punctuation = await search.execute({
 assert.equal(punctuation.status, 'success');
 assert.deepEqual(punctuation.memories.map((memory) => memory.memory_id), [
   'memory-partial',
+  'memory-reordered',
+  'memory-exact',
 ]);
 """
