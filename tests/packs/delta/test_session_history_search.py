@@ -41,14 +41,16 @@ const ctx = {
         hit('archived', 'archived result'),
         hit('child', 'subagent result'),
         hit('member', '猫'.repeat(300)),
+        hit('member', 'mismatched source', 'outside'),
       ] };
     },
   },
 };
-function hit(id, snippet) {
+function hit(id, snippet, sourceSessionId = id) {
   return {
     header: { id },
     bestMatch: {
+      sessionId: sourceSessionId,
       seq: 7,
       type: 'user/message',
       surface: 'current',
