@@ -101,3 +101,16 @@ assert.deepEqual(punctuation.memories.map((memory) => memory.memory_id), [
   'memory-exact',
 ]);
 """
+
+    run = subprocess.run(
+        ["node", "--experimental-strip-types", "--input-type=module", "-e", script, str(helper)],
+        cwd=target,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    assert run.returncode == 0, (
+        "Delta workspace memory search regression failed: "
+        f"stdout={run.stdout[-1000:]} stderr={run.stderr[-2000:]}"
+    )
