@@ -23,23 +23,22 @@ const {
 } = await import(pathToFileURL(process.argv[1]).href);
 
 const response = [{ type: 'text', text: 'The same visible answer.' }];
-const responseHash = fingerprintGoalResponse(response, false);
+const responseHash = fingerprintGoalResponse(response);
 assert.ok(responseHash);
 assert.match(responseHash, /^[a-f0-9]{64}$/u);
 assert.equal(
-  fingerprintGoalResponse([{ type: 'reasoning', text: 'private' }, ...response], false),
+  fingerprintGoalResponse([{ type: 'reasoning', text: 'private' }, ...response]),
   responseHash,
 );
-assert.equal(fingerprintGoalResponse([{ type: 'text', text: '  \\\\n' }], false), undefined);
-assert.equal(fingerprintGoalResponse(response, true), undefined);
+assert.equal(fingerprintGoalResponse([{ type: 'text', text: '   ' }]), undefined);
 assert.equal(fingerprintGoalResponse([
   ...response,
   { type: 'tool-call', id: 'call-1', name: 'read_file', arguments: '{}' },
-], false), undefined);
+]), undefined);
 assert.equal(fingerprintGoalResponse([
   ...response,
   { type: 'image' },
-], false), undefined);
+]), undefined);
 
 let observation;
 for (const round of [1, 2, 3]) {
@@ -55,7 +54,6 @@ assert.equal(MAX_IDENTICAL_NO_PROGRESS_ROUNDS, 3);
 
 const changedHash = fingerprintGoalResponse(
   [{ type: 'text', text: 'A different answer.' }],
-  false,
 );
 assert.ok(changedHash);
 assert.equal(observeGoalResponse(observation, {
