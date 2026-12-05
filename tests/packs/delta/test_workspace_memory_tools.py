@@ -9,7 +9,7 @@ from kit_target import target_root
 def test_workspace_memory_tools_enforce_scope_approval_and_bounds() -> None:
     target = target_root()
     helper = target.joinpath(
-        "packages/delta/memory/src/memory-tools.ts"
+        "packages/delta/memory/src/workspace-memory-tools.ts"
     )
     if not helper.is_file():
         pytest.skip("Delta has not introduced the workspace memory tools")
