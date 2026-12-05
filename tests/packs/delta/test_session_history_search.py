@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 
 import pytest
 from kit_target import target_root
 
 
-def test_session_history_search_is_workspace_scoped_and_rechecks_membership() -> None:
+def test_session_history_search_is_workspace_scoped_and_rechecks_membership(
+) -> None:
     target = target_root()
-    helper = target / "packages/session-query/tool-session-list/src/search-session-history.ts"
+    helper = target / "packages/session-query" / "tool-session-list" / "src" / "search-session-history.ts"
     if not helper.is_file():
         pytest.skip("Delta has not introduced the session history search helper")
 
@@ -137,5 +137,6 @@ for (const input of [
         check=False,
     )
     assert run.returncode == 0, (
-        f"Delta session history contract failed: stdout={run.stdout[-1000:]} stderr={run.stderr[-2000:]}"
+        "Delta session history contract failed: "
+        f"stdout={run.stdout[-1000:]} stderr={run.stderr[-2000:]}"
     )
