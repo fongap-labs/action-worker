@@ -9,7 +9,9 @@ from kit_target import target_root
 def test_search_session_history_enforces_workspace_and_rechecks_scope(
 ) -> None:
     target = target_root()
-    helper = target / "packages/session-query" / "tool-session-list" / "src" / "search-session-history.ts"
+    helper = target.joinpath(
+        "packages/session-query", "tool-session-list", "src", "search-session-history.ts"
+    )
     if not helper.is_file():
         pytest.skip("Delta has not introduced the session history search helper")
 
