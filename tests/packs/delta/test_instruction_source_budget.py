@@ -107,3 +107,16 @@ const reconciliation = await reconcileInstructionContext(
 assert.ok(reconciliation);
 assert.deepEqual(reconciliationReads, [join(reconciliationRoot, 'AGENTS.md')]);
 """
+
+    run = subprocess.run(
+        ["node", "--experimental-strip-types", "--input-type=module", "-e", script, str(target)],
+        cwd=target,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    assert run.returncode == 0, (
+        "Delta instruction source budget regression failed: "
+        f"stdout={run.stdout[-1000:]} stderr={run.stderr[-2000:]}"
+    )
