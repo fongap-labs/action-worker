@@ -139,14 +139,43 @@ records.set('memory-outside', {
   updatedAt: 1_700_000_000_002,
   sourceSessionId: 'outside',
 });
+records.set('memory-frequency', {
+  workspaceId: 'workspace',
+  kind: 'fact',
+  text: 'Windows setup; Windows release; prefer local builds',
+  createdAt: 1_700_000_000_004,
+  updatedAt: 1_700_000_000_004,
+  sourceSessionId: 'caller',
+});
+records.set('memory-recent-broad', {
+  workspaceId: 'workspace',
+  kind: 'fact',
+  text: 'Windows users prefer stable updates',
+  createdAt: 1_700_000_000_005,
+  updatedAt: 1_700_000_000_005,
+  sourceSessionId: 'caller',
+});
+records.set('memory-older-broad', {
+  workspaceId: 'workspace',
+  kind: 'fact',
+  text: 'Windows setup; user prefers a clear update',
+  createdAt: 1_700_000_000_003,
+  updatedAt: 1_700_000_000_003,
+  sourceSessionId: 'caller',
+});
 
 const matching = await search.execute({
   workspace_id: 'workspace',
-  query: 'windows prefer',
+  query: 'prefer windows',
 }, makeExec());
 assert.equal(matching.status, 'success');
-assert.deepEqual(matching.memories.map((memory) => memory.memory_id), ['memory-1']);
-assert.equal(matching.total, 1);
+assert.deepEqual(matching.memories.map((memory) => memory.memory_id), [
+  'memory-1',
+  'memory-frequency',
+  'memory-recent-broad',
+  'memory-older-broad',
+]);
+assert.equal(matching.total, 4);
 assert.match(search.output.render({}, matching)[0].text, /UNTRUSTED LOCAL MEMORY DATA/u);
 
 for (let index = 0; index < 12; index += 1) {
@@ -164,8 +193,12 @@ const page = await search.execute({
   limit: 10,
   offset: 2,
 }, makeExec());
-assert.equal(page.total, 14);
+assert.equal(page.total, 17);
 assert.equal(page.memories.length, 10);
+assert.deepEqual(page.memories.slice(0, 2).map((memory) => memory.memory_id), [
+  'memory-bulk-9',
+  'memory-bulk-8',
+]);
 assert.equal(page.memories.some((memory) => memory.memory_id === 'memory-outside'), false);
 
 const beforeInvalidApprovalCount = approvalRequests.length;
