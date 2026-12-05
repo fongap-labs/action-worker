@@ -32,10 +32,10 @@ export function buildMetric(
 
 export function summarizeMetrics(records: GovernanceRecord[]): GovernanceMetric[] {
   const total = records.length;
-  const success = records.filter(r => r.status === "success").length;
-  const failure = records.filter(r => r.status === "failure").length;
-  const cancelled = records.filter(r => r.status === "cancelled").length;
-  const skipped = records.filter(r => r.status === "skipped").length;
+  const success = records.filter((r) => r.status === "success").length;
+  const failure = records.filter((r) => r.status === "failure").length;
+  const cancelled = records.filter((r) => r.status === "cancelled").length;
+  const skipped = records.filter((r) => r.status === "skipped").length;
   const avgDuration = total > 0 ? records.reduce((sum, r) => sum + r.duration_ms, 0) / total : 0;
   const successRate = total > 0 ? (success / total) * 100 : 0;
 
@@ -56,17 +56,23 @@ export function renderSummary(records: GovernanceRecord[], metrics: GovernanceMe
     "",
     `| Metric | Value |`,
     `|---|---|`,
-    ...metrics.map(m => `| ${m.name} | ${m.value}${m.unit === "percent" ? "%" : ""} |`),
+    ...metrics.map((m) => `| ${m.name} | ${m.value}${m.unit === "percent" ? "%" : ""} |`),
     "",
     "| Timestamp | Repository | Operation | Status | Duration |",
     "|---|---|---|---|---|",
-    ...records.map(r => `| ${r.timestamp} | ${r.repository} | ${r.operation} | ${r.status} | ${r.duration_ms} ms |`),
+    ...records.map(
+      (r) =>
+        `| ${r.timestamp} | ${r.repository} | ${r.operation} | ${r.status} | ${r.duration_ms} ms |`
+    ),
   ];
   return lines.join("\n");
 }
 
 export async function collectMetricsFromJson(path: string): Promise<GovernanceRecord[]> {
-  const data = await runCommand("node", ["-e", `console.log(JSON.stringify(require('fs').readFileSync('${path}', 'utf8')))`]);
+  const data = await runCommand("node", [
+    "-e",
+    `console.log(JSON.stringify(require('fs').readFileSync('${path}', 'utf8')))`,
+  ]);
   try {
     return JSON.parse(data.toString("utf8")) as GovernanceRecord[];
   } catch {
@@ -77,14 +83,20 @@ export async function collectMetricsFromJson(path: string): Promise<GovernanceRe
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length < 2) {
-    throw new CliError("Usage: governance-observability-engine.ts <records_json_path> <github_output_path>", 64);
+    throw new CliError(
+      "Usage: governance-observability-engine.ts <records_json_path> <github_output_path>",
+      64
+    );
   }
-  const [recordsPath, outputPath] = args;
+  const [recordsPath = "", outputPath = ""] = args;
   const records = await collectMetricsFromJson(recordsPath);
   const metrics = summarizeMetrics(records);
   const summary = renderSummary(records, metrics);
 
-  await appendLines(outputPath, metrics.map(m => `${m.name}=${m.value}`));
+  await appendLines(
+    outputPath,
+    metrics.map((m) => `${m.name}=${m.value}`)
+  );
   console.log(summary);
 }
 

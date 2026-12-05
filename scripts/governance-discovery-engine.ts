@@ -48,7 +48,14 @@ export async function discoverOrganizationRepositories(
       if (!fullName || typeof id !== "number" || !defaultBranch) continue;
       if (archived) continue;
       const capabilities = await discoverRepositoryCapabilities(fullName, token);
-      repos.push({ id, full_name: fullName, visibility, archived, default_branch: defaultBranch, capabilities });
+      repos.push({
+        id,
+        full_name: fullName,
+        visibility,
+        archived,
+        default_branch: defaultBranch,
+        capabilities,
+      });
     }
 
     if (data.length < perPage) break;
@@ -91,7 +98,10 @@ export function repositoriesWithCapability(
 }
 
 export function resolveRepositoryNames(repos: DiscoveredRepository[]): string[] {
-  return repos.map((r) => r.full_name.split("/")[1]!).filter(Boolean).sort();
+  return repos
+    .map((r) => r.full_name.split("/")[1]!)
+    .filter(Boolean)
+    .sort();
 }
 
 async function main(): Promise<void> {
@@ -112,7 +122,9 @@ async function main(): Promise<void> {
       `repositories_csv=${names.join(",")}`,
       `count=${filtered.length}`,
     ]);
-    console.log(`Discovered ${filtered.length} repositories${capability ? ` with capability ${capability}` : ""}.`);
+    console.log(
+      `Discovered ${filtered.length} repositories${capability ? ` with capability ${capability}` : ""}.`
+    );
     return;
   }
 
@@ -128,13 +140,21 @@ async function main(): Promise<void> {
       throw new CliError(`::error::Repository not found or not managed: ${repository}.`, 77);
     }
     if (capability && !repo.capabilities[capability]) {
-      throw new CliError(`::error::Repository does not have capability ${capability}: ${repository}.`, 77);
+      throw new CliError(
+        `::error::Repository does not have capability ${capability}: ${repository}.`,
+        77
+      );
     }
-    console.log(`Repository validated: ${repository}${capability ? ` with capability ${capability}` : ""}.`);
+    console.log(
+      `Repository validated: ${repository}${capability ? ` with capability ${capability}` : ""}.`
+    );
     return;
   }
 
-  throw new CliError("Usage: governance-discovery-engine.ts <list [CAPABILITY] | validate REPOSITORY [CAPABILITY]>", 64);
+  throw new CliError(
+    "Usage: governance-discovery-engine.ts <list [CAPABILITY] | validate REPOSITORY [CAPABILITY]>",
+    64
+  );
 }
 
 if (isMain(import.meta.url)) {

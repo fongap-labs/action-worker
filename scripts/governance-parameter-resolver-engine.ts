@@ -143,7 +143,11 @@ export async function resolveParameters(
   return { parameters, conflicts, missing_required: missingRequired };
 }
 
-export function getParameter(params: ParameterSet, name: string, defaultValue?: string): string | undefined {
+export function getParameter(
+  params: ParameterSet,
+  name: string,
+  defaultValue?: string
+): string | undefined {
   return params.parameters.get(name)?.value ?? defaultValue;
 }
 
@@ -171,7 +175,7 @@ export function validateParameterType(
     case "string":
       return typeof value === "string";
     case "number":
-      return !isNaN(Number(value));
+      return !Number.isNaN(Number(value));
     case "boolean":
       return value === "true" || value === "false";
     case "json":

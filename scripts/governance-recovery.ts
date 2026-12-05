@@ -3,7 +3,7 @@
  * Stateless utilities for workflow integration.
  */
 
-import { appendLines, CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
 
 export type FailureFingerprint = {
   workflow: string;
@@ -28,15 +28,31 @@ export type RecoveryPlan = {
 };
 
 const knownPatterns: Array<{ pattern: RegExp; action: RepairAction }> = [
-  { pattern: /npm ERR! code E404/, action: { type: "fix_dependency", target: "package-lock.json", description: "Missing dependency in lockfile" } },
-  { pattern: /Permission denied/, action: { type: "fix_permission", target: "workflow", description: "Insufficient token scope" } },
-  { pattern: /timeout/i, action: { type: "retry", target: "job", description: "Transient timeout" } },
-  { pattern: /ENOENT/, action: { type: "fix_dependency", target: "path", description: "Missing file or directory" } },
+  {
+    pattern: /npm ERR! code E404/,
+    action: {
+      type: "fix_dependency",
+      target: "package-lock.json",
+      description: "Missing dependency in lockfile",
+    },
+  },
+  {
+    pattern: /Permission denied/,
+    action: { type: "fix_permission", target: "workflow", description: "Insufficient token scope" },
+  },
+  {
+    pattern: /timeout/i,
+    action: { type: "retry", target: "job", description: "Transient timeout" },
+  },
+  {
+    pattern: /ENOENT/,
+    action: { type: "fix_dependency", target: "path", description: "Missing file or directory" },
+  },
 ];
 
 export function analyzeFailure(log: string): FailureFingerprint {
   const lines = log.split("\n");
-  const errorLines = lines.filter(l => /error|fail|exception/i.test(l));
+  const errorLines = lines.filter((l) => /error|fail|exception/i.test(l));
   const error_signature = errorLines.slice(0, 5).join(" | ").substring(0, 512);
   return {
     workflow: "",
@@ -76,7 +92,8 @@ export async function executeRecovery(plan: RecoveryPlan): Promise<boolean> {
         if (action.command) {
           console.log(`Fixing dependency: ${action.command.join(" ")}`);
           try {
-            await runCommand(action.command[0], action.command.slice(1));
+            const [command = "", ...commandArgs] = action.command;
+            await runCommand(command, commandArgs);
           } catch {
             return false;
           }
@@ -102,15 +119,13 @@ async function main(): Promise<void> {
     throw new CliError("Usage: governance-recovery.ts <log_file> | --plan <fingerprint_json>", 64);
   }
   if (args[0] === "--plan") {
-    const fingerprint = JSON.parse(args[1]);
+    const fingerprint = JSON.parse(args[1] ?? "{}");
     const plan = buildRecoveryPlan(fingerprint);
-    await appendLines(process.env.GITHUB_OUTPUT, [
-      `plan=${JSON.stringify(plan)}`,
-    ]);
+    await appendLines(process.env.GITHUB_OUTPUT, [`plan=${JSON.stringify(plan)}`]);
     console.log(JSON.stringify(plan));
     return;
   }
-  const log = await runCommand("cat", [args[0]]);
+  const log = await runCommand("cat", [args[0] ?? ""]);
   const fingerprint = analyzeFailure(log.toString("utf8"));
   const plan = buildRecoveryPlan(fingerprint);
   const success = await executeRecovery(plan);

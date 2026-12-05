@@ -1,72 +1,80 @@
 /**
- * Governance gate: validates evidence and controls merge/release.
- * Uses deterministic rules + real CI evidence.
+ * Governance evidence gate: verifies signed CI evidence for merge/release/deploy.
+ * Reuses existing ci-evidence.ts and gate-contract.ts.
  */
 
-import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import {
+  hasVerifiedCiEvidence,
+  type JsonReader,
+  type VerifiedCiEvidenceOptions,
+} from "./ci-evidence.ts";
+import { statusAwareReader } from "./github-api.ts";
+import { type GateContract, loadGateContract } from "./governance-gate-contract.ts";
+import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 export type GateInput = {
   repository: string;
   source_sha: string;
-  target_branch: string;
+  target_branch: "main" | "dev" | "next";
   operation: "merge" | "release" | "deploy";
-  required_checks: string[];
-  evidence_paths?: string[];
 };
 
 export type GateResult = {
   allowed: boolean;
   reason: string;
-  evidence_hash?: string;
+  evidence_run_id?: number;
 };
 
-const requiredChecks: Record<string, string[]> = {
-  merge: ["change-governance", "naming", "security"],
-  release: ["change-governance", "naming", "security", "static", "contracts"],
-  deploy: ["change-governance", "naming", "security", "static", "contracts", "private-sandbox-integration"],
-};
-
-export function evaluateGate(input: GateInput): GateResult {
-  const { repository, source_sha, target_branch, operation, required_checks, evidence_paths } = input;
-  const required = required_checks.length > 0 ? required_checks : requiredChecks[operation] ?? [];
-
-  // In real implementation, this would fetch workflow run results via GitHub API
-  // and verify evidence artifacts. For now, return a scaffold.
-  return {
-    allowed: false,
-    reason: "Gate evaluation requires CI evidence; integrate with validate-merge workflow.",
-    evidence_hash: evidence_paths ? hashEvidence(evidence_paths) : undefined,
+export async function evaluateGate(
+  _contract: GateContract,
+  reader: JsonReader,
+  input: GateInput
+): Promise<GateResult> {
+  const { repository, source_sha, target_branch, operation } = input;
+  const options: VerifiedCiEvidenceOptions = {
+    targetRepository: repository,
+    targetSha: source_sha,
   };
-}
 
-function hashEvidence(paths: string[]): string {
-  // Simplified; real implementation would compute SHA256 of evidence artifacts
-  return paths.sort().join(",");
+  const response = await reader.get(`repos/${repository}/commits/${source_sha}/status`);
+  const allowed = await hasVerifiedCiEvidence(reader, response, options);
+
+  return {
+    allowed,
+    reason: allowed
+      ? `Verified CI evidence for ${target_branch} ${operation} gate.`
+      : `Missing or invalid CI evidence for ${target_branch} ${operation} gate.`,
+  };
 }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length < 4) {
-    throw new CliError("Usage: governance-evidence-gate.ts <repository> <source_sha> <target_branch> <operation> [check...]", 64);
+    throw new CliError(
+      "Usage: governance-evidence-gate.ts <repository> <source_sha> <target_branch> <operation>",
+      64
+    );
   }
-  const [repository, source_sha, target_branch, operation, ...required_checks] = args;
-  const input: GateInput = {
+  const [repository = "", source_sha = "", target_branch = "", operation = ""] = args;
+
+  const contract = loadGateContract();
+  const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
+  const statusToken = process.env.AW_STATUS_API_TOKEN ?? "";
+  if (!controlToken || !statusToken) {
+    throw new CliError("AW_CONTROL_TOKEN and AW_STATUS_API_TOKEN are required.", 77);
+  }
+
+  const reader = statusAwareReader("https://api.github.com", controlToken, statusToken);
+
+  const result = await evaluateGate(contract, reader, {
     repository,
     source_sha,
-    target_branch,
+    target_branch: target_branch as "main" | "dev" | "next",
     operation: operation as GateInput["operation"],
-    required_checks,
-  };
-  const result = evaluateGate(input);
-  await appendLines(process.env.GITHUB_OUTPUT, [
-    `allowed=${result.allowed}`,
-    `reason=${result.reason}`,
-    `evidence_hash=${result.evidence_hash ?? ""}`,
-  ]);
-  console.log(JSON.stringify(result));
+  });
+
+  await runText("echo", [JSON.stringify(result)]);
   if (!result.allowed) process.exit(1);
 }
 
-if (isMain(import.meta.url)) {
-  main().catch(handleError);
-}
+if (isMain(import.meta.url)) main().catch(handleError);
