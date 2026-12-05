@@ -686,7 +686,7 @@ try {
     assert.ok(text.includes('message_stop'));
   });
 
-  await test('dashboard D1 cache coalesces concurrent requests within TTL', async () => {
+  await test('dashboard D1 cache coalesces concurrent requests and shares hourly scan within TTL', async () => {
     const d1 = createMockD1();
     const env = deepClone(ENV);
     env.TOKEN_STATS_DB = d1;
@@ -695,13 +695,18 @@ try {
     await persistNow(env, { prompt_tokens: 100, completion_tokens: 0 }, h0, 'code-max');
     const [html1, html2] = await Promise.all([pageText(anonRequest(), env), pageText(anonRequest(), env)]);
     assert.equal(html1.replace(/nonce="[^"]*"/g, 'nonce=""'), html2.replace(/nonce="[^"]*"/g, 'nonce=""'));
-    assert.equal(d1._reads.length, 5);
+    assert.equal(d1._reads.length, 4);
     assert.equal(
       d1._reads.filter(({ sql }) => /AS\s+recent_requests/i.test(sql) && /AS\s+historical_requests/i.test(sql)).length,
       1,
     );
+    assert.equal(
+      d1._reads.filter(({ sql }) => /FROM\s+token_usage_hourly\b/i.test(sql)).length,
+      1,
+      'the summary and heatmap share one hourly table read',
+    );
     await pageText(anonRequest(), env);
-    assert.equal(d1._reads.length, 5);
+    assert.equal(d1._reads.length, 4);
   });
   await test('dashboard model scan includes TTFT percentiles without another D1 read', async () => {
     const d1 = createMockD1();
@@ -730,17 +735,17 @@ try {
     try {
       const html1 = await pageText(anonRequest(), env);
       assert.ok(html1.includes('code-max'));
-      assert.equal(d1._reads.length, 5);
+      assert.equal(d1._reads.length, 4);
       await persistNow(env, { prompt_tokens: 200, completion_tokens: 0 }, h0, 'ultra');
       fakeNow += 44_000;
       const cached = await pageText(anonRequest(), env);
       assert.ok(!cached.includes('>200<'));
-      assert.equal(d1._reads.length, 5);
+      assert.equal(d1._reads.length, 4);
       fakeNow += 2_000;
       const refreshed = await pageText(anonRequest(), env);
       assert.ok(refreshed.includes('>200<'));
       assert.ok(refreshed.includes('code-max'));
-      assert.equal(d1._reads.length, 10);
+      assert.equal(d1._reads.length, 8);
     } finally {
       Date.now = realNow;
     }
@@ -762,8 +767,8 @@ try {
     const htmlB = await pageText(anonRequest(), envB);
     assert.ok(htmlB.includes('model-b'));
     assert.ok(!htmlB.includes('model-a'));
-    assert.equal(d1a._reads.length, 5);
-    assert.equal(d1b._reads.length, 5);
+    assert.equal(d1a._reads.length, 4);
+    assert.equal(d1b._reads.length, 4);
   });
   await test('public homepage does not leak raw D1 errors in degraded state', async () => {
     __resetDashboardCacheForTests();
