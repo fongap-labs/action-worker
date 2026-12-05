@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 维护: 增加 Delta Shell 后台任务基础设施故障分类的中央回归，覆盖 Bash、PowerShell、沙箱 runner、普通非零退出和用户终止。
+
 - 修复: Delta Goal Round 中央回归改用当前响应指纹接口，并明确覆盖纯空白文本输入。
 
 - 维护: 增加 Delta 连续 Goal Round 无进展检测的中央回归，覆盖响应指纹、工具调用排除和轮次边界。
