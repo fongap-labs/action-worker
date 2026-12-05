@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 维护: 为仓库引用扫描增加未发布区范围、规范 `GitHub` 提交链接与固定导入 `SHA` 的中央回归。
+
 - 维护: 增加 Delta Shell 后台任务基础设施故障分类的中央回归，覆盖 Bash、PowerShell、沙箱 runner、普通非零退出和用户终止。
 
 - 修复: Delta Goal Round 中央回归改用当前响应指纹接口，并明确覆盖纯空白文本输入。
