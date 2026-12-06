@@ -243,7 +243,7 @@ Main Write Guard 的权威执行不得依赖业务仓库的 Actions：Action Wor
 
 ## 13. 仓库策略
 
-仓库权限由单一的 `AW_REPOSITORY_POLICY` 管理。Action Worker 公开仓库只允许受信任的主分支作业从 `governance-policy` Environment 读取该变量；变量值是 `owner/repository` 到 capability 数组的 JSON 对象。Environment 应限制为 `main` 分支，并且不要把同一映射设为公开仓库级变量。
+仓库权限由单一的 `AW_REPOSITORY_POLICY` 管理。Action Worker 公开仓库只允许受信任的主分支作业从 `admin-ops` Environment 读取该变量；变量值是 `owner/repository` 到 capability 数组的 JSON 对象。Environment 应限制为 `main` 分支，并且不要把同一映射设为公开仓库级变量。
 
 迁移期间尚未接入 Environment 的调用点继续从版本化策略文件读取。只有在所有消费者都已迁移并验证后，才能删除该回退文件。
 

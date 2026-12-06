@@ -19,7 +19,7 @@ concurrency:
 jobs:
   prepare:
     environment:
-      name: governance-policy
+      name: admin-ops
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
