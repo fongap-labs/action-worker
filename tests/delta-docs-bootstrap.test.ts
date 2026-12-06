@@ -386,3 +386,53 @@ test("private docs permit only exact trusted main CI callers without admitting s
     verifyPrivateDocsTrees(head, tree, ["D\t" + path], bridgeSha, true, "", [sourceSha], [mainSha])
   );
 });
+
+test("private docs CI permits adding and editing the repository agent context", () => {
+  const bridgeSha = "b".repeat(40);
+  const bridge = {
+    mode: "100644",
+    type: "blob",
+    sha: bridgeSha,
+    path: ".github/workflows/notify-action-worker.yml",
+  };
+  const context = {
+    mode: "100644",
+    type: "blob",
+    sha: "c".repeat(40),
+    path: "AGENT_CONTEXT.md",
+  };
+  const base = [...entries, bridge];
+  const added = [...base, context];
+
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(
+      base,
+      added,
+      ["A\\tAGENT_CONTEXT.md", "M\\tCHANGELOG.md"],
+      bridgeSha,
+      false
+    )
+  );
+
+  const updatedContext = { ...context, sha: "d".repeat(40) };
+  assert.doesNotThrow(() =>
+    verifyPrivateDocsTrees(
+      added,
+      [...base, updatedContext],
+      ["M\\tAGENT_CONTEXT.md", "M\\tCHANGELOG.md"],
+      bridgeSha,
+      false
+    )
+  );
+  assert.throws(
+    () =>
+      verifyPrivateDocsTrees(
+        base,
+        added,
+        ["A\\tsrc/index.ts", "M\\tCHANGELOG.md"],
+        bridgeSha,
+        false
+      ),
+    /allowlist/
+  );
+});
