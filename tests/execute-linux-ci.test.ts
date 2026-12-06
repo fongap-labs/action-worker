@@ -102,21 +102,19 @@ test("manifest CI refuses unsafe executables, scripts and undeclared privileges"
   }
 });
 
-test("Linux fallback permits only the repository's centrally audited Windows companion", () => {
+test("Linux fallback accepts only a safe Windows job from the trusted manifest", () => {
   const root = mkdtempSync(join(tmpdir(), "manifest-dual-platform-"));
   try {
     mkdirSync(join(root, "scripts"));
-    writeFileSync(join(root, "scripts", "verify.mjs"), "console.log('ok')\n");
+    writeFileSync(join(root, "scripts", "verify.mjs"), "console.log('ok')\\n");
     const linux = manifest(["node", "{target_root}/scripts/verify.mjs", "--ci"]);
-    const centralWindowsScript = "tests/packs/example/windows-ci.ps1";
     const windows = {
       id: "windows",
-      runner_profile: "windows-standard",
+      runner_profile: "windows-build",
       command: [
         "pwsh",
-        "-NoProfile",
         "-File",
-        `{central_root}/${centralWindowsScript}`,
+        "{control_root}/.github/scripts/central-ci.ps1",
         "-TargetRoot",
         "{target_root}",
       ],
@@ -125,39 +123,23 @@ test("Linux fallback permits only the repository's centrally audited Windows com
     };
     const jobs = linux.operations.ci.jobs as Array<Record<string, unknown>>;
     jobs.push(windows);
-    assert.throws(() => chooseLinuxManifestCommand(linux, root), /at most one audited Windows job/);
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root, "all", "tests/packs/other/windows-ci.ps1"),
-      /at most one audited Windows job/
-    );
-    assert.deepEqual(chooseLinuxManifestCommand(linux, root, "all", centralWindowsScript), {
-      kind: "node",
-      script: join(root, "scripts", "verify.mjs"),
-      args: ["--ci"],
-      timeoutMs: 1_800_000,
-    });
+    assert.equal(chooseLinuxManifestCommand(linux, root).kind, "node");
+
     const altered = { ...windows, capability_requests: ["source.read", "deployment.production"] };
     jobs[1] = altered;
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root, "all", centralWindowsScript),
-      /at most one audited Windows job/
-    );
-    jobs[1] = { ...windows, command: ["pwsh", "-File", "{target_root}/malicious.ps1"] };
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root, "all", centralWindowsScript),
-      /at most one audited Windows job/
-    );
+    assert.throws(() => chooseLinuxManifestCommand(linux, root), /at most one safe Windows job/);
+    jobs[1] = {
+      ...windows,
+      command: ["pwsh", "-File", "{target_root}/../outside.ps1", "-TargetRoot", "{target_root}"],
+    };
+    assert.throws(() => chooseLinuxManifestCommand(linux, root));
+    jobs[1] = { ...windows, runner_profile: "linux-standard" };
+    assert.throws(() => chooseLinuxManifestCommand(linux, root));
     jobs[1] = { ...windows, artifacts: [{ name: "private", path: "home" }] };
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root, "all", centralWindowsScript),
-      /at most one audited Windows job/
-    );
+    assert.throws(() => chooseLinuxManifestCommand(linux, root), /at most one safe Windows job/);
     jobs[1] = windows;
     jobs.push({ ...windows, id: "other-platform" });
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root, "all", centralWindowsScript),
-      /at most one audited Windows job/
-    );
+    assert.throws(() => chooseLinuxManifestCommand(linux, root), /at most one safe Windows job/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

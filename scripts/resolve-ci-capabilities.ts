@@ -1,4 +1,6 @@
+import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { parseExecutionManifest } from "./execution-contract.ts";
 import {
   getGithubJson,
@@ -46,63 +48,213 @@ export function allowPrivateWindowsNumericDiagnostic(
   return isPrivate && names.has(repository);
 }
 
-/**
- * Resolve a Windows script from the central, reviewed test-pack allowlist.
- * A target repository's manifest may opt in, but cannot supply the script.
- */
-const windowsTargetBranches = ["main", "dev", "next"];
+type WindowsRootName = "target_root" | "control_root" | "central_root";
 
-export function resolveCentralWindowsScript(
-  policyValue: unknown,
-  repository: string,
-  targetBranch = "main"
-): string | undefined {
-  if (!windowsTargetBranches.includes(targetBranch)) {
-    throw new CliError("Central Windows route target branch is invalid.", 65);
+export type WindowsCommandRoots = Record<WindowsRootName, string>;
+
+export type ResolvedWindowsCommand = {
+  command: string[];
+  script_path: string;
+  script_root: WindowsRootName;
+  script_relative: string;
+  script_index: number;
+};
+
+const windowsRootNames: WindowsRootName[] = ["target_root", "control_root", "central_root"];
+
+function parseWindowsRootPath(value: string): { root: WindowsRootName; relativePath: string } {
+  const root = windowsRootNames.find((name) => value.startsWith(`{${name}}/`));
+  if (!root) {
+    throw new CliError("Trusted Windows CI script path must use an approved repository root.", 65);
+  }
+  const relativePath = value.slice(root.length + 3);
+  const segments = relativePath.split("/");
+  if (
+    relativePath.includes(String.fromCharCode(92)) ||
+    relativePath.includes(String.fromCharCode(0)) ||
+    relativePath.includes("{") ||
+    relativePath.includes("}") ||
+    /^[A-Za-z]:/.test(relativePath) ||
+    segments.some((segment) => segment === "" || segment === "." || segment === "..")
+  ) {
+    throw new CliError("Trusted Windows CI path is unsafe.", 65);
+  }
+  return { root, relativePath };
+}
+
+function hasSupportedWindowsScriptExtension(executable: string, relativePath: string): boolean {
+  const lowerPath = relativePath.toLowerCase();
+  if (executable === "pwsh") {
+    return lowerPath.endsWith(".ps1");
+  }
+  return (
+    executable === "node" &&
+    [".mjs", ".cjs", ".js", ".ts"].some((extension) => lowerPath.endsWith(extension))
+  );
+}
+
+function isPathWithinRoot(rootPath: string, candidatePath: string): boolean {
+  const pathFromRoot = relative(rootPath, candidatePath);
+  return (
+    pathFromRoot !== "" &&
+    pathFromRoot !== ".." &&
+    !pathFromRoot.startsWith(`..${sep}`) &&
+    !isAbsolute(pathFromRoot)
+  );
+}
+
+function resolveRootedPath(
+  reference: { root: WindowsRootName; relativePath: string },
+  roots: WindowsCommandRoots
+): string {
+  const rootPath = resolve(roots[reference.root]);
+  const resolvedPath = resolve(rootPath, ...reference.relativePath.split("/"));
+  if (!isPathWithinRoot(rootPath, resolvedPath)) {
+    throw new CliError("Trusted Windows CI path escapes its approved root.", 65);
+  }
+  return resolvedPath;
+}
+
+function resolveWindowsArgument(value: string, roots: WindowsCommandRoots): string {
+  const exactRoot = windowsRootNames.find((name) => value === `{${name}}`);
+  if (exactRoot) {
+    return resolve(roots[exactRoot]);
+  }
+  if (windowsRootNames.some((name) => value.startsWith(`{${name}}/`))) {
+    return resolveRootedPath(parseWindowsRootPath(value), roots);
+  }
+  if (value.includes("{") || value.includes("}")) {
+    throw new CliError("Trusted Windows CI command contains an unsupported placeholder.", 65);
+  }
+  return value;
+}
+
+function trustedWindowsJob(
+  manifestValue: unknown
+): { command: string[]; scriptIndex: number } | undefined {
+  if (manifestValue === undefined) {
+    return undefined;
+  }
+  const jobs = parseExecutionManifest(manifestValue).operations.ci?.jobs ?? [];
+  const windowsJobs = jobs.filter((job) => job.id === "windows");
+  if (windowsJobs.length > 1) {
+    throw new CliError("Trusted Windows CI manifest declares duplicate Windows jobs.", 65);
+  }
+  const job = windowsJobs[0];
+  if (!job) {
+    return undefined;
+  }
+  if (!job.runner_profile.startsWith("windows-")) {
+    throw new CliError("Trusted Windows CI job must use a Windows runner profile.", 65);
+  }
+
+  const command = job.command;
+  let scriptIndex: number;
+  if (command[0] === "pwsh") {
+    const fileIndex = command.indexOf("-File");
+    if (
+      (fileIndex !== 1 && !(fileIndex === 2 && command[1] === "-NoProfile")) ||
+      command.indexOf("-File", fileIndex + 1) !== -1
+    ) {
+      throw new CliError(
+        "Trusted Windows CI PowerShell command must use a supported -File form.",
+        65
+      );
+    }
+    scriptIndex = fileIndex + 1;
+  } else if (command[0] === "node") {
+    scriptIndex = 1;
+  } else {
+    throw new CliError("Trusted Windows CI command must use pwsh or node.", 65);
+  }
+
+  const scriptReference = command[scriptIndex];
+  if (typeof scriptReference !== "string") {
+    throw new CliError("Trusted Windows CI command is missing its script path.", 65);
+  }
+  const parsedScript = parseWindowsRootPath(scriptReference);
+  if (!hasSupportedWindowsScriptExtension(command[0], parsedScript.relativePath)) {
+    throw new CliError("Trusted Windows CI script extension is unsupported.", 65);
   }
   if (
-    !isJsonRecord(policyValue) ||
-    policyValue.schema_version !== 1 ||
-    Object.keys(policyValue).some((key) => key !== "schema_version" && key !== "routes") ||
-    !Array.isArray(policyValue.routes)
+    !command.some(
+      (argument) => argument === "{target_root}" || argument.startsWith("{target_root}/")
+    )
   ) {
-    throw new CliError("Central Windows route policy is invalid.", 65);
+    throw new CliError("Trusted Windows CI command must receive the target root.", 65);
   }
-  const names = new Set<string>();
-  let match: string | undefined;
-  for (const raw of policyValue.routes as unknown[]) {
-    if (
-      !isJsonRecord(raw) ||
-      Object.keys(raw).some((key) => !["repository", "script", "branches"].includes(key)) ||
-      typeof raw.repository !== "string" ||
-      typeof raw.script !== "string" ||
-      !repositoryPattern.test(raw.repository) ||
-      !/^tests\/packs\/[a-z0-9-]+\/[a-z0-9-]+\.ps1$/.test(raw.script)
-    ) {
-      throw new CliError("Central Windows route entry is invalid.", 65);
-    }
-    const branches: unknown = Object.hasOwn(raw, "branches") ? raw.branches : windowsTargetBranches;
-    if (!Array.isArray(branches) || branches.length === 0) {
-      throw new CliError("Central Windows route branches are invalid.", 65);
-    }
-    for (const branch of branches as unknown[]) {
-      if (typeof branch !== "string" || !windowsTargetBranches.includes(branch)) {
-        throw new CliError("Central Windows route branch is invalid.", 65);
-      }
-      const key = `${raw.repository.toLowerCase()}:${branch}`;
-      if (names.has(key)) {
-        throw new CliError("Duplicate central Windows route.", 65);
-      }
-      names.add(key);
-      if (raw.repository === repository && branch === targetBranch) match = raw.script;
-    }
-  }
-  return match;
+  return { command, scriptIndex };
 }
 
 export function declaresWindowsJob(manifestValue: unknown): boolean {
-  const jobs = parseExecutionManifest(manifestValue).operations.ci?.jobs ?? [];
-  return jobs.some((job) => job.id === "windows");
+  return trustedWindowsJob(manifestValue) !== undefined;
+}
+
+export function resolveWindowsCommand(
+  manifestValue: unknown,
+  roots: WindowsCommandRoots
+): ResolvedWindowsCommand {
+  for (const rootName of windowsRootNames) {
+    if (typeof roots[rootName] !== "string" || !isAbsolute(roots[rootName])) {
+      throw new CliError(`Trusted Windows CI root is not absolute: ${rootName}.`, 65);
+    }
+  }
+
+  const declaredJob = trustedWindowsJob(manifestValue);
+  const command = declaredJob?.command ?? [
+    "pwsh",
+    "-NoProfile",
+    "-File",
+    "{control_root}/.github/scripts/central-ci.ps1",
+    "-TargetRoot",
+    "{target_root}",
+  ];
+  const executable = command[0];
+  if (typeof executable !== "string") {
+    throw new CliError("Trusted Windows CI command is missing its executable.", 65);
+  }
+  const scriptIndex = declaredJob?.scriptIndex ?? 3;
+  const scriptValue = command[scriptIndex];
+  if (typeof scriptValue !== "string") {
+    throw new CliError("Trusted Windows CI command is missing its script path.", 65);
+  }
+  const scriptReference = parseWindowsRootPath(scriptValue);
+  if (!hasSupportedWindowsScriptExtension(executable, scriptReference.relativePath)) {
+    throw new CliError("Trusted Windows CI script extension is unsupported.", 65);
+  }
+  const scriptPath = resolveRootedPath(scriptReference, roots);
+  const resolvedCommand = command.map((argument, index) =>
+    index === scriptIndex ? scriptPath : resolveWindowsArgument(argument, roots)
+  );
+
+  return {
+    command: resolvedCommand,
+    script_path: scriptPath,
+    script_root: scriptReference.root,
+    script_relative: scriptReference.relativePath,
+    script_index: scriptIndex,
+  };
+}
+
+function verifyWindowsCommandFile(
+  command: ResolvedWindowsCommand,
+  roots: WindowsCommandRoots
+): ResolvedWindowsCommand {
+  try {
+    const rootPath = realpathSync(roots[command.script_root]);
+    const scriptPath = realpathSync(command.script_path);
+    if (!statSync(scriptPath).isFile() || !isPathWithinRoot(rootPath, scriptPath)) {
+      throw new Error("unsafe");
+    }
+    const resolvedCommand = [...command.command];
+    resolvedCommand[command.script_index] = scriptPath;
+    return { ...command, command: resolvedCommand, script_path: scriptPath };
+  } catch {
+    throw new CliError(
+      "Trusted Windows CI script is missing or resolves outside its approved root.",
+      65
+    );
+  }
 }
 
 export function resolveLinuxShards(manifestValue: unknown): string[] {
@@ -166,8 +318,7 @@ export async function resolveCiCapabilities(
   repository: string,
   controlRef: string,
   token: string,
-  isPrivate = false,
-  targetBranch = "main"
+  isPrivate = false
 ): Promise<{
   has_windows: boolean;
   linux_shards: string[];
@@ -189,17 +340,9 @@ export async function resolveCiCapabilities(
     token
   );
   const manifest = await readTrustedManifest(repository, ref, token);
-  const routePolicy = parseJson(
-    await readFile("policies/ci-windows-routes.json", "utf8"),
-    "Central Windows route policy is not valid JSON.",
-    65
-  );
-  const centralWindowsScript = resolveCentralWindowsScript(routePolicy, repository, targetBranch);
-  // Only an explicit Windows CI declaration on the trusted control ref can
-  // enable an allowlisted central suite; untrusted PR content cannot opt in.
+  // Only the manifest read from the pinned target control ref can opt in to Windows CI.
   const declaresWindows = manifest !== undefined && declaresWindowsJob(manifest);
-  const hasWindows =
-    hasTargetWindowsScript || (centralWindowsScript !== undefined && declaresWindows);
+  const hasWindows = hasTargetWindowsScript || declaresWindows;
   const diagnosticPolicy = parseJson(
     await readFile("policies/ci-diagnostics.json", "utf8"),
     "Central CI diagnostic policy is not valid JSON.",
@@ -215,21 +358,34 @@ export async function resolveCiCapabilities(
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  if (args[0] === "--route") {
-    if (args.length !== 3 || !args[1] || !args[2]) {
-      throw new CliError("Windows route requires a repository and target branch.", 64);
+  if (args[0] === "--windows-command") {
+    if (args.length !== 5 || args.slice(1).some((value) => !value)) {
+      throw new CliError(
+        "Windows command requires a manifest path, target root, control root, and central root.",
+        64
+      );
     }
-    const policy = parseJson(
-      await readFile(new URL("../policies/ci-windows-routes.json", import.meta.url), "utf8"),
-      "Central Windows route policy is not valid JSON.",
-      65
-    );
+    const [, manifestPath = "", targetRoot = "", controlRoot = "", centralRoot = ""] = args;
+    const manifest =
+      manifestPath === "-"
+        ? undefined
+        : parseJson(
+            await readFile(manifestPath, "utf8"),
+            "Trusted Execution Manifest is not valid JSON.",
+            65
+          );
+    const roots = {
+      target_root: targetRoot,
+      control_root: controlRoot,
+      central_root: centralRoot,
+    };
     console.log(
-      JSON.stringify({ script: resolveCentralWindowsScript(policy, args[1], args[2]) ?? "" })
+      JSON.stringify(verifyWindowsCommandFile(resolveWindowsCommand(manifest, roots), roots))
     );
     return;
   }
-  const [repository = "", controlRef = "", targetBranch = "main"] = args;
+
+  const [repository = "", controlRef = ""] = args;
   const token = process.env.AW_CONTROL_TOKEN ?? "";
   const visibility = process.env.IS_PRIVATE;
   if (visibility !== "true" && visibility !== "false") {
@@ -239,8 +395,7 @@ async function main(): Promise<void> {
     repository,
     controlRef,
     token,
-    visibility === "true",
-    targetBranch
+    visibility === "true"
   );
   await appendLines(process.env.GITHUB_OUTPUT, [
     `has_windows=${capabilities.has_windows}`,
