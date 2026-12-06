@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import {
   allowPrivateWindowsNumericDiagnostic,
   declaresWindowsJob,
-  resolveCentralWindowsScript,
   resolveCiCapabilities,
   resolveLinuxShards,
+  resolveWindowsCommand,
 } from "../scripts/resolve-ci-capabilities.ts";
 
 function manifestWith(linuxJob: Record<string, unknown>, extraJobs: unknown[] = []): unknown {
@@ -197,99 +198,109 @@ test("private Windows numeric diagnostic policy rejects unknown or malformed gra
   }
 });
 
-test("central Windows route grants only explicit trusted manifest opt-in", () => {
-  const policy: unknown = JSON.parse(readFileSync("policies/ci-windows-routes.json", "utf8"));
-  assert.equal(
-    resolveCentralWindowsScript(policy, "fongap-labs/delta"),
-    "tests/packs/delta/windows-desktop-ci.ps1"
+const deltaWindowsScript = "tests/packs/delta/windows-desktop-ci.ps1";
+const windowsRoots = {
+  target_root: resolve("ci-target"),
+  control_root: resolve("ci-control"),
+  central_root: resolve("central-root"),
+};
+
+function windowsManifest(command: string[], runnerProfile = "windows-standard"): unknown {
+  return manifestWith(
+    {},
+    [
+      {
+        id: "windows",
+        runner_profile: runnerProfile,
+        command,
+        timeout_minutes: 90,
+        capability_requests: ["source.read"],
+      },
+    ]
   );
-  assert.equal(resolveCentralWindowsScript(policy, "fongap-labs/action-worker"), undefined);
-  assert.equal(declaresWindowsJob(manifestWith({})), false);
-  const windows = {
-    id: "windows",
-    runner_profile: "windows-standard",
-    command: [
+}
+
+test("trusted Windows CI resolves a manifest-declared PowerShell or Node command", () => {
+  const powershell = resolveWindowsCommand(
+    windowsManifest([
       "pwsh",
       "-NoProfile",
       "-File",
       "{central_root}/tests/packs/delta/windows-desktop-ci.ps1",
       "-TargetRoot",
       "{target_root}",
-    ],
-    timeout_minutes: 90,
-    capability_requests: ["source.read"],
-  };
-  assert.equal(declaresWindowsJob(manifestWith({}, [windows])), true);
-});
-
-test("central Windows route policy rejects unreviewed paths and duplicate repositories", () => {
-  const route = {
-    repository: "fongap-labs/delta",
-    script: "tests/packs/delta/windows-desktop-ci.ps1",
-  };
-  const invalid: unknown[] = [
-    null,
-    {},
-    { schema_version: 2, routes: [] },
-    { schema_version: 1, routes: "all" },
-    { schema_version: 1, routes: [{ ...route, repository: "bad repository" }] },
-    { schema_version: 1, routes: [{ ...route, script: "../ci.ps1" }] },
-    { schema_version: 1, routes: [{ ...route, script: "target/scripts/ci.ps1" }] },
-    { schema_version: 1, routes: [{ ...route, extra: "bad" }] },
-    { schema_version: 1, routes: [route, { ...route, script: "tests/packs/delta/other.ps1" }] },
-    { schema_version: 1, routes: [], allow_unlisted: true },
-  ];
-  for (const value of invalid) {
-    assert.throws(
-      () => resolveCentralWindowsScript(value, "fongap-labs/delta"),
-      /[Cc]entral Windows route/
-    );
-  }
-});
-
-test("branch-scoped Windows routes reject overlapping and invalid grants", () => {
-  const route = {
-    repository: "fongap-labs/delta",
-    script: "tests/packs/delta/windows-next-ci.ps1",
-  };
-  const policy = { schema_version: 1, routes: [{ ...route, branches: ["next"] }] };
-  assert.equal(resolveCentralWindowsScript(policy, route.repository, "main"), undefined);
-  assert.equal(resolveCentralWindowsScript(policy, route.repository, "next"), route.script);
-  assert.throws(
-    () => resolveCentralWindowsScript(policy, route.repository, "unknown"),
-    /Central Windows route/
+    ]),
+    windowsRoots
   );
-  for (const branches of [null, [], ["next", "next"], ["unknown"], "next"]) {
-    assert.throws(
-      () =>
-        resolveCentralWindowsScript(
-          { schema_version: 1, routes: [{ ...route, branches }] },
-          route.repository
-        ),
-      /[Cc]entral Windows route/
-    );
-  }
-  for (const routes of [
-    [route, { ...route, branches: ["next"] }],
-    [
-      { ...route, branches: ["dev", "next"] },
-      { ...route, branches: ["next"] },
-    ],
-  ]) {
-    assert.throws(
-      () => resolveCentralWindowsScript({ schema_version: 1, routes }, route.repository),
-      /Duplicate central Windows route/
-    );
-  }
+  assert.equal(powershell.script_root, "central_root");
+  assert.equal(powershell.script_relative, deltaWindowsScript);
+  assert.equal(powershell.command[3], join(windowsRoots.central_root, deltaWindowsScript));
+  assert.equal(powershell.command[5], windowsRoots.target_root);
+
+  const nodeCommand = resolveWindowsCommand(
+    windowsManifest(
+      ["node", "{target_root}/scripts/central-ci-windows.mjs", "{target_root}"],
+      "windows-build"
+    ),
+    windowsRoots
+  );
+  assert.equal(nodeCommand.script_root, "target_root");
+  assert.equal(nodeCommand.command[0], "node");
+  assert.equal(
+    nodeCommand.command[1],
+    join(windowsRoots.target_root, "scripts/central-ci-windows.mjs")
+  );
 });
 
-test("registered central Windows script is a real trusted PowerShell file", () => {
-  const policy = JSON.parse(readFileSync("policies/ci-windows-routes.json", "utf8"));
-  const script = resolveCentralWindowsScript(policy, "fongap-labs/delta");
-  assert.ok(script);
-  const source = readFileSync(script, "utf8");
+test("trusted Windows CI uses a safe central script fallback when no manifest job exists", () => {
+  assert.equal(declaresWindowsJob(manifestWith({})), false);
+  const resolved = resolveWindowsCommand(undefined, windowsRoots);
+  assert.equal(resolved.script_root, "control_root");
+  assert.equal(resolved.script_relative, ".github/scripts/central-ci.ps1");
+  assert.deepEqual(resolved.command.slice(0, 3), ["pwsh", "-NoProfile", "-File"]);
+  assert.equal(
+    resolved.command[3],
+    join(windowsRoots.control_root, ".github/scripts/central-ci.ps1")
+  );
+});
+
+test("trusted Windows CI rejects unsupported execution profiles, programs, and script paths", () => {
+  const unsafeCommands = [
+    ["pwsh", "-Command", "Write-Output unsafe"],
+    ["pwsh", "-File", "{central_root}/../../outside.ps1", "-TargetRoot", "{target_root}"],
+    ["pwsh", "-File", "{unknown_root}/ci.ps1", "-TargetRoot", "{target_root}"],
+    ["pwsh", "-File", "{central_root}/tests/{unknown}/ci.ps1", "-TargetRoot", "{target_root}"],
+    ["node", "{central_root}/tests/packs/delta/windows-desktop-ci.ps1", "{target_root}"],
+    ["cmd", "{central_root}/tests/packs/delta/ci.cmd", "{target_root}"],
+    ["pwsh", "-File", "{central_root}/tests/packs/delta/windows-desktop-ci.ps1"],
+  ];
+  for (const command of unsafeCommands) {
+    assert.throws(
+      () => resolveWindowsCommand(windowsManifest(command), windowsRoots),
+      /Trusted Windows CI/
+    );
+  }
+  assert.throws(
+    () =>
+      resolveWindowsCommand(
+        windowsManifest(
+          [
+            "pwsh",
+            "-File",
+            "{central_root}/tests/packs/delta/windows-desktop-ci.ps1",
+            "{target_root}",
+          ],
+          "linux-standard"
+        ),
+        windowsRoots
+      ),
+    /Windows runner profile/
+  );
+});
+
+test("registered Delta Windows test pack is a real trusted PowerShell file", () => {
+  const source = readFileSync(deltaWindowsScript, "utf8");
   assert.match(source, /param\(/);
-  // Require the same unsigned portable release entrypoint and archive acceptance as production.
   assert.match(source, /build-delta-release\.ps1/);
   assert.match(source, /verify-delta-release\.mjs/);
   assert.ok(source.indexOf("build-delta-release.ps1") < source.indexOf("verify-delta-release.mjs"));

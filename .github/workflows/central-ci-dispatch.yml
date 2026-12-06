@@ -364,8 +364,7 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
           CONTROL_REF: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref }}
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
-          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || 'main' }}
-        run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF" "$TARGET_BRANCH"
+        run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"
 
       # Applies to both central sandboxes and source-owned native private CI evidence.
       # No target code is checked out or executed in this privileged preparation job.
