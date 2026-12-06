@@ -116,7 +116,10 @@ export async function executeRecovery(plan: RecoveryPlan): Promise<boolean> {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length < 1) {
-    throw new CliError("Usage: governance-state-recovery.ts <log_file> | --plan <fingerprint_json>", 64);
+    throw new CliError(
+      "Usage: governance-state-recovery.ts <log_file> | --plan <fingerprint_json>",
+      64
+    );
   }
   if (args[0] === "--plan") {
     const fingerprint = JSON.parse(args[1] ?? "{}");
