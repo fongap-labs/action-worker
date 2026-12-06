@@ -8,8 +8,21 @@ import { deltaCleanRootSha, deltaCleanRootTreeSha } from "./delta-clean-root.ts"
 import { CliError } from "./runtime-command.ts";
 
 const bridgePath = ".github/workflows/notify-action-worker.yml";
-const allowedFiles = new Set(["LICENSE", "README.md", "AGENTS.md", "AGENT_CONTEXT.md", "CLAUDE.md", "CHANGELOG.md"]);
-const editableDocs = new Set(["README.md", "AGENTS.md", "AGENT_CONTEXT.md", "CLAUDE.md", "CHANGELOG.md"]);
+const allowedFiles = new Set([
+  "LICENSE",
+  "README.md",
+  "AGENTS.md",
+  "AGENT_CONTEXT.md",
+  "CLAUDE.md",
+  "CHANGELOG.md",
+]);
+const editableDocs = new Set([
+  "README.md",
+  "AGENTS.md",
+  "AGENT_CONTEXT.md",
+  "CLAUDE.md",
+  "CHANGELOG.md",
+]);
 const requiredFiles = ["LICENSE", "README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md"];
 const shaPattern = /^[0-9a-f]{40}$/;
 

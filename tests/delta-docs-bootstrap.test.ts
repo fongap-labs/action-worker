@@ -426,13 +426,7 @@ test("private docs CI permits adding and editing the repository agent context", 
   );
   assert.throws(
     () =>
-      verifyPrivateDocsTrees(
-        base,
-        added,
-        ["A\tsrc/index.ts", "M\tCHANGELOG.md"],
-        bridgeSha,
-        false
-      ),
+      verifyPrivateDocsTrees(base, added, ["A\tsrc/index.ts", "M\tCHANGELOG.md"], bridgeSha, false),
     /allowlist/
   );
 });
