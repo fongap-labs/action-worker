@@ -396,7 +396,9 @@ test("generated guides are short pointers to central and repository rules", () =
   const closed = renderAgentGuide(central, "fongap-labs/closed", rules, policy);
   assert.equal(closed, open);
   assert.equal(repositoryAgentRules("# 智能体指南\nLegacy product constraints."), undefined);
-});\n\ntest("central agent guide sections match the generated template contract", async () => {
+});
+
+test("central agent guide sections match the generated template contract", async () => {
   const central = await readFile("docs/AGENT_POLICY.md", "utf8");
   assert.doesNotThrow(() => commonAgentRules(central));
 });
