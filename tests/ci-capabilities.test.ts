@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -328,7 +328,14 @@ test("trusted Windows CI CLI selects command mode with a positional argument", (
   try {
     const result = spawnSync(
       process.execPath,
-      [resolve("scripts/resolve-ci-capabilities.ts"), "windows-command", "-", targetRoot, controlRoot, centralRoot],
+      [
+        resolve("scripts/resolve-ci-capabilities.ts"),
+        "windows-command",
+        "-",
+        targetRoot,
+        controlRoot,
+        centralRoot,
+      ],
       { encoding: "utf8" }
     );
     assert.equal(result.status, 0, result.stderr);
