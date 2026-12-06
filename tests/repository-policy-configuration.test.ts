@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { readConfiguredRepositoryPolicyText } from "../scripts/repository-policy.ts";
+import {
+  assertRepositoryPoliciesMatch,
+  readConfiguredRepositoryPolicyText,
+} from "../scripts/repository-policy.ts";
 
 const validPolicy = {
   "fongap-labs/action-worker": ["pr", "task"],
@@ -13,6 +16,29 @@ test("configured repository policy is normalized and limited to the organization
   const configuredPolicy = readConfiguredRepositoryPolicyText(JSON.stringify(validPolicy));
   assert.deepEqual(JSON.parse(configuredPolicy ?? ""), validPolicy);
   assert.equal(readConfiguredRepositoryPolicyText("  "), undefined);
+});
+
+test("configured policy matches the migration fallback independent of key and capability order", () => {
+  const fallbackPolicy = {
+    "fongap-labs/private-fixture": ["pr"],
+    "fongap-labs/action-worker": ["task", "pr"],
+  };
+  assert.doesNotThrow(() => assertRepositoryPoliciesMatch(validPolicy, fallbackPolicy));
+});
+
+test("configured policy drift fails without echoing repository names", () => {
+  const stalePolicy = {
+    "fongap-labs/action-worker": ["pr", "task"],
+    "fongap-labs/stale-private-fixture": ["pr"],
+  };
+  assert.throws(
+    () => assertRepositoryPoliciesMatch(validPolicy, stalePolicy),
+    (error: unknown) => {
+      assert.match(String(error), /differs from the versioned migration fallback/);
+      assert.doesNotMatch(String(error), /private-fixture|stale-private-fixture/);
+      return true;
+    }
+  );
 });
 
 test("configured repository policy rejects invalid JSON and schemas without echoing repository names", () => {
