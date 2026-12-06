@@ -26,6 +26,10 @@ export function readRepositoryPolicyText(): string {
     return JSON.stringify(parseRepositoryPolicy(value));
   }
   const configured = readConfiguredRepositoryPolicyText(process.env.AW_REPOSITORY_POLICY ?? "");
+  if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
+    const source = configured ? "configured Actions environment" : "versioned migration fallback";
+    console.log("Repository policy source: " + source + ".");
+  }
   if (configured) return configured;
 
   const raw = readFileSync(canonicalPolicyFile, "utf8");

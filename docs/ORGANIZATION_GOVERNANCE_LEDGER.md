@@ -1,12 +1,13 @@
 # 组织级治理重构台账
 
-更新时间：2026-12-06 19:47（Asia/Shanghai）
+更新时间：2026-12-06 21:05（Asia/Shanghai）
 状态：**进行中；全组织重构尚未完成。** 本台账只记录已取得的证据、正在执行的工作、阻塞项和未验收目标。
 
 ## 当前摘要
 
 - Action Worker 中央治理 PR [#2350](https://github.com/fongap-labs/action-worker/pull/2350)、[#2351](https://github.com/fongap-labs/action-worker/pull/2351)、[#2353](https://github.com/fongap-labs/action-worker/pull/2353)、[#2354](https://github.com/fongap-labs/action-worker/pull/2354) 均已合并并通过各自门禁。
 - Action Worker PR [#2356](https://github.com/fongap-labs/action-worker/pull/2356) 通过中央运行 [47644593733](https://github.com/fongap-labs/action-worker/actions/runs/47644593733) 全部检查后自动 squash 合并，合并提交为 `ef0de037cda76b8a9ab26c289769d1599eba5c9f`。Windows CI 命令现在来自固定目标基线执行清单；中央仓库/分支静态路由表及 Linux 兼容路径中的最后一处同类校验已移除。
+- Action Worker 仓库策略迁移 PR [#2358](https://github.com/fongap-labs/action-worker/pull/2358) 与 [#2359](https://github.com/fongap-labs/action-worker/pull/2359) 均通过安全、命名、变更治理、静态分析、合同测试、私有沙箱集成和公开下游兼容检查后由中央自动 squash 合并：#2358 运行 [47651723477](https://github.com/fongap-labs/action-worker/actions/runs/47651723477) 合并提交 `b8ad7c688fc675de198ba2be1f07eacb534946f2`；#2359 运行 [47652547966](https://github.com/fongap-labs/action-worker/actions/runs/47652547966) 合并提交 `40f19053e9802005246f4a65a61b18c149a85ef7`。Intake 的三个主控作业和 Central CI 准备作业现优先读取 `admin-ops` Environment 的 `AW_REPOSITORY_POLICY`；变量待配置，旧文件回退仍保留。
 - 九个受管分支的根指南迁移 PR 中，**6 个已合并、3 个仍开放**。Delta `dev` PR [#183](https://github.com/fongap-labs/delta/pull/183) 已在中央安全、Linux、Windows CI 和 `validate-merge-dev` 全绿后由治理工作流 squash 合并；Delta `next` PR [#184](https://github.com/fongap-labs/delta/pull/184) 也已合并。
 - Delta Suite #107、Plugins #628、App Source #248 仍待验证。Delta Suite 私有源码调用器升级 PR [#108](https://github.com/fongap-labs/delta-suite/pull/108) 单独开放，私有 Actions 运行被 GitHub 账单/支出限额阻止。
 - Plugins #628 的中央安全与 Linux 检查通过；Windows CI 在原运行及一次失败作业重跑中都失败。目标仓库为私有仓库，中央工作流隐藏详细测试输出，当前无法确认失败阶段，门禁保持失败。
@@ -16,8 +17,8 @@
 
 | 阶段 | 状态 | 已核实结果 | 未完成的验收 |
 |---|---|---|---|
-| P0 全量审计与基线 | 部分完成 | 已列出 9 个受管仓库及当前分支/PR 状态。当前快照统计 Action Worker 38 个工作流、全组织 55 个工作流、32 个并发组、9 个定时任务；Action Worker 含 15/30 分钟轮询任务。 | 需核对组织及仓库 Variables/Secrets 的名称与作用域、Environments、原生分支保护、Actions 免费额度及真实用量。连接器缺少相应管理读取权限；CUA 无法激活已登录浏览器窗口。Secrets 值不读取。 |
-| P1 参数与动态发现 | 部分完成 | 已有 GitHub App 安装仓库清单发现及 `.github/execution-manifest.json` 执行能力声明；PR [#2356](https://github.com/fongap-labs/action-worker/pull/2356) 将 Windows CI 执行改为固定基线清单解析，移除 `ci-windows-routes.json`；中央运行 [6871](https://github.com/fongap-labs/action-worker/actions/runs/47644593733) 的静态分析、合同测试、私有沙箱集成和下游兼容门禁均通过。 | 中央授权、能力及发布/部署关系仍含仓库/产品映射；统一参数解析、迁移审计和真实注入验证尚未完成。 |
+| P0 全量审计与基线 | 部分完成 | 已列出 9 个受管仓库及当前分支/PR 状态。当前快照统计 Action Worker 38 个工作流、全组织 55 个工作流、32 个并发组、9 个定时任务；Action Worker 含 15/30 分钟轮询任务。 | 需核对组织及仓库 Variables/Secrets 的名称与作用域、Environments、原生分支保护、Actions 免费额度及真实用量。维护者指定复用 `admin-ops` Environment，但变量尚待配置和运行验证；连接器缺少相应管理读取权限，Secrets 值不读取。 |
+| P1 参数与动态发现 | 部分完成 | 已有 GitHub App 安装仓库清单发现及 `.github/execution-manifest.json` 执行能力声明；PR [#2356](https://github.com/fongap-labs/action-worker/pull/2356) 将 Windows CI 执行改为固定基线清单解析，移除 `ci-windows-routes.json`；中央运行 [6871](https://github.com/fongap-labs/action-worker/actions/runs/47644593733) 的静态分析、合同测试、私有沙箱集成和下游兼容门禁均通过。 | 中央授权、能力及发布/部署关系仍含仓库/产品映射；仓库策略变量仅接入四个主控作业且尚待配置，其他消费者迁移、统一参数解析、迁移审计和真实注入验证尚未完成。 |
 | P2 Action Worker 核心 | 部分完成 | Intake、PR 幂等、签名门禁、集中 CI 与可信执行包已有实现；四个中央治理修复 PR 已合并。 | 中央治理引擎与 38 个工作流尚未完成整体收敛、依赖/权限审计、故障恢复演练或工作流数量优化。 |
 | P3 分支、CI、发布、任务治理 | 部分完成 | 根 Agent 入口、PR/提交规范、中央 CI 调用器已在多个仓库接入。 | 原生规则集受 GitHub Free 与管理权限限制；软件补偿不能替代平台强制保护。正式与 Beta 发布、npm 双渠道、部署回滚和任务状态恢复尚未完成全量实测。 |
 | P4 全组织迁移 | 进行中 | 6/9 个根指南分支 PR 已合并。 | Delta Suite #107、Plugins #628、App Source #248 未完成；私有 Actions 账单阻塞 Delta Suite #108 和 App Source 工作流。Plugins #628 仍有 Windows CI 失败。 |
@@ -27,7 +28,7 @@
 
 以下是当前代码中的待重构项，不表示已修复：
 
-- `policies/repository-access.json` 仍按仓库名维护权限 grant。
+- `policies/repository-access.json` 仍按仓库名维护权限 grant；四个主控作业已优先读取 `admin-ops` Environment 变量，其他消费者仍使用版本化回退。
 - `policies/rulesets.json` 仍维护开发分支禁用仓库名单和 Plugins 合并队列试点名单。
 - 任务密钥、部署密钥及 Beta 发布/部署目标策略仍有任务、产品或仓库级映射。
 - `docs/ARCHITECTURE_GOVERNANCE.md` 已要求名单与能力不进入中央源码，但当前策略尚未完全符合该边界。
@@ -49,7 +50,7 @@
 ## 下一步顺序
 
 1. 解除私有 Actions 账单阻塞，重新运行 Delta Suite 与 App Source 门禁；为 Plugins Windows CI 取得隐私范围内的失败阶段证据。
-2. 完成只读组织设置基线，特别是 Variables/Secrets 名称与作用域、Environments、原生保护及 Actions 用量；保持密钥值不可读、不可记录。
+2. 由维护者在 `admin-ops` Environment 配置 `AW_REPOSITORY_POLICY` 并完成受信任主分支 canary；同时完成只读组织设置基线，核对 Variables/Secrets 名称与作用域、Environments、原生保护及 Actions 用量，保持密钥值不可读、不可记录。
 3. 依据现有执行清单与 GitHub App 安装授权，设计并测试能力发现/授权合同；逐步替换剩余固定仓库名单和能力映射，迁移验证前保留旧授权路径。
 4. 按信任域审计并收敛重复工作流、轮询、工具链安装及 CI 派发；每批变更用中央和目标仓库真实门禁验收。
 5. 完成发布/部署、私有任务恢复、故障重试与回滚的安全演练后，清理已验证退役的旧实现，并更新本台账中的实测数据。
