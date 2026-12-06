@@ -95,7 +95,10 @@ test("repository permissions use the configured policy with a versioned migratio
     if (!Object.hasOwn(required, repository)) assert.deepEqual(capabilities, ["pr"]);
   }
   const loader = await text("scripts/repository-policy.ts");
-  assert.match(loader, /readConfiguredRepositoryPolicyText\(process\.env\.AW_REPOSITORY_POLICY/);
+  assert.match(loader, /readRepositoryPolicyContext/);
+  assert.match(loader, /readRepositoryPolicyOwner\(\)/);
+  assert.match(loader, /readConfiguredRepositoryPolicyText\(/);
+  assert.match(loader, /process\.env\.AW_REPOSITORY_POLICY/);
   assert.match(loader, /readFileSync\(canonicalPolicyFile, "utf8"\)/);
   const workflowPaths = (await readdir(".github/workflows")).filter((path) =>
     path.endsWith(".yml")

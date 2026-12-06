@@ -20,6 +20,7 @@ import {
   planDependencyRemediation,
   type RemediationPlan,
 } from "./plan-dependency-remediation.ts";
+import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 import { type InventoryRepo, readInstallationInventory } from "./security-coverage-audit.ts";
 
@@ -467,16 +468,7 @@ async function main(): Promise<void> {
   const token = process.env.AW_INVENTORY_TOKEN;
   if (!token) throw new CliError("Read-only inventory credential is missing.", 77);
   try {
-    const policy: unknown = JSON.parse(await readFile("policies/repository-access.json", "utf8"));
-    if (
-      !isJsonRecord(policy) ||
-      typeof policy.organization !== "string" ||
-      !/^[A-Za-z0-9_.-]+$/.test(policy.organization) ||
-      !Array.isArray(policy.excluded_repositories) ||
-      !policy.excluded_repositories.every((name) => typeof name === "string")
-    ) {
-      throw new Error("Invalid access policy.");
-    }
+    const policy = readRepositoryPolicyContext();
     const versionPolicy = parseDependencyPolicy(
       JSON.parse(await readFile("policies/dependency-versions.json", "utf8")),
       policy.organization
@@ -489,7 +481,7 @@ async function main(): Promise<void> {
       reader,
       await readInstallationInventory(reader),
       policy.organization,
-      policy.excluded_repositories as string[],
+      policy.excluded_repositories,
       versionPolicy,
       new Date().toISOString().slice(0, 10)
     );

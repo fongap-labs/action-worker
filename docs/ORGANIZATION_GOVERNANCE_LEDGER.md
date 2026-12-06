@@ -1,6 +1,6 @@
 # 组织级治理重构台账
 
-更新时间：2026-12-06 21:53（Asia/Shanghai）
+更新时间：2026-12-06 22:28（Asia/Shanghai）
 状态：**进行中；全组织重构尚未完成。** 本台账只记录已取得的证据、正在执行的工作、阻塞项和未验收目标。
 
 ## 当前摘要
@@ -8,6 +8,7 @@
 - Action Worker 中央治理 PR [#2350](https://github.com/fongap-labs/action-worker/pull/2350)、[#2351](https://github.com/fongap-labs/action-worker/pull/2351)、[#2353](https://github.com/fongap-labs/action-worker/pull/2353)、[#2354](https://github.com/fongap-labs/action-worker/pull/2354) 均已合并并通过各自门禁。
 - Action Worker PR [#2356](https://github.com/fongap-labs/action-worker/pull/2356) 通过中央运行 [47644593733](https://github.com/fongap-labs/action-worker/actions/runs/47644593733) 全部检查后自动 squash 合并，合并提交为 `ef0de037cda76b8a9ab26c289769d1599eba5c9f`。Windows CI 命令现在来自固定目标基线执行清单；中央仓库/分支静态路由表及 Linux 兼容路径中的最后一处同类校验已移除。
 - Action Worker 仓库策略迁移 PR [#2358](https://github.com/fongap-labs/action-worker/pull/2358) 与 [#2359](https://github.com/fongap-labs/action-worker/pull/2359) 均通过安全、命名、变更治理、静态分析、合同测试、私有沙箱集成和公开下游兼容检查后由中央自动 squash 合并：#2358 运行 [47651723477](https://github.com/fongap-labs/action-worker/actions/runs/47651723477) 合并提交 `b8ad7c688fc675de198ba2be1f07eacb534946f2`；#2359 运行 [47652547966](https://github.com/fongap-labs/action-worker/actions/runs/47652547966) 合并提交 `40f19053e9802005246f4a65a61b18c149a85ef7`。Intake 的三个主控作业和 Central CI 准备作业现优先读取 `admin-ops` Environment 的 `AW_REPOSITORY_POLICY`；AW_REPOSITORY_POLICY 已由维护者配置；主分支运行 [47654090408](https://github.com/fongap-labs/action-worker/actions/runs/47654090408) 第 2 次尝试验证 Intake 三个主控作业读取 Environment 策略且 App token 签发成功。迁移回退仍保留。
+- Action Worker 策略漂移守卫 PR [#2362](https://github.com/fongap-labs/action-worker/pull/2362) 通过 [47658536110](https://github.com/fongap-labs/action-worker/actions/runs/47658536110) 后由中央自动 squash 合并，合并提交为 `7697d8e318cde67158aa42f20f769e30f0286123`；环境变量与版本回退不一致时会在签发令牌前失败。主分支验证运行 [47654090408](https://github.com/fongap-labs/action-worker/actions/runs/47654090408) 第 2 次尝试已从 `admin-ops` Environment 读取策略并成功签发 GitHub App 令牌。
 - 九个受管分支的根指南迁移 PR 中，**6 个已合并、3 个仍开放**。Delta `dev` PR [#183](https://github.com/fongap-labs/delta/pull/183) 已在中央安全、Linux、Windows CI 和 `validate-merge-dev` 全绿后由治理工作流 squash 合并；Delta `next` PR [#184](https://github.com/fongap-labs/delta/pull/184) 也已合并。
 - Delta Suite #107、Plugins #628、App Source #248 仍待验证。Delta Suite 私有源码调用器升级 PR [#108](https://github.com/fongap-labs/delta-suite/pull/108) 单独开放，私有 Actions 运行被 GitHub 账单/支出限额阻止。
 - Plugins #628 的中央安全与 Linux 检查通过；Windows CI 在原运行及一次失败作业重跑中都失败。目标仓库为私有仓库，中央工作流隐藏详细测试输出，当前无法确认失败阶段，门禁保持失败。
@@ -28,7 +29,7 @@
 
 以下是当前代码中的待重构项，不表示已修复：
 
-- `policies/repository-access.json` 仍按仓库名维护权限 grant；四个主控作业已优先读取 `admin-ops` Environment 变量，其他消费者仍使用版本化回退。
+- `policies/repository-access.json` 仍保留迁移回退与 onboarding 写入器所需的权限映射；PR #2362 已加入环境策略漂移拒绝。四个只读消费者改用统一策略入口；迁移回退和 onboarding 写入器仍保留，未绑定更多作业到 `admin-ops`。
 - `policies/rulesets.json` 仍维护开发分支禁用仓库名单和 Plugins 合并队列试点名单。
 - 任务密钥、部署密钥及 Beta 发布/部署目标策略仍有任务、产品或仓库级映射。
 - `docs/ARCHITECTURE_GOVERNANCE.md` 已要求名单与能力不进入中央源码，但当前策略尚未完全符合该边界。
@@ -51,7 +52,7 @@
 
 1. 解除私有 Actions 账单阻塞，重新运行 Delta Suite 与 App Source 门禁；为 Plugins Windows CI 取得隐私范围内的失败阶段证据。
 2. 继续完成只读组织设置基线，核对 Variables/Secrets 名称与作用域、Environments、原生保护及 Actions 用量；`admin-ops` 的策略变量和受信任主分支 canary 已通过，保持密钥值不可读、不可记录。
-3. 依据现有执行清单与 GitHub App 安装授权，设计并测试能力发现/授权合同；逐步替换剩余固定仓库名单和能力映射，迁移验证前保留旧授权路径。
+3. 依据现有执行清单与 GitHub App 安装授权，设计并测试能力发现/授权合同；在迁移验证前保留当前回退路径，再逐步替换剩余固定仓库名单和能力映射。
 4. 按信任域审计并收敛重复工作流、轮询、工具链安装及 CI 派发；每批变更用中央和目标仓库真实门禁验收。
 5. 完成发布/部署、私有任务恢复、故障重试与回滚的安全演练后，清理已验证退役的旧实现，并更新本台账中的实测数据。
 
