@@ -82,10 +82,7 @@ function parseWindowsRootPath(value: string): { root: WindowsRootName; relativeP
   return { root, relativePath };
 }
 
-function hasSupportedWindowsScriptExtension(
-  executable: string,
-  relativePath: string
-): boolean {
+function hasSupportedWindowsScriptExtension(executable: string, relativePath: string): boolean {
   const lowerPath = relativePath.toLowerCase();
   if (executable === "pwsh") {
     return lowerPath.endsWith(".ps1");
