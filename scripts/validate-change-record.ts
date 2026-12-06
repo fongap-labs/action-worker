@@ -591,7 +591,7 @@ async function main(): Promise<void> {
       base,
       head,
       root,
-      await readFile(new URL("../AGENTS.md", import.meta.url), "utf8"),
+      await readFile(new URL("../docs/AGENT_POLICY.md", import.meta.url), "utf8"),
       readBranchPolicy()
     );
   }

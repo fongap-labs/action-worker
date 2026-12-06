@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       target_branch:
-        description: Validated target branch for centrally reviewed Windows routing
+        description: Validated target branch for branch-sensitive CI operations
         required: false
         type: string
         default: main
@@ -693,28 +693,27 @@ jobs:
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
           TARGET_PRIVATE: ${{ inputs.is_private }}
-          TARGET_BRANCH: ${{ inputs.target_branch }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          # Central routes are from the reviewed Action Worker checkout.
-          # The target PR cannot inject a Windows CI entrypoint.
           $awRoot = Join-Path $env:GITHUB_WORKSPACE 'aw'
-          $route = node (Join-Path $awRoot 'scripts/resolve-ci-capabilities.ts') --route $env:TARGET_REPOSITORY $env:TARGET_BRANCH
-          if ($LASTEXITCODE -ne 0) { throw "Invalid central Windows route." }
-          $relative = [string]($route | ConvertFrom-Json).script
-          if ($relative -ne '') {
-            if ($relative -cnotmatch '^tests/packs/[a-z0-9-]+/[a-z0-9-]+\.ps1$') {
-              throw "Unsafe central Windows suite path."
-            }
-            $script = Join-Path $awRoot $relative
+          $targetRoot = Join-Path $env:GITHUB_WORKSPACE 'target'
+          $controlRoot = Join-Path $env:GITHUB_WORKSPACE 'ci-control'
+          $manifestPath = Join-Path $controlRoot '.github\execution-manifest.json'
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            $manifestPath = '-'
           }
-          else {
-            $script = "$env:GITHUB_WORKSPACE\ci-control\.github\scripts\central-ci.ps1"
+          $resolution = node (Join-Path $awRoot 'scripts/resolve-ci-capabilities.ts') --windows-command $manifestPath $targetRoot $controlRoot $awRoot
+          if ($LASTEXITCODE -ne 0) { throw "Unable to resolve trusted Windows CI command." }
+          $resolved = $resolution | ConvertFrom-Json
+          $command = [string[]]$resolved.command
+          if ($command.Length -lt 2) { throw "Trusted Windows CI command is incomplete." }
+          $executable = $command[0]
+          $commandArguments = @()
+          if ($command.Length -gt 1) {
+            $commandArguments = @($command[1..($command.Length - 1)])
           }
-          if (-not (Test-Path -LiteralPath $script -PathType Leaf)) {
-            throw "Missing trusted central CI script."
-          }
+          $relative = [string]$resolved.script_relative
 
           $log = Join-Path $env:RUNNER_TEMP "central-ci-windows.log"
           $isPublicDelta = $env:TARGET_PRIVATE -eq "false" -and
@@ -727,9 +726,8 @@ jobs:
           )
           try {
             if ($isPublicDelta) {
-              # Stream fixed phase names and bounded numbers only; retain the full local log.
-              # Progress is informational and never replaces the process exit verdict.
-              & $script -TargetRoot "$env:GITHUB_WORKSPACE\target" *>&1 |
+              # Stream fixed phase names and bounded numbers; keep the full log local.
+              & $executable @commandArguments *>&1 |
                 Tee-Object -FilePath $log |
                 ForEach-Object {
                   $line = [string]$_
@@ -744,7 +742,7 @@ jobs:
                 }
             }
             else {
-              & $script -TargetRoot "$env:GITHUB_WORKSPACE\target" *> $log
+              & $executable @commandArguments *> $log
             }
             if ($LASTEXITCODE -ne 0) {
               throw "Central Windows CI returned exit code $LASTEXITCODE."

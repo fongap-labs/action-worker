@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - AGENTS.md
+      - docs/AGENT_POLICY.md
+      - docs/ACTION_WORKER_AGENT_CONTEXT.md
       - policies/rulesets.json
       - scripts/generate-agent-guide.ts
       - policies/config-audit-targets.json

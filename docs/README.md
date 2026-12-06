@@ -24,6 +24,7 @@ Action Worker 保存三类文档：
 | [运行器策略](RUNNER_POLICY.md) | Runner Profile、后端解析、信任域与 self-hosted 边界 |
 | [测试包](TEST_PACKS.md) | 中央持有的测试包、共用测试套件与清单棘轮（只增不减的测试基线） |
 | [治理变更清单](GOVERNANCE_CHANGE_CHECKLIST.md) | 修改共用治理时必须同步完成的清单 |
+| [组织治理重构台账](ORGANIZATION_GOVERNANCE_LEDGER.md) | 全组织治理重构的阶段、证据、阻塞与未完成验收 |
 | [统一术语](TERMINOLOGY.md) | 核心概念与配置类型词的统一术语 |
 | [开发指南](DEVELOPMENT_GUIDE.md) | 通用开发、验证、PR 与合并规则 |
 
