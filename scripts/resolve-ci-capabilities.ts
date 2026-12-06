@@ -212,13 +212,17 @@ export function resolveWindowsCommand(
     "-TargetRoot",
     "{target_root}",
   ];
+  const executable = command[0];
+  if (typeof executable !== "string") {
+    throw new CliError("Trusted Windows CI command is missing its executable.", 65);
+  }
   const scriptIndex = declaredJob?.scriptIndex ?? 3;
   const scriptValue = command[scriptIndex];
   if (typeof scriptValue !== "string") {
     throw new CliError("Trusted Windows CI command is missing its script path.", 65);
   }
   const scriptReference = parseWindowsRootPath(scriptValue);
-  if (!hasSupportedWindowsScriptExtension(command[0], scriptReference.relativePath)) {
+  if (!hasSupportedWindowsScriptExtension(executable, scriptReference.relativePath)) {
     throw new CliError("Trusted Windows CI script extension is unsupported.", 65);
   }
   const scriptPath = resolveRootedPath(scriptReference, roots);
