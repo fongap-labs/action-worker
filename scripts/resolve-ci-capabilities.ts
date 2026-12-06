@@ -82,9 +82,18 @@ function parseWindowsRootPath(value: string): { root: WindowsRootName; relativeP
   return { root, relativePath };
 }
 
-function hasSupportedWindowsScriptExtension(relativePath: string): boolean {
+function hasSupportedWindowsScriptExtension(
+  executable: string,
+  relativePath: string
+): boolean {
   const lowerPath = relativePath.toLowerCase();
-  return [".ps1", ".mjs", ".cjs", ".js", ".ts"].some((extension) => lowerPath.endsWith(extension));
+  if (executable === "pwsh") {
+    return lowerPath.endsWith(".ps1");
+  }
+  return (
+    executable === "node" &&
+    [".mjs", ".cjs", ".js", ".ts"].some((extension) => lowerPath.endsWith(extension))
+  );
 }
 
 function isPathWithinRoot(rootPath: string, candidatePath: string): boolean {
@@ -167,7 +176,7 @@ function trustedWindowsJob(
     throw new CliError("Trusted Windows CI command is missing its script path.", 65);
   }
   const parsedScript = parseWindowsRootPath(scriptReference);
-  if (!hasSupportedWindowsScriptExtension(parsedScript.relativePath)) {
+  if (!hasSupportedWindowsScriptExtension(command[0], parsedScript.relativePath)) {
     throw new CliError("Trusted Windows CI script extension is unsupported.", 65);
   }
   if (
@@ -209,7 +218,7 @@ export function resolveWindowsCommand(
     throw new CliError("Trusted Windows CI command is missing its script path.", 65);
   }
   const scriptReference = parseWindowsRootPath(scriptValue);
-  if (!hasSupportedWindowsScriptExtension(scriptReference.relativePath)) {
+  if (!hasSupportedWindowsScriptExtension(command[0], scriptReference.relativePath)) {
     throw new CliError("Trusted Windows CI script extension is unsupported.", 65);
   }
   const scriptPath = resolveRootedPath(scriptReference, roots);
