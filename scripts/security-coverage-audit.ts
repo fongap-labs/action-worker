@@ -235,9 +235,7 @@ async function main(): Promise<void> {
     );
   }
   const context = readRepositoryPolicyContext();
-  if (
-    currentRepository.toLowerCase() !== `${context.organization}/action-worker`.toLowerCase()
-  ) {
+  if (currentRepository.toLowerCase() !== `${context.organization}/action-worker`.toLowerCase()) {
     throw new CliError("Security coverage policy is malformed.", 65);
   }
   const policy: AccessPolicy = {

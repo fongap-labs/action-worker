@@ -79,9 +79,7 @@ export function parseVersionedRepositoryPolicy(
   if (
     !exclusions.every(
       (name) =>
-        typeof name === "string" &&
-        repositoryPattern.test(name) &&
-        belongsToOwner(name, owner)
+        typeof name === "string" && repositoryPattern.test(name) && belongsToOwner(name, owner)
     ) ||
     new Set(exclusions).size !== exclusions.length
   ) {
