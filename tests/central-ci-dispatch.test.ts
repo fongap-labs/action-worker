@@ -386,7 +386,8 @@ test("controller dev reuses full self CI, without secrets or a second merge writ
   assert.match(workflow, /LINUX_RESULT="\$CONTROLLER_DEV_RESULT"/);
   const self = readFileSync(".github/workflows/validate-ci.yml", "utf8");
   assert.match(self, /workflow_call:/);
-  assert.match(self, /inputs\.dev_merge_sha == '' && github\.event_name == 'pull_request'/);
+  assert.ok(self.includes("!inputs.dev_merge_sha && github.event_name == 'pull_request'"));
+  assert.ok(self.includes("startsWith(github.workflow_ref, format('{0}/.github/workflows/validate-ci.yml@refs/pull/'"));
   assert.match(self, /Require private inventory validation before controller contract changes/);
 });
 
