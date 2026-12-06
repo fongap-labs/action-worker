@@ -74,6 +74,14 @@ assert.equal(
   classify('Mistral API error (400): insufficient_quota'),
   'INVALID_REQUEST',
 );
+assert.equal(
+  classify('Mistral API error (402): invalid_request_error'),
+  'QUOTA',
+);
+assert.equal(
+  classify('Mistral API error (408): insufficient_quota'),
+  'TIMEOUT',
+);
 """
     run = subprocess.run(
         ["node", "--experimental-strip-types", "--input-type=module", "-e", script, str(target)],
