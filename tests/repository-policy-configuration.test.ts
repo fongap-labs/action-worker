@@ -4,7 +4,9 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import {
   assertRepositoryPoliciesMatch,
+  parseVersionedRepositoryPolicy,
   readConfiguredRepositoryPolicyText,
+  resolveRepositoryPolicyOwner,
 } from "../scripts/repository-policy.ts";
 
 const validPolicy = {
@@ -13,9 +15,52 @@ const validPolicy = {
 };
 
 test("configured repository policy is normalized and limited to the organization", () => {
-  const configuredPolicy = readConfiguredRepositoryPolicyText(JSON.stringify(validPolicy));
+  const configuredPolicy = readConfiguredRepositoryPolicyText(
+    JSON.stringify(validPolicy),
+    "fongap-labs"
+  );
   assert.deepEqual(JSON.parse(configuredPolicy ?? ""), validPolicy);
-  assert.equal(readConfiguredRepositoryPolicyText("  "), undefined);
+  assert.equal(readConfiguredRepositoryPolicyText("  ", "fongap-labs"), undefined);
+});
+
+test("repository policy owner comes from consistent native GitHub context", () => {
+  assert.equal(resolveRepositoryPolicyOwner("example/action-worker", "example"), "example");
+  assert.equal(resolveRepositoryPolicyOwner("", "example"), "example");
+  assert.throws(
+    () => resolveRepositoryPolicyOwner("other/action-worker", "example"),
+    /owner context is invalid/
+  );
+  assert.throws(() => resolveRepositoryPolicyOwner("", ""), /owner context is unavailable/);
+});
+
+test("versioned policy metadata validates grants and exclusions against the runtime owner", () => {
+  const context = parseVersionedRepositoryPolicy(
+    {
+      schema_version: 1,
+      organization: "example",
+      grants: { "example/action-worker": ["pr", "task"] },
+      excluded_repositories: ["example/legacy"],
+    },
+    "example"
+  );
+  assert.deepEqual(context, {
+    organization: "example",
+    grants: { "example/action-worker": ["pr", "task"] },
+    excluded_repositories: ["example/legacy"],
+  });
+  assert.throws(
+    () =>
+      parseVersionedRepositoryPolicy(
+        {
+          schema_version: 1,
+          organization: "other",
+          grants: { "other/private-fixture": ["pr"] },
+          excluded_repositories: [],
+        },
+        "example"
+      ),
+    /schema is invalid/
+  );
 });
 
 test("configured policy matches the migration fallback independent of key and capability order", () => {
@@ -43,13 +88,17 @@ test("configured policy drift fails without echoing repository names", () => {
 
 test("configured repository policy rejects invalid JSON and schemas without echoing repository names", () => {
   assert.throws(
-    () => readConfiguredRepositoryPolicyText("{"),
+    () => readConfiguredRepositoryPolicyText("{", "fongap-labs"),
     /AW_REPOSITORY_POLICY is invalid JSON/
   );
   assert.throws(
-    () => readConfiguredRepositoryPolicyText(JSON.stringify({ "other/secret-fixture": ["pr"] })),
+    () =>
+      readConfiguredRepositoryPolicyText(
+        JSON.stringify({ "other/secret-fixture": ["pr"] }),
+        "fongap-labs"
+      ),
     (error: unknown) => {
-      assert.match(String(error), /outside fongap-labs/);
+      assert.match(String(error), /outside the authorized owner/);
       assert.doesNotMatch(String(error), /secret-fixture/);
       return true;
     }
@@ -57,7 +106,8 @@ test("configured repository policy rejects invalid JSON and schemas without echo
   assert.throws(
     () =>
       readConfiguredRepositoryPolicyText(
-        JSON.stringify({ "fongap-labs/secret-fixture": ["admin"] })
+        JSON.stringify({ "fongap-labs/secret-fixture": ["admin"] }),
+        "fongap-labs"
       ),
     (error: unknown) => {
       assert.match(String(error), /invalid schema/);
@@ -65,6 +115,19 @@ test("configured repository policy rejects invalid JSON and schemas without echo
       return true;
     }
   );
+});
+
+test("read-only organization audits use the shared repository policy context", async () => {
+  for (const path of [
+    "scripts/audit-dependency-inventory.ts",
+    "scripts/audit-privacy-coverage.ts",
+    "scripts/security-coverage-audit.ts",
+    "scripts/propose-dependency-update.ts",
+  ]) {
+    const source = await readFile(path, "utf8");
+    assert.match(source, /readRepositoryPolicyContext/);
+    assert.equal(source.includes("policies/repository-access.json"), false);
+  }
 });
 
 test("policy-reading jobs use the restricted governance environment", async () => {

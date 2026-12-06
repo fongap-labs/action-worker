@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { GithubReader, isGithubMissing, isJsonRecord } from "./github-api.ts";
+import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { CliError, isMain } from "./runtime-command.ts";
 
 export type InventoryRepo = {
@@ -233,22 +234,16 @@ async function main(): Promise<void> {
       77
     );
   }
-  const raw = JSON.parse(await readFile("policies/repository-access.json", "utf8")) as unknown;
+  const context = readRepositoryPolicyContext();
   if (
-    !isJsonRecord(raw) ||
-    raw.schema_version !== 1 ||
-    typeof raw.organization !== "string" ||
-    currentRepository !== `${raw.organization}/action-worker` ||
-    !Array.isArray(raw.excluded_repositories) ||
-    raw.excluded_repositories.some((x) => typeof x !== "string") ||
-    !isJsonRecord(raw.grants)
+    currentRepository.toLowerCase() !== `${context.organization}/action-worker`.toLowerCase()
   ) {
     throw new CliError("Security coverage policy is malformed.", 65);
   }
   const policy: AccessPolicy = {
-    organization: raw.organization,
-    excluded_repositories: raw.excluded_repositories as string[],
-    grants: raw.grants as Record<string, string[]>,
+    organization: context.organization,
+    excluded_repositories: context.excluded_repositories,
+    grants: context.grants,
   };
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const inventory = await readInstallationInventory(reader);

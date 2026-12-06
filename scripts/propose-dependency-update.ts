@@ -24,7 +24,7 @@ import {
 } from "./github-api.ts";
 import {
   parseRepositoryPolicy,
-  readRepositoryPolicyText,
+  readRepositoryPolicyContext,
   validateRepositoryCapability,
 } from "./repository-policy.ts";
 import { appendLines, CliError, isMain, runCommand } from "./runtime-command.ts";
@@ -984,16 +984,9 @@ async function main(): Promise<void> {
     throw new CliError("Dependency proposal requires a fresh trusted manual dispatch.", 77);
   }
   const api = process.env.GITHUB_API_URL ?? "https://api.github.com";
-  const grants: unknown = JSON.parse(readRepositoryPolicyText());
-  const access: unknown = JSON.parse(await readFile("policies/repository-access.json", "utf8"));
-  if (
-    !isJsonRecord(access) ||
-    !Array.isArray(access.excluded_repositories) ||
-    !access.excluded_repositories.every((item) => typeof item === "string")
-  ) {
-    throw new CliError("Repository exclusion policy is invalid.", 65);
-  }
-  const exclusions = access.excluded_repositories as string[];
+  const repositoryPolicy = readRepositoryPolicyContext();
+  const grants: unknown = repositoryPolicy.grants;
+  const exclusions = repositoryPolicy.excluded_repositories;
   if (stage === "guides") {
     const reader = new GithubReader(api, token("AW_INVENTORY_TOKEN"));
     const inventory = await readInstallationInventory(reader);
@@ -1076,7 +1069,7 @@ async function main(): Promise<void> {
   }
   const policy = parseDependencyPolicy(
     JSON.parse(await readFile("policies/dependency-versions.json", "utf8")),
-    "fongap-labs"
+    repositoryPolicy.organization
   );
   const today = new Date().toISOString().slice(0, 10);
   if (stage === "discover" || stage === "private") {

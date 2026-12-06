@@ -12,8 +12,89 @@ export const repositoryCapabilities = [
 
 export type RepositoryCapability = (typeof repositoryCapabilities)[number];
 const canonicalPolicyFile = "policies/repository-access.json";
+const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const ownerPattern = /^[A-Za-z0-9_.-]+$/;
 
-function readVersionedRepositoryPolicyText(): string {
+export type RepositoryPolicyContext = {
+  organization: string;
+  grants: Record<string, RepositoryCapability[]>;
+  excluded_repositories: string[];
+};
+
+export function resolveRepositoryPolicyOwner(repository: string, ownerValue?: string): string {
+  const repositoryOwner = repositoryPattern.exec(repository)?.[1] ?? "";
+  const configuredOwner = ownerValue?.trim() ?? "";
+  if (
+    (repository.trim() !== "" && !repositoryOwner) ||
+    (configuredOwner !== "" && !ownerPattern.test(configuredOwner)) ||
+    (repositoryOwner !== "" &&
+      configuredOwner !== "" &&
+      repositoryOwner.toLowerCase() !== configuredOwner.toLowerCase())
+  ) {
+    throw new CliError("::error::GitHub repository owner context is invalid.", 65);
+  }
+  const owner = repositoryOwner || configuredOwner;
+  if (!owner || !ownerPattern.test(owner)) {
+    throw new CliError("::error::GitHub repository owner context is unavailable.", 65);
+  }
+  return owner;
+}
+
+export function readRepositoryPolicyOwner(): string {
+  return resolveRepositoryPolicyOwner(
+    process.env.GITHUB_REPOSITORY ?? "",
+    process.env.GITHUB_REPOSITORY_OWNER
+  );
+}
+
+function belongsToOwner(repository: string, owner: string): boolean {
+  return repository.split("/")[0]?.toLowerCase() === owner.toLowerCase();
+}
+
+export function parseVersionedRepositoryPolicy(
+  value: unknown,
+  owner: string
+): RepositoryPolicyContext {
+  if (
+    !ownerPattern.test(owner) ||
+    !isJsonRecord(value) ||
+    value.schema_version !== 1 ||
+    typeof value.organization !== "string" ||
+    value.organization.toLowerCase() !== owner.toLowerCase() ||
+    !isJsonRecord(value.grants) ||
+    !Array.isArray(value.excluded_repositories)
+  ) {
+    throw new CliError("::error::Repository access policy schema is invalid.", 65);
+  }
+  let grants: Record<string, RepositoryCapability[]>;
+  try {
+    grants = parseRepositoryPolicy(value.grants);
+  } catch {
+    throw new CliError("::error::Repository access policy schema is invalid.", 65);
+  }
+  if (Object.keys(grants).some((name) => !belongsToOwner(name, owner))) {
+    throw new CliError("::error::Repository access policy contains an outside organization.", 65);
+  }
+  const exclusions = value.excluded_repositories;
+  if (
+    !exclusions.every(
+      (name) =>
+        typeof name === "string" &&
+        repositoryPattern.test(name) &&
+        belongsToOwner(name, owner)
+    ) ||
+    new Set(exclusions).size !== exclusions.length
+  ) {
+    throw new CliError("::error::Repository access policy exclusions are invalid.", 65);
+  }
+  return {
+    organization: owner,
+    grants,
+    excluded_repositories: exclusions as string[],
+  };
+}
+
+function readVersionedRepositoryPolicy(owner: string): RepositoryPolicyContext {
   const raw = readFileSync(canonicalPolicyFile, "utf8");
   let data: unknown;
   try {
@@ -21,19 +102,7 @@ function readVersionedRepositoryPolicyText(): string {
   } catch {
     throw new CliError("::error::Repository access policy is invalid JSON.", 65);
   }
-  if (
-    !isJsonRecord(data) ||
-    data.schema_version !== 1 ||
-    data.organization !== "fongap-labs" ||
-    !isJsonRecord(data.grants)
-  ) {
-    throw new CliError("::error::Repository access policy schema is invalid.", 65);
-  }
-  const grants = parseRepositoryPolicy(data.grants);
-  if (Object.keys(grants).some((name) => !name.startsWith("fongap-labs/"))) {
-    throw new CliError("::error::Repository access policy contains an outside organization.", 65);
-  }
-  return JSON.stringify(grants);
+  return parseVersionedRepositoryPolicy(data, owner);
 }
 
 /** Reject split policy state while the versioned mapping remains a migration fallback. */
@@ -56,6 +125,32 @@ export function assertRepositoryPoliciesMatch(configured: unknown, versioned: un
 }
 
 /** Read the trusted environment policy first; the versioned file remains a migration fallback. */
+export function readRepositoryPolicyContext(): RepositoryPolicyContext {
+  const owner = readRepositoryPolicyOwner();
+  const configured = readConfiguredRepositoryPolicyText(
+    process.env.AW_REPOSITORY_POLICY ?? "",
+    owner
+  );
+  const versioned = readVersionedRepositoryPolicy(owner);
+  if (configured) {
+    assertRepositoryPoliciesMatch(
+      JSON.parse(configured) as unknown,
+      JSON.stringify(versioned.grants)
+    );
+  }
+  if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
+    const source = configured ? "configured Actions environment" : "versioned migration fallback";
+    console.log("Repository policy source: " + source + ".");
+  }
+  return {
+    organization: owner,
+    grants: configured
+      ? (JSON.parse(configured) as Record<string, RepositoryCapability[]>)
+      : versioned.grants,
+    excluded_repositories: versioned.excluded_repositories,
+  };
+}
+
 export function readRepositoryPolicyText(): string {
   const fixture = process.env.NODE_TEST_CONTEXT ? process.env.AW_REPOSITORY_POLICY : "";
   if (fixture) {
@@ -67,27 +162,19 @@ export function readRepositoryPolicyText(): string {
     }
     return JSON.stringify(parseRepositoryPolicy(value));
   }
-
-  const configured = readConfiguredRepositoryPolicyText(process.env.AW_REPOSITORY_POLICY ?? "");
-  const versioned = readVersionedRepositoryPolicyText();
-  if (configured) {
-    assertRepositoryPoliciesMatch(
-      JSON.parse(configured) as unknown,
-      JSON.parse(versioned) as unknown
-    );
-  }
-  if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
-    const source = configured ? "configured Actions environment" : "versioned migration fallback";
-    console.log("Repository policy source: " + source + ".");
-  }
-  return configured ?? versioned;
+  return JSON.stringify(readRepositoryPolicyContext().grants);
 }
 
-const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const capabilitySet = new Set<string>(repositoryCapabilities);
 
-export function readConfiguredRepositoryPolicyText(raw: string): string | undefined {
+export function readConfiguredRepositoryPolicyText(
+  raw: string,
+  owner: string
+): string | undefined {
   if (!raw.trim()) return undefined;
+  if (!ownerPattern.test(owner)) {
+    throw new CliError("::error::GitHub repository owner context is invalid.", 65);
+  }
 
   let value: unknown;
   try {
@@ -102,9 +189,9 @@ export function readConfiguredRepositoryPolicyText(raw: string): string | undefi
   } catch {
     throw new CliError("::error::AW_REPOSITORY_POLICY has an invalid schema.", 65);
   }
-  if (Object.keys(policy).some((repository) => !repository.startsWith("fongap-labs/"))) {
+  if (Object.keys(policy).some((repository) => !belongsToOwner(repository, owner))) {
     throw new CliError(
-      "::error::AW_REPOSITORY_POLICY contains a repository outside fongap-labs.",
+      "::error::AW_REPOSITORY_POLICY contains a repository outside the authorized owner.",
       65
     );
   }

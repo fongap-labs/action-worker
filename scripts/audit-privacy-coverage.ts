@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
+import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 // This script checks metadata coverage only; it does NOT certify that a repository's
@@ -141,9 +141,17 @@ async function main(): Promise<void> {
   if (!token) throw new CliError("Read-only inventory credential is missing.", 77);
   let summary: PrivacyCoverageSummary;
   try {
-    const policy = JSON.parse(await readFile("policies/repository-access.json", "utf8")) as unknown;
+    const policy = readRepositoryPolicyContext();
     const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
-    summary = summarizePrivacyCoverage(policy, await readInstallationInventory(reader));
+    summary = summarizePrivacyCoverage(
+      {
+        schema_version: 1,
+        organization: policy.organization,
+        grants: policy.grants,
+        excluded_repositories: policy.excluded_repositories,
+      },
+      await readInstallationInventory(reader)
+    );
   } catch {
     // This is a public workflow. Never emit private repository names, API paths or values.
     throw new CliError("Privacy coverage inventory could not be verified; details withheld.", 75);
