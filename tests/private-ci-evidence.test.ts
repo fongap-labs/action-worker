@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { readTransferPlan } from "../scripts/branch-transfer-intent.ts";
@@ -719,4 +720,21 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     parents: [{ sha: baseSha }, { sha: headSha }],
   });
   await assert.rejects(fetchAndVerifyPrivateCiForPull(reader, request));
+});
+
+test("private source CI caller template pin is approved for the repaired worker", async () => {
+  const template = await readFile("templates/bridge/private-source-ci.yml", "utf8");
+  const policy = JSON.parse(await readFile("policies/security.json", "utf8")) as {
+    approved_workflows: { path: string; sha256: string }[];
+  };
+  const workerSha = "ed81d15325c5b8bce2a8faed04c54a928e04eb22";
+  const digest = createHash("sha256").update(template.replace(/\\r\\n/g, "\\n")).digest("hex");
+
+  assert.ok(template.includes("private-source-ci.yml@" + workerSha));
+  assert.ok(template.includes("action_worker_sha: " + workerSha));
+  assert.ok(
+    policy.approved_workflows.some(
+      (item) => item.path === ".github/workflows/private-source-ci.yml" && item.sha256 === digest
+    )
+  );
 });
