@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 维护: Action Worker 主控作业开始从受限的 governance-policy Environment 读取仓库策略，并保留迁移期文件回退。
+
 - 修复: 按 Biome 格式要求调整治理状态恢复命令的参数换行，保持运行行为不变。
 
 - 修复: 规范调度器测试名称，消除剩余的英文语言识别误判，不改变测试行为。
