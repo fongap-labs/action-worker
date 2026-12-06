@@ -1,6 +1,6 @@
 # 组织级治理重构台账
 
-更新时间：2026-12-06 19:38（Asia/Shanghai）
+更新时间：2026-12-06 19:47（Asia/Shanghai）
 状态：**进行中；全组织重构尚未完成。** 本台账只记录已取得的证据、正在执行的工作、阻塞项和未验收目标。
 
 ## 当前摘要
@@ -17,7 +17,7 @@
 | 阶段 | 状态 | 已核实结果 | 未完成的验收 |
 |---|---|---|---|
 | P0 全量审计与基线 | 部分完成 | 已列出 9 个受管仓库及当前分支/PR 状态。当前快照统计 Action Worker 38 个工作流、全组织 55 个工作流、32 个并发组、9 个定时任务；Action Worker 含 15/30 分钟轮询任务。 | 需核对组织及仓库 Variables/Secrets 的名称与作用域、Environments、原生分支保护、Actions 免费额度及真实用量。连接器缺少相应管理读取权限；CUA 无法激活已登录浏览器窗口。Secrets 值不读取。 |
-| P1 参数与动态发现 | 部分完成 | 已有 GitHub App 安装仓库清单发现及 `.github/execution-manifest.json` 执行能力声明；PR [#2356](https://github.com/fongap-labs/action-worker/pull/2356) 将 Windows CI 执行改为固定基线清单解析，移除 `ci-windows-routes.json`，中央静态分析、合同测试、私有沙箱集成和下游兼容门禁均通过。 | 中央授权、能力及发布/部署关系仍含仓库/产品映射；统一参数解析、迁移审计和真实注入验证尚未完成。 |
+| P1 参数与动态发现 | 部分完成 | 已有 GitHub App 安装仓库清单发现及 `.github/execution-manifest.json` 执行能力声明；PR [#2356](https://github.com/fongap-labs/action-worker/pull/2356) 将 Windows CI 执行改为固定基线清单解析，移除 `ci-windows-routes.json`；中央运行 [6871](https://github.com/fongap-labs/action-worker/actions/runs/47644593733) 的静态分析、合同测试、私有沙箱集成和下游兼容门禁均通过。 | 中央授权、能力及发布/部署关系仍含仓库/产品映射；统一参数解析、迁移审计和真实注入验证尚未完成。 |
 | P2 Action Worker 核心 | 部分完成 | Intake、PR 幂等、签名门禁、集中 CI 与可信执行包已有实现；四个中央治理修复 PR 已合并。 | 中央治理引擎与 38 个工作流尚未完成整体收敛、依赖/权限审计、故障恢复演练或工作流数量优化。 |
 | P3 分支、CI、发布、任务治理 | 部分完成 | 根 Agent 入口、PR/提交规范、中央 CI 调用器已在多个仓库接入。 | 原生规则集受 GitHub Free 与管理权限限制；软件补偿不能替代平台强制保护。正式与 Beta 发布、npm 双渠道、部署回滚和任务状态恢复尚未完成全量实测。 |
 | P4 全组织迁移 | 进行中 | 6/9 个根指南分支 PR 已合并。 | Delta Suite #107、Plugins #628、App Source #248 未完成；私有 Actions 账单阻塞 Delta Suite #108 和 App Source 工作流。Plugins #628 仍有 Windows CI 失败。 |
