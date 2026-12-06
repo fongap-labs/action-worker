@@ -45,6 +45,25 @@ export function commonAgentRules(guide: string): string {
   return rules;
 }
 
+export function centralAgentRules(guide: string): string {
+  const normalized = guide.replace(/\r\n/g, "\n");
+  const branch = normalized.indexOf(branchHeading);
+  const repository = normalized.indexOf(repositoryHeading);
+  if (branch < 0 || repository <= branch) {
+    throw new CliError("Central branch rules are invalid.", 65);
+  }
+  const rules = normalized.slice(branch + branchHeading.length, repository).trim();
+  if (!rules) throw new CliError("Central branch rules are empty.", 65);
+  return [
+    "# 中央智能体规范",
+    "## 通用规则",
+    commonAgentRules(guide),
+    "## 分支规则",
+    rules,
+    "",
+  ].join("\n\n");
+}
+
 export function repositoryAgentRules(guide: string): string | undefined {
   const normalized = guide.replace(/\r\n/g, "\n");
   const common = normalized.indexOf(commonHeading);
