@@ -204,7 +204,11 @@ export function resolveWindowsCommand(
       "{target_root}",
     ];
   const scriptIndex = declaredJob?.scriptIndex ?? 3;
-  const scriptReference = parseWindowsRootPath(command[scriptIndex]);
+  const scriptValue = command[scriptIndex];
+  if (typeof scriptValue !== "string") {
+    throw new CliError("Trusted Windows CI command is missing its script path.", 65);
+  }
+  const scriptReference = parseWindowsRootPath(scriptValue);
   if (!hasSupportedWindowsScriptExtension(scriptReference.relativePath)) {
     throw new CliError("Trusted Windows CI script extension is unsupported.", 65);
   }
