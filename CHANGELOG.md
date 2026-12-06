@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 维护: 更新组织治理台账，记录仓库策略 Environment 迁移的自动合并证据、待配置变量及未完成验收。
+
 - 修复: 将仓库策略读取切换到既有 admin-ops Environment，同时保留全量迁移前的版本化文件回退。
 
 - 维护: Action Worker 主控作业开始从受限的 governance-policy Environment 读取仓库策略，并保留迁移期文件回退。
