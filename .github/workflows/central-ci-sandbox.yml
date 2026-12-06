@@ -703,7 +703,15 @@ jobs:
           if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
             $manifestPath = '-'
           }
-          $resolution = node (Join-Path $awRoot 'scripts/resolve-ci-capabilities.ts') --windows-command $manifestPath $targetRoot $controlRoot $awRoot
+                    $resolverScript = Join-Path $awRoot 'scripts/resolve-ci-capabilities.ts'
+          $resolverArguments = @(
+            'windows-command',
+            $manifestPath,
+            $targetRoot,
+            $controlRoot,
+            $awRoot
+          )
+          $resolution = node.exe $resolverScript @resolverArguments
           if ($LASTEXITCODE -ne 0) { throw "Unable to resolve trusted Windows CI command." }
           $resolved = $resolution | ConvertFrom-Json
           $command = [string[]]$resolved.command

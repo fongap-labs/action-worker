@@ -358,7 +358,7 @@ export async function resolveCiCapabilities(
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  if (args[0] === "--windows-command") {
+  if (args[0] === "windows-command") {
     if (args.length !== 5 || args.slice(1).some((value) => !value)) {
       throw new CliError(
         "Windows command requires a manifest path, target root, control root, and central root.",

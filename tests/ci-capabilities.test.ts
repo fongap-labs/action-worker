@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import {
@@ -312,4 +314,40 @@ test("registered Delta Windows test pack is a real trusted PowerShell file", () 
   assert.match(source, /release-acceptance/);
   assert.match(source, /relocated-executable-startup/);
   assert.doesNotMatch(source, /throw "Delta Windows CI command failed/);
+});
+
+test("trusted Windows CI CLI selects command mode with a positional argument", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "ci-windows-command-"));
+  const targetRoot = join(scratch, "target");
+  const controlRoot = join(scratch, "control");
+  const centralRoot = join(scratch, "central");
+  const controlScript = join(controlRoot, ".github", "scripts", "central-ci.ps1");
+  mkdirSync(join(controlRoot, ".github", "scripts"), { recursive: true });
+  writeFileSync(controlScript, "Write-Output 'Central CI'\\n");
+
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        resolve("scripts/resolve-ci-capabilities.ts"),
+        "windows-command",
+        "-",
+        targetRoot,
+        controlRoot,
+        centralRoot,
+      ],
+      { encoding: "utf8" }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const resolved = JSON.parse(result.stdout) as {
+      command: string[];
+      script_root: string;
+      script_relative: string;
+    };
+    assert.equal(resolved.script_root, "control_root");
+    assert.equal(resolved.script_relative, ".github/scripts/central-ci.ps1");
+    assert.equal(resolved.command[3], controlScript);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

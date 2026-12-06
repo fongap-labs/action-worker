@@ -88,7 +88,9 @@ test("Windows CI follows trusted manifest commands across approved roots", () =>
     )
   );
   assert.ok(sandbox.includes("execution-manifest.json"));
-  assert.ok(sandbox.includes("--windows-command"));
+  assert.ok(sandbox.includes("'windows-command'"));
+  assert.ok(sandbox.includes("$resolverArguments = @("));
+  assert.ok(sandbox.includes("node.exe $resolverScript @resolverArguments"));
   assert.ok(!sandbox.includes("--route"));
   assert.equal(existsSync("policies/ci-windows-routes.json"), false);
 });
