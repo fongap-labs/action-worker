@@ -40,7 +40,7 @@ function job(output: { jobs: ExecutionJob[] }, index = 0): ExecutionJob {
   return selected;
 }
 
-describe("Governance Operation Scheduler", () => {
+describe("Operation scheduler", () => {
   test("Schedules CI jobs", () => {
     const input = buildSchedulerInput({
       request_id: "r1",
@@ -57,7 +57,7 @@ describe("Governance Operation Scheduler", () => {
     assert.match(output.deduplication_key, /^[a-f0-9]{64}$/);
   });
 
-  test("Schedules manifest deploy jobs", () => {
+  test("Schedules deploy jobs", () => {
     const input = buildSchedulerInput({
       request_id: "r2",
       repository: "o/b",
