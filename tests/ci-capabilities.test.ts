@@ -206,18 +206,15 @@ const windowsRoots = {
 };
 
 function windowsManifest(command: string[], runnerProfile = "windows-standard"): unknown {
-  return manifestWith(
-    {},
-    [
-      {
-        id: "windows",
-        runner_profile: runnerProfile,
-        command,
-        timeout_minutes: 90,
-        capability_requests: ["source.read"],
-      },
-    ]
-  );
+  return manifestWith({}, [
+    {
+      id: "windows",
+      runner_profile: runnerProfile,
+      command,
+      timeout_minutes: 90,
+      capability_requests: ["source.read"],
+    },
+  ]);
 }
 
 test("trusted Windows CI resolves a manifest-declared PowerShell or Node command", () => {

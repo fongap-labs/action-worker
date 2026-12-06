@@ -169,8 +169,7 @@ function trustedWindowsJob(
   }
   if (
     !command.some(
-      (argument) =>
-        argument === "{target_root}" || argument.startsWith("{target_root}/")
+      (argument) => argument === "{target_root}" || argument.startsWith("{target_root}/")
     )
   ) {
     throw new CliError("Trusted Windows CI command must receive the target root.", 65);
@@ -193,16 +192,14 @@ export function resolveWindowsCommand(
   }
 
   const declaredJob = trustedWindowsJob(manifestValue);
-  const command =
-    declaredJob?.command ??
-    [
-      "pwsh",
-      "-NoProfile",
-      "-File",
-      "{control_root}/.github/scripts/central-ci.ps1",
-      "-TargetRoot",
-      "{target_root}",
-    ];
+  const command = declaredJob?.command ?? [
+    "pwsh",
+    "-NoProfile",
+    "-File",
+    "{control_root}/.github/scripts/central-ci.ps1",
+    "-TargetRoot",
+    "{target_root}",
+  ];
   const scriptIndex = declaredJob?.scriptIndex ?? 3;
   const scriptValue = command[scriptIndex];
   if (typeof scriptValue !== "string") {

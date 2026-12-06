@@ -127,10 +127,7 @@ test("Linux fallback accepts only a safe Windows job from the trusted manifest",
 
     const altered = { ...windows, capability_requests: ["source.read", "deployment.production"] };
     jobs[1] = altered;
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root),
-      /at most one safe Windows job/
-    );
+    assert.throws(() => chooseLinuxManifestCommand(linux, root), /at most one safe Windows job/);
     jobs[1] = {
       ...windows,
       command: ["pwsh", "-File", "{target_root}/../outside.ps1", "-TargetRoot", "{target_root}"],
@@ -139,16 +136,10 @@ test("Linux fallback accepts only a safe Windows job from the trusted manifest",
     jobs[1] = { ...windows, runner_profile: "linux-standard" };
     assert.throws(() => chooseLinuxManifestCommand(linux, root));
     jobs[1] = { ...windows, artifacts: [{ name: "private", path: "home" }] };
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root),
-      /at most one safe Windows job/
-    );
+    assert.throws(() => chooseLinuxManifestCommand(linux, root), /at most one safe Windows job/);
     jobs[1] = windows;
     jobs.push({ ...windows, id: "other-platform" });
-    assert.throws(
-      () => chooseLinuxManifestCommand(linux, root),
-      /at most one safe Windows job/
-    );
+    assert.throws(() => chooseLinuxManifestCommand(linux, root), /at most one safe Windows job/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

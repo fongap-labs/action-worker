@@ -71,10 +71,7 @@ test("Windows CI follows trusted manifest commands across approved roots", () =>
     },
   ];
   for (const declaration of declarations) {
-    const resolved = resolveWindowsCommand(
-      manifestWithWindowsCommand(declaration.command),
-      roots
-    );
+    const resolved = resolveWindowsCommand(manifestWithWindowsCommand(declaration.command), roots);
     assert.equal(resolved.script_root, declaration.root);
     assert.equal(resolved.script_relative, declaration.relative);
     assert.equal(
@@ -82,7 +79,9 @@ test("Windows CI follows trusted manifest commands across approved roots", () =>
       join(roots[declaration.root as keyof typeof roots], declaration.relative)
     );
   }
-  assert.ok(dispatch.includes('node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"'));
+  assert.ok(
+    dispatch.includes('node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"')
+  );
   assert.ok(
     !dispatch.includes(
       'node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF" "$TARGET_BRANCH"'
