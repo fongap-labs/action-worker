@@ -717,7 +717,8 @@ jobs:
   automatic-squash-merge:
     name: Automatic squash merge after CI
     needs: [validate-merge]
-    if: ${{ inputs.dev_merge_sha == '' && github.event_name == 'pull_request' && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository }}
+    # Direct PR runs lack reusable inputs; require this workflow's own PR merge ref.
+    if: ${{ !inputs.dev_merge_sha && github.event_name == 'pull_request' && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.workflow_ref, format('{0}/.github/workflows/validate-ci.yml@refs/pull/', github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
