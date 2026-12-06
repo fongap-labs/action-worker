@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 将私有源码 CI 调用入口固定到包含文档基线修复的 Action Worker 修订，并批准精确 SHA-256。
+
 - 修复: 私有文档基线允许新增或更新中央要求的 `AGENT_CONTEXT.md`，继续拒绝未批准文件。
 
 - 修复: 下游 Agent 指南预检读取完整中央 AGENT_POLICY.md，避免将精简根入口误作中央规范。
