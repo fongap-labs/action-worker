@@ -13,25 +13,7 @@ export const repositoryCapabilities = [
 export type RepositoryCapability = (typeof repositoryCapabilities)[number];
 const canonicalPolicyFile = "policies/repository-access.json";
 
-/** Read the trusted environment policy first; the versioned file remains a migration fallback. */
-export function readRepositoryPolicyText(): string {
-  const fixture = process.env.NODE_TEST_CONTEXT ? process.env.AW_REPOSITORY_POLICY : "";
-  if (fixture) {
-    let value: unknown;
-    try {
-      value = JSON.parse(fixture) as unknown;
-    } catch {
-      throw new CliError("::error::Test repository policy fixture is invalid JSON.", 65);
-    }
-    return JSON.stringify(parseRepositoryPolicy(value));
-  }
-  const configured = readConfiguredRepositoryPolicyText(process.env.AW_REPOSITORY_POLICY ?? "");
-  if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
-    const source = configured ? "configured Actions environment" : "versioned migration fallback";
-    console.log("Repository policy source: " + source + ".");
-  }
-  if (configured) return configured;
-
+function readVersionedRepositoryPolicyText(): string {
   const raw = readFileSync(canonicalPolicyFile, "utf8");
   let data: unknown;
   try {
@@ -52,6 +34,53 @@ export function readRepositoryPolicyText(): string {
     throw new CliError("::error::Repository access policy contains an outside organization.", 65);
   }
   return JSON.stringify(grants);
+}
+
+/** Reject split policy state while the versioned mapping remains a migration fallback. */
+export function assertRepositoryPoliciesMatch(configured: unknown, versioned: unknown): void {
+  const normalize = (value: unknown): string =>
+    JSON.stringify(
+      Object.entries(parseRepositoryPolicy(value))
+        .map(([repository, capabilities]) => ({
+          repository,
+          capabilities: [...capabilities].sort(),
+        }))
+        .sort((left, right) => left.repository.localeCompare(right.repository))
+    );
+  if (normalize(configured) !== normalize(versioned)) {
+    throw new CliError(
+      "::error::AW_REPOSITORY_POLICY differs from the versioned migration fallback.",
+      65
+    );
+  }
+}
+
+/** Read the trusted environment policy first; the versioned file remains a migration fallback. */
+export function readRepositoryPolicyText(): string {
+  const fixture = process.env.NODE_TEST_CONTEXT ? process.env.AW_REPOSITORY_POLICY : "";
+  if (fixture) {
+    let value: unknown;
+    try {
+      value = JSON.parse(fixture) as unknown;
+    } catch {
+      throw new CliError("::error::Test repository policy fixture is invalid JSON.", 65);
+    }
+    return JSON.stringify(parseRepositoryPolicy(value));
+  }
+
+  const configured = readConfiguredRepositoryPolicyText(process.env.AW_REPOSITORY_POLICY ?? "");
+  const versioned = readVersionedRepositoryPolicyText();
+  if (configured) {
+    assertRepositoryPoliciesMatch(
+      JSON.parse(configured) as unknown,
+      JSON.parse(versioned) as unknown
+    );
+  }
+  if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
+    const source = configured ? "configured Actions environment" : "versioned migration fallback";
+    console.log("Repository policy source: " + source + ".");
+  }
+  return configured ?? versioned;
 }
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
