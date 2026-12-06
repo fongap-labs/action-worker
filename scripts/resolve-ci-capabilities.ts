@@ -150,7 +150,7 @@ function trustedWindowsJob(
       (fileIndex !== 1 && !(fileIndex === 2 && command[1] === "-NoProfile")) ||
       command.indexOf("-File", fileIndex + 1) !== -1
     ) {
-      throw new CliError("Trusted PowerShell CI command must use a supported -File form.", 65);
+      throw new CliError("Trusted Windows CI PowerShell command must use a supported -File form.", 65);
     }
     scriptIndex = fileIndex + 1;
   } else if (command[0] === "node") {
