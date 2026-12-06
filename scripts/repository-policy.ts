@@ -71,7 +71,10 @@ export function readRepositoryPolicyText(): string {
   const configured = readConfiguredRepositoryPolicyText(process.env.AW_REPOSITORY_POLICY ?? "");
   const versioned = readVersionedRepositoryPolicyText();
   if (configured) {
-    assertRepositoryPoliciesMatch(JSON.parse(configured) as unknown, JSON.parse(versioned) as unknown);
+    assertRepositoryPoliciesMatch(
+      JSON.parse(configured) as unknown,
+      JSON.parse(versioned) as unknown
+    );
   }
   if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
     const source = configured ? "configured Actions environment" : "versioned migration fallback";
