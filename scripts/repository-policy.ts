@@ -12,7 +12,7 @@ export const repositoryCapabilities = [
 
 export type RepositoryCapability = (typeof repositoryCapabilities)[number];
 const canonicalPolicyFile = "policies/repository-access.json";
-const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const repositoryPattern = /^([A-Za-z0-9_.-]+)\/[A-Za-z0-9_.-]+$/;
 const ownerPattern = /^[A-Za-z0-9_.-]+$/;
 
 export type RepositoryPolicyContext = {
