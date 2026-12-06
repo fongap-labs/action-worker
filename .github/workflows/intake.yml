@@ -27,7 +27,7 @@ concurrency:
 jobs:
   pull-requests:
     environment:
-      name: governance-policy
+      name: admin-ops
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
@@ -119,7 +119,7 @@ jobs:
 
   main-ci:
     environment:
-      name: governance-policy
+      name: admin-ops
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
@@ -210,7 +210,7 @@ jobs:
 
   main-writes:
     environment:
-      name: governance-policy
+      name: admin-ops
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}

@@ -107,7 +107,7 @@ test("repository permissions use the configured policy with a versioned migratio
     const references = workflow.match(/vars\.AW_REPOSITORY_POLICY/g) ?? [];
     if (environmentBackedWorkflows.has(path)) {
       assert.ok(references.length > 0, path);
-      assert.match(workflow, /name: governance-policy/);
+      assert.match(workflow, /name: admin-ops/);
       assert.match(workflow, /AW_REPOSITORY_POLICY: \$\{\{ vars\.AW_REPOSITORY_POLICY \}\}/);
       environmentVariableReferences += references.length;
     } else {

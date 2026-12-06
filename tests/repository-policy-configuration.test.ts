@@ -53,7 +53,7 @@ test("policy-reading jobs use the restricted governance environment", async () =
   };
   for (const name of ["pull-requests", "main-ci", "main-writes"]) {
     assert.deepEqual(intake.jobs[name]?.environment, {
-      name: "governance-policy",
+      name: "admin-ops",
       deployment: false,
     });
     assert.equal(intake.jobs[name]?.env?.AW_REPOSITORY_POLICY, "${{ vars.AW_REPOSITORY_POLICY }}");
@@ -69,7 +69,7 @@ test("policy-reading jobs use the restricted governance environment", async () =
     >;
   };
   assert.deepEqual(centralCi.jobs.prepare?.environment, {
-    name: "governance-policy",
+    name: "admin-ops",
     deployment: false,
   });
   assert.equal(
