@@ -149,7 +149,7 @@ test("PR task and repository policy remain fail closed", () => {
   );
   assert.throws(
     () => validateRepositoryCapability("unknown", policy, "task"),
-    /Repository is not allowed for task\./
+    /Invalid repository\. Enter it as owner\/name\./
   );
   assert.throws(
     () => validateRepositoryCapability("other/repository", policy, "task"),
