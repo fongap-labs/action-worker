@@ -367,9 +367,7 @@ async function main(): Promise<void> {
       central_root: centralRoot,
     };
     console.log(
-      JSON.stringify(
-        verifyWindowsCommandFile(resolveWindowsCommand(manifest, roots), roots)
-      )
+      JSON.stringify(verifyWindowsCommandFile(resolveWindowsCommand(manifest, roots), roots))
     );
     return;
   }
