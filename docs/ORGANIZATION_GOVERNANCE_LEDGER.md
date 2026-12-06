@@ -1,0 +1,56 @@
+# 组织级治理重构台账
+
+更新时间：2026-12-06 18:06（Asia/Shanghai）
+状态：**进行中；全组织重构尚未完成。** 本台账只记录已取得的证据、正在执行的工作、阻塞项和未验收目标。
+
+## 当前摘要
+
+- Action Worker 中央治理 PR [#2350](https://github.com/fongap-labs/action-worker/pull/2350)、[#2351](https://github.com/fongap-labs/action-worker/pull/2351)、[#2353](https://github.com/fongap-labs/action-worker/pull/2353)、[#2354](https://github.com/fongap-labs/action-worker/pull/2354) 均已合并并通过各自门禁。
+- 九个受管分支的根指南迁移 PR 中，**6 个已合并、3 个仍开放**。Delta `dev` PR [#183](https://github.com/fongap-labs/delta/pull/183) 已在中央安全、Linux、Windows CI 和 `validate-merge-dev` 全绿后由治理工作流 squash 合并；Delta `next` PR [#184](https://github.com/fongap-labs/delta/pull/184) 也已合并。
+- Delta Suite #107、Plugins #628、App Source #248 仍待验证。Delta Suite 私有源码调用器升级 PR [#108](https://github.com/fongap-labs/delta-suite/pull/108) 单独开放，私有 Actions 运行被 GitHub 账单/支出限额阻止。
+- Plugins #628 的中央安全与 Linux 检查通过；Windows CI 在原运行及一次失败作业重跑中都失败。目标仓库为私有仓库，中央工作流隐藏详细测试输出，当前无法确认失败阶段，门禁保持失败。
+- 此台账不能证明完整组织审计、参数迁移、发布/部署验收或量化性能目标已完成。
+
+## 阶段台账
+
+| 阶段 | 状态 | 已核实结果 | 未完成的验收 |
+|---|---|---|---|
+| P0 全量审计与基线 | 部分完成 | 已列出 9 个受管仓库及当前分支/PR 状态。当前快照统计 Action Worker 38 个工作流、全组织 55 个工作流、32 个并发组、9 个定时任务；Action Worker 含 15/30 分钟轮询任务。 | 需核对组织及仓库 Variables/Secrets 的名称与作用域、Environments、原生分支保护、Actions 免费额度及真实用量。连接器缺少相应管理读取权限；CUA 无法激活已登录浏览器窗口。Secrets 值不读取。 |
+| P1 参数与动态发现 | 未完成 | Action Worker 已有 GitHub App 安装仓库清单发现及 `.github/execution-manifest.json` 执行能力声明。 | 中央授权、能力及发布/部署关系仍含仓库/产品映射；尚未完成统一参数解析、迁移审计或真实注入验证。 |
+| P2 Action Worker 核心 | 部分完成 | Intake、PR 幂等、签名门禁、集中 CI 与可信执行包已有实现；四个中央治理修复 PR 已合并。 | 中央治理引擎与 38 个工作流尚未完成整体收敛、依赖/权限审计、故障恢复演练或工作流数量优化。 |
+| P3 分支、CI、发布、任务治理 | 部分完成 | 根 Agent 入口、PR/提交规范、中央 CI 调用器已在多个仓库接入。 | 原生规则集受 GitHub Free 与管理权限限制；软件补偿不能替代平台强制保护。正式与 Beta 发布、npm 双渠道、部署回滚和任务状态恢复尚未完成全量实测。 |
+| P4 全组织迁移 | 进行中 | 6/9 个根指南分支 PR 已合并。 | Delta Suite #107、Plugins #628、App Source #248 未完成；私有 Actions 账单阻塞 Delta Suite #108 和 App Source 工作流。Plugins #628 仍有 Windows CI 失败。 |
+| P5 清理与稳定性验收 | 未开始完整验收 | 当前合并只覆盖所列治理变更。 | 废弃实现清理、隐私/安全全量回归、故障复现恢复、正式及 Beta 发布验证、性能与免费额度对比均未完成。 |
+
+## 已确认的架构冲突
+
+以下是当前代码中的待重构项，不表示已修复：
+
+- `policies/repository-access.json` 仍按仓库名维护权限 grant。
+- `policies/rulesets.json` 仍维护开发分支禁用仓库名单和 Plugins 合并队列试点名单。
+- `policies/ci-windows-routes.json` 仍包含仓库到 Windows 测试脚本的固定路由。
+- 任务密钥、部署密钥及 Beta 发布/部署目标策略仍有任务、产品或仓库级映射。
+- `docs/ARCHITECTURE_GOVERNANCE.md` 已要求名单与能力不进入中央源码，但当前策略尚未完全符合该边界。
+
+重构须将**动态发现与明确授权分离**，从可信仓库能力声明、平台权限及最小作用域凭据解析任务；未经授权不得因自动发现而取得写入、发布或部署权限。迁移过程中不能删除尚未被替代和验证的旧授权路径。
+
+## 外部阻塞与权限边界
+
+- Delta Suite 私有 Actions 最近运行返回 GitHub 账单或支出限额提示。需维护者在 GitHub 账户处理后，才能重跑 Delta Suite #107/#108。
+- App Source #248 的私有 Actions 同样需要可用的 GitHub Actions 额度后重跑。
+- 当前 GitHub 连接器不提供组织 Variables/Secrets、密钥名称、Environment 设置或 Actions 用量的管理读取权限；也不能读取需要 Admin 权限的规则集端点。
+- GitHub Free 下私有仓库原生保护能力有限。已观察到的中央软件门禁、审计与写入控制属于补偿措施，不等于合并前平台强制保护。
+- Plugins Windows CI 失败后的详细私有测试日志被中央执行器隐藏；目前只有失败结论，未将原因推断为产品缺陷或环境故障。
+
+## 尚未达成的量化目标
+
+工作流减少比例、无效 CI 降幅、CI 耗时下降、免费 Actions 额度、参数重复率、常规自动化率、治理可用性和故障复发率都**尚未建立可比较的完整前后数据**。不得宣称 0% 硬编码、100% 一致性、99% 自动化、99.99% 可用性或任何性能改善，直到统计口径、基线和真实证据齐备。
+
+## 下一步顺序
+
+1. 解除私有 Actions 账单阻塞，重新运行 Delta Suite 与 App Source 门禁；为 Plugins Windows CI 取得隐私范围内的失败阶段证据。
+2. 完成只读组织设置基线，特别是 Variables/Secrets 名称与作用域、Environments、原生保护及 Actions 用量；保持密钥值不可读、不可记录。
+3. 依据现有执行清单与 GitHub App 安装授权，设计并测试能力发现/授权合同；逐步替换固定仓库名单和静态路由，迁移验证前保留旧路径。
+4. 按信任域审计并收敛重复工作流、轮询、工具链安装及 CI 派发；每批变更用中央和目标仓库真实门禁验收。
+5. 完成发布/部署、私有任务恢复、故障重试与回滚的安全演练后，清理已验证退役的旧实现，并更新本台账中的实测数据。
+
