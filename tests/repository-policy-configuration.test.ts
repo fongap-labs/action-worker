@@ -15,34 +15,37 @@ test("configured repository policy is normalized and limited to the organization
   assert.equal(readConfiguredRepositoryPolicyText("  "), undefined);
 });
 
-test("configured repository policy rejects invalid JSON and schemas without echoing repository names", () => {
-  assert.throws(
-    () => readConfiguredRepositoryPolicyText("{"),
-    /AW_REPOSITORY_POLICY is invalid JSON/
-  );
-  assert.throws(
-    () =>
-      readConfiguredRepositoryPolicyText(
-        JSON.stringify({ "other/secret-fixture": ["pr"] })
-      ),
-    (error: unknown) => {
-      assert.match(String(error), /outside fongap-labs/);
-      assert.doesNotMatch(String(error), /secret-fixture/);
-      return true;
-    }
-  );
-  assert.throws(
-    () =>
-      readConfiguredRepositoryPolicyText(
-        JSON.stringify({ "fongap-labs/secret-fixture": ["admin"] })
-      ),
-    (error: unknown) => {
-      assert.match(String(error), /invalid schema/);
-      assert.doesNotMatch(String(error), /secret-fixture/);
-      return true;
-    }
-  );
-});
+test(
+  "configured repository policy rejects invalid JSON and schemas without echoing repository names",
+  () => {
+    assert.throws(
+      () => readConfiguredRepositoryPolicyText("{"),
+      /AW_REPOSITORY_POLICY is invalid JSON/
+    );
+    assert.throws(
+      () =>
+        readConfiguredRepositoryPolicyText(
+          JSON.stringify({ "other/secret-fixture": ["pr"] })
+        ),
+      (error: unknown) => {
+        assert.match(String(error), /outside fongap-labs/);
+        assert.doesNotMatch(String(error), /secret-fixture/);
+        return true;
+      }
+    );
+    assert.throws(
+      () =>
+        readConfiguredRepositoryPolicyText(
+          JSON.stringify({ "fongap-labs/secret-fixture": ["admin"] })
+        ),
+      (error: unknown) => {
+        assert.match(String(error), /invalid schema/);
+        assert.doesNotMatch(String(error), /secret-fixture/);
+        return true;
+      }
+    );
+  }
+);
 
 test("policy-reading jobs use the restricted governance environment", async () => {
   const intake = parse(await readFile(".github/workflows/intake.yml", "utf8")) as {
@@ -59,7 +62,10 @@ test("policy-reading jobs use the restricted governance environment", async () =
       name: "governance-policy",
       deployment: false,
     });
-    assert.equal(intake.jobs[name]?.env?.AW_REPOSITORY_POLICY, "${{ vars.AW_REPOSITORY_POLICY }}");
+    assert.equal(
+      intake.jobs[name]?.env?.AW_REPOSITORY_POLICY,
+      "${{ vars.AW_REPOSITORY_POLICY }}"
+    );
   }
 
   const centralCi = parse(

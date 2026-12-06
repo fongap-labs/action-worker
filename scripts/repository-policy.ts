@@ -176,7 +176,6 @@ export function intakeReadRepositoryNames(
   return [...new Set([controlName, ...policyRepositoryNames])].join(",");
 }
 
-
 async function main(): Promise<void> {
   const [command, first = "", second = ""] = process.argv.slice(2);
   const policy = JSON.parse(readRepositoryPolicyText()) as Record<string, RepositoryCapability[]>;
