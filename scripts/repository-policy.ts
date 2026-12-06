@@ -165,10 +165,7 @@ export function readRepositoryPolicyText(): string {
 
 const capabilitySet = new Set<string>(repositoryCapabilities);
 
-export function readConfiguredRepositoryPolicyText(
-  raw: string,
-  owner: string
-): string | undefined {
+export function readConfiguredRepositoryPolicyText(raw: string, owner: string): string | undefined {
   if (!raw.trim()) return undefined;
   if (!ownerPattern.test(owner)) {
     throw new CliError("::error::GitHub repository owner context is invalid.", 65);
