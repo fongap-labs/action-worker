@@ -55,6 +55,18 @@ assert.equal(
   'SERVER',
 );
 assert.equal(
+  classify('Mistral API error (401): insufficient_quota'),
+  'AUTH',
+);
+assert.equal(
+  classify('Mistral API error (403): insufficient_quota'),
+  'AUTH',
+);
+assert.equal(
+  classify('Mistral API error (413): insufficient_quota'),
+  'INVALID_REQUEST',
+);
+assert.equal(
   classify('Mistral API error (429): invalid_request_error'),
   'RATE_LIMIT',
 );
