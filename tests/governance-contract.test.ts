@@ -63,7 +63,7 @@ test("PR governance status binds its signed verdict to the current title", async
   assert.match(intake, /fingerprintPrefix !== expectedPrefix/);
 });
 
-test("repository permissions come only from the versioned access policy", async () => {
+test("repository permissions use the configured policy with a versioned migration fallback", async () => {
   const authority = await json("policies/repository-access.json");
   assert.equal(authority.schema_version, 1);
   assert.equal(authority.organization, "fongap-labs");
@@ -95,14 +95,26 @@ test("repository permissions come only from the versioned access policy", async 
     if (!Object.hasOwn(required, repository)) assert.deepEqual(capabilities, ["pr"]);
   }
   const loader = await text("scripts/repository-policy.ts");
+  assert.match(loader, /readConfiguredRepositoryPolicyText\(process\.env\.AW_REPOSITORY_POLICY/);
   assert.match(loader, /readFileSync\(canonicalPolicyFile, "utf8"\)/);
   const workflowPaths = (await readdir(".github/workflows")).filter((path) =>
     path.endsWith(".yml")
   );
+  const environmentBackedWorkflows = new Set(["central-ci-dispatch.yml", "intake.yml"]);
+  let environmentVariableReferences = 0;
   for (const path of workflowPaths) {
     const workflow = await text(`.github/workflows/${path}`);
-    assert.doesNotMatch(workflow, /vars\.AW_REPOSITORY_POLICY/, path);
+    const references = workflow.match(/vars\.AW_REPOSITORY_POLICY/g) ?? [];
+    if (environmentBackedWorkflows.has(path)) {
+      assert.ok(references.length > 0, path);
+      assert.match(workflow, /name: governance-policy/);
+      assert.match(workflow, /AW_REPOSITORY_POLICY: \$\{\{ vars\.AW_REPOSITORY_POLICY \}\}/);
+      environmentVariableReferences += references.length;
+    } else {
+      assert.equal(references.length, 0, path);
+    }
   }
+  assert.equal(environmentVariableReferences, 4);
 });
 
 test("governance files and TypeScript control entries exist", async () => {

@@ -13,10 +13,8 @@ export const repositoryCapabilities = [
 export type RepositoryCapability = (typeof repositoryCapabilities)[number];
 const canonicalPolicyFile = "policies/repository-access.json";
 
-/** The versioned policy is authoritative: GitHub Actions variables cannot grant privileges. */
+/** Read the trusted environment policy first; the versioned file remains a migration fallback. */
 export function readRepositoryPolicyText(): string {
-  // Test fixtures may supply synthetic repository identities only under Node's
-  // test runner. Production jobs never accept environment-based grants.
   const fixture = process.env.NODE_TEST_CONTEXT ? process.env.AW_REPOSITORY_POLICY : "";
   if (fixture) {
     let value: unknown;
@@ -27,6 +25,9 @@ export function readRepositoryPolicyText(): string {
     }
     return JSON.stringify(parseRepositoryPolicy(value));
   }
+  const configured = readConfiguredRepositoryPolicyText(process.env.AW_REPOSITORY_POLICY ?? "");
+  if (configured) return configured;
+
   const raw = readFileSync(canonicalPolicyFile, "utf8");
   let data: unknown;
   try {
@@ -51,6 +52,31 @@ export function readRepositoryPolicyText(): string {
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const capabilitySet = new Set<string>(repositoryCapabilities);
+
+export function readConfiguredRepositoryPolicyText(raw: string): string | undefined {
+  if (!raw.trim()) return undefined;
+
+  let value: unknown;
+  try {
+    value = JSON.parse(raw) as unknown;
+  } catch {
+    throw new CliError("::error::AW_REPOSITORY_POLICY is invalid JSON.", 65);
+  }
+
+  let policy: Record<string, RepositoryCapability[]>;
+  try {
+    policy = parseRepositoryPolicy(value);
+  } catch {
+    throw new CliError("::error::AW_REPOSITORY_POLICY has an invalid schema.", 65);
+  }
+  if (Object.keys(policy).some((repository) => !repository.startsWith("fongap-labs/"))) {
+    throw new CliError(
+      "::error::AW_REPOSITORY_POLICY contains a repository outside fongap-labs.",
+      65
+    );
+  }
+  return JSON.stringify(policy);
+}
 
 export function parseRepositoryPolicy(value: unknown): Record<string, RepositoryCapability[]> {
   if (!isJsonRecord(value) || Object.keys(value).length === 0) {
@@ -120,19 +146,11 @@ export function validateRepositoryCapability(
   capability: RepositoryCapability
 ): void {
   if (!repositoryPattern.test(repository)) {
-    const suggestions = suggestRepositories(value, repository);
-    throw new CliError(
-      `::error::Invalid repository: ${repository}. Enter it as owner/name${suggestions.length > 0 ? `, for example ${suggestions.join(" or ")}` : ""}.`,
-      64
-    );
+    throw new CliError("::error::Invalid repository. Enter it as owner/name.", 64);
   }
   const policy = parseRepositoryPolicy(value);
   if (!policy[repository]?.includes(capability)) {
-    const allowed = repositoriesForCapability(policy, capability);
-    throw new CliError(
-      `::error::Repository is not allowed for ${capability}: ${repository}. Repositories with this capability: ${allowed.join(", ") || "none"}.`,
-      77
-    );
+    throw new CliError(`::error::Repository is not allowed for ${capability}.`, 77);
   }
 }
 
@@ -158,17 +176,6 @@ export function intakeReadRepositoryNames(
   return [...new Set([controlName, ...policyRepositoryNames])].join(",");
 }
 
-/** Policy entries whose name part equals what was typed, so a bare name can be corrected. */
-function suggestRepositories(value: unknown, typed: string): string[] {
-  if (!isJsonRecord(value)) {
-    return [];
-  }
-  const wanted = typed.toLowerCase();
-  return Object.keys(value)
-    .filter((name) => name.split("/")[1]?.toLowerCase() === wanted)
-    .sort();
-}
-
 async function main(): Promise<void> {
   const [command, first = "", second = ""] = process.argv.slice(2);
   const policy = JSON.parse(readRepositoryPolicyText()) as Record<string, RepositoryCapability[]>;
@@ -186,7 +193,7 @@ async function main(): Promise<void> {
       const [owner = "", name = ""] = repository.split("/");
       if (!controlOwner || owner.toLowerCase() !== controlOwner.toLowerCase() || !name) {
         throw new CliError(
-          `::error::GitHub App repository scope must stay within ${controlOwner || "the control owner"}: ${repository}.`,
+          `::error::GitHub App repository scope must stay within ${controlOwner || "the control owner"}.`,
           77
         );
       }

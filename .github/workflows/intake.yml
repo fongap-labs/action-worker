@@ -26,6 +26,11 @@ concurrency:
 
 jobs:
   pull-requests:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     if: github.event_name != 'workflow_run'
     # Control policy changes can unblock an unchanged business PR head.
     name: Pull requests
@@ -113,6 +118,11 @@ jobs:
         run: node scripts/intake-open-prs.ts
 
   main-ci:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     if: github.event_name != 'workflow_run'
     name: Main CI
     runs-on: ubuntu-24.04
@@ -199,6 +209,11 @@ jobs:
         run: node scripts/intake-main-ci.ts
 
   main-writes:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     if: github.event_name != 'workflow_run'
     name: Main write audit
     runs-on: ubuntu-24.04
