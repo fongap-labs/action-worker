@@ -408,7 +408,7 @@ test("private docs CI permits adding and editing the repository agent context", 
     verifyPrivateDocsTrees(
       base,
       added,
-      ["A\\tAGENT_CONTEXT.md", "M\\tCHANGELOG.md"],
+      ["A\tAGENT_CONTEXT.md", "M\tCHANGELOG.md"],
       bridgeSha,
       false
     )
@@ -419,7 +419,7 @@ test("private docs CI permits adding and editing the repository agent context", 
     verifyPrivateDocsTrees(
       added,
       [...base, updatedContext],
-      ["M\\tAGENT_CONTEXT.md", "M\\tCHANGELOG.md"],
+      ["M\tAGENT_CONTEXT.md", "M\tCHANGELOG.md"],
       bridgeSha,
       false
     )
@@ -429,7 +429,7 @@ test("private docs CI permits adding and editing the repository agent context", 
       verifyPrivateDocsTrees(
         base,
         added,
-        ["A\\tsrc/index.ts", "M\\tCHANGELOG.md"],
+        ["A\tsrc/index.ts", "M\tCHANGELOG.md"],
         bridgeSha,
         false
       ),
