@@ -7,14 +7,14 @@ import {
 } from "../scripts/governance-failure-recovery.ts";
 
 describe("Governance Failure Recovery", () => {
-  test("analyzeFailure extracts error signature", () => {
+  test("Extracts error signatures", () => {
     const fingerprint = analyzeFailure("line1\nError: something went wrong\nline3\nFail: bad\n");
     assert.ok(fingerprint.error_signature.includes("Error:"));
     assert.ok(fingerprint.error_signature.includes("Fail:"));
     assert.strictEqual(fingerprint.occurrence_count, 1);
   });
 
-  test("diagnoseFailure matches known patterns", () => {
+  test("Matches known failures", () => {
     const permission = diagnoseFailure({
       workflow: "",
       job: "",
@@ -25,7 +25,7 @@ describe("Governance Failure Recovery", () => {
     assert.strictEqual(permission?.type, "fix_permission");
   });
 
-  test("buildRecoveryPlan limits retries", () => {
+  test("Limits recovery retries", () => {
     const fingerprint = {
       workflow: "",
       job: "",

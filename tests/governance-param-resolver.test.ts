@@ -17,24 +17,24 @@ describe("Governance Parameter Resolver Engine", () => {
     missing_required: [],
   };
 
-  test("getParameter returns value or default", () => {
+  test("Reads values and defaults", () => {
     assert.strictEqual(getParameter(params, "A"), "1");
     assert.strictEqual(getParameter(params, "C", "default"), "default");
     assert.strictEqual(getParameter(params, "C"), undefined);
   });
 
-  test("requireParameter throws when missing", () => {
+  test("Rejects missing parameters", () => {
     assert.strictEqual(requireParameter(params, "A"), "1");
     assert.throws(() => requireParameter(params, "MISSING"), /Required parameter is missing/);
   });
 
-  test("buildEnvMap prefixes correctly", () => {
+  test("Prefixes environment keys", () => {
     const env = buildEnvMap(params, "AW_");
     assert.strictEqual(env.AW_A, "1");
     assert.strictEqual(env.AW_B, "true");
   });
 
-  test("validateParameterType works", () => {
+  test("Checks parameter types", () => {
     assert.ok(validateParameterType("hello", "string"));
     assert.ok(validateParameterType("42", "number"));
     assert.ok(!validateParameterType("not-a-number", "number"));

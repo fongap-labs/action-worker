@@ -36,12 +36,12 @@ const manifest = {
 
 function job(output: { jobs: ExecutionJob[] }, index = 0): ExecutionJob {
   const selected = output.jobs[index];
-  if (!selected) throw new Error("Test fixture did not declare a job.");
+  if (!selected) throw new Error("Missing test job.");
   return selected;
 }
 
 describe("Governance Operation Scheduler", () => {
-  test("schedules CI operation", () => {
+  test("Schedules CI jobs", () => {
     const input = buildSchedulerInput({
       request_id: "r1",
       repository: "o/a",
@@ -57,7 +57,7 @@ describe("Governance Operation Scheduler", () => {
     assert.match(output.deduplication_key, /^[a-f0-9]{64}$/);
   });
 
-  test("schedules deploy from the manifest", () => {
+  test("Schedules manifest deploy jobs", () => {
     const input = buildSchedulerInput({
       request_id: "r2",
       repository: "o/b",
