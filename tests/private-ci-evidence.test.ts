@@ -728,7 +728,9 @@ test("private source CI caller template pin is approved for the repaired worker"
     approved_workflows: { path: string; sha256: string }[];
   };
   const workerSha = "ed81d15325c5b8bce2a8faed04c54a928e04eb22";
-  const digest = createHash("sha256").update(template.replace(/\\r\\n/g, "\\n")).digest("hex");
+  const digest = createHash("sha256")
+    .update(template.replace(/\\r\\n/g, "\\n"))
+    .digest("hex");
 
   assert.ok(template.includes("private-source-ci.yml@" + workerSha));
   assert.ok(template.includes("action_worker_sha: " + workerSha));

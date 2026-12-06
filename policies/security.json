@@ -1,8 +1,6 @@
 {
   "schema_version": 3,
-  "path_allow_patterns": [
-    "(^|/)\\.env\\.(?:example|sample|template|variables)$"
-  ],
+  "path_allow_patterns": ["(^|/)\\.env\\.(?:example|sample|template|variables)$"],
   "forbidden_path_patterns": [
     "(^|/)\\.env$",
     "(^|/)\\.env\\.(?:local|production|prod|staging|stage|development|dev)$",
@@ -21,93 +19,62 @@
     {
       "name": "private-key",
       "pattern": "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
-      "prefilter": [
-        "-----BEGIN"
-      ]
+      "prefilter": ["-----BEGIN"]
     },
     {
       "name": "github-token",
       "pattern": "(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})",
-      "prefilter": [
-        "github_pat_",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_"
-      ]
+      "prefilter": ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
     },
     {
       "name": "aws-access-key",
       "pattern": "(?:AKIA|ASIA)[0-9A-Z]{16}",
-      "prefilter": [
-        "AKIA",
-        "ASIA"
-      ]
+      "prefilter": ["AKIA", "ASIA"]
     },
     {
       "name": "google-api-key",
       "pattern": "AIza[0-9A-Za-z_-]{35}",
-      "prefilter": [
-        "AIza"
-      ]
+      "prefilter": ["AIza"]
     },
     {
       "name": "slack-token",
       "pattern": "xox[baprs]-[A-Za-z0-9-]{20,}",
-      "prefilter": [
-        "xox"
-      ]
+      "prefilter": ["xox"]
     },
     {
       "name": "stripe-live-key",
       "pattern": "(?:sk|rk)_live_[A-Za-z0-9]{16,}",
-      "prefilter": [
-        "sk_live_",
-        "rk_live_"
-      ]
+      "prefilter": ["sk_live_", "rk_live_"]
     },
     {
       "name": "openai-anthropic-key",
       "pattern": "\\bsk-(?:ant-[A-Za-z0-9_-]{20,}|(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})",
-      "prefilter": [
-        "sk-"
-      ]
+      "prefilter": ["sk-"]
     },
     {
       "name": "nvidia-api-key",
       "pattern": "\\bnvapi-[A-Za-z0-9_-]{20,}",
-      "prefilter": [
-        "nvapi-"
-      ]
+      "prefilter": ["nvapi-"]
     },
     {
       "name": "huggingface-token",
       "pattern": "\\bhf_[A-Za-z0-9]{30,}",
-      "prefilter": [
-        "hf_"
-      ]
+      "prefilter": ["hf_"]
     },
     {
       "name": "tailscale-auth-key",
       "pattern": "\\btskey-[A-Za-z0-9-]{20,}",
-      "prefilter": [
-        "tskey-"
-      ]
+      "prefilter": ["tskey-"]
     },
     {
       "name": "cloudflare-api-token",
       "pattern": "CLOUDFLARE_API_TOKEN\\s*[:=]\\s*[\"']?[A-Za-z0-9_-]{30,}",
-      "prefilter": [
-        "CLOUDFLARE_API_TOKEN"
-      ]
+      "prefilter": ["CLOUDFLARE_API_TOKEN"]
     },
     {
       "name": "jwt",
       "pattern": "eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
-      "prefilter": [
-        "eyJ"
-      ]
+      "prefilter": ["eyJ"]
     }
   ],
   "secret_allowlist": [
@@ -136,13 +103,7 @@
     }
   ],
   "require_pinned_actions": true,
-  "path_terms": [
-    "secret",
-    "token",
-    "auth",
-    "permission",
-    "credential"
-  ],
+  "path_terms": ["secret", "token", "auth", "permission", "credential"],
   "approved_workflows": [
     {
       "path": ".github/workflows/notify-action-worker.yml",
@@ -197,32 +158,22 @@
     {
       "name": "email-address",
       "pattern": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
-      "prefilter": [
-        "@"
-      ]
+      "prefilter": ["@"]
     },
     {
       "name": "unix-home-path",
       "pattern": "/(?:home|Users)/[A-Za-z0-9._-]+(?:/[^\\s\"'<>]*)?",
-      "prefilter": [
-        "/home/",
-        "/Users/"
-      ]
+      "prefilter": ["/home/", "/Users/"]
     },
     {
       "name": "windows-home-path",
       "pattern": "[A-Za-z]:\\\\(?:Users|Documents and Settings)\\\\[^\\s\"'<>]+",
-      "prefilter": [
-        ":\\Users\\",
-        ":\\Documents and Settings\\"
-      ]
+      "prefilter": [":\\Users\\", ":\\Documents and Settings\\"]
     },
     {
       "name": "local-file-uri",
       "pattern": "file:///(?:[A-Za-z]:/|home/|Users/)[^\\s\"'<>]+",
-      "prefilter": [
-        "file:///"
-      ]
+      "prefilter": ["file:///"]
     }
   ],
   "artifact_context_allowlist": [
@@ -277,9 +228,7 @@
       "source": "Electron v44.11.5 Windows x64 official release",
       "distribution_sha256": "2938040ee81382bb8a99954425a316fee17f23d55f5be0ef413275f7e793c8af",
       "reason": "Exact public upstream native-runtime context from the verified official distribution. Kept to preserve the official runtime binary; any changed or additional context remains blocking.",
-      "context_sha256": [
-        "42f3313baad38870afe6007152fce635446875314f1bfc8b9959b90925fdd927"
-      ]
+      "context_sha256": ["42f3313baad38870afe6007152fce635446875314f1bfc8b9959b90925fdd927"]
     },
     {
       "rule": "aws-access-key",
@@ -380,9 +329,7 @@
       "source": "python-build-standalone CPython 3.12.14 official Windows x64 release",
       "distribution_sha256": "7c45c9622400d578709a9b2cddbe8124cc21d382409d9f13406d706d28e31b14",
       "reason": "Exact public upstream native-runtime context from the verified official distribution. Kept to preserve the official runtime binary; any changed or additional context remains blocking.",
-      "context_sha256": [
-        "2065a05fbb20aed94c1f12a9e85dfaf2fd8cc88655c5e6f3e967d48438ed68ca"
-      ]
+      "context_sha256": ["2065a05fbb20aed94c1f12a9e85dfaf2fd8cc88655c5e6f3e967d48438ed68ca"]
     },
     {
       "rule": "privacy-windows-home-path",
@@ -530,18 +477,14 @@
       "source": "LibreOffice kit 0.2.3 official Windows x64 runtime executable (pnpm lock integrity verified)",
       "distribution_sha256": "c9597966fe8db459e2d1cc0fefe5c070f10957349c4dd3daab211219eb75f933",
       "reason": "The exact marker is followed by no key body and is not a private key. Preserve the unchanged runtime; approve only this exact marker context in this exact binary digest.",
-      "context_sha256": [
-        "44d6a37a5d73258e0bacc92e715f3b4afe39317a046d67efd1ede4293cff76f3"
-      ]
+      "context_sha256": ["44d6a37a5d73258e0bacc92e715f3b4afe39317a046d67efd1ede4293cff76f3"]
     },
     {
       "rule": "privacy-email-address",
       "source": "sharp 0.35.5 official @img/sharp-win32-x64 bundled libvips runtime library (pnpm lock integrity verified)",
       "distribution_sha256": "06dab07cc386748513337a31672b1d5269fbc770a14ff403080575665bf0813f",
       "reason": "Public upstream bug-report address embedded in the pinned libvips runtime library, not Delta build or user metadata. Preserve the unchanged runtime; approve only this exact context in this exact binary digest.",
-      "context_sha256": [
-        "96bd508a2a139ba6ae08446de36a9c4f54b3f75b56052634e3e9bf50ef271a52"
-      ]
+      "context_sha256": ["96bd508a2a139ba6ae08446de36a9c4f54b3f75b56052634e3e9bf50ef271a52"]
     },
     {
       "rule": "privacy-email-address",
@@ -561,18 +504,14 @@
       "source": "lxml 6.1.3 official cp312 win_amd64 wheel etree extension module (primary-runtime lock sha256 verified)",
       "distribution_sha256": "b42ee5cb764ab38afb290d5aa62fa4c81ee0bdbe09b1bf06d906b02d9a56e170",
       "reason": "Compiled machine-code bytes in the pinned upstream extension module that happen to match the email pattern; not an address and not Delta build or user metadata. Preserve the unchanged module; approve only this exact context in this exact binary digest.",
-      "context_sha256": [
-        "75d4c04ed650b447f56b4c4dd22564622dacc53ec62f63f6ad3fd252fda65947"
-      ]
+      "context_sha256": ["75d4c04ed650b447f56b4c4dd22564622dacc53ec62f63f6ad3fd252fda65947"]
     },
     {
       "rule": "privacy-email-address",
       "source": "lxml 6.1.3 official cp312 win_amd64 wheel objectify extension module (primary-runtime lock sha256 verified)",
       "distribution_sha256": "5b982fc392ca4873adf97eb6c22df0b76402be9bae680e441ce99ea9723ff790",
       "reason": "Compiled machine-code bytes in the pinned upstream extension module that happen to match the email pattern; not an address and not Delta build or user metadata. Preserve the unchanged module; approve only this exact context in this exact binary digest.",
-      "context_sha256": [
-        "75d4c04ed650b447f56b4c4dd22564622dacc53ec62f63f6ad3fd252fda65947"
-      ]
+      "context_sha256": ["75d4c04ed650b447f56b4c4dd22564622dacc53ec62f63f6ad3fd252fda65947"]
     }
   ]
 }
