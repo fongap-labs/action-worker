@@ -337,10 +337,15 @@ test("ported governance rules are present in the machine-read skills", async () 
   }
 });
 
-test("composeAgentPrompt concatenates AGENTS.md and skill files", async () => {
+test("composeAgentPrompt concatenates governance policy and skill files", async () => {
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-test-"));
   try {
-    await writeFile(join(tmpRoot, "AGENTS.md"), "# Governance Entry\n\nFollow these rules.");
+    await mkdir(join(tmpRoot, "docs"));
+    await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
+    await writeFile(
+      join(tmpRoot, "docs", "AGENT_POLICY.md"),
+      "# 智能体规范\n\n## 通用规则\n\nFollow these rules.\n\n## 分支规则\n\n- Follow branch policy.\n\n## 仓库规则\n\nLocal context only."
+    );
     await writeFile(join(tmpRoot, "CLAUDE.md"), "Redirect only.");
     await writeSkill(
       tmpRoot,
