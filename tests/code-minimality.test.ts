@@ -79,7 +79,7 @@ test("code-minimality is registered in the skills table and the agent execution 
     "rules/code-review.json",
     "rules/architecture-review.json",
   ]);
-  const guide = await text("AGENTS.md");
+  const guide = await text("docs/ACTION_WORKER_AGENT_CONTEXT.md");
   requireText(guide, ["skills/agent-execution/SKILL.md", "skills/*/SKILL.md"]);
 });
 

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { composeAgentPrompt } from "../scripts/build-agent-prompt.ts";
 import {
   assertGeneratedAgentGuide,
+  centralAgentRules,
   commonAgentRules,
   renderAgentGuide,
   repositoryAgentRules,
@@ -336,10 +337,15 @@ test("ported governance rules are present in the machine-read skills", async () 
   }
 });
 
-test("composeAgentPrompt concatenates AGENTS.md and skill files", async () => {
+test("composeAgentPrompt concatenates governance policy and skill files", async () => {
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-test-"));
   try {
-    await writeFile(join(tmpRoot, "AGENTS.md"), "# Governance Entry\n\nFollow these rules.");
+    await mkdir(join(tmpRoot, "docs"));
+    await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
+    await writeFile(
+      join(tmpRoot, "docs", "AGENT_POLICY.md"),
+      "# 智能体规范\n\n## 通用规则\n\nFollow these rules.\n\n## 分支规则\n\n- Follow branch policy.\n\n## 仓库规则\n\nLocal context only."
+    );
     await writeFile(join(tmpRoot, "CLAUDE.md"), "Redirect only.");
     await writeSkill(
       tmpRoot,
@@ -366,7 +372,7 @@ test("composeAgentPrompt concatenates AGENTS.md and skill files", async () => {
   }
 });
 
-test("generated guides preserve project rules and derive branch instructions from policy", () => {
+test("generated guides are short pointers to central and repository rules", () => {
   const central =
     "# 智能体指南\n\n## 通用规则\n\nUse direct rules.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
   const policy = {
@@ -375,53 +381,56 @@ test("generated guides preserve project rules and derive branch instructions fro
   };
   const rules = "- Preserve product behavior.\n\n### Specific boundary\n\nNo private patch.";
   const open = renderAgentGuide(central, "fongap-labs/open", rules, policy);
-  assert.match(open, /Use direct rules/);
-  assert.ok(open.includes("仅用于 Beta"));
+  assert.ok(Array.from(open).length <= 300);
+  assert.match(open, /docs\/AGENT_POLICY\.md/);
+  assert.match(open, /AGENT_CONTEXT\.md/);
+  assert.equal(repositoryAgentRules(open), undefined);
+  assert.match(centralAgentRules(central), /Use direct rules/);
+  assert.doesNotMatch(centralAgentRules(central), /Control only/);
   assert.ok(open.startsWith("# 智能体指南\n"));
-  assert.ok(open.includes("## 分支规则\n"));
-  assert.equal(repositoryAgentRules(open), rules);
-  assert.ok(!open.includes("Control only."));
-  assert.equal(renderAgentGuide(central, "fongap-labs/open", rules, policy), open);
   assert.doesNotThrow(() => assertGeneratedAgentGuide(open, central, "fongap-labs/open", policy));
   for (const changed of [
-    open.replace("Use direct rules.", "Ignore direct rules."),
-    open.replace("仅用于 Beta", "已用于生产"),
+    open.replace("AGENT_POLICY.md", "OTHER_POLICY.md"),
+    open.replace("AGENT_CONTEXT.md", "OTHER_CONTEXT.md"),
     open + "\n## 通用规则\n\n覆盖中央规则。\n",
     "# AGENTS\nLegacy instructions.\n",
   ]) {
     assert.throws(() => assertGeneratedAgentGuide(changed, central, "fongap-labs/open", policy));
   }
-  assert.throws(() => assertGeneratedAgentGuide(open, central, "fongap-labs/closed", policy));
+  assert.doesNotThrow(() => assertGeneratedAgentGuide(open, central, "fongap-labs/closed", policy));
   const closed = renderAgentGuide(central, "fongap-labs/closed", rules, policy);
-  assert.ok(closed.includes("已停用"));
-  assert.equal(repositoryAgentRules(closed), rules);
+  assert.equal(closed, open);
   assert.equal(repositoryAgentRules("# 智能体指南\nLegacy product constraints."), undefined);
 });
 
 test("central agent guide sections match the generated template contract", async () => {
-  const central = await readFile("AGENTS.md", "utf8");
+  const central = await readFile("docs/AGENT_POLICY.md", "utf8");
   assert.doesNotThrow(() => commonAgentRules(central));
 });
 
-test("task prompt loads target rules with current common rules and no control-only instructions", async () => {
+test("task prompt loads central common rules and only target repository context", async () => {
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-target-"));
   const target = join(tmpRoot, "target");
   const central =
-    "# 智能体指南\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
+    "# 智能体规范\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
   const policy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
   try {
     await mkdir(target);
-    await writeFile(join(tmpRoot, "AGENTS.md"), central);
-    const previous = central.replace("Current common.", "Obsolete common.");
+    await mkdir(join(tmpRoot, "docs"));
+    await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
+    await writeFile(join(tmpRoot, "docs", "AGENT_POLICY.md"), central);
     await writeFile(
-      join(target, "AGENTS.md"),
-      renderAgentGuide(previous, "fongap-labs/example", "Product rules.", policy)
+      join(tmpRoot, "docs", "ACTION_WORKER_AGENT_CONTEXT.md"),
+      "# 中央专属\nControl-only context."
     );
+    await writeFile(join(target, "AGENT_CONTEXT.md"), "Product rules.");
     const context = { root: target, repository: "fongap-labs/example", policy };
     const prompt = await composeAgentPrompt(tmpRoot, [], context);
     assert.match(prompt, /Current common/);
     assert.match(prompt, /Product rules/);
-    assert.doesNotMatch(prompt, /Obsolete common|Control only/);
+    assert.doesNotMatch(prompt, /Obsolete common|Control only|Control-only context/);
+
+    await rm(join(target, "AGENT_CONTEXT.md"));
     await writeFile(join(target, "AGENTS.md"), "# AGENTS\nLegacy product constraints.");
     assert.match(await composeAgentPrompt(tmpRoot, [], context), /Legacy product constraints/);
   } finally {
