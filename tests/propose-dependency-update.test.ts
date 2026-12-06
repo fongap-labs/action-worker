@@ -274,29 +274,46 @@ test("known compatibility declarations require review after expiry rather than a
   }
 });
 
-test("agent guide proposals preserve project rules and change only drifted generated guides", () => {
+test("agent guide migration keeps local rules outside the short entrypoint", () => {
   const central =
-    "# 智能体指南\n\n## 通用规则\n\nCurrent rules.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl.";
+    "# 智能体指南\n\n## 通用规则\n\nCurrent rules.\n\n## 分支规则\n\n- Central branch rules.\n\n## 仓库规则\n\nControl.";
   const branchPolicy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
   const rules = "- Product boundary.";
-  const previous = renderAgentGuide(
-    central.replace("Current rules.", "Old rules."),
-    repo,
-    rules,
-    branchPolicy
-  );
+  const previous = central.replace("Current rules.", "Old rules.").replace("Control.", rules);
   const files = new Map([
     ["AGENTS.md", previous],
     ["CHANGELOG.md", record],
   ]);
   const changes = buildAgentGuideProposal(central, repo, files, branchPolicy);
+  assert.ok(changes);
   assert.deepEqual(
-    changes?.map((change) => change.path),
-    ["AGENTS.md", "CHANGELOG.md"]
+    changes.map((change) => change.path).sort(),
+    ["AGENT_CONTEXT.md", "AGENTS.md", "CHANGELOG.md"].sort()
   );
-  assert.equal(changes?.[0]?.content, renderAgentGuide(central, repo, rules, branchPolicy));
-  for (const change of changes ?? []) files.set(change.path, change.content);
+  const guide = changes.find((change) => change.path === "AGENTS.md")?.content ?? "";
+  const context = changes.find((change) => change.path === "AGENT_CONTEXT.md")?.content ?? "";
+  assert.ok(Array.from(guide).length <= 300);
+  assert.equal(context, rules);
+  for (const change of changes) files.set(change.path, change.content);
   assert.deepEqual(buildAgentGuideProposal(central, repo, files, branchPolicy), []);
-  files.set("AGENTS.md", "# AGENTS\nLegacy rules.");
-  assert.equal(buildAgentGuideProposal(central, repo, files, branchPolicy), undefined);
+
+  const legacy = new Map([
+    ["AGENTS.md", "# AGENTS\nLegacy rules."],
+    ["CHANGELOG.md", record],
+  ]);
+  const legacyChanges = buildAgentGuideProposal(central, repo, legacy, branchPolicy);
+  assert.ok(legacyChanges);
+  assert.equal(
+    legacyChanges.find((change) => change.path === "AGENT_CONTEXT.md")?.content,
+    "# AGENTS\nLegacy rules."
+  );
+  assert.ok(
+    Array.from(legacyChanges.find((change) => change.path === "AGENTS.md")?.content ?? "").length <=
+      300
+  );
+});
+
+test("root AGENTS.md remains a short entrypoint", () => {
+  const guide = readFileSync("AGENTS.md", "utf8");
+  assert.ok(Array.from(guide).length <= 300);
 });

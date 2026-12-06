@@ -62,6 +62,16 @@ export function repositoryAgentRules(guide: string): string | undefined {
   return normalized.slice(repository + repositoryHeading.length).trim() || undefined;
 }
 
+export function agentGuideCharacterCount(guide: string): number {
+  return Array.from(guide).length;
+}
+
+const agentGuideCharacterLimit = 300;
+const downstreamAgentGuide =
+  "# 智能体指南\n" +
+  "请先阅读中央规范：https://github.com/fongap-labs/action-worker/blob/main/docs/AGENT_POLICY.md\n" +
+  "再阅读本仓库 AGENT_CONTEXT.md；冲突以中央规范为准。保护分支走 PR；接口、注释及日志用英文，维护文档用简体中文；验证后如实报告，禁止泄露凭据。\n";
+
 export function renderAgentGuide(
   centralGuide: string,
   repository: string,
@@ -71,20 +81,12 @@ export function renderAgentGuide(
   if (!repositoryPattern.test(repository) || !projectRules.trim()) {
     throw new CliError("Repository identity and explicit project rules are required.", 65);
   }
-  const branchRules = isDevEnabled(policy, repository)
-    ? "`main` 是稳定生产分支；`dev` 仅用于 Beta。`dev` 存在且启用时，只以 `dev` 开发并提交 PR；仅通过经授权的 `dev` 到 `main` 同步 PR 发布。"
-    : "`dev` 已停用。仅当 `dev` 不存在时才能以 `main` 为 PR 目标；若发现 `dev`，停止并交由维护者确认。不得初始化、向 `dev` 提交、从 `dev` 发布或部署。";
-  return (
-    [
-      agentGuideHeading,
-      commonHeading + "\n" + commonAgentRules(centralGuide),
-      branchHeading + "\n- " + branchRules,
-      repositoryHeading + "\n" + projectRules.trim(),
-      "",
-    ]
-      .join("\n\n")
-      .trimEnd() + "\n"
-  );
+  commonAgentRules(centralGuide);
+  isDevEnabled(policy, repository);
+  if (agentGuideCharacterCount(downstreamAgentGuide) > agentGuideCharacterLimit) {
+    throw new CliError("Generated AGENTS.md exceeds the character limit.", 65);
+  }
+  return downstreamAgentGuide;
 }
 
 export function assertGeneratedAgentGuide(
@@ -93,15 +95,11 @@ export function assertGeneratedAgentGuide(
   repository: string,
   policy: unknown
 ): void {
-  const rules = repositoryAgentRules(guide);
   if (
-    rules === undefined ||
-    [commonHeading, branchHeading, repositoryHeading].some((heading) =>
-      rules.includes(heading.trim())
-    ) ||
-    guide !== renderAgentGuide(centralGuide, repository, rules, policy)
+    agentGuideCharacterCount(guide) > agentGuideCharacterLimit ||
+    guide !== renderAgentGuide(centralGuide, repository, "AGENT_CONTEXT.md", policy)
   ) {
-    throw new CliError("AGENTS.md must preserve generated central and branch rules.", 65);
+    throw new CliError("AGENTS.md must be the compact centrally generated entrypoint.", 65);
   }
 }
 
@@ -141,6 +139,16 @@ export async function validateAgentGuideChange(
     "utf8"
   );
   assertGeneratedAgentGuide(guide, centralGuide, repository, policy);
+  const contextEntry = await runText("git", ["ls-tree", head, "--", "AGENT_CONTEXT.md"], {
+    cwd: root,
+  });
+  if (!/^100644 blob [a-f0-9]{40}\tAGENT_CONTEXT\.md$/.test(contextEntry)) {
+    throw new CliError("AGENT_CONTEXT.md must preserve repository-specific rules.", 65);
+  }
+  const context = (
+    await runCommand("git", ["show", head + ":AGENT_CONTEXT.md"], { cwd: root })
+  ).toString("utf8");
+  if (!context.trim()) throw new CliError("AGENT_CONTEXT.md cannot be empty.", 65);
 }
 
 type AuditState = "current" | "drifted" | "migration" | "missing" | "absent" | "incomplete";
@@ -169,14 +177,13 @@ export async function auditAgentGuides(
       counts.incomplete++;
       continue;
     }
-    for (const branch of ["main", "dev"]) {
-      if (branch === "dev" && !isDevEnabled(branchPolicy, repository)) continue;
+    for (const branch of ["main", "dev", "next"]) {
       let state: AuditState = "incomplete";
       try {
         const prefix = "repos/" + repository;
         const path = prefix + "/branches/" + branch;
         const snapshot = await getGithubJsonIfExists(path, (key) => reader.get(key));
-        if (snapshot === undefined && branch === "dev") {
+        if (snapshot === undefined && branch !== "main") {
           counts.absent++;
           continue;
         }
@@ -187,27 +194,53 @@ export async function auditAgentGuides(
           throw new Error("Incomplete root tree.");
         }
         const entry = tree.tree.find((value) => isJsonRecord(value) && value.path === "AGENTS.md");
+        const contextEntry = tree.tree.find(
+          (value) => isJsonRecord(value) && value.path === "AGENT_CONTEXT.md"
+        );
         if (entry === undefined) {
           state = "missing";
+        } else if (contextEntry === undefined) {
+          state = "migration";
         } else {
-          if (
-            !isJsonRecord(entry) ||
-            entry.type !== "blob" ||
-            entry.mode !== "100644" ||
-            typeof entry.sha !== "string" ||
-            !shaPattern.test(entry.sha)
-          ) {
-            throw new Error("Invalid agent guide object.");
+          let guideContent = "";
+          let contextContent = "";
+          for (const [candidate, path] of [
+            [entry, "AGENTS.md"],
+            [contextEntry, "AGENT_CONTEXT.md"],
+          ] as const) {
+            if (
+              !isJsonRecord(candidate) ||
+              candidate.type !== "blob" ||
+              candidate.mode !== "100644" ||
+              typeof candidate.sha !== "string" ||
+              !shaPattern.test(candidate.sha)
+            ) {
+              throw new Error("Invalid agent guide object.");
+            }
+            const content = decodeGithubContent(
+              await reader.get(prefix + "/git/blobs/" + candidate.sha)
+            );
+            if (Buffer.byteLength(content) !== candidate.size) {
+              throw new Error("Incomplete agent guide.");
+            }
+            if (path === "AGENTS.md") guideContent = content;
+            else contextContent = content;
           }
-          const text = decodeGithubContent(await reader.get(prefix + "/git/blobs/" + entry.sha));
-          if (Buffer.byteLength(text) !== entry.size) throw new Error("Incomplete guide.");
-          const rules = repositoryAgentRules(text);
-          state =
-            rules === undefined
-              ? "migration"
-              : text === renderAgentGuide(centralGuide, repository, rules, branchPolicy)
-                ? "current"
+          if (!contextContent.trim()) {
+            state = "migration";
+          } else if (
+            guideContent ===
+              renderAgentGuide(centralGuide, repository, contextContent, branchPolicy) &&
+            agentGuideCharacterCount(guideContent) <= agentGuideCharacterLimit
+          ) {
+            state = "current";
+          } else {
+            state =
+              agentGuideCharacterCount(guideContent) > agentGuideCharacterLimit &&
+              repositoryAgentRules(guideContent) === undefined
+                ? "migration"
                 : "drifted";
+          }
         }
         const latest = await reader.get(path);
         if (!isJsonRecord(latest) || getJsonString(latest.commit, "sha") !== sha) {
@@ -224,7 +257,7 @@ export async function auditAgentGuides(
 
 async function main(): Promise<void> {
   const [mode, repository = "", file = ""] = process.argv.slice(2);
-  const guide = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");
+  const guide = await readFile(new URL("../docs/AGENT_POLICY.md", import.meta.url), "utf8");
   const policy = readBranchPolicy();
   if (mode === "render" && repository && file) {
     const source = await readFile(file, "utf8");

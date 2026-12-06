@@ -44,7 +44,7 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
 const title = "chore(dependencies): align central dependency baseline";
 const prefix = "chore/dependency-baseline-";
-const guideFileNames = new Set(["AGENTS.md", "CHANGELOG.md"]);
+const guideFileNames = new Set(["AGENTS.md", "AGENT_CONTEXT.md", "CHANGELOG.md"]);
 const fileNames = new Set([
   "package.json",
   "package-lock.json",
@@ -218,12 +218,34 @@ export function buildAgentGuideProposal(
   branchPolicy: unknown
 ): Change[] | undefined {
   const current = files.get("AGENTS.md");
-  const rules = current === undefined ? undefined : repositoryAgentRules(current);
-  if (rules === undefined || /^## (Common|Branch|Repository) rules\s*$/m.test(rules)) {
-    return undefined;
+  const existingContext = files.get("AGENT_CONTEXT.md");
+  const parsedRules = current === undefined ? undefined : repositoryAgentRules(current);
+  const isCompactGuide =
+    current !== undefined &&
+    Array.from(current).length <= 300 &&
+    current.startsWith("# 智能体指南\n") &&
+    current.includes("AGENT_CONTEXT.md");
+  const projectRules =
+    existingContext ??
+    parsedRules ??
+    (current !== undefined && !isCompactGuide ? current : undefined);
+  if (projectRules === undefined || !projectRules.trim()) return undefined;
+
+  const guide = renderAgentGuide(centralGuide, repository, projectRules, branchPolicy);
+  const changes: Change[] = [];
+  if (guide !== current) {
+    changes.push({ path: "AGENTS.md", mode: "100644", type: "blob", content: guide });
   }
-  const guide = renderAgentGuide(centralGuide, repository, rules, branchPolicy);
-  if (guide === current) return [];
+  if (projectRules !== existingContext) {
+    changes.push({
+      path: "AGENT_CONTEXT.md",
+      mode: "100644",
+      type: "blob",
+      content: projectRules,
+    });
+  }
+  if (changes.length === 0) return [];
+
   const changelog = files.get("CHANGELOG.md");
   const heading = /^## \[Unreleased\]\r?$/gm;
   if (
@@ -234,21 +256,21 @@ export function buildAgentGuideProposal(
   }
   const newline = changelog.includes("\r\n") ? "\r\n" : "\n";
   const entry =
-    "- 维护: 同步中央智能体规范与分支策略（规范摘要 " + digest(guide).slice(0, 12) + "）。";
+    "- 维护: 同步中央智能体入口与仓库专属上下文（规范摘要 " +
+    digest(JSON.stringify([guide, projectRules])).slice(0, 12) +
+    "）。";
   if (changelog.includes(entry)) return undefined;
-  return [
-    { path: "AGENTS.md", mode: "100644", type: "blob", content: guide },
-    {
-      path: "CHANGELOG.md",
-      mode: "100644",
-      type: "blob",
-      content: changelog.replace(
-        heading,
-        (marker) =>
-          marker.replace(/\r$/, "") + newline + newline + entry + (newline === "\r\n" ? "\r" : "")
-      ),
-    },
-  ];
+  changes.push({
+    path: "CHANGELOG.md",
+    mode: "100644",
+    type: "blob",
+    content: changelog.replace(
+      heading,
+      (marker) =>
+        marker.replace(/\r$/, "") + newline + newline + entry + (newline === "\r\n" ? "\r" : "")
+    ),
+  });
+  return changes.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 async function assertScope(reader: Reader, repository: string, isPrivate: boolean): Promise<void> {
