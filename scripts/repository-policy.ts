@@ -70,7 +70,10 @@ export function readConfiguredRepositoryPolicyText(raw: string): string | undefi
     throw new CliError("::error::AW_REPOSITORY_POLICY has an invalid schema.", 65);
   }
   if (Object.keys(policy).some((repository) => !repository.startsWith("fongap-labs/"))) {
-    throw new CliError("::error::AW_REPOSITORY_POLICY contains a repository outside fongap-labs.", 65);
+    throw new CliError(
+      "::error::AW_REPOSITORY_POLICY contains a repository outside fongap-labs.",
+      65
+    );
   }
   return JSON.stringify(policy);
 }
@@ -147,10 +150,7 @@ export function validateRepositoryCapability(
   }
   const policy = parseRepositoryPolicy(value);
   if (!policy[repository]?.includes(capability)) {
-    throw new CliError(
-      `::error::Repository is not allowed for ${capability}.`,
-      77
-    );
+    throw new CliError(`::error::Repository is not allowed for ${capability}.`, 77);
   }
 }
 
