@@ -1,6 +1,10 @@
 # 更新日志
 
+
 ## [Unreleased]
+
+- 修复: 为现有 `admin-ops` 策略消费者复用 `AW_REPOSITORY_POLICY`；沿用已有 `AW_APP_CLIENT_ID` 与 `AW_APP_PRIVATE_KEY`，未新增环境绑定。
+
 
 - 修复: 已绑定 admin-ops 的配置审计及依赖提案作业复用 AW_REPOSITORY_POLICY；未绑定环境的并行计算作业保持现有安全回退。
 

@@ -115,6 +115,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     needs: [prepare, analyze]
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.analyze.result == 'success' }}
     runs-on: ubuntu-24.04
