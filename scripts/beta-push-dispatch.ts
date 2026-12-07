@@ -134,7 +134,7 @@ export async function resolveBetaPushCandidates(
 }
 
 export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise<number> {
-  const { reader, controlRepository, statusToken, eventType, dispatch } = options;
+  const { reader, repositoryPolicy, controlRepository, statusToken, eventType, dispatch } = options;
   let count = 0;
   for (const candidate of await resolveBetaPushCandidates(options)) {
     const { repository, product, sha } = candidate;
