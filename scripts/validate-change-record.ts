@@ -395,8 +395,13 @@ export function isSingleWorkflowTransfer(
   isBreaking: boolean,
   changedPaths: string[]
 ): boolean {
-  return isAuthorizedTransfer && changeType === "chore" && !isBreaking &&
-    changedPaths.length === 1 && changedPaths[0] === ".github/workflows/notify-action-worker.yml";
+  return (
+    isAuthorizedTransfer &&
+    changeType === "chore" &&
+    !isBreaking &&
+    changedPaths.length === 1 &&
+    changedPaths[0] === ".github/workflows/notify-action-worker.yml"
+  );
 }
 
 export async function validateChange(
