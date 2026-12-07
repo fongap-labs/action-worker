@@ -264,3 +264,16 @@ AI Review 不得拥有 main 写入、合并、Release 或 Deploy 权限。
 Delta 后续已重建独立历史，当前主分支不再继承上述迁移提交。一次性在线来源授权、验证器及专属测试退出中央执行链；[固定八组历史快照证明](https://github.com/fongap-labs/action-worker/blob/f2875fcd57b6ffd2e0f3915bfeb0b03a91596f1f/policies/delta-history-migration.json)和[原验证器](https://github.com/fongap-labs/action-worker/blob/f2875fcd57b6ffd2e0f3915bfeb0b03a91596f1f/scripts/delta-history-migration.ts)保留在不可变的 Git 历史中供只读复核。原审批和签名状态不改写；旧迁移提交不再享有在线来源例外。独立的 Delta 初始化来源验证及普通主分支门禁保持不变。
 
 已完成迁移的一次性工作流 `delta-history-cutover.yml`、其管理员执行器与切换测试不再需要，已提交常规中央治理 PR 移除。之后的 Delta 开发和 `main` 写入必须恢复完全正常的 PR + Action Workers 门禁流程；原历史记录不得改写。
+
+
+---
+
+## 13. 受限 merge_group 工作流引导
+
+当已批准的通知工作流只在开发分支具备 GitHub merge queue 所需的 `merge_group` 入口时，可通过手动分支授权工作流执行一次受限引导：
+
+- 仅接受仓库中已打开的 `dev → main` 控制 PR，并且只允许选择 `.github/workflows/notify-action-worker.yml`。
+- 源文件必须与 Action Worker 当前批准模板完全一致；目标工作流必须没有顶层环境变量、保持空的工作流权限，且现有作业都只能由明确的非 `merge_group` 事件启动。
+- 控制器从目标 `main` 内容生成只增加 `merge_group` 触发器和无权限观察作业的文件。授权快照绑定目标、源提交、路径和生成文件摘要；暂存树必须证明其他路径未变。
+- 操作仍经过 `admin-ops`、现有签名授权、暂存 PR、中央治理与主分支写入证明。该路径不会把整个 `dev` 快照晋升，也不会直接写入受管分支。
+- 继续使用已有 `vars.AW_APP_CLIENT_ID` 和 `secrets.AW_APP_PRIVATE_KEY`；不新增 `admin-ops` 变量、secret 或 Environment 绑定。

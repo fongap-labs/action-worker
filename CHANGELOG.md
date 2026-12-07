@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 新增: 为批准的通知工作流提供受限的单文件 `merge_group` 引导晋升，并将路径与生成文件摘要纳入现有暂存 PR 授权证明。
+
 - 维护: 更新组织治理台账，记录 PR #2370–#2372 的策略 Environment 迁移、门禁和主分支运行证据；复用现有 App 凭据，不新增 `admin-ops` 变量或作业绑定。
 
 - 修复: 为现有 `admin-ops` 策略消费者复用 `AW_REPOSITORY_POLICY`；沿用已有 `AW_APP_CLIENT_ID` 与 `AW_APP_PRIVATE_KEY`，未新增环境绑定。

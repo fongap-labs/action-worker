@@ -30,6 +30,10 @@ on:
         description: 跨分支快照（留空自动生成；也可指定已检查的 scope-v1 值）
         type: string
         required: false
+      promotion_path:
+        description: 受限工作流晋升路径（仅支持已批准通知工作流）
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -115,6 +119,7 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           TRANSFER_SNAPSHOT: ${{ inputs.transfer_snapshot }}
+          PROMOTION_PATH: ${{ inputs.promotion_path }}
           AW_PROTECTION_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
@@ -130,6 +135,7 @@ jobs:
           PR_NUMBER: ${{ steps.plan.outputs.pr_number }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           TRANSFER_SNAPSHOT: ${{ steps.plan.outputs.transfer_snapshot }}
+          PROMOTION_PATH: ${{ inputs.promotion_path }}
           AW_PROTECTION_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
@@ -167,6 +173,7 @@ jobs:
           PR_NUMBER: ${{ steps.plan.outputs.pr_number }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           TRANSFER_SNAPSHOT: ${{ steps.plan.outputs.transfer_snapshot }}
+          PROMOTION_PATH: ${{ inputs.promotion_path }}
           AW_PROTECTION_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
@@ -206,6 +213,7 @@ jobs:
           SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
           PR_NUMBER: ${{ steps.plan.outputs.pr_number }}
           TRANSFER_SNAPSHOT: ${{ steps.plan.outputs.transfer_snapshot }}
+          PROMOTION_PATH: ${{ inputs.promotion_path }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           AW_PROTECTION_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}

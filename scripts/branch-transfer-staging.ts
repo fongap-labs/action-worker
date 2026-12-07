@@ -8,6 +8,7 @@ import {
   transferStageRef,
   verifyIntentObjects,
 } from "./branch-transfer-intent.ts";
+import { materializeMergeGroupBootstrapTree } from "./branch-transfer-bootstrap.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { type PrCiScope, readCurrentStagedTransferScope } from "./ci-scope-receipt.ts";
 import { getGithubJsonIfExists, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
@@ -127,39 +128,46 @@ export async function createStagedTransfer(
   runId: number,
   assertCurrent: () => Promise<void>,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-): Promise<{ scope: PrCiScope; ref: string }> {
-  await verifyIntentObjects(reader, intent);
+): Promise<{ scope: PrCiScope; ref: string; intent: TransferIntent }> {
+  let stagedIntent = intent;
+  await verifyIntentObjects(reader, stagedIntent);
   await assertCurrent();
-  const prefix = `repos/${intent.repository}`;
-  const ref = transferStageRef(intent, runId);
+  const prefix = `repos/${stagedIntent.repository}`;
+  const ref = transferStageRef(stagedIntent, runId);
   const refPath = `${prefix}/git/ref/heads/${ref}`;
   if (await getGithubJsonIfExists(refPath, (path) => reader.get(path))) {
     throw new CliError("Transfer staging ref already exists; never overwrite a prior run.", 75);
   }
+  if (stagedIntent.mode === "merge-group-bootstrap-tree") {
+    const materialized = await materializeMergeGroupBootstrapTree(reader, write, stagedIntent);
+    stagedIntent = { ...stagedIntent, treeSha: materialized.treeSha };
+    await verifyIntentObjects(reader, stagedIntent);
+    await assertCurrent();
+  }
   const commit = await write("POST", `${prefix}/git/commits`, {
-    message: transferStageMessage(intent),
-    tree: intent.treeSha,
-    parents: [intent.baseSha],
+    message: transferStageMessage(stagedIntent),
+    tree: stagedIntent.treeSha,
+    parents: [stagedIntent.baseSha],
   });
   const sha = getJsonString(commit, "sha");
   if (!shaPattern.test(sha)) throw new CliError("No staging commit was returned.", 75);
-  verifyStageCommit(intent, sha, commit);
+  verifyStageCommit(stagedIntent, sha, commit);
   await assertCurrent();
   await write("POST", `${prefix}/git/refs`, { ref: `refs/heads/${ref}`, sha });
-  await publish(sha, transferPreparationContext, "success", transferIntentDescription(intent));
+  await publish(sha, transferPreparationContext, "success", transferIntentDescription(stagedIntent));
   let prNumber = 0;
   try {
     const pull = await write("POST", `${prefix}/pulls`, {
       title,
       head: ref,
-      base: intent.targetBranch,
-      body: `Authorized transfer from original PR #${intent.prNumber}. Controller run ${runId}. Dedicated staging; ordinary governance cannot merge this branch.`,
+      base: stagedIntent.targetBranch,
+      body: `Authorized transfer from original PR #${stagedIntent.prNumber}. Controller run ${runId}. Dedicated staging; ordinary governance cannot merge this branch.`,
     });
     prNumber = getJsonNumber(pull, "number");
     if (
       !Number.isSafeInteger(prNumber) ||
       prNumber < 1 ||
-      !isStagedTransferDirection(pull, intent.repository) ||
+      !isStagedTransferDirection(pull, stagedIntent.repository) ||
       !isJsonRecord(pull) ||
       getJsonString(pull.head, "sha") !== sha
     ) {
@@ -168,21 +176,21 @@ export async function createStagedTransfer(
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const scope = await readCurrentStagedTransferScope(
         reader,
-        intent.repository,
+        stagedIntent.repository,
         prNumber,
         sha,
         ref
       );
       if (scope) {
         if (
-          scope.baseSha !== intent.baseSha ||
+          scope.baseSha !== stagedIntent.baseSha ||
           mergeTree(scope, await reader.get(`${prefix}/git/commits/${scope.mergeSha}`)) !==
-            intent.treeSha
+            stagedIntent.treeSha
         ) {
           throw new CliError("Staged PR snapshot changed during creation.", 75);
         }
         await assertCurrent();
-        return { scope, ref };
+        return { scope, ref, intent: stagedIntent };
       }
       if (attempt < 9) await wait(2000);
     }
@@ -196,7 +204,7 @@ export async function createStagedTransfer(
         pull.state === "open" &&
         getJsonString(pull.head, "ref") === ref &&
         getJsonString(pull.head, "sha") === sha &&
-        isStagedTransferDirection(pull, intent.repository)
+        isStagedTransferDirection(pull, stagedIntent.repository)
       ) {
         await write("PATCH", `${prefix}/pulls/${prNumber}`, { state: "closed" });
       }

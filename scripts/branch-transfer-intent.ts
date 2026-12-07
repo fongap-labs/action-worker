@@ -9,6 +9,11 @@ import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
 import { verifyPrivateDocsTransfer } from "./private-docs-transfer.ts";
+import {
+  deriveMergeGroupBootstrapTree,
+  mergeGroupBootstrapPath,
+  verifyMergeGroupBootstrapTree,
+} from "./branch-transfer-bootstrap.ts";
 import { isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -23,7 +28,14 @@ export type TransferIntent = {
   sourceSha: string;
   treeSha: string;
   basisSha: string;
-  mode: "source-tree" | "merge-tree" | "private-docs-tree" | "no-change";
+  mode:
+    | "source-tree"
+    | "merge-tree"
+    | "private-docs-tree"
+    | "merge-group-bootstrap-tree"
+    | "no-change";
+  promotionPath?: string;
+  promotionBlobSha?: string;
 };
 
 export type TransferPlan =
@@ -35,19 +47,29 @@ export function sourceBranchOf(target: "main" | "dev"): "main" | "dev" {
 }
 
 export function validateTransferIntent(value: unknown): TransferIntent {
+  const mode = isJsonRecord(value) ? getJsonString(value, "mode") : "";
+  const isWorkflowBootstrap = mode === "merge-group-bootstrap-tree";
+  const promotionPath = getJsonString(value, "promotionPath");
+  const promotionBlobSha = getJsonString(value, "promotionBlobSha");
   if (
     !isJsonRecord(value) ||
     !repositoryPattern.test(getJsonString(value, "repository")) ||
     !Number.isSafeInteger(value.prNumber) ||
     getJsonNumber(value, "prNumber") < 1 ||
     (value.targetBranch !== "main" && value.targetBranch !== "dev") ||
-    (value.mode !== "source-tree" &&
-      value.mode !== "merge-tree" &&
-      value.mode !== "private-docs-tree" &&
-      value.mode !== "no-change") ||
+    (mode !== "source-tree" &&
+      mode !== "merge-tree" &&
+      mode !== "private-docs-tree" &&
+      mode !== "merge-group-bootstrap-tree" &&
+      mode !== "no-change") ||
     !["baseSha", "sourceSha", "treeSha", "basisSha"].every((key) =>
       shaPattern.test(getJsonString(value, key))
-    )
+    ) ||
+    (isWorkflowBootstrap
+      ? promotionPath !== mergeGroupBootstrapPath ||
+        !shaPattern.test(promotionBlobSha) ||
+        getJsonString(value, "basisSha") !== getJsonString(value, "sourceSha")
+      : value.promotionPath !== undefined || value.promotionBlobSha !== undefined)
   ) {
     throw new CliError("Invalid managed transfer intent.", 75);
   }
@@ -59,7 +81,8 @@ export function validateTransferIntent(value: unknown): TransferIntent {
     sourceSha: getJsonString(value, "sourceSha"),
     treeSha: getJsonString(value, "treeSha"),
     basisSha: getJsonString(value, "basisSha"),
-    mode: value.mode,
+    mode: value.mode as TransferIntent["mode"],
+    ...(isWorkflowBootstrap ? { promotionPath, promotionBlobSha } : {}),
   };
 }
 
@@ -67,22 +90,33 @@ export function transferIntentDescription(intent: TransferIntent): string {
   const value = validateTransferIntent(intent);
   // A regenerated native merge commit is equivalent only if its exact parents and tree
   // are independently verified. Its timestamp-dependent SHA is not part of the semantic intent.
-  const digest = createHash("sha256")
-    .update(
-      JSON.stringify([
-        "action-worker-transfer-intent-v1",
-        value.repository,
-        value.prNumber,
-        value.targetBranch,
-        value.baseSha,
-        value.sourceSha,
-        value.treeSha,
-        value.mode,
-        value.mode === "merge-tree" ? "" : value.basisSha,
-      ])
-    )
-    .digest("base64url");
-  return `intent-v1=${digest}`;
+  const fields =
+    value.mode === "merge-group-bootstrap-tree"
+      ? [
+          "action-worker-transfer-intent-v2",
+          value.repository,
+          value.prNumber,
+          value.targetBranch,
+          value.baseSha,
+          value.sourceSha,
+          value.basisSha,
+          value.mode,
+          value.promotionPath,
+          value.promotionBlobSha,
+        ]
+      : [
+          "action-worker-transfer-intent-v1",
+          value.repository,
+          value.prNumber,
+          value.targetBranch,
+          value.baseSha,
+          value.sourceSha,
+          value.treeSha,
+          value.mode,
+          value.mode === "merge-tree" ? "" : value.basisSha,
+        ];
+  const digest = createHash("sha256").update(JSON.stringify(fields)).digest("base64url");
+  return "intent-v1=" + digest;
 }
 
 export function transferPlanDescription(plan: TransferPlan): string {
@@ -159,7 +193,8 @@ export async function readTransferPlan(
   reader: JsonReader,
   repository: string,
   prNumber: number,
-  sourceSha: string
+  sourceSha: string,
+  promotionPath?: string
 ): Promise<TransferPlan> {
   const prefix = `repos/${repository}`;
   if (
@@ -216,7 +251,9 @@ export async function readTransferPlan(
   const intent = (
     mode: TransferIntent["mode"],
     treeSha: string,
-    basisSha: string
+    basisSha: string,
+    selectedPath?: string,
+    selectedBlobSha?: string
   ): TransferIntent => ({
     repository,
     prNumber,
@@ -226,7 +263,35 @@ export async function readTransferPlan(
     treeSha,
     basisSha,
     mode,
+    ...(selectedPath ? { promotionPath: selectedPath, promotionBlobSha: selectedBlobSha } : {}),
   });
+  if (promotionPath !== undefined) {
+    if (
+      promotionPath !== mergeGroupBootstrapPath ||
+      repo.private !== false ||
+      targetBranch !== "main"
+    ) {
+      throw new CliError("Selected workflow promotion is not permitted for this transfer.", 77);
+    }
+    const derived = await deriveMergeGroupBootstrapTree(
+      reader,
+      repository,
+      baseSha,
+      sourceSha,
+      promotionPath
+    );
+    return {
+      kind: "staged",
+      intent: intent(
+        "merge-group-bootstrap-tree",
+        baseTree,
+        sourceSha,
+        promotionPath,
+        derived.blobSha
+      ),
+      title,
+    };
+  }
   if (repo.private === true) {
     if (typeof repo.delete_branch_on_merge !== "boolean") {
       throw new CliError(
@@ -396,6 +461,31 @@ export async function verifyIntentObjects(
       value.sourceSha,
       value.basisSha
     );
+  } else if (value.mode === "merge-group-bootstrap-tree") {
+    if (value.targetBranch !== "main" || value.basisSha !== value.sourceSha) {
+      throw new CliError("Workflow bootstrap must bind a dev source to the main target.", 75);
+    }
+    const derived = await deriveMergeGroupBootstrapTree(
+      reader,
+      value.repository,
+      value.baseSha,
+      value.sourceSha,
+      value.promotionPath ?? ""
+    );
+    if (derived.baseTreeSha !== baseTree || derived.blobSha !== value.promotionBlobSha) {
+      throw new CliError("Workflow bootstrap content changed after authorization.", 75);
+    }
+    if (value.treeSha !== baseTree) {
+      await verifyMergeGroupBootstrapTree(
+        reader,
+        value.repository,
+        value.baseSha,
+        value.sourceSha,
+        value.treeSha,
+        value.promotionPath ?? "",
+        value.promotionBlobSha ?? ""
+      );
+    }
   } else if (value.mode === "merge-tree") {
     if (
       mergeTree(
@@ -415,5 +505,10 @@ export async function verifyIntentObjects(
   } else {
     throw new CliError("An empty transfer must never create a staging commit.", 75);
   }
-  if (baseTree === value.treeSha) throw new CliError("Staged transfer has no content change.", 75);
+  if (
+    baseTree === value.treeSha &&
+    value.mode !== "merge-group-bootstrap-tree"
+  ) {
+    throw new CliError("Staged transfer has no content change.", 75);
+  }
 }

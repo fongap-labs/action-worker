@@ -241,6 +241,7 @@ async function main(): Promise<void> {
   let headSha = process.env.SOURCE_SHA ?? "";
   let prNumber = Number(process.env.PR_NUMBER ?? "");
   let snapshot = process.env.TRANSFER_SNAPSHOT ?? "";
+  const promotionPath = process.env.PROMOTION_PATH?.trim() ?? "";
   let stagingRef = process.env.TRANSFER_STAGING_REF ?? "";
   const isConfirmed = process.env.OPERATOR_CONFIRMED === "true";
   const runId = Number(process.env.GITHUB_RUN_ID ?? "");
@@ -350,7 +351,13 @@ async function main(): Promise<void> {
   }
 
   const requireOriginalPlan = async (expectedTitle = titleFingerprint) => {
-    const plan = await readTransferPlan(reader, repository, originalPr, originalHead);
+    const plan = await readTransferPlan(
+      reader,
+      repository,
+      originalPr,
+      originalHead,
+      promotionPath || undefined
+    );
     if (
       transferPlanDescription(plan) !== originalSnapshot ||
       (expectedTitle && prTitleFingerprint(plan.title) !== expectedTitle)
@@ -415,6 +422,7 @@ async function main(): Promise<void> {
           }
         );
         observed = prepared.scope;
+        stagedIntent = prepared.intent;
         stagingRef = prepared.ref;
         headSha = observed.headSha;
         prNumber = observed.prNumber;
