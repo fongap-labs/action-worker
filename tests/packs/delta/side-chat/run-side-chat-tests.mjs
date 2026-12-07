@@ -1,0 +1,62 @@
+import { spawnSync } from "node:child_process";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, rmdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [target] = process.argv.slice(2);
+if (!target) throw new Error("Expected a Delta checkout.");
+const root = realpathSync(target);
+const packages = join(root, "packages");
+const client = join(packages, "client");
+const cases = [
+  ["ui-chat", "side-chat-failure.client.spec.ts.txt", "central-side-chat-failure.client.spec.ts"],
+  ["ui-conversation", "embedded-presentation.client.spec.ts.txt", "central-embedded-presentation.client.spec.ts"],
+  ["ui-subagent", "sidebar-chat-composition.client.spec.tsx.txt", "central-sidebar-chat-composition.client.spec.tsx"],
+];
+const fixtureRoot = fileURLToPath(new URL("./side-chat/", import.meta.url));
+const createdFiles = [];
+const createdDirectories = [];
+const runPaths = [];
+
+function requireDirectory(path) {
+  if (!existsSync(path) || !lstatSync(path).isDirectory() || realpathSync(path) !== resolve(path)) {
+    throw new Error("Side Chat test staging requires a real package directory.");
+  }
+}
+
+function ensureTestDirectory(path) {
+  if (!existsSync(path)) {
+    mkdirSync(path);
+    createdDirectories.push(path);
+  }
+  requireDirectory(path);
+}
+
+try {
+  requireDirectory(packages);
+  requireDirectory(client);
+  for (const [packageName, fixtureName, testName] of cases) {
+    const packageRoot = join(client, packageName);
+    requireDirectory(packageRoot);
+    const tests = join(packageRoot, "tests");
+    ensureTestDirectory(tests);
+    const relative = "packages/client/" + packageName + "/tests/" + testName;
+    const destination = join(root, relative);
+    copyFileSync(join(fixtureRoot, fixtureName), destination, constants.COPYFILE_EXCL);
+    createdFiles.push(destination);
+    runPaths.push(relative);
+  }
+
+  const vitest = join(root, "node_modules", "vitest", "vitest.mjs");
+  if (!existsSync(vitest)) throw new Error("Delta's frozen Vitest installation is missing.");
+  const run = spawnSync(process.execPath, [vitest, "run", ...runPaths], {
+    cwd: root,
+    stdio: "inherit",
+    timeout: 180000,
+  });
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error("Central Side Chat tests failed with exit code " + run.status + ".");
+} finally {
+  for (const path of createdFiles) rmSync(path);
+  for (const path of createdDirectories.reverse()) rmdirSync(path);
+}

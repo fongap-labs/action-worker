@@ -1,0 +1,33 @@
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { describe, expect, it } from 'vitest'
+import {
+  SideChatStartError, sideChatFailureStage, sideChatRetrySessionId,
+} from '../src/client/side-chat/failure.ts'
+
+const SESSION_ID = 'side-chat-retry' as SessionId
+
+describe('side-chat failure classification', () => {
+  it.each([
+    ['remote-access/denied', 'permission'],
+    ['gateway/interactions-forbidden', 'permission'],
+    ['session/provider-credentials-unavailable', 'model-config'],
+    ['session/provider-models-unavailable', 'model-config'],
+    ['session/model-unavailable', 'model-config'],
+    ['gateway/internal', 'network'],
+  ] as const)('classifies %s without showing its diagnostic', (code, stage) => {
+    const failure = new RemoteError(code, 'sensitive diagnostic text', {} as never)
+    expect(sideChatFailureStage(failure, 'session-initialize')).toBe(stage)
+  })
+
+  it('retains a known stage and Session ID through retry', () => {
+    const failure = new SideChatStartError('panel-registration', SESSION_ID)
+    expect(sideChatFailureStage(failure, 'session-create')).toBe('panel-registration')
+    expect(sideChatRetrySessionId(failure, 'fallback' as SessionId)).toBe(SESSION_ID)
+  })
+
+  it('keeps unknown errors on the stage-specific fallback', () => {
+    expect(sideChatFailureStage(new Error('private failure'), 'message-submit')).toBe('message-submit')
+    expect(sideChatRetrySessionId(new Error('private failure'), SESSION_ID)).toBe(SESSION_ID)
+  })
+})

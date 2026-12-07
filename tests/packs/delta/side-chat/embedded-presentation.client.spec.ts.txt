@@ -1,0 +1,69 @@
+import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
+import { sessionSnapshot } from '@deepseek-ai/dsh-client-test-runtime'
+import { describe, expect, it } from 'vitest'
+import {
+  EMPTY_CONVERSATION_SNAPSHOT, embeddedConversationPresentation,
+} from '../src/client/index.ts'
+import type { ConversationSnapshot } from '../src/client/index.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+
+const SESSION_ID = 'embedded-session' as SessionId
+const ACTIVE_CONVERSATION: ConversationSnapshot = {
+  ...EMPTY_CONVERSATION_SNAPSHOT,
+  activeTargets: new Set(['target']),
+}
+
+describe('embedded Conversation presentation', () => {
+  it.each([
+    {
+      name: 'active Session',
+      patch: { blank: false, awaitingFirstTurn: false, running: false },
+      conversation: EMPTY_CONVERSATION_SNAPSHOT,
+      summaryBlank: false,
+      expected: { phase: 'active', hero: false },
+    },
+    {
+      name: 'open blank Session',
+      patch: { blank: true, awaitingFirstTurn: true, running: false, openState: 'open' },
+      conversation: EMPTY_CONVERSATION_SNAPSHOT,
+      summaryBlank: true,
+      expected: { phase: 'hero', hero: true },
+    },
+    {
+      name: 'attempted blank Session',
+      patch: { blank: true, awaitingFirstTurn: true, running: false, openState: 'open', promptAttempted: true },
+      conversation: EMPTY_CONVERSATION_SNAPSHOT,
+      summaryBlank: false,
+      expected: { phase: 'active', hero: false },
+    },
+    {
+      name: 'loading Session',
+      patch: { blank: true, awaitingFirstTurn: true, running: false, openState: 'loading' },
+      conversation: EMPTY_CONVERSATION_SNAPSHOT,
+      summaryBlank: false,
+      expected: { phase: 'settling', hero: false },
+    },
+    {
+      name: 'active Conversation target',
+      patch: { blank: true, awaitingFirstTurn: true, running: false },
+      conversation: ACTIVE_CONVERSATION,
+      summaryBlank: false,
+      expected: { phase: 'active', hero: false },
+    },
+    {
+      name: 'unavailable Conversation snapshot',
+      patch: { blank: false, awaitingFirstTurn: false, running: false },
+      conversation: undefined,
+      summaryBlank: false,
+      expected: { phase: 'hero', hero: true },
+    },
+  ])('derives the $name phase from the current Session scope', ({ patch, conversation, summaryBlank, expected }) => {
+    const session = { ...sessionSnapshot(SESSION_ID), ...patch } as SessionSnapshot
+    expect(embeddedConversationPresentation(session, conversation, summaryBlank)).toEqual(expected)
+  })
+
+  it('shows the Hero when no Session is bound', () => {
+    expect(embeddedConversationPresentation(undefined, undefined, undefined))
+      .toEqual({ phase: 'hero', hero: true })
+  })
+})

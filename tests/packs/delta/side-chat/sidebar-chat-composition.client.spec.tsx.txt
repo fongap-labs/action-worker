@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SlotTestRuntime, stubConfigForm, syncedConfig, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
+import { apply as applyChat, inject as injectChat } from '@deepseek-ai/dsh-client-ui-chat/client'
+import {
+  apply as applyConversation, EmbeddedConversationPanel, inject as injectConversation,
+} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { describe, expect, it, vi } from 'vitest'
+import { apply as applySubagent, inject as injectSubagent } from '../src/client/index.ts'
+
+usePinnedBrowserLanguages('zh-CN')
+
+describe('Side chat plugin composition', () => {
+  it('keeps one shared conversation renderer with Chat and Subagent installed', async () => {
+    const runtime = await SlotTestRuntime.create()
+    const rootId = 'side-chat-composition-root' as never
+    const settings = stubConfigForm()
+    const tabTypes = {
+      get: vi.fn(() => undefined),
+      subscribe: () => () => {},
+      register: vi.fn(() => () => {}),
+    }
+
+    runtime.ctx.provide('configForms', {
+      developerTools: { enabled: createSnapshotStore(true) },
+      get: () => settings.scope,
+    } as never)
+    runtime.ctx.provide('connection', { state: createSnapshotStore('connected') } as never)
+    runtime.ctx.provide('fileDrag', { actions: {}, read: () => undefined } as never)
+    runtime.ctx.provide('layout', { closeRightbar: vi.fn(), openRightbar: vi.fn() } as never)
+    runtime.ctx.provide('resources', { register: vi.fn(() => () => {}) } as never)
+    runtime.ctx.provide('sidebarRightTabs', tabTypes as never)
+    runtime.ctx.provide('sidebarRight', {
+      mounted: createSnapshotStore(rootId),
+      openContent: vi.fn(), openResource: vi.fn(), openTab: vi.fn(),
+    } as never)
+    runtime.ctx.provide('uiWorkspace', {
+      openWorkspace: vi.fn(async () => {}),
+      openSession: vi.fn(),
+      searchNavigation: createSnapshotStore(null),
+      clearSearchNavigation: vi.fn(),
+    } as never)
+    runtime.remote.provideNamespaces({ session: {
+      openWorkspacePath: vi.fn(async () => ({ ok: true, value: { opened: true } })),
+      events: vi.fn(async ({ throughSeq }: { throughSeq?: number } = {}) => ({
+        ok: true,
+        value: { cursor: throughSeq ?? 1, hasMore: false, records: [] },
+      })),
+    } })
+
+    const locale = new LocaleRuntime(runtime.ctx)
+    runtime.ctx.provide('locale', locale)
+    runtime.slots.installLocale(locale)
+    runtime.ctx.provide('shortcuts', { catalog: createSnapshotStore([]) } as never)
+    await runtime.sessions.add({ id: rootId, summary: { title: 'Root', displayTitle: 'Root', cwd: '/proj' } })
+
+    try {
+      await runtime.root.declare({
+        main: { kind: 'keyed', scope: 'root' },
+        'settings.general.item': { kind: 'list', scope: 'root' },
+        'sidebar.right.pane.tab': { kind: 'keyed', scope: 'session' },
+      } as never, () => null)
+      await runtime.mount({ inject: [...injectConversation], apply: applyConversation },
+        syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
+      await runtime.mount({ inject: [...injectChat], apply: applyChat })
+      await runtime.mount({ inject: [...injectSubagent], apply: applySubagent })
+
+      expect(tabTypes.register).toHaveBeenCalledTimes(2)
+      expect(runtime.slots.entries('sidebar.right.pane.tab')).toHaveLength(2)
+      expect(runtime.slots.entries('sidebar.chat.conversation')).toHaveLength(1)
+      expect(runtime.slots.entries('sidebar.chat.conversation')[0]?.component).toBe(EmbeddedConversationPanel)
+      expect(runtime.slots.entries('sidebar.subagent.chat.conversation')).toHaveLength(1)
+      expect(runtime.slots.entries('sidebar.subagent.chat.conversation')[0]?.component).toBe(EmbeddedConversationPanel)
+    } finally {
+      await runtime.dispose()
+    }
+  })
+})
