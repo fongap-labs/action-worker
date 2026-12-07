@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 将版本化授权映射以对象传入漂移校验，修复环境变量策略被误判为空，并增加运行时上下文回归。
+
 - 修复: 在既有 admin-ops 接入作业中使用仅限 action-worker 仓库的短期 Environment 写令牌，将受信策略同步到 AW_REPOSITORY_POLICY。
 
 - 修复: 将 Plugins 纳入受限的私有 Windows 数值阶段诊断白名单，保持原始测试日志隐藏，以定位现有 #628 门禁失败。

@@ -133,7 +133,7 @@ export function readRepositoryPolicyContext(): RepositoryPolicyContext {
   if (configured) {
     assertRepositoryPoliciesMatch(
       JSON.parse(configured) as unknown,
-      JSON.stringify(versioned.grants)
+      versioned.grants
     );
   }
   if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
