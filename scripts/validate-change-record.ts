@@ -11,6 +11,7 @@ import {
 import { containsHan } from "./contains-han-characters.ts";
 import { assertEnglishText } from "./detect-natural-language.ts";
 import { validateAgentGuideChange } from "./generate-agent-guide.ts";
+import { mergeGroupBootstrapPath } from "./branch-transfer-protocol.ts";
 import { isJsonRecord } from "./github-api.ts";
 import {
   appendLines,
@@ -389,13 +390,31 @@ export async function readBaseChangelog(
   return "# \u66f4\u65b0\u65e5\u5fd7\n\n## [Unreleased]\n";
 }
 
-export async function validateChange(
+export export function shouldSkipChangelogForAuthorizedMergeGroupBootstrap(input: {
+  repository: string;
+  isAuthorizedTransfer: boolean;
+  changeType: string;
+  isBreaking: boolean;
+  changedPaths: readonly string[];
+}): boolean {
+  return (
+    input.repository === "fongap-labs/plugins" &&
+    input.isAuthorizedTransfer &&
+    input.changeType === "chore" &&
+    !input.isBreaking &&
+    input.changedPaths.length === 1 &&
+    input.changedPaths[0] === mergeGroupBootstrapPath
+  );
+}
+
+async function validateChange(
   title: string,
   base: string,
   head: string,
   root: string,
   policyDir: string,
-  isAuthorizedTransfer = false
+  isAuthorizedTransfer = false,
+  repository = ""
 ): Promise<ChangeRecord> {
   const value = await readJson(join(policyDir, "release.json"));
   if (!isJsonRecord(value) || typeof value.changelog_file !== "string") {
@@ -486,7 +505,16 @@ export async function validateChange(
   if (isMigration && !changedPaths.includes(changelogFile)) {
     throw new CliError("::error::Retiring changelog.d requires a consolidated CHANGELOG.md.", 65);
   }
-  const changelogRequired = isBreaking || requiredTypes.includes(changeType);
+  const exemptAuthorizedWorkflowBootstrap =
+    shouldSkipChangelogForAuthorizedMergeGroupBootstrap({
+      repository,
+      isAuthorizedTransfer,
+      changeType,
+      isBreaking,
+      changedPaths,
+    });
+  const changelogRequired =
+    !exemptAuthorizedWorkflowBootstrap && (isBreaking || requiredTypes.includes(changeType));
   if (changelogRequired && !changedPaths.includes(changelogFile)) {
     throw new CliError(
       `::error::Change type ${changeType} must update CHANGELOG.md [Unreleased].`,
@@ -583,8 +611,16 @@ async function main(): Promise<void> {
     const body = bodyPath ? await readFile(bodyPath, "utf8") : (process.env.PR_BODY ?? "");
     validatePullRequestBody(body);
   }
-  const record = await validateChange(title, base, head, root, policyDir, isAuthorizedTransfer);
-  const repository = process.env.AW_VALIDATED_REPOSITORY;
+  const repository = process.env.AW_VALIDATED_REPOSITORY ?? "";
+  const record = await validateChange(
+    title,
+    base,
+    head,
+    root,
+    policyDir,
+    isAuthorizedTransfer,
+    repository
+  );
   if (repository && repository !== "fongap-labs/action-worker") {
     await validateAgentGuideChange(
       repository,
