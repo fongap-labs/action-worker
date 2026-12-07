@@ -258,6 +258,7 @@ test("legacy bootstrap dispatch uses only Actions write and validated route outp
     >;
   };
   const route = workflow.jobs["route-legacy"];
+  assert.ok(route);
   assert.equal(route.outputs?.repository, "${{ steps.payload.outputs.repository }}");
   assert.equal(route.outputs?.pr_number, "${{ steps.payload.outputs.pr_number }}");
   assert.equal(route.outputs?.request_id, "${{ steps.payload.outputs.request_id }}");
