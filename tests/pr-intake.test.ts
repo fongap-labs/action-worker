@@ -889,7 +889,7 @@ test("intake routes trusted dev PRs only when a private base has its approved ca
   const callerPath = ".github/workflows/private-source-ci.yml";
   const callerContent = readFileSync("templates/bridge/private-source-ci.yml", "utf8");
   const result = await scanOpenPullRequests(
-    { [repository]: ["pr"] },
+    { [repository]: ["pr", "dev"] },
     {
       async get(path: string): Promise<unknown> {
         if (path.includes("/pulls?")) {
@@ -1001,7 +1001,7 @@ test("dev intake preserves revalidation of failures from an older control revisi
   const reserved: string[] = [];
 
   const result = await scanOpenPullRequests(
-    { [repository]: ["pr"] },
+    { [repository]: ["pr", "dev"] },
     {
       async get(path: string): Promise<unknown> {
         if (path.includes("/pulls?")) return [pull];
@@ -1091,7 +1091,7 @@ test("dev intake retries only an attested old central CI dispatch failure", asyn
   const events: string[] = [];
   const scan = () =>
     scanOpenPullRequests(
-      { [repository]: ["pr"] },
+      { [repository]: ["pr", "dev"] },
       {
         async get(path: string): Promise<unknown> {
           assert.ok(responses.has(path), path);
@@ -1139,6 +1139,7 @@ test("dev intake retries only an attested old central CI dispatch failure", asyn
 test("a green dev PR wakes only after a newer trusted baseline and live enrollment", async () => {
   const repository = "fongap-labs/example";
   const control = "fongap-labs/action-worker";
+  const repositoryPolicy = { [repository]: ["pr", "dev"] };
   const scope = {
     repository,
     prNumber: 7,
@@ -1194,15 +1195,19 @@ test("a green dev PR wakes only after a newer trusted baseline and live enrollme
       return attestFixtureResponseForPath(path, responses.get(path));
     },
   };
-  assert.equal(await shouldResumeDevMerge(reader, enrolled, scope, control, prior), true);
-  assert.equal(await shouldResumeDevMerge(reader, closed, scope, control, prior), false);
-  assert.equal(
-    await shouldResumeDevMerge(reader, enrolled, scope, control, {
-      ...prior,
-      updated_at: "2026-11-26T11:02:00Z",
-    }),
-    false
-  );
+  const resume = (authorization: unknown, governance = prior) =>
+    shouldResumeDevMerge(
+      reader,
+      authorization,
+      scope,
+      control,
+      governance,
+      false,
+      repositoryPolicy
+    );
+  assert.equal(await resume(enrolled), true);
+  assert.equal(await resume(closed), false);
+  assert.equal(await resume(enrolled, { ...prior, updated_at: "2026-11-26T11:02:00Z" }), false);
   const oldRun = {
     id: 55,
     repository: { full_name: control },
@@ -1222,52 +1227,84 @@ test("a green dev PR wakes only after a newer trusted baseline and live enrollme
     conclusion: "skipped",
   };
   responses.set(operations, { jobs: [skipped] });
-  assert.equal(await shouldResumeDevMerge(reader, enrolled, scope, control, oldGovernance), true);
+  assert.equal(await resume(enrolled, oldGovernance), true);
   responses.set(controlHead, { commit: { sha: shaA } });
-  assert.equal(await shouldResumeDevMerge(reader, enrolled, scope, control, oldGovernance), false);
+  assert.equal(await resume(enrolled, oldGovernance), false);
   responses.set(controlHead, { commit: { sha: shaC } });
   responses.set(operations, { jobs: [{ ...skipped, conclusion: "success" }] });
-  assert.equal(await shouldResumeDevMerge(reader, enrolled, scope, control, oldGovernance), false);
+  assert.equal(await resume(enrolled, oldGovernance), false);
   responses.set(`repos/${control}/actions/runs/55`, { status: "completed" });
   responses.set(`${prefix}/rules/branches/dev`, [...rules, { type: "update" }]);
-  assert.equal(await shouldResumeDevMerge(reader, enrolled, scope, control, prior), false);
+  assert.equal(await resume(enrolled), false);
   responses.set(`${prefix}/rules/branches/dev`, rules);
   responses.set(`repos/${control}/actions/runs/55`, { status: "in_progress" });
-  assert.equal(await shouldResumeDevMerge(reader, enrolled, scope, control, prior), false);
+  assert.equal(await resume(enrolled), false);
   responses.set(`repos/${control}/actions/runs/55`, { status: "completed" });
   responses.set(`${prefix}/issues?state=open&per_page=100&page=1`, [
     { number: 614, title: "Dev write incident: example", author_association: "OWNER" },
   ]);
   responses.set(`${prefix}/issues/614/comments?per_page=100`, []);
-  assert.equal(await shouldResumeDevMerge(reader, enrolled, scope, control, prior), false);
+  assert.equal(await resume(enrolled), false);
 });
 
-test("intake honors disabled dev repositories without changing ordinary main governance", async () => {
+test("intake uses explicit dev grants and preserves main governance", async () => {
   const control = "fongap-labs/action-worker";
   const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
-  const enabled = {
-    ...policy,
-    dev_disabled_repositories: policy.dev_disabled_repositories.filter(
-      (name: string) => name !== control
-    ),
-  };
-  for (const [repository, rules, devStatus, expected, blocked] of [
-    [control, policy, 404, [], 0],
-    [control, enabled, 200, [[control, 1, shaA, "dev"]], 1],
-    ["fongap-labs/ai-gateway", policy, 404, [["fongap-labs/ai-gateway", 2, shaA]], 2],
-    ["fongap-labs/ai-gateway", policy, 200, [], 3],
-    ["fongap-labs/ai-gateway", policy, 403, [], 3],
-    ["fongap-labs/example", policy, 200, [["fongap-labs/example", 1, shaA, "dev"]], 2],
-  ] as const) {
+  const aiGateway = "fongap-labs/ai-gateway";
+  const example = "fongap-labs/example";
+  const cases = [
+    {
+      repository: control,
+      repositoryPolicy: { [control]: ["pr"] },
+      devStatus: 404,
+      expected: [],
+      blocked: 0,
+    },
+    {
+      repository: control,
+      repositoryPolicy: { [control]: ["pr", "dev"] },
+      devStatus: 200,
+      expected: [[control, 1, shaA, "dev"]],
+      blocked: 1,
+    },
+    {
+      repository: aiGateway,
+      repositoryPolicy: { [aiGateway]: ["pr"] },
+      devStatus: 404,
+      expected: [[aiGateway, 2, shaA]],
+      blocked: 2,
+    },
+    {
+      repository: aiGateway,
+      repositoryPolicy: { [aiGateway]: ["pr"] },
+      devStatus: 200,
+      expected: [],
+      blocked: 3,
+    },
+    {
+      repository: aiGateway,
+      repositoryPolicy: { [aiGateway]: ["pr"] },
+      devStatus: 403,
+      expected: [],
+      blocked: 3,
+    },
+    {
+      repository: example,
+      repositoryPolicy: { [example]: ["pr", "dev"] },
+      devStatus: 200,
+      expected: [[example, 1, shaA, "dev"]],
+      blocked: 2,
+    },
+  ] as const;
+  for (const { repository, repositoryPolicy, devStatus, expected, blocked } of cases) {
     const base = { ref: "dev", sha: shaB, repo: { full_name: repository, private: false } };
     const head = { ref: "fix/example", sha: shaA, repo: { full_name: repository } };
     const dispatched: unknown[][] = [];
     const result = await scanOpenPullRequests(
-      { [repository]: ["pr"] },
+      repositoryPolicy,
       {
         async get(path: string): Promise<unknown> {
           if (path.includes("/pulls?")) {
-            assert.notEqual(repository === control && rules === policy, true);
             return [
               { number: 1, author_association: "MEMBER", base, head },
               { number: 2, author_association: "MEMBER", base: { ...base, ref: "main" }, head },
@@ -1292,7 +1329,7 @@ test("intake honors disabled dev repositories without changing ordinary main gov
       undefined,
       undefined,
       "",
-      rules
+      policy
     );
     assert.deepEqual(dispatched, expected);
     assert.equal(result.blocked_unauthorized, blocked);

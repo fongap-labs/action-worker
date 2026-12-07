@@ -135,10 +135,11 @@ export function assertBetaDeployTrigger(
 
 export function hasBetaPushGrant(
   targets: ReadonlyMap<string, BetaDeployTarget>,
-  repository: string
+  repository: string,
+  repositoryPolicy?: unknown
 ): boolean {
   return (
-    isDevEnabled(readBranchPolicy(), repository) &&
+    isDevEnabled(readBranchPolicy(), repository, repositoryPolicy) &&
     [...targets].some(
       ([key, grant]) =>
         (key === repository || key.startsWith(repository + "/")) && grant.allow_push === true
@@ -181,7 +182,16 @@ export async function verifyBetaDeploySource(
   reader: JsonReader,
   repository: string,
   sha: string,
-  controlRepository: string
+  controlRepository: string,
+  repositoryPolicy?: unknown
 ): Promise<number> {
-  return verifyCurrentBetaSource(reader, repository, sha, controlRepository);
+  return verifyCurrentBetaSource(
+    reader,
+    repository,
+    sha,
+    controlRepository,
+    undefined,
+    false,
+    repositoryPolicy
+  );
 }

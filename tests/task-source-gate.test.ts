@@ -5,7 +5,7 @@ import { CliError } from "../scripts/runtime-command.ts";
 import { validateTaskSource } from "../scripts/validate-task-source.ts";
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/delta";
 const headSha = "a".repeat(40);
 const prHeadSha = "b".repeat(40);
 const staleSha = "c".repeat(40);

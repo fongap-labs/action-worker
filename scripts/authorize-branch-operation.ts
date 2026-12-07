@@ -161,8 +161,9 @@ async function main(): Promise<void> {
   if (stage !== "plan" && !shaPattern.test(requestedSha)) {
     throw new CliError("A locked source SHA from the plan is required.", 75);
   }
-  validateRepositoryCapability(repository, JSON.parse(readRepositoryPolicyText()), "pr");
-  if (!isDevEnabled(readBranchPolicy(), repository)) {
+  const repositoryPolicy: unknown = JSON.parse(readRepositoryPolicyText());
+  validateRepositoryCapability(repository, repositoryPolicy, "pr");
+  if (!isDevEnabled(readBranchPolicy(), repository, repositoryPolicy)) {
     throw new CliError("Development is disabled for this repository by central policy.", 77);
   }
   const reader = withProtectionReads(

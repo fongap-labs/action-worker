@@ -1,48 +1,50 @@
 import { readFileSync } from "node:fs";
 import { getGithubJsonIfExists, getJsonString, isJsonRecord } from "./github-api.ts";
+import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
 export function readBranchPolicy(): unknown {
   return JSON.parse(readFileSync(new URL("../policies/rulesets.json", import.meta.url), "utf8"));
 }
 
-export function isDevEnabled(policy: unknown, repository: string): boolean {
+function repositoryGrants(value?: unknown): unknown {
+  if (value !== undefined) return value;
+  return JSON.parse(readRepositoryPolicyText()) as unknown;
+}
+
+export function isDevEnabled(
+  policy: unknown,
+  repository: string,
+  authorizationPolicy?: unknown
+): boolean {
   if (
     !isJsonRecord(policy) ||
-    (policy.dev_merge_mode !== "automatic" && policy.dev_merge_mode !== "closed")
+    (policy.dev_merge_mode !== "automatic" && policy.dev_merge_mode !== "closed") ||
+    Object.hasOwn(policy, "dev_disabled_repositories")
   ) {
-    throw new CliError("Invalid development enrollment mode.", 65);
+    throw new CliError("Invalid development authorization policy.", 65);
   }
-  const disabled = policy.dev_disabled_repositories;
-  if (
-    !Array.isArray(disabled) ||
-    !disabled.every(
-      (name) => typeof name === "string" && /^fongap-labs\/[A-Za-z0-9_.-]+$/.test(name)
-    ) ||
-    new Set(disabled).size !== disabled.length
-  ) {
-    throw new CliError("Invalid disabled development repository policy.", 65);
-  }
+  if (!/^fongap-labs\/[A-Za-z0-9_.-]+$/.test(repository)) return false;
   return (
     policy.dev_merge_mode === "automatic" &&
-    /^fongap-labs\/[A-Za-z0-9_.-]+$/.test(repository) &&
-    !disabled.includes(repository)
+    hasRepositoryCapability(repository, repositoryGrants(authorizationPolicy), "dev")
   );
 }
 
-export function devMergeQueueRule(policy: unknown, repository: string) {
-  if (!isJsonRecord(policy) || policy.dev_merge_queue_pilot === undefined) return undefined;
-  const pilot = policy.dev_merge_queue_pilot;
-  if (!isJsonRecord(pilot) || !Array.isArray(pilot.repositories)) {
+export function devMergeQueueRule(
+  policy: unknown,
+  repository: string,
+  authorizationPolicy?: unknown
+) {
+  if (!isJsonRecord(policy) || policy.dev_merge_queue === undefined) return undefined;
+  const queue = policy.dev_merge_queue;
+  if (!isJsonRecord(queue) || Object.keys(queue).length !== 1) {
     throw new CliError("The merge queue policy is invalid.", 65);
   }
-  const isEnabled = isDevEnabled(policy, repository);
-  const enrollment = { ...policy, dev_merge_mode: "automatic" };
-  const repositories = pilot.repositories;
-  const parameters = pilot.parameters;
+  const grants = repositoryGrants(authorizationPolicy);
+  const isEnabled = isDevEnabled(policy, repository, grants);
+  const parameters = queue.parameters;
   if (
-    !repositories.every((name) => typeof name === "string" && isDevEnabled(enrollment, name)) ||
-    new Set(repositories).size !== repositories.length ||
     !isJsonRecord(parameters) ||
     Object.keys(parameters).length !== 7 ||
     parameters.grouping_strategy !== "ALLGREEN" ||
@@ -53,18 +55,21 @@ export function devMergeQueueRule(policy: unknown, repository: string) {
     parameters.min_entries_to_merge_wait_minutes !== 0 ||
     parameters.check_response_timeout_minutes !== 5
   ) {
-    throw new CliError("Merge queue pilot requires single-PR squash and bounded checks.", 65);
+    throw new CliError("Merge queue policy requires single-PR squash and bounded checks.", 65);
   }
-  if (!isEnabled || !repositories.includes(repository)) return undefined;
+  if (!isEnabled || !hasRepositoryCapability(repository, grants, "dev-merge-queue")) {
+    return undefined;
+  }
   return { type: "merge_queue", parameters };
 }
 
 export async function resolveOrdinaryDevelopmentBranch(
   get: (path: string) => Promise<unknown>,
   repository: string,
-  policy: unknown
+  policy: unknown,
+  authorizationPolicy?: unknown
 ): Promise<{ branch: "main" | "dev"; sha: string; tree: string }> {
-  const isEnabled = isDevEnabled(policy, repository);
+  const isEnabled = isDevEnabled(policy, repository, authorizationPolicy);
   const prefix = "repos/" + repository + "/branches/";
   const main = await get(prefix + "main");
   const dev = await getGithubJsonIfExists(prefix + "dev", get);
@@ -91,7 +96,8 @@ export async function assertOrdinaryDevelopmentTarget(
   get: (path: string) => Promise<unknown>,
   repository: string,
   targetBranch: string,
-  policy: unknown
+  policy: unknown,
+  authorizationPolicy?: unknown
 ): Promise<void> {
   if (targetBranch === "next") {
     const metadata = await get("repos/" + repository);
@@ -111,7 +117,12 @@ export async function assertOrdinaryDevelopmentTarget(
   if (targetBranch !== "main" && targetBranch !== "dev") {
     throw new CliError("Ordinary PR target branch is invalid.", 65);
   }
-  const target = await resolveOrdinaryDevelopmentBranch(get, repository, policy);
+  const target = await resolveOrdinaryDevelopmentBranch(
+    get,
+    repository,
+    policy,
+    authorizationPolicy
+  );
   if (target.branch !== targetBranch) {
     throw new CliError(
       "Ordinary PR must target " + target.branch + "; main requires authorized dev transfer.",

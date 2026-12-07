@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 维护: 使用 AW_REPOSITORY_POLICY 显式授权 dev 与 merge queue 能力，移除规则集中的固定仓库名单。
+
 - 维护: 更新组织治理台账，修正 Action Worker #2374 的受限单文件晋升能力，并记录 Plugins 队列与私有 Actions 账单阻塞。
 
 - 维护: 为 Delta Cordis 热路径添加集中式契约回归，锁定延迟错误栈创建和共享 Host 刷新监听器。

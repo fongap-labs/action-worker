@@ -15,6 +15,14 @@ import {
 import { GithubHttpError } from "../scripts/github-api.ts";
 
 const policy: Record<string, unknown> = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
+const repositoryPolicy = {
+  ...(
+    JSON.parse(readFileSync("policies/repository-access.json", "utf8")) as {
+      grants: Record<string, string[]>;
+    }
+  ).grants,
+  "fongap-labs/example": ["pr", "dev"],
+};
 const closedPolicy = { ...policy, dev_merge_mode: "closed" };
 const identity = {
   repository: "fongap-labs/example",
@@ -32,17 +40,26 @@ test("closed versioned dev protection withholds all merge writes and even live r
     },
   };
   assert.equal(
-    devMergePolicyEnabled(closedPolicy, identity.repository, identity.controlRepository),
+    devMergePolicyEnabled(
+      closedPolicy,
+      identity.repository,
+      identity.controlRepository,
+      repositoryPolicy
+    ),
     false
   );
-  assert.equal(await authorizeDevMerge(reader, closedPolicy, identity), undefined);
+  assert.equal(
+    await authorizeDevMerge(reader, closedPolicy, identity, repositoryPolicy),
+    undefined
+  );
   await assert.rejects(
     executeDevMerge(
       reader,
       closedPolicy,
       identity,
       async () => assert.fail("merge must not be attempted"),
-      async () => assert.fail("receipt must not be published")
+      async () => assert.fail("receipt must not be published"),
+      repositoryPolicy
     ),
     /disabled by central policy/
   );
@@ -102,33 +119,76 @@ test("development protection requires strict independent status and no bypass", 
   );
 });
 
-test("automatic policy derives dev rules and honors disabled repositories", () => {
-  for (const repository of [identity.repository, "fongap-labs/delta", "fongap-labs/new-repo"]) {
-    const selected = managedRepositoryRulesets(policy, repository, identity.controlRepository);
+test("automatic dev policy follows explicit repository capabilities", () => {
+  for (const repository of [
+    "fongap-labs/example",
+    "fongap-labs/delta",
+    "fongap-labs/app-source",
+    "fongap-labs/delta-suite",
+    "fongap-labs/plugins",
+  ]) {
+    const selected = managedRepositoryRulesets(
+      policy,
+      repository,
+      identity.controlRepository,
+      true,
+      repositoryPolicy
+    );
     assert.equal(
       protectedMergeRuleset(
         selected.find((rule) => rule.name === "Protect Dev Branch"),
-        "dev"
+        "dev",
+        false,
+        devMergeQueueRule(policy, repository, repositoryPolicy)
       ),
       true
     );
-    assert.equal(devMergePolicyEnabled(policy, repository, identity.controlRepository), true);
+    assert.equal(
+      devMergePolicyEnabled(policy, repository, identity.controlRepository, repositoryPolicy),
+      true
+    );
     const unready = managedRepositoryRulesets(
       policy,
       repository,
       identity.controlRepository,
-      false
+      false,
+      repositoryPolicy
     );
     assert.equal(
       isClosedDevProtection(unready.find((rule) => rule.name === "Protect Dev Branch")),
       true
     );
   }
-  assert.equal(devMergePolicyEnabled(policy, "outside/example", identity.controlRepository), false);
+  assert.equal(
+    devMergePolicyEnabled(
+      policy,
+      "fongap-labs/new-repo",
+      identity.controlRepository,
+      repositoryPolicy
+    ),
+    false
+  );
+  const ungranted = managedRepositoryRulesets(
+    policy,
+    "fongap-labs/new-repo",
+    identity.controlRepository,
+    true,
+    repositoryPolicy
+  );
+  assert.equal(
+    isClosedDevProtection(ungranted.find((rule) => rule.name === "Protect Dev Branch")),
+    true
+  );
+  assert.equal(
+    devMergePolicyEnabled(policy, "outside/example", identity.controlRepository, repositoryPolicy),
+    false
+  );
   const controller = managedRepositoryRulesets(
     policy,
     identity.controlRepository,
-    identity.controlRepository
+    identity.controlRepository,
+    true,
+    repositoryPolicy
   );
   const main = controller.find((rule) => rule.name === "Protect Main Branch");
   const next = controller.find((rule) => rule.name === "Protect Next Branch");
@@ -157,8 +217,17 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
     "fongap-labs/internal-vault",
     "fongap-labs/mcp-hub",
   ]) {
-    assert.equal(devMergePolicyEnabled(policy, repository, identity.controlRepository), false);
-    const selected = managedRepositoryRulesets(policy, repository, identity.controlRepository);
+    assert.equal(
+      devMergePolicyEnabled(policy, repository, identity.controlRepository, repositoryPolicy),
+      false
+    );
+    const selected = managedRepositoryRulesets(
+      policy,
+      repository,
+      identity.controlRepository,
+      true,
+      repositoryPolicy
+    );
     const selectedNext = selected.find((rule) => rule.name === "Protect Next Branch");
     assert.ok(selectedNext);
     const nextCheck = (
@@ -183,42 +252,60 @@ test("automatic policy derives dev rules and honors disabled repositories", () =
     managedRepositoryRulesets(
       { ...policy, dev_disabled_repositories: ["outside/example"] },
       identity.repository,
-      identity.controlRepository
+      identity.controlRepository,
+      true,
+      repositoryPolicy
     )
   );
   assert.throws(() =>
     managedRepositoryRulesets(
       { ...policy, dev_merge_mode: "invalid" },
       identity.repository,
-      identity.controlRepository
+      identity.controlRepository,
+      true,
+      repositoryPolicy
     )
   );
 });
 
-test("queue pilot is limited to plugins and retains independent native protection", () => {
-  const pilot = policy.dev_merge_queue_pilot as Record<string, unknown>;
-  const disabled = { ...policy, dev_merge_queue_pilot: { ...pilot, repositories: [] } };
-  assert.equal(devMergeQueueRule(disabled, "fongap-labs/plugins"), undefined);
-  assert.equal(devMergeQueueRule(closedPolicy, "fongap-labs/plugins"), undefined);
+test("merge queue requires an explicit repository capability and retains native protection", () => {
+  const queuePolicy = policy.dev_merge_queue as Record<string, unknown>;
+  const withoutQueueGrant = {
+    ...repositoryPolicy,
+    "fongap-labs/plugins": ["pr", "dev"],
+  };
+  assert.equal(devMergeQueueRule(policy, "fongap-labs/plugins", withoutQueueGrant), undefined);
+  assert.equal(devMergeQueueRule(closedPolicy, "fongap-labs/plugins", repositoryPolicy), undefined);
   assert.equal(
-    devMergePolicyEnabled(closedPolicy, "fongap-labs/plugins", identity.controlRepository),
+    devMergePolicyEnabled(
+      closedPolicy,
+      "fongap-labs/plugins",
+      identity.controlRepository,
+      repositoryPolicy
+    ),
     false
   );
-  assert.deepEqual(pilot.repositories, ["fongap-labs/plugins"]);
-  const configured = policy;
-  const queue = devMergeQueueRule(configured, "fongap-labs/plugins");
+  assert.deepEqual(Object.keys(queuePolicy), ["parameters"]);
+  const queue = devMergeQueueRule(policy, "fongap-labs/plugins", repositoryPolicy);
   const rules = managedRepositoryRulesets(
-    configured,
+    policy,
     "fongap-labs/plugins",
-    identity.controlRepository
+    identity.controlRepository,
+    true,
+    repositoryPolicy
   );
   const dev = rules.find((rule) => rule.name === "Protect Dev Branch");
   assert.ok(queue);
   assert.equal(protectedMergeRuleset(dev, "dev", false, queue), true);
   assert.equal(protectedMergeRuleset(dev, "dev"), false);
-  assert.equal(devMergeQueueRule(configured, "fongap-labs/delta"), undefined);
+  assert.equal(devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy), undefined);
   assert.equal(
-    devMergePolicyEnabled(configured, "fongap-labs/plugins", identity.controlRepository),
+    devMergePolicyEnabled(
+      policy,
+      "fongap-labs/plugins",
+      identity.controlRepository,
+      repositoryPolicy
+    ),
     true
   );
 });

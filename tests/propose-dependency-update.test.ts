@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseDependencyPolicy } from "../scripts/dependency-version-policy.ts";
-import { renderAgentGuide } from "../scripts/generate-agent-guide.ts";
 import {
   buildAgentGuideProposal,
   buildEngineeringProposal,
@@ -277,7 +276,7 @@ test("known compatibility declarations require review after expiry rather than a
 test("agent guide migration keeps local rules outside the short entrypoint", () => {
   const central =
     "# 智能体指南\n\n## 通用规则\n\nCurrent rules.\n\n## 分支规则\n\n- Central branch rules.\n\n## 仓库规则\n\nControl.";
-  const branchPolicy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
+  const branchPolicy = { dev_merge_mode: "automatic" };
   const rules = "- Product boundary.";
   const previous = central.replace("Current rules.", "Old rules.").replace("Control.", rules);
   const files = new Map([

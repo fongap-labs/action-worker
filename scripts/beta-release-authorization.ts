@@ -42,7 +42,7 @@ export function betaReleaseEnabled(
 ): boolean {
   return (
     betaReleaseMode(policy) === "automatic" &&
-    isDevEnabled(readBranchPolicy(), repository) &&
+    isDevEnabled(readBranchPolicy(), repository, repositoryPolicy) &&
     /^fongap-labs\/[A-Za-z0-9_.-]+$/.test(repository) &&
     repository !== controlRepository &&
     hasRepositoryCapability(repository, repositoryPolicy, "pr") &&
@@ -154,7 +154,8 @@ export async function verifyBetaReleaseSource(
     sha,
     controlRepository,
     () => assertFormalTagProtection(reader, targetRepository),
-    true
+    true,
+    repositoryPolicy
   );
 }
 

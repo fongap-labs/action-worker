@@ -167,10 +167,11 @@ test("reserved branch reconciliation never closes or removes the open next rules
     unknown
   >;
   const repo = "fongap-labs/action-worker";
+  const repositoryPolicy = { "fongap-labs/action-worker": ["pr"] };
   policy.reserved_branch_rulesets = [
     { name: "Protect Reserved Branches", ref: "refs/heads/archive" },
   ];
-  const desired = managedRepositoryRulesets(policy, repo, repo);
+  const desired = managedRepositoryRulesets(policy, repo, repo, true, repositoryPolicy);
   const next = desired.find((rule) => rule.name === "Protect Next Branch");
   assert.ok(next);
   const state = new Map<number, unknown>(
@@ -208,7 +209,9 @@ test("reserved branch reconciliation never closes or removes the open next rules
           reserved_branch_rulesets: [{ name: "Reserve Next", ref: "refs/heads/next" }],
         },
         repo,
-        repo
+        repo,
+        true,
+        repositoryPolicy
       ),
     /Invalid or duplicate branch/
   );

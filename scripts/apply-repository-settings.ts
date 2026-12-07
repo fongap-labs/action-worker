@@ -149,7 +149,8 @@ export function managedRepositoryRulesets(
   policy: unknown,
   repository: string,
   controlRepository: string,
-  isDevReady = true
+  isDevReady = true,
+  repositoryPolicy: unknown = JSON.parse(readRepositoryPolicyText()) as unknown
 ): RulesetPayload[] {
   const rulesets = rulesetPayloads(policy);
   const closed = rulesets.find((rule) => rule.name === "Protect Dev Branch");
@@ -181,9 +182,9 @@ export function managedRepositoryRulesets(
       conditions: { ref_name: { exclude: [], include: [reserved.ref] } },
     });
   }
-  const queue = devMergeQueueRule(policy, repository);
+  const queue = devMergeQueueRule(policy, repository, repositoryPolicy);
   const scoped = rulesetsForRepository(rulesets, repository, controlRepository);
-  if (!isDevEnabled(policy, repository)) return scoped;
+  if (!isDevEnabled(policy, repository, repositoryPolicy)) return scoped;
   if (!isDevReady) return scoped;
   const main = rulesets.find((rule) => rule.name === "Protect Main Branch");
   if (!main) throw new CliError("Missing main template.", 65);
@@ -422,12 +423,20 @@ async function main(): Promise<void> {
 
   let payload: Record<string, unknown>;
   let rulesetPolicy: unknown;
+  let repositoryPolicy: unknown;
   let rulesets: RulesetPayload[];
   const controlRepository = process.env.GITHUB_REPOSITORY ?? "fongap-labs/action-worker";
   try {
     payload = settingsPayload(await readJson(policyPath));
     rulesetPolicy = await readJson(rulesetPolicyPath);
-    rulesets = managedRepositoryRulesets(rulesetPolicy, repository, controlRepository);
+    repositoryPolicy = JSON.parse(readRepositoryPolicyText()) as unknown;
+    rulesets = managedRepositoryRulesets(
+      rulesetPolicy,
+      repository,
+      controlRepository,
+      true,
+      repositoryPolicy
+    );
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       throw new CliError(
@@ -445,7 +454,7 @@ async function main(): Promise<void> {
           repository: payload,
           rulesets,
           requires_live_dev_proof: true,
-          preserve_private_managed_dev: isDevEnabled(rulesetPolicy, repository),
+          preserve_private_managed_dev: isDevEnabled(rulesetPolicy, repository, repositoryPolicy),
         },
         null,
         2
@@ -466,7 +475,6 @@ async function main(): Promise<void> {
     throw new CliError("GH_TOKEN is required", 2);
   }
 
-  const repositoryPolicy: unknown = JSON.parse(readRepositoryPolicyText());
   validateRepositoryCapability(repository, repositoryPolicy, "pr");
   const dev = rulesets.find((rule) => rule.name === "Protect Dev Branch");
   if (dev && !isClosedDevProtection(dev)) {
@@ -476,10 +484,16 @@ async function main(): Promise<void> {
       token
     );
     const ready = await isDevEnrollmentReady(reader, repository, controlRepository);
-    rulesets = managedRepositoryRulesets(rulesetPolicy, repository, controlRepository, ready);
+    rulesets = managedRepositoryRulesets(
+      rulesetPolicy,
+      repository,
+      controlRepository,
+      ready,
+      repositoryPolicy
+    );
     console.log(`Development enrollment: ${repository} / ${ready ? "ready" : "closed"}`);
   }
-  if (isDevEnabled(rulesetPolicy, repository)) {
+  if (isDevEnabled(rulesetPolicy, repository, repositoryPolicy)) {
     const metadata = await ghJson("GET", `repos/${repository}`, token);
     if (
       !isJsonRecord(metadata) ||

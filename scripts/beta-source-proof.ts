@@ -14,7 +14,8 @@ export async function verifyCurrentBetaSource(
   sha: string,
   controlRepository: string,
   checkChannel?: () => Promise<void>,
-  isPrivateAllowed = false
+  isPrivateAllowed = false,
+  repositoryPolicy?: unknown
 ): Promise<number> {
   if (
     !repositoryPattern.test(repository) ||
@@ -24,7 +25,7 @@ export async function verifyCurrentBetaSource(
   ) {
     throw new CliError("Invalid Beta source identity.", 65);
   }
-  if (!isDevEnabled(readBranchPolicy(), repository)) {
+  if (!isDevEnabled(readBranchPolicy(), repository, repositoryPolicy)) {
     throw new CliError("Beta source is disabled by central development policy.", 77);
   }
   const source = await reader.get(`repos/${repository}`);

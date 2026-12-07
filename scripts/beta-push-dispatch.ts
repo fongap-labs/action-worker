@@ -90,7 +90,7 @@ export async function resolveBetaPushCandidates(
     if (
       repository === controlRepository ||
       (onlyRepository && repository !== onlyRepository) ||
-      !hasBetaPushGrant(grants, repository)
+      !hasBetaPushGrant(grants, repository, repositoryPolicy)
     ) {
       continue;
     }
@@ -134,7 +134,7 @@ export async function resolveBetaPushCandidates(
 }
 
 export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise<number> {
-  const { reader, controlRepository, statusToken, eventType, dispatch } = options;
+  const { reader, repositoryPolicy, controlRepository, statusToken, eventType, dispatch } = options;
   let count = 0;
   for (const candidate of await resolveBetaPushCandidates(options)) {
     const { repository, product, sha } = candidate;
@@ -147,7 +147,7 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
       continue;
     }
     try {
-      await verifyBetaDeploySource(reader, repository, sha, controlRepository);
+      await verifyBetaDeploySource(reader, repository, sha, controlRepository, repositoryPolicy);
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       console.log(`Beta push source proof not ready: ${repository}@${sha}`);

@@ -798,11 +798,16 @@ test("dev remains locked while next receives an independent signed PR gate", asy
       { type: "update" },
     ],
   });
+  const repositoryPolicy = {
+    "fongap-labs/delta": ["pr", "dev"],
+    "fongap-labs/action-worker": ["pr"],
+  };
   const delta = managedRepositoryRulesets(
     value,
     "fongap-labs/delta",
     "fongap-labs/action-worker",
-    false
+    false,
+    repositoryPolicy
   );
   const next = delta.find((rule) => rule.name === "Protect Next Branch");
   assert.ok(next);
@@ -822,7 +827,8 @@ test("dev remains locked while next receives an independent signed PR gate", asy
     value,
     "fongap-labs/delta",
     "fongap-labs/action-worker",
-    false
+    false,
+    repositoryPolicy
   );
   assert.deepEqual(
     scoped.find((rule) => rule.name === "Protect Dev Branch"),
@@ -832,7 +838,8 @@ test("dev remains locked while next receives an independent signed PR gate", asy
     value,
     "fongap-labs/action-worker",
     "fongap-labs/action-worker",
-    false
+    false,
+    repositoryPolicy
   );
   assert.equal(
     disabled.some((rule) => rule.name === "Protect Dev Branch"),

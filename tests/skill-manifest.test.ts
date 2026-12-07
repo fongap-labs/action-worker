@@ -377,7 +377,6 @@ test("generated guides are short pointers to central and repository rules", () =
     "# 智能体指南\n\n## 通用规则\n\nUse direct rules.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
   const policy = {
     dev_merge_mode: "automatic",
-    dev_disabled_repositories: ["fongap-labs/closed"],
   };
   const rules = "- Preserve product behavior.\n\n### Specific boundary\n\nNo private patch.";
   const open = renderAgentGuide(central, "fongap-labs/open", rules, policy);
@@ -413,7 +412,7 @@ test("task prompt loads central common rules and only target repository context"
   const target = join(tmpRoot, "target");
   const central =
     "# 智能体规范\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
-  const policy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
+  const policy = { dev_merge_mode: "automatic" };
   try {
     await mkdir(target);
     await mkdir(join(tmpRoot, "docs"));
