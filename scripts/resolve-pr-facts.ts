@@ -5,9 +5,9 @@ import {
   isDevEnabled,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
+import { mergeGroupBootstrapRequestMarker } from "./branch-transfer-protocol.ts";
 import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
-import { mergeGroupBootstrapRequestMarker } from "./branch-transfer-protocol.ts";
 import { appendLines, CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 type PullFacts = {
@@ -67,7 +67,6 @@ export function isManagedTransferDirection(pull: unknown, repository: string): b
     getJsonString(base.repo, "full_name") === repository
   );
 }
-
 
 /** Explicit, narrowly scoped request to stage the approved merge-group bootstrap workflow. */
 export function isMergeGroupBootstrapRequest(pull: unknown, repository: string): boolean {

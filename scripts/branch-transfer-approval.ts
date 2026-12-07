@@ -1,7 +1,10 @@
+import {
+  mergeGroupBootstrapPath,
+  mergeGroupBootstrapRequestMarker,
+} from "./branch-transfer-protocol.ts";
 import { branchAuthorizationWorkflow } from "./dev-bootstrap-authorization.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
-import { mergeGroupBootstrapPath, mergeGroupBootstrapRequestMarker } from "./branch-transfer-protocol.ts";
 
 type Reader = { get(path: string): Promise<unknown> };
 
@@ -68,7 +71,6 @@ export async function assertManualBranchAuthorization(
   }
 }
 
-
 type HumanActor = { id: number; login: string; type: "User" };
 
 function humanActor(value: unknown): HumanActor | undefined {
@@ -132,9 +134,7 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     runId,
     attempt,
   } = options;
-  const request = /^pr-([1-9][0-9]*)-([1-9][0-9]*)-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(
-    requestId
-  );
+  const request = /^pr-([1-9][0-9]*)-([1-9][0-9]*)-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(requestId);
   if (
     controlRepository !== "fongap-labs/action-worker" ||
     !repositoryPattern.test(repository) ||
@@ -153,9 +153,7 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     throw new CliError("Automatic transfer requires an exact bootstrap request.", 75);
   }
 
-  const dispatchRun = await reader.get(
-    "repos/" + controlRepository + "/actions/runs/" + runId
-  );
+  const dispatchRun = await reader.get("repos/" + controlRepository + "/actions/runs/" + runId);
   const actor = humanActor(isJsonRecord(dispatchRun) ? dispatchRun.actor : undefined);
   if (
     !isJsonRecord(dispatchRun) ||
@@ -195,7 +193,10 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     !sameHumanActor(pull.user, actor) ||
     !getJsonString(pull, "body").includes(mergeGroupBootstrapRequestMarker)
   ) {
-    throw new CliError("Automatic transfer PR no longer matches the authorized bootstrap request.", 75);
+    throw new CliError(
+      "Automatic transfer PR no longer matches the authorized bootstrap request.",
+      75
+    );
   }
 
   const sourceRunId = Number(request[3]);
@@ -203,13 +204,12 @@ export async function assertAutomaticBootstrapTransferAuthorization(
   if (!Number.isSafeInteger(sourceRunId) || sourceRunId < 1) {
     throw new CliError("Automatic transfer source run identity is invalid.", 75);
   }
-  const sourceRun = await reader.get(
-    "repos/" + repository + "/actions/runs/" + sourceRunId
-  );
+  const sourceRun = await reader.get("repos/" + repository + "/actions/runs/" + sourceRunId);
   const sourceActor = humanActor(isJsonRecord(sourceRun) ? sourceRun.actor : undefined);
-  const sourcePulls = isJsonRecord(sourceRun) && Array.isArray(sourceRun.pull_requests)
-    ? sourceRun.pull_requests
-    : [];
+  const sourcePulls =
+    isJsonRecord(sourceRun) && Array.isArray(sourceRun.pull_requests)
+      ? sourceRun.pull_requests
+      : [];
   const linkedPull = sourcePulls.some((candidate) => {
     if (!isJsonRecord(candidate)) return false;
     const sourceHead = isJsonRecord(candidate.head) ? candidate.head : {};

@@ -241,7 +241,10 @@ test("automatic discovery rejects absent, ambiguous and incomplete transfers", a
 test("legacy dispatch requests only call the transfer authorizer for its explicit route output", () => {
   const source = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const workflow = parse(source) as {
-    jobs: Record<string, { if?: string; needs?: string; uses?: string; with?: Record<string, unknown> }>;
+    jobs: Record<
+      string,
+      { if?: string; needs?: string; uses?: string; with?: Record<string, unknown> }
+    >;
   };
   const transfer = workflow.jobs["bootstrap-transfer"];
   assert.ok(transfer);

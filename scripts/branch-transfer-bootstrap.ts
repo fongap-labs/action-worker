@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { TextDecoder } from "node:util";
 import { parse } from "yaml";
+import { mergeGroupBootstrapPath } from "./branch-transfer-protocol.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
-import { mergeGroupBootstrapPath } from "./branch-transfer-protocol.ts";
 export { mergeGroupBootstrapPath, mergeGroupBootstrapRequestMarker } from "./branch-transfer-protocol.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;

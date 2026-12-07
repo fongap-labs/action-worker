@@ -152,7 +152,8 @@ async function main(): Promise<void> {
     controlRepository !== "fongap-labs/action-worker" ||
     process.env.GITHUB_REF !== "refs/heads/main" ||
     !allowedEvent ||
-    (automaticBootstrap && (operation !== "transfer" || promotionPath !== mergeGroupBootstrapPath)) ||
+    (automaticBootstrap &&
+      (operation !== "transfer" || promotionPath !== mergeGroupBootstrapPath)) ||
     !["plan", "verify", "approve"].includes(stage ?? "") ||
     (!isDevBootstrap(operation) && operation !== "transfer") ||
     !Number.isSafeInteger(requestedPrNumber) ||

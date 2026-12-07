@@ -4,7 +4,10 @@ import {
   assertAutomaticBootstrapTransferAuthorization,
   assertManualBranchAuthorization,
 } from "../scripts/branch-transfer-approval.ts";
-import { mergeGroupBootstrapPath, mergeGroupBootstrapRequestMarker } from "../scripts/branch-transfer-bootstrap.ts";
+import {
+  mergeGroupBootstrapPath,
+  mergeGroupBootstrapRequestMarker,
+} from "../scripts/branch-transfer-bootstrap.ts";
 import { branchAuthorizationWorkflow } from "../scripts/dev-bootstrap-authorization.ts";
 
 const control = "org/control";
@@ -95,7 +98,6 @@ test("controller initialization uses the same human authorization; transfer stay
   );
 });
 
-
 test("explicit bootstrap transfer requires matching trusted dispatch and source workflow actors", async () => {
   const bootstrapPr = 103;
   const repositoryId = 91;
@@ -135,18 +137,26 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
     conclusion: "success",
     actor,
     triggering_actor: actor,
-    pull_requests: [{
-      number: bootstrapPr,
-      head: { ref: "dev", sha: sourceSha, repo: repoObject },
-      base: { ref: "main", repo: repoObject },
-    }],
+    pull_requests: [
+      {
+        number: bootstrapPr,
+        head: { ref: "dev", sha: sourceSha, repo: repoObject },
+        base: { ref: "main", repo: repoObject },
+      },
+    ],
   };
   const entries = new Map<string, unknown>([
     ["repos/" + control + "/actions/runs/99", dispatchRun],
     ["repos/" + repository + "/pulls/103", pull],
     ["repos/" + repository + "/actions/runs/84", sourceRun],
-    ["repos/" + control + "/collaborators/operator/permission", { permission: "admin", user: actor }],
-    ["repos/" + repository + "/collaborators/operator/permission", { permission: "admin", user: actor }],
+    [
+      "repos/" + control + "/collaborators/operator/permission",
+      { permission: "admin", user: actor },
+    ],
+    [
+      "repos/" + repository + "/collaborators/operator/permission",
+      { permission: "admin", user: actor },
+    ],
   ]);
   const reader = {
     async get(path: string): Promise<unknown> {
@@ -154,16 +164,17 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
       return entries.get(path);
     },
   };
-  const request = () => assertAutomaticBootstrapTransferAuthorization(reader, {
-    controlRepository: control,
-    repository,
-    prNumber: bootstrapPr,
-    sourceSha,
-    promotionPath: mergeGroupBootstrapPath,
-    requestId,
-    runId: 99,
-    attempt: 1,
-  });
+  const request = () =>
+    assertAutomaticBootstrapTransferAuthorization(reader, {
+      controlRepository: control,
+      repository,
+      prNumber: bootstrapPr,
+      sourceSha,
+      promotionPath: mergeGroupBootstrapPath,
+      requestId,
+      runId: 99,
+      attempt: 1,
+    });
   await request();
 
   const badRequests: Array<{ pull?: unknown; sourceRun?: unknown; dispatchRun?: unknown }> = [
