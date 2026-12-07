@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { TextDecoder } from "node:util";
 import { parse } from "yaml";
 import type { JsonReader } from "./ci-evidence.ts";
-import { isJsonRecord } from "./github-api.ts";
+import { getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
 export const mergeGroupBootstrapPath = ".github/workflows/notify-action-worker.yml";
