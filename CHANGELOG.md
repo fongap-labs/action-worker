@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: Windows CI 从当前受信控制面解析命令，测试包仍保持固定版本，避免旧测试包回退命令解析器。
+
 - 修复: 将版本化授权映射以对象传入漂移校验，修复环境变量策略被误判为空，并增加运行时上下文回归。
 
 - 修复: 在既有 admin-ops 接入作业中使用仅限 action-worker 仓库的短期 Environment 写令牌，将受信策略同步到 AW_REPOSITORY_POLICY。

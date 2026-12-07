@@ -156,6 +156,20 @@ test("controller CI runs fast checks before detailed contract and integration va
   assert.ok(contractSteps.some((step) => step.name === "Dry-run direct ingress Worker bundle"));
 });
 
+test("Windows command resolution uses the current control plane with a pinned test pack", async () => {
+  const sandbox = await workflow("central-ci-sandbox.yml");
+  const steps = sandbox.jobs.windows?.steps ?? [];
+  const security = steps.findIndex(
+    (step) => step.name === "Materialize current central security worktree"
+  );
+  const pin = steps.findIndex((step) => step.name === "Pin central test pack");
+  const run = steps.findIndex((step) => step.name === "Run trusted Windows CI");
+  assert.ok(security >= 0 && security < pin && pin < run);
+  const source = steps[run]?.run ?? "";
+  assert.ok(source.includes("aw-security/scripts/resolve-ci-capabilities.ts"));
+  assert.ok(source.includes("$awRoot"));
+});
+
 test("the CI sandbox references only the App key used to mint a scoped read token", async () => {
   const sandbox = await workflow("central-ci-sandbox.yml");
   assert.deepEqual([...new Set(secretNames(sandbox))], ["app_private_key"]);
