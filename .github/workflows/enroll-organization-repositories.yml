@@ -157,7 +157,7 @@ jobs:
             expected_status=201
           fi
           if [[ "$status" != "$expected_status" ]]; then
-            printf '::error::Repository policy Environment sync failed (HTTP %s).\\n' "$status"
+            printf '::error::Repository policy Environment sync failed (HTTP %s).\n' "$status"
             exit 1
           fi
           synchronized="$(curl -fsS \
@@ -170,7 +170,7 @@ jobs:
             echo "::error::Repository policy Environment write did not persist the expected value." >&2
             exit 1
           fi
-          printf 'Repository policy Environment synchronized (%s grants).\\n' "$grant_count"
+          printf 'Repository policy Environment synchronized (%s grants).\n' "$grant_count"
 
       - name: Plan default central CI enrollment
         id: ci_scope
