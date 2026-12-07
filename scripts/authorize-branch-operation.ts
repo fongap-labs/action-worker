@@ -138,6 +138,7 @@ async function main(): Promise<void> {
   const attempt = Number(process.env.GITHUB_RUN_ATTEMPT ?? "");
   const confirmed = process.env.OPERATOR_CONFIRMED === "true";
   const snapshot = process.env.TRANSFER_SNAPSHOT ?? "";
+  const promotionPath = process.env.PROMOTION_PATH?.trim() ?? "";
   if (
     controlRepository !== "fongap-labs/action-worker" ||
     process.env.GITHUB_REF !== "refs/heads/main" ||
@@ -150,6 +151,9 @@ async function main(): Promise<void> {
       : requestedPrNumber < (stage === "plan" ? 0 : 1))
   ) {
     throw new CliError("Branch authorization requires an explicit trusted main dispatch.", 75);
+  }
+  if (promotionPath !== "" && operation !== "transfer") {
+    throw new CliError("Selected workflow promotion requires a transfer operation.", 65);
   }
   if (stage !== "plan" && !confirmed) {
     throw new CliError("Explicit operator confirmation is required.", 77);
@@ -256,7 +260,13 @@ async function main(): Promise<void> {
     ]);
     return;
   }
-  const plan = await readTransferPlan(reader, repository, prNumber, sha);
+  const plan = await readTransferPlan(
+    reader,
+    repository,
+    prNumber,
+    sha,
+    promotionPath || undefined
+  );
   const expected = transferPlanDescription(plan);
   const scope = plan.kind === "direct" ? plan.scope : plan.intent;
   if (stage === "plan") {
@@ -276,7 +286,9 @@ async function main(): Promise<void> {
       `Base: ${scope.baseSha}; source: ${sha}; mode: ${plan.kind}`,
       plan.kind === "direct"
         ? `Native merge: ${plan.scope.mergeSha}`
-        : `Verified content tree: ${plan.intent.treeSha}; basis: ${plan.intent.basisSha}`,
+        : plan.intent.promotionPath
+          ? `Selected workflow: ${plan.intent.promotionPath}; source: ${plan.intent.sourceSha}`
+          : `Verified content tree: ${plan.intent.treeSha}; basis: ${plan.intent.basisSha}`,
       "",
       `\`${expected}\``,
       `Source SHA: ${sha} (${requestedSha.trim() ? "manual" : "automatic"})`,
