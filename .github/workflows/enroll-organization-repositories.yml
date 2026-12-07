@@ -119,7 +119,7 @@ jobs:
           GH_TOKEN: ${{ steps.policy_environment.outputs.token }}
           READ_TOKEN: ${{ steps.inventory.outputs.token }}
           BEFORE_SHA: ${{ github.event.before }}
-          CURRENT_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
+          AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -131,7 +131,7 @@ jobs:
             "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/policies/repository-access.json?ref=$BEFORE_SHA")"
           previous_document="$(jq -er '.content | gsub("\\s"; "") | @base64d' <<< "$previous_response")"
           previous_policy="$(jq -ce '.grants | select(type == "object" and length > 0)' <<< "$previous_document" | jq -Sc .)"
-          current_policy="$(jq -ce 'select(type == "object" and length > 0)' <<< "$CURRENT_POLICY" | jq -Sc .)"
+          current_policy="$(jq -ce 'select(type == "object" and length > 0)' <<< "$AW_REPOSITORY_POLICY" | jq -Sc .)"
           if [[ -z "$current_policy" || "$current_policy" != "$previous_policy" ]]; then
             echo "::error::admin-ops AW_REPOSITORY_POLICY differs from the previous policy commit; refusing automatic replacement." >&2
             exit 65
