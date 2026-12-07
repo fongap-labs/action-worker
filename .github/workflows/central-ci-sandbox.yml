@@ -703,7 +703,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
             $manifestPath = '-'
           }
-          $resolverScript = Join-Path $awRoot 'scripts/resolve-ci-capabilities.ts'
+          $resolverScript = Join-Path $env:GITHUB_WORKSPACE 'aw-security/scripts/resolve-ci-capabilities.ts'
           $resolverArguments = @(
             'windows-command',
             $manifestPath,
