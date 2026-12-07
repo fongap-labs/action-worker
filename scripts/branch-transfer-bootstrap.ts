@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { TextDecoder } from "node:util";
 import { parse } from "yaml";
 import type { JsonReader } from "./ci-evidence.ts";
-import { getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
+import { isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
 export const mergeGroupBootstrapPath = ".github/workflows/notify-action-worker.yml";
@@ -32,10 +32,7 @@ function fail(): never {
 
 function gitBlobSha(content: string): string {
   const bytes = Buffer.from(content, "utf8");
-  return createHash("sha1")
-    .update(`blob ${bytes.length}\0`)
-    .update(bytes)
-    .digest("hex");
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 function normalizeTreeEntry(value: unknown): TreeEntry {
@@ -122,9 +119,10 @@ function assertOnlyWorkflowChanged(
       ) {
         fail();
       }
-    } else if (ancestors.has(entryPath) && before.type === "tree") {
-      continue;
-    } else if (!sameTreeEntry(before, after)) {
+    } else if (
+      !(ancestors.has(entryPath) && before.type === "tree") &&
+      !sameTreeEntry(before, after)
+    ) {
       fail();
     }
   }
@@ -163,11 +161,7 @@ function eventScopedAwayFromMergeGroup(
     condition.trim()
   );
   const eventName = match?.[1];
-  return Boolean(
-    eventName &&
-      eventName !== "merge_group" &&
-      Object.hasOwn(events, eventName)
-  );
+  return Boolean(eventName && eventName !== "merge_group" && Object.hasOwn(events, eventName));
 }
 
 function validateMergeGroupObserver(job: unknown): void {
@@ -238,7 +232,7 @@ function validateTargetWorkflow(content: string): void {
     !isJsonRecord(events) ||
     Object.hasOwn(events, "merge_group") ||
     !isJsonRecord(jobs) ||
-    Object.prototype.hasOwnProperty.call(jobs, "merge-group") ||
+    Object.hasOwn(jobs, "merge-group") ||
     Object.keys(jobs).length === 0
   ) {
     fail();
@@ -337,10 +331,7 @@ async function readGitBlobText(
   if (
     bytes.length === 0 ||
     bytes.length > 64 * 1024 ||
-    createHash("sha1")
-      .update(`blob ${bytes.length}\0`)
-      .update(bytes)
-      .digest("hex") !== blobSha
+    createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex") !== blobSha
   ) {
     fail();
   }
@@ -359,7 +350,7 @@ async function readContentsText(
   commitSha: string,
   path: string
 ): Promise<string> {
-  const file = await reader.get("repos/" + repository + "/contents/" + path + "?ref=" + commitSha);
+  const file = await reader.get(`repos/${repository}/contents/${path}?ref=${commitSha}`);
   if (
     !isJsonRecord(file) ||
     getJsonString(file, "type") !== "file" ||
@@ -375,10 +366,7 @@ async function readContentsText(
   if (
     bytes.length === 0 ||
     bytes.length > 64 * 1024 ||
-    createHash("sha1")
-      .update(`blob ${bytes.length}\0`)
-      .update(bytes)
-      .digest("hex") !== sha
+    createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex") !== sha
   ) {
     fail();
   }
@@ -410,7 +398,7 @@ export async function deriveMergeGroupBootstrapTree(
   await commitTreeSha(reader, repository, sourceSha);
   const prefix = `repos/${repository}`;
   const baseEntries = readTreeRows(
-    await reader.get(prefix + "/git/trees/" + baseTreeSha + "?recursive=1"),
+    await reader.get(`${prefix}/git/trees/${baseTreeSha}?recursive=1`),
     baseTreeSha
   );
   const targetEntry = baseEntries.find((entry) => entry.path === path);
@@ -451,7 +439,7 @@ export async function materializeMergeGroupBootstrapTree(
   );
   if (derived.blobSha !== intent.promotionBlobSha) fail();
   const prefix = `repos/${intent.repository}`;
-  const blob = await write("POST", prefix + "/git/blobs", {
+  const blob = await write("POST", `${prefix}/git/blobs`, {
     content: derived.content,
     encoding: "utf-8",
   });
@@ -489,9 +477,9 @@ export async function verifyMergeGroupBootstrapTree(
   if (path !== mergeGroupBootstrapPath || !shaPattern.test(treeSha)) fail();
   const derived = await deriveMergeGroupBootstrapTree(reader, repository, baseSha, sourceSha, path);
   if (derived.blobSha !== expectedBlobSha) fail();
-  const prefix = "repos/" + repository;
+  const prefix = `repos/${repository}`;
   const promotedEntries = readTreeRows(
-    await reader.get(prefix + "/git/trees/" + treeSha + "?recursive=1"),
+    await reader.get(`${prefix}/git/trees/${treeSha}?recursive=1`),
     treeSha
   );
   assertOnlyWorkflowChanged(derived.baseEntries, promotedEntries, path, expectedBlobSha);

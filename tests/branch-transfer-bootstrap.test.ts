@@ -45,10 +45,7 @@ const sourceContent = readFileSync("templates/bridge/notify-action-worker.yml", 
 
 function blobSha(content: string): string {
   const bytes = Buffer.from(content, "utf8");
-  return createHash("sha1")
-    .update(`blob ${bytes.length}\0`)
-    .update(bytes)
-    .digest("hex");
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 function baseRows(): TreeEntry[] {
@@ -67,10 +64,7 @@ function baseRows(): TreeEntry[] {
 
 function readerFor(promotedRows: TreeEntry[] = []) {
   const entries = new Map<string, unknown>([
-    [
-      `repos/${repository}/git/commits/${baseSha}`,
-      { sha: baseSha, tree: { sha: baseTreeSha } },
-    ],
+    [`repos/${repository}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: baseTreeSha } }],
     [
       `repos/${repository}/git/commits/${sourceSha}`,
       { sha: sourceSha, tree: { sha: sourceTreeSha } },
