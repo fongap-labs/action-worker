@@ -97,15 +97,22 @@ export function protectedMergeRuleset(
 export function devMergePolicyEnabled(
   policy: unknown,
   repository: string,
-  controlRepository: string
+  controlRepository: string,
+  repositoryPolicy?: unknown
 ): boolean {
-  const rulesets = managedRepositoryRulesets(policy, repository, controlRepository);
+  const rulesets = managedRepositoryRulesets(
+    policy,
+    repository,
+    controlRepository,
+    true,
+    repositoryPolicy
+  );
   return (
     protectedMergeRuleset(
       rulesets.find((rule) => rule.name === "Protect Dev Branch"),
       "dev",
       false,
-      devMergeQueueRule(policy, repository)
+      devMergeQueueRule(policy, repository, repositoryPolicy)
     ) &&
     protectedMergeRuleset(
       rulesets.find((rule) => rule.name === "Protect Main Branch"),
@@ -178,9 +185,17 @@ type Identity = {
 export async function authorizeDevMerge(
   reader: JsonReader,
   policy: unknown,
-  identity: Identity
+  identity: Identity,
+  repositoryPolicy?: unknown
 ): Promise<PrCiScope | undefined> {
-  if (!devMergePolicyEnabled(policy, identity.repository, identity.controlRepository)) {
+  if (
+    !devMergePolicyEnabled(
+      policy,
+      identity.repository,
+      identity.controlRepository,
+      repositoryPolicy
+    )
+  ) {
     return undefined;
   }
   const { repository, prNumber, headSha, baseSha, runUrl, controlRepository } = identity;
@@ -204,7 +219,7 @@ export async function authorizeDevMerge(
     repository,
     controlRepository,
     source.private,
-    devMergeQueueRule(policy, repository)
+    devMergeQueueRule(policy, repository, repositoryPolicy)
   );
   // The first dev baseline requires its own reviewed authorization. No implicit main trust.
   await assertTrustedDevWrite(reader, repository, baseSha, controlRepository);
@@ -230,9 +245,10 @@ export async function executeDevMerge(
   policy: unknown,
   identity: Identity,
   merge: (scope: PrCiScope) => Promise<unknown>,
-  record: (scope: PrCiScope, writeSha: string) => Promise<void>
+  record: (scope: PrCiScope, writeSha: string) => Promise<void>,
+  repositoryPolicy?: unknown
 ): Promise<void> {
-  const scope = await authorizeDevMerge(reader, policy, identity);
+  const scope = await authorizeDevMerge(reader, policy, identity, repositoryPolicy);
   if (!scope) throw new CliError("Dev merge execution is disabled by central policy.", 75);
   const current = await verifyDevMergeAdmission(
     reader,
@@ -438,7 +454,8 @@ async function main(): Promise<void> {
     runUrl: process.env.RUN_URL ?? "",
     controlRepository: process.env.GITHUB_REPOSITORY ?? "",
   };
-  validateRepositoryCapability(identity.repository, JSON.parse(readRepositoryPolicyText()), "pr");
+  const repositoryPolicy: unknown = JSON.parse(readRepositoryPolicyText());
+  validateRepositoryCapability(identity.repository, repositoryPolicy, "pr");
   const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
   const reader = withProtectionReads(
     statusAwareReader(
@@ -450,7 +467,7 @@ async function main(): Promise<void> {
     [identity.repository]
   );
   if (stage === "authorize") {
-    const scope = await authorizeDevMerge(reader, policy, identity);
+    const scope = await authorizeDevMerge(reader, policy, identity, repositoryPolicy);
     if (!scope) {
       console.log(
         "::warning::Dev merge is disabled by central policy; review repository capability and protection."
@@ -461,7 +478,12 @@ async function main(): Promise<void> {
   }
   if (
     stage !== "execute" ||
-    !devMergePolicyEnabled(policy, identity.repository, identity.controlRepository)
+    !devMergePolicyEnabled(
+      policy,
+      identity.repository,
+      identity.controlRepository,
+      repositoryPolicy
+    )
   ) {
     throw new CliError("Dev merge execution is not authorized.", 75);
   }
@@ -472,7 +494,7 @@ async function main(): Promise<void> {
     policy,
     identity,
     (scope) =>
-      devMergeQueueRule(policy, scope.repository)
+      devMergeQueueRule(policy, scope.repository, repositoryPolicy)
         ? executeQueuedDevMerge(reader, scope, identity, writeToken)
         : squashManagedPull(scope.repository, scope.prNumber, scope.headSha, writeToken),
     async (scope, sha) => {
@@ -489,7 +511,8 @@ async function main(): Promise<void> {
         token: requireToken("status"),
         description: signedStatusDescription(status),
       });
-    }
+    },
+    repositoryPolicy
   );
 }
 

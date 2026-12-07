@@ -13,7 +13,11 @@ import { GithubHttpError } from "../scripts/github-api.ts";
 
 test("ordinary development selects the live dev branch and never falls back on errors", async () => {
   const repository = "fongap-labs/example";
-  const policy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
+  const policy = { dev_merge_mode: "automatic" };
+  const grants = {
+    "fongap-labs/example": ["pr", "dev"],
+    "fongap-labs/plugins": ["pr", "dev", "dev-merge-queue"],
+  };
   const snapshot = (name: string) => ({
     name,
     commit: { sha: "a".repeat(40), commit: { tree: { sha: "b".repeat(40) } } },
@@ -25,22 +29,41 @@ test("ordinary development selects the live dev branch and never falls back on e
     return dev;
   };
   assert.equal(
-    (await resolveOrdinaryDevelopmentBranch(reader(snapshot("dev")), repository, policy)).branch,
+    (
+      await resolveOrdinaryDevelopmentBranch(
+        reader(snapshot("dev")),
+        repository,
+        policy,
+        grants
+      )
+    ).branch,
     "dev"
   );
   await assert.doesNotReject(
-    assertOrdinaryDevelopmentTarget(reader(snapshot("dev")), repository, "dev", policy)
+    assertOrdinaryDevelopmentTarget(reader(snapshot("dev")), repository, "dev", policy, grants)
   );
   await assert.rejects(
-    assertOrdinaryDevelopmentTarget(reader(snapshot("dev")), repository, "main", policy),
+    assertOrdinaryDevelopmentTarget(reader(snapshot("dev")), repository, "main", policy, grants),
     /Ordinary PR must target dev/
   );
   await assert.doesNotReject(
-    assertOrdinaryDevelopmentTarget(reader(new GithubHttpError(404)), repository, "main", policy)
+    assertOrdinaryDevelopmentTarget(
+      reader(new GithubHttpError(404)),
+      repository,
+      "main",
+      policy,
+      grants
+    )
   );
   assert.equal(
-    (await resolveOrdinaryDevelopmentBranch(reader(new GithubHttpError(404)), repository, policy))
-      .branch,
+    (
+      await resolveOrdinaryDevelopmentBranch(
+        reader(new GithubHttpError(404)),
+        repository,
+        policy,
+        grants
+      )
+    ).branch,
     "main"
   );
   for (const value of [
@@ -49,12 +72,13 @@ test("ordinary development selects the live dev branch and never falls back on e
     snapshot("wrong"),
     null,
   ]) {
-    await assert.rejects(resolveOrdinaryDevelopmentBranch(reader(value), repository, policy));
+    await assert.rejects(
+      resolveOrdinaryDevelopmentBranch(reader(value), repository, policy, grants)
+    );
   }
   await assert.rejects(
-    resolveOrdinaryDevelopmentBranch(reader(snapshot("dev")), repository, {
-      ...policy,
-      dev_disabled_repositories: [repository],
+    resolveOrdinaryDevelopmentBranch(reader(snapshot("dev")), repository, policy, {
+      "fongap-labs/example": ["pr"],
     }),
     /Existing dev is disabled/
   );
@@ -123,18 +147,15 @@ test("actual tag and version must match the verified branch before publication",
 
 test("next PR admission is independent of dev and requires an existing public branch", async () => {
   const repository = "fongap-labs/example";
-  const policy = { dev_merge_mode: "automatic", dev_disabled_repositories: [] };
+  const policy = { dev_merge_mode: "automatic" };
+  const grants = { "fongap-labs/example": ["pr"] };
   const reader = async (path: string) => {
     if (path === "repos/" + repository) return { full_name: repository, private: false };
     assert.equal(path, "repos/" + repository + "/branches/next");
     return { name: "next", commit: { sha: "a".repeat(40) } };
   };
-  await assert.doesNotReject(assertOrdinaryDevelopmentTarget(reader, repository, "next", policy));
   await assert.doesNotReject(
-    assertOrdinaryDevelopmentTarget(reader, repository, "next", {
-      ...policy,
-      dev_disabled_repositories: [repository],
-    })
+    assertOrdinaryDevelopmentTarget(reader, repository, "next", policy, grants)
   );
   await assert.rejects(
     assertOrdinaryDevelopmentTarget(
@@ -142,7 +163,8 @@ test("next PR admission is independent of dev and requires an existing public br
         path === "repos/" + repository ? { full_name: repository, private: true } : undefined,
       repository,
       "next",
-      policy
+      policy,
+      grants
     ),
     /existing public development branch/
   );
