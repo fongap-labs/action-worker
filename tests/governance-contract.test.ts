@@ -103,7 +103,11 @@ test("repository permissions use the configured policy with a versioned migratio
   const workflowPaths = (await readdir(".github/workflows")).filter((path) =>
     path.endsWith(".yml")
   );
-  const environmentBackedWorkflows = new Set(["central-ci-dispatch.yml", "enroll-organization-repositories.yml", "intake.yml"]);
+  const environmentBackedWorkflows = new Set([
+    "central-ci-dispatch.yml",
+    "enroll-organization-repositories.yml",
+    "intake.yml",
+  ]);
   let environmentVariableReferences = 0;
   for (const path of workflowPaths) {
     const workflow = await text(`.github/workflows/${path}`);
