@@ -13,7 +13,7 @@ def _read_target(path: str) -> str:
 def test_cordis_access_error_stack_creation_is_lazy() -> None:
     source = _read_target("vendor/cordis/src/reflect.ts")
     match = re.search(
-        r"function createAccessError\\(message: string\\): Error \\{(?P<body>[\\s\\S]*?)\\n\\}",
+        r"function createAccessError\(message: string\): Error \{(?P<body>[\s\S]*?)\n\}",
         source,
     )
     assert match is not None
