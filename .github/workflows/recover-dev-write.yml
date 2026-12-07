@@ -63,6 +63,9 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Install production dependencies
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
       - name: Resolve approved repository scope
         id: pr_scope
         env:
