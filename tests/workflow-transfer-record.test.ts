@@ -10,6 +10,9 @@ test("changelog exemption is limited to authorized single workflow transfers", (
   assert.equal(isSingleWorkflowTransfer(true, "fix", false, [workflow]), false);
   assert.equal(isSingleWorkflowTransfer(true, "chore", true, [workflow]), false);
   assert.equal(isSingleWorkflowTransfer(true, "chore", false, [workflow, "README.md"]), false);
-  assert.equal(isSingleWorkflowTransfer(true, "chore", false, [".github/workflows/other.yml"]), false);
+  assert.equal(
+    isSingleWorkflowTransfer(true, "chore", false, [".github/workflows/other.yml"]),
+    false
+  );
   assert.equal(isSingleWorkflowTransfer(true, "chore", false, []), false);
 });
