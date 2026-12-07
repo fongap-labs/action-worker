@@ -191,7 +191,8 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
   for (const bad of badRequests) {
     if (bad.pull) entries.set("repos/" + repository + "/pulls/103", bad.pull);
     if (bad.sourceRun) entries.set("repos/" + repository + "/actions/runs/84", bad.sourceRun);
-    if (bad.dispatchRun) entries.set("repos/" + bootstrapControl + "/actions/runs/99", bad.dispatchRun);
+    if (bad.dispatchRun)
+      entries.set("repos/" + bootstrapControl + "/actions/runs/99", bad.dispatchRun);
     await assert.rejects(request());
     entries.set("repos/" + repository + "/pulls/103", pull);
     entries.set("repos/" + repository + "/actions/runs/84", sourceRun);
