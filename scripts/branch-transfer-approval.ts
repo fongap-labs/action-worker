@@ -340,7 +340,6 @@ export async function assertAutomaticBootstrapTransferAuthorization(
   await requireRepositoryAdministrators(reader, controlRepository, repository, actor);
 }
 
-
 /** Revalidates the trusted request before preparing or executing a protected transfer. */
 export async function assertBranchTransferExecutionAuthorization(
   reader: Reader,
