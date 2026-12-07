@@ -123,6 +123,7 @@ function assertOnlyWorkflowChanged(
         fail();
       }
     } else if (ancestors.has(entryPath) && before.type === "tree") {
+      continue;
     } else if (!sameTreeEntry(before, after)) {
       fail();
     }
@@ -312,7 +313,7 @@ async function commitTreeSha(
 ): Promise<string> {
   const commit = await reader.get(`repos/${repository}/git/commits/${commitSha}`);
   const treeSha = isJsonRecord(commit) ? getJsonString(commit.tree, "sha") : "";
-  if (
+  if (getJsonString(commit, "sha") !== commitSha || !shaPattern.test(treeSha)) {
     fail();
   }
   return treeSha;
