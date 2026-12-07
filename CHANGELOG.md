@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 已绑定 admin-ops 的配置审计及依赖提案作业复用 AW_REPOSITORY_POLICY；未绑定环境的并行计算作业保持现有安全回退。
+
 - 修复: onboarding 更新仓库策略前比对 admin-ops 当前值与主分支策略文件父版本，检测漂移后拒绝覆盖；同步后回读确认写入结果。
 
 - 维护: 更新组织治理台账，记录 Plugins #629 因 main 目标违反中央分支策略而关闭、现有 dev→main 快照转移不支持单文件晋升，以及仍受 GitHub 账单阻塞的 PR。
