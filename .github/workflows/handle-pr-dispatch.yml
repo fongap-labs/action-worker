@@ -126,7 +126,7 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
 
   bootstrap-transfer:
-    name: Authorize explicit merge-group bootstrap
+    name: 授权受信任的引导分支转移
     needs: route-legacy
     if: ${{ !cancelled() && needs.route-legacy.result == 'success' && needs.route-legacy.outputs.bootstrap_transfer == 'true' }}
     uses: ./.github/workflows/authorize-branch-transfer.yml
