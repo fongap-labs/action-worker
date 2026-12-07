@@ -266,7 +266,7 @@ test("legacy bootstrap dispatch uses only Actions write and validated route outp
   };
   const route = workflow.jobs["route-legacy"];
   assert.ok(route);
-  assert.equal(route.outputs?.repository, "${{ steps.payload.outputs.repository }}");
+  assert.equal(route.outputs?.repository, undefined);
   assert.equal(route.outputs?.pr_number, "${{ steps.payload.outputs.pr_number }}");
   assert.equal(route.outputs?.request_id, "${{ steps.payload.outputs.request_id }}");
 
@@ -283,11 +283,14 @@ test("legacy bootstrap dispatch uses only Actions write and validated route outp
   assert.equal(transfer.steps?.length, 1);
   const step = transfer.steps?.[0];
   assert.equal(step?.env?.GH_TOKEN, "${{ github.token }}");
-  assert.equal(step?.env?.TARGET_REPOSITORY, "${{ needs.route-legacy.outputs.repository }}");
+  assert.equal(step?.env?.TARGET_REPOSITORY, undefined);
   assert.equal(step?.env?.PR_NUMBER, "${{ needs.route-legacy.outputs.pr_number }}");
   assert.equal(step?.env?.SOURCE_SHA, "${{ needs.route-legacy.outputs.head_sha }}");
   assert.equal(step?.env?.REQUEST_ID, "${{ needs.route-legacy.outputs.request_id }}");
   assert.match(step?.run ?? "", /actions\/workflows\/authorize-branch-transfer\.yml\/dispatches/);
+  assert.match(step?.run ?? "", /::add-mask::%s/);
+  assert.match(step?.run ?? "", /jq -er '.client_payload.repository/);
+  assert.match(step?.run ?? "", /GITHUB_EVENT_PATH/);
   assert.match(step?.run ?? "", /dispatch_run_id:\$dispatch_run_id/);
   assert.match(step?.run ?? "", /dispatch_run_attempt:\$dispatch_run_attempt/);
   assert.doesNotMatch(JSON.stringify(transfer), /secrets\.|admin-ops|private-key/i);

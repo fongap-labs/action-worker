@@ -30,7 +30,6 @@ jobs:
       head_sha: ${{ steps.route.outputs.head_sha }}
       managed_head: ${{ steps.route.outputs.managed_head }}
       bootstrap_transfer: ${{ steps.route.outputs.bootstrap_transfer }}
-      repository: ${{ steps.payload.outputs.repository }}
       pr_number: ${{ steps.payload.outputs.pr_number }}
       request_id: ${{ steps.payload.outputs.request_id }}
     steps:
@@ -140,13 +139,18 @@ jobs:
       - name: Dispatch protected authorization workflow
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_REPOSITORY: ${{ needs.route-legacy.outputs.repository }}
           PR_NUMBER: ${{ needs.route-legacy.outputs.pr_number }}
           SOURCE_SHA: ${{ needs.route-legacy.outputs.head_sha }}
           REQUEST_ID: ${{ needs.route-legacy.outputs.request_id }}
         shell: bash
         run: |
           set -Eeuo pipefail
+          jq -r '(.client_payload.repository // "") | select(type == "string" and length > 0)' "$GITHUB_EVENT_PATH" |
+            while IFS= read -r identity; do
+              printf '::add-mask::%s\n' "$identity"
+            done
+          TARGET_REPOSITORY="$(jq -er '.client_payload.repository | select(type == "string" and length > 0)' "$GITHUB_EVENT_PATH")"
+          [[ "$TARGET_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || exit 65
           jq -cn \
             --arg repository "$TARGET_REPOSITORY" \
             --arg source_sha "$SOURCE_SHA" \
