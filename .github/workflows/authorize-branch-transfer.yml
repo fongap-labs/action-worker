@@ -244,6 +244,12 @@ jobs:
         id: transfer
         env:
           OPERATION: ${{ inputs.operation }}
+          AUTHORIZATION_MODE: ${{ inputs.authorization_mode || 'manual' }}
+          AUTHORIZATION_PR_NUMBER: ${{ steps.plan.outputs.pr_number }}
+          AUTHORIZATION_SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
+          DISPATCH_REQUEST_ID: ${{ inputs.dispatch_request_id }}
+          DISPATCH_RUN_ID: ${{ inputs.dispatch_run_id }}
+          DISPATCH_RUN_ATTEMPT: ${{ inputs.dispatch_run_attempt }}
           REPOSITORY: ${{ contains(inputs.repository, '/') && inputs.repository || format('{0}/{1}', github.repository_owner, inputs.repository) }}
           SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
           PR_NUMBER: ${{ steps.plan.outputs.pr_number }}
@@ -495,6 +501,13 @@ jobs:
         if: ${{ ((needs.authorize.outputs.is_private_bootstrap == 'false' && needs.transfer-governance.result == 'success' && needs.transfer-linux.result == 'success' && ((needs.authorize.outputs.has_windows == 'true' && needs.transfer-windows.result == 'success') || (needs.authorize.outputs.has_windows == 'false' && needs.transfer-windows.result == 'skipped'))) || (needs.authorize.outputs.is_private_bootstrap == 'true' && needs.transfer-governance.result == 'skipped' && needs.transfer-linux.result == 'skipped' && needs.transfer-windows.result == 'skipped')) }}
         env:
           OPERATION: ${{ inputs.operation }}
+          AUTHORIZATION_MODE: ${{ inputs.authorization_mode || 'manual' }}
+          AUTHORIZATION_PR_NUMBER: ${{ needs.authorize.outputs.original_pr }}
+          AUTHORIZATION_SOURCE_SHA: ${{ needs.authorize.outputs.original_head }}
+          DISPATCH_REQUEST_ID: ${{ inputs.dispatch_request_id }}
+          DISPATCH_RUN_ID: ${{ inputs.dispatch_run_id }}
+          DISPATCH_RUN_ATTEMPT: ${{ inputs.dispatch_run_attempt }}
+          PROMOTION_PATH: ${{ inputs.promotion_path }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           REPOSITORY: ${{ needs.authorize.outputs.repository }}
           SOURCE_SHA: ${{ needs.authorize.outputs.head_sha }}

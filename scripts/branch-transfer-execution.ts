@@ -1,6 +1,6 @@
 import { resolveTransferPrNumber } from "./authorize-branch-operation.ts";
 import { devMergeQueueRule, readBranchPolicy } from "./branch-publication-policy.ts";
-import { assertManualBranchAuthorization } from "./branch-transfer-approval.ts";
+import { assertBranchTransferExecutionAuthorization } from "./branch-transfer-approval.ts";
 import {
   readTransferPlan,
   type TransferIntent,
@@ -309,13 +309,20 @@ async function main(): Promise<void> {
     }
     return;
   }
-  await assertManualBranchAuthorization(
-    reader,
+  await assertBranchTransferExecutionAuthorization(reader, {
+    authorizationMode: process.env.AUTHORIZATION_MODE ?? "manual",
+    eventName: process.env.GITHUB_EVENT_NAME ?? "",
     controlRepository,
     repository,
-    runId,
-    Number(process.env.GITHUB_RUN_ATTEMPT ?? "")
-  );
+    prNumber: Number(process.env.AUTHORIZATION_PR_NUMBER ?? prNumber),
+    sourceSha: process.env.AUTHORIZATION_SOURCE_SHA ?? headSha,
+    promotionPath,
+    requestId: process.env.DISPATCH_REQUEST_ID ?? "",
+    authorizationRunId: runId,
+    authorizationRunAttempt: Number(process.env.GITHUB_RUN_ATTEMPT ?? ""),
+    dispatchRunId: Number(process.env.DISPATCH_RUN_ID ?? ""),
+    dispatchRunAttempt: Number(process.env.DISPATCH_RUN_ATTEMPT ?? ""),
+  });
   const repo = await reader.get(`repos/${repository}`);
   if (
     !isJsonRecord(repo) ||

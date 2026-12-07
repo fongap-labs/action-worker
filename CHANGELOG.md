@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 在受信 bootstrap 转移的准备与执行阶段复核原始管理员、PR 和路由运行证据，避免将内部 Actions 派发身份误判为手动授权。
+
 - 修复: 保留遮罩后的仓库标识，仅在受信派发作业内从已验证事件读取，避免依赖 GitHub 会丢弃的遮罩 job output。
 
 - 修复: 由最小 Actions 写权限的受信路由派发现有 admin-ops 授权工作流，并核验路由作业成功，不新增 Environment 绑定。

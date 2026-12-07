@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   assertAutomaticBootstrapTransferAuthorization,
+  assertBranchTransferExecutionAuthorization,
   assertManualBranchAuthorization,
   isAutomaticBootstrapTransferInvocation,
 } from "../scripts/branch-transfer-approval.ts";
@@ -49,6 +50,41 @@ function fixture() {
 
 test("fresh manual administrator dispatch works without a dedicated Environment lookup", async () => {
   await fixture().verify();
+});
+
+test("transfer execution preserves manual authorization and rejects unknown modes", async () => {
+  const world = fixture();
+  await assertBranchTransferExecutionAuthorization(world.reader, {
+    authorizationMode: "manual",
+    eventName: "workflow_dispatch",
+    controlRepository: control,
+    repository,
+    prNumber: 103,
+    sourceSha: "b".repeat(40),
+    promotionPath: "",
+    requestId: "",
+    authorizationRunId: runId,
+    authorizationRunAttempt: 1,
+    dispatchRunId: 0,
+    dispatchRunAttempt: 0,
+  });
+  await assert.rejects(
+    assertBranchTransferExecutionAuthorization(world.reader, {
+      authorizationMode: "unrecognized",
+      eventName: "workflow_dispatch",
+      controlRepository: control,
+      repository,
+      prNumber: 103,
+      sourceSha: "b".repeat(40),
+      promotionPath: "",
+      requestId: "",
+      authorizationRunId: runId,
+      authorizationRunAttempt: 1,
+      dispatchRunId: 0,
+      dispatchRunAttempt: 0,
+    }),
+    /Unsupported branch authorization mode/
+  );
 });
 
 test("bots, reruns, scheduled events and other workflows cannot authorize branch operations", async () => {
@@ -209,6 +245,21 @@ test("automatic bootstrap transfer requires trusted routing and protected dispat
       dispatchRunId,
       dispatchRunAttempt: 1,
     });
+  const requestExecution = () =>
+    assertBranchTransferExecutionAuthorization(reader, {
+      authorizationMode: "automatic-bootstrap-transfer",
+      eventName: "workflow_dispatch",
+      controlRepository: bootstrapControl,
+      repository,
+      prNumber: bootstrapPr,
+      sourceSha,
+      promotionPath: mergeGroupBootstrapPath,
+      requestId,
+      authorizationRunId,
+      authorizationRunAttempt: 1,
+      dispatchRunId,
+      dispatchRunAttempt: 1,
+    });
 
   assert.equal(
     isAutomaticBootstrapTransferInvocation({
@@ -238,8 +289,10 @@ test("automatic bootstrap transfer requires trusted routing and protected dispat
   }
 
   await request();
+  await requestExecution();
   entries.set(authorizationRunPath, { ...authorizationRun, actor, triggering_actor: actor });
   await request();
+  await requestExecution();
   entries.set(authorizationRunPath, authorizationRun);
 
   const badRequests: Array<{
@@ -279,6 +332,7 @@ test("automatic bootstrap transfer requires trusted routing and protected dispat
     if (bad.authorizationRun) entries.set(authorizationRunPath, bad.authorizationRun);
     if (bad.dispatchJobs) entries.set(dispatchJobsPath, bad.dispatchJobs);
     await assert.rejects(request());
+    await assert.rejects(requestExecution());
     entries.set(pullPath, pull);
     entries.set(sourceRunPath, sourceRun);
     entries.set(dispatchRunPath, dispatchRun);
@@ -288,4 +342,5 @@ test("automatic bootstrap transfer requires trusted routing and protected dispat
 
   entries.set(targetPermissionPath, { permission: "write", user: actor });
   await assert.rejects(request(), /current administrator access/);
+  await assert.rejects(requestExecution(), /current administrator access/);
 });

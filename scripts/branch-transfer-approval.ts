@@ -339,3 +339,58 @@ export async function assertAutomaticBootstrapTransferAuthorization(
 
   await requireRepositoryAdministrators(reader, controlRepository, repository, actor);
 }
+
+/** Revalidates the trusted request before preparing or executing a protected transfer. */
+export async function assertBranchTransferExecutionAuthorization(
+  reader: Reader,
+  options: {
+    authorizationMode: string;
+    eventName: string;
+    controlRepository: string;
+    repository: string;
+    prNumber: number;
+    sourceSha: string;
+    promotionPath: string;
+    requestId: string;
+    authorizationRunId: number;
+    authorizationRunAttempt: number;
+    dispatchRunId: number;
+    dispatchRunAttempt: number;
+  }
+): Promise<void> {
+  if (options.authorizationMode === "automatic-bootstrap-transfer") {
+    if (
+      !isAutomaticBootstrapTransferInvocation({
+        eventName: options.eventName,
+        dispatchRunId: options.dispatchRunId,
+        dispatchRunAttempt: options.dispatchRunAttempt,
+        authorizationRunAttempt: options.authorizationRunAttempt,
+      })
+    ) {
+      throw new CliError("Automatic transfer requires an exact bootstrap request.", 75);
+    }
+    await assertAutomaticBootstrapTransferAuthorization(reader, {
+      controlRepository: options.controlRepository,
+      repository: options.repository,
+      prNumber: options.prNumber,
+      sourceSha: options.sourceSha,
+      promotionPath: options.promotionPath,
+      requestId: options.requestId,
+      authorizationRunId: options.authorizationRunId,
+      authorizationRunAttempt: options.authorizationRunAttempt,
+      dispatchRunId: options.dispatchRunId,
+      dispatchRunAttempt: options.dispatchRunAttempt,
+    });
+    return;
+  }
+  if (options.authorizationMode !== "manual") {
+    throw new CliError("Unsupported branch authorization mode.", 65);
+  }
+  await assertManualBranchAuthorization(
+    reader,
+    options.controlRepository,
+    options.repository,
+    options.authorizationRunId,
+    options.authorizationRunAttempt
+  );
+}
