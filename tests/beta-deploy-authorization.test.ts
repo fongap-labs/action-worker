@@ -40,7 +40,7 @@ test("Beta target is explicitly authorized without fallback to production or ano
     )
   );
   assert.deepEqual(selectDeployCredentialEnvironment({}, {}, repository, "", "beta", policy), {
-    credential_environment: "beta-example-ops",
+    credential_environment: "beta-delta-ops",
     create_deployment: false,
   });
   assert.throws(() => selectDeployCredentialEnvironment({}, {}, repository, "", "beta"));
