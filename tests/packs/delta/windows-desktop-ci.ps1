@@ -112,6 +112,8 @@ try {
   $stage = 'package-closure-regression'
   Write-Host "Delta Windows CI start stage=$stage"
   Invoke-Checked 'pnpm.cmd' @('exec', 'vitest', 'run', 'apps/desktop/tests/prepare-package-set.spec.ts')
+  Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'tests/packs/delta/product-integration/run-lsp-tests.mjs'),
+    $root, $env:CENTRAL_CI_BASE_SHA)
   $stage = 'release-acceptance'
   Write-Host "Delta Windows CI start stage=$stage"
   Invoke-Checked 'node.exe' @((Join-Path $root 'apps/desktop/scripts/verify-delta-release.mjs'),
