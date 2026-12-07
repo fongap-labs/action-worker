@@ -6,6 +6,7 @@ import {
   assertRepositoryPoliciesMatch,
   parseVersionedRepositoryPolicy,
   readConfiguredRepositoryPolicyText,
+  readRepositoryPolicyContext,
   resolveRepositoryPolicyOwner,
 } from "../scripts/repository-policy.ts";
 
@@ -61,6 +62,35 @@ test("versioned policy metadata validates grants and exclusions against the runt
       ),
     /schema is invalid/
   );
+});
+
+test("configured environment policy matches the versioned repository context", async () => {
+  const versioned = JSON.parse(await readFile("policies/repository-access.json", "utf8")) as {
+    grants: Record<string, string[]>;
+    excluded_repositories: string[];
+  };
+  const previous = {
+    repository: process.env.GITHUB_REPOSITORY,
+    owner: process.env.GITHUB_REPOSITORY_OWNER,
+    policy: process.env.AW_REPOSITORY_POLICY,
+  };
+  try {
+    process.env.GITHUB_REPOSITORY = "fongap-labs/action-worker";
+    process.env.GITHUB_REPOSITORY_OWNER = "fongap-labs";
+    process.env.AW_REPOSITORY_POLICY = JSON.stringify(versioned.grants);
+    assert.deepEqual(readRepositoryPolicyContext(), {
+      organization: "fongap-labs",
+      grants: versioned.grants,
+      excluded_repositories: versioned.excluded_repositories,
+    });
+  } finally {
+    if (previous.repository === undefined) delete process.env.GITHUB_REPOSITORY;
+    else process.env.GITHUB_REPOSITORY = previous.repository;
+    if (previous.owner === undefined) delete process.env.GITHUB_REPOSITORY_OWNER;
+    else process.env.GITHUB_REPOSITORY_OWNER = previous.owner;
+    if (previous.policy === undefined) delete process.env.AW_REPOSITORY_POLICY;
+    else process.env.AW_REPOSITORY_POLICY = previous.policy;
+  }
 });
 
 test("configured policy matches the migration fallback independent of key and capability order", () => {
