@@ -56,6 +56,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     permissions:
       contents: read
     steps:
@@ -137,6 +139,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     outputs:
       count: ${{ steps.discover.outputs.count }}
       matrix: ${{ steps.discover.outputs.matrix }}
@@ -235,6 +239,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     steps:
       - name: Checkout trusted control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -320,6 +326,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     steps:
       - name: Checkout trusted control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
