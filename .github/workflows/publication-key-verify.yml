@@ -73,6 +73,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -208,6 +210,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:

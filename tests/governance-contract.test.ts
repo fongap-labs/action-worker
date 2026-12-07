@@ -104,10 +104,18 @@ test("repository permissions use the configured policy with a versioned migratio
     path.endsWith(".yml")
   );
   const environmentBackedWorkflows = new Set([
+    "agent-task-ingress.yml",
+    "apply-repository-settings.yml",
     "audit-config-scope.yml",
+    "authorize-branch-transfer.yml",
     "central-ci-dispatch.yml",
     "enroll-organization-repositories.yml",
+    "handle-pr-dispatch.yml",
+    "handle-release-dispatch.yml",
+    "handle-task-dispatch.yml",
     "intake.yml",
+    "publication-key-verify.yml",
+    "security-scan-dispatch.yml",
   ]);
   let environmentVariableReferences = 0;
   for (const path of workflowPaths) {
@@ -122,7 +130,7 @@ test("repository permissions use the configured policy with a versioned migratio
       assert.equal(references.length, 0, path);
     }
   }
-  assert.equal(environmentVariableReferences, 9);
+  assert.equal(environmentVariableReferences, 21);
 });
 
 test("governance files and TypeScript control entries exist", async () => {

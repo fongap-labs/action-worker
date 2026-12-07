@@ -786,6 +786,8 @@ jobs:
     environment:
       name: admin-ops
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     needs: govern
     if: ${{ !cancelled() && needs.govern.result == 'success' && needs.govern.outputs.dev_approved == 'true' && github.event.client_payload.target_branch == 'dev' }}
     continue-on-error: true
