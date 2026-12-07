@@ -177,12 +177,7 @@ test("automatic dev policy follows explicit repository capabilities", () => {
     true
   );
   assert.equal(
-    devMergePolicyEnabled(
-      policy,
-      "outside/example",
-      identity.controlRepository,
-      repositoryPolicy
-    ),
+    devMergePolicyEnabled(policy, "outside/example", identity.controlRepository, repositoryPolicy),
     false
   );
   const controller = managedRepositoryRulesets(
@@ -276,14 +271,8 @@ test("merge queue requires an explicit repository capability and retains native 
     ...repositoryPolicy,
     "fongap-labs/plugins": ["pr", "dev"],
   };
-  assert.equal(
-    devMergeQueueRule(policy, "fongap-labs/plugins", withoutQueueGrant),
-    undefined
-  );
-  assert.equal(
-    devMergeQueueRule(closedPolicy, "fongap-labs/plugins", repositoryPolicy),
-    undefined
-  );
+  assert.equal(devMergeQueueRule(policy, "fongap-labs/plugins", withoutQueueGrant), undefined);
+  assert.equal(devMergeQueueRule(closedPolicy, "fongap-labs/plugins", repositoryPolicy), undefined);
   assert.equal(
     devMergePolicyEnabled(
       closedPolicy,
@@ -306,10 +295,7 @@ test("merge queue requires an explicit repository capability and retains native 
   assert.ok(queue);
   assert.equal(protectedMergeRuleset(dev, "dev", false, queue), true);
   assert.equal(protectedMergeRuleset(dev, "dev"), false);
-  assert.equal(
-    devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy),
-    undefined
-  );
+  assert.equal(devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy), undefined);
   assert.equal(
     devMergePolicyEnabled(
       policy,

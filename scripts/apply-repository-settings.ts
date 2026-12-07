@@ -454,11 +454,7 @@ async function main(): Promise<void> {
           repository: payload,
           rulesets,
           requires_live_dev_proof: true,
-          preserve_private_managed_dev: isDevEnabled(
-            rulesetPolicy,
-            repository,
-            repositoryPolicy
-          ),
+          preserve_private_managed_dev: isDevEnabled(rulesetPolicy, repository, repositoryPolicy),
         },
         null,
         2

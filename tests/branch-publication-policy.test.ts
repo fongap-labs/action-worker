@@ -29,14 +29,8 @@ test("ordinary development selects the live dev branch and never falls back on e
     return dev;
   };
   assert.equal(
-    (
-      await resolveOrdinaryDevelopmentBranch(
-        reader(snapshot("dev")),
-        repository,
-        policy,
-        grants
-      )
-    ).branch,
+    (await resolveOrdinaryDevelopmentBranch(reader(snapshot("dev")), repository, policy, grants))
+      .branch,
     "dev"
   );
   await assert.doesNotReject(
