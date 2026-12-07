@@ -99,6 +99,7 @@ test("controller initialization uses the same human authorization; transfer stay
 });
 
 test("explicit bootstrap transfer requires matching trusted dispatch and source workflow actors", async () => {
+  const bootstrapControl = "fongap-labs/action-worker";
   const bootstrapPr = 103;
   const repositoryId = 91;
   const sourceRunId = 84;
@@ -108,7 +109,7 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
   const dispatchRun = {
     id: 99,
     run_attempt: 1,
-    repository: { full_name: control },
+    repository: { full_name: bootstrapControl },
     head_branch: "main",
     path: ".github/workflows/handle-pr-dispatch.yml",
     event: "repository_dispatch",
@@ -146,11 +147,11 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
     ],
   };
   const entries = new Map<string, unknown>([
-    ["repos/" + control + "/actions/runs/99", dispatchRun],
+    ["repos/" + bootstrapControl + "/actions/runs/99", dispatchRun],
     ["repos/" + repository + "/pulls/103", pull],
     ["repos/" + repository + "/actions/runs/84", sourceRun],
     [
-      "repos/" + control + "/collaborators/operator/permission",
+      "repos/" + bootstrapControl + "/collaborators/operator/permission",
       { permission: "admin", user: actor },
     ],
     [
@@ -166,7 +167,7 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
   };
   const request = () =>
     assertAutomaticBootstrapTransferAuthorization(reader, {
-      controlRepository: control,
+      controlRepository: bootstrapControl,
       repository,
       prNumber: bootstrapPr,
       sourceSha,
@@ -190,11 +191,11 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
   for (const bad of badRequests) {
     if (bad.pull) entries.set("repos/" + repository + "/pulls/103", bad.pull);
     if (bad.sourceRun) entries.set("repos/" + repository + "/actions/runs/84", bad.sourceRun);
-    if (bad.dispatchRun) entries.set("repos/" + control + "/actions/runs/99", bad.dispatchRun);
+    if (bad.dispatchRun) entries.set("repos/" + bootstrapControl + "/actions/runs/99", bad.dispatchRun);
     await assert.rejects(request());
     entries.set("repos/" + repository + "/pulls/103", pull);
     entries.set("repos/" + repository + "/actions/runs/84", sourceRun);
-    entries.set("repos/" + control + "/actions/runs/99", dispatchRun);
+    entries.set("repos/" + bootstrapControl + "/actions/runs/99", dispatchRun);
   }
 
   entries.set("repos/" + repository + "/collaborators/operator/permission", {
