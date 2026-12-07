@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 维护: 更新组织治理台账，记录 Plugins #629 因 main 目标违反中央分支策略而关闭、现有 dev→main 快照转移不支持单文件晋升，以及仍受 GitHub 账单阻塞的 PR。
+
 - 维护: 更新组织治理台账，记录 P4 私有 Actions 账单阻塞、Plugins 默认分支 merge_group 引导问题及最新 Environment 同步证据。
 
 - 修复: Windows CI 从当前受信控制面解析命令，测试包仍保持固定版本，避免旧测试包回退命令解析器。
