@@ -1,5 +1,9 @@
 import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
-import { assertManualBranchAuthorization } from "./branch-transfer-approval.ts";
+import {
+  assertAutomaticBootstrapTransferAuthorization,
+  assertManualBranchAuthorization,
+} from "./branch-transfer-approval.ts";
+import { mergeGroupBootstrapPath } from "./branch-transfer-bootstrap.ts";
 import { readTransferPlan, transferPlanDescription } from "./branch-transfer-intent.ts";
 import { requireToken } from "./control-token.ts";
 import { initializeCompensatedDev, initializeProtectedDev } from "./create-protected-dev.ts";
@@ -139,10 +143,16 @@ async function main(): Promise<void> {
   const confirmed = process.env.OPERATOR_CONFIRMED === "true";
   const snapshot = process.env.TRANSFER_SNAPSHOT ?? "";
   const promotionPath = process.env.PROMOTION_PATH?.trim() ?? "";
+  const authorizationMode = process.env.AUTHORIZATION_MODE ?? "manual";
+  const automaticBootstrap = authorizationMode === "automatic-bootstrap-transfer";
+  const allowedEvent = automaticBootstrap
+    ? ["repository_dispatch", "workflow_call"].includes(process.env.GITHUB_EVENT_NAME ?? "")
+    : authorizationMode === "manual" && process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
   if (
     controlRepository !== "fongap-labs/action-worker" ||
     process.env.GITHUB_REF !== "refs/heads/main" ||
-    process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+    !allowedEvent ||
+    (automaticBootstrap && (operation !== "transfer" || promotionPath !== mergeGroupBootstrapPath)) ||
     !["plan", "verify", "approve"].includes(stage ?? "") ||
     (!isDevBootstrap(operation) && operation !== "transfer") ||
     !Number.isSafeInteger(requestedPrNumber) ||
@@ -176,14 +186,27 @@ async function main(): Promise<void> {
     [repository],
     operation === "transfer"
   );
-  await assertManualBranchAuthorization(
-    reader,
-    controlRepository,
-    repository,
-    runId,
-    attempt,
-    isDevBootstrap(operation)
-  );
+  if (automaticBootstrap) {
+    await assertAutomaticBootstrapTransferAuthorization(reader, {
+      controlRepository,
+      repository,
+      prNumber: requestedPrNumber,
+      sourceSha: requestedSha,
+      promotionPath,
+      requestId: process.env.DISPATCH_REQUEST_ID ?? "",
+      runId,
+      attempt,
+    });
+  } else {
+    await assertManualBranchAuthorization(
+      reader,
+      controlRepository,
+      repository,
+      runId,
+      attempt,
+      isDevBootstrap(operation)
+    );
+  }
   const prNumber =
     operation === "transfer"
       ? await resolveTransferPrNumber(reader, repository, requestedPrNumber)

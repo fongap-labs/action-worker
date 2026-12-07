@@ -29,6 +29,7 @@ jobs:
       wake_next: ${{ steps.route.outputs.wake_next }}
       head_sha: ${{ steps.route.outputs.head_sha }}
       managed_head: ${{ steps.route.outputs.managed_head }}
+      bootstrap_transfer: ${{ steps.route.outputs.bootstrap_transfer }}
     steps:
       - name: Mask target repository identity
         shell: bash
@@ -124,6 +125,19 @@ jobs:
             '{event_type:"run-pr-governance",client_payload:{schema_version:"1",request_id:$request_id,repository:$repository,pr_number:$pr_number,head_sha:$head_sha,target_branch:"next"}}' |
             gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
 
+  bootstrap-transfer:
+    name: Authorize explicit merge-group bootstrap
+    needs: route-legacy
+    if: ${{ !cancelled() && needs.route-legacy.result == 'success' && needs.route-legacy.outputs.bootstrap_transfer == 'true' }}
+    uses: ./.github/workflows/authorize-branch-transfer.yml
+    with:
+      authorization_mode: automatic-bootstrap-transfer
+      operation: transfer
+      repository: ${{ github.event.client_payload.repository }}
+      source_sha: ${{ needs.route-legacy.outputs.head_sha }}
+      pr_number: ${{ github.event.client_payload.pr_number }}
+      confirm: true
+      promotion_path: .github/workflows/notify-action-worker.yml
   govern:
     needs: route-legacy
     if: ${{ !cancelled() && (needs.route-legacy.result == 'skipped' || (needs.route-legacy.result == 'success' && needs.route-legacy.outputs.wake_dev == 'false' && needs.route-legacy.outputs.wake_next == 'false' && needs.route-legacy.outputs.managed_head == 'false')) }}

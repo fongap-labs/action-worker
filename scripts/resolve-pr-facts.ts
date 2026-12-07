@@ -7,6 +7,7 @@ import {
 } from "./branch-publication-policy.ts";
 import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
+import { mergeGroupBootstrapRequestMarker } from "./branch-transfer-protocol.ts";
 import { appendLines, CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 type PullFacts = {
@@ -64,6 +65,21 @@ export function isManagedTransferDirection(pull: unknown, repository: string): b
     source !== target &&
     getJsonString(head.repo, "full_name") === repository &&
     getJsonString(base.repo, "full_name") === repository
+  );
+}
+
+
+/** Explicit, narrowly scoped request to stage the approved merge-group bootstrap workflow. */
+export function isMergeGroupBootstrapRequest(pull: unknown, repository: string): boolean {
+  if (!isJsonRecord(pull) || pull.state !== "open" || pull.draft !== false) return false;
+  const base = isJsonRecord(pull.base) ? pull.base : {};
+  const head = isJsonRecord(pull.head) ? pull.head : {};
+  return (
+    getJsonString(head, "ref") === "dev" &&
+    getJsonString(base, "ref") === "main" &&
+    getJsonString(head.repo, "full_name") === repository &&
+    getJsonString(base.repo, "full_name") === repository &&
+    getJsonString(pull, "body").includes(mergeGroupBootstrapRequestMarker)
   );
 }
 
@@ -254,6 +270,7 @@ async function main(): Promise<void> {
       `wake_next=${String(wakeNext)}`,
       `head_sha=${getJsonString(head, "sha")}`,
       `managed_head=${String(hasManagedPullHead(pull))}`,
+      `bootstrap_transfer=${String(isMergeGroupBootstrapRequest(pull, repository))}`,
     ]);
     return;
   }

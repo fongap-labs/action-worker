@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mergeGroupBootstrapRequestMarker } from "../scripts/branch-transfer-protocol.ts";
 import {
   hasManagedPullHead,
   isGovernedPullDirection,
+  isMergeGroupBootstrapRequest,
   isManagedTransferDirection,
   isStagedTransferDirection,
   legacyDevIntakeWake,
@@ -202,4 +204,28 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
     ),
     false
   );
+});
+
+
+test("bootstrap transfer auto-route requires the explicit marker and dev-to-main source", () => {
+  const repo = { full_name: repository };
+  const pull = {
+    state: "open",
+    draft: false,
+    body: mergeGroupBootstrapRequestMarker,
+    head: { ref: "dev", repo },
+    base: { ref: "main", repo },
+  };
+  assert.equal(isMergeGroupBootstrapRequest(pull, repository), true);
+  assert.equal(isMergeGroupBootstrapRequest({ ...pull, state: "closed" }, repository), false);
+  assert.equal(isMergeGroupBootstrapRequest({ ...pull, draft: true }, repository), false);
+  assert.equal(isMergeGroupBootstrapRequest({ ...pull, body: "ordinary PR" }, repository), false);
+  assert.equal(isMergeGroupBootstrapRequest({
+    ...pull,
+    head: { ...pull.head, repo: { full_name: "other/repo" } },
+  }, repository), false);
+  assert.equal(isMergeGroupBootstrapRequest({
+    ...pull,
+    base: { ...pull.base, ref: "dev" },
+  }, repository), false);
 });
