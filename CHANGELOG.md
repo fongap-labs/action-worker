@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 将 Delta LSP 的协议、服务及工具渲染回归测试纳入中央测试包，复用固定版本的 Windows 构建环境执行原始测试断言。
+
 - 维护: 使用 AW_REPOSITORY_POLICY 显式授权 dev 与 merge queue 能力，移除规则集中的固定仓库名单。
 
 - 维护: 更新组织治理台账，修正 Action Worker #2374 的受限单文件晋升能力，并记录 Plugins 队列与私有 Actions 账单阻塞。
