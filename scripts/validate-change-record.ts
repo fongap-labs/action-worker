@@ -389,6 +389,16 @@ export async function readBaseChangelog(
   return "# \u66f4\u65b0\u65e5\u5fd7\n\n## [Unreleased]\n";
 }
 
+export function isSingleWorkflowTransfer(
+  isAuthorizedTransfer: boolean,
+  changeType: string,
+  isBreaking: boolean,
+  changedPaths: string[]
+): boolean {
+  return isAuthorizedTransfer && changeType === "chore" && !isBreaking &&
+    changedPaths.length === 1 && changedPaths[0] === ".github/workflows/notify-action-worker.yml";
+}
+
 export async function validateChange(
   title: string,
   base: string,
@@ -486,7 +496,9 @@ export async function validateChange(
   if (isMigration && !changedPaths.includes(changelogFile)) {
     throw new CliError("::error::Retiring changelog.d requires a consolidated CHANGELOG.md.", 65);
   }
-  const changelogRequired = isBreaking || requiredTypes.includes(changeType);
+  const changelogRequired =
+    (isBreaking || requiredTypes.includes(changeType)) &&
+    !isSingleWorkflowTransfer(isAuthorizedTransfer, changeType, isBreaking, changedPaths);
   if (changelogRequired && !changedPaths.includes(changelogFile)) {
     throw new CliError(
       `::error::Change type ${changeType} must update CHANGELOG.md [Unreleased].`,
