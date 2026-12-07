@@ -5,8 +5,8 @@ import { parse } from "yaml";
 import {
   assertRepositoryPoliciesMatch,
   parseVersionedRepositoryPolicy,
-  readRepositoryPolicyContext,
   readConfiguredRepositoryPolicyText,
+  readRepositoryPolicyContext,
   resolveRepositoryPolicyOwner,
 } from "../scripts/repository-policy.ts";
 
