@@ -322,6 +322,16 @@ test("only approved entry, diagnostics and private operations expose manual disp
       assert.match(job.if ?? "", /github\.ref == 'refs\/heads\/main'/);
       const source = await readFile(`${workflowDirectory}/${file}`, "utf8");
       assert.doesNotMatch(source, /repository_dispatch:|pull_request_target:/);
+      const governanceSteps = workflow.jobs?.["transfer-governance"]?.steps ?? [];
+      const installDependenciesIndex = governanceSteps.findIndex(
+        (step) => step.name === "Install trusted controller dependencies"
+      );
+      const changeRecordValidationIndex = governanceSteps.findIndex(
+        (step) => step.name === "Validate change record"
+      );
+      assert.ok(installDependenciesIndex >= 0);
+      assert.ok(changeRecordValidationIndex >= 0);
+      assert.ok(installDependenciesIndex < changeRecordValidationIndex);
       const writers = (job.steps ?? []).filter(
         (step) => step.with?.["permission-contents"] === "write"
       );
