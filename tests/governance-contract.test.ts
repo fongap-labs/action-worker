@@ -104,6 +104,7 @@ test("repository permissions use the configured policy with a versioned migratio
     path.endsWith(".yml")
   );
   const environmentBackedWorkflows = new Set([
+    "audit-config-scope.yml",
     "central-ci-dispatch.yml",
     "enroll-organization-repositories.yml",
     "intake.yml",
@@ -121,7 +122,7 @@ test("repository permissions use the configured policy with a versioned migratio
       assert.equal(references.length, 0, path);
     }
   }
-  assert.equal(environmentVariableReferences, 5);
+  assert.equal(environmentVariableReferences, 9);
 });
 
 test("governance files and TypeScript control entries exist", async () => {
