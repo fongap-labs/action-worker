@@ -102,6 +102,49 @@ jobs:
         run: node scripts/enroll-organization-repositories.ts
 
       # Discover missing bridges without granting cross-repository write access.
+      - name: Mint repository policy Environment token
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: policy_environment
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: action-worker
+          permission-environments: write
+
+      - name: Synchronize repository policy Environment variable
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ steps.policy_environment.outputs.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          policy="$(jq -ce '.grants | select(type == "object" and length > 0)' policies/repository-access.json)"
+          grant_count="$(jq -r '.grants | length' policies/repository-access.json)"
+          payload="$(jq -cn --arg name AW_REPOSITORY_POLICY --arg value "$policy" '{name:$name,value:$value}')"
+          variable_url="https://api.github.com/repos/$GITHUB_REPOSITORY/environments/admin-ops/variables/AW_REPOSITORY_POLICY"
+          collection_url="https://api.github.com/repos/$GITHUB_REPOSITORY/environments/admin-ops/variables"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request PATCH \
+            --header 'Accept: application/vnd.github+json' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            --data "$payload" "$variable_url")"
+          expected_status=204
+          if [[ "$status" == "404" ]]; then
+            status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST \
+              --header 'Accept: application/vnd.github+json' \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'X-GitHub-Api-Version: 2022-11-28' \
+              --data "$payload" "$collection_url")"
+            expected_status=201
+          fi
+          if [[ "$status" != "$expected_status" ]]; then
+            printf '::error::Repository policy Environment sync failed (HTTP %s).\n' "$status"
+            exit 1
+          fi
+          printf 'Repository policy Environment synchronized (%s grants).\n' "$grant_count"
+
       - name: Plan default central CI enrollment
         id: ci_scope
         env:

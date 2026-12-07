@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复: 在既有 admin-ops 接入作业中使用仅限 action-worker 仓库的短期 Environment 写令牌，将受信策略同步到 AW_REPOSITORY_POLICY。
+
 - 修复: 将 Plugins 纳入受限的私有 Windows 数值阶段诊断白名单，保持原始测试日志隐藏，以定位现有 #628 门禁失败。
 
 - 修复: Windows CI 使用无前导连字符的位置参数选择可信命令解析模式，避免解析器落入普通可见性分支。
