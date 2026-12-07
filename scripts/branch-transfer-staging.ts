@@ -1,3 +1,4 @@
+import { materializeMergeGroupBootstrapTree } from "./branch-transfer-bootstrap.ts";
 import {
   commitTree,
   intentFromStageCommit,
@@ -8,7 +9,6 @@ import {
   transferStageRef,
   verifyIntentObjects,
 } from "./branch-transfer-intent.ts";
-import { materializeMergeGroupBootstrapTree } from "./branch-transfer-bootstrap.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { type PrCiScope, readCurrentStagedTransferScope } from "./ci-scope-receipt.ts";
 import { getGithubJsonIfExists, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
@@ -154,7 +154,12 @@ export async function createStagedTransfer(
   verifyStageCommit(stagedIntent, sha, commit);
   await assertCurrent();
   await write("POST", `${prefix}/git/refs`, { ref: `refs/heads/${ref}`, sha });
-  await publish(sha, transferPreparationContext, "success", transferIntentDescription(stagedIntent));
+  await publish(
+    sha,
+    transferPreparationContext,
+    "success",
+    transferIntentDescription(stagedIntent)
+  );
   let prNumber = 0;
   try {
     const pull = await write("POST", `${prefix}/pulls`, {

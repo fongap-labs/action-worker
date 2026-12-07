@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
-  type TreeEntry,
   buildMergeGroupBootstrapWorkflow,
   deriveMergeGroupBootstrapTree,
   materializeMergeGroupBootstrapTree,
   mergeGroupBootstrapPath,
+  type TreeEntry,
   verifyMergeGroupBootstrapTree,
 } from "../scripts/branch-transfer-bootstrap.ts";
 
@@ -46,7 +46,7 @@ const sourceContent = readFileSync("templates/bridge/notify-action-worker.yml", 
 function blobSha(content: string): string {
   const bytes = Buffer.from(content, "utf8");
   return createHash("sha1")
-    .update("blob " + bytes.length + "\0")
+    .update(`blob ${bytes.length}\0`)
     .update(bytes)
     .digest("hex");
 }
@@ -68,19 +68,19 @@ function baseRows(): TreeEntry[] {
 function readerFor(promotedRows: TreeEntry[] = []) {
   const entries = new Map<string, unknown>([
     [
-      "repos/" + repository + "/git/commits/" + baseSha,
+      `repos/${repository}/git/commits/${baseSha}`,
       { sha: baseSha, tree: { sha: baseTreeSha } },
     ],
     [
-      "repos/" + repository + "/git/commits/" + sourceSha,
+      `repos/${repository}/git/commits/${sourceSha}`,
       { sha: sourceSha, tree: { sha: sourceTreeSha } },
     ],
     [
-      "repos/" + repository + "/git/trees/" + baseTreeSha + "?recursive=1",
+      `repos/${repository}/git/trees/${baseTreeSha}?recursive=1`,
       { sha: baseTreeSha, truncated: false, tree: baseRows() },
     ],
     [
-      "repos/" + repository + "/git/blobs/" + blobSha(targetContent),
+      `repos/${repository}/git/blobs/${blobSha(targetContent)}`,
       {
         sha: blobSha(targetContent),
         encoding: "base64",
@@ -88,7 +88,7 @@ function readerFor(promotedRows: TreeEntry[] = []) {
       },
     ],
     [
-      "repos/" + repository + "/contents/" + mergeGroupBootstrapPath + "?ref=" + sourceSha,
+      `repos/${repository}/contents/${mergeGroupBootstrapPath}?ref=${sourceSha}`,
       {
         type: "file",
         path: mergeGroupBootstrapPath,
@@ -98,14 +98,14 @@ function readerFor(promotedRows: TreeEntry[] = []) {
       },
     ],
     [
-      "repos/" + repository + "/git/trees/" + promotedTreeSha + "?recursive=1",
+      `repos/${repository}/git/trees/${promotedTreeSha}?recursive=1`,
       { sha: promotedTreeSha, truncated: false, tree: promotedRows },
     ],
   ]);
   return {
     async get(path: string): Promise<unknown> {
       const value = entries.get(path);
-      if (value === undefined) throw new Error("Unexpected API path: " + path);
+      if (value === undefined) throw new Error(`Unexpected API path: ${path}`);
       return value;
     },
   };

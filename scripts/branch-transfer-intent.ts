@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import {
+  deriveMergeGroupBootstrapTree,
+  mergeGroupBootstrapPath,
+  verifyMergeGroupBootstrapTree,
+} from "./branch-transfer-bootstrap.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import {
   type PrCiScope,
@@ -9,11 +14,6 @@ import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
 import { verifyPrivateDocsTransfer } from "./private-docs-transfer.ts";
-import {
-  deriveMergeGroupBootstrapTree,
-  mergeGroupBootstrapPath,
-  verifyMergeGroupBootstrapTree,
-} from "./branch-transfer-bootstrap.ts";
 import { isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -116,7 +116,7 @@ export function transferIntentDescription(intent: TransferIntent): string {
           value.mode === "merge-tree" ? "" : value.basisSha,
         ];
   const digest = createHash("sha256").update(JSON.stringify(fields)).digest("base64url");
-  return "intent-v1=" + digest;
+  return `intent-v1=${digest}`;
 }
 
 export function transferPlanDescription(plan: TransferPlan): string {
@@ -505,10 +505,7 @@ export async function verifyIntentObjects(
   } else {
     throw new CliError("An empty transfer must never create a staging commit.", 75);
   }
-  if (
-    baseTree === value.treeSha &&
-    value.mode !== "merge-group-bootstrap-tree"
-  ) {
+  if (baseTree === value.treeSha && value.mode !== "merge-group-bootstrap-tree") {
     throw new CliError("Staged transfer has no content change.", 75);
   }
 }
