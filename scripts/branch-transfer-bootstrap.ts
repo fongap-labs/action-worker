@@ -169,10 +169,11 @@ function eventScopedAwayFromMergeGroup(
   const match = /^github\.event_name\s*==\s*'([a-z][a-z0-9_]*)'(?:\s*&&\s*[^|]+)?$/.exec(
     condition.trim()
   );
+  const eventName = match?.[1];
   return Boolean(
-    match &&
-      match[1] !== "merge_group" &&
-      Object.prototype.hasOwnProperty.call(events, match[1])
+    eventName &&
+      eventName !== "merge_group" &&
+      Object.prototype.hasOwnProperty.call(events, eventName)
   );
 }
 

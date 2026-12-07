@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
+  type TreeEntry,
   buildMergeGroupBootstrapWorkflow,
   deriveMergeGroupBootstrapTree,
   materializeMergeGroupBootstrapTree,
@@ -50,7 +51,7 @@ function blobSha(content: string): string {
     .digest("hex");
 }
 
-function baseRows() {
+function baseRows(): TreeEntry[] {
   return [
     { path: ".github", mode: "040000", type: "tree", sha: "1".repeat(40) },
     { path: ".github/workflows", mode: "040000", type: "tree", sha: "2".repeat(40) },
@@ -64,7 +65,7 @@ function baseRows() {
   ];
 }
 
-function readerFor(promotedRows = []) {
+function readerFor(promotedRows: TreeEntry[] = []) {
   const entries = new Map<string, unknown>([
     [
       "repos/" + repository + "/git/commits/" + baseSha,
