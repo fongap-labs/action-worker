@@ -20,6 +20,7 @@ def test_cordis_access_error_stack_creation_is_lazy() -> None:
     body = match.group("body")
     assert "Object.create(Error.prototype)" in body
     assert "error.message = message" in body
+    assert "const error = Object.create(Error.prototype)" in source
     assert "new Error(" not in body
     assert ".stack" not in body
     assert "createAccessError(`cannot get property" in source
