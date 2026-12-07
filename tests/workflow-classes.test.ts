@@ -42,7 +42,7 @@ const classes = {
   operation: ["ai-gateway-ops.yml"],
   // Protected, manual-only recovery; no repository_dispatch bypass of explicit confirmation.
   recovery: ["status-signing-recovery.yml", "recover-dev-write.yml"],
-  // Explicit maintainer approval for branch initialization or transfer; never merges code.
+  // Explicit maintainer approval for branch initialization or transfer; the trusted router may reuse the authorizer.
   branchAuthorization: ["authorize-branch-transfer.yml"],
   // Automatic read-only audit plus an isolated, explicitly authorized manual proposal lane.
   auditWithManualProposal: ["audit-config-scope.yml"],
@@ -96,7 +96,7 @@ const allowedTriggers: Record<WorkflowClass, readonly string[]> = {
   admission: ["workflow_dispatch"],
   operation: ["workflow_dispatch"],
   recovery: ["workflow_dispatch"],
-  branchAuthorization: ["workflow_dispatch"],
+  branchAuthorization: ["workflow_dispatch", "workflow_call"],
   auditWithManualProposal: ["push", "schedule", "workflow_dispatch"],
   intake: ["push", "repository_dispatch", "schedule", "workflow_run"],
   handler: ["repository_dispatch"],
@@ -285,7 +285,24 @@ test("only approved entry, diagnostics and private operations expose manual disp
       continue;
     }
     if (kind === "branchAuthorization") {
-      assert.deepEqual(Object.keys(triggers), ["workflow_dispatch"], file);
+      assert.deepEqual(Object.keys(triggers), ["workflow_dispatch", "workflow_call"], file);
+      const reusable = triggers.workflow_call as {
+        inputs: Record<string, { type: string; required: boolean }>;
+      };
+      assert.deepEqual(Object.keys(reusable.inputs), [
+        "authorization_mode",
+        "operation",
+        "repository",
+        "source_sha",
+        "pr_number",
+        "confirm",
+        "transfer_snapshot",
+        "promotion_path",
+      ]);
+      assert.equal(reusable.inputs.authorization_mode?.type, "string");
+      assert.equal(reusable.inputs.authorization_mode?.required, true);
+      assert.equal(reusable.inputs.confirm?.type, "boolean");
+      assert.equal(reusable.inputs.confirm?.required, true);
       assert.deepEqual(Object.keys(workflow.jobs ?? {}), [
         "authorize",
         "transfer-governance",

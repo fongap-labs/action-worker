@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 新增: 为受信任管理员发起的显式 bootstrap PR 自动请求分支转移授权，并复用现有校验与合并门禁。
+
 - 修复: 将 Delta LSP 的协议、服务及工具渲染回归测试纳入中央测试包，复用固定版本的 Windows 构建环境执行原始测试断言。
 
 - 维护: 使用 AW_REPOSITORY_POLICY 显式授权 dev 与 merge queue 能力，移除规则集中的固定仓库名单。

@@ -10,7 +10,10 @@ import {
 test("branch authorization reuses admin-ops and never signs an unchecked request", () => {
   const source = readFileSync(".github/workflows/authorize-branch-transfer.yml", "utf8");
   const workflow = parse(source) as {
-    on: { workflow_dispatch: { inputs: Record<string, Record<string, unknown>> } };
+    on: {
+      workflow_dispatch: { inputs: Record<string, Record<string, unknown>> };
+      workflow_call: { inputs: Record<string, Record<string, unknown>> };
+    };
     jobs: Record<
       string,
       {
@@ -19,13 +22,18 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
       }
     >;
   };
-  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+  assert.deepEqual(Object.keys(workflow.on).sort(), ["workflow_call", "workflow_dispatch"]);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.confirm, {
     description: "确认授权本次锁定的目标及提交（不勾选仅检查）",
     type: "boolean",
     required: true,
     default: false,
   });
+  assert.equal(workflow.on.workflow_call.inputs.authorization_mode?.required, true);
+  assert.equal(workflow.on.workflow_call.inputs.authorization_mode?.type, "string");
+  assert.equal(workflow.on.workflow_call.inputs.confirm?.required, true);
+  assert.equal(workflow.on.workflow_call.inputs.confirm?.type, "boolean");
+  assert.equal(workflow.on.workflow_call.inputs.repository?.required, true);
   assert.equal(workflow.on.workflow_dispatch.inputs.source_sha?.required, false);
   assert.equal(workflow.on.workflow_dispatch.inputs.transfer_snapshot?.required, false);
   assert.deepEqual(Object.keys(workflow.jobs), [
@@ -55,6 +63,8 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
   assert.ok(steps.indexOf(mint) < steps.indexOf(approve));
   for (const step of [plan, verify, approve]) {
     assert.equal(step.env?.OPERATOR_CONFIRMED, "${{ inputs.confirm }}");
+    assert.equal(step.env?.AUTHORIZATION_MODE, "${{ inputs.authorization_mode || 'manual' }}");
+    assert.equal(step.env?.DISPATCH_REQUEST_ID, "${{ github.event.client_payload.request_id }}");
     assert.equal(
       step.env?.REPOSITORY,
       "${{ contains(inputs.repository, '/') && inputs.repository || format('{0}/{1}', github.repository_owner, inputs.repository) }}"
@@ -226,4 +236,23 @@ test("automatic discovery rejects absent, ambiguous and incomplete transfers", a
     resolveTransferPrNumber(world.reader, world.repository, 0),
     /discovery is incomplete/
   );
+});
+
+test("legacy dispatch requests only call the transfer authorizer for its explicit route output", () => {
+  const source = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
+  const workflow = parse(source) as {
+    jobs: Record<
+      string,
+      { if?: string; needs?: string; uses?: string; with?: Record<string, unknown> }
+    >;
+  };
+  const transfer = workflow.jobs["bootstrap-transfer"];
+  assert.ok(transfer);
+  assert.equal(transfer.needs, "route-legacy");
+  assert.ok(transfer.if?.includes("needs.route-legacy.outputs.bootstrap_transfer == 'true'"));
+  assert.equal(transfer.uses, "./.github/workflows/authorize-branch-transfer.yml");
+  assert.equal(transfer.with?.authorization_mode, "automatic-bootstrap-transfer");
+  assert.equal(transfer.with?.operation, "transfer");
+  assert.equal(transfer.with?.confirm, true);
+  assert.equal(transfer.with?.promotion_path, ".github/workflows/notify-action-worker.yml");
 });
