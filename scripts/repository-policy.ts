@@ -131,10 +131,7 @@ export function readRepositoryPolicyContext(): RepositoryPolicyContext {
   );
   const versioned = readVersionedRepositoryPolicy(owner);
   if (configured) {
-    assertRepositoryPoliciesMatch(
-      JSON.parse(configured) as unknown,
-      versioned.grants
-    );
+    assertRepositoryPoliciesMatch(JSON.parse(configured) as unknown, versioned.grants);
   }
   if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
     const source = configured ? "configured Actions environment" : "versioned migration fallback";
