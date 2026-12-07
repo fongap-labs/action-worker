@@ -227,6 +227,7 @@ jobs:
           repositories: ${{ steps.api_scope.outputs.repository_name }}
           permission-contents: write
           permission-pull-requests: write
+          permission-workflows: write
 
       - name: Mint scoped staging proof token
         if: inputs.confirm && inputs.operation == 'transfer' && steps.plan.outputs.transfer_mode == 'staged'
