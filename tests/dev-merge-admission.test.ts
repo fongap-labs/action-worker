@@ -320,10 +320,10 @@ test("Beta release and deploy share current dev proof but not channel permission
     rules: ["creation", "update", "deletion"].map((type) => ({ type })),
   };
   const policy = { schema_version: 1, mode: "automatic" };
-  const grants = { [repository]: ["pr", "release-source", "release-target"] };
+  const grants = { [repository]: ["pr", "dev", "release-source", "release-target"] };
   const release = () =>
     verifyBetaReleaseSource(f.reader, repository, writeSha, control, policy, grants);
-  const deploy = () => verifyBetaDeploySource(f.reader, repository, writeSha, control);
+  const deploy = () => verifyBetaDeploySource(f.reader, repository, writeSha, control, grants);
   assert.equal(await deploy(), 7);
   f.entries.set(list, []);
   await assert.rejects(release(), /formal tag protection/);
@@ -338,7 +338,7 @@ test("Beta release and deploy share current dev proof but not channel permission
   await assert.rejects(
     verifyCurrentBetaSource(f.reader, repository, writeSha, control, async () => {
       f.entries.set(`${prefix}/commits/dev`, { sha: scope.baseSha });
-    }),
+    }, false, grants),
     /current dev HEAD/
   );
   await assert.rejects(deploy(), /current dev HEAD/);
@@ -356,7 +356,7 @@ test("Beta release and deploy share current dev proof but not channel permission
 
   const target = "fongap-labs/release-vault";
   const routedGrants = {
-    [repository]: ["pr", "release-source"],
+    [repository]: ["pr", "dev", "release-source"],
     [target]: ["pr", "release-source", "release-target"],
   };
   const routedRelease = () =>

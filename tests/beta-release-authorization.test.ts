@@ -12,13 +12,13 @@ import {
 
 const repository = "fongap-labs/example";
 const control = "fongap-labs/action-worker";
-const grants = { [repository]: ["pr", "release-source", "release-target"] };
+const grants = { [repository]: ["pr", "dev", "release-source", "release-target"] };
 
 test("Beta publication uses existing grants; closed policy denies before source reads", async () => {
   assert.equal(betaReleaseEnabled(readBetaReleasePolicy(), repository, grants, control), true);
   const closed = { schema_version: 1, mode: "closed" };
   const disabled = "fongap-labs/external-vault";
-  const disabledGrants = { [disabled]: grants[repository] };
+  const disabledGrants = { [disabled]: ["pr", "release-source", "release-target"] };
   assert.equal(
     betaReleaseEnabled(readBetaReleasePolicy(), disabled, disabledGrants, control),
     false
@@ -100,7 +100,7 @@ test("Beta preparation derives candidates from existing grants without enabling 
   assert.equal(betaReleaseEnabled(closed, repository, grants, control), false);
   assert.equal(protectsFormalTags(formalTagProtection(prepare, repository, grants, control)), true);
   assert.equal(formalTagProtection(closed, repository, grants, control), undefined);
-  const sourceOnly = { [repository]: ["pr", "release-source"] };
+  const sourceOnly = { [repository]: ["pr", "dev", "release-source"] };
   assert.equal(betaReleaseEnabled(automatic, repository, sourceOnly, control), false);
   const target = "fongap-labs/release-vault";
   const routed = { ...sourceOnly, [target]: grants[repository] };

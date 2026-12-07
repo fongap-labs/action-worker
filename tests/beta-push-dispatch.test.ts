@@ -53,7 +53,7 @@ function fixture(files: string[], target: unknown = binding, repoPrivate = false
         return routes[file];
       },
     },
-    repositoryPolicy: { [repository]: ["pr", "deploy"] },
+    repositoryPolicy: { [repository]: ["pr", "deploy", "dev"] },
     betaPolicy: { schema_version: 1, targets: { [key]: target } },
     controlRepository,
     onlyRepository: "",

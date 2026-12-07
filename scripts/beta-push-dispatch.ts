@@ -90,7 +90,7 @@ export async function resolveBetaPushCandidates(
     if (
       repository === controlRepository ||
       (onlyRepository && repository !== onlyRepository) ||
-      !hasBetaPushGrant(grants, repository)
+      !hasBetaPushGrant(grants, repository, repositoryPolicy)
     ) {
       continue;
     }
@@ -147,7 +147,7 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
       continue;
     }
     try {
-      await verifyBetaDeploySource(reader, repository, sha, controlRepository);
+      await verifyBetaDeploySource(reader, repository, sha, controlRepository, repositoryPolicy);
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       console.log(`Beta push source proof not ready: ${repository}@${sha}`);

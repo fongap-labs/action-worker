@@ -123,6 +123,7 @@ test("automatic dev policy follows explicit repository capabilities", () => {
   for (const repository of [
     "fongap-labs/example",
     "fongap-labs/delta",
+    "fongap-labs/app-source",
     "fongap-labs/delta-suite",
     "fongap-labs/plugins",
   ]) {
@@ -136,7 +137,9 @@ test("automatic dev policy follows explicit repository capabilities", () => {
     assert.equal(
       protectedMergeRuleset(
         selected.find((rule) => rule.name === "Protect Dev Branch"),
-        "dev"
+        "dev",
+        false,
+        devMergeQueueRule(policy, repository, repositoryPolicy)
       ),
       true
     );

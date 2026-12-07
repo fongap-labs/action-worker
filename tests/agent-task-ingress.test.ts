@@ -157,16 +157,16 @@ test("task target SHA must be obtained from the active development branch, never
   const devFetch = async (token: string, path: string) =>
     path.endsWith("/branches/dev")
       ? { name: "dev", commit: { sha, commit: { tree: { sha } } } }
-      : path.endsWith("/example")
+      : path.endsWith("/delta")
         ? { default_branch: "main", private: false }
         : fakeFetch(token, path);
-  assert.deepEqual(await resolveTrustedTaskSource("fongap-labs/example", "read-only", devFetch), {
+  assert.deepEqual(await resolveTrustedTaskSource("fongap-labs/delta", "read-only", devFetch), {
     branch: "dev",
     sha,
   });
   await assert.rejects(
-    resolveTrustedTaskSource("fongap-labs/example", "read-only", async (token, path) =>
-      path.endsWith("/example") ? { default_branch: "main", private: true } : devFetch(token, path)
+    resolveTrustedTaskSource("fongap-labs/delta", "read-only", async (token, path) =>
+      path.endsWith("/delta") ? { default_branch: "main", private: true } : devFetch(token, path)
     ),
     /Private dev task execution/
   );

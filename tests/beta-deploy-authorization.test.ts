@@ -16,12 +16,12 @@ import { buildScopedDeployEnvironment } from "../scripts/run-scoped-deploy.ts";
 import { selectDeployCredentialEnvironment } from "../scripts/select-deploy-credential-environment.ts";
 import { assertExistingCredentialEnvironment } from "../scripts/verify-deploy-credential-environment.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/delta";
 const target = {
-  credential_environment: "beta-example-ops",
+  credential_environment: "beta-delta-ops",
   credentials: {
-    API_TOKEN: { source: "BETA_EXAMPLE_OPS_API_TOKEN", kind: "secret" },
-    ACCOUNT_ID: { source: "BETA_EXAMPLE_OPS_ACCOUNT_ID", kind: "variable" },
+    API_TOKEN: { source: "BETA_DELTA_OPS_API_TOKEN", kind: "secret" },
+    ACCOUNT_ID: { source: "BETA_DELTA_OPS_ACCOUNT_ID", kind: "variable" },
   },
 };
 const policy = { schema_version: 1, targets: { [repository]: target } };
@@ -49,12 +49,12 @@ test("Beta target is explicitly authorized without fallback to production or ano
 test("Beta credentials and variables cannot fall back to a formal binding", () => {
   const selected = resolveBetaDeployTarget(policy, repository, "");
   const variables = selectBetaDeployVariables(selected, {
-    BETA_EXAMPLE_OPS_ACCOUNT_ID: "beta-account",
+    BETA_DELTA_OPS_ACCOUNT_ID: "beta-account",
     ACCOUNT_ID: "prod-account",
     API_TOKEN: "prod-token",
     BETA_OTHER_OPS_ACCOUNT_ID: "other-account",
   });
-  assert.deepEqual(variables, { BETA_EXAMPLE_OPS_ACCOUNT_ID: "beta-account" });
+  assert.deepEqual(variables, { BETA_DELTA_OPS_ACCOUNT_ID: "beta-account" });
   const required = new Set(["API_TOKEN", "ACCOUNT_ID"]);
   const plan = betaDeployCredentialPlan(selected, required, new Set(), variables);
   const env = buildScopedDeployEnvironment(
@@ -86,16 +86,16 @@ test("Beta credentials and variables cannot fall back to a formal binding", () =
 
 test("Beta Variables are staged only through authorized slots, never through the full context", () => {
   const selected = resolveBetaDeployTarget(policy, repository, "");
-  assert.deepEqual(betaVariableSources(selected), ["BETA_EXAMPLE_OPS_ACCOUNT_ID"]);
+  assert.deepEqual(betaVariableSources(selected), ["BETA_DELTA_OPS_ACCOUNT_ID"]);
   assert.deepEqual(
     scopedBetaDeployVariables(selected, {
       AW_BETA_VAR_00: "beta-account",
       AW_BETA_VAR_01: "unapproved",
-      BETA_EXAMPLE_OPS_ACCOUNT_ID: "unexpected",
-      REPOSITORY_VARS_JSON: JSON.stringify({ BETA_EXAMPLE_OPS_ACCOUNT_ID: "wrong" }),
+      BETA_DELTA_OPS_ACCOUNT_ID: "unexpected",
+      REPOSITORY_VARS_JSON: JSON.stringify({ BETA_DELTA_OPS_ACCOUNT_ID: "wrong" }),
       ACCOUNT_ID: "production",
     }),
-    { BETA_EXAMPLE_OPS_ACCOUNT_ID: "beta-account" }
+    { BETA_DELTA_OPS_ACCOUNT_ID: "beta-account" }
   );
   assert.deepEqual(scopedBetaDeployVariables(selected, { AW_BETA_VAR_00: "" }), {});
   const oversized = {
@@ -103,7 +103,7 @@ test("Beta Variables are staged only through authorized slots, never through the
     credentials: Object.fromEntries(
       Array.from({ length: 41 }, (_, index) => [
         `VAR_${index}`,
-        { source: `BETA_EXAMPLE_OPS_VAR_${index}`, kind: "variable" as const },
+        { source: `BETA_DELTA_OPS_VAR_${index}`, kind: "variable" as const },
       ])
     ),
   };

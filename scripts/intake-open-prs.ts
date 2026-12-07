@@ -564,12 +564,13 @@ export async function shouldResumeDevMerge(
   scope: PrCiScope,
   controlRepository: string,
   governance: Pick<StatusFact, "run_id" | "updated_at">,
-  isPrivate = false
+  isPrivate = false,
+  repositoryPolicy?: unknown
 ): Promise<boolean> {
   if (
     scope.targetBranch !== "dev" ||
     !rulesetPolicy ||
-    !devMergePolicyEnabled(rulesetPolicy, scope.repository, controlRepository)
+    !devMergePolicyEnabled(rulesetPolicy, scope.repository, controlRepository, repositoryPolicy)
   ) {
     return false;
   }
@@ -648,7 +649,7 @@ export async function scanOpenPullRequests(
       (!onlyRepository || repository === onlyRepository) &&
       (repository !== controlRepository ||
         (rulesetPolicy !== undefined &&
-          devMergePolicyEnabled(rulesetPolicy, repository, controlRepository)))
+          devMergePolicyEnabled(rulesetPolicy, repository, controlRepository, policyValue)))
   );
   const result: IntakeResult = {
     repositories: repositories.length,
@@ -674,7 +675,7 @@ export async function scanOpenPullRequests(
       if (
         baseRef === "next" &&
         repository !== controlRepository &&
-        isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository) &&
+        isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository, policyValue) &&
         headRef !== "" &&
         !isReservedMergeSourceRef(headRef) &&
         isJsonRecord(baseRepo) &&
@@ -755,7 +756,7 @@ export async function scanOpenPullRequests(
       }
       if (
         baseRef === "dev" &&
-        isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository) &&
+        isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository, policyValue) &&
         headRef !== "" &&
         !isReservedMergeSourceRef(headRef) &&
         isJsonRecord(baseRepo) &&
@@ -828,7 +829,8 @@ export async function scanOpenPullRequests(
                 scope,
                 controlRepository,
                 governance,
-                baseRepo.private === true
+                baseRepo.private === true,
+                policyValue
               ))
             ) {
               action = "dispatch";
@@ -890,7 +892,8 @@ export async function scanOpenPullRequests(
             (path) => reader.get(path),
             repository,
             "main",
-            rulesetPolicy ?? readBranchPolicy()
+            rulesetPolicy ?? readBranchPolicy(),
+            policyValue
           );
         } catch {
           result.blocked_unauthorized += 1;
@@ -1168,7 +1171,7 @@ async function main(): Promise<void> {
     branchPolicy,
     process.env.GITHUB_SHA ?? "",
     async (repository, pulls) => {
-      if (!isDevEnabled(branchPolicy, repository)) return;
+      if (!isDevEnabled(branchPolicy, repository, policy))
       try {
         await observeMergeGroups(reader, repository, pulls, controlRepository, approvedBridge);
       } catch {
