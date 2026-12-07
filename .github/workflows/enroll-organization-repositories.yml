@@ -117,10 +117,27 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ steps.policy_environment.outputs.token }}
+          READ_TOKEN: ${{ steps.inventory.outputs.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          policy="$(jq -ce '.grants | select(type == "object" and length > 0)' policies/repository-access.json)"
+          [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Repository policy predecessor SHA is invalid." >&2; exit 65; }
+          previous_response="$(curl -fsS \
+            --header 'Accept: application/vnd.github+json' \
+            --header "Authorization: Bearer $READ_TOKEN" \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/policies/repository-access.json?ref=$BEFORE_SHA")"
+          previous_document="$(jq -er '.content | gsub("\\s"; "") | @base64d' <<< "$previous_response")"
+          previous_policy="$(jq -ce '.grants | select(type == "object" and length > 0)' <<< "$previous_document" | jq -Sc .)"
+          current_policy="$(jq -ce 'select(type == "object" and length > 0)' <<< "$AW_REPOSITORY_POLICY" | jq -Sc .)"
+          if [[ -z "$current_policy" || "$current_policy" != "$previous_policy" ]]; then
+            echo "::error::admin-ops AW_REPOSITORY_POLICY differs from the previous policy commit; refusing automatic replacement." >&2
+            exit 65
+          fi
+
+          policy="$(jq -ce '.grants | select(type == "object" and length > 0)' policies/repository-access.json | jq -Sc .)"
           grant_count="$(jq -r '.grants | length' policies/repository-access.json)"
           payload="$(jq -cn --arg name AW_REPOSITORY_POLICY --arg value "$policy" '{name:$name,value:$value}')"
           variable_url="https://api.github.com/repos/$GITHUB_REPOSITORY/environments/admin-ops/variables/AW_REPOSITORY_POLICY"
@@ -141,6 +158,16 @@ jobs:
           fi
           if [[ "$status" != "$expected_status" ]]; then
             printf '::error::Repository policy Environment sync failed (HTTP %s).\n' "$status"
+            exit 1
+          fi
+          synchronized="$(curl -fsS \
+            --header 'Accept: application/vnd.github+json' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            "$variable_url")"
+          synchronized_policy="$(jq -er '.value | fromjson' <<< "$synchronized" | jq -Sc .)"
+          if [[ "$synchronized_policy" != "$policy" ]]; then
+            echo "::error::Repository policy Environment write did not persist the expected value." >&2
             exit 1
           fi
           printf 'Repository policy Environment synchronized (%s grants).\n' "$grant_count"
