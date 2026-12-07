@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseDependencyPolicy } from "../scripts/dependency-version-policy.ts";
-import { renderAgentGuide } from "../scripts/generate-agent-guide.ts";
 import {
   buildAgentGuideProposal,
   buildEngineeringProposal,

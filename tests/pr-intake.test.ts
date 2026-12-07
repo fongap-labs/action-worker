@@ -1207,10 +1207,7 @@ test("a green dev PR wakes only after a newer trusted baseline and live enrollme
     );
   assert.equal(await resume(enrolled), true);
   assert.equal(await resume(closed), false);
-  assert.equal(
-    await resume(enrolled, { ...prior, updated_at: "2026-11-26T11:02:00Z" }),
-    false
-  );
+  assert.equal(await resume(enrolled, { ...prior, updated_at: "2026-11-26T11:02:00Z" }), false);
   const oldRun = {
     id: 55,
     repository: { full_name: control },

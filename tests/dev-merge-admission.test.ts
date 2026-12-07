@@ -336,9 +336,17 @@ test("Beta release and deploy share current dev proof but not channel permission
   f.entries.set(detail, rule);
 
   await assert.rejects(
-    verifyCurrentBetaSource(f.reader, repository, writeSha, control, async () => {
-      f.entries.set(`${prefix}/commits/dev`, { sha: scope.baseSha });
-    }, false, grants),
+    verifyCurrentBetaSource(
+      f.reader,
+      repository,
+      writeSha,
+      control,
+      async () => {
+        f.entries.set(`${prefix}/commits/dev`, { sha: scope.baseSha });
+      },
+      false,
+      grants
+    ),
     /current dev HEAD/
   );
   await assert.rejects(deploy(), /current dev HEAD/);

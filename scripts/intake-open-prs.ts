@@ -1172,11 +1172,11 @@ async function main(): Promise<void> {
     process.env.GITHUB_SHA ?? "",
     async (repository, pulls) => {
       if (!isDevEnabled(branchPolicy, repository, policy))
-      try {
-        await observeMergeGroups(reader, repository, pulls, controlRepository, approvedBridge);
-      } catch {
-        console.warn("::warning::Merge group observation unavailable; existing gates unchanged.");
-      }
+        try {
+          await observeMergeGroups(reader, repository, pulls, controlRepository, approvedBridge);
+        } catch {
+          console.warn("::warning::Merge group observation unavailable; existing gates unchanged.");
+        }
     }
   );
 
