@@ -2,6 +2,7 @@ import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   assertAutomaticBootstrapTransferAuthorization,
   assertManualBranchAuthorization,
+  isAutomaticBootstrapTransferInvocation,
 } from "./branch-transfer-approval.ts";
 import { mergeGroupBootstrapPath } from "./branch-transfer-bootstrap.ts";
 import { readTransferPlan, transferPlanDescription } from "./branch-transfer-intent.ts";
@@ -140,13 +141,20 @@ async function main(): Promise<void> {
   const controlRepository = process.env.GITHUB_REPOSITORY ?? "";
   const runId = Number(process.env.GITHUB_RUN_ID ?? "");
   const attempt = Number(process.env.GITHUB_RUN_ATTEMPT ?? "");
+  const dispatchRunId = Number(process.env.DISPATCH_RUN_ID ?? "");
+  const dispatchRunAttempt = Number(process.env.DISPATCH_RUN_ATTEMPT ?? "");
   const confirmed = process.env.OPERATOR_CONFIRMED === "true";
   const snapshot = process.env.TRANSFER_SNAPSHOT ?? "";
   const promotionPath = process.env.PROMOTION_PATH?.trim() ?? "";
   const authorizationMode = process.env.AUTHORIZATION_MODE ?? "manual";
   const automaticBootstrap = authorizationMode === "automatic-bootstrap-transfer";
   const allowedEvent = automaticBootstrap
-    ? ["repository_dispatch", "workflow_call"].includes(process.env.GITHUB_EVENT_NAME ?? "")
+    ? isAutomaticBootstrapTransferInvocation({
+        eventName: process.env.GITHUB_EVENT_NAME ?? "",
+        dispatchRunId,
+        dispatchRunAttempt,
+        authorizationRunAttempt: attempt,
+      })
     : authorizationMode === "manual" && process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
   if (
     controlRepository !== "fongap-labs/action-worker" ||
@@ -195,8 +203,10 @@ async function main(): Promise<void> {
       sourceSha: requestedSha,
       promotionPath,
       requestId: process.env.DISPATCH_REQUEST_ID ?? "",
-      runId,
-      attempt,
+      authorizationRunId: runId,
+      authorizationRunAttempt: attempt,
+      dispatchRunId,
+      dispatchRunAttempt,
     });
   } else {
     await assertManualBranchAuthorization(

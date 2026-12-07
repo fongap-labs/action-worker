@@ -34,34 +34,26 @@ on:
         description: 受限工作流晋升路径（仅支持已批准通知工作流）
         type: string
         required: false
-  workflow_call:
-    inputs:
       authorization_mode:
-        description: Trusted internal call mode.
-        type: string
-        required: true
-      operation:
-        type: string
-        required: true
-      repository:
-        type: string
-        required: true
-      source_sha:
+        description: 授权模式（自动引导仅供受信路由调用）
+        type: choice
+        options: [manual, automatic-bootstrap-transfer]
+        required: false
+        default: manual
+      dispatch_request_id:
+        description: 受信路由请求标识
         type: string
         required: false
-      pr_number:
+      dispatch_run_id:
+        description: 受信路由运行编号
         type: number
         required: false
         default: 0
-      confirm:
-        type: boolean
-        required: true
-      transfer_snapshot:
-        type: string
+      dispatch_run_attempt:
+        description: 受信路由运行尝试编号
+        type: number
         required: false
-      promotion_path:
-        type: string
-        required: false
+        default: 0
 
 permissions:
   contents: read
@@ -149,7 +141,9 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
           PR_NUMBER: ${{ inputs.pr_number }}
           AUTHORIZATION_MODE: ${{ inputs.authorization_mode || 'manual' }}
-          DISPATCH_REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          DISPATCH_REQUEST_ID: ${{ inputs.dispatch_request_id }}
+          DISPATCH_RUN_ID: ${{ inputs.dispatch_run_id }}
+          DISPATCH_RUN_ATTEMPT: ${{ inputs.dispatch_run_attempt }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           TRANSFER_SNAPSHOT: ${{ inputs.transfer_snapshot }}
           PROMOTION_PATH: ${{ inputs.promotion_path }}
@@ -167,7 +161,9 @@ jobs:
           SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
           PR_NUMBER: ${{ steps.plan.outputs.pr_number }}
           AUTHORIZATION_MODE: ${{ inputs.authorization_mode || 'manual' }}
-          DISPATCH_REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          DISPATCH_REQUEST_ID: ${{ inputs.dispatch_request_id }}
+          DISPATCH_RUN_ID: ${{ inputs.dispatch_run_id }}
+          DISPATCH_RUN_ATTEMPT: ${{ inputs.dispatch_run_attempt }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           TRANSFER_SNAPSHOT: ${{ steps.plan.outputs.transfer_snapshot }}
           PROMOTION_PATH: ${{ inputs.promotion_path }}
@@ -207,7 +203,9 @@ jobs:
           SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
           PR_NUMBER: ${{ steps.plan.outputs.pr_number }}
           AUTHORIZATION_MODE: ${{ inputs.authorization_mode || 'manual' }}
-          DISPATCH_REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          DISPATCH_REQUEST_ID: ${{ inputs.dispatch_request_id }}
+          DISPATCH_RUN_ID: ${{ inputs.dispatch_run_id }}
+          DISPATCH_RUN_ATTEMPT: ${{ inputs.dispatch_run_attempt }}
           OPERATOR_CONFIRMED: ${{ inputs.confirm }}
           TRANSFER_SNAPSHOT: ${{ steps.plan.outputs.transfer_snapshot }}
           PROMOTION_PATH: ${{ inputs.promotion_path }}
