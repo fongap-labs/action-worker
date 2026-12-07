@@ -12,7 +12,6 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
   const workflow = parse(source) as {
     on: {
       workflow_dispatch: { inputs: Record<string, Record<string, unknown>> };
-      workflow_call: { inputs: Record<string, Record<string, unknown>> };
     };
     jobs: Record<
       string,
@@ -22,18 +21,24 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
       }
     >;
   };
-  assert.deepEqual(Object.keys(workflow.on).sort(), ["workflow_call", "workflow_dispatch"]);
+  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.confirm, {
     description: "确认授权本次锁定的目标及提交（不勾选仅检查）",
     type: "boolean",
     required: true,
     default: false,
   });
-  assert.equal(workflow.on.workflow_call.inputs.authorization_mode?.required, true);
-  assert.equal(workflow.on.workflow_call.inputs.authorization_mode?.type, "string");
-  assert.equal(workflow.on.workflow_call.inputs.confirm?.required, true);
-  assert.equal(workflow.on.workflow_call.inputs.confirm?.type, "boolean");
-  assert.equal(workflow.on.workflow_call.inputs.repository?.required, true);
+  assert.equal(workflow.on.workflow_dispatch.inputs.authorization_mode?.type, "choice");
+  assert.equal(workflow.on.workflow_dispatch.inputs.authorization_mode?.default, "manual");
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.authorization_mode?.options, [
+    "manual",
+    "automatic-bootstrap-transfer",
+  ]);
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_request_id?.type, "string");
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_id?.type, "number");
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_id?.default, 0);
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_attempt?.type, "number");
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_attempt?.default, 0);
   assert.equal(workflow.on.workflow_dispatch.inputs.source_sha?.required, false);
   assert.equal(workflow.on.workflow_dispatch.inputs.transfer_snapshot?.required, false);
   assert.deepEqual(Object.keys(workflow.jobs), [
@@ -64,7 +69,9 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
   for (const step of [plan, verify, approve]) {
     assert.equal(step.env?.OPERATOR_CONFIRMED, "${{ inputs.confirm }}");
     assert.equal(step.env?.AUTHORIZATION_MODE, "${{ inputs.authorization_mode || 'manual' }}");
-    assert.equal(step.env?.DISPATCH_REQUEST_ID, "${{ github.event.client_payload.request_id }}");
+    assert.equal(step.env?.DISPATCH_REQUEST_ID, "${{ inputs.dispatch_request_id }}");
+    assert.equal(step.env?.DISPATCH_RUN_ID, "${{ inputs.dispatch_run_id }}");
+    assert.equal(step.env?.DISPATCH_RUN_ATTEMPT, "${{ inputs.dispatch_run_attempt }}");
     assert.equal(
       step.env?.REPOSITORY,
       "${{ contains(inputs.repository, '/') && inputs.repository || format('{0}/{1}', github.repository_owner, inputs.repository) }}"
