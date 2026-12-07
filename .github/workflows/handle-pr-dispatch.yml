@@ -30,6 +30,9 @@ jobs:
       head_sha: ${{ steps.route.outputs.head_sha }}
       managed_head: ${{ steps.route.outputs.managed_head }}
       bootstrap_transfer: ${{ steps.route.outputs.bootstrap_transfer }}
+      repository: ${{ steps.payload.outputs.repository }}
+      pr_number: ${{ steps.payload.outputs.pr_number }}
+      request_id: ${{ steps.payload.outputs.request_id }}
     steps:
       - name: Mask target repository identity
         shell: bash
@@ -126,18 +129,33 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
 
   bootstrap-transfer:
-    name: 授权受信任的引导分支转移
+    name: Dispatch trusted bootstrap authorization
     needs: route-legacy
     if: ${{ !cancelled() && needs.route-legacy.result == 'success' && needs.route-legacy.outputs.bootstrap_transfer == 'true' }}
-    uses: ./.github/workflows/authorize-branch-transfer.yml
-    with:
-      authorization_mode: automatic-bootstrap-transfer
-      operation: transfer
-      repository: ${{ github.event.client_payload.repository }}
-      source_sha: ${{ needs.route-legacy.outputs.head_sha }}
-      pr_number: ${{ github.event.client_payload.pr_number }}
-      confirm: true
-      promotion_path: .github/workflows/notify-action-worker.yml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch protected authorization workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ needs.route-legacy.outputs.repository }}
+          PR_NUMBER: ${{ needs.route-legacy.outputs.pr_number }}
+          SOURCE_SHA: ${{ needs.route-legacy.outputs.head_sha }}
+          REQUEST_ID: ${{ needs.route-legacy.outputs.request_id }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          jq -cn \
+            --arg repository "$TARGET_REPOSITORY" \
+            --arg source_sha "$SOURCE_SHA" \
+            --arg pr_number "$PR_NUMBER" \
+            --arg request_id "$REQUEST_ID" \
+            --arg dispatch_run_id "$GITHUB_RUN_ID" \
+            --arg dispatch_run_attempt "$GITHUB_RUN_ATTEMPT" \
+            '{ref:"main",inputs:{authorization_mode:"automatic-bootstrap-transfer",operation:"transfer",repository:$repository,source_sha:$source_sha,pr_number:$pr_number,confirm:"true",promotion_path:".github/workflows/notify-action-worker.yml",dispatch_request_id:$request_id,dispatch_run_id:$dispatch_run_id,dispatch_run_attempt:$dispatch_run_attempt}}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/authorize-branch-transfer.yml/dispatches" --input -
   govern:
     needs: route-legacy
     if: ${{ !cancelled() && (needs.route-legacy.result == 'skipped' || (needs.route-legacy.result == 'success' && needs.route-legacy.outputs.wake_dev == 'false' && needs.route-legacy.outputs.wake_next == 'false' && needs.route-legacy.outputs.managed_head == 'false')) }}

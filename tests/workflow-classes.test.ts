@@ -96,7 +96,7 @@ const allowedTriggers: Record<WorkflowClass, readonly string[]> = {
   admission: ["workflow_dispatch"],
   operation: ["workflow_dispatch"],
   recovery: ["workflow_dispatch"],
-  branchAuthorization: ["workflow_dispatch", "workflow_call"],
+  branchAuthorization: ["workflow_dispatch"],
   auditWithManualProposal: ["push", "schedule", "workflow_dispatch"],
   intake: ["push", "repository_dispatch", "schedule", "workflow_run"],
   handler: ["repository_dispatch"],
@@ -285,24 +285,27 @@ test("only approved entry, diagnostics and private operations expose manual disp
       continue;
     }
     if (kind === "branchAuthorization") {
-      assert.deepEqual(Object.keys(triggers), ["workflow_dispatch", "workflow_call"], file);
-      const reusable = triggers.workflow_call as {
-        inputs: Record<string, { type: string; required: boolean }>;
+      assert.deepEqual(Object.keys(triggers), ["workflow_dispatch"], file);
+      const manual = triggers.workflow_dispatch as {
+        inputs: Record<
+          string,
+          { type: string; required?: boolean; default?: unknown; options?: string[] }
+        >;
       };
-      assert.deepEqual(Object.keys(reusable.inputs), [
-        "authorization_mode",
-        "operation",
-        "repository",
-        "source_sha",
-        "pr_number",
-        "confirm",
-        "transfer_snapshot",
-        "promotion_path",
+      assert.equal(manual.inputs.authorization_mode?.type, "choice");
+      assert.equal(manual.inputs.authorization_mode?.required, false);
+      assert.equal(manual.inputs.authorization_mode?.default, "manual");
+      assert.deepEqual(manual.inputs.authorization_mode?.options, [
+        "manual",
+        "automatic-bootstrap-transfer",
       ]);
-      assert.equal(reusable.inputs.authorization_mode?.type, "string");
-      assert.equal(reusable.inputs.authorization_mode?.required, true);
-      assert.equal(reusable.inputs.confirm?.type, "boolean");
-      assert.equal(reusable.inputs.confirm?.required, true);
+      assert.equal(manual.inputs.dispatch_request_id?.type, "string");
+      assert.equal(manual.inputs.dispatch_run_id?.type, "number");
+      assert.equal(manual.inputs.dispatch_run_id?.default, 0);
+      assert.equal(manual.inputs.dispatch_run_attempt?.type, "number");
+      assert.equal(manual.inputs.dispatch_run_attempt?.default, 0);
+      assert.equal(manual.inputs.confirm?.type, "boolean");
+      assert.equal(manual.inputs.confirm?.required, true);
       assert.deepEqual(Object.keys(workflow.jobs ?? {}), [
         "authorize",
         "transfer-governance",

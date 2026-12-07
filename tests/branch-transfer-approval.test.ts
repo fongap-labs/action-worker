@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   assertAutomaticBootstrapTransferAuthorization,
   assertManualBranchAuthorization,
+  isAutomaticBootstrapTransferInvocation,
 } from "../scripts/branch-transfer-approval.ts";
 import {
   mergeGroupBootstrapPath,
@@ -98,24 +99,49 @@ test("controller initialization uses the same human authorization; transfer stay
   );
 });
 
-test("explicit bootstrap transfer requires matching trusted dispatch and source workflow actors", async () => {
+test("automatic bootstrap transfer requires trusted routing and protected dispatch evidence", async () => {
   const bootstrapControl = "fongap-labs/action-worker";
   const bootstrapPr = 103;
   const repositoryId = 91;
   const sourceRunId = 84;
+  const dispatchRunId = 99;
+  const authorizationRunId = 100;
   const sourceSha = "b".repeat(40);
   const requestId = "pr-" + repositoryId + "-" + bootstrapPr + "-" + sourceRunId + "-1";
   const repoObject = { id: repositoryId, full_name: repository, type: "Organization" };
+  const automationActor = { id: 1, login: "github-actions[bot]", type: "Bot" };
   const dispatchRun = {
-    id: 99,
+    id: dispatchRunId,
     run_attempt: 1,
     repository: { full_name: bootstrapControl },
     head_branch: "main",
     path: ".github/workflows/handle-pr-dispatch.yml",
     event: "repository_dispatch",
-    status: "in_progress",
+    status: "completed",
+    conclusion: "success",
     actor,
     triggering_actor: actor,
+  };
+  const authorizationRun = {
+    id: authorizationRunId,
+    run_attempt: 1,
+    repository: { full_name: bootstrapControl },
+    head_branch: "main",
+    path: branchAuthorizationWorkflow,
+    event: "workflow_dispatch",
+    status: "in_progress",
+    actor: automationActor,
+    triggering_actor: automationActor,
+  };
+  const dispatchJobs = {
+    jobs: [
+      { name: "Route legacy PR notification", status: "completed", conclusion: "success" },
+      {
+        name: "Dispatch trusted bootstrap authorization",
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
   };
   const pull = {
     number: bootstrapPr,
@@ -146,18 +172,23 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
       },
     ],
   };
+  const dispatchRunPath = "repos/" + bootstrapControl + "/actions/runs/" + dispatchRunId;
+  const authorizationRunPath = "repos/" + bootstrapControl + "/actions/runs/" + authorizationRunId;
+  const dispatchJobsPath =
+    "repos/" + bootstrapControl + "/actions/runs/" + dispatchRunId + "/jobs?per_page=100";
+  const pullPath = "repos/" + repository + "/pulls/" + bootstrapPr;
+  const sourceRunPath = "repos/" + repository + "/actions/runs/" + sourceRunId;
+  const controlPermissionPath = "repos/" + bootstrapControl + "/collaborators/operator/permission";
+  const targetPermissionPath = "repos/" + repository + "/collaborators/operator/permission";
+  const permission = { permission: "admin", user: actor };
   const entries = new Map<string, unknown>([
-    ["repos/" + bootstrapControl + "/actions/runs/99", dispatchRun],
-    ["repos/" + repository + "/pulls/103", pull],
-    ["repos/" + repository + "/actions/runs/84", sourceRun],
-    [
-      "repos/" + bootstrapControl + "/collaborators/operator/permission",
-      { permission: "admin", user: actor },
-    ],
-    [
-      "repos/" + repository + "/collaborators/operator/permission",
-      { permission: "admin", user: actor },
-    ],
+    [dispatchRunPath, dispatchRun],
+    [authorizationRunPath, authorizationRun],
+    [dispatchJobsPath, dispatchJobs],
+    [pullPath, pull],
+    [sourceRunPath, sourceRun],
+    [controlPermissionPath, permission],
+    [targetPermissionPath, permission],
   ]);
   const reader = {
     async get(path: string): Promise<unknown> {
@@ -173,35 +204,88 @@ test("explicit bootstrap transfer requires matching trusted dispatch and source 
       sourceSha,
       promotionPath: mergeGroupBootstrapPath,
       requestId,
-      runId: 99,
-      attempt: 1,
+      authorizationRunId,
+      authorizationRunAttempt: 1,
+      dispatchRunId,
+      dispatchRunAttempt: 1,
     });
-  await request();
 
-  const badRequests: Array<{ pull?: unknown; sourceRun?: unknown; dispatchRun?: unknown }> = [
+  assert.equal(
+    isAutomaticBootstrapTransferInvocation({
+      eventName: "workflow_dispatch",
+      dispatchRunId,
+      dispatchRunAttempt: 1,
+      authorizationRunAttempt: 1,
+    }),
+    true
+  );
+  for (const change of [
+    { eventName: "repository_dispatch" },
+    { dispatchRunId: 0 },
+    { dispatchRunAttempt: 2 },
+    { authorizationRunAttempt: 2 },
+  ]) {
+    assert.equal(
+      isAutomaticBootstrapTransferInvocation({
+        eventName: "workflow_dispatch",
+        dispatchRunId,
+        dispatchRunAttempt: 1,
+        authorizationRunAttempt: 1,
+        ...change,
+      }),
+      false
+    );
+  }
+
+  await request();
+  entries.set(authorizationRunPath, { ...authorizationRun, actor, triggering_actor: actor });
+  await request();
+  entries.set(authorizationRunPath, authorizationRun);
+
+  const badRequests: Array<{
+    pull?: unknown;
+    sourceRun?: unknown;
+    dispatchRun?: unknown;
+    authorizationRun?: unknown;
+    dispatchJobs?: unknown;
+  }> = [
     { pull: { ...pull, body: "no authorization marker" } },
     { pull: { ...pull, head: { ...pull.head, sha: "c".repeat(40) } } },
     { pull: { ...pull, user: { ...actor, id: 10 } } },
     { sourceRun: { ...sourceRun, actor: { ...actor, id: 10, login: "other" } } },
     { sourceRun: { ...sourceRun, path: ".github/workflows/untrusted.yml" } },
     { sourceRun: { ...sourceRun, conclusion: "failure" } },
-    { dispatchRun: { ...dispatchRun, event: "workflow_dispatch" } },
-    { dispatchRun: { ...dispatchRun, path: ".github/workflows/intake.yml" } },
+    { dispatchRun: { ...dispatchRun, conclusion: "failure" } },
+    { dispatchRun: { ...dispatchRun, status: "in_progress" } },
+    { dispatchJobs: { jobs: [dispatchJobs.jobs[0]] } },
+    {
+      dispatchJobs: {
+        jobs: [dispatchJobs.jobs[0], { ...dispatchJobs.jobs[1], conclusion: "failure" }],
+      },
+    },
+    { authorizationRun: { ...authorizationRun, path: ".github/workflows/intake.yml" } },
+    {
+      authorizationRun: {
+        ...authorizationRun,
+        actor: { ...actor, id: 10, login: "other" },
+        triggering_actor: { ...actor, id: 10, login: "other" },
+      },
+    },
   ];
   for (const bad of badRequests) {
-    if (bad.pull) entries.set("repos/" + repository + "/pulls/103", bad.pull);
-    if (bad.sourceRun) entries.set("repos/" + repository + "/actions/runs/84", bad.sourceRun);
-    if (bad.dispatchRun)
-      entries.set("repos/" + bootstrapControl + "/actions/runs/99", bad.dispatchRun);
+    if (bad.pull) entries.set(pullPath, bad.pull);
+    if (bad.sourceRun) entries.set(sourceRunPath, bad.sourceRun);
+    if (bad.dispatchRun) entries.set(dispatchRunPath, bad.dispatchRun);
+    if (bad.authorizationRun) entries.set(authorizationRunPath, bad.authorizationRun);
+    if (bad.dispatchJobs) entries.set(dispatchJobsPath, bad.dispatchJobs);
     await assert.rejects(request());
-    entries.set("repos/" + repository + "/pulls/103", pull);
-    entries.set("repos/" + repository + "/actions/runs/84", sourceRun);
-    entries.set("repos/" + bootstrapControl + "/actions/runs/99", dispatchRun);
+    entries.set(pullPath, pull);
+    entries.set(sourceRunPath, sourceRun);
+    entries.set(dispatchRunPath, dispatchRun);
+    entries.set(authorizationRunPath, authorizationRun);
+    entries.set(dispatchJobsPath, dispatchJobs);
   }
 
-  entries.set("repos/" + repository + "/collaborators/operator/permission", {
-    permission: "write",
-    user: actor,
-  });
+  entries.set(targetPermissionPath, { permission: "write", user: actor });
   await assert.rejects(request(), /current administrator access/);
 });

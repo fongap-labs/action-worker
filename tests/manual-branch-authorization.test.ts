@@ -12,7 +12,6 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
   const workflow = parse(source) as {
     on: {
       workflow_dispatch: { inputs: Record<string, Record<string, unknown>> };
-      workflow_call: { inputs: Record<string, Record<string, unknown>> };
     };
     jobs: Record<
       string,
@@ -22,18 +21,24 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
       }
     >;
   };
-  assert.deepEqual(Object.keys(workflow.on).sort(), ["workflow_call", "workflow_dispatch"]);
+  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.confirm, {
     description: "确认授权本次锁定的目标及提交（不勾选仅检查）",
     type: "boolean",
     required: true,
     default: false,
   });
-  assert.equal(workflow.on.workflow_call.inputs.authorization_mode?.required, true);
-  assert.equal(workflow.on.workflow_call.inputs.authorization_mode?.type, "string");
-  assert.equal(workflow.on.workflow_call.inputs.confirm?.required, true);
-  assert.equal(workflow.on.workflow_call.inputs.confirm?.type, "boolean");
-  assert.equal(workflow.on.workflow_call.inputs.repository?.required, true);
+  assert.equal(workflow.on.workflow_dispatch.inputs.authorization_mode?.type, "choice");
+  assert.equal(workflow.on.workflow_dispatch.inputs.authorization_mode?.default, "manual");
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.authorization_mode?.options, [
+    "manual",
+    "automatic-bootstrap-transfer",
+  ]);
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_request_id?.type, "string");
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_id?.type, "number");
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_id?.default, 0);
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_attempt?.type, "number");
+  assert.equal(workflow.on.workflow_dispatch.inputs.dispatch_run_attempt?.default, 0);
   assert.equal(workflow.on.workflow_dispatch.inputs.source_sha?.required, false);
   assert.equal(workflow.on.workflow_dispatch.inputs.transfer_snapshot?.required, false);
   assert.deepEqual(Object.keys(workflow.jobs), [
@@ -64,7 +69,9 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
   for (const step of [plan, verify, approve]) {
     assert.equal(step.env?.OPERATOR_CONFIRMED, "${{ inputs.confirm }}");
     assert.equal(step.env?.AUTHORIZATION_MODE, "${{ inputs.authorization_mode || 'manual' }}");
-    assert.equal(step.env?.DISPATCH_REQUEST_ID, "${{ github.event.client_payload.request_id }}");
+    assert.equal(step.env?.DISPATCH_REQUEST_ID, "${{ inputs.dispatch_request_id }}");
+    assert.equal(step.env?.DISPATCH_RUN_ID, "${{ inputs.dispatch_run_id }}");
+    assert.equal(step.env?.DISPATCH_RUN_ATTEMPT, "${{ inputs.dispatch_run_attempt }}");
     assert.equal(
       step.env?.REPOSITORY,
       "${{ contains(inputs.repository, '/') && inputs.repository || format('{0}/{1}', github.repository_owner, inputs.repository) }}"
@@ -238,21 +245,50 @@ test("automatic discovery rejects absent, ambiguous and incomplete transfers", a
   );
 });
 
-test("legacy dispatch requests only call the transfer authorizer for its explicit route output", () => {
+test("legacy bootstrap dispatch uses only Actions write and validated route outputs", () => {
   const source = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const workflow = parse(source) as {
     jobs: Record<
       string,
-      { if?: string; needs?: string; uses?: string; with?: Record<string, unknown> }
+      {
+        if?: string;
+        needs?: string;
+        uses?: string;
+        with?: Record<string, unknown>;
+        "runs-on"?: string;
+        "timeout-minutes"?: number;
+        permissions?: Record<string, string>;
+        environment?: unknown;
+        outputs?: Record<string, string>;
+        steps?: Array<{ env?: Record<string, string>; run?: string }>;
+      }
     >;
   };
+  const route = workflow.jobs["route-legacy"];
+  assert.ok(route);
+  assert.equal(route.outputs?.repository, "${{ steps.payload.outputs.repository }}");
+  assert.equal(route.outputs?.pr_number, "${{ steps.payload.outputs.pr_number }}");
+  assert.equal(route.outputs?.request_id, "${{ steps.payload.outputs.request_id }}");
+
   const transfer = workflow.jobs["bootstrap-transfer"];
   assert.ok(transfer);
   assert.equal(transfer.needs, "route-legacy");
   assert.ok(transfer.if?.includes("needs.route-legacy.outputs.bootstrap_transfer == 'true'"));
-  assert.equal(transfer.uses, "./.github/workflows/authorize-branch-transfer.yml");
-  assert.equal(transfer.with?.authorization_mode, "automatic-bootstrap-transfer");
-  assert.equal(transfer.with?.operation, "transfer");
-  assert.equal(transfer.with?.confirm, true);
-  assert.equal(transfer.with?.promotion_path, ".github/workflows/notify-action-worker.yml");
+  assert.equal(transfer.uses, undefined);
+  assert.equal(transfer.environment, undefined);
+  assert.equal(transfer["runs-on"], "ubuntu-24.04");
+  assert.equal(transfer["timeout-minutes"], 2);
+  assert.deepEqual(transfer.permissions, { actions: "write" });
+  assert.deepEqual(transfer.with, undefined);
+  assert.equal(transfer.steps?.length, 1);
+  const step = transfer.steps?.[0];
+  assert.equal(step?.env?.GH_TOKEN, "${{ github.token }}");
+  assert.equal(step?.env?.TARGET_REPOSITORY, "${{ needs.route-legacy.outputs.repository }}");
+  assert.equal(step?.env?.PR_NUMBER, "${{ needs.route-legacy.outputs.pr_number }}");
+  assert.equal(step?.env?.SOURCE_SHA, "${{ needs.route-legacy.outputs.head_sha }}");
+  assert.equal(step?.env?.REQUEST_ID, "${{ needs.route-legacy.outputs.request_id }}");
+  assert.match(step?.run ?? "", /actions\/workflows\/authorize-branch-transfer\.yml\/dispatches/);
+  assert.match(step?.run ?? "", /dispatch_run_id:\$dispatch_run_id/);
+  assert.match(step?.run ?? "", /dispatch_run_attempt:\$dispatch_run_attempt/);
+  assert.doesNotMatch(JSON.stringify(transfer), /secrets\.|admin-ops|private-key/i);
 });

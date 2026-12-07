@@ -108,9 +108,53 @@ async function requireRepositoryAdministrators(
 }
 
 /**
- * A repository_dispatch may authorize only the explicitly marked bootstrap request whose
- * trusted source PR workflow was started by the same current human administrator.
+ * Automatic bootstrap dispatches carry the original trusted router run identity.
+ * The actual run records are validated before the current PR can be transferred.
  */
+export function isAutomaticBootstrapTransferInvocation(options: {
+  eventName: string;
+  dispatchRunId: number;
+  dispatchRunAttempt: number;
+  authorizationRunAttempt: number;
+}): boolean {
+  return (
+    options.eventName === "workflow_dispatch" &&
+    Number.isSafeInteger(options.dispatchRunId) &&
+    options.dispatchRunId > 0 &&
+    options.dispatchRunAttempt === 1 &&
+    options.authorizationRunAttempt === 1
+  );
+}
+
+function isGithubActionsBot(value: unknown): boolean {
+  return (
+    isJsonRecord(value) &&
+    getJsonString(value, "login") === "github-actions[bot]" &&
+    getJsonString(value, "type") === "Bot" &&
+    Number.isSafeInteger(getJsonNumber(value, "id")) &&
+    getJsonNumber(value, "id") > 0
+  );
+}
+
+function isSameGithubActionsBot(left: unknown, right: unknown): boolean {
+  return (
+    isGithubActionsBot(left) &&
+    isGithubActionsBot(right) &&
+    getJsonNumber(left, "id") === getJsonNumber(right, "id")
+  );
+}
+
+function isSuccessfulJob(jobs: unknown, name: string): boolean {
+  if (!Array.isArray(jobs)) return false;
+  const matches = jobs.filter((job) => isJsonRecord(job) && getJsonString(job, "name") === name);
+  return (
+    matches.length === 1 &&
+    isJsonRecord(matches[0]) &&
+    getJsonString(matches[0], "status") === "completed" &&
+    getJsonString(matches[0], "conclusion") === "success"
+  );
+}
+
 export async function assertAutomaticBootstrapTransferAuthorization(
   reader: Reader,
   options: {
@@ -120,8 +164,10 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     sourceSha: string;
     promotionPath: string;
     requestId: string;
-    runId: number;
-    attempt: number;
+    authorizationRunId: number;
+    authorizationRunAttempt: number;
+    dispatchRunId: number;
+    dispatchRunAttempt: number;
   }
 ): Promise<void> {
   const {
@@ -131,8 +177,10 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     sourceSha,
     promotionPath,
     requestId,
-    runId,
-    attempt,
+    authorizationRunId,
+    authorizationRunAttempt,
+    dispatchRunId,
+    dispatchRunAttempt,
   } = options;
   const request = /^pr-([1-9][0-9]*)-([1-9][0-9]*)-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(requestId);
   if (
@@ -146,28 +194,73 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     !request ||
     Number(request[2]) !== prNumber ||
     Number(request[4]) !== 1 ||
-    !Number.isSafeInteger(runId) ||
-    runId < 1 ||
-    attempt !== 1
+    !Number.isSafeInteger(authorizationRunId) ||
+    authorizationRunId < 1 ||
+    authorizationRunAttempt !== 1 ||
+    !Number.isSafeInteger(dispatchRunId) ||
+    dispatchRunId < 1 ||
+    dispatchRunAttempt !== 1
   ) {
     throw new CliError("Automatic transfer requires an exact bootstrap request.", 75);
   }
 
-  const dispatchRun = await reader.get("repos/" + controlRepository + "/actions/runs/" + runId);
+  const dispatchRun = await reader.get(
+    "repos/" + controlRepository + "/actions/runs/" + dispatchRunId
+  );
   const actor = humanActor(isJsonRecord(dispatchRun) ? dispatchRun.actor : undefined);
   if (
     !isJsonRecord(dispatchRun) ||
-    getJsonNumber(dispatchRun, "id") !== runId ||
-    getJsonNumber(dispatchRun, "run_attempt") !== attempt ||
+    getJsonNumber(dispatchRun, "id") !== dispatchRunId ||
+    getJsonNumber(dispatchRun, "run_attempt") !== dispatchRunAttempt ||
     getJsonString(dispatchRun.repository, "full_name") !== controlRepository ||
     getJsonString(dispatchRun, "event") !== "repository_dispatch" ||
     getJsonString(dispatchRun, "head_branch") !== "main" ||
     getJsonString(dispatchRun, "path") !== ".github/workflows/handle-pr-dispatch.yml" ||
-    getJsonString(dispatchRun, "status") !== "in_progress" ||
+    getJsonString(dispatchRun, "status") !== "completed" ||
+    getJsonString(dispatchRun, "conclusion") !== "success" ||
     !actor ||
     !sameHumanActor(dispatchRun.triggering_actor, actor)
   ) {
-    throw new CliError("Automatic transfer requires the current trusted dispatcher run.", 75);
+    throw new CliError("Automatic transfer requires the completed trusted dispatcher run.", 75);
+  }
+
+  const authorizationRun = await reader.get(
+    "repos/" + controlRepository + "/actions/runs/" + authorizationRunId
+  );
+  const authorizationRunRecord = isJsonRecord(authorizationRun) ? authorizationRun : {};
+  const authorizationActor = authorizationRunRecord.actor;
+  const trustedAuthorizationActor =
+    sameHumanActor(authorizationActor, actor) &&
+    sameHumanActor(authorizationRunRecord.triggering_actor, actor);
+  const trustedAutomationActor =
+    isGithubActionsBot(authorizationActor) &&
+    isSameGithubActionsBot(authorizationActor, authorizationRunRecord.triggering_actor);
+  if (
+    !isJsonRecord(authorizationRun) ||
+    getJsonNumber(authorizationRun, "id") !== authorizationRunId ||
+    getJsonNumber(authorizationRun, "run_attempt") !== authorizationRunAttempt ||
+    getJsonString(authorizationRun.repository, "full_name") !== controlRepository ||
+    getJsonString(authorizationRun, "event") !== "workflow_dispatch" ||
+    getJsonString(authorizationRun, "head_branch") !== "main" ||
+    getJsonString(authorizationRun, "path") !== branchAuthorizationWorkflow ||
+    getJsonString(authorizationRun, "status") !== "in_progress" ||
+    (!trustedAuthorizationActor && !trustedAutomationActor)
+  ) {
+    throw new CliError("Automatic transfer requires a trusted protected-workflow dispatch.", 75);
+  }
+
+  const dispatchJobsResponse = await reader.get(
+    "repos/" + controlRepository + "/actions/runs/" + dispatchRunId + "/jobs?per_page=100"
+  );
+  const jobs =
+    isJsonRecord(dispatchJobsResponse) && Array.isArray(dispatchJobsResponse.jobs)
+      ? dispatchJobsResponse.jobs
+      : [];
+  if (
+    !isSuccessfulJob(jobs, "Route legacy PR notification") ||
+    !isSuccessfulJob(jobs, "Dispatch trusted bootstrap authorization")
+  ) {
+    throw new CliError("Automatic transfer requires successful trusted routing jobs.", 75);
   }
 
   const pull = await reader.get("repos/" + repository + "/pulls/" + prNumber);
