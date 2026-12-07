@@ -146,9 +146,7 @@ function isSameGithubActionsBot(left: unknown, right: unknown): boolean {
 
 function isSuccessfulJob(jobs: unknown, name: string): boolean {
   if (!Array.isArray(jobs)) return false;
-  const matches = jobs.filter(
-    (job) => isJsonRecord(job) && getJsonString(job, "name") === name
-  );
+  const matches = jobs.filter((job) => isJsonRecord(job) && getJsonString(job, "name") === name);
   return (
     matches.length === 1 &&
     isJsonRecord(matches[0]) &&

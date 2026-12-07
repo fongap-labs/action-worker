@@ -173,16 +173,13 @@ test("automatic bootstrap transfer requires trusted routing and protected dispat
     ],
   };
   const dispatchRunPath = "repos/" + bootstrapControl + "/actions/runs/" + dispatchRunId;
-  const authorizationRunPath =
-    "repos/" + bootstrapControl + "/actions/runs/" + authorizationRunId;
+  const authorizationRunPath = "repos/" + bootstrapControl + "/actions/runs/" + authorizationRunId;
   const dispatchJobsPath =
     "repos/" + bootstrapControl + "/actions/runs/" + dispatchRunId + "/jobs?per_page=100";
   const pullPath = "repos/" + repository + "/pulls/" + bootstrapPr;
   const sourceRunPath = "repos/" + repository + "/actions/runs/" + sourceRunId;
-  const controlPermissionPath =
-    "repos/" + bootstrapControl + "/collaborators/operator/permission";
-  const targetPermissionPath =
-    "repos/" + repository + "/collaborators/operator/permission";
+  const controlPermissionPath = "repos/" + bootstrapControl + "/collaborators/operator/permission";
+  const targetPermissionPath = "repos/" + repository + "/collaborators/operator/permission";
   const permission = { permission: "admin", user: actor };
   const entries = new Map<string, unknown>([
     [dispatchRunPath, dispatchRun],
@@ -263,10 +260,7 @@ test("automatic bootstrap transfer requires trusted routing and protected dispat
     { dispatchJobs: { jobs: [dispatchJobs.jobs[0]] } },
     {
       dispatchJobs: {
-        jobs: [
-          dispatchJobs.jobs[0],
-          { ...dispatchJobs.jobs[1], conclusion: "failure" },
-        ],
+        jobs: [dispatchJobs.jobs[0], { ...dispatchJobs.jobs[1], conclusion: "failure" }],
       },
     },
     { authorizationRun: { ...authorizationRun, path: ".github/workflows/intake.yml" } },
