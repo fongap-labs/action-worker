@@ -451,7 +451,7 @@ jobs:
           test -n "$(find "$RUNNER_TEMP/aw-ingress-bundle" -type f -name '*.js' -print -quit)"
 
       - name: Run TypeScript unit tests
-        run: npm test
+        run: AW_REPOSITORY_POLICY="$(jq -ce '.grants' policies/repository-access.json)" npm test
 
       - name: Validate source naming
         run: python3 tests/test-source-naming.py

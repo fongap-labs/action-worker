@@ -133,20 +133,17 @@ export function assertRuntimeRepositoryPolicyConfigured(
   }
 }
 
-/** Read the trusted environment policy first; the versioned file remains a migration fallback. */
+/** Read the protected runtime policy; use the migration fallback only outside GitHub Actions. */
 export function readRepositoryPolicyContext(): RepositoryPolicyContext {
   const owner = readRepositoryPolicyOwner();
   const rawConfigured = process.env.AW_REPOSITORY_POLICY ?? "";
-  assertRuntimeRepositoryPolicyConfigured(
-    rawConfigured,
-    process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT
-  );
+  assertRuntimeRepositoryPolicyConfigured(rawConfigured, process.env.GITHUB_ACTIONS === "true");
   const configured = readConfiguredRepositoryPolicyText(rawConfigured, owner);
   const versioned = readVersionedRepositoryPolicy(owner);
   if (configured) {
     assertRepositoryPoliciesMatch(JSON.parse(configured) as unknown, versioned.grants);
   }
-  if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
+  if (process.env.GITHUB_ACTIONS === "true") {
     const source = configured ? "configured Actions environment" : "versioned migration fallback";
     console.log(`Repository policy source: ${source}.`);
   }

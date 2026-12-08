@@ -26,6 +26,8 @@ policies/repository.json
 
 运行时授权由受保护的 `admin-ops` Environment 变量 `AW_REPOSITORY_POLICY` 提供；GitHub Actions 缺少该变量时必须失败关闭，不得退回仓库内映射继续执行。迁移期间保留的 `policies/repository-access.json` 仅用于与环境策略核对及本地兼容，后续应在全部消费者验证后移除。仓库发现只提交基础 PR 授权，不能直接改写 GitHub Actions 变量。
 
+中央合同测试在测试命令内显式从版本化映射装载 fixture；此测试夹具不会改变 GitHub Actions 运行时对受保护 Environment 变量的强制校验。
+
 ## 2. 应用权限
 
 共享设置仅由中央授权写入。

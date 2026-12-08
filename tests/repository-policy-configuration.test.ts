@@ -32,14 +32,12 @@ test("GitHub Actions does not use the versioned policy when its environment poli
     repository: process.env.GITHUB_REPOSITORY,
     owner: process.env.GITHUB_REPOSITORY_OWNER,
     actions: process.env.GITHUB_ACTIONS,
-    testContext: process.env.NODE_TEST_CONTEXT,
     policy: process.env.AW_REPOSITORY_POLICY,
   };
   try {
     process.env.GITHUB_REPOSITORY = "fongap-labs/action-worker";
     process.env.GITHUB_REPOSITORY_OWNER = "fongap-labs";
     process.env.GITHUB_ACTIONS = "true";
-    delete process.env.NODE_TEST_CONTEXT;
     delete process.env.AW_REPOSITORY_POLICY;
     assert.throws(
       () => readRepositoryPolicyContext(),
@@ -52,8 +50,6 @@ test("GitHub Actions does not use the versioned policy when its environment poli
     else process.env.GITHUB_REPOSITORY_OWNER = previous.owner;
     if (previous.actions === undefined) delete process.env.GITHUB_ACTIONS;
     else process.env.GITHUB_ACTIONS = previous.actions;
-    if (previous.testContext === undefined) delete process.env.NODE_TEST_CONTEXT;
-    else process.env.NODE_TEST_CONTEXT = previous.testContext;
     if (previous.policy === undefined) delete process.env.AW_REPOSITORY_POLICY;
     else process.env.AW_REPOSITORY_POLICY = previous.policy;
   }
