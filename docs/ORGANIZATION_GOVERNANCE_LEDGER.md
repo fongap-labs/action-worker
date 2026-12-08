@@ -1,6 +1,6 @@
 # 组织级治理重构台账
 
-更新时间：2026-12-07 14:53（Asia/Shanghai）
+更新时间：2026-12-08（Asia/Shanghai）
 状态：**进行中；全组织重构尚未完成。** 本台账只记录已取得的证据、正在执行的工作、阻塞项和未验收目标。
 
 ## 当前摘要
@@ -15,15 +15,17 @@
 - 九个受管分支的根指南迁移 PR 中，**6 个已合并、3 个仍开放**。Delta `dev` PR [#183](https://github.com/fongap-labs/delta/pull/183) 已在中央安全、Linux、Windows CI 和 `validate-merge-dev` 全绿后由治理工作流 squash 合并；Delta `next` PR [#184](https://github.com/fongap-labs/delta/pull/184) 也已合并。
 - Delta Suite #107、Plugins #628、App Source #248 仍开放。Delta Suite #108 私有调用器升级已合并。最新 Delta Suite 私有 CI 运行 [47765356570](https://github.com/fongap-labs/delta-suite/actions/runs/47765356570) 与 App Source 运行 [47765379601](https://github.com/fongap-labs/app-source/actions/runs/47765379601) 的检查注释均显示账户近期付款失败或支出限额导致作业未启动，未形成测试证据；两个 PR 正文已记录此证据。
 - Plugins #628 的中央安全、Linux、Windows 检查在 [47728500440](https://github.com/fongap-labs/action-worker/actions/runs/47728500440) 通过。当前开发合并尝试 [47765399604](https://github.com/fongap-labs/action-worker/actions/runs/47765399604) 的 `Dev PR Governance` 与 `validate-merge-dev` 通过，但 `Development squash merge (operational)` 因 `Merge queue entry changed` 失败；PR 仍开放。`plugins/main` 的 `notify-action-worker.yml` 只响应 `pull_request_target` 与 `push`，没有 `merge_group`，因此默认分支没有可供队列验证的合并组运行。PR [#629](https://github.com/fongap-labs/plugins/pull/629) 因普通 PR 不得以 `main` 为目标而被中央策略拒绝并关闭。Action Worker PR [#2374](https://github.com/fongap-labs/action-worker/pull/2374) 已在 [提交 d579ce7](https://github.com/fongap-labs/action-worker/commit/d579ce7218c939575fc93c4af209d587e11ce6e8) 合并，提供受限的 `promotion_path` 单文件晋升入口。PR [#630](https://github.com/fongap-labs/plugins/pull/630) 仅作为来源控制 PR，指定 `.github/workflows/notify-action-worker.yml`，不可直接合并；尚未触发授权工作流，也未生成暂存 PR。
+- 2026-12-08 只读复核：连接器列出 9 个组织仓库，其中 3 个私有；Action Worker 当前只有 `main`，含 38 个工作流文件。最近 100 条 Actions 运行样本中，26 条由 `workflow_run` 触发仓库设置工作流，20 条由 `workflow_run` 触发 Intake；API 的 `total_count=40000` 是可读取上限，不能作为真实累计用量。最新主分支 `validate-ci` 运行 [48013710160](https://github.com/fongap-labs/action-worker/actions/runs/48013710160) 成功。私有仓库 Rulesets API 返回 GitHub Free 升级限制；Variables、Environments 元数据接口被当前连接器拒绝，P0 仍未完成。
+- Action Worker PR [#2398](https://github.com/fongap-labs/action-worker/pull/2398) 将已提供的 `MAIN_WRITE_AUDIT_REPOSITORY` 范围用于定向 `repository_dispatch` Intake：目标由运行时 `AW_REPOSITORY_POLICY` 校验；缺少目标时保留全组织巡检。Head `0afa9c9` 的中央 CI 运行 [48023543622](https://github.com/fongap-labs/action-worker/actions/runs/48023543622) 中安全、变更治理、命名、静态分析、私有沙箱集成、合同测试、公开下游兼容及 `validate-merge` 全部通过；PR 保持 draft，自动 squash 因此跳过。目标仓库实际运行与性能变化仍待后续验证。
 - 此台账不能证明完整组织审计、参数迁移、发布/部署验收或量化性能目标已完成。
 
 ## 阶段台账
 
 | 阶段 | 状态 | 已核实结果 | 未完成的验收 |
 |---|---|---|---|
-| P0 全量审计与基线 | 部分完成 | 已列出 9 个受管仓库及当前分支/PR 状态。当前快照统计 Action Worker 38 个工作流、全组织 55 个工作流、32 个并发组、9 个定时任务；Action Worker 含 15/30 分钟轮询任务。 | 需核对组织及仓库 Variables/Secrets 的名称与作用域、Environments、原生分支保护、Actions 免费额度及真实用量。维护者指定并配置 `admin-ops` Environment；主分支运行 [47654090408](https://github.com/fongap-labs/action-worker/actions/runs/47654090408) 第 2 次尝试验证成功。连接器缺少配置元数据读取权限，Secrets 值不读取。 |
+| P0 全量审计与基线 | 部分完成 | 已列出 9 个受管仓库及当前分支/PR 状态。当前快照统计 Action Worker 38 个工作流、全组织 55 个工作流、32 个并发组、9 个定时任务；Action Worker 含 15/30 分钟轮询任务。最近 100 条运行样本中 26 条仓库设置与 20 条 Intake 运行由 `workflow_run` 触发；Actions API 最多返回 40000 条，累计用量仍未知。 | 需核对组织及仓库 Variables/Secrets 的名称与作用域、Environments、原生分支保护、Actions 免费额度及真实用量。维护者指定并配置 `admin-ops` Environment；主分支运行 [47654090408](https://github.com/fongap-labs/action-worker/actions/runs/47654090408) 第 2 次尝试验证成功。连接器缺少配置元数据读取权限，Secrets 值不读取；私有仓库 Rulesets API 明确要求升级套餐。 |
 | P1 参数与动态发现 | 部分完成 | 已有 GitHub App 安装仓库清单发现及 `.github/execution-manifest.json` 执行能力声明；Windows CI 使用固定目标基线执行清单。策略 Environment 同步已失败关闭，12 个已绑定 `admin-ops` 的工作流消费者通过合同检查；相关主分支运行成功。 | 中央授权、能力及发布/部署关系仍含固定映射；Central CI prepare 和其余消费者仍需独立运行验证，统一参数解析及迁移审计未完成。 |
-| P2 Action Worker 核心 | 部分完成 | Intake、PR 幂等、签名门禁、集中 CI 与可信执行包已有实现；治理策略的环境同步、漂移拒绝及已绑定 `admin-ops` 的消费者迁移已通过中央门禁和主分支运行。 | 中央治理引擎与 38 个工作流尚未完成整体收敛、依赖/权限审计、故障恢复演练或工作流数量优化。 |
+| P2 Action Worker 核心 | 部分完成 | Intake、PR 幂等、签名门禁、集中 CI 与可信执行包已有实现；治理策略的环境同步、漂移拒绝及已绑定 `admin-ops` 的消费者迁移已通过中央门禁和主分支运行。PR #2398 的目标仓库审计范围、无目标全量回退和授权检查已通过中央 PR CI。 | 中央治理引擎与 38 个工作流尚未完成整体收敛、依赖/权限审计、故障恢复演练或工作流数量优化；目标仓库真实运行与性能基线比较仍待验证。 |
 | P3 分支、CI、发布、任务治理 | 部分完成 | 根 Agent 入口、PR/提交规范、中央 CI 调用器已在多个仓库接入。 | 原生规则集受 GitHub Free 与管理权限限制；软件补偿不能替代平台强制保护。正式与 Beta 发布、npm 双渠道、部署回滚和任务状态恢复尚未完成全量实测。 |
 | P4 全组织迁移 | 进行中 | 6/9 个根指南分支 PR 已合并；Delta Suite #108 私有调用器升级已合并；Action Worker #2374 已建立受限单文件晋升入口。Plugins #628 的中央开发门禁通过。 | Delta Suite #107 与 App Source #248 的私有 CI 被 GitHub 账单状态阻止启动；Plugins #628 的受控开发合并仍未完成，`main` 缺少 `merge_group` 运行。PR #630 控制来源开放，单文件授权转移尚未执行。 |
 | P5 清理与稳定性验收 | 未开始完整验收 | 当前合并只覆盖所列治理变更。 | 废弃实现清理、隐私/安全全量回归、故障复现恢复、正式及 Beta 发布验证、性能与免费额度对比均未完成。 |

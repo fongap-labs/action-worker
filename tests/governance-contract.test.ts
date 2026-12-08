@@ -324,8 +324,9 @@ test("Intake reconciles every kind of work on the heartbeat, never by hand", asy
   const audit = await text("scripts/audit-main-writes.ts");
   requireText(audit, [
     "MAIN_WRITE_AUDIT_REPOSITORY",
-    "managedRepositories.includes(requestedRepository)",
-    "requestedRepository ? [requestedRepository] : managedRepositories",
+    "resolveMainAuditRepositories(",
+    "managedRepositories.includes(requested)",
+    "return requested ? [requested] : managedRepositories",
   ]);
 });
 
@@ -1425,6 +1426,10 @@ test("central main write audit is independent of business repository Actions", a
     intake.indexOf("  task-sources:")
   );
   requireText(workflow, ["AW_CONTROL_TOKEN", "node scripts/audit-main-writes.ts"]);
+  assert.match(
+    workflow,
+    /MAIN_WRITE_AUDIT_REPOSITORY: \$\{\{ github\.event_name == 'repository_dispatch' && github\.event\.client_payload\.repository \|\| '' \}\}/
+  );
   assert.match(intake, /cron: "\*\/15 \* \* \* \*"/);
   const script = await text("scripts/audit-main-writes.ts");
   requireText(script, [
