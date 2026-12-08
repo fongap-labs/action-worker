@@ -7,11 +7,11 @@ const [target] = process.argv.slice(2);
 if (!target) throw new Error("Expected a Delta checkout.");
 const root = realpathSync(target);
 const packages = join(root, "packages");
-const client = join(packages, "client");
 const cases = [
-  ["ui-chat", "side-chat-failure.client.spec.ts.txt", "central-side-chat-failure.client.spec.ts"],
-  ["ui-conversation", "embedded-presentation.client.spec.ts.txt", "central-embedded-presentation.client.spec.ts"],
-  ["ui-subagent", "sidebar-chat-composition.client.spec.tsx.txt", "central-sidebar-chat-composition.client.spec.tsx"],
+  ["packages/client/ui-chat", "side-chat-failure.client.spec.ts.txt", "central-side-chat-failure.client.spec.ts"],
+  ["packages/client/ui-conversation", "embedded-presentation.client.spec.ts.txt", "central-embedded-presentation.client.spec.ts"],
+  ["packages/client/ui-subagent", "sidebar-chat-composition.client.spec.tsx.txt", "central-sidebar-chat-composition.client.spec.tsx"],
+  ["packages/api/session-controller", "side-chat-p1.host-client.spec.ts.txt", "central-side-chat-p1.host-client.spec.ts"],
 ];
 const fixtureRoot = fileURLToPath(new URL("./side-chat/", import.meta.url));
 const createdFiles = [];
@@ -35,12 +35,12 @@ function ensureTestDirectory(path) {
 try {
   requireDirectory(packages);
   requireDirectory(client);
-  for (const [packageName, fixtureName, testName] of cases) {
-    const packageRoot = join(client, packageName);
+  for (const [packagePath, fixtureName, testName] of cases) {
+    const packageRoot = join(root, packagePath);
     requireDirectory(packageRoot);
     const tests = join(packageRoot, "tests");
     ensureTestDirectory(tests);
-    const relative = "packages/client/" + packageName + "/tests/" + testName;
+    const relative = packagePath + "/tests/" + testName;
     const destination = join(root, relative);
     copyFileSync(join(fixtureRoot, fixtureName), destination, constants.COPYFILE_EXCL);
     createdFiles.push(destination);
