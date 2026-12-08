@@ -25,9 +25,14 @@ test("automated metrics pull request body uses Chinese governance prose", () => 
       "- AI 审查：118",
       "- 门禁：2679",
       "- 发布治理：113",
-    ].join("\n"),
+    ].join("\n")
   );
-  assert.ok(body.split("\n").filter(Boolean).every((line) => /\p{Script=Han}/u.test(line)));
+  assert.ok(
+    body
+      .split("\n")
+      .filter(Boolean)
+      .every((line) => /\p{Script=Han}/u.test(line))
+  );
 });
 
 test("work metrics increment every completed governance surface", () => {
