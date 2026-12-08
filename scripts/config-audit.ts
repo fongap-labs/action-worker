@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
+import { discoverOrganizationRepositoryMetadata } from "./organization-repository-discovery.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
-// The target list is discovery scope only; it is not a repository authorization policy.
+// Organization discovery is read-only and does not grant repository capabilities.
 // AW_REPOSITORY_POLICY and the existing task/deploy policy files remain authoritative.
 export type ConfigAuditSummary = {
   schema_version: 1;
@@ -231,33 +232,37 @@ export async function auditSources(
 
 async function main(): Promise<void> {
   const token = process.env.AW_CONFIG_AUDIT_READ_TOKEN;
-  if (!token) throw new CliError("A dedicated read-only audit token is required.", 77);
-  const targets: unknown = JSON.parse(await readFile("policies/config-audit-targets.json", "utf8"));
+  if (!token) throw new CliError("An organization metadata audit identity is required.", 77);
   const policy: unknown = JSON.parse(await readFile("policies/task-secrets.json", "utf8"));
-  if (
-    !isJsonRecord(targets) ||
-    targets.schema_version !== 1 ||
-    !Array.isArray(targets.repositories)
-  ) {
-    throw new CliError("Configuration audit target declaration is invalid.", 65);
-  }
-  const repositories = targets.repositories;
-  if (
-    repositories.length !== new Set(repositories).size ||
-    repositories.some((item) => typeof item !== "string" || !repositoryPattern.test(item))
-  ) {
-    throw new CliError(
-      "Configuration audit target list contains invalid or duplicate repositories.",
-      65
-    );
-  }
+  const organization = process.env.GITHUB_REPOSITORY_OWNER ?? "";
+  if (!organization) throw new CliError("Organization identity is unavailable.", 77);
   const reader = new GithubReader(process.env.GITHUB_API_URL || "https://api.github.com", token, {
     attemptLimit: 3,
   });
   // All output is aggregate-only. Public control-repository logs must not reveal private config.
   try {
+    const discovered = await discoverOrganizationRepositoryMetadata(reader, organization);
+    const repositories = discovered
+      .filter((repository) => !repository.isArchived && repository.defaultBranch !== null)
+      .map((repository) => repository.fullName);
+    if (repositories.length === 0) {
+      throw new CliError("Organization discovery returned no active source repositories.", 77);
+    }
+    const summary = await auditSources(reader, repositories, policy);
     console.log(
-      JSON.stringify(await auditSources(reader, repositories as string[], policy), null, 2)
+      JSON.stringify(
+        {
+          ...summary,
+          repositories_discovered: discovered.length,
+          archived_repositories_skipped: discovered.filter((repository) => repository.isArchived)
+            .length,
+          repositories_without_default_branch_skipped: discovered.filter(
+            (repository) => !repository.isArchived && repository.defaultBranch === null
+          ).length,
+        },
+        null,
+        2
+      )
     );
   } catch {
     throw new CliError("Read-only configuration audit incomplete; no results published.", 77);
