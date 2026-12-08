@@ -1,6 +1,6 @@
 # 组织级治理重构台账
 
-更新时间：2026-12-08（Asia/Shanghai）
+更新时间：2026-12-09（Asia/Shanghai）
 状态：**进行中；全组织重构尚未完成。** 本台账只记录已取得的证据、正在执行的工作、阻塞项和未验收目标。
 
 ## 当前摘要
@@ -22,6 +22,7 @@
 - 合并后两个 `repository_dispatch` PR Governance 运行 [48056606115](https://github.com/fongap-labs/action-worker/actions/runs/48056606115) 与 [48056583145](https://github.com/fongap-labs/action-worker/actions/runs/48056583145) 在 `Validate CI evidence` 失败；注释分别指出 Dev CI Evidence run `60968534267` 和 `60968520676` 失败。中央日志记录 PR #248/App Source 与 PR #107/Delta Suite 的编号、标题及 dev 目标；当前 token 无法读取两个源 run 详情（404），失败作业及根因仍待账户所有者核验。
 - MCP Hub PR [#125](https://github.com/fongap-labs/mcp-hub/pull/125) 已按修正后的标题通过中央 PR Governance、CI Evidence 与 validate-merge 并自动合并，提交 `936c4b5eb571d1f4c12cad5a47589e8498ee4df9`；主分支 Main Write Audit [48072674879](https://github.com/fongap-labs/action-worker/actions/runs/48072674879) 与 CI [48072784557](https://github.com/fongap-labs/action-worker/actions/runs/48072784557) 均成功。
 - Action Worker PR [#2410](https://github.com/fongap-labs/action-worker/pull/2410) 已作为草稿创建修复 merged staging ref 残留；中央运行 [48093101427](https://github.com/fongap-labs/action-worker/actions/runs/48093101427) 的安全、变更治理、命名、静态分析、合同测试、公开下游兼容、私有沙箱及 `validate-merge` 全部通过，自动合并步骤因草稿状态跳过。
+- 2026-12-09 只读复核九仓 Actions 注册表与当前分支源码：Actions API 列出 73 个工作流项，九仓 `main/.github/workflows` 共 55 个文件；其中 8 项为 GitHub 自动生成的 Dependabot/Dependency Graph 项。另有 10 个注册为 `active` 的非自动项，在 `main` 和当前全部活跃分支都找不到对应文件：Plugins `desktop-release.yml`；Delta 三个 `prune-*`；Delta Suite `private-source-security.yml`、`prune-redundant-branch.yml`；App Source 三个 `steno-*`；Internal Vault `remove-stale-branches.yml`。未禁用这些旧注册项，标签及历史发布路径仍待维护者确认。按文件名/路径筛出的发布或部署工作流有 7 个：Action Worker 6 个（`deploy-source-script.yml`、`handle-release-dispatch.yml`、`private-release-preflight.yml`、`release-app.yml`、`release-npm-auto.yml`、`release-tool.yml`）；Plugins 的 `desktop-release.yml` 只存在于 Actions 注册表，所有当前分支均无源码。此为工作流清单核对，不代表已完成发布安全、产物可追溯或部署回滚验收。
 - 此台账不能证明完整组织审计、参数迁移、发布/部署验收或量化性能目标已完成。
 
 ## 阶段台账
