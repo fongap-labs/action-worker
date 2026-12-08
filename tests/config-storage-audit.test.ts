@@ -162,6 +162,10 @@ test("configuration audit automatically includes governed repositories without l
 test("metadata error diagnostics expose only the access layer, never individual names", () => {
   assert.equal(storageAuditFailureScope("orgs/fongap-labs/actions/secrets"), "organization");
   assert.equal(
+    storageAuditFailureScope("orgs/fongap-labs/repos?per_page=100&page=1&type=all"),
+    "organization"
+  );
+  assert.equal(
     storageAuditFailureScope("orgs/fongap-labs/actions/variables/AW_PRIVATE_KEY/repositories"),
     "organization"
   );

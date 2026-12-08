@@ -1,8 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
+import {
+  discoverOrganizationRepositoryMetadata,
+  type OrganizationRepositoryMetadata,
+} from "./organization-repository-discovery.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
-// The target list is discovery scope only; it is not a repository authorization policy.
+// Organization discovery is read-only and does not grant repository capabilities.
 // AW_REPOSITORY_POLICY and the existing task/deploy policy files remain authoritative.
 export type ConfigAuditSummary = {
   schema_version: 1;
@@ -126,7 +130,7 @@ function decodeBlob(value: unknown): string {
 
 export async function auditSources(
   reader: Pick<GithubReader, "get">,
-  repositories: readonly string[],
+  repositories: readonly OrganizationRepositoryMetadata[],
   taskPolicy: unknown
 ): Promise<ConfigAuditSummary> {
   const summary: ConfigAuditSummary = {
@@ -153,17 +157,25 @@ export async function auditSources(
     automatic_writes: false,
   };
   for (const repository of repositories) {
-    if (!repositoryPattern.test(repository)) {
+    const repositoryName = repository.fullName;
+    const defaultBranch = repository.defaultBranch;
+    if (
+      !repositoryPattern.test(repositoryName) ||
+      !Number.isSafeInteger(repository.id) ||
+      repository.id < 1 ||
+      typeof repository.isPrivate !== "boolean" ||
+      repository.isArchived ||
+      typeof defaultBranch !== "string" ||
+      defaultBranch.length === 0
+    ) {
       throw new CliError("Configuration audit target is invalid.", 65);
     }
-    const metadata = await reader.get(`repos/${repository}`);
-    if (!isJsonRecord(metadata) || typeof metadata.private !== "boolean") {
-      throw new CliError("Configuration audit cannot determine repository visibility.", 65);
-    }
-    if (metadata.private) summary.private_repositories++;
+    if (repository.isPrivate) summary.private_repositories++;
     else summary.public_repositories++;
 
-    const commit = await reader.get(`repos/${repository}/commits/main`);
+    const commit = await reader.get(
+      `repos/${repositoryName}/commits/${encodeURIComponent(defaultBranch)}`
+    );
     const sha = getText(commit, "sha");
     const commitDetails = isJsonRecord(commit) ? commit.commit : undefined;
     const treeDetails = isJsonRecord(commitDetails) ? commitDetails.tree : undefined;
@@ -171,7 +183,7 @@ export async function auditSources(
     if (!/^[a-f0-9]{40}$/.test(sha) || !/^[a-f0-9]{40}$/.test(treeSha)) {
       throw new CliError("Configuration audit received an invalid source SHA.", 65);
     }
-    const tree = await reader.get(`repos/${repository}/git/trees/${treeSha}?recursive=1`);
+    const tree = await reader.get(`repos/${repositoryName}/git/trees/${treeSha}?recursive=1`);
     if (!isJsonRecord(tree) || tree.truncated !== false || !Array.isArray(tree.tree)) {
       throw new CliError("Configuration audit tree is incomplete.", 65);
     }
@@ -193,7 +205,7 @@ export async function auditSources(
       if (!/^[a-f0-9]{40}$/.test(blobSha)) {
         throw new CliError("Configuration audit blob identity is invalid.", 65);
       }
-      const value = await reader.get(`repos/${repository}/git/blobs/${blobSha}`);
+      const value = await reader.get(`repos/${repositoryName}/git/blobs/${blobSha}`);
       const parsed = parseSecretNames(decodeBlob(value));
       const target = deployment
         ? declaration.dataClass === "secret"
@@ -219,7 +231,7 @@ export async function auditSources(
       summary.declared_variable_names += names.size;
     }
     for (const [project, names] of projects) {
-      const checked = policyDeclarationCheck([...names], taskPolicy, repository, project);
+      const checked = policyDeclarationCheck([...names], taskPolicy, repositoryName, project);
       summary.declared_secret_names += names.size;
       summary.policy_excess_names += checked.excess;
       summary.credential_type_review_candidates += checked.typeReview;
@@ -231,33 +243,37 @@ export async function auditSources(
 
 async function main(): Promise<void> {
   const token = process.env.AW_CONFIG_AUDIT_READ_TOKEN;
-  if (!token) throw new CliError("A dedicated read-only audit token is required.", 77);
-  const targets: unknown = JSON.parse(await readFile("policies/config-audit-targets.json", "utf8"));
+  if (!token) throw new CliError("An organization metadata audit identity is required.", 77);
   const policy: unknown = JSON.parse(await readFile("policies/task-secrets.json", "utf8"));
-  if (
-    !isJsonRecord(targets) ||
-    targets.schema_version !== 1 ||
-    !Array.isArray(targets.repositories)
-  ) {
-    throw new CliError("Configuration audit target declaration is invalid.", 65);
-  }
-  const repositories = targets.repositories;
-  if (
-    repositories.length !== new Set(repositories).size ||
-    repositories.some((item) => typeof item !== "string" || !repositoryPattern.test(item))
-  ) {
-    throw new CliError(
-      "Configuration audit target list contains invalid or duplicate repositories.",
-      65
-    );
-  }
+  const organization = process.env.GITHUB_REPOSITORY_OWNER ?? "";
+  if (!organization) throw new CliError("Organization identity is unavailable.", 77);
   const reader = new GithubReader(process.env.GITHUB_API_URL || "https://api.github.com", token, {
     attemptLimit: 3,
   });
   // All output is aggregate-only. Public control-repository logs must not reveal private config.
   try {
+    const discovered = await discoverOrganizationRepositoryMetadata(reader, organization);
+    const repositories = discovered.filter(
+      (repository) => !repository.isArchived && repository.defaultBranch !== null
+    );
+    if (repositories.length === 0) {
+      throw new CliError("Organization discovery returned no active source repositories.", 77);
+    }
+    const summary = await auditSources(reader, repositories, policy);
     console.log(
-      JSON.stringify(await auditSources(reader, repositories as string[], policy), null, 2)
+      JSON.stringify(
+        {
+          ...summary,
+          repositories_discovered: discovered.length,
+          archived_repositories_skipped: discovered.filter((repository) => repository.isArchived)
+            .length,
+          repositories_without_default_branch_skipped: discovered.filter(
+            (repository) => !repository.isArchived && repository.defaultBranch === null
+          ).length,
+        },
+        null,
+        2
+      )
     );
   } catch {
     throw new CliError("Read-only configuration audit incomplete; no results published.", 77);

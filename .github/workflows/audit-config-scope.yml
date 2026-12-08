@@ -11,11 +11,12 @@ on:
       - docs/ACTION_WORKER_AGENT_CONTEXT.md
       - policies/rulesets.json
       - scripts/generate-agent-guide.ts
-      - policies/config-audit-targets.json
       - policies/repository-access.json
       - policies/task-secrets.json
       - policies/deploy-secrets.json
+      - scripts/config-audit.ts
       - scripts/config-storage-audit.ts
+      - scripts/organization-repository-discovery.ts
       - scripts/config-security-classification.ts
       - scripts/audit-privacy-coverage.ts
       - scripts/security-coverage-audit.ts
