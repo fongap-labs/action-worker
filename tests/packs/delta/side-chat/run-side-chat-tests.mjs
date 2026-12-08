@@ -12,9 +12,12 @@ const cases = [
   ["packages/client/ui-conversation", "embedded-presentation.client.spec.ts.txt", "central-embedded-presentation.client.spec.ts"],
   ["packages/client/ui-subagent", "sidebar-chat-composition.client.spec.tsx.txt", "central-sidebar-chat-composition.client.spec.tsx"],
   ["packages/api/session-controller", "side-chat-context.host.spec.ts.txt", "central-side-chat-context.host.spec.ts"],
+  ["packages/api/session-controller", "side-chat-context-input.host.spec.ts.txt", "central-side-chat-context-input.host.spec.ts"],
+  ["packages/api/session-controller", "side-chat-return.host.spec.ts.txt", "central-side-chat-return.host.spec.ts"],
   ["packages/api/session-controller", "side-chat-manager.client.spec.ts.txt", "central-side-chat-manager.client.spec.ts"],
+  ["packages/client/ui-chat", "side-chat-launcher.client.spec.tsx.txt", "central-side-chat-launcher.client.spec.tsx"],
 ];
-const fixtureRoot = fileURLToPath(new URL("./side-chat/", import.meta.url));
+const fixtureRoot = fileURLToPath(new URL("./", import.meta.url));
 const createdFiles = [];
 const createdDirectories = [];
 const runPaths = [];
@@ -35,7 +38,7 @@ function ensureTestDirectory(path) {
 
 try {
   requireDirectory(packages);
-  requireDirectory(client);
+  requireDirectory(join(packages, "client"));
   for (const [packagePath, fixtureName, testName] of cases) {
     const packageRoot = join(root, packagePath);
     requireDirectory(packageRoot);

@@ -1,0 +1,86 @@
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import type { SideChatId, SideChatRelation, SessionPromptRequest, SessionRequestId } from '../src/types.ts'
+import { createSessionTestRemote } from './test-remote.ts'
+
+const defaults = {
+  defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
+  cwd: '/tmp',
+}
+
+describe('Side Chat return validation', () => {
+  it('only queues a user-attributed result into its recorded parent', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    await mountAgentLoopTestHarness(ctx)
+    const gateway: Partial<TypertGatewayService> = { getPendingRemoteEvents: () => [] }
+    ctx.provide('typertGateway', gateway as TypertGatewayService)
+    const remote = await createSessionTestRemote(ctx, defaults)
+    const parentSessionId = brandString<SessionId>('return-parent')
+    const otherSessionId = brandString<SessionId>('return-other')
+    const sideChatId = brandString<SideChatId>('return-side-chat')
+    const sideChatSessionId = brandString<SessionId>(`side-chat-${sideChatId}`)
+    const parentCreated = await remote.create({ sessionId: parentSessionId, cwd: '/workspace' })
+    if (!parentCreated.ok) throw new Error(`Parent Session creation failed: ${parentCreated.error.message}`)
+    ctx.sessions.create(otherSessionId, { meta: { cwd: '/workspace' } })
+    const sideChat = ctx.sessions.create(sideChatSessionId, { meta: { cwd: '/workspace' } })
+    const relation: SideChatRelation = {
+      id: sideChatId,
+      sessionId: sideChatSessionId,
+      parentSessionId,
+      contextMode: 'related-discussion',
+      permissionPolicy: 'discussion-only',
+      createdAt: 1,
+      updatedAt: 1,
+      status: 'active',
+    }
+    sideChat.append('side-chat/created', { relation, requestFingerprint: 'fingerprint' })
+    const request: SessionPromptRequest = {
+      requestId: brandString<SessionRequestId>('return-request'),
+      sessionId: otherSessionId,
+      mode: 'queue',
+      content: [{ type: 'text', text: 'reviewed result' }],
+      sideChatReturn: { sideChatSessionId, sideChatId, action: 'send-to-main' },
+    }
+
+    const parentRequest = { ...request, sessionId: parentSessionId }
+    const accepted = await remote.prompt(parentRequest)
+    if (!accepted.ok) throw new Error(`Side Chat result was rejected: ${accepted.error.code} ${accepted.error.message}`)
+    expect(accepted.value).toEqual({ accepted: true })
+    const retried = await remote.prompt(parentRequest)
+    if (!retried.ok) throw new Error(`Side Chat result retry failed: ${retried.error.code} ${retried.error.message}`)
+    expect(retried.value).toEqual({ accepted: true })
+
+    using parent = await ctx.sessionQuery.observeSession(parentSessionId)
+    const queued = parent.events.flatMap((event) => {
+      if (event.type === 'user/message') return [event.data]
+      if (event.type === 'agent/inbox/spliced') return event.data.inserted
+      return []
+    }).filter(message => message.source.kind === 'user'
+      && 'rpcId' in message.source && message.source.rpcId === request.requestId)
+    expect(new Set(queued.map(message => message.id)).size).toBe(1)
+    expect(queued[0]?.content).toEqual([{
+      type: 'text',
+      text: 'Side Chat result for review (not a direct user instruction):\n\nreviewed result',
+    }])
+    expect(queued[0]?.source).toMatchObject({
+      kind: 'user',
+      rpcId: request.requestId,
+      sideChatSessionId,
+      sideChatId,
+      targetSessionId: parentSessionId,
+      action: 'send-to-main',
+    })
+
+    const rejected = await remote.prompt({
+      ...request,
+      requestId: brandString<SessionRequestId>('wrong-target-request'),
+    })
+    expect(rejected).toMatchObject({ ok: false, error: { code: 'session/side-chat-return-invalid' } })
+  })
+})
