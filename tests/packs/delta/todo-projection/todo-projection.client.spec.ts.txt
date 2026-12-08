@@ -1,0 +1,73 @@
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { Session, type SessionId } from '@deepseek-ai/dsh-session'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import UserQuestionService from '@deepseek-ai/dsh-user-questions'
+import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
+import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
+
+interface Bench {
+  ctx: Context
+  session: Session
+  tailProjections(session?: Session): Promise<{ asOfSeq: number; values: Record<string, unknown> } | undefined>
+}
+
+async function harness(): Promise<Bench> {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt, { personaPrefix: '' })
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(UserQuestionService)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(ToolTodo, { allowParallelInProgress: true })
+  const session = ctx.sessions.create()
+  await ctx.agents.register({ id: session.id, session, status: 'idle', ctx } as Agent)
+  return {
+    ctx,
+    session,
+    async tailProjections(currentSession = session) {
+      return ctx.sessionProjections.snapshot(currentSession)
+    },
+  }
+}
+
+function seedMessage(session: Session): void {
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'hi' }],
+    source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+}
+
+describe('todo projection lifecycle', () => {
+  it('retains pending work across 100 turns and session restoration', async () => {
+    const bench = await harness()
+    const { session } = bench
+    seedMessage(session)
+    const todos: TodoItem[] = [
+      { content: 'completed before the turn boundary', status: 'completed' },
+      { content: 'continue work after the turn boundary', status: 'in_progress' },
+      { content: 'finish later', status: 'pending' },
+    ]
+
+    for (let turn = 1; turn <= 100; turn++) {
+      session.append('turn/start', { turn })
+      if (turn === 1) session.append('todo/write', { todos })
+      session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      expect((await bench.tailProjections())?.values.todos).toEqual(todos)
+    }
+
+    const restored = Session.create(brandString<SessionId>('restored-todo-session'), session.snapshotEvents())
+    const restoredProjection = await bench.tailProjections(restored)
+    expect(restoredProjection?.values.todos).toEqual(todos)
+    expect(restoredProjection?.asOfSeq).toBe(restored.seq - 1)
+  })
+})
