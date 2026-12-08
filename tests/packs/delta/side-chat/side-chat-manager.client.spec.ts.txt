@@ -1,0 +1,26 @@
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { describe, expect, it } from 'vitest'
+import { SessionManager } from '../src/client/sessions/manager.ts'
+import type { SessionRemotes } from '../src/client/sessions/remotes.ts'
+
+describe('Side Chat SessionManager addressability', () => {
+  it('makes a newly created Side Chat retainable before a list refresh', async () => {
+    const sessionId = brandString<SessionId>('side-chat-created-before-list')
+    const manager = new SessionManager({
+      session: {
+        createSideChat: async () => ({ ok: true, value: { sideChatId: 'stable', sessionId } }),
+      },
+    } as unknown as SessionRemotes)
+
+    const result = await manager.createSideChat({
+      sideChatId: 'stable' as never,
+      parentSessionId: 'parent' as SessionId,
+    })
+
+    expect(result).toMatchObject({ ok: true, value: { sessionId } })
+    expect(manager.resolveTarget(sessionId)).toBe(sessionId)
+    await manager.dispose()
+  })
+})
+

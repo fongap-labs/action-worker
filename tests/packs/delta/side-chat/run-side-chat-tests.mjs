@@ -11,7 +11,8 @@ const cases = [
   ["packages/client/ui-chat", "side-chat-failure.client.spec.ts.txt", "central-side-chat-failure.client.spec.ts"],
   ["packages/client/ui-conversation", "embedded-presentation.client.spec.ts.txt", "central-embedded-presentation.client.spec.ts"],
   ["packages/client/ui-subagent", "sidebar-chat-composition.client.spec.tsx.txt", "central-sidebar-chat-composition.client.spec.tsx"],
-  ["packages/api/session-controller", "side-chat-p1.host-client.spec.ts.txt", "central-side-chat-p1.host-client.spec.ts"],
+  ["packages/api/session-controller", "side-chat-context.host.spec.ts.txt", "central-side-chat-context.host.spec.ts"],
+  ["packages/api/session-controller", "side-chat-manager.client.spec.ts.txt", "central-side-chat-manager.client.spec.ts"],
 ];
 const fixtureRoot = fileURLToPath(new URL("./side-chat/", import.meta.url));
 const createdFiles = [];
