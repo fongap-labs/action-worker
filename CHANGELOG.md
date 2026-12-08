@@ -13,7 +13,7 @@
 
 - 维护: 记录动态配置审计合并后的主分支验证结果及待定位的 Dev CI Evidence 失败。
 
-- 维护: 记录 Plugins PR #636 的 merge_group 触发器合并及队列 runner 启动失败。
+- 维护: 记录 Plugins PR #636 的 merge_group 队列启动失败，并分别归档 App Source #248 与 Delta Suite #107 的失败 Dev CI Evidence。
 
 - 维护: 记录仓库级 Actions 设置、Environment 分支策略和访问限制审计结果，并更新 PR #2398 合并后状态。
 
