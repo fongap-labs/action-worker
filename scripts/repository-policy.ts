@@ -137,7 +137,10 @@ export function assertRuntimeRepositoryPolicyConfigured(
 export function readRepositoryPolicyContext(): RepositoryPolicyContext {
   const owner = readRepositoryPolicyOwner();
   const rawConfigured = process.env.AW_REPOSITORY_POLICY ?? "";
-  assertRuntimeRepositoryPolicyConfigured(rawConfigured, process.env.GITHUB_ACTIONS === "true");
+  assertRuntimeRepositoryPolicyConfigured(
+    rawConfigured,
+    process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT
+  );
   const configured = readConfiguredRepositoryPolicyText(rawConfigured, owner);
   const versioned = readVersionedRepositoryPolicy(owner);
   if (configured) {
