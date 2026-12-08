@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 转移 PR 合并后，核验签名准备证明、PR 与 HEAD 范围及开放引用，再按精确 SHA 的 force-with-lease 清理临时 staging 分支。
+
 - 维护: 记录 Action Worker #2406 合并及主分支验证结果，并更新 Plugins #638 依赖门禁复核结论。
 
 - 维护: 中央依赖漂移门禁仅输出脱敏失败类别，区分版本拒绝、候选扫描与 GitHub API 读取故障。
