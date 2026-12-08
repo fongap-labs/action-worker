@@ -743,6 +743,11 @@ fi
 
 pnpm run build:desktop
 
+# Build the Web surface exercised by the trusted PTC browser regression.
+pnpm run build:lib:client
+pnpm run build:web
+node "$(dirname "${BASH_SOURCE[0]}")/ptc-escalation-browser-smoke.mjs" "$TARGET_ROOT"
+
 # Trusted short performance smoke: real Delta components, synthetic data only.
 # No historical benchmark corpus, target-controlled CI scripts or network calls.
 node "$(dirname "${BASH_SOURCE[0]}")/performance-smoke.mjs"
