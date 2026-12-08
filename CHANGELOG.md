@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 维护: 记录仓库级 Actions 设置、Environment 分支策略和访问限制审计结果，并更新 PR #2398 合并后状态。
+
 - 维护: 为 Plugins Agent Test 内部包登记限定于 `packages/agent-test/tests/` 的本地测试所有权例外，保留其他目录及中央 CI 门禁。
 
 
