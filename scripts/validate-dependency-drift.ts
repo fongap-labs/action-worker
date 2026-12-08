@@ -6,7 +6,13 @@ import {
   evaluateDeclaration,
   parseDependencyPolicy,
 } from "./dependency-version-policy.ts";
-import { decodeGithubContent, GithubReader, getJsonString, isJsonRecord } from "./github-api.ts";
+import {
+  decodeGithubContent,
+  GithubHttpError,
+  GithubReader,
+  getJsonString,
+  isJsonRecord,
+} from "./github-api.ts";
 import { CliError, isMain, runCommand } from "./runtime-command.ts";
 
 type Branch = "main" | "dev" | "next";
@@ -152,6 +158,27 @@ export async function checkPullDependencyDrift(
   return result;
 }
 
+export function dependencyGateFailureMessage(error: unknown): string {
+  if (error instanceof GithubHttpError) {
+    return `::error::Central dependency gate GitHub API read failed (HTTP ${error.status}, ${error.kind}); check authorized repository scope and current PR state.`;
+  }
+  if (error instanceof CliError) {
+    if (error.message === "New central dependency version drift is not permitted.") {
+      return "::error::Central dependency gate rejected new dependency version drift.";
+    }
+    if (error.exitCode === 75) {
+      return "::error::Central dependency gate could not verify a complete, current dependency snapshot.";
+    }
+    if (error.exitCode === 77) {
+      return "::error::Central dependency gate lacks required repository read authorization.";
+    }
+    if (error.exitCode === 65) {
+      return "::error::Central dependency gate rejected an invalid dependency manifest, policy, or scan input.";
+    }
+  }
+  return "::error::Central dependency gate failed; check version drift or scan completeness.";
+}
+
 async function gitTree(root: string, sha: string): Promise<Tree> {
   const raw = await runCommand("git", ["-C", root, "ls-tree", "-r", "-z", sha]);
   const result = new Map<string, Blob>();
@@ -224,11 +251,9 @@ async function main(): Promise<void> {
 }
 
 if (isMain(import.meta.url)) {
-  main().catch(() => {
-    // Never disclose private paths, declarations, GitHub errors, or source content.
-    console.error(
-      "::error::Central dependency gate failed; check version drift or scan completeness."
-    );
+  main().catch((error: unknown) => {
+    // Expose only safe categories; never disclose private paths, declarations, or API error text.
+    console.error(dependencyGateFailureMessage(error));
     process.exitCode = 1;
   });
 }

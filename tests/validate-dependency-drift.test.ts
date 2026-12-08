@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseDependencyPolicy } from "../scripts/dependency-version-policy.ts";
-import { compareDependencyTrees } from "../scripts/validate-dependency-drift.ts";
+import { GithubHttpError } from "../scripts/github-api.ts";
+import { CliError } from "../scripts/runtime-command.ts";
+import {
+  compareDependencyTrees,
+  dependencyGateFailureMessage,
+} from "../scripts/validate-dependency-drift.ts";
 
 const repo = "fongap-labs/example";
 const today = "2026-11-27";
@@ -110,4 +115,37 @@ test("native compiler aliases obey the same central version gate", async () => {
   assert.equal((await check({}, { [path]: pinned })).introduced, 0);
   assert.equal((await check({ [path]: pinned }, { [path]: manifest("6.0.3") })).introduced, 1);
   assert.equal((await check({ [path]: pinned }, { [path]: manifest("^7.0.2") })).introduced, 1);
+});
+
+test("dependency gate diagnostics classify failures without disclosing private details", () => {
+  assert.equal(
+    dependencyGateFailureMessage(
+      new CliError("New central dependency version drift is not permitted.", 65)
+    ),
+    "::error::Central dependency gate rejected new dependency version drift."
+  );
+  assert.equal(
+    dependencyGateFailureMessage(new CliError("private merge snapshot changed", 75)),
+    "::error::Central dependency gate could not verify a complete, current dependency snapshot."
+  );
+  assert.equal(
+    dependencyGateFailureMessage(new CliError("private repository token unavailable", 77)),
+    "::error::Central dependency gate lacks required repository read authorization."
+  );
+  const apiFailure = dependencyGateFailureMessage(
+    new GithubHttpError(403, undefined, {
+      path: "/repos/fongap-labs/private-repo/git/trees/secret-sha",
+      kind: "permission",
+      requestId: "private-request-id",
+    })
+  );
+  assert.equal(
+    apiFailure,
+    "::error::Central dependency gate GitHub API read failed (HTTP 403, permission); check authorized repository scope and current PR state."
+  );
+  assert.doesNotMatch(apiFailure, /fongap-labs|private-repo|secret-sha|request-id|token/i);
+  assert.equal(
+    dependencyGateFailureMessage(new Error("secret path and dependency version")),
+    "::error::Central dependency gate failed; check version drift or scan completeness."
+  );
 });
