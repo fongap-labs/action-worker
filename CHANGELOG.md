@@ -13,6 +13,10 @@
 
 - 维护: 移除未接入运行流、把仓库自声明 Actions Variables 当作授权来源的能力发现原型。
 
+- 维护: 记录动态配置审计合并后的主分支验证结果及待定位的 Dev CI Evidence 失败。
+
+- 维护: 记录 Plugins PR #636 的 merge_group 队列启动失败，并分别归档 App Source #248 与 Delta Suite #107 的失败 Dev CI Evidence。
+
 - 维护: 记录仓库级 Actions 设置、Environment 分支策略和访问限制审计结果，并更新 PR #2398 合并后状态。
 
 - 维护: 补记组织仓库分支、标签/Release、保护状态、Actions 配置与权限 API 访问边界，并记录私有来源 CI 证据缺失。
