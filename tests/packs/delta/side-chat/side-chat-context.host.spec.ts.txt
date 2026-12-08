@@ -6,6 +6,8 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import { createSessionTestRemote } from './test-remote.ts'
 import type { SideChatId } from '../src/types.ts'
 
@@ -29,6 +31,20 @@ async function harness() {
     commit?.commit()
     return { agent, dispose: async () => {} } as AgentHandle
   })
+  const remote = await createSessionTestRemote(ctx, {
+    defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
+    cwd: process.cwd(),
+  })
+  return { ctx, remote }
+}
+
+async function agentLoopHarness() {
+  const ctx = new Context()
+  contexts.push(ctx)
+  await mountAgentLoopTestDependencies(ctx)
+  await mountAgentLoopTestHarness(ctx)
+  const gateway: Partial<TypertGatewayService> = { getPendingRemoteEvents: () => [] }
+  ctx.provide('typertGateway', gateway as TypertGatewayService)
   const remote = await createSessionTestRemote(ctx, {
     defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
     cwd: process.cwd(),
@@ -111,6 +127,46 @@ describe('Side Chat context snapshots', () => {
       capturedThroughSeq: null,
       messages: [],
       truncated: false,
+    })
+  })
+
+  it('persists an explicit context-mode change and promotion', async () => {
+    const { ctx, remote } = await agentLoopHarness()
+    const parentSessionId = brandString<SessionId>('p2-context-parent')
+    ctx.sessions.create(parentSessionId, { meta: { cwd: process.cwd() } })
+
+    const created = await remote.createSideChat({
+      sideChatId: brandString<SideChatId>('central-side-chat-p2'),
+      parentSessionId,
+    })
+    if (!created.ok) throw new Error('Side Chat creation failed')
+
+    const updated = await remote.updateSideChatContext({
+      sessionId: created.value.sessionId,
+      contextMode: 'independent',
+    })
+    if (!updated.ok) throw new Error(`Side Chat context update failed: ${updated.error.code} ${updated.error.message}`)
+    expect(updated.value).toEqual({ updated: true })
+
+    const promoted = await remote.promoteSideChat({ sessionId: created.value.sessionId })
+    if (!promoted.ok) throw new Error(`Side Chat promotion failed: ${promoted.error.code} ${promoted.error.message}`)
+    expect(promoted.value.promotedAt).toEqual(expect.any(Number))
+
+    using sideChat = await ctx.sessionQuery.observeSession(created.value.sessionId)
+    const changed = sideChat.events.findLast(event => event.type === 'side-chat/context-mode-changed')
+    expect(changed?.data.relation).toMatchObject({
+      contextMode: 'independent',
+      contextSnapshot: { contextMode: 'independent', capturedThroughSeq: null, messages: [] },
+    })
+    expect(sideChat.events.some(event => event.type === 'side-chat/promoted')).toBe(true)
+
+    const listed = await remote.list({})
+    if (!listed.ok) throw new Error('Session list failed')
+    const row = listed.value.items.find(item => item.sessionId === created.value.sessionId)
+    expect(row?.projections?.values.sideChatSummary).toMatchObject({
+      parentSessionId,
+      contextMode: 'independent',
+      promotedAt: expect.any(Number),
     })
   })
 })
