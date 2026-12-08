@@ -1,0 +1,117 @@
+import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSessionTestRemote } from './test-remote.ts'
+import type { SideChatId } from '../src/types.ts'
+
+const contexts: Context[] = []
+
+afterEach(async () => {
+  await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+})
+
+async function harness() {
+  const ctx = new Context()
+  contexts.push(ctx)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(AgentRegistry)
+  ctx.provide('remoteAccess', { allows: () => true } as never)
+  vi.spyOn(ctx.agents, 'create').mockImplementation(async (options: CreateAgentOptions) => {
+    const session = ctx.sessions.create(options.sessionId, { meta: options.meta })
+    const agent = { id: session.id, session, status: 'idle', ctx } as Agent
+    const commit = await options.setup?.(ctx, agent)
+    commit?.commit()
+    return { agent, dispose: async () => {} } as AgentHandle
+  })
+  const remote = await createSessionTestRemote(ctx, {
+    defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
+    cwd: process.cwd(),
+  })
+  return { ctx, remote }
+}
+
+describe('Side Chat context snapshots', () => {
+  it('persists a bounded quote relation and excludes its text from list summaries', async () => {
+    const { ctx, remote } = await harness()
+    const parentSessionId = brandString<SessionId>('side-chat-parent')
+    const parent = ctx.sessions.create(parentSessionId, { meta: { cwd: process.cwd() } })
+    parent.append('turn/start', { turn: 1 })
+    const message = createUserMessage({
+      content: [{ type: 'text', text: 'Keep this exact phrase.' }],
+      source: { kind: 'user' },
+    })
+    const sourceEvent = parent.append('user/message', message, { surfaceOp: 'append' })
+    parent.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const result = await remote.createSideChat({
+      sideChatId: brandString<SideChatId>('central-side-chat-context'),
+      parentSessionId,
+      sourceAnchor: {
+        sourceMessageId: message.id,
+        sourceEventSeq: sourceEvent.seq,
+        selectedText: 'exact phrase',
+        startOffset: 11,
+        endOffset: 23,
+      },
+    })
+
+    expect(result).toMatchObject({ ok: true, value: { sessionId: 'side-chat-central-side-chat-context' } })
+    using sideChat = await ctx.sessionQuery.observeSession(brandString<SessionId>('side-chat-central-side-chat-context'))
+    const created = sideChat.events.find(event => event.type === 'side-chat/created')
+    expect(created?.data.relation).toMatchObject({
+      parentSessionId,
+      contextMode: 'related-discussion',
+      sourceAnchor: {
+        sourceEventSeq: sourceEvent.seq,
+        sourceMessageId: message.id,
+        selectedText: 'exact phrase',
+      },
+      contextSnapshot: {
+        contextMode: 'related-discussion',
+        messages: [
+          { sourceEventSeq: sourceEvent.seq, role: 'user', text: 'Keep this exact phrase.' },
+          { sourceEventSeq: sourceEvent.seq, role: 'reference', text: 'exact phrase' },
+        ],
+      },
+    })
+
+    const listed = await remote.list({})
+    if (!listed.ok) throw new Error('session list failed')
+    const row = listed.value.items.find(item => item.sessionId === sideChat.header.id)
+    expect(row?.projections?.values).not.toHaveProperty('sideChatRelation')
+    expect(row?.projections?.values.sideChatSummary).toMatchObject({
+      parentSessionId,
+      contextMode: 'related-discussion',
+    })
+    expect(JSON.stringify(row?.projections?.values.sideChatSummary)).not.toContain('exact phrase')
+  })
+
+  it('keeps independent Side Chats free of source context', async () => {
+    const { ctx, remote } = await harness()
+    const parentSessionId = brandString<SessionId>('independent-parent')
+    ctx.sessions.create(parentSessionId, { meta: { cwd: process.cwd() } })
+
+    const result = await remote.createSideChat({
+      sideChatId: brandString<SideChatId>('central-independent'),
+      parentSessionId,
+      contextMode: 'independent',
+    })
+
+    expect(result.ok).toBe(true)
+    using sideChat = await ctx.sessionQuery.observeSession(brandString<SessionId>('side-chat-central-independent'))
+    const created = sideChat.events.find(event => event.type === 'side-chat/created')
+    expect(created?.data.relation.contextSnapshot).toMatchObject({
+      contextMode: 'independent',
+      capturedThroughSeq: null,
+      messages: [],
+      truncated: false,
+    })
+  })
+})
+
