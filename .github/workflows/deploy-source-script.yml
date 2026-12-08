@@ -477,7 +477,9 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      # Install trusted control dependencies, not source dependencies, before staging Secrets.
       - name: Install production dependencies
+        working-directory: control
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Recheck dev HEAD after Environment approval
