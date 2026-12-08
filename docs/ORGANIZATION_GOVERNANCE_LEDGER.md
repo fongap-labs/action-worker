@@ -48,6 +48,7 @@
 ## 外部阻塞与权限边界
 
 - Delta Suite #107 与 App Source #248 仍开放且当前 merge 状态为 UNSTABLE；当前 PAT 对私有检查 API 返回 403，无法确认最新 CI。此前运行 [47765356570](https://github.com/fongap-labs/action-worker/actions/runs/47765356570) 和 [47765379601](https://github.com/fongap-labs/action-worker/actions/runs/47765379601) 的注释显示付款失败或支出限额导致作业未启动。保持 GitHub Free、不提高支出上限；待账户所有者核对状态后重跑。
+- Delta PR [#194](https://github.com/fongap-labs/delta/pull/194) 是 `sync/dev-to-main-20261208` 到 `main` 的 squash 晋升，头提交 `1fea20aab61dec598870ed588c2a157ac720a8cd` 涉及 4,142 个文件（+87,901/-305,291），当前无 review 或评论。PR 标题 `feat：dev to main` 使用全角冒号；Action Worker 派发运行 [48041748823](https://github.com/fongap-labs/action-worker/actions/runs/48041748823) 在 `Fetch PR facts` 失败（退出码 77），Delta 提交状态仍为 `PR Governance` pending，未形成可用的中央晋升验收。PR 当前 `mergeable_state=blocked`，但 fongap 已启用 squash 自动合并。因改标题可能再次触发治理且自动合并仍开启，先由维护者审阅 4,142 文件范围并确认自动合并意图；本次不改 PR、不合并、不触发部署。若维护者决定暂缓晋升，应由维护者暂停自动合并。
 - Plugins #628 的开发合并尝试 [47765399604](https://github.com/fongap-labs/action-worker/actions/runs/47765399604) 因 `Merge queue entry changed` 失败，随后 #628 于 2026-12-08 关闭未合并；#630 也关闭未合并。Action Worker #2374 提供受限 `promotion_path` 转移；Plugins PR #636 于 2026-12-07 14:56 UTC 将单文件通知 workflow 的 `merge_group` 触发器合并至 `main`。最近 10 次队列运行均为 `startup_failure`；最近运行 [48038752962](https://github.com/fongap-labs/plugins/actions/runs/48038752962) 没有 job 记录，仍无成功验收。
 - 通过系统代理和 `fongap` CLI 身份可读取仓库级 Actions 元数据；组织级 Variables/Secrets、Actions 账单和 Action Worker 仓库 Actions 权限 API 返回 403，不能据此推断配置为空或用量为零。私有仓库 Rulesets API 明确受 GitHub Free 限制，三个私有仓库当前分支 API 均返回 `protected=false`。`mcp-hub-ops` 的自定义分支策略启用但分支条目为零；最新成功部署跳过 MCP Hub 专属步骤，尚未验证实际部署影响。维护者选择保持当前空分支允许列表，不执行生产部署；若以后需要开放，建议仅允许 Action Worker `main`，并另行授权部署验证。Delta Suite #104 关闭未合并后仍留 `aw-transfer/dev/104/47021568112`，仅作为待审清理候选。
 - GitHub Free 下私有仓库原生保护能力有限。已观察到的中央软件门禁、审计与写入控制属于补偿措施，不等于合并前平台强制保护。
@@ -65,4 +66,5 @@
 4. 依据现有执行清单与 GitHub App 安装授权，设计并测试能力发现/授权合同；在迁移验证前保留当前回退路径，再逐步替换剩余固定仓库名单和能力映射。
 5. 按信任域审计并收敛重复工作流、轮询、工具链安装及 CI 派发；每批变更用中央和目标仓库真实门禁验收。
 6. 完成发布/部署、私有任务恢复、故障重试与回滚的安全演练后，清理已验证退役的旧实现，并更新本台账中的实测数据。
+7. Delta #194 在维护者确认大范围 `dev`→`main` 晋升及自动合并意图前保持未验收；若决定暂停，维护者应先关闭自动合并，再决定是否修正 PR 标题并重新触发治理。
 
