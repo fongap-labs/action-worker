@@ -38,6 +38,11 @@
       "repository": "fongap-labs/internal-vault",
       "path_prefix": "projects/server-edge/tests/",
       "reason": "Infrastructure shell tests require root and Docker in their project environment."
+    },
+    {
+      "path_prefix": "packages/agent-test/tests/",
+      "reason": "The internal Agent Test package keeps deterministic node:test suites beside its package sources and has no separate test runtime.",
+      "repository": "fongap-labs/plugins"
     }
   ],
   "private_workflow_pins": [],
