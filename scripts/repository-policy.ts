@@ -124,20 +124,28 @@ export function assertRepositoryPoliciesMatch(configured: unknown, versioned: un
   }
 }
 
+export function assertRuntimeRepositoryPolicyConfigured(
+  rawPolicy: string,
+  isActionsRuntime: boolean
+): void {
+  if (isActionsRuntime && !rawPolicy.trim()) {
+    throw new CliError("::error::AW_REPOSITORY_POLICY is required in GitHub Actions.", 65);
+  }
+}
+
 /** Read the trusted environment policy first; the versioned file remains a migration fallback. */
 export function readRepositoryPolicyContext(): RepositoryPolicyContext {
   const owner = readRepositoryPolicyOwner();
-  const configured = readConfiguredRepositoryPolicyText(
-    process.env.AW_REPOSITORY_POLICY ?? "",
-    owner
-  );
+  const rawConfigured = process.env.AW_REPOSITORY_POLICY ?? "";
+  assertRuntimeRepositoryPolicyConfigured(rawConfigured, process.env.GITHUB_ACTIONS === "true");
+  const configured = readConfiguredRepositoryPolicyText(rawConfigured, owner);
   const versioned = readVersionedRepositoryPolicy(owner);
   if (configured) {
     assertRepositoryPoliciesMatch(JSON.parse(configured) as unknown, versioned.grants);
   }
   if (process.env.GITHUB_ACTIONS === "true" && !process.env.NODE_TEST_CONTEXT) {
     const source = configured ? "configured Actions environment" : "versioned migration fallback";
-    console.log("Repository policy source: " + source + ".");
+    console.log(`Repository policy source: ${source}.`);
   }
   return {
     organization: owner,
