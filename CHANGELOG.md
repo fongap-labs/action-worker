@@ -3,6 +3,9 @@
 
 ## [Unreleased]
 
+- 维护: 为 Plugins Agent Test 内部包登记限定于 `packages/agent-test/tests/` 的本地测试所有权例外，保留其他目录及中央 CI 门禁。
+
+
 - 维护: 定向 Intake 事件只审计其授权目标仓库的 main 来源；无目标事件仍执行全组织巡检。
 
 - 修复: 中央源脚本部署从受信控制目录安装生产依赖，避免在无锁定文件的工作区根目录执行 npm ci 失败。
