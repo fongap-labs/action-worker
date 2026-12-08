@@ -360,7 +360,7 @@ async function runVariant(executionMode) {
       );
     }
     assert.deepEqual(model.failures, [], "The local model fixture failed");
-    console.log("Delta PTC browser escalation smoke passed (" + executionMode + ")");
+    console.log("PTC smoke passed (" + executionMode + ")");
   } catch (error) {
     failure = error;
   }
