@@ -237,7 +237,7 @@ AI Review 负责审查、建议与发现问题。它必须在确定性 PR 门禁
 
 每一次正式的 Release、Deploy、Publication 与特权执行，都要求目标源 SHA 拥有 Main Write Guard 的成功结果。仅仅位于 `main` 上，不构成可信来源。
 
-Main Write Guard 的权威执行不得依赖业务仓库的 Actions：Action Worker 定期审计 Repository Policy 中每个受管仓库的当前 `main`。业务仓库中的 push 分发器只能作为可选的实时加速手段，不是安全前提。
+Main Write Guard 的权威执行不得依赖业务仓库的 Actions：Action Worker 的定时任务会全量审计 Repository Policy 中每个受管仓库的当前 `main`。显式针对单个受管仓库的 `repository_dispatch` 可以只审计该仓库；缺少目标时仍执行全量审计，未受管目标会失败关闭。业务仓库中的无载荷 push 分发器仍触发全量实时巡检，但它只是加速手段，不是安全前提。
 
 详细规则见 [07_MAIN_WRITE_GUARD.md](07_MAIN_WRITE_GUARD.md)。
 

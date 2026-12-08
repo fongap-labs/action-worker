@@ -68,6 +68,28 @@ export function isTransientAuditReadFailure(error: unknown): boolean {
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+export function resolveMainAuditRepositories(
+  policy: unknown,
+  requestedRepository: string
+): string[] {
+  const managedRepositories = repositoriesForCapability(policy, "pr");
+  if (managedRepositories.length === 0) {
+    throw new CliError("::error::No managed PR repositories are configured.", 65);
+  }
+
+  const requested = requestedRepository.trim();
+  if (requested && !repositoryPattern.test(requested)) {
+    throw new CliError("::error::MAIN_WRITE_AUDIT_REPOSITORY is invalid.", 64);
+  }
+  if (requested && !managedRepositories.includes(requested)) {
+    throw new CliError(
+      `::error::MAIN_WRITE_AUDIT_REPOSITORY is not a managed PR repository: ${requested}.`,
+      77
+    );
+  }
+  return requested ? [requested] : managedRepositories;
+}
+
 async function publishGuardStatus(
   repository: string,
   sha: string,
@@ -198,22 +220,10 @@ async function main(): Promise<void> {
   }
 
   const policy = parseJson(rawPolicy, "::error::AW_REPOSITORY_POLICY must be valid JSON.", 65);
-  const managedRepositories = repositoriesForCapability(policy, "pr");
-  if (managedRepositories.length === 0) {
-    throw new CliError("::error::No managed PR repositories are configured.", 65);
-  }
-
-  const requestedRepository = (process.env.MAIN_WRITE_AUDIT_REPOSITORY ?? "").trim();
-  if (requestedRepository && !repositoryPattern.test(requestedRepository)) {
-    throw new CliError("::error::MAIN_WRITE_AUDIT_REPOSITORY is invalid.", 64);
-  }
-  if (requestedRepository && !managedRepositories.includes(requestedRepository)) {
-    throw new CliError(
-      `::error::MAIN_WRITE_AUDIT_REPOSITORY is not a managed PR repository: ${requestedRepository}.`,
-      77
-    );
-  }
-  const repositories = requestedRepository ? [requestedRepository] : managedRepositories;
+  const repositories = resolveMainAuditRepositories(
+    policy,
+    process.env.MAIN_WRITE_AUDIT_REPOSITORY ?? ""
+  );
 
   const historicalFile = parseJson(
     readFileSync("policies/historical-main-reviews.json", "utf8"),
