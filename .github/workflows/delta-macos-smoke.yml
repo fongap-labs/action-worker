@@ -1,6 +1,13 @@
 name: 自动 · macOS 验收
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/packs/delta/browser-use-smoke.mjs"
+      - ".github/workflows/delta-macos-smoke.yml"
+      - "package.json"
+      - "package-lock.json"
   schedule:
     - cron: "17 5 * * 0"
   push:
@@ -49,6 +56,9 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Install pinned central smoke tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Install pinned pnpm
         shell: bash

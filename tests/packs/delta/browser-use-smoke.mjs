@@ -7,13 +7,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
 
 const deadlineMs = 40_000
-const packageRequire = createRequire(pathToFileURL(resolve(
-  'packages/experimental/browser-use-playwright-mcp/package.json',
-)))
+const packageRequire = createRequire(import.meta.url)
 const cliPath = join(dirname(packageRequire.resolve('@playwright/mcp/package.json')), 'cli.js')
 assert.ok(existsSync(cliPath), 'Pinned Playwright MCP CLI is missing')
 const browserExecutable = [
