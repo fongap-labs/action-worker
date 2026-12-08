@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionListState, SideChatId } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { en } from '../src/client/side-chat/locale.ts'
+import { SideChatLauncher } from '../src/client/side-chat/SideChatLauncher.tsx'
+
+const parentSessionId = brandString<SessionId>('parent-session')
+const sideChatSessionId = brandString<SessionId>('side-chat-session')
+const sideChatId = brandString<SideChatId>('side-chat')
+
+const sessions: SessionListState = {
+  ids: [parentSessionId],
+  byId: {
+    [parentSessionId]: {
+      id: parentSessionId, displayTitle: 'Main session', running: false, retainedBy: {}, blank: false, updatedAt: 2,
+    },
+    [sideChatSessionId]: {
+      id: sideChatSessionId,
+      displayTitle: 'Existing side chat',
+      running: false,
+      retainedBy: {},
+      blank: false,
+      updatedAt: 3,
+      projectionValues: {
+        sideChatSummary: {
+          id: sideChatId,
+          sessionId: sideChatSessionId,
+          parentSessionId,
+          contextMode: 'related-discussion',
+          permissionPolicy: 'discussion-only',
+          createdAt: 1,
+          updatedAt: 3,
+          status: 'active',
+        },
+      },
+    },
+  },
+  phase: 'ready',
+  projectionsBySession: {},
+}
+
+describe('SideChatLauncher', () => {
+  it('reopens the most recent related Side Chat and can create another', () => {
+    const openSideChat = vi.fn()
+    const createSideChat = vi.fn(async () => {})
+    const useSessions = bindSnapshotSelector(createSnapshotStore(sessions))
+
+    render(<SideChatLauncher
+      sessionId={parentSessionId}
+      useSessions={useSessions}
+      openSideChat={openSideChat}
+      createSideChat={createSideChat}
+      t={makeTranslate(en)}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open side chats (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New side chat' }))
+
+    expect(openSideChat).toHaveBeenCalledWith(sideChatSessionId)
+    expect(createSideChat).toHaveBeenCalledWith(parentSessionId, 'related-discussion')
+  })
+})

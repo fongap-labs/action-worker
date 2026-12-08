@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type {
+  SideChatContextMode, SideChatContextSnapshot, SideChatId, SideChatRelation,
+} from '../src/types.ts'
+import { replaceSideChatContextMessages } from '../src/agent.ts'
+
+const parentSessionId = brandString<SessionId>('parent-session')
+const sideChatSessionId = brandString<SessionId>('side-chat-session')
+const sideChatId = brandString<SideChatId>('side-chat')
+
+function relation(contextMode: SideChatContextMode): SideChatRelation {
+  return {
+    id: sideChatId,
+    sessionId: sideChatSessionId,
+    parentSessionId,
+    contextMode,
+    permissionPolicy: 'discussion-only',
+    createdAt: 1,
+    updatedAt: 1,
+    status: 'active',
+  }
+}
+
+function context(contextMode: SideChatContextMode, snapshotHash: string): SideChatContextSnapshot {
+  const independent = contextMode === 'independent'
+  return {
+    sourceSessionId: parentSessionId,
+    contextMode,
+    capturedThroughSeq: independent ? null : SessionSeq(3),
+    messages: independent ? [] : [{ sourceEventSeq: SessionSeq(3), role: 'user', text: snapshotHash }],
+    truncated: false,
+    snapshotHash,
+  }
+}
+
+describe('Side Chat context input', () => {
+  it('replaces an older snapshot when the selected context range changes', () => {
+    const prompt = createUserMessage({ content: [{ type: 'text', text: 'Question' }], source: { kind: 'user' } })
+    const initial = replaceSideChatContextMessages(
+      [prompt], relation('related-discussion'), context('related-discussion', 'first-snapshot'),
+    )
+    const updated = replaceSideChatContextMessages(
+      initial, relation('full-branch'), context('full-branch', 'second-snapshot'),
+    )
+
+    const contexts = updated.filter(message => message.source.kind === 'side-chat-context')
+    expect(contexts).toHaveLength(1)
+    expect(contexts[0]?.source.kind === 'side-chat-context' && contexts[0].source.snapshotHash).toBe('second-snapshot')
+    expect(updated.at(-1)).toBe(prompt)
+  })
+
+  it('removes inherited context when switching to Independent', () => {
+    const prompt = createUserMessage({ content: [{ type: 'text', text: 'Question' }], source: { kind: 'user' } })
+    const initial = replaceSideChatContextMessages(
+      [prompt], relation('related-discussion'), context('related-discussion', 'first-snapshot'),
+    )
+    const updated = replaceSideChatContextMessages(
+      initial, relation('independent'), context('independent', 'independent-snapshot'),
+    )
+
+    expect(updated).toEqual([prompt])
+  })
+
+  it('keeps the same snapshot stable across later model steps', () => {
+    const prompt = createUserMessage({ content: [{ type: 'text', text: 'Question' }], source: { kind: 'user' } })
+    const initial = replaceSideChatContextMessages(
+      [prompt], relation('related-discussion'), context('related-discussion', 'same-snapshot'),
+    )
+    const repeated = replaceSideChatContextMessages(
+      initial, relation('related-discussion'), context('related-discussion', 'same-snapshot'),
+    )
+
+    expect(repeated).toHaveLength(initial.length)
+    expect(repeated[0]).toBe(initial[0])
+  })
+})
