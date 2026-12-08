@@ -43,11 +43,9 @@ test("all relevant intake jobs share one validated repository hint, never cache 
     assert.equal(step?.env?.AW_INTAKE_TARGET_REPOSITORY, expression, jobName);
   }
   const auditSteps = workflow.jobs["main-writes"]?.steps ?? [];
-  assert.equal(
-    auditSteps.some((step) => step.env?.AW_INTAKE_TARGET_REPOSITORY !== undefined),
-    false,
-    "Main Write Audit must always reconcile every authorized repository"
-  );
+  const mainAudit = auditSteps.find((step) => step.name === "Audit managed main branches");
+  assert.equal(mainAudit?.env?.AW_INTAKE_TARGET_REPOSITORY, undefined);
+  assert.equal(mainAudit?.env?.MAIN_WRITE_AUDIT_REPOSITORY, expression);
 });
 
 test("capability gate is fail-open except for a known repository without the grant", () => {
