@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
-import { discoverOrganizationRepositoryMetadata } from "./organization-repository-discovery.ts";
+import {
+  discoverOrganizationRepositoryMetadata,
+  type OrganizationRepositoryMetadata,
+} from "./organization-repository-discovery.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 // Organization discovery is read-only and does not grant repository capabilities.
@@ -127,7 +130,7 @@ function decodeBlob(value: unknown): string {
 
 export async function auditSources(
   reader: Pick<GithubReader, "get">,
-  repositories: readonly string[],
+  repositories: readonly OrganizationRepositoryMetadata[],
   taskPolicy: unknown
 ): Promise<ConfigAuditSummary> {
   const summary: ConfigAuditSummary = {
@@ -154,17 +157,25 @@ export async function auditSources(
     automatic_writes: false,
   };
   for (const repository of repositories) {
-    if (!repositoryPattern.test(repository)) {
+    const repositoryName = repository.fullName;
+    const defaultBranch = repository.defaultBranch;
+    if (
+      !repositoryPattern.test(repositoryName) ||
+      !Number.isSafeInteger(repository.id) ||
+      repository.id < 1 ||
+      typeof repository.isPrivate !== "boolean" ||
+      repository.isArchived ||
+      typeof defaultBranch !== "string" ||
+      defaultBranch.length === 0
+    ) {
       throw new CliError("Configuration audit target is invalid.", 65);
     }
-    const metadata = await reader.get(`repos/${repository}`);
-    if (!isJsonRecord(metadata) || typeof metadata.private !== "boolean") {
-      throw new CliError("Configuration audit cannot determine repository visibility.", 65);
-    }
-    if (metadata.private) summary.private_repositories++;
+    if (repository.isPrivate) summary.private_repositories++;
     else summary.public_repositories++;
 
-    const commit = await reader.get(`repos/${repository}/commits/main`);
+    const commit = await reader.get(
+      `repos/${repositoryName}/commits/${encodeURIComponent(defaultBranch)}`
+    );
     const sha = getText(commit, "sha");
     const commitDetails = isJsonRecord(commit) ? commit.commit : undefined;
     const treeDetails = isJsonRecord(commitDetails) ? commitDetails.tree : undefined;
@@ -172,7 +183,7 @@ export async function auditSources(
     if (!/^[a-f0-9]{40}$/.test(sha) || !/^[a-f0-9]{40}$/.test(treeSha)) {
       throw new CliError("Configuration audit received an invalid source SHA.", 65);
     }
-    const tree = await reader.get(`repos/${repository}/git/trees/${treeSha}?recursive=1`);
+    const tree = await reader.get(`repos/${repositoryName}/git/trees/${treeSha}?recursive=1`);
     if (!isJsonRecord(tree) || tree.truncated !== false || !Array.isArray(tree.tree)) {
       throw new CliError("Configuration audit tree is incomplete.", 65);
     }
@@ -194,7 +205,7 @@ export async function auditSources(
       if (!/^[a-f0-9]{40}$/.test(blobSha)) {
         throw new CliError("Configuration audit blob identity is invalid.", 65);
       }
-      const value = await reader.get(`repos/${repository}/git/blobs/${blobSha}`);
+      const value = await reader.get(`repos/${repositoryName}/git/blobs/${blobSha}`);
       const parsed = parseSecretNames(decodeBlob(value));
       const target = deployment
         ? declaration.dataClass === "secret"
@@ -220,7 +231,7 @@ export async function auditSources(
       summary.declared_variable_names += names.size;
     }
     for (const [project, names] of projects) {
-      const checked = policyDeclarationCheck([...names], taskPolicy, repository, project);
+      const checked = policyDeclarationCheck([...names], taskPolicy, repositoryName, project);
       summary.declared_secret_names += names.size;
       summary.policy_excess_names += checked.excess;
       summary.credential_type_review_candidates += checked.typeReview;
@@ -242,9 +253,9 @@ async function main(): Promise<void> {
   // All output is aggregate-only. Public control-repository logs must not reveal private config.
   try {
     const discovered = await discoverOrganizationRepositoryMetadata(reader, organization);
-    const repositories = discovered
-      .filter((repository) => !repository.isArchived && repository.defaultBranch !== null)
-      .map((repository) => repository.fullName);
+    const repositories = discovered.filter(
+      (repository) => !repository.isArchived && repository.defaultBranch !== null
+    );
     if (repositories.length === 0) {
       throw new CliError("Organization discovery returned no active source repositories.", 77);
     }
