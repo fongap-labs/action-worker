@@ -72,8 +72,7 @@ test("audit reads fixed tree and blobs without modifying GitHub configuration", 
   const reader = {
     async get(path: string): Promise<unknown> {
       calls.push(path);
-      if (path === "repos/fongap-labs/demo") return { private: true };
-      if (path === "repos/fongap-labs/demo/commits/main") {
+      if (path === "repos/fongap-labs/demo/commits/release%2Fcurrent") {
         return { sha, commit: { tree: { sha } } };
       }
       if (path === `repos/fongap-labs/demo/git/trees/${sha}?recursive=1`) {
@@ -98,9 +97,19 @@ test("audit reads fixed tree and blobs without modifying GitHub configuration", 
       throw new Error("Unexpected request");
     },
   };
-  const summary = await auditSources(reader, ["fongap-labs/demo"], {
-    tasks: { "fongap-labs/demo": { test: { required: ["TEST_KEY"] } } },
-  });
+  const summary = await auditSources(
+    reader,
+    [
+      {
+        id: 123,
+        fullName: "fongap-labs/demo",
+        isPrivate: true,
+        isArchived: false,
+        defaultBranch: "release/current",
+      },
+    ],
+    { tasks: { "fongap-labs/demo": { test: { required: ["TEST_KEY"] } } } }
+  );
   assert.equal(summary.repositories_scanned, 1);
   assert.equal(summary.private_repositories, 1);
   assert.equal(summary.declared_secret_names, 1);
@@ -112,6 +121,8 @@ test("audit reads fixed tree and blobs without modifying GitHub configuration", 
   assert.equal(summary.policy_excess_names, 0);
   assert.equal(summary.storage_presence, "unverified");
   assert.equal(summary.automatic_writes, false);
+  assert.ok(calls.includes("repos/fongap-labs/demo/commits/release%2Fcurrent"));
+  assert.ok(!calls.includes("repos/fongap-labs/demo"));
   assert.ok(
     calls.every(
       (path) =>
@@ -128,12 +139,19 @@ test("truncated GitHub tree fails closed", async () => {
     auditSources(
       {
         async get(path: string): Promise<unknown> {
-          if (path === "repos/fongap-labs/demo") return { private: false };
           if (path.endsWith("/commits/main")) return { sha, commit: { tree: { sha } } };
           return { truncated: true, tree: [] };
         },
       },
-      ["fongap-labs/demo"],
+      [
+        {
+          id: 124,
+          fullName: "fongap-labs/demo",
+          isPrivate: false,
+          isArchived: false,
+          defaultBranch: "main",
+        },
+      ],
       {}
     ),
     /incomplete/

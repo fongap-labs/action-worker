@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { minimumConfigImpact } from "./config-security-classification.ts";
 import { GithubHttpError, GithubReader, isJsonRecord } from "./github-api.ts";
+import { discoverOrganizationRepositoryMetadata } from "./organization-repository-discovery.ts";
 import { readRepositoryPolicyText } from "./repository-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
@@ -488,16 +488,8 @@ export async function auditStorageMetadata(
 async function main(): Promise<void> {
   const token = process.env.AW_CONFIG_AUDIT_READ_TOKEN ?? "";
   if (!token) throw new CliError("Read-only configuration audit identity is not configured.", 77);
-  const raw: unknown = JSON.parse(await readFile("policies/config-audit-targets.json", "utf8"));
-  if (!isJsonRecord(raw) || raw.schema_version !== 1 || !Array.isArray(raw.repositories)) {
-    throw new CliError("Read-only configuration audit targets are invalid.", 65);
-  }
-  const repositories = raw.repositories;
-  if (repositories.some((value) => typeof value !== "string")) {
-    throw new CliError("Read-only configuration audit targets are invalid.", 65);
-  }
-  const authorized = JSON.parse(readRepositoryPolicyText()) as Record<string, unknown>;
-  const auditTargets = managedAuditTargets(repositories as string[], Object.keys(authorized));
+  const organization = process.env.GITHUB_REPOSITORY_OWNER ?? "";
+  if (!organization) throw new CliError("Organization identity is unavailable.", 77);
   const api = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token, {
     attemptLimit: 2,
   });
@@ -508,6 +500,18 @@ async function main(): Promise<void> {
       return await api.get(path);
     },
   };
+  const discovered = await discoverOrganizationRepositoryMetadata(reader, organization);
+  if (discovered.length === 0) {
+    throw new CliError("Organization repository discovery returned no repositories.", 77);
+  }
+  const authorized = JSON.parse(readRepositoryPolicyText()) as Record<string, unknown>;
+  const discoveredTargets = discovered
+    .filter((repository) => !repository.isArchived)
+    .map((repository) => repository.fullName);
+  const auditTargets = managedAuditTargets(discoveredTargets, Object.keys(authorized));
+  console.log(
+    `Discovered ${discovered.length} organization repositories; auditing ${auditTargets.length} active or governed repositories. Discovery does not grant capabilities.`
+  );
   try {
     // Complete scope is preferred. A denied organization metadata permission does
     // not prevent useful read-only evidence about the central ops repository.
