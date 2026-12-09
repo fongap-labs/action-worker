@@ -80,7 +80,7 @@ export type PackagingTarget = {
 
 export function parsePackagingTarget(value: unknown): PackagingTarget {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new CliError("Packaging target is invalid.", 65);
+    throw new CliError("The packaging target is invalid.", 65);
   }
   const entry = value as Record<string, unknown>;
   const { type, platform, arch, format } = entry;
@@ -92,7 +92,7 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
     typeof arch !== "string" ||
     typeof format !== "string"
   ) {
-    throw new CliError("Packaging target is invalid.", 65);
+    throw new CliError("The packaging target is invalid.", 65);
   }
   const platforms = formats[type as keyof typeof formats] as Record<string, readonly string[]>;
   if (
