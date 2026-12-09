@@ -11,14 +11,14 @@ action-worker 统一配置契约、平台矩阵、工具链、Runner、通用打
 | 类型 | 产物及要求 |
 | --- | --- |
 | portable | Windows ZIP、Linux TAR.GZ、macOS ZIP；统一便携布局 |
-| installer | EXE、MSI、DMG、DEB、RPM、AppImage、APK、AAB、IPA 等适用原生格式 |
-| plugin | 宿主原生插件包；保留元数据、入口、依赖及兼容性 |
+| installer | EXE、DMG、DEB、AppImage、APK、AAB、IPA |
+| plugin | 仅 TGZ，复用 npm 原生产物；保留元数据、入口、依赖及兼容性 |
 | npm | npm 原生 TGZ；校验包内容及版本 |
 | container | OCI 镜像；声明平台、架构和摘要 |
-| worker | 平台原生部署产物；打包与实际部署分离 |
-| cli | 原生可执行程序及平台适用归档 |
+| worker | TAR.GZ 部署归档；打包与实际部署分离 |
+| cli | Windows ZIP、Linux 与 macOS TAR.GZ |
 
-类型清单不等于已支持平台清单。未具备工具链、Runner 或测试证据的组合不得标记为可用。浏览器编译仍使用既有授权的自托管 Runner，其余优先免费 Runner。
+保留七类打包类型及十一种独立格式。Android 支持通用架构，iOS 仅 ARM64，OCI 支持多架构声明。类型清单不等于已支持平台清单。未具备工具链、Runner 或测试证据的组合不得标记为可用。浏览器编译仍使用既有授权的自托管 Runner，其余优先免费 Runner。
 
 ## 便携包
 

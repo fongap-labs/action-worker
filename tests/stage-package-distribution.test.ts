@@ -9,14 +9,14 @@ import { packageDistribution } from "../scripts/stage-package-distribution.ts";
 test("distribution staging preserves native assets and rejects mismatched formats", async () => {
   const root = await mkdtemp(join(tmpdir(), "distribution-test-"));
   try {
-    const input = join(root, "source.msi");
-    const output = join(root, "release.msi");
-    const target = { type: "installer", platform: "windows", arch: "x64", format: "msi" };
+    const input = join(root, "source.exe");
+    const output = join(root, "release.exe");
+    const target = { type: "installer", platform: "windows", arch: "x64", format: "exe" };
     await writeFile(input, "fixture");
     await packageDistribution(target, input, output);
     assert.equal(await readFile(output, "utf8"), "fixture");
     await assert.rejects(() => packageDistribution(target, input, output));
-    await assert.rejects(() => packageDistribution(target, input, join(root, "wrong.exe")));
+    await assert.rejects(() => packageDistribution(target, input, join(root, "wrong.zip")));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -36,13 +36,13 @@ test("CLI distribution archives the supplied executable", async () => {
   }
 });
 
-test("plugin and Worker distributions archive the declared payload directory", async () => {
+test("Worker distributions archive the declared payload directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "bundle-test-"));
   try {
     const input = join(root, "payload");
     await mkdir(input);
     await writeFile(join(input, "entry.js"), "fixture");
-    for (const type of ["plugin", "worker"]) {
+    for (const type of ["worker"]) {
       const target = { type, platform: "any", arch: "any", format: "tar.gz" };
       const output = join(root, `${type}.tar.gz`);
       await packageDistribution(target, input, output);
@@ -55,10 +55,11 @@ test("plugin and Worker distributions archive the declared payload directory", a
   }
 });
 
-test("npm and OCI distributions preserve native tool output", async () => {
+test("plugin, npm and OCI distributions preserve native tool output", async () => {
   const root = await mkdtemp(join(tmpdir(), "native-package-test-"));
   try {
     for (const target of [
+      { type: "plugin", platform: "any", arch: "any", format: "tgz" },
       { type: "npm", platform: "any", arch: "any", format: "tgz" },
       { type: "container", platform: "linux", arch: "x64", format: "oci" },
     ]) {

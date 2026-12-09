@@ -29,22 +29,21 @@ export async function packageDistribution(
   const source = resolve(input);
   const destination = resolve(output);
   const stat = await lstat(source);
-  const bundle = packaging.type === "plugin" || packaging.type === "worker";
+  const bundle = packaging.type === "worker";
   if ((!stat.isFile() || stat.size === 0) && !(bundle && stat.isDirectory())) {
     throw new CliError("Expected a nonempty regular input file.", 65);
   }
   const format = packaging.format;
-  if (format !== "binary" && !destination.toLowerCase().endsWith(`.${format}`)) {
+  if (!destination.toLowerCase().endsWith(`.${format}`)) {
     throw new CliError("Output extension does not match the target.", 65);
   }
   if (
     packaging.type === "installer" ||
+    packaging.type === "plugin" ||
     packaging.type === "npm" ||
-    packaging.type === "container" ||
-    format === "exe" ||
-    format === "binary"
+    packaging.type === "container"
   ) {
-    if (format !== "binary" && !source.toLowerCase().endsWith(`.${format}`)) {
+    if (!source.toLowerCase().endsWith(`.${format}`)) {
       throw new CliError("Input must already have the requested native format.", 65);
     }
     await copyFile(source, destination, constants.COPYFILE_EXCL);

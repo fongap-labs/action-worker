@@ -7,14 +7,14 @@ const formats = {
     macos: ["zip"],
   },
   installer: {
-    windows: ["exe", "msi"],
-    linux: ["appimage", "deb", "rpm"],
+    windows: ["exe"],
+    linux: ["appimage", "deb"],
     macos: ["dmg"],
     android: ["apk", "aab"],
     ios: ["ipa"],
   },
   plugin: {
-    any: ["zip", "tar.gz"],
+    any: ["tgz"],
   },
   npm: {
     any: ["tgz"],
@@ -26,9 +26,9 @@ const formats = {
     any: ["zip", "tar.gz"],
   },
   cli: {
-    windows: ["zip", "exe"],
-    linux: ["tar.gz", "binary"],
-    macos: ["tar.gz", "binary"],
+    windows: ["zip"],
+    linux: ["tar.gz"],
+    macos: ["tar.gz"],
   },
 } as const;
 
@@ -66,7 +66,11 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
     !platforms[platform]?.includes(format) ||
     !(platform === "any"
       ? arch === "any"
-      : ["x64", "arm64"].includes(arch) || (platform === "macos" && arch === "universal"))
+      : platform === "ios"
+        ? arch === "arm64"
+        : ["x64", "arm64"].includes(arch) ||
+          ((platform === "macos" || platform === "android") && arch === "universal") ||
+          (type === "container" && arch === "multi"))
   ) {
     throw new CliError("Packaging target combination is invalid.", 65);
   }
@@ -94,6 +98,6 @@ export function resolvePackagingNames(target: unknown) {
     launcher,
     command: product.toLowerCase(),
     cli: platform === "windows" ? `${product}.cmd` : product.toLowerCase(),
-    archive: format === "binary" ? stem : `${stem}.${format}`,
+    archive: `${stem}.${format}`,
   };
 }
