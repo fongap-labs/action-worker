@@ -18,6 +18,7 @@ function Invoke-Checked {
       'product-policy' { 120 }
       'portable-source-preflight' { 120 }
       'release-build' { 3600 }
+      'release-assembly' { 300 }
       'package-closure-regression' { 300 }
       'release-acceptance' { 900 }
       'release-privacy' { 900 }
@@ -94,6 +95,45 @@ try {
   }
   Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-portable-preflight.mjs'),
     $root, $portablePolicyPath)
+  # Match the trusted release workflow while preserving the legacy release contract.
+  $releaseManifestPath = Join-Path $root '.github/release.manifest.json'
+  $releaseManifest = Get-Content -Raw -LiteralPath $releaseManifestPath | ConvertFrom-Json
+  $windowsBuilds = @($releaseManifest.builds | Where-Object { $_.target -ceq 'x86_64-pc-windows-msvc' })
+  if ($windowsBuilds.Count -ne 1) {
+    throw 'Delta Windows CI requires exactly one Windows x64 release build.'
+  }
+  $packagingDeclaration = $windowsBuilds[0].PSObject.Properties['packaging']
+  $usesCentralAssembly = $null -ne $packagingDeclaration -and $null -ne $packagingDeclaration.Value
+  $archiveName = 'Delta-win-x64.zip'
+  $launcherName = ''
+  $executableName = 'Delta.exe'
+  $cliName = 'delta.cmd'
+  if ($usesCentralAssembly) {
+    $packagingTargetJson = ConvertTo-Json -InputObject $packagingDeclaration.Value -Depth 8 -Compress
+    $nameLines = @(& node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/export-packaging-names.ts') $packagingTargetJson)
+    if ($LASTEXITCODE -ne 0) {
+      throw 'Central packaging name derivation failed.'
+    }
+    $centralNames = @{}
+    foreach ($line in $nameLines) {
+      if ($line -cnotmatch '^AW_PACKAGE_(ARCHIVE|LAUNCHER|EXECUTABLE|CLI|COMMAND)=([A-Za-z0-9][A-Za-z0-9._-]*)$') {
+        throw 'Invalid central packaging name output.'
+      }
+      $key = $Matches[1]
+      if ($centralNames.ContainsKey($key)) {
+        throw 'Duplicate central packaging name.'
+      }
+      $centralNames[$key] = $Matches[2]
+      [Environment]::SetEnvironmentVariable("AW_PACKAGE_$key", $Matches[2])
+    }
+    if ($centralNames.Count -ne 5) {
+      throw 'Incomplete central packaging name output.'
+    }
+    $archiveName = $centralNames['ARCHIVE']
+    $launcherName = $centralNames['LAUNCHER']
+    $executableName = $centralNames['EXECUTABLE']
+    $cliName = $centralNames['CLI']
+  }
   # CI must build exactly the same archive that the release worker builds.
   # No pre-built Electron output, alternate package command or reuse flags.
   $stage = 'release-build'
@@ -104,6 +144,12 @@ try {
   New-Item -ItemType Directory -Force -Path $releaseOutput, $portableOutput | Out-Null
   Invoke-Checked 'pwsh.exe' @('-NoProfile', '-File', (Join-Path $root 'apps/desktop/scripts/build-delta-release.ps1'),
     '-Target', 'x86_64-pc-windows-msvc', '-Version', $releaseVersion, '-OutputDir', $releaseOutput)
+  if ($usesCentralAssembly) {
+    $stage = 'release-assembly'
+    Write-Host "Delta Windows CI start stage=$stage"
+    Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/assemble-release-output.ts'),
+      $releaseOutput, $packagingTargetJson)
+  }
   # Optional bounded numeric diagnostics, never a substitute for acceptance.
   try {
     & node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-package-timings.ts') $root 2>$null
@@ -125,7 +171,7 @@ try {
   $stage = 'release-archive-extraction'
   Write-Host "Delta Windows CI start stage=$stage"
   $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
-  $archive = Join-Path $releaseOutput 'Delta-win-x64.zip'
+  $archive = Join-Path $releaseOutput $archiveName
   if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
     throw 'Delta Windows CI did not produce a release archive.'
   }
@@ -134,15 +180,28 @@ try {
   $stage = 'portable-output-layout'
   Write-Host "Delta Windows CI start stage=$stage"
   $children = @(Get-ChildItem -LiteralPath $portableOutput -Force | Select-Object -ExpandProperty Name | Sort-Object -CaseSensitive)
-  if (($children -join ',') -cne 'App,Data,Other') {
+  $expectedChildren = if ($usesCentralAssembly) {
+    @('App', 'Data', 'Other', $launcherName)
+  } else {
+    @('App', 'Data', 'Other')
+  }
+  if (($children -join ',') -cne (($expectedChildren | Sort-Object -CaseSensitive) -join ',')) {
     throw 'DELTA_PORTABLE_LAYOUT_ROOT_ENTRIES'
   }
-  foreach ($relative in @(
-    'App/Delta.exe', 'App/delta.cmd', 'App/resources/app.asar',
-    'Data/UserData', 'Data/Session', 'Data/Logs', 'Data/Temp', 'Data/Home',
+  $requiredPaths = @(
+    "App/$executableName", "App/$cliName", 'App/resources/app.asar',
     'Other/README.md', 'Other/VERSION.json', 'Other/LICENSE',
     'Other/DEEPSEEK-HARNESS-MIT.txt', 'Other/THIRD_PARTY_NOTICES.md', 'Other/SHA256SUMS.txt'
-  )) {
+  )
+  if ($usesCentralAssembly) {
+    $requiredPaths += $launcherName
+    if (@(Get-ChildItem -LiteralPath (Join-Path $portableOutput 'Data') -Force).Count -ne 0) {
+      throw 'DELTA_PORTABLE_DATA_NOT_EMPTY'
+    }
+  } else {
+    $requiredPaths += @('Data/UserData', 'Data/Session', 'Data/Logs', 'Data/Temp', 'Data/Home')
+  }
+  foreach ($relative in $requiredPaths) {
     $path = Join-Path $portableOutput ($relative -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not (Test-Path -LiteralPath $path)) { throw 'DELTA_PORTABLE_REQUIRED_PATH_MISSING' }
   }
@@ -160,11 +219,16 @@ try {
   $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
   $portablePrefix = $portableOutput.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
   foreach ($line in $sumLines) {
-    if ($line -cnotmatch '^([0-9a-f]{64})  (App|Other)[\\/](.+)$') {
+    if ($line -cnotmatch '^([0-9a-f]{64})  (.+)$') {
       throw 'Delta portable checksum manifest contains an invalid entry.'
     }
     $expected = $Matches[1]
-    $relative = $Matches[2] + [System.IO.Path]::DirectorySeparatorChar + ($Matches[3] -replace '[\\/]', [System.IO.Path]::DirectorySeparatorChar)
+    $member = $Matches[2] -replace '\\', '/'
+    $isRootLauncher = $usesCentralAssembly -and $member -ceq $launcherName
+    if (-not $isRootLauncher -and $member -cnotmatch '^(App|Other)/[^/].*$') {
+      throw 'Delta portable checksum manifest contains an unexpected entry.'
+    }
+    $relative = $member -replace '/', [System.IO.Path]::DirectorySeparatorChar
     if (-not $seen.Add($relative)) { throw 'Delta portable checksum manifest contains a duplicate path.' }
     $path = [System.IO.Path]::GetFullPath((Join-Path $portableOutput $relative))
     if (-not $path.StartsWith($portablePrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
@@ -175,9 +239,20 @@ try {
       throw 'Delta portable checksum verification failed.'
     }
   }
-  if (-not $seen.Contains(('App' + [System.IO.Path]::DirectorySeparatorChar + 'Delta.exe')) -or
-      -not $seen.Contains(('Other' + [System.IO.Path]::DirectorySeparatorChar + 'THIRD_PARTY_NOTICES.md'))) {
-    throw 'Delta portable checksum manifest omits required product files.'
+  $requiredChecksums = @("App/$executableName", 'Other/THIRD_PARTY_NOTICES.md')
+  if ($usesCentralAssembly) {
+    $requiredChecksums += $launcherName
+  }
+  foreach ($required in $requiredChecksums) {
+    $memberPath = $required -replace '/', [System.IO.Path]::DirectorySeparatorChar
+    if (-not $seen.Contains($memberPath)) {
+      throw 'Delta portable checksum manifest omits required product files.'
+    }
+  }
+  if ($usesCentralAssembly) {
+    foreach ($name in @('UserData', 'Session', 'Logs', 'Temp', 'Home')) {
+      New-Item -ItemType Directory -Force -Path (Join-Path $portableOutput "Data/$name") | Out-Null
+    }
   }
   Write-Host 'Delta Windows CI unsigned build and App/Data/Other staging completed.'
 
@@ -206,7 +281,7 @@ try {
     $relocationWatch.Stop()
     Write-Host ("Delta Windows CI timing stage=portable-relocation duration_ms={0}" -f $relocationWatch.ElapsedMilliseconds)
   }
-  $exe = Join-Path $relocated 'App/Delta.exe'
+  $exe = if ($usesCentralAssembly) { Join-Path $relocated $launcherName } else { Join-Path $relocated 'App/Delta.exe' }
   if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
     throw 'Portable relocation lost Delta.exe.'
   }
