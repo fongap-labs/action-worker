@@ -27,7 +27,13 @@ test("Windows ZIP archives work with drive-letter paths and named launcher", asy
     const result = spawnSync("tar.exe", ["-tf", archive], { encoding: "utf8", windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
     for (const name of ["App/Delta.exe", "App/Delta.cmd", "Delta.exe"]) {
-      assert.ok(result.stdout.replaceAll("\\", "/").split(/\r?\n/).some((line) => line === name), name);
+      assert.ok(
+        result.stdout
+          .replaceAll("\\", "/")
+          .split(/\r?\n/)
+          .some((line) => line === name),
+        name
+      );
     }
   } finally {
     await rm(root, { recursive: true, force: true });
