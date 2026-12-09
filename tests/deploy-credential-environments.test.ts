@@ -314,7 +314,6 @@ test("dynamic credential discovery matches stable repository, product, and envir
   assert.ok(reader.calls.every((path) => !path.includes("/secrets")));
 });
 
-
 test("dynamic discovery uses separate source and control readers", async () => {
   const sourceRepository = "fongap-labs/ai-gateway";
   const sourceCalls: string[] = [];
