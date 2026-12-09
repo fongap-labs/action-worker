@@ -43,3 +43,19 @@ test("portable archive requires standard roots and empty data", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("native disk images and container archives reject arbitrary files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "native-check-"));
+  try {
+    const path = join(root, "invalid");
+    await writeFile(path, "fixture");
+    for (const target of [
+      { type: "installer", platform: "macos", arch: "arm64", format: "dmg" },
+      { type: "container", platform: "linux", arch: "multi", format: "oci" },
+    ]) {
+      await assert.rejects(() => verifyPackagingAsset(target, path));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

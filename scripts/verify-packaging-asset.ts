@@ -20,8 +20,35 @@ export async function verifyPackagingAsset(target: unknown, path: string): Promi
     appimage: ["7f454c46"],
   };
   const expected = signatures[format];
-  if (!expected) {
+  if (format === "dmg") {
+    const file = await open(path, "r");
+    try {
+      const trailer = Buffer.alloc(4);
+      if (stat.size < 512) {
+        throw new CliError("Disk image is missing its required trailer.", 66);
+      }
+      await file.read(trailer, 0, trailer.length, stat.size - 512);
+      if (trailer.toString("ascii") !== "koly") {
+        throw new CliError("Disk image trailer does not match its declared format.", 66);
+      }
+    } finally {
+      await file.close();
+    }
     return;
+  }
+  if (format === "oci") {
+    const listing = await runCommand("tar", ["-tf", path], { timeoutMs: 120_000 });
+    const members = listing
+      .toString("utf8")
+      .split("\n")
+      .map((name) => name.replace(/^\.\//, ""));
+    if (!members.includes("oci-layout") || !members.includes("index.json")) {
+      throw new CliError("Container archive is missing required OCI layout metadata.", 66);
+    }
+    return;
+  }
+  if (!expected) {
+    throw new CliError("No verification rule exists for the declared package format.", 66);
   }
   const file = await open(path, "r");
   try {
@@ -54,6 +81,15 @@ export async function verifyPackagingAsset(target: unknown, path: string): Promi
       )
     ) {
       throw new CliError("Invalid archive member path.", 66);
+    }
+    if (
+      (format === "apk" && !names.includes("AndroidManifest.xml")) ||
+      (format === "aab" && !names.includes("base/manifest/AndroidManifest.xml")) ||
+      (format === "ipa" &&
+        !names.some((name) => /^Payload\/[^/]+\.app\/Info\.plist$/.test(name))) ||
+      (format === "tgz" && !names.includes("package/package.json"))
+    ) {
+      throw new CliError("Package archive is missing required native metadata.", 66);
     }
     if (type === "portable") {
       const roots = new Set(names.filter(Boolean).map((name) => name.split("/")[0]));
