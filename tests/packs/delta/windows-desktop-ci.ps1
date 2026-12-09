@@ -8,6 +8,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+$script:phasePackagingValues = @()
 
 # Measure each required trusted phase without printing commands or target paths.
 function Invoke-Checked {
@@ -25,7 +26,11 @@ function Invoke-Checked {
       'release-archive-extraction' { 300 }
       default { throw 'Unrecognized Delta Windows CI command phase.' }
     }
-    & node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-windows-phase.ts') $script:stage $timeoutSeconds $Command @Arguments
+    $trustedArguments = @()
+    if ($script:stage -eq 'release-build' -and $script:phasePackagingValues.Count -eq 5) {
+      $trustedArguments = @('--trusted-package-names') + $script:phasePackagingValues
+    }
+    & node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-windows-phase.ts') $script:stage $timeoutSeconds @trustedArguments $Command @Arguments
     if ($LASTEXITCODE -ne 0) {
       # Never echo a child process command line: it may contain credentials.
       throw "Delta Windows CI child process exited with code $LASTEXITCODE."
@@ -139,6 +144,14 @@ try {
     $launcherName = $centralNames['LAUNCHER']
     $executableName = $centralNames['EXECUTABLE']
     $cliName = $centralNames['CLI']
+    # Explicit handoff is required for the bounded Node -> PowerShell release-build hop.
+    $script:phasePackagingValues = @(
+      $centralNames['ARCHIVE'],
+      $centralNames['LAUNCHER'],
+      $centralNames['EXECUTABLE'],
+      $centralNames['CLI'],
+      $centralNames['COMMAND']
+    )
   }
   # CI must build exactly the same archive that the release worker builds.
   # No pre-built Electron output, alternate package command or reuse flags.
