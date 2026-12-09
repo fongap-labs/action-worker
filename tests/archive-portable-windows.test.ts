@@ -39,7 +39,11 @@ test("Windows ZIP archives work with drive-letter paths and named launcher", asy
     } finally {
       await file.close();
     }
-    const systemTar = join(process.env.SystemRoot ?? process.env.WINDIR ?? "", "System32", "tar.exe");
+    const systemTar = join(
+      process.env.SystemRoot ?? process.env.WINDIR ?? "",
+      "System32",
+      "tar.exe"
+    );
     const result = spawnSync(systemTar, ["-tf", archive], { encoding: "utf8", windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
     for (const name of ["App/Delta.exe", "App/Delta.cmd", "Delta.exe"]) {
