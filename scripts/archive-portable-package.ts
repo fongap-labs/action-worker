@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, open, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { assemblePortable } from "./assemble-portable-package.ts";
 import { parsePackagingTarget } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, readJson, runCommand } from "./runtime-command.ts";
@@ -24,14 +24,29 @@ export async function archivePortable(
     await assemblePortable(target, { ...inputs, output: root });
     const archive = join(workspace, `package.${packaging.format}`);
     const names = (await readdir(root)).sort();
+    const archiveArgument = relative(root, archive);
     if (packaging.format === "zip") {
       const archiveTool = process.platform === "win32" ? "tar" : "bsdtar";
-      await runCommand(archiveTool, ["-a", "-cf", archive, "-C", root, "--", ...names]);
+      await runCommand(archiveTool, ["--format=zip", "-cf", archiveArgument, "--", ...names], {
+        cwd: root,
+      });
     } else {
-      await runCommand("tar", ["-czf", archive, "-C", root, "--", ...names]);
+      await runCommand("tar", ["-czf", archiveArgument, "--", ...names], { cwd: root });
     }
     if (!(await lstat(archive)).isFile()) {
       throw new CliError("The archive tool did not produce a regular output file.", 65);
+    }
+    if (packaging.format === "zip") {
+      const file = await open(archive, "r");
+      try {
+        const header = Buffer.alloc(4);
+        const { bytesRead } = await file.read(header, 0, header.length, 0);
+        if (bytesRead !== 4 || !header.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
+          throw new CliError("Portable ZIP output has an invalid ZIP signature.", 66);
+        }
+      } finally {
+        await file.close();
+      }
     }
     await copyFile(archive, output, constants.COPYFILE_EXCL);
   } finally {
