@@ -37,7 +37,10 @@ export async function assembleReleaseOutput(directory: string, target: unknown):
   }
   if (packaging.product) {
     const names = resolvePackagingNames(packaging);
-    if (recipe.output !== names.archive || (packaging.type === "portable" && recipe.launcher !== names.launcher)) {
+    if (
+      recipe.output !== names.archive ||
+      (packaging.type === "portable" && recipe.launcher !== names.launcher)
+    ) {
       throw new CliError("Package recipe does not match central naming rules.", 65);
     }
   }
