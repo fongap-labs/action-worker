@@ -28,7 +28,7 @@ on:
         required: false
         type: string
       validation_only:
-        description: 只验证部署授权和凭据 Environment，不执行部署
+        description: Validate deployment authorization and credential Environment without deploying
         required: false
         type: boolean
         default: false
@@ -341,7 +341,7 @@ jobs:
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
         run: node scripts/verify-deploy-credential-environment.ts
 
-      - name: 记录只读部署授权校验结果
+      - name: Report read-only deployment authorization result
         if: github.event_name == 'workflow_dispatch' && inputs.validation_only
         env:
           SOURCE_REPOSITORY: ${{ steps.source.outputs.source_repository }}
@@ -351,11 +351,11 @@ jobs:
         shell: bash
         run: |
           {
-            echo "## 部署授权只读校验"
-            printf '%s\n' "- 源仓库：${SOURCE_REPOSITORY}"
-            printf '%s\n' "- 产品：${SOURCE_PRODUCT:-单产品根目录}"
-            printf '%s\n' "- 目标环境：${SOURCE_ENVIRONMENT}"
-            printf '%s\n' "- 凭据环境：${CREDENTIAL_ENVIRONMENT}"
+            echo "## Read-only deployment authorization validation"
+            printf '%s\n' "- Source repository: ${SOURCE_REPOSITORY}"
+            printf '%s\n' "- Product: ${SOURCE_PRODUCT:-root product}"
+            printf '%s\n' "- Target environment: ${SOURCE_ENVIRONMENT}"
+            printf '%s\n' "- Credential Environment: ${CREDENTIAL_ENVIRONMENT}"
           } >> "${GITHUB_STEP_SUMMARY}"
 
   gateway_variables:

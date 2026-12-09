@@ -150,7 +150,7 @@ test("central deployment uses ops only for authorized credential read and record
   const gatewayVariables = workflow.jobs.gateway_variables;
   assert.ok(gatewayVariables);
   assert.deepEqual(workflow.on?.workflow_dispatch?.inputs?.validation_only, {
-    description: "只验证部署授权和凭据 Environment，不执行部署",
+    description: "Validate deployment authorization and credential Environment without deploying",
     required: false,
     type: "boolean",
     default: false,
@@ -196,7 +196,7 @@ test("central deployment uses ops only for authorized credential read and record
     AW_CONTROL_REPOSITORY: "${{ github.repository }}",
   });
   const validationSummary = prepare.steps?.find(
-    (step) => step.name === "记录只读部署授权校验结果"
+    (step) => step.name === "Report read-only deployment authorization result"
   );
   assert.ok(validationSummary);
   assert.equal(
