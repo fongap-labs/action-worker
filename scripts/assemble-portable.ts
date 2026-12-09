@@ -1,0 +1,79 @@
+import { cp, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parsePackagingTarget } from "./release-packaging-target.ts";
+import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
+
+async function assertRegularTree(path: string): Promise<void> {
+  const stat = await lstat(path);
+  if (stat.isDirectory()) {
+    for (const name of await readdir(path)) {
+      await assertRegularTree(join(path, name));
+    }
+  } else if (!stat.isFile()) {
+    throw new CliError("Portable package inputs must contain only regular files and directories.", 65);
+  }
+}
+
+function isWithin(parent: string, child: string): boolean {
+  const path = relative(parent, child);
+  return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+}
+
+export async function assemblePortable(
+  target: unknown,
+  inputs: { app: string; other: string; launcher: string; output: string }
+): Promise<void> {
+  const packaging = parsePackagingTarget(target);
+  if (packaging.type !== "portable") {
+    throw new CliError("Portable assembly requires a declared portable packaging target.", 65);
+  }
+  const app = resolve(inputs.app);
+  const other = resolve(inputs.other);
+  const launcher = resolve(inputs.launcher);
+  const output = resolve(inputs.output);
+  const name = basename(launcher);
+  if (
+    ["app", "data", "other"].includes(name.toLowerCase()) ||
+    (packaging.platform === "windows" && !name.toLowerCase().endsWith(".exe")) ||
+    (packaging.platform === "macos" && !name.endsWith(".app"))
+  ) {
+    throw new CliError("Portable launcher name conflicts with the required platform layout.", 65);
+  }
+  for (const input of [app, other, launcher]) {
+    if (isWithin(input, output) || isWithin(output, input)) {
+      throw new CliError("Portable package output must not overlap any source input.", 65);
+    }
+    await assertRegularTree(input);
+  }
+  if (
+    !(await lstat(app)).isDirectory() ||
+    !(await lstat(other)).isDirectory() ||
+    (packaging.platform === "macos"
+      ? !(await lstat(launcher)).isDirectory()
+      : !(await lstat(launcher)).isFile())
+  ) {
+    throw new CliError("Portable package inputs do not match the required directory and launcher types.", 65);
+  }
+  await mkdir(output);
+  try {
+    await cp(app, join(output, "App"), { recursive: true, errorOnExist: true, force: false });
+    await mkdir(join(output, "Data"));
+    await cp(other, join(output, "Other"), { recursive: true, errorOnExist: true, force: false });
+    await cp(launcher, join(output, name), { recursive: true, errorOnExist: true, force: false });
+  } catch (error) {
+    await rm(output, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function main(): Promise<void> {
+  const [targetPath, app, other, launcher, output] = process.argv.slice(2);
+  if (!targetPath || !app || !other || !launcher || !output) {
+    throw new CliError("Usage: assemble-portable.ts <target-json> <app> <other> <launcher> <output>", 64);
+  }
+  await assemblePortable(await readJson(targetPath), { app, other, launcher, output });
+}
+
+if (isMain(import.meta.url)) {
+  main().catch(handleError);
+}
