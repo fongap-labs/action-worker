@@ -35,12 +35,13 @@ node scripts/audit-deploy-secret-scope.ts \
   /path/to/pinned-source \
   fongap-labs/ai-gateway \
   production \
+  ai-gateway-ops \
   - \
   <full-40-character-source-sha> \
   /path/to/deploy-secret-names-only.json
 ```
 
-工具按当前中央 `policies/deploy-secrets.json` 和固定源码声明解析必需的 Secret/Variable 别名。由于真实 Variable 的值无须、也不得在名称审计中读取，离线解析阶段仅对政策批准的 Variable 名称使用内部占位符来恢复**名称绑定**；生产作业原有必需值验证不变，也不能用此工具的输出作为放行凭据。
+工具按当前中央 `policies/deploy-secrets.json` 和固定源码声明解析必需的 Secret/Variable 别名。将已通过部署预检解析出的 credential Environment 作为参数传入；本工具不会读取动态 grant 或 GitHub 环境配置。由于真实 Variable 的值无须、也不得在名称审计中读取，离线解析阶段仅对政策批准的 Variable 名称使用内部占位符来恢复**名称绑定**；生产作业原有必需值验证不变，也不能用此工具的输出作为放行凭据。
 
 只输出统计字段：必需 Secret 总数、别名数量、仓库级匹配、组织级匹配、**本次受保护 Environment 匹配**、仅其他 Environment 可见、完整清单缺失数量（或不完整清单中的未知数量）。不输出来源项目、Secret 名称、清单内容或任何值。固定返回 `status: UNVERIFIED`、`actual_secret_values_checked: false`、`runtime_injection_proven: false`、`deployment_success_proven: false`。
 

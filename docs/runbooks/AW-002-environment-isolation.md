@@ -4,12 +4,13 @@
 
 | 环境 | 用途 | 保护要求 |
 | --- | --- | --- |
-| `production` | AI Gateway、MCP Hub、Internal Vault 中 Server Edge 的正式部署 | 按产品中央密钥白名单，仅注入本次产品所需凭据；不得配置人工审批，以免阻断自动部署 |
-| `ai-gateway-ops` | AI Gateway 非敏感部署变量、运行时密钥盘点与更新 | 仅 main；配置必需审批人 |
-| `mcp-hub-ops` | MCP Hub 专属运维密钥与变量 | 仅运维用途，不登记 Deployment；审批规则按现有策略 |
+| `production` | 正式部署逻辑目标；Server Edge 当前也在此 Environment 读取凭据 | 只按产品 Secret 上限注入凭据；正式目标不配置人工审批，以免阻断自动部署 |
+| `ai-gateway-ops` | AI Gateway `production` 目标的专属凭据 Environment，含非敏感部署变量及隔离密钥 | 仅 main；配置必需审批人；不创建 GitHub Deployment 记录 |
+| `internal-vault-ops` | FongapCDN `production` 目标的专属凭据 Environment | 只由匹配的源仓库、产品和目标 grant 选中；不创建 GitHub Deployment 记录 |
+| `mcp-hub-ops` | MCP Hub `production` 目标的专属凭据 Environment | 不创建 GitHub Deployment 记录；允许分支列表保持现状并记录为生产部署验收阻塞 |
 | `admin-ops` | Action Worker 管理员操作 | 保持现有策略 |
 
-`ai-gateway-ops` 不是部署目标，不得加入 `policies/deploy-environments.json`，也不得写入 AI Gateway 的 `.github/deploy.json`。
+`ai-gateway-ops`、`internal-vault-ops` 和 `mcp-hub-ops` 是各自生产 grant 指向的凭据 Environment；逻辑目标仍在源仓库的部署清单中声明为 `production`。授权声明只写入 Action Worker Environment 内的非敏感 `AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS` Variable。
 
 ### 管理与生产部署记录隔离
 

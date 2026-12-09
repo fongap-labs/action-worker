@@ -4,7 +4,7 @@
 
 ## 中央控制合同
 
-1. `policies/deploy-environments.json` 决定每个源码仓库可使用的部署环境；未登记即拒绝。
+1. Action Worker 受保护 Environment 中的 `AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS` 按稳定源仓库 ID、产品和逻辑目标授权，并选择凭据 Environment；未唯一命中即拒绝。
 2. `policies/deploy-secrets.json` 决定每个源码仓库/环境可暴露的密钥名称；目标声明超出中央上限即失败即关闭。
 3. 保留名称拒绝前缀：`AW_`、`GITHUB_`、`RUNNER_`、`ACTIONS_`、`NODE_OPTIONS`、`GH_TOKEN`。
 4. 私有源码检出使用只读 `AW_CHECKOUT_TOKEN`；不得用 `AW_CONTROL_TOKEN` 或 `AW_ADMIN_TOKEN` 检出源码。

@@ -20,7 +20,6 @@ import {
   type ResolvedDeployManifest,
   resolveDeployManifest,
 } from "./deploy-manifest.ts";
-import { productPolicyKey } from "./deploy-policy-key.ts";
 import { GithubReader, getJsonString, isJsonRecord } from "./github-api.ts";
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
 import { discoverProducts, isProductName, selectProduct } from "./product-discovery.ts";
@@ -33,6 +32,10 @@ import {
   parseJson,
   readJson,
 } from "./runtime-command.ts";
+import {
+  discoverDeployCredentialEnvironment,
+  selectBetaDeployCredentialEnvironment,
+} from "./select-deploy-credential-environment.ts";
 
 export type DeployTrigger = "manual" | "push" | "schedule";
 
@@ -150,11 +153,18 @@ export function assertDeployTrigger(
 }
 
 async function main(): Promise<void> {
+  if (
+    process.env.GITHUB_ACTIONS !== "true" ||
+    process.env.GITHUB_REPOSITORY !== defaultControlRepository ||
+    process.env.GITHUB_REF !== "refs/heads/main"
+  ) {
+    throw new CliError("Deploy validation requires the trusted Action Worker main workflow.", 77);
+  }
+
   const [
     expectedAdapterRaw = "",
     requireDefaultHeadRaw = "true",
     runnerPolicyPath = "policies/runner.json",
-    environmentPolicyPath = "policies/deploy-environments.json",
   ] = process.argv.slice(2);
 
   if (
@@ -162,7 +172,7 @@ async function main(): Promise<void> {
     !["true", "false"].includes(requireDefaultHeadRaw)
   ) {
     throw new CliError(
-      "Usage: validate-deploy-source.ts <expected-adapter> <require-default-head> [runner-policy] [environment-policy]",
+      "Usage: validate-deploy-source.ts <expected-adapter> <require-default-head> [runner-policy]",
       64
     );
   }
@@ -233,20 +243,12 @@ async function main(): Promise<void> {
     branch === "dev"
       ? resolveBetaDeployTarget(readBetaDeployPolicy(), request.source_repository, product.name)
       : undefined;
-  const environmentPolicy =
-    branch === "dev"
-      ? {
-          schema_version: 1,
-          repositories: { [productPolicyKey(request.source_repository, product.name)]: ["beta"] },
-        }
-      : await readJson(environmentPolicyPath);
   const manifest = await resolveDeployManifest(
     request.source_repository,
     resolvedSha,
     parseJson(rawRepositoryPolicy, "AW_REPOSITORY_POLICY must be valid JSON.", 65),
     await readJson(runnerPolicyPath),
     reader,
-    environmentPolicy,
     { product: product.name, environment: request.environment ?? "" }
   );
   if (manifest.adapter !== expectedAdapter) {
@@ -257,6 +259,23 @@ async function main(): Promise<void> {
   }
   assertBranchDeployEnvironment(branch, manifest.environment);
   assertDeployTrigger(trigger, manifest);
+
+  const credentialSelection =
+    branch === "dev"
+      ? selectBetaDeployCredentialEnvironment(
+          readBetaDeployPolicy(),
+          request.source_repository,
+          product.name
+        )
+      : await discoverDeployCredentialEnvironment(
+          reader,
+          defaultControlRepository,
+          request.source_repository,
+          product.name,
+          manifest.environment,
+          token,
+          reader
+        );
 
   let writePr: number;
   if (branch === "dev") {
@@ -307,6 +326,8 @@ async function main(): Promise<void> {
     `runner_profile=${manifest.runner_profile}`,
     `runner_labels_json=${manifest.runner_labels_json}`,
     `environment=${manifest.environment}`,
+    `credential_environment=${credentialSelection.credential_environment}`,
+    `create_deployment=${credentialSelection.create_deployment}`,
     `entrypoint=${manifest.entrypoint}`,
   ]);
 

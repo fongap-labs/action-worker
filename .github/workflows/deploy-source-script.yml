@@ -71,8 +71,8 @@ jobs:
       product: ${{ steps.source.outputs.product }}
       product_directory: ${{ steps.source.outputs.product_directory }}
       trigger: ${{ steps.source.outputs.trigger }}
-      credential_environment: ${{ steps.credentials.outputs.credential_environment }}
-      create_deployment: ${{ steps.credentials.outputs.create_deployment }}
+      credential_environment: ${{ steps.source.outputs.credential_environment }}
+      create_deployment: ${{ steps.source.outputs.create_deployment }}
       validation_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
       control_sha: ${{ steps.control_revision.outputs.sha }}
 
@@ -318,28 +318,18 @@ jobs:
       - name: Validate deploy source
         id: source
         env:
-          AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+          AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           DEPLOY_REQUEST_JSON: ${{ steps.dispatch_request.outputs.request_json || steps.manual_request.outputs.request_json }}
-        run: node scripts/validate-deploy-source.ts source-script true policies/runner.json policies/deploy-environments.json
-
-      - name: Resolve approved credential Environment for deployment
-        id: credentials
-        env:
-          AW_SOURCE_TOKEN: ${{ steps.app_read.outputs.token }}
-          AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
-          DEPLOY_SOURCE_REPOSITORY: ${{ steps.source.outputs.source_repository }}
-          DEPLOY_PRODUCT: ${{ steps.source.outputs.product }}
-          DEPLOY_ENVIRONMENT: ${{ steps.source.outputs.environment }}
-        run: node scripts/select-deploy-credential-environment.ts
+        run: node scripts/validate-deploy-source.ts source-script true policies/runner.json
 
       # Refuse implicit GitHub Environment creation from a dynamic job name.
       # Read-only metadata check; reviewers of existing Environments still apply.
       - name: Verify credential Environment exists before deploy
         env:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
-          DEPLOY_CREDENTIAL_ENVIRONMENT: ${{ steps.credentials.outputs.credential_environment }}
+          DEPLOY_CREDENTIAL_ENVIRONMENT: ${{ steps.source.outputs.credential_environment }}
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
         run: node scripts/verify-deploy-credential-environment.ts
 
@@ -349,7 +339,7 @@ jobs:
           SOURCE_REPOSITORY: ${{ steps.source.outputs.source_repository }}
           SOURCE_PRODUCT: ${{ steps.source.outputs.product }}
           SOURCE_ENVIRONMENT: ${{ steps.source.outputs.environment }}
-          CREDENTIAL_ENVIRONMENT: ${{ steps.credentials.outputs.credential_environment }}
+          CREDENTIAL_ENVIRONMENT: ${{ steps.source.outputs.credential_environment }}
         shell: bash
         run: |
           {

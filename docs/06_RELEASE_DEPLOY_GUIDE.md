@@ -169,7 +169,7 @@ tag: dsh-ui-delta-v0.1.0-beta.2
 
 ## 5. 部署流程详解
 
-中央正式发布及部署入口必须验证实际默认分支为 `main`，生产部署只能选择 `production`。开发分支只允许手动 `beta` 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验真实 dev 写入及 CI 证据、当前 dev HEAD、源清单中的 beta 环境以及带人工审核的专属 `beta-…-ops` 凭据环境。Beta 不申请 main 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库已有能力及环境白名单继续生效。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
+中央正式发布及部署入口必须验证实际默认分支为 `main`，正式部署逻辑目标只能选择 `production`。开发分支只允许手动 `beta` 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验真实 dev 写入及 CI 证据、当前 dev HEAD、源清单中的 beta 环境以及带人工审核的专属 `beta-…-ops` 凭据环境。Beta 不申请 main 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库能力仍由 `repository-access.json` 限制；正式环境由 Action Worker Environment grant 唯一授权。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
 
 ```
 不可变源码
@@ -186,7 +186,7 @@ tag: dsh-ui-delta-v0.1.0-beta.2
 - 只有 `AW_REPOSITORY_POLICY` 中有 `deploy` 能力的仓库才会解析部署清单
 - 清单声明：`adapter`、`schema_version`、`root`、`entrypoint`、`runner_profile`、`ignore_docs_only`、`environments`
 - `production-deploy` 为抽象特权 Runner Profile，实际映射由中央 Runner 策略决定
-- 部署需中央策略 `deploy-secrets.json` / `deploy-environments.json` 授权；产品键 = `owner/name/product`（单产品为 `owner/name`）
+- 部署 Secret 名称由 `deploy-secrets.json` 按产品设上限；目标环境与凭据 Environment 由 Action Worker 受保护 Environment Variable `AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS` 按稳定仓库 ID、产品和目标环境授权。缺失或多重匹配时预检拒绝部署。
 
 ### 5.1 多产品部署
 
@@ -257,12 +257,12 @@ Action Worker
 Cloudflare Worker Secrets：保留 MCP Hub 业务运行时密钥
 ```
 
-- `mcp-hub-ops`：只供确需 MCP Hub 运维凭据的任务使用。当前通用部署工作流没有 MCP Hub 专属运维 Job，不得为了占用 Environment 而新增空 Job。
-- `production`：Action Worker 统一生产部署 Environment。MCP Hub 仅允许部署 Secret `CLOUDFLARE_API_TOKEN_SECONDARY`；`CLOUDFLARE_ACCOUNT_ID_SECONDARY` 是中央 Variable，不是运行时密钥。
+- `mcp-hub-ops`：通过 `AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS` 为 MCP Hub 的 `production` 逻辑目标提供专属凭据 Environment；它不是源清单中的逻辑目标。Environment 的允许分支列表当前保持原样，完整生产部署验收继续记录为阻塞。
+- `production`：逻辑生产目标与部分部署的凭据 Environment。按唯一 Environment grant，AI Gateway、MCP Hub、FongapCDN 可选择各自的 `*-ops` 凭据 Environment，Server Edge 当前使用 `production` 凭据 Environment。MCP Hub 部署 Secret `CLOUDFLARE_API_TOKEN_SECONDARY` 由其专属产品策略限定；`CLOUDFLARE_ACCOUNT_ID_SECONDARY` 是中央 Variable，不是运行时密钥。
 - MCP Hub 部署所需的普通 Variables 包括 `MCP_D1_ID`、`MCP_PUBLIC_URL`、`MCP_ACTIVE_ID`，以及现有的 `GMC_WRITE_MODE`、`GMC_CONTENT_MODE`、`MCP_OAUTH_TTL` 等可选配置；实际存放位置由运维人员核实。
 - `MCP_ADMIN_KEY`、`MCP_APPROVAL_KEY`、`MCP_COOKIE_KEY`、`MCP_KEYRING_JSON`、`MCP_INGEST_JWK`、`MCP_RUNTIME_KEY` 属于 Cloudflare Worker 业务运行时密钥，禁止从 GitHub 的部署 Job 转交。
 - `prepare` 与 `deploy` 之间只传源仓库、commit SHA、环境、入口、Runner、产品等非敏感元数据。Job 只绑定一个 Environment，不允许通过 artifacts、outputs、日志或命令参数传递密钥。
-- 该中央策略先于 MCP Hub 源仓库清单变更合并：旧 `mcp-hub-ops` 部署请求会因环境策略不匹配而拒绝；必须等 MCP Hub 后续独立 PR 更新清单与部署脚本后才能恢复部署，不得回退到旧密钥转交方式。
+- MCP Hub 的源清单使用逻辑目标 `production`，唯一 Environment grant 将凭据作业绑定到 `mcp-hub-ops`。直接把 `mcp-hub-ops` 写成逻辑目标时，manifest 与 grant 均不匹配，预检会拒绝；不得回退到旧密钥转交方式。
 - 部署凭据缺失即失败，不使用 Token 回退；部署时省略 Worker Secret 不能视为已经删除 Cloudflare 端的既存密钥。停用密钥须由运维人员显式删除并核验。
 - 尚须由运维人员核实 GitHub Environment Secrets/Variables 和 Cloudflare Secrets 的实际配置状态。本 PR 不读取或修改任何真实密钥，也不触发部署。
 
@@ -270,7 +270,7 @@ Cloudflare Worker Secrets：保留 MCP Hub 业务运行时密钥
 
 ### 组织部署凭据环境与逻辑生产目标分离
 
-受管源码的部署清单只声明逻辑目标（例如 `production`），Action Worker 中央 `policies/deploy-environments.json` 授权该源产品是否允许发布，`policies/deploy-credential-environments.json` 则可额外指定其唯一受保护凭据作业 Environment。未声明映射的部署仍使用原有 `production` Environment；特别授权的 FongapCDN 正式部署只在已有 `internal-vault-ops` 作业内解析并使用 `CLOUDFLARE_API_TOKEN_PRIMARY` 及非敏感 `CLOUDFLARE_ACCOUNT_ID_PRIMARY`，不读取通用任务执行器的 Secret，不通过 Job Outputs 或工件传递 Token。受保护运维 Job 不创建额外 Deployment 记录；实际发布成功后，独立的 `production` Job 创建相应 GitHub Deployment 审计记录，并不重新读取任何 Secret。此授权仅允许固定来源、产品、环境及中央白名单，不能由源码仓库自行声明或扩大，失败必须停止。项目业务代码与生产发布入口分离：原通用任务执行 Job 不因此获取运维 Token。
+受管源码的部署清单声明逻辑目标（例如 `production`）。部署预检读取 Action Worker 所有 Environment 的非敏感 `AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS`，按源仓库稳定 ID、产品及逻辑目标匹配唯一凭据 Environment；没有声明、匹配缺失、重复或 API 无法读取时都会停止。Environment grant 由 Action Worker 维护，源码仓库的 manifest 无法扩大授权。Beta 继续使用单独的 Beta 产品策略。`FongapCDN` 正式部署只在已有 `internal-vault-ops` 作业内解析并使用 `CLOUDFLARE_API_TOKEN_PRIMARY` 及非敏感 `CLOUDFLARE_ACCOUNT_ID_PRIMARY`，不读取通用任务执行器的 Secret，不通过 Job Outputs 或工件传递 Token。受保护运维 Job 不创建额外 Deployment 记录；实际发布成功后，独立的 `production` Job 创建相应 GitHub Deployment 审计记录，并不重新读取任何 Secret。项目业务代码与生产发布入口分离：原通用任务执行 Job 不因此获取运维 Token。
 
 ### 受保护任务运维变量消费
 

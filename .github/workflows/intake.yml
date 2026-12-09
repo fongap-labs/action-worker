@@ -776,6 +776,7 @@ jobs:
           permission-pull-requests: read
           permission-statuses: read
           permission-issues: read
+          permission-environments: read
 
       # This is an advisory reserve for deferrable scans, not a security or merge gate.
       # A failed quota query fails this job; only a valid low-budget verdict may defer work.

@@ -1,9 +1,4 @@
 import { parseCronSchedule } from "./cron-schedule.ts";
-import {
-  assertUniqueEnvironments,
-  isDeployPolicyKey,
-  productPolicyKey,
-} from "./deploy-policy-key.ts";
 import { decodeGithubContent, GithubReader, isJsonRecord } from "./github-api.ts";
 import {
   assertExactKeys,
@@ -290,50 +285,6 @@ export function parseDeployPlan(text: string, repository: string): DeployPlan {
   );
 }
 
-// Central authority over which environments a repository may deploy to. The target declares its
-// environment in its deploy manifest, but that is a request: it is honoured only when this policy
-// lists it, so a repository cannot name `production` (or another repository's environment) itself.
-// A product is keyed as "owner/name/product"; the repository key stays for the root layout.
-export type DeployEnvironmentPolicy = Record<string, readonly string[]>;
-
-export function parseDeployEnvironmentPolicy(value: unknown): DeployEnvironmentPolicy {
-  if (!isJsonRecord(value) || value.schema_version !== 1 || !isJsonRecord(value.repositories)) {
-    throw new CliError("Deploy environment policy is invalid.", 65);
-  }
-  const policy: Record<string, string[]> = {};
-  for (const [key, environments] of Object.entries(value.repositories)) {
-    if (
-      !isDeployPolicyKey(key) ||
-      !Array.isArray(environments) ||
-      environments.some((item) => typeof item !== "string" || !namePattern.test(item))
-    ) {
-      throw new CliError("Deploy environment policy entry is invalid.", 65);
-    }
-    policy[key] = [...(environments as string[])];
-  }
-  assertUniqueEnvironments(Object.entries(policy), "Deploy environment policy");
-  return policy;
-}
-
-export function assertDeployEnvironmentAllowed(
-  policy: DeployEnvironmentPolicy,
-  key: string,
-  environment: string
-): void {
-  const allowed = Object.hasOwn(policy, key) ? (policy[key] ?? []) : [];
-  if (!allowed.includes(environment)) {
-    // A product key has no fallback to the repository key, so the entry to add is spelled out.
-    const isProductKey = key.split("/").length === 3;
-    const hint = isProductKey
-      ? ` Add this to policies/deploy-environments.json: "repositories": { "${key}": ["${environment}"] }.`
-      : "";
-    throw new CliError(
-      `Deploy environment is not allowed for ${key}: ${environment}. Allowed: ${allowed.join(", ") || "none"}.${hint}`,
-      77
-    );
-  }
-}
-
 export type DeploySelection = {
   // The product directory name under projects/. Empty selects the root layout (.github/).
   product?: string;
@@ -390,7 +341,6 @@ export async function resolveDeployManifest(
   repositoryPolicyValue: unknown,
   runnerPolicyValue: unknown,
   reader: { get(path: string): Promise<unknown> },
-  environmentPolicyValue?: unknown,
   selection: DeploySelection = {}
 ): Promise<ResolvedDeployManifest> {
   if (!repositoryPattern.test(repository) || !shaPattern.test(sourceSha)) {
@@ -412,13 +362,6 @@ export async function resolveDeployManifest(
   const plan = parseDeployPlan(decodeDeployManifestContent(manifestResponse), repository);
   const environment = selectEnvironment(plan, selection.environment ?? "");
 
-  if (environmentPolicyValue !== undefined) {
-    assertDeployEnvironmentAllowed(
-      parseDeployEnvironmentPolicy(environmentPolicyValue),
-      productPolicyKey(repository, product),
-      environment.environment
-    );
-  }
   const runnerPolicy = parseRunnerPolicy(runnerPolicyValue);
   const resolvedRunner = resolveRunnerProfile(runnerPolicy, plan.runner_profile);
   if (resolvedRunner.profile.trust_domain !== "privileged") {
