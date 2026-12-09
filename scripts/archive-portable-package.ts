@@ -27,7 +27,9 @@ export async function archivePortable(
     const archiveArgument = relative(root, archive);
     if (packaging.format === "zip") {
       const archiveTool = process.platform === "win32" ? "tar" : "bsdtar";
-      await runCommand(archiveTool, ["--format=zip", "-cf", archiveArgument, "--", ...names], { cwd: root });
+      await runCommand(archiveTool, ["--format=zip", "-cf", archiveArgument, "--", ...names], {
+        cwd: root,
+      });
     } else {
       await runCommand("tar", ["-czf", archiveArgument, "--", ...names], { cwd: root });
     }
