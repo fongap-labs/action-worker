@@ -14,6 +14,9 @@
 ### 2026-12-09 阶段最新执行快照
 
 - 阶段验收仍为 0/6 完成；P0–P4 有部分进展，P5 尚未开始。以下逐项结果仍须通过各阶段完整验收，不能把已合并的单项改动等同于阶段完成。
+- 本轮 P1 提交草稿 PR [#2448](https://github.com/fongap-labs/action-worker/pull/2448)：中央 CI [48322330431](https://github.com/fongap-labs/action-worker/actions/runs/48322330431) 的安全、变更治理、静态分析、合同测试、私有沙箱、下游兼容及合并门禁全部通过。PR 尚未合并；未触发生产部署，旧映射继续保留为回退材料。
+- 本轮 P2 提交草稿 PR [#2449](https://github.com/fongap-labs/action-worker/pull/2449)：中央 CI [48324788861](https://github.com/fongap-labs/action-worker/actions/runs/48324788861) 的必需作业全部通过；OCR 下载改为有界请求与重试，新增的安装测试 7/7 通过。工作流收敛、恢复演练、全链路任务及性能基线仍未验收。
+- Action Worker 工作流只读扫描记录到 38 个工作流文件和 104 处显式作业权限声明；未发现未固定到 40 位 SHA 的 `uses` 引用。该静态扫描不代表全组织门禁或 Actions 用量验收。
 - Action Worker 当前 main 为 467eea0fcf207a4d626f705940fc60ae4647b30d。参数解析器 PR #2430 与动态凭据 Environment 发现 PR #2434 均已合并；#2434 的完整 CI run 48270375522（安全、变更治理、命名、静态分析、合同测试、真实私有沙箱、公开下游兼容、validate-merge 和自动合并）全部成功，合并提交为 `34e51a5d0a887a8f2fc56c874fdf49a3e1f2d161`。手动、自动与定时部署入口已接入基于稳定仓库 ID、产品和目标环境的动态发现，并继续与现行授权路由双重校验。四个 Environment 授权变量尚未写入，动态声明真实选路未验证；其他仓库能力与参数作用域迁移仍未完成.
 - 九个受管仓库均以 main 为默认分支；6 个公开仓库共有 27 条活动规则集。3 个私有仓库的分支保护 API 均返回 protected=false；GitHub Free 不支持私有仓库 Rulesets，平台强制保护能力存在缺口。软件门禁只是补偿，不宣称等价。
 - 55 个工作流文件在九个仓库各自固定 main 提交上全部读取。仓库分布为 Action Worker 38、AI Gateway 2、External Vault 1、Delta Suite 2、App Source 3、Internal Vault 4、Plugins 2、MCP Hub 1、Delta 2。工作流—事件关联数为 workflow_dispatch 15、push 20、workflow_run 6、schedule 9、repository_dispatch 14、workflow_call 6、pull_request 4、pull_request_target 11、merge_group 2；一个工作流可关联多个事件。Action Worker 有 5 个本地 reusable workflow 调用点。此前静态扫描记录 489 个 uses 引用，其中 339 个外部 Action 固定到完整 SHA、150 个为本地引用，未发现可变外部引用、write-all 或缺少 permissions 块。重复派发、死锁和轮询效率仍未完成动态追踪。
