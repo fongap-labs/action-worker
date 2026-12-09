@@ -12,8 +12,14 @@ export function resolvePhaseInvocation(
   stage: string,
   input: string[],
   inheritedEnv: NodeJS.ProcessEnv = process.env
-): { command: string; args: string[]; env: NodeJS.ProcessEnv } | null {
+): {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  packageNames?: Record<string, string>;
+} | null {
   const env = { ...inheritedEnv };
+  const packageNames: Record<string, string> = {};
   let offset = 0;
   if (input[0] === "--trusted-package-names") {
     if (stage !== "release-build" || input.length < packageNameKeys.length + 2) {
@@ -23,12 +29,20 @@ export function resolvePhaseInvocation(
       const value = input[i + 1];
       if (!value || !packageNamePattern.test(value)) return null;
       env[`AW_PACKAGE_${packageNameKeys[i]}`] = value;
+      const key = packageNameKeys[i];
+      if (!key) return null;
+      packageNames[key] = value;
     }
     offset = packageNameKeys.length + 1;
   }
   const command = input[offset];
   if (!command) return null;
-  return { command, args: input.slice(offset + 1), env };
+  return {
+    command,
+    args: input.slice(offset + 1),
+    env,
+    ...(offset > 0 ? { packageNames } : {}),
+  };
 }
 
 const wrapper = [
@@ -36,6 +50,14 @@ const wrapper = [
   "$PSNativeCommandUseErrorActionPreference = $false",
   "$invocation = $env:AW_DELTA_PHASE_INVOCATION | ConvertFrom-Json",
   "Remove-Item Env:AW_DELTA_PHASE_INVOCATION",
+  "$names = $invocation.packageNames",
+  "if ($null -ne $names) {",
+  "  foreach ($key in @('ARCHIVE', 'LAUNCHER', 'EXECUTABLE', 'CLI', 'COMMAND')) {",
+  "    $property = $names.PSObject.Properties[$key]",
+  "    if ($null -eq $property -or [string]$property.Value -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') { exit 64 }",
+  "    [System.Environment]::SetEnvironmentVariable(('AW_PACKAGE_' + $key), [string]$property.Value, 'Process')",
+  "  }",
+  "}",
   "$childArgs = @($invocation.args)",
   "& ([string]$invocation.command) @childArgs",
   "if ($null -eq $LASTEXITCODE) { exit 1 }",
@@ -100,7 +122,11 @@ async function main(): Promise<number> {
   if (!invocation) return 64;
   const env = {
     ...invocation.env,
-    [invocationVariable]: JSON.stringify({ command: invocation.command, args: invocation.args }),
+    [invocationVariable]: JSON.stringify({
+      command: invocation.command,
+      args: invocation.args,
+      ...(invocation.packageNames ? { packageNames: invocation.packageNames } : {}),
+    }),
   };
   return runBoundedCommand(
     stage,
