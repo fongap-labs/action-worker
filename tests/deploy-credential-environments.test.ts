@@ -139,7 +139,15 @@ test("central deployment uses ops only for authorized credential read and record
         needs?: string[];
         permissions?: Record<string, string>;
         outputs?: Record<string, string>;
-        steps?: Array<{ name?: string; run?: string; if?: string; env?: Record<string, string> }>;
+        steps?: Array<{
+          id?: string;
+          name?: string;
+          uses?: string;
+          run?: string;
+          if?: string;
+          env?: Record<string, string>;
+          with?: Record<string, string>;
+        }>;
       }
     >;
   };
@@ -147,8 +155,27 @@ test("central deployment uses ops only for authorized credential read and record
   const deploy = workflow.jobs.deploy;
   const record = workflow.jobs.record_production_deployment;
   assert.ok(prepare && deploy && record);
+  const mintAction = parse(readFileSync(".github/actions/mint-app-token/action.yml", "utf8")) as {
+    inputs?: Record<string, { required?: boolean }>;
+    runs?: { steps?: Array<{ with?: Record<string, string> }> };
+  };
+  assert.equal(mintAction.inputs?.["permission-environments"]?.required, false);
+  assert.equal(
+    mintAction.runs?.steps?.find((step) => step.with?.["permission-environments"] !== undefined)
+      ?.with?.["permission-environments"],
+    "${{ inputs.permission-environments }}"
+  );
   const gatewayVariables = workflow.jobs.gateway_variables;
   assert.ok(gatewayVariables);
+  const preflightToken = prepare.steps?.find(
+    (step) => step.name === "Mint cross-repository deploy preflight read token"
+  );
+  assert.equal(preflightToken?.id, "app_read");
+  assert.equal(preflightToken?.with?.["permission-environments"], "read");
+  assert.equal(
+    preflightToken?.with?.repositories,
+    "${{ format('{0},{1}', github.event.repository.name, steps.api_scope.outputs.repository_name) }}"
+  );
   assert.deepEqual(workflow.on?.workflow_dispatch?.inputs?.validation_only, {
     description: "Validate deployment authorization and credential Environment without deploying",
     required: false,
@@ -179,7 +206,7 @@ test("central deployment uses ops only for authorized credential read and record
   assert.equal(prepare.permissions?.actions, "read");
   assert.deepEqual(credentialStep?.env, {
     AW_SOURCE_TOKEN: "${{ steps.app_read.outputs.token }}",
-    AW_CONTROL_TOKEN: "${{ github.token }}",
+    AW_CONTROL_TOKEN: "${{ steps.app_read.outputs.token }}",
     DEPLOY_SOURCE_REPOSITORY: "${{ steps.source.outputs.source_repository }}",
     DEPLOY_PRODUCT: "${{ steps.source.outputs.product }}",
     DEPLOY_ENVIRONMENT: "${{ steps.source.outputs.environment }}",
@@ -193,7 +220,7 @@ test("central deployment uses ops only for authorized credential read and record
     "node scripts/verify-deploy-credential-environment.ts"
   );
   assert.deepEqual(prepare.steps?.[verifyAt!]?.env, {
-    GH_TOKEN: "${{ github.token }}",
+    GH_TOKEN: "${{ steps.app_read.outputs.token }}",
     DEPLOY_CREDENTIAL_ENVIRONMENT: "${{ steps.credentials.outputs.credential_environment }}",
     AW_CONTROL_REPOSITORY: "${{ github.repository }}",
   });
