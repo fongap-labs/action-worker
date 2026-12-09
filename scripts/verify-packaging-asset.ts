@@ -85,7 +85,8 @@ export async function verifyPackagingAsset(target: unknown, path: string): Promi
     if (
       (format === "apk" && !names.includes("AndroidManifest.xml")) ||
       (format === "aab" && !names.includes("base/manifest/AndroidManifest.xml")) ||
-      (format === "ipa" && !names.some((name) => /^Payload\/[^/]+\.app\/Info\.plist$/.test(name))) ||
+      (format === "ipa" &&
+        !names.some((name) => /^Payload\/[^/]+\.app\/Info\.plist$/.test(name))) ||
       (format === "tgz" && !names.includes("package/package.json"))
     ) {
       throw new CliError("Package archive is missing required native metadata.", 66);
