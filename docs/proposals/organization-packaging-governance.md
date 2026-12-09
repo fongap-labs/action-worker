@@ -10,13 +10,13 @@ action-worker 统一配置契约、平台矩阵、工具链、Runner、通用打
 
 | 类型 | 产物及要求 |
 | --- | --- |
-| portable | Windows ZIP、Linux TAR.GZ、macOS ZIP；统一便携布局 |
-| installer | EXE、DMG、DEB、AppImage、APK、AAB、IPA |
-| plugin | 仅 TGZ，复用 npm 原生产物；保留元数据、入口、依赖及兼容性 |
-| npm | npm 原生 TGZ；校验包内容及版本 |
-| container | OCI 镜像；声明平台、架构和摘要 |
-| worker | TAR.GZ 部署归档；打包与实际部署分离 |
-| cli | Windows ZIP、Linux 与 macOS TAR.GZ |
+| 便携包（`portable`） | Windows 使用 `ZIP`，Linux 使用 `TAR.GZ`，macOS 使用 `ZIP`；统一便携布局 |
+| 安装包（`installer`） | 支持 `EXE`、`DMG`、`DEB`、`AppImage`、`APK`、`AAB`、`IPA` 格式 |
+| 插件（`plugin`） | 仅 TGZ，复用 npm 原生产物；保留元数据、入口、依赖及兼容性 |
+| 软件包（`npm`） | npm 原生 TGZ；校验包内容及版本 |
+| 容器（`container`） | OCI 镜像；声明平台、架构和摘要 |
+| 部署归档（`worker`） | TAR.GZ 部署归档；打包与实际部署分离 |
+| 命令行工具（`cli`） | Windows 使用 `ZIP`，Linux 与 macOS 使用 `TAR.GZ` |
 
 保留七类打包类型及十一种独立格式。Android 支持通用架构，iOS 仅 ARM64，OCI 支持多架构声明。类型清单不等于已支持平台清单。未具备工具链、Runner 或测试证据的组合不得标记为可用。浏览器编译仍使用既有授权的自托管 Runner，其余优先免费 Runner。
 
@@ -26,10 +26,10 @@ action-worker 统一配置契约、平台矩阵、工具链、Runner、通用打
 
 ## 现有基础与迁移
 
-- contracts/release-build.json 已定义构建任务、Runner 配置、脚本、目标和资产；后续扩展前验证解析器与旧清单兼容。
-- scripts/package-release-build.ts 已执行资产名称匹配、哈希及发布清单和来源记录生成；继续复用。
-- release-app、release-tool、release-npm-auto 及部署工作流是现有入口；逐项审计并收敛通用逻辑。
-- delta-portable-preflight 与现有浏览器便携测试作为迁移输入，不能直接视为通用能力。
+- `contracts/release-build.json` 已定义构建任务、Runner 配置、脚本、目标和资产；后续扩展前验证解析器与旧清单兼容。
+- `scripts/package-release-build.ts` 已执行资产名称匹配、哈希及发布清单和来源记录生成；继续复用。
+- `release-app`、`release-tool`、`release-npm-auto` 及部署工作流是现有入口；逐项审计并收敛通用逻辑。
+- `delta-portable-preflight` 与现有浏览器便携测试作为迁移输入，不能直接视为通用能力。
 - 新配置须声明类型、平台、架构、格式及产品构建入口；具体字段由现有契约兼容性审计决定。产物命名统一且避免冲突；原生包管理器名称规则优先。
 
 ## 实施顺序及验收
