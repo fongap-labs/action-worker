@@ -23,7 +23,7 @@ const formats = {
     linux: ["oci"],
   },
   worker: {
-    any: ["zip", "tar.gz"],
+    any: ["tar.gz"],
   },
   cli: {
     windows: ["zip"],
