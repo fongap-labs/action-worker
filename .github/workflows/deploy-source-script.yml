@@ -144,6 +144,7 @@ jobs:
           owner: ${{ steps.api_scope.outputs.owner }}
           repositories: ${{ format('{0},{1}', github.event.repository.name, steps.api_scope.outputs.repository_name) }}
           permission-contents: read
+          permission-environments: read
           permission-actions: read
           permission-pull-requests: read
           permission-checks: read
@@ -327,7 +328,7 @@ jobs:
         id: credentials
         env:
           AW_SOURCE_TOKEN: ${{ steps.app_read.outputs.token }}
-          AW_CONTROL_TOKEN: ${{ github.token }}
+          AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           DEPLOY_SOURCE_REPOSITORY: ${{ steps.source.outputs.source_repository }}
           DEPLOY_PRODUCT: ${{ steps.source.outputs.product }}
           DEPLOY_ENVIRONMENT: ${{ steps.source.outputs.environment }}
@@ -337,7 +338,7 @@ jobs:
       # Read-only metadata check; reviewers of existing Environments still apply.
       - name: Verify credential Environment exists before deploy
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app_read.outputs.token }}
           DEPLOY_CREDENTIAL_ENVIRONMENT: ${{ steps.credentials.outputs.credential_environment }}
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
         run: node scripts/verify-deploy-credential-environment.ts

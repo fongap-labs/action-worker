@@ -23,6 +23,9 @@ inputs:
   permission-contents:
     description: Optional repository contents permission (read or write).
     required: false
+  permission-environments:
+    description: Optional repository Environments API permission (read or write).
+    required: false
   permission-issues:
     description: Optional issues API permission (read or write).
     required: false
@@ -58,6 +61,7 @@ runs:
         permission-actions: ${{ inputs.permission-actions }}
         permission-checks: ${{ inputs.permission-checks }}
         permission-contents: ${{ inputs.permission-contents }}
+        permission-environments: ${{ inputs.permission-environments }}
         permission-issues: ${{ inputs.permission-issues }}
         permission-pull-requests: ${{ inputs.permission-pull-requests }}
         permission-statuses: ${{ inputs.permission-statuses }}

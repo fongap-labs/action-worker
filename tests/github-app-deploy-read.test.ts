@@ -48,6 +48,7 @@ test("deploy preflight routes trusted reads by repository without exposing App s
       "permission-actions",
       "permission-checks",
       "permission-contents",
+      "permission-environments",
       "permission-issues",
       "permission-pull-requests",
       "permission-statuses",
