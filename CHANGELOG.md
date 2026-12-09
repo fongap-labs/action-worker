@@ -3,9 +3,11 @@
 
 ## [Unreleased]
 
+- 维护: 缩短组织治理记录摘要以满足长度门禁。
+
 - 修复: 转移 PR 合并后，核验签名准备证明、PR 与 HEAD 范围及开放引用，再按精确 SHA 的 force-with-lease 清理临时 staging 分支。
 
-- 维护: 记录 Action Worker #2416 运行时授权失败关闭修复及全套 CI 验证（[48200832150](https://github.com/fongap-labs/action-worker/actions/runs/48200832150)）；私有原生保护和 MCP Hub 部署阻塞维持现状。
+- 维护: 记录 #2416 授权失败关闭修复及全套 CI 通过；私有分支保护与 MCP Hub 部署仍受阻。
 
 - 维护: 记录 Delta MCP 合并后双平台验收及 Action Worker Actions 权限块静态盘点。
 
