@@ -4,6 +4,33 @@ import { spawn, spawnSync } from "node:child_process";
 const HEARTBEAT_MS = 60_000;
 const MAX_TIMEOUT_SECONDS = 3600;
 const invocationVariable = "AW_DELTA_PHASE_INVOCATION";
+const packageNameKeys = ["ARCHIVE", "LAUNCHER", "EXECUTABLE", "CLI", "COMMAND"] as const;
+const packageNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Pass nonsecret, centrally derived package names explicitly across the bounded process hop. */
+export function resolvePhaseInvocation(
+  stage: string,
+  input: string[],
+  inheritedEnv: NodeJS.ProcessEnv = process.env
+): { command: string; args: string[]; env: NodeJS.ProcessEnv } | null {
+  const env = { ...inheritedEnv };
+  let offset = 0;
+  if (input[0] === "--trusted-package-names") {
+    if (stage !== "release-build" || input.length < packageNameKeys.length + 2) {
+      return null;
+    }
+    for (let i = 0; i < packageNameKeys.length; i += 1) {
+      const value = input[i + 1];
+      if (!value || !packageNamePattern.test(value)) return null;
+      env[`AW_PACKAGE_${packageNameKeys[i]}`] = value;
+    }
+    offset = packageNameKeys.length + 1;
+  }
+  const command = input[offset];
+  if (!command) return null;
+  return { command, args: input.slice(offset + 1), env };
+}
+
 const wrapper = [
   "$ErrorActionPreference = 'Stop'",
   "$PSNativeCommandUseErrorActionPreference = $false",
@@ -57,20 +84,24 @@ export function runBoundedCommand(
 }
 
 async function main(): Promise<number> {
-  const [stage, seconds, command, ...args] = process.argv.slice(2);
+  const [stage, seconds, ...argv] = process.argv.slice(2);
   const timeout = Number(seconds);
   if (
     process.platform !== "win32" ||
     !stage ||
     !/^[a-z-]+$/.test(stage) ||
-    !command ||
     !Number.isInteger(timeout) ||
     timeout < 1 ||
     timeout > MAX_TIMEOUT_SECONDS
   ) {
     return 64;
   }
-  const env = { ...process.env, [invocationVariable]: JSON.stringify({ command, args }) };
+  const invocation = resolvePhaseInvocation(stage, argv);
+  if (!invocation) return 64;
+  const env = {
+    ...invocation.env,
+    [invocationVariable]: JSON.stringify({ command: invocation.command, args: invocation.args }),
+  };
   return runBoundedCommand(
     stage,
     "pwsh.exe",
