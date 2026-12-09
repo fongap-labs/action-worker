@@ -204,7 +204,6 @@ test("central deployment uses ops only for authorized credential read and record
   );
 });
 
-
 function dynamicCredentialReader(
   sourceRepository: string,
   variables: Readonly<Record<string, string | undefined>>
@@ -223,10 +222,7 @@ function dynamicCredentialReader(
       if (path === "repos/" + sourceRepository) {
         return { full_name: sourceRepository, id: repositoryIds[sourceRepository] };
       }
-      if (
-        path ===
-        "repos/fongap-labs/action-worker/environments?per_page=100&page=1"
-      ) {
+      if (path === "repos/fongap-labs/action-worker/environments?per_page=100&page=1") {
         return {
           total_count: environments.length,
           environments: environments.map((name) => ({ name })),

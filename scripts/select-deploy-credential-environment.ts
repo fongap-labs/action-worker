@@ -14,7 +14,6 @@ export type CredentialEnvironmentSelection = {
   create_deployment: boolean;
 };
 
-
 export type CredentialEnvironmentGrant = {
   repository_id: number;
   product: string;
@@ -75,7 +74,10 @@ export function parseCredentialEnvironmentGrantValue(value: string): CredentialE
     });
   }
   if (repositories.size > 1) {
-    throw new CliError("A credential Environment cannot authorize multiple source repositories.", 65);
+    throw new CliError(
+      "A credential Environment cannot authorize multiple source repositories.",
+      65
+    );
   }
   return grants;
 }
@@ -222,7 +224,6 @@ export async function discoverDeployCredentialEnvironment(
     create_deployment: credentialEnvironment === environment,
   };
 }
-
 
 /** Central policy cannot be supplied by an untrusted source repository. */
 export function selectDeployCredentialEnvironment(

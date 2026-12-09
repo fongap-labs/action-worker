@@ -192,7 +192,10 @@ test("protected credential owners are checked before unattended deployment dispa
       if (path === `repos/${controlRepository}/environments?per_page=100&page=1`) {
         return { total_count: 0, environments: [] };
       }
-      if (path === `repos/${controlRepository}/environments/internal-vault-ops/variables?per_page=100&page=1`) {
+      if (
+        path ===
+        `repos/${controlRepository}/environments/internal-vault-ops/variables?per_page=100&page=1`
+      ) {
         return { total_count: 0, variables: [] };
       }
       if (path === `repos/${controlRepository}/environments/internal-vault-ops`) {
@@ -366,20 +369,27 @@ test("dynamic credential discovery cannot replace the currently authorized route
       if (path === `repos/${controlRepository}/environments?per_page=100&page=1`) {
         return { total_count: 1, environments: [{ name: "production" }] };
       }
-      if (path === `repos/${controlRepository}/environments/production/variables?per_page=100&page=1`) {
+      if (
+        path ===
+        `repos/${controlRepository}/environments/production/variables?per_page=100&page=1`
+      ) {
         return {
           total_count: 1,
-          variables: [{
-            name: "AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS",
-            value: JSON.stringify({
-              schema_version: 1,
-              grants: [{
-                repository_id: 1376722122,
-                product: "FongapCDN",
-                environment: "production",
-              }],
-            }),
-          }],
+          variables: [
+            {
+              name: "AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS",
+              value: JSON.stringify({
+                schema_version: 1,
+                grants: [
+                  {
+                    repository_id: 1376722122,
+                    product: "FongapCDN",
+                    environment: "production",
+                  },
+                ],
+              }),
+            },
+          ],
         };
       }
       throw new Error("Unexpected dynamic authorization read: " + path);

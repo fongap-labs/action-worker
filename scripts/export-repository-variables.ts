@@ -22,9 +22,11 @@ function valueText(value: unknown): string {
 }
 
 function isReserved(name: string): boolean {
-  return /^(?:GITHUB_|RUNNER_|ACTIONS_)/.test(name) ||
+  return (
+    /^(?:GITHUB_|RUNNER_|ACTIONS_)/.test(name) ||
     name === "NODE_OPTIONS" ||
-    name.startsWith("AW_GOVERNANCE_");
+    name.startsWith("AW_GOVERNANCE_")
+  );
 }
 
 export function runtimeVariableValues(
@@ -209,7 +211,9 @@ async function main(): Promise<void> {
       );
   const runtimeVariables = runtimeVariableValues(sorted);
   const entries = variableEntries(runtimeVariables);
-  const aiAgentConfig = parseAiAgentConfig(isBeta ? "" : (runtimeVariables.AW_AI_AGENT_CONFIG ?? ""));
+  const aiAgentConfig = parseAiAgentConfig(
+    isBeta ? "" : (runtimeVariables.AW_AI_AGENT_CONFIG ?? "")
+  );
   const agentEntries = isBeta ? [] : aiAgentRuntimeEntries(aiAgentConfig);
   const repositoryNames = new Set(entries.map(([name]) => name));
   for (const [name] of agentEntries) {

@@ -218,10 +218,7 @@ export async function assertAutomaticCredentialEnvironment(
     environment,
     controlToken
   );
-  if (
-    dynamic &&
-    dynamic.credential_environment !== authorizedSelection.credential_environment
-  ) {
+  if (dynamic && dynamic.credential_environment !== authorizedSelection.credential_environment) {
     throw new CliError(
       "Dynamic credential Environment does not match the currently authorized route.",
       77

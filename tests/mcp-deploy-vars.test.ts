@@ -77,11 +77,10 @@ test("MCP Hub deploy cannot evaluate toJSON(vars) or export API Tokens as Variab
   assert.equal(Object.keys(mcp?.env ?? {}).length, 11);
 });
 
-
 test("governance-only deploy grant Variables never reach source runtime exports", () => {
   assert.deepEqual(
     runtimeVariableValues({
-      AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS: "{\"schema_version\":1,\"grants\":[]}",
+      AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS: '{"schema_version":1,"grants":[]}',
       AW_RUNTIME_MODE: "production",
     }),
     { AW_RUNTIME_MODE: "production" }
