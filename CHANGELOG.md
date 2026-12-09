@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: Windows 便携 ZIP 强制选择 ZIP 格式并校验文件头，拒绝 TAR 伪装 ZIP，补充发行归档格式回归。
+
 - 修复: Windows 便携 ZIP 使用归档目录作为工作目录，避免 tar 将盘符路径误判为远程归档，并补充真实 Windows 回归测试。
 
 - 修复: 部署预检使用仅限控制仓库与所选来源仓库的短期 App token 读取 Environment Variables，并增加权限合同回归。

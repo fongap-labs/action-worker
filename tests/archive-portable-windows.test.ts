@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,6 +24,14 @@ test("Windows ZIP archives work with drive-letter paths and named launcher", asy
       { type: "portable", platform: "windows", arch: "x64", format: "zip", product: "Delta" },
       { app, other, launcher, output: archive }
     );
+    const file = await open(archive, "r");
+    try {
+      const signature = Buffer.alloc(4);
+      await file.read(signature, 0, 4, 0);
+      assert.equal(signature.toString("hex"), "504b0304");
+    } finally {
+      await file.close();
+    }
     const result = spawnSync("tar.exe", ["-tf", archive], { encoding: "utf8", windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
     for (const name of ["App/Delta.exe", "App/Delta.cmd", "Delta.exe"]) {
