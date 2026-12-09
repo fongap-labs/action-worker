@@ -120,6 +120,12 @@ async function main(): Promise<number> {
   }
   const invocation = resolvePhaseInvocation(stage, argv);
   if (!invocation) return 64;
+  // A release build is already a native PowerShell executable invocation.
+  // Avoid a second shell and pass the validated environment directly to it.
+  if (invocation.packageNames) {
+    if (invocation.command.toLowerCase() !== "pwsh.exe") return 64;
+    return runBoundedCommand(stage, invocation.command, invocation.args, timeout * 1000, invocation.env);
+  }
   const env = {
     ...invocation.env,
     [invocationVariable]: JSON.stringify({
