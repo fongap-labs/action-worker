@@ -110,7 +110,10 @@ function variablesPath(binding: ParameterScopeBinding, page: number): string {
     "repos/" + encodeURIComponent(owner ?? "") + "/" + encodeURIComponent(repository ?? "");
   const path =
     binding.scope === "environment"
-      ? repositoryPath + "/environments/" + encodeURIComponent(binding.environment ?? "") + "/variables"
+      ? repositoryPath +
+        "/environments/" +
+        encodeURIComponent(binding.environment ?? "") +
+        "/variables"
       : repositoryPath + "/actions/variables";
   return path + "?per_page=" + VARIABLE_PAGE_SIZE + "&page=" + page;
 }
