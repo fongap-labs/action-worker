@@ -326,7 +326,8 @@ jobs:
       - name: Resolve approved credential Environment for deployment
         id: credentials
         env:
-          AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
+          AW_SOURCE_TOKEN: ${{ steps.app_read.outputs.token }}
+          AW_CONTROL_TOKEN: ${{ github.token }}
           DEPLOY_SOURCE_REPOSITORY: ${{ steps.source.outputs.source_repository }}
           DEPLOY_PRODUCT: ${{ steps.source.outputs.product }}
           DEPLOY_ENVIRONMENT: ${{ steps.source.outputs.environment }}
