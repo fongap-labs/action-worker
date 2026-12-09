@@ -35,8 +35,9 @@ test("the bridge tells Action Worker about every change it cannot see by itself"
   const template = await readFile(templateFile, "utf8");
   assert.match(
     template,
-    /pull_request_target:\n\s+types: \[opened, synchronize, reopened, closed\]/
+    /pull_request_target:\n\s+types: \[opened, synchronize, reopened, edited, closed\]/
   );
+  assert.match(template, /if: github\.event\.action != 'closed'/);
   assert.match(template, /push:\n\s+branches: \[main\]/);
   assert.ok(template.includes("workflow_run:"));
   assert.ok(template.includes('workflows: ["Private source CI"]'));
