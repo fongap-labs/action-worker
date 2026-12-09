@@ -127,7 +127,7 @@
                     "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": ["exe", "msi"]
+                    "enum": ["exe"]
                   }
                 }
               },
@@ -143,7 +143,7 @@
                     "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": ["appimage", "deb", "rpm"]
+                    "enum": ["appimage", "deb"]
                   }
                 }
               },
@@ -172,7 +172,7 @@
                     "const": "android"
                   },
                   "arch": {
-                    "enum": ["x64", "arm64"]
+                    "enum": ["x64", "arm64", "universal"]
                   },
                   "format": {
                     "enum": ["apk", "aab"]
@@ -188,7 +188,7 @@
                     "const": "ios"
                   },
                   "arch": {
-                    "enum": ["x64", "arm64"]
+                    "enum": ["arm64"]
                   },
                   "format": {
                     "enum": ["ipa"]
@@ -207,7 +207,7 @@
                     "enum": ["any"]
                   },
                   "format": {
-                    "enum": ["zip", "tar.gz"]
+                    "enum": ["tgz"]
                   }
                 }
               },
@@ -236,7 +236,7 @@
                     "const": "linux"
                   },
                   "arch": {
-                    "enum": ["x64", "arm64"]
+                    "enum": ["x64", "arm64", "multi"]
                   },
                   "format": {
                     "enum": ["oci"]
@@ -255,7 +255,7 @@
                     "enum": ["any"]
                   },
                   "format": {
-                    "enum": ["zip", "tar.gz"]
+                    "enum": ["tar.gz"]
                   }
                 }
               },
@@ -271,7 +271,7 @@
                     "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": ["zip", "exe"]
+                    "enum": ["zip"]
                   }
                 }
               },
@@ -287,7 +287,7 @@
                     "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": ["tar.gz", "binary"]
+                    "enum": ["tar.gz"]
                   }
                 }
               },
@@ -303,7 +303,7 @@
                     "enum": ["x64", "arm64", "universal"]
                   },
                   "format": {
-                    "enum": ["tar.gz", "binary"]
+                    "enum": ["tar.gz"]
                   }
                 }
               }

@@ -16,9 +16,7 @@ export async function verifyPackagingAsset(target: unknown, path: string): Promi
     tgz: ["1f8b08"],
     "tar.gz": ["1f8b08"],
     exe: ["4d5a"],
-    msi: ["d0cf11e0a1b11ae1"],
     deb: ["213c617263683e0a"],
-    rpm: ["edabeedb"],
     appimage: ["7f454c46"],
   };
   const expected = signatures[format];
