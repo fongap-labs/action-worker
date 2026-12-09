@@ -200,7 +200,7 @@ test("read-only organization audits use the shared repository policy context", a
   }
 });
 
-test("policy-reading jobs use the restricted governance environment", async () => {
+test("policy-reading jobs use scoped environments without admin-ops access", async () => {
   const intake = parse(await readFile(".github/workflows/intake.yml", "utf8")) as {
     jobs: Record<
       string,
@@ -213,6 +213,20 @@ test("policy-reading jobs use the restricted governance environment", async () =
   for (const name of ["pull-requests", "main-ci", "main-writes"]) {
     assert.deepEqual(intake.jobs[name]?.environment, {
       name: "admin-ops",
+      deployment: false,
+    });
+    assert.equal(intake.jobs[name]?.env?.AW_REPOSITORY_POLICY, "${{ vars.AW_REPOSITORY_POLICY }}");
+  }
+  for (const name of [
+    "dev-merge-audit",
+    "task-sources",
+    "task-schedules",
+    "deploy-schedules",
+    "skill-admissions",
+    "security-scans",
+  ]) {
+    assert.deepEqual(intake.jobs[name]?.environment, {
+      name: "governance-policy",
       deployment: false,
     });
     assert.equal(intake.jobs[name]?.env?.AW_REPOSITORY_POLICY, "${{ vars.AW_REPOSITORY_POLICY }}");
@@ -235,4 +249,31 @@ test("policy-reading jobs use the restricted governance environment", async () =
     centralCi.jobs.prepare?.env?.AW_REPOSITORY_POLICY,
     "${{ vars.AW_REPOSITORY_POLICY }}"
   );
+
+  for (const [path, jobName] of [
+    ["deploy-source-script.yml", "prepare"],
+    ["prune-stale-state.yml", "branches"],
+    ["recover-dev-write.yml", "recover"],
+    ["release-tool.yml", "sync"],
+    ["task-source-dispatch.yml", "dispatch"],
+  ] as const) {
+    const workflow = parse(await readFile(`.github/workflows/${path}`, "utf8")) as {
+      jobs: Record<
+        string,
+        {
+          environment?: { name?: string; deployment?: boolean };
+          env?: Record<string, string>;
+        }
+      >;
+    };
+    assert.deepEqual(workflow.jobs[jobName]?.environment, {
+      name: "governance-policy",
+      deployment: false,
+    });
+    assert.equal(
+      workflow.jobs[jobName]?.env?.AW_REPOSITORY_POLICY,
+      "${{ vars.AW_REPOSITORY_POLICY }}",
+      `${path}: ${jobName}`
+    );
+  }
 });

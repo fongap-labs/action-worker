@@ -23,6 +23,11 @@ concurrency:
 jobs:
   dispatch:
     name: Resolve and dispatch tasks
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
