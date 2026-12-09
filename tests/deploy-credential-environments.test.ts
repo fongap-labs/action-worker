@@ -176,8 +176,10 @@ test("central deployment uses ops only for authorized credential read and record
   assert.ok(validateAt !== undefined && credentialsAt !== undefined && credentialsAt > validateAt);
   const credentialStep = prepare.steps?.[credentialsAt!];
   assert.equal(credentialStep?.run, "node scripts/select-deploy-credential-environment.ts");
+  assert.equal(prepare.permissions?.actions, "read");
   assert.deepEqual(credentialStep?.env, {
-    AW_CONTROL_TOKEN: "${{ steps.app_read.outputs.token }}",
+    AW_SOURCE_TOKEN: "${{ steps.app_read.outputs.token }}",
+    AW_CONTROL_TOKEN: "${{ github.token }}",
     DEPLOY_SOURCE_REPOSITORY: "${{ steps.source.outputs.source_repository }}",
     DEPLOY_PRODUCT: "${{ steps.source.outputs.product }}",
     DEPLOY_ENVIRONMENT: "${{ steps.source.outputs.environment }}",
@@ -310,6 +312,50 @@ test("dynamic credential discovery matches stable repository, product, and envir
     create_deployment: false,
   });
   assert.ok(reader.calls.every((path) => !path.includes("/secrets")));
+});
+
+test("dynamic discovery uses separate source and control readers", async () => {
+  const sourceRepository = "fongap-labs/ai-gateway";
+  const sourceCalls: string[] = [];
+  const sourceReader = {
+    async get(path: string): Promise<unknown> {
+      sourceCalls.push(path);
+      if (path !== "repos/" + sourceRepository) {
+        throw new Error("Source reader must not read control Environment data.");
+      }
+      return { full_name: sourceRepository, id: 1376719316 };
+    },
+  };
+  const fixture = dynamicCredentialReader(sourceRepository, {
+    "ai-gateway-ops": grantsJson([
+      { repository_id: 1376719316, product: "", environment: "production" },
+    ]),
+  });
+  const controlReader = {
+    calls: fixture.calls,
+    async get(path: string): Promise<unknown> {
+      if (path === "repos/" + sourceRepository) {
+        throw new Error("Control reader must not read source identity.");
+      }
+      return await fixture.get(path);
+    },
+  };
+  const selected = await discoverDeployCredentialEnvironment(
+    sourceReader,
+    "fongap-labs/action-worker",
+    sourceRepository,
+    "",
+    "production",
+    "control-token",
+    controlReader
+  );
+  assert.deepEqual(selected, {
+    credential_environment: "ai-gateway-ops",
+    create_deployment: false,
+  });
+  assert.deepEqual(sourceCalls, ["repos/" + sourceRepository]);
+  assert.ok(controlReader.calls.every((path) => !path.includes(sourceRepository)));
+  assert.ok(controlReader.calls.every((path) => !path.includes("/secrets")));
 });
 
 test("dynamic discovery distinguishes products sharing one source repository", async () => {

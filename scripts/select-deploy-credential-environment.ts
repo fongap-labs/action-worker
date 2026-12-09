@@ -83,7 +83,7 @@ export function parseCredentialEnvironmentGrantValue(value: string): CredentialE
 }
 
 async function credentialEnvironmentNames(
-  reader: ContentReader,
+  controlReader: ContentReader,
   controlRepository: string
 ): Promise<string[]> {
   if (!repositoryPattern.test(controlRepository)) {
@@ -96,7 +96,7 @@ async function credentialEnvironmentNames(
   const names: string[] = [];
   const seen = new Set<string>();
   for (;;) {
-    const response = await reader.get(
+    const response = await controlReader.get(
       endpoint + "?per_page=" + environmentPageSize + "&page=" + page
     );
     if (
@@ -146,12 +146,13 @@ async function credentialEnvironmentNames(
  * API failures and partial/ambiguous registries fail closed.
  */
 export async function discoverDeployCredentialEnvironment(
-  reader: ContentReader,
+  sourceReader: ContentReader,
   controlRepository: string,
   sourceRepository: string,
   product: string,
   environment: string,
-  token: string
+  controlToken: string,
+  controlReader: ContentReader = sourceReader
 ): Promise<CredentialEnvironmentSelection | undefined> {
   if (
     !repositoryPattern.test(sourceRepository) ||
@@ -159,13 +160,13 @@ export async function discoverDeployCredentialEnvironment(
     typeof product !== "string" ||
     (product !== "" && !productPattern.test(product)) ||
     !environmentPattern.test(environment) ||
-    typeof token !== "string" ||
-    token.trim() === ""
+    typeof controlToken !== "string" ||
+    controlToken.trim() === ""
   ) {
     throw new CliError("Dynamic deployment credential discovery input is invalid.", 65);
   }
 
-  const metadata = await reader.get("repos/" + sourceRepository);
+  const metadata = await sourceReader.get("repos/" + sourceRepository);
   if (
     !isJsonRecord(metadata) ||
     metadata.full_name !== sourceRepository ||
@@ -176,7 +177,7 @@ export async function discoverDeployCredentialEnvironment(
     throw new CliError("Deploy source repository identity cannot be verified.", 77);
   }
 
-  const names = await credentialEnvironmentNames(reader, controlRepository);
+  const names = await credentialEnvironmentNames(controlReader, controlRepository);
   const matching: string[] = [];
   let hasRegistryDeclaration = false;
   for (const name of names) {
@@ -190,8 +191,8 @@ export async function discoverDeployCredentialEnvironment(
         },
       ],
       [{ name: grantVariableName, type: "json" }],
-      token,
-      async (path) => reader.get(path)
+      controlToken,
+      async (path) => controlReader.get(path)
     );
     const value = getParameter(params, grantVariableName);
     if (value === undefined) continue;
@@ -316,16 +317,25 @@ async function main(): Promise<void> {
   );
   let dynamicSelection: CredentialEnvironmentSelection | undefined;
   if (environment !== "beta") {
-    const token = process.env.AW_CONTROL_TOKEN ?? "";
-    if (!token) throw new CliError("Dynamic deployment credential discovery token is missing.", 77);
-    const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
+    const sourceToken = process.env.AW_SOURCE_TOKEN ?? "";
+    const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
+    if (!sourceToken.trim()) {
+      throw new CliError("Dynamic deployment source identity token is missing.", 77);
+    }
+    if (!controlToken.trim()) {
+      throw new CliError("Dynamic deployment control Environment token is missing.", 77);
+    }
+    const apiUrl = process.env.GITHUB_API_URL ?? "https://api.github.com";
+    const sourceReader = new GithubReader(apiUrl, sourceToken);
+    const controlReader = new GithubReader(apiUrl, controlToken);
     dynamicSelection = await discoverDeployCredentialEnvironment(
-      reader,
+      sourceReader,
       process.env.GITHUB_REPOSITORY ?? "",
       sourceRepository,
       product,
       environment,
-      token
+      controlToken,
+      controlReader
     );
     if (
       dynamicSelection &&
