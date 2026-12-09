@@ -29,7 +29,9 @@ export function resolvePhaseInvocation(
       const value = input[i + 1];
       if (!value || !packageNamePattern.test(value)) return null;
       env[`AW_PACKAGE_${packageNameKeys[i]}`] = value;
-      packageNames[packageNameKeys[i]] = value;
+      const key = packageNameKeys[i];
+      if (!key) return null;
+      packageNames[key] = value;
     }
     offset = packageNameKeys.length + 1;
   }
