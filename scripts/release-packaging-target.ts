@@ -47,8 +47,11 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
   const entry = value as Record<string, unknown>;
   const { type, platform, arch, format, product } = entry;
   if (
-    Object.keys(entry).some((key) => !["type", "platform", "arch", "format", "product"].includes(key)) ||
-    (product !== undefined && (typeof product !== "string" || !/^[A-Za-z][A-Za-z0-9-]*$/.test(product))) ||
+    Object.keys(entry).some(
+      (key) => !["type", "platform", "arch", "format", "product"].includes(key)
+    ) ||
+    (product !== undefined &&
+      (typeof product !== "string" || !/^[A-Za-z][A-Za-z0-9-]*$/.test(product))) ||
     typeof type !== "string" ||
     !Object.hasOwn(formats, type) ||
     typeof platform !== "string" ||
@@ -67,7 +70,13 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
   ) {
     throw new CliError("Packaging target combination is invalid.", 65);
   }
-  return { type: type as keyof typeof formats, platform, arch, format, ...(typeof product === "string" ? { product } : {}) };
+  return {
+    type: type as keyof typeof formats,
+    platform,
+    arch,
+    format,
+    ...(typeof product === "string" ? { product } : {}),
+  };
 }
 
 export function resolvePackagingNames(target: unknown) {
