@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parseRunnerPolicy, resolveRunnerProfile } from "../scripts/runner-policy.ts";
 import {
+  assertPackagingRunner,
   parseReleaseBuildManifest,
   resolveReleaseBuildMatrix,
 } from "../scripts/validate-release-build-request.ts";
@@ -301,4 +302,26 @@ test("typed packaging is optional and rejects unsupported combinations", async (
       })
     );
   }
+});
+
+test("packaging runner preflight rejects incompatible and ambiguous operating systems", () => {
+  const target = { type: "installer", platform: "ios", arch: "arm64", format: "ipa" };
+  assert.doesNotThrow(() => assertPackagingRunner(target, ["macos-15"]));
+  for (const labels of [["windows-latest"], ["ubuntu-24.04"], ["custom"], ["macos-15", "linux"]]) {
+    assert.throws(() => assertPackagingRunner(target, labels), /operating system/);
+  }
+  const android = { type: "installer", platform: "android", arch: "arm64", format: "apk" };
+  for (const label of ["windows-latest", "ubuntu-24.04", "macos-15"]) {
+    assert.doesNotThrow(() => assertPackagingRunner(android, [label]));
+  }
+});
+
+test("release matrix rejects a mismatched resolved packaging runner", async () => {
+  const policy = parseRunnerPolicy(JSON.parse(await readFile("policies/runner.json", "utf8")));
+  const packaging = { type: "installer", platform: "macos", arch: "arm64", format: "dmg" };
+  const parsed = parseReleaseBuildManifest({
+    ...manifest,
+    builds: [{ ...manifest.builds[0], packaging }],
+  });
+  assert.throws(() => resolveReleaseBuildMatrix(parsed, policy), /operating system/);
 });

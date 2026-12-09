@@ -349,6 +349,28 @@ export async function verifyFollowPins(
   }
 }
 
+export function assertPackagingRunner(target: PackagingTarget, labels: string[]): void {
+  const systems = new Set(
+    labels.flatMap((label) => {
+      const name = label.toLowerCase();
+      if (/^windows(?:-|$)/.test(name)) return ["windows"];
+      if (/^(ubuntu-|linux(?:-|$))/.test(name)) return ["linux"];
+      if (/^macos(?:-|$)/.test(name)) return ["macos"];
+      return [];
+    })
+  );
+  const required = target.platform === "ios" ? "macos" : target.platform;
+  if (
+    systems.size !== 1 ||
+    (required !== "any" && required !== "android" && !systems.has(required))
+  ) {
+    throw new CliError(
+      "The resolved runner operating system does not match the packaging target.",
+      65
+    );
+  }
+}
+
 export function resolveReleaseBuildMatrix(
   manifest: ReleaseBuildManifest,
   runnerPolicy: RunnerPolicy
@@ -361,6 +383,10 @@ export function resolveReleaseBuildMatrix(
         77
       );
     }
+    const packaging = build.packaging ? parsePackagingTarget(build.packaging) : undefined;
+    if (packaging) {
+      assertPackagingRunner(packaging, resolved.profile.labels);
+    }
     return {
       id: build.id,
       runner_profile: resolved.name,
@@ -370,7 +396,7 @@ export function resolveReleaseBuildMatrix(
       script: build.script,
       attest_asset: build.attest_asset,
       acceptance_script: build.acceptance_script ?? "",
-      ...(build.packaging ? { packaging: parsePackagingTarget(build.packaging) } : {}),
+      ...(packaging ? { packaging } : {}),
     };
   });
 }
