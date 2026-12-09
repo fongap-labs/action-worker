@@ -11,7 +11,13 @@ import {
 } from "./branch-transfer-intent.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { type PrCiScope, readCurrentStagedTransferScope } from "./ci-scope-receipt.ts";
-import { getGithubJsonIfExists, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import {
+  getGithubJsonIfExists,
+  getJsonArray,
+  getJsonNumber,
+  getJsonString,
+  isJsonRecord,
+} from "./github-api.ts";
 import { isManagedTransferDirection, isStagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 import {
@@ -27,6 +33,19 @@ type Writer = (
   path: string,
   body?: unknown
 ) => Promise<unknown>;
+export type StagedTransferRefDeleter = (
+  repository: string,
+  ref: string,
+  headSha: string
+) => Promise<void>;
+export type StagedTransferRefCleanupResult =
+  | "deleted"
+  | "already-absent"
+  | "not-merged"
+  | "scope-mismatch"
+  | "head-changed"
+  | "open-pull-reference"
+  | "write-unavailable";
 type Publish = (
   sha: string,
   context: string,
@@ -116,6 +135,128 @@ export async function verifyStagedTransferProof(
     );
   }
   return { intent, createdAt, statuses };
+}
+
+async function hasOpenPullReference(
+  reader: JsonReader,
+  repository: string,
+  ref: string
+): Promise<boolean> {
+  for (let page = 1; page <= 10; page += 1) {
+    const pulls = getJsonArray(
+      await reader.get(`repos/${repository}/pulls?state=open&per_page=100&page=${page}`),
+      undefined,
+      75
+    );
+    for (const pull of pulls) {
+      if (!isJsonRecord(pull) || !isJsonRecord(pull.head) || !isJsonRecord(pull.base)) {
+        throw new CliError("Open pull request references could not be verified.", 75);
+      }
+      if (getJsonString(pull.head, "ref") === ref || getJsonString(pull.base, "ref") === ref) {
+        return true;
+      }
+    }
+    if (pulls.length < 100) return false;
+  }
+  throw new CliError("Open pull request reference scan exceeded its bound.", 75);
+}
+
+/** Remove only this run's merged, attested staging ref; managed source and target refs are excluded. */
+export async function cleanupMergedStagedTransferRef(
+  reader: JsonReader,
+  repository: string,
+  prNumber: number,
+  headSha: string,
+  ref: string,
+  targetBranch: string,
+  originalPrNumber: number,
+  originalHeadSha: string,
+  runId: number,
+  runUrl: string,
+  deleteRef?: StagedTransferRefDeleter
+): Promise<StagedTransferRefCleanupResult> {
+  if (
+    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
+    !Number.isSafeInteger(prNumber) ||
+    prNumber < 1 ||
+    !shaPattern.test(headSha) ||
+    !["main", "dev"].includes(targetBranch) ||
+    !Number.isSafeInteger(originalPrNumber) ||
+    originalPrNumber < 1 ||
+    originalPrNumber === prNumber ||
+    !shaPattern.test(originalHeadSha) ||
+    !Number.isSafeInteger(runId) ||
+    runId < 1
+  ) {
+    throw new CliError("Invalid staged transfer cleanup scope.", 65);
+  }
+  const prefix = `repos/${repository}`;
+  const pull = await reader.get(`${prefix}/pulls/${prNumber}`);
+  const mergeSha = getJsonString(pull, "merge_commit_sha");
+  if (
+    !isJsonRecord(pull) ||
+    pull.number !== prNumber ||
+    pull.state !== "closed" ||
+    pull.merged !== true ||
+    !getJsonString(pull, "merged_at") ||
+    !shaPattern.test(mergeSha)
+  ) {
+    return "not-merged";
+  }
+  if (
+    !isStagedTransferDirection(pull, repository) ||
+    getJsonString(pull.head, "ref") !== ref ||
+    getJsonString(pull.head, "sha") !== headSha ||
+    getJsonString(pull.base, "ref") !== targetBranch
+  ) {
+    return "scope-mismatch";
+  }
+
+  const commit = await reader.get(`${prefix}/git/commits/${headSha}`);
+  const intent = intentFromStageCommit(commit);
+  if (
+    intent.repository !== repository ||
+    intent.targetBranch !== targetBranch ||
+    intent.prNumber !== originalPrNumber ||
+    intent.sourceSha !== originalHeadSha ||
+    transferStageRef(intent, runId) !== ref
+  ) {
+    return "scope-mismatch";
+  }
+  verifyStageCommit(intent, headSha, commit);
+  await verifyIntentObjects(reader, intent);
+  const statuses = await reader.get(`${prefix}/commits/${headSha}/status`);
+  const proof = latestAttestedStatus(statuses, {
+    repository,
+    sha: headSha,
+    context: transferPreparationContext,
+  });
+  const createdAt = Date.parse(getJsonString(proof, "created_at"));
+  if (
+    proof?.state !== "success" ||
+    originalStatusDescription(proof) !== transferIntentDescription(intent) ||
+    getJsonString(proof, "target_url") !== runUrl ||
+    statusRunAttempt(proof) !== 1 ||
+    !Number.isFinite(createdAt)
+  ) {
+    throw new CliError("Merged staging ref lacks the current signed preparation proof.", 75);
+  }
+
+  const refPath = `${prefix}/git/ref/heads/${ref}`;
+  const currentRef = await getGithubJsonIfExists(refPath, (path) => reader.get(path));
+  if (currentRef === undefined) return "already-absent";
+  if (
+    !isJsonRecord(currentRef) ||
+    getJsonString(currentRef, "ref") !== `refs/heads/${ref}` ||
+    getJsonString(currentRef.object, "sha") !== headSha
+  ) {
+    return "head-changed";
+  }
+  if (await hasOpenPullReference(reader, repository, ref)) return "open-pull-reference";
+  if (!deleteRef) return "write-unavailable";
+
+  await deleteRef(repository, ref, headSha);
+  return "deleted";
 }
 
 /** The sole writer of the reserved staging namespace. No managed branch ref is updated. */

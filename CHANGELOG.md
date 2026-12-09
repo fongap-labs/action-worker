@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 转移 PR 合并后，核验签名准备证明、PR 与 HEAD 范围及开放引用，再按精确 SHA 的 force-with-lease 清理临时 staging 分支。
+
 - 维护: 记录 Action Worker #2416 仓库授权运行时失败关闭及全套 Linux CI 验证；私有原生保护和 MCP Hub 部署阻塞维持现状。
 
 - 维护: 记录 Delta MCP 合并后双平台验收及 Action Worker Actions 权限块静态盘点。
