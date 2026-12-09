@@ -10,7 +10,10 @@ async function assertRegularTree(path: string): Promise<void> {
       await assertRegularTree(join(path, name));
     }
   } else if (!stat.isFile()) {
-    throw new CliError("Portable package inputs must contain only regular files and directories.", 65);
+    throw new CliError(
+      "Portable package inputs must contain only regular files and directories.",
+      65
+    );
   }
 }
 
@@ -52,7 +55,10 @@ export async function assemblePortable(
       ? !(await lstat(launcher)).isDirectory()
       : !(await lstat(launcher)).isFile())
   ) {
-    throw new CliError("Portable package inputs do not match the required directory and launcher types.", 65);
+    throw new CliError(
+      "Portable package inputs do not match the required directory and launcher types.",
+      65
+    );
   }
   await mkdir(output);
   try {
@@ -69,7 +75,10 @@ export async function assemblePortable(
 async function main(): Promise<void> {
   const [targetPath, app, other, launcher, output] = process.argv.slice(2);
   if (!targetPath || !app || !other || !launcher || !output) {
-    throw new CliError("Usage: assemble-portable-package.ts <target-json> <app> <other> <launcher> <output>", 64);
+    throw new CliError(
+      "Usage: assemble-portable-package.ts <target-json> <app> <other> <launcher> <output>",
+      64
+    );
   }
   await assemblePortable(await readJson(targetPath), { app, other, launcher, output });
 }
