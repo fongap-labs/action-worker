@@ -123,6 +123,14 @@ test("credential routes fail closed for unauthorized policy edits and cross-owne
 
 test("central deployment uses ops only for authorized credential read and records production separately", () => {
   const workflow = parse(readFileSync(".github/workflows/deploy-source-script.yml", "utf8")) as {
+    on?: {
+      workflow_dispatch?: {
+        inputs?: Record<
+          string,
+          { description?: string; required?: boolean; type?: string; default?: boolean }
+        >;
+      };
+    };
     jobs: Record<
       string,
       {
@@ -131,7 +139,7 @@ test("central deployment uses ops only for authorized credential read and record
         needs?: string[];
         permissions?: Record<string, string>;
         outputs?: Record<string, string>;
-        steps?: Array<{ name?: string; run?: string; env?: Record<string, string> }>;
+        steps?: Array<{ name?: string; run?: string; if?: string; env?: Record<string, string> }>;
       }
     >;
   };
@@ -139,6 +147,20 @@ test("central deployment uses ops only for authorized credential read and record
   const deploy = workflow.jobs.deploy;
   const record = workflow.jobs.record_production_deployment;
   assert.ok(prepare && deploy && record);
+  const gatewayVariables = workflow.jobs.gateway_variables;
+  assert.ok(gatewayVariables);
+  assert.deepEqual(workflow.on?.workflow_dispatch?.inputs?.validation_only, {
+    description: "只验证部署授权和凭据 Environment，不执行部署",
+    required: false,
+    type: "boolean",
+    default: false,
+  });
+  assert.equal(
+    prepare.outputs?.validation_only,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}"
+  );
+  assert.match(gatewayVariables.if ?? "", /validation_only != 'true'/);
+  assert.match(deploy.if ?? "", /validation_only != 'true'/);
   assert.equal(
     prepare.outputs?.credential_environment,
     "${{ steps.credentials.outputs.credential_environment }}"
@@ -173,6 +195,25 @@ test("central deployment uses ops only for authorized credential read and record
     DEPLOY_CREDENTIAL_ENVIRONMENT: "${{ steps.credentials.outputs.credential_environment }}",
     AW_CONTROL_REPOSITORY: "${{ github.repository }}",
   });
+  const validationSummary = prepare.steps?.find(
+    (step) => step.name === "记录只读部署授权校验结果"
+  );
+  assert.ok(validationSummary);
+  assert.equal(
+    validationSummary?.if,
+    "github.event_name == 'workflow_dispatch' && inputs.validation_only"
+  );
+  assert.deepEqual(validationSummary?.env, {
+    SOURCE_REPOSITORY: "${{ steps.source.outputs.source_repository }}",
+    SOURCE_PRODUCT: "${{ steps.source.outputs.product }}",
+    SOURCE_ENVIRONMENT: "${{ steps.source.outputs.environment }}",
+    CREDENTIAL_ENVIRONMENT: "${{ steps.credentials.outputs.credential_environment }}",
+  });
+  assert.match(validationSummary?.run ?? "", /GITHUB_STEP_SUMMARY/);
+  assert.doesNotMatch(
+    JSON.stringify(validationSummary),
+    /secrets\.|AW_APP_PRIVATE_KEY|CLOUDFLARE_API_TOKEN/
+  );
   assert.doesNotMatch(JSON.stringify(prepare.steps?.[verifyAt!]), /secrets\.|AW_APP_PRIVATE_KEY/);
   assert.deepEqual(deploy.environment, {
     name: "${{ needs.prepare.outputs.credential_environment }}",
