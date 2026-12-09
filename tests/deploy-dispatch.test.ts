@@ -369,7 +369,9 @@ test("dynamic credential discovery cannot replace the currently authorized route
       if (path === `repos/${controlRepository}/environments?per_page=100&page=1`) {
         return { total_count: 1, environments: [{ name: "production" }] };
       }
-      if (path === `repos/${controlRepository}/environments/production/variables?per_page=100&page=1`) {
+      if (
+        path === `repos/${controlRepository}/environments/production/variables?per_page=100&page=1`
+      ) {
         return {
           total_count: 1,
           variables: [
