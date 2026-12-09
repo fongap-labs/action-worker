@@ -2,8 +2,9 @@ import { constants } from "node:fs";
 import { copyFile, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createReleaseArchive } from "./release-archive.ts";
 import { parsePackagingTarget } from "./release-packaging-target.ts";
-import { CliError, handleError, isMain, readJson, runCommand } from "./runtime-command.ts";
+import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
 
 async function assertPackageTree(path: string): Promise<void> {
   const stat = await lstat(path);
@@ -59,14 +60,9 @@ export async function packageDistribution(
   const workspace = await mkdtemp(join(tmpdir(), "distribution-"));
   try {
     const archive = join(workspace, `package.${format}`);
-    const args = stat.isDirectory()
-      ? ["-C", source, "--", "."]
-      : ["-C", dirname(source), "--", basename(source)];
-    if (format === "zip") {
-      await runCommand("bsdtar", ["-a", "-cf", archive, ...args]);
-    } else {
-      await runCommand("tar", ["-czf", archive, ...args]);
-    }
+    const cwd = stat.isDirectory() ? source : dirname(source);
+    const members = stat.isDirectory() ? ["."] : [basename(source)];
+    await createReleaseArchive(format, relative(cwd, archive), members, cwd);
     await copyFile(archive, destination, constants.COPYFILE_EXCL);
   } finally {
     await rm(workspace, { recursive: true, force: true });
