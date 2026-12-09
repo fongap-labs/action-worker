@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { test } from "node:test";
+import { parse } from "yaml";
 
 async function text(path: string): Promise<string> {
   return await readFile(path, "utf8");
@@ -109,15 +110,20 @@ test("repository permissions use the configured policy with a versioned migratio
     "audit-config-scope.yml",
     "authorize-branch-transfer.yml",
     "central-ci-dispatch.yml",
+    "cancel-pr-work.yml",
+    "ci-follow-up.yml",
+    "dependency-repair-dispatch.yml",
     "deploy-source-script.yml",
     "enroll-organization-repositories.yml",
     "handle-pr-dispatch.yml",
+    "handle-pr-review.yml",
     "handle-release-dispatch.yml",
     "handle-task-dispatch.yml",
     "intake.yml",
     "publication-key-verify.yml",
     "prune-stale-state.yml",
     "recover-dev-write.yml",
+    "release-app.yml",
     "release-tool.yml",
     "security-scan-dispatch.yml",
     "task-source-dispatch.yml",
@@ -136,6 +142,55 @@ test("repository permissions use the configured policy with a versioned migratio
     }
   }
   assert.ok(environmentVariableReferences > 0);
+});
+
+test("every policy-consuming workflow job binds the policy Environment", async () => {
+  type PolicyJob = {
+    environment?: string | { name?: string; deployment?: boolean };
+    env?: Record<string, string>;
+    steps?: Array<{ run?: string }>;
+  };
+  let policyJobCount = 0;
+  const workflows = (await readdir(".github/workflows")).filter((path) => path.endsWith(".yml"));
+
+  for (const path of workflows) {
+    const parsed = parse(await text(`.github/workflows/${path}`)) as {
+      jobs?: Record<string, PolicyJob>;
+    };
+    for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+      const commands = (job.steps ?? []).map((step) => step.run ?? "");
+      const consumesPolicy = commands.some(
+        (command) =>
+          command.includes("scripts/resolve-github-api-scope.ts") ||
+          command.includes("scripts/repository-policy.ts") ||
+          (command.includes("scripts/validate-pr-payload.ts") &&
+            command.includes("--pr-governance"))
+      );
+      if (!consumesPolicy) continue;
+
+      policyJobCount++;
+      const environmentName =
+        typeof job.environment === "string" ? job.environment : job.environment?.name;
+      assert.ok(
+        environmentName === "admin-ops" || environmentName === "governance-policy",
+        `${path}: ${jobName} must bind a policy Environment`
+      );
+      assert.equal(
+        job.env?.AW_REPOSITORY_POLICY,
+        "${{ vars.AW_REPOSITORY_POLICY }}",
+        `${path}: ${jobName} must inject the Environment policy variable`
+      );
+      if (environmentName === "governance-policy") {
+        assert.equal(
+          typeof job.environment === "object" && job.environment.deployment === false,
+          true,
+          `${path}: ${jobName} must not create a deployment record`
+        );
+      }
+    }
+  }
+
+  assert.ok(policyJobCount > 0);
 });
 
 test("governance files and TypeScript control entries exist", async () => {

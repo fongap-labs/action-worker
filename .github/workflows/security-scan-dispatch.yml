@@ -13,6 +13,11 @@ concurrency:
 
 jobs:
   prepare:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Prepare security scan
     runs-on: ubuntu-24.04
     timeout-minutes: 10

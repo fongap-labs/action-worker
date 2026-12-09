@@ -15,6 +15,11 @@ concurrency:
 
 jobs:
   release:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Release Governance
     if: github.event.client_payload.source_branch != 'dev'
     runs-on: ubuntu-24.04

@@ -33,6 +33,11 @@ concurrency:
 
 jobs:
   prepare:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Prepare release build
     runs-on: ubuntu-24.04
     # The request validation waits up to 20 minutes for the central CI verdict of the source.
@@ -474,6 +479,11 @@ jobs:
           subject-path: ${{ runner.temp }}/release-build/*
 
   package:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Package governed release
     needs:
       - prepare

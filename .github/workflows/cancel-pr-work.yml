@@ -8,6 +8,11 @@ permissions: {}
 
 jobs:
   validate:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Validate Cancellation Target
     runs-on: ubuntu-24.04
     timeout-minutes: 3

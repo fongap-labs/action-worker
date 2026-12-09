@@ -19,6 +19,11 @@ concurrency:
 
 jobs:
   route-legacy:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Route legacy PR notification
     # A v1 bridge hint without a branch or a head is not a dev authorization.
     if: ${{ github.event.client_payload.target_branch == null && github.event.client_payload.head_sha == null }}
@@ -161,6 +166,9 @@ jobs:
             '{ref:"main",inputs:{authorization_mode:"automatic-bootstrap-transfer",operation:"transfer",repository:$repository,source_sha:$source_sha,pr_number:$pr_number,confirm:"true",promotion_path:".github/workflows/notify-action-worker.yml",dispatch_request_id:$request_id,dispatch_run_id:$dispatch_run_id,dispatch_run_attempt:$dispatch_run_attempt}}' |
             gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/authorize-branch-transfer.yml/dispatches" --input -
   govern:
+    environment:
+      name: governance-policy
+      deployment: false
     needs: route-legacy
     if: ${{ !cancelled() && (needs.route-legacy.result == 'skipped' || (needs.route-legacy.result == 'success' && needs.route-legacy.outputs.wake_dev == 'false' && needs.route-legacy.outputs.wake_next == 'false' && needs.route-legacy.outputs.managed_head == 'false')) }}
     name: PR Governance
@@ -172,6 +180,7 @@ jobs:
       dev_approved: ${{ steps.dev_admission.outputs.admitted == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
       next_approved: ${{ steps.payload.outputs.target_branch == 'next' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.next_scope.outputs.receipt != '' && steps.cancellation.outputs.cancelled != 'true' }}
     env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
       AW_AI_AGENT_CONFIG: ${{ vars.AW_AI_AGENT_CONFIG }}
 
     steps:
@@ -715,6 +724,11 @@ jobs:
   # request a merge. Operational merge errors remain visible in this job but
   # must never invalidate previously signed CI/security approval of a PR head.
   auto-merge:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Automatic squash merge (operational)
     needs: govern
     if: ${{ !cancelled() && needs.govern.result == 'success' && (needs.govern.outputs.approved == 'true' || needs.govern.outputs.next_approved == 'true') }}
@@ -960,6 +974,11 @@ jobs:
   # accept that head. This job resolves such an unfinished status to a failure. It runs no pull
   # request code, only reads the pull request and writes the status.
   resolve-unfinished:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Resolve unfinished PR Governance
     needs: govern
     if: ${{ always() && (needs.govern.result == 'failure' || needs.govern.result == 'cancelled') }}
