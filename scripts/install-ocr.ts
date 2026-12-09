@@ -51,24 +51,80 @@ export async function verifyAsset(
   }
 }
 
-async function downloadFile(url: string, path: string): Promise<void> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      await writeFile(path, Buffer.from(await response.arrayBuffer()));
-      return;
-    } catch (error) {
-      lastError = error;
-      if (attempt < 3) {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
+export type DownloadFileOptions = {
+  fetcher?: typeof fetch;
+  wait?: (milliseconds: number) => Promise<void>;
+  timeoutMs?: number;
+};
+
+const downloadTimeoutMs = 30_000;
+const maxDownloadAttempts = 4;
+const maxDownloadRetryDelayMs = 8_000;
+const retryableDownloadStatuses = new Set([408, 429, 500, 502, 503, 504]);
+
+function downloadRetryDelayMs(response: Response | undefined, attempt: number): number {
+  const retryAfter = response?.headers.get("retry-after")?.trim();
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const requestedMs =
+      Number.isFinite(seconds) && seconds >= 0
+        ? seconds * 1000
+        : Date.parse(retryAfter) - Date.now();
+    if (Number.isFinite(requestedMs)) {
+      return Math.min(Math.max(0, requestedMs), maxDownloadRetryDelayMs);
     }
   }
-  throw lastError;
+  return Math.min(1000 * 2 ** attempt, maxDownloadRetryDelayMs);
+}
+
+export async function downloadFile(
+  url: string,
+  path: string,
+  options: DownloadFileOptions = {}
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? downloadTimeoutMs;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
+    throw new CliError("ERROR: invalid OCR download timeout.", 65);
+  }
+  const fetcher = options.fetcher ?? fetch;
+  const wait =
+    options.wait ??
+    ((milliseconds: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, milliseconds);
+      }));
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxDownloadAttempts; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetcher(url, { signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      lastError = error;
+      if (attempt + 1 === maxDownloadAttempts) break;
+      await wait(downloadRetryDelayMs(undefined, attempt));
+      continue;
+    }
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status}`);
+      if (!retryableDownloadStatuses.has(response.status)) throw error;
+      lastError = error;
+      if (attempt + 1 === maxDownloadAttempts) break;
+      await wait(downloadRetryDelayMs(response, attempt));
+      continue;
+    }
+    let content: Buffer;
+    try {
+      content = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      lastError = error;
+      if (attempt + 1 === maxDownloadAttempts) break;
+      await wait(downloadRetryDelayMs(undefined, attempt));
+      continue;
+    }
+    await writeFile(path, content);
+    return;
+  }
+  throw lastError ?? new Error("OCR download retry budget exhausted.");
 }
 
 async function main(): Promise<void> {
