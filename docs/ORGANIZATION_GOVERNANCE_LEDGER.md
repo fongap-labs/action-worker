@@ -84,7 +84,7 @@
 - 本台账 PR [#2414](https://github.com/fongap-labs/action-worker/pull/2414) 的治理基线提交 [3990470](https://github.com/fongap-labs/action-worker/commit/3990470ee7bb1bc1c72c77fefb7f379c41b310e6) 经文档 CI [48165060901](https://github.com/fongap-labs/action-worker/actions/runs/48165060901) 验证成功：安全、命名、变更治理和 `validate-merge` 通过；静态分析、合同测试、私有沙箱和下游兼容按文档快检计划跳过。PR 仍为草稿，自动合并跳过。
 
 
-## 2026-12-09 高信任触发器与私有 CI 版本复核
+## 二〇二六年十二月九日高信任触发器与私有持续集成版本复核
 
 - 复核了 5 个 `workflow_run` 与 11 个 `pull_request_target` 触发面（14 个文件，两个通知桥同时使用两类触发）。八个通知桥均不检出 PR 分支；Pull Request 事件只把仓库身份、PR 编号和提交 SHA 作为环境变量，再用 JSON 构造固定的 Action Worker `repository_dispatch`，目标提交状态权限仅限 `statuses:write`。Delta Suite 与 Internal Vault 的 `workflow_run` 桥还校验运行名中的 PR/base/head 标识，并通过 API 核对 PR 仍开放且 SHA 未变化后才派发；不执行上游源码。
 - Action Worker 的 `apply-repository-settings` 只接受成功、同仓库、main 分支的控制器运行；`resolve-dev-settings` 还要求已完成的可信 Intake，并仅选取其精确运行 URL 对应的签名 `Dev Write Guard` 结果。总控 `dev` 写审计只在同仓库 main 上的成功 `repository_dispatch` 合并发布及有效合并收据下继续；组织接入工作流对成功运行使用可信 main，不检出 PR 分支。实际 App 安装权限仍需结合平台设置另行核验。
@@ -118,7 +118,7 @@
 - Linux CI [48182893631](https://github.com/fongap-labs/action-worker/actions/runs/48182893631) 的安全、变更治理、命名、静态分析、合同测试、隔离沙箱、公开下游兼容和 `validate-merge` 全部通过。定向测试与 TypeScript/Biome 检查通过；Windows 本地全量 npm 测试仍受临时 Git、符号链接和系统 tar 限制。
 - PR 保持草稿，未合并；本次未修改 Environment、授权 grant 或生产部署设置。
 
-## 2026-12-09 组织级 Actions 设置复核
+## 二〇二六年十二月九日组织级自动化设置复核
 
 - 登录后的组织设置页面确认组织级 Actions Secrets 与 Variables 均为空；这是 UI 直接显示的结果，不是从此前 API 403 推断。页面说明当前计划下，组织级配置不能被私有仓库使用，因此私有参数与凭据继续留在仓库或受控 Environment 作用域。
 - 组织 Actions 策略覆盖全部仓库，允许 Actions 与 reusable workflows。55 个 workflow 文件的静态扫描记录 489 个 `uses:` 引用，其中 339 个外部 Action 已固定到完整 commit SHA、150 个为本地 Action 引用，未发现可变外部 Action 引用。基于此基线，已启用完整 SHA 固定要求；GitHub 返回 `Allowed actions policy updated.`。本次没有收窄 Action 来源范围。
@@ -140,7 +140,7 @@
 - main 上仍存在仓库/产品名称键控的 `policies/deploy-environments.json`、`policies/deploy-credential-environments.json` 与 `policies/task-execution-modes.json`。消费者位于 `dispatch-central-deploy.ts`、`dispatch-scheduled-deploys.ts`、`select-deploy-credential-environment.ts` 和 `validate-dispatch-payload.ts`。这些关系涉及部署授权、凭据环境和任务执行边界；必须先建立可信源声明与独立授权合同，再迁移，不能把名单直接搬到另一个中央 JSON/变量，也未在本轮改动。
 - P1 动态授权、环境及任务模式迁移仍未完成；当前发现与授权分离部分已具备，但新增常规仓库免改中央核心代码和不必要硬编码为零尚未验收。
 
-## 2026-12-09 PR #2409 合并后基线
+## 二〇二六年十二月九日第 2409 号合并后基线
 
 - PR #2409 于 00:44 UTC 合并；PR #2410 于 00:56 UTC 合并，当前 `main` 位于 `58ddad7ee6c2c7b2b83db060b264d9eb611c3635`。#2410 合并后的 CI [48200516545](https://github.com/fongap-labs/action-worker/actions/runs/48200516545)、主分支审计 [48200516542](https://github.com/fongap-labs/action-worker/actions/runs/48200516542) 和总控调度 [48200516571](https://github.com/fongap-labs/action-worker/actions/runs/48200516571) 均成功。
 - 组织治理台账草稿 #2414 已重新基于该最新 main 构建，仍保持 draft；尚无该新 head 的 Actions 运行，需取得并核验文档门禁后才更新 PR 状态。

@@ -277,3 +277,28 @@ test("release preflight rejects a privileged runner without weakening trust boun
   });
   assert.throws(() => resolveReleaseBuildMatrix(unsafeManifest, policy), /sandbox trust domain/);
 });
+
+test("typed packaging is optional and rejects unsupported combinations", async () => {
+  const policy = parseRunnerPolicy(JSON.parse(await readFile("policies/runner.json", "utf8")));
+  const packaging = { type: "portable", platform: "windows", arch: "x64", format: "zip" };
+  const parsed = parseReleaseBuildManifest({
+    ...manifest,
+    builds: [{ ...manifest.builds[0], packaging }],
+  });
+  assert.deepEqual(resolveReleaseBuildMatrix(parsed, policy)[0]?.packaging, packaging);
+  for (const invalid of [
+    { ...packaging, type: "unknown" },
+    { ...packaging, format: "dmg" },
+    { ...packaging, arch: "any" },
+    { ...packaging, platform: "linux" },
+    { ...packaging, extra: true },
+    null,
+  ]) {
+    assert.throws(() =>
+      parseReleaseBuildManifest({
+        ...manifest,
+        builds: [{ ...manifest.builds[0], packaging: invalid }],
+      })
+    );
+  }
+});

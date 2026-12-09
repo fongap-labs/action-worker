@@ -20,6 +20,7 @@ import {
   isRepositoryRelativePath,
   selectProduct,
 } from "./product-discovery.ts";
+import { type PackagingTarget, parsePackagingTarget } from "./release-packaging-target.ts";
 import {
   hasRepositoryCapability,
   readRepositoryPolicyText,
@@ -43,6 +44,7 @@ type BuildEntry = {
   /** Optional product-provided smoke/acceptance check, executed on the build platform. */
   acceptance_script?: string;
   setup_rust?: boolean;
+  packaging?: PackagingTarget;
   assets: string[];
   attest_asset: string;
 };
@@ -159,7 +161,7 @@ export function parseReleaseBuildManifest(value: unknown): ReleaseBuildManifest 
       !exactKeys(
         build,
         ["assets", "attest_asset", "id", "runner_profile", "script", "target"],
-        ["setup_rust", "acceptance_script"]
+        ["setup_rust", "acceptance_script", "packaging"]
       ) ||
       typeof build.id !== "string" ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(build.id) ||
@@ -183,6 +185,10 @@ export function parseReleaseBuildManifest(value: unknown): ReleaseBuildManifest 
       (build.attest_asset !== "" && !build.assets.includes(build.attest_asset))
     ) {
       throw new CliError("Release build matrix entry is invalid.", 65);
+    }
+
+    if (Object.hasOwn(build, "packaging")) {
+      parsePackagingTarget(build.packaging);
     }
 
     if (ids.has(build.id)) {
@@ -364,6 +370,7 @@ export function resolveReleaseBuildMatrix(
       script: build.script,
       attest_asset: build.attest_asset,
       acceptance_script: build.acceptance_script ?? "",
+      ...(build.packaging ? { packaging: parsePackagingTarget(build.packaging) } : {}),
     };
   });
 }

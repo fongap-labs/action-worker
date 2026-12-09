@@ -59,6 +59,253 @@
             "maxLength": 512,
             "pattern": "^(?:(?!.*\\.\\.)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)?[A-Za-z0-9._-]+\\.(?:ps1|mjs)$"
           },
+          "packaging": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "platform", "arch", "format"],
+            "oneOf": [
+              {
+                "properties": {
+                  "type": {
+                    "const": "portable"
+                  },
+                  "platform": {
+                    "const": "windows"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["zip"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "portable"
+                  },
+                  "platform": {
+                    "const": "linux"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["tar.gz"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "portable"
+                  },
+                  "platform": {
+                    "const": "macos"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64", "universal"]
+                  },
+                  "format": {
+                    "enum": ["zip"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "installer"
+                  },
+                  "platform": {
+                    "const": "windows"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["exe", "msi"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "installer"
+                  },
+                  "platform": {
+                    "const": "linux"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["appimage", "deb", "rpm"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "installer"
+                  },
+                  "platform": {
+                    "const": "macos"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64", "universal"]
+                  },
+                  "format": {
+                    "enum": ["dmg"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "installer"
+                  },
+                  "platform": {
+                    "const": "android"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["apk", "aab"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "installer"
+                  },
+                  "platform": {
+                    "const": "ios"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["ipa"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "plugin"
+                  },
+                  "platform": {
+                    "const": "any"
+                  },
+                  "arch": {
+                    "enum": ["any"]
+                  },
+                  "format": {
+                    "enum": ["zip", "tar.gz"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "npm"
+                  },
+                  "platform": {
+                    "const": "any"
+                  },
+                  "arch": {
+                    "enum": ["any"]
+                  },
+                  "format": {
+                    "enum": ["tgz"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "container"
+                  },
+                  "platform": {
+                    "const": "linux"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["oci"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "worker"
+                  },
+                  "platform": {
+                    "const": "any"
+                  },
+                  "arch": {
+                    "enum": ["any"]
+                  },
+                  "format": {
+                    "enum": ["zip", "tar.gz"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "cli"
+                  },
+                  "platform": {
+                    "const": "windows"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["zip", "exe"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "cli"
+                  },
+                  "platform": {
+                    "const": "linux"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64"]
+                  },
+                  "format": {
+                    "enum": ["tar.gz", "binary"]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "cli"
+                  },
+                  "platform": {
+                    "const": "macos"
+                  },
+                  "arch": {
+                    "enum": ["x64", "arm64", "universal"]
+                  },
+                  "format": {
+                    "enum": ["tar.gz", "binary"]
+                  }
+                }
+              }
+            ]
+          },
           "setup_rust": {
             "type": "boolean",
             "description": "Optional; defaults to true for legacy native builds."
