@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { packageDistribution } from "../scripts/stage-package-distribution.ts";
 import { runCommand } from "../scripts/runtime-command.ts";
+import { packageDistribution } from "../scripts/stage-package-distribution.ts";
 
 test("distribution staging preserves native assets and rejects mismatched formats", async () => {
   const root = await mkdtemp(join(tmpdir(), "distribution-test-"));
