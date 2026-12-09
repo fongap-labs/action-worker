@@ -354,6 +354,25 @@ jobs:
           fi
           node "$script" --target "$RELEASE_TARGET" --version "$RELEASE_VERSION" --output-dir "$RELEASE_OUTPUT_DIR"
 
+      - name: 检出中央打包工具
+        if: ${{ matrix.packaging != null }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: aw-release-assembly
+          persist-credentials: false
+
+      - name: 组装声明的发布包
+        if: ${{ matrix.packaging != null }}
+        shell: bash
+        env:
+          PACKAGING_TARGET: ${{ toJSON(matrix.packaging) }}
+        run: |
+          set -Eeuo pipefail
+          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/assemble-release-output.ts" \
+            "$RUNNER_TEMP/release-build" "$PACKAGING_TARGET"
+
       # Product-declared acceptance runs on the same unprivileged platform runner as its build.
       # Legacy products without acceptance_script keep their existing release behavior.
       - name: Run product acceptance (PowerShell)
@@ -415,16 +434,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.prepare.outputs.python_version }}
-
-      - name: 组装声明的发布包
-        if: ${{ matrix.packaging != null }}
-        shell: bash
-        env:
-          PACKAGING_TARGET: ${{ toJSON(matrix.packaging) }}
-        run: |
-          set -Eeuo pipefail
-          node "$GITHUB_WORKSPACE/aw-release-privacy/scripts/assemble-release-output.ts" \
-            "$RUNNER_TEMP/release-build" "$PACKAGING_TARGET"
 
       - name: Enforce build asset privacy before first upload
         shell: bash
