@@ -12,7 +12,7 @@ export async function resolvePortableLaunch(
   const other = join(root, "Other");
   for (const path of [app, data, other]) {
     if (!(await lstat(path)).isDirectory()) {
-      throw new CliError("Package directories must exist.", 65);
+      throw new CliError("The package must include the App, Data, and Other folders.", 65);
     }
   }
   if (!entry || isAbsolute(entry) || entry.split(/[\\/]/).some((part) => part === "..")) {
