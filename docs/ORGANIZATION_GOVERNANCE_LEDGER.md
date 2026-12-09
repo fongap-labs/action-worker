@@ -14,7 +14,7 @@
 ### 2026-12-09 阶段最新执行快照
 
 - 阶段验收仍为 0/6 完成；P0–P4 有部分进展，P5 尚未开始。以下逐项结果仍须通过各阶段完整验收，不能把已合并的单项改动等同于阶段完成。
-- Action Worker 当前 main 为 61e0892214135bbf2ea65456a7dd0ac4efb98224。PR #2430 已于 07:44 UTC 合并，提交 9734fcab981a83faff4b0df6b327cd112de23253；完整 CI run 48253831839 的安全、变更治理、命名、静态分析、合同测试、真实私有沙箱、公开下游兼容、validate-merge 和自动合并均成功。该改动修复中央变量解析器失败关闭，但目前尚无运行时消费者，P1 仍未完成。
+- Action Worker 当前 main 为 467eea0fcf207a4d626f705940fc60ae4647b30d。参数解析器 PR #2430 与动态凭据 Environment 发现 PR #2434 均已合并；#2434 的完整 CI run 48270375522（安全、变更治理、命名、静态分析、合同测试、真实私有沙箱、公开下游兼容、validate-merge 和自动合并）全部成功，合并提交为 `34e51a5d0a887a8f2fc56c874fdf49a3e1f2d161`。手动、自动与定时部署入口已接入基于稳定仓库 ID、产品和目标环境的动态发现，并继续与现行授权路由双重校验。四个 Environment 授权变量尚未写入，动态声明真实选路未验证；其他仓库能力与参数作用域迁移仍未完成.
 - 九个受管仓库均以 main 为默认分支；6 个公开仓库共有 27 条活动规则集。3 个私有仓库的分支保护 API 均返回 protected=false；GitHub Free 不支持私有仓库 Rulesets，平台强制保护能力存在缺口。软件门禁只是补偿，不宣称等价。
 - 55 个工作流文件在九个仓库各自固定 main 提交上全部读取。仓库分布为 Action Worker 38、AI Gateway 2、External Vault 1、Delta Suite 2、App Source 3、Internal Vault 4、Plugins 2、MCP Hub 1、Delta 2。工作流—事件关联数为 workflow_dispatch 15、push 20、workflow_run 6、schedule 9、repository_dispatch 14、workflow_call 6、pull_request 4、pull_request_target 11、merge_group 2；一个工作流可关联多个事件。Action Worker 有 5 个本地 reusable workflow 调用点。此前静态扫描记录 489 个 uses 引用，其中 339 个外部 Action 固定到完整 SHA、150 个为本地引用，未发现可变外部引用、write-all 或缺少 permissions 块。重复派发、死锁和轮询效率仍未完成动态追踪。
 - Actions Variables/Secrets 元数据：Action Worker 仓库级 5 个变量名、17 个 Secret 名称；其他 8 仓库各 0 个变量名、各 1 个 Secret 名称。Action Worker 六个 Environment 的变量/Secret 名称数分别为 admin-ops 3/3、ai-gateway-ops 21/15、governance-policy 1/0、internal-vault-ops 0/0、mcp-hub-ops 9/6、production 0/0。这里只公布计数，不公布 Secret 名称；没有读取 Secret 值。组织级 Variables/Secrets API 与仓库 Actions 权限 API 返回 403，不能据此推断为空或使用默认权限。此前登录 UI 观察到组织级列表为空，但本轮 UI 读取超时，需保留为历史证据。
@@ -40,7 +40,7 @@
 | 阶段 | 状态 | 仍缺的验收 |
 |---|---|---|
 | P0 全量审计 | 部分完成 | Actions 计费/额度、若干下游失败日志与组织权限 API 受限；工作流故障根因及基线覆盖仍需补齐。 |
-| P1 参数与动态发现 | 部分完成 | 解析器 PR #2430 已合并但尚未接入执行路径；仓库能力、Environment 和部署授权映射尚未迁移。 |
+| P1 参数与动态发现 | 部分完成 | 解析器 PR #2430 与动态发现 PR #2434 已合并，部署入口保留现行授权双校验及静态回退；四个 Environment 声明和实际动态选路验证尚未完成，仓库能力与其他参数迁移仍待完成。 |
 | P2 中央治理引擎 | 部分完成 | 38 个中央工作流的整体收敛、可靠性恢复演练和真实任务链路验收未完成。 |
 | P3 分支、CI、发布与部署 | 部分完成 | 发布、回滚、Runner 与私有仓库平台保护的完整实测未完成。 |
 | P4 全组织迁移 | 部分完成 | 公开/私有、跨仓库发布、特殊渠道与部署型服务仍缺完整代表性试点验收。 |
