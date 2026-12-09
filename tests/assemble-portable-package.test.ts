@@ -26,7 +26,9 @@ test("portable assembly creates an isolated layout and refuses to overwrite user
     await writeFile(join(output, "Data", "settings"), "user");
     await assert.rejects(() => assemblePortable(target, inputs));
     assert.equal(await readFile(join(output, "Data", "settings"), "utf8"), "user");
-    await assert.rejects(() => assemblePortable(target, { ...inputs, output: join(app, "nested") }));
+    await assert.rejects(() =>
+      assemblePortable(target, { ...inputs, output: join(app, "nested") })
+    );
     await assert.rejects(() => assemblePortable({ ...target, type: "cli" }, inputs));
   } finally {
     await rm(root, { recursive: true, force: true });
