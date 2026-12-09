@@ -627,6 +627,11 @@ jobs:
       app_private_key: ${{ needs.prepare.outputs.is_private == 'true' && secrets.AW_APP_PRIVATE_KEY || '' }}
 
   security:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Central CI / Security
     needs: prepare
     if: needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
@@ -825,6 +830,11 @@ jobs:
       app_private_key: ${{ needs.prepare.outputs.is_private == 'true' && secrets.AW_APP_PRIVATE_KEY || '' }}
 
   finalize:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Publish Central CI
     needs:
       - prepare
@@ -1118,6 +1128,11 @@ jobs:
   # author) never reaches finalize. Without this job the pending CI Evidence written by the
   # dispatcher stays pending and PR Governance waits until its CI timeout.
   prepare-failure:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Report Central CI Prepare Failure
     needs: prepare
     if: always() && needs.prepare.result == 'failure' && (github.event.action == 'run-central-ci' || github.event.action == 'run-central-ci-ref') && needs.prepare.outputs.owner != '' && needs.prepare.outputs.repository_name != '' && needs.prepare.outputs.head_sha != ''

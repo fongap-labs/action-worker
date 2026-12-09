@@ -13,6 +13,11 @@ concurrency:
 
 jobs:
   follow-up:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Independent CI follow-ups
     runs-on: ubuntu-24.04
     timeout-minutes: 20

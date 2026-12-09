@@ -127,6 +127,11 @@ jobs:
         run: node scripts/bootstrap-status-signing.ts
 
   resolve-managed:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&

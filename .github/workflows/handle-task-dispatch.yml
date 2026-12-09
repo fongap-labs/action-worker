@@ -20,6 +20,11 @@ concurrency:
 
 jobs:
   validate:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Validate dispatch request
     runs-on: ubuntu-24.04
     timeout-minutes: 30

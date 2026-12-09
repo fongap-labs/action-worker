@@ -13,6 +13,11 @@ concurrency:
 
 jobs:
   prepare:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Prepare dependency repair
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -256,6 +261,11 @@ jobs:
           retention-days: 1
 
   publish:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Publish dependency repair
     needs: [prepare, compute]
     if: needs.compute.outputs.changed == 'true'
@@ -346,6 +356,11 @@ jobs:
             "$GITHUB_WORKSPACE/target"
 
   finalize:
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Finalize dependency repair
     needs:
       - prepare
