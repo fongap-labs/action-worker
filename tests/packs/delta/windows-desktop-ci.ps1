@@ -9,6 +9,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $script:phasePackagingValues = @()
+$script:phasePackagingRequired = $false
 
 # Measure each required trusted phase without printing commands or target paths.
 function Invoke-Checked {
@@ -27,7 +28,10 @@ function Invoke-Checked {
       default { throw 'Unrecognized Delta Windows CI command phase.' }
     }
     $trustedArguments = @()
-    if ($script:stage -eq 'release-build' -and $script:phasePackagingValues.Count -eq 5) {
+    if ($script:stage -eq 'release-build' -and $script:phasePackagingRequired) {
+      if ($script:phasePackagingValues.Count -ne 5) {
+        throw 'Delta Windows CI requires five trusted package names at process handoff.'
+      }
       $trustedArguments = @('--trusted-package-names') + $script:phasePackagingValues
     }
     & node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-windows-phase.ts') $script:stage $timeoutSeconds @trustedArguments $Command @Arguments
@@ -109,6 +113,7 @@ try {
   }
   $packagingDeclaration = $windowsBuilds[0]['packaging']
   $usesCentralAssembly = $null -ne $packagingDeclaration
+  $script:phasePackagingRequired = $usesCentralAssembly
   if (-not $usesCentralAssembly -and $env:CENTRAL_CI_PR_NUMBER -ne '0') {
     throw 'Delta PR release manifest must declare central packaging.'
   }
