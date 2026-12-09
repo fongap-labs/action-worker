@@ -22,7 +22,17 @@ function valueText(value: unknown): string {
 }
 
 function isReserved(name: string): boolean {
-  return /^(?:GITHUB_|RUNNER_|ACTIONS_)/.test(name) || name === "NODE_OPTIONS";
+  return /^(?:GITHUB_|RUNNER_|ACTIONS_)/.test(name) ||
+    name === "NODE_OPTIONS" ||
+    name.startsWith("AW_GOVERNANCE_");
+}
+
+export function runtimeVariableValues(
+  value: Readonly<Record<string, string>>
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(value).filter(([name]) => !name.startsWith("AW_GOVERNANCE_"))
+  );
 }
 
 export function variableEntries(value: unknown): Array<[string, string]> {
@@ -197,8 +207,9 @@ async function main(): Promise<void> {
           : {},
         process.env.DEPLOY_CREDENTIAL_ENVIRONMENT
       );
-  const entries = variableEntries(sorted);
-  const aiAgentConfig = parseAiAgentConfig(isBeta ? "" : (sorted.AW_AI_AGENT_CONFIG ?? ""));
+  const runtimeVariables = runtimeVariableValues(sorted);
+  const entries = variableEntries(runtimeVariables);
+  const aiAgentConfig = parseAiAgentConfig(isBeta ? "" : (runtimeVariables.AW_AI_AGENT_CONFIG ?? ""));
   const agentEntries = isBeta ? [] : aiAgentRuntimeEntries(aiAgentConfig);
   const repositoryNames = new Set(entries.map(([name]) => name));
   for (const [name] of agentEntries) {
@@ -210,7 +221,7 @@ async function main(): Promise<void> {
     }
   }
   const snapshot = `${runnerTemp}/action-worker-repository-vars.json`;
-  await writeFile(snapshot, JSON.stringify(sorted), "utf8");
+  await writeFile(snapshot, JSON.stringify(runtimeVariables), "utf8");
   await chmod(snapshot, 0o600);
   let _count = 0;
   for (const [name, text] of [...entries, ...agentEntries]) {

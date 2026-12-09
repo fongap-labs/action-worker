@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { selectDeployCredentialEnvironment } from "../scripts/select-deploy-credential-environment.ts";
+import {
+  discoverDeployCredentialEnvironment,
+  parseCredentialEnvironmentGrantValue,
+  selectDeployCredentialEnvironment,
+} from "../scripts/select-deploy-credential-environment.ts";
 
 const routes = JSON.parse(readFileSync("policies/deploy-credential-environments.json", "utf8"));
 const grants = JSON.parse(readFileSync("policies/deploy-environments.json", "utf8"))
@@ -150,11 +154,12 @@ test("central deployment uses ops only for authorized credential read and record
   assert.ok(validateAt !== undefined && credentialsAt !== undefined && credentialsAt > validateAt);
   const credentialStep = prepare.steps?.[credentialsAt!];
   assert.equal(credentialStep?.run, "node scripts/select-deploy-credential-environment.ts");
-  assert.deepEqual(Object.keys(credentialStep?.env ?? {}).sort(), [
-    "DEPLOY_ENVIRONMENT",
-    "DEPLOY_PRODUCT",
-    "DEPLOY_SOURCE_REPOSITORY",
-  ]);
+  assert.deepEqual(credentialStep?.env, {
+    AW_CONTROL_TOKEN: "${{ steps.app_read.outputs.token }}",
+    DEPLOY_SOURCE_REPOSITORY: "${{ steps.source.outputs.source_repository }}",
+    DEPLOY_PRODUCT: "${{ steps.source.outputs.product }}",
+    DEPLOY_ENVIRONMENT: "${{ steps.source.outputs.environment }}",
+  });
   const verifyAt = prepare.steps?.findIndex(
     (step) => step.name === "Verify credential Environment exists before deploy"
   );
@@ -196,5 +201,171 @@ test("central deployment uses ops only for authorized credential read and record
   assert.doesNotMatch(
     JSON.stringify(record),
     /secrets\.|AW_DEPLOY_SECRET_|AW_ADMIN_TOKEN|CLOUDFLARE_API_TOKEN/
+  );
+});
+
+
+function dynamicCredentialReader(
+  sourceRepository: string,
+  variables: Readonly<Record<string, string | undefined>>
+) {
+  const calls: string[] = [];
+  const repositoryIds: Record<string, number> = {
+    "fongap-labs/ai-gateway": 1376719316,
+    "fongap-labs/internal-vault": 1376722122,
+    "fongap-labs/mcp-hub": 1445081851,
+  };
+  const environments = Object.keys(variables);
+  return {
+    calls,
+    async get(path: string): Promise<unknown> {
+      calls.push(path);
+      if (path === "repos/" + sourceRepository) {
+        return { full_name: sourceRepository, id: repositoryIds[sourceRepository] };
+      }
+      if (
+        path ===
+        "repos/fongap-labs/action-worker/environments?per_page=100&page=1"
+      ) {
+        return {
+          total_count: environments.length,
+          environments: environments.map((name) => ({ name })),
+        };
+      }
+      const match = path.match(/\/environments\/([^/]+)\/variables\?/);
+      if (match) {
+        const value = variables[decodeURIComponent(match[1] ?? "")];
+        return value === undefined
+          ? { total_count: 0, variables: [] }
+          : {
+              total_count: 1,
+              variables: [{ name: "AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS", value }],
+            };
+      }
+      throw new Error("Unexpected credential discovery request: " + path);
+    },
+  };
+}
+
+function grantsJson(
+  grants: Array<{ repository_id: number; product: string; environment: string }>
+): string {
+  return JSON.stringify({ schema_version: 1, grants });
+}
+
+test("dynamic credential discovery matches stable repository, product, and environment grants", async () => {
+  const reader = dynamicCredentialReader("fongap-labs/ai-gateway", {
+    "ai-gateway-ops": grantsJson([
+      { repository_id: 1376719316, product: "", environment: "production" },
+    ]),
+    "internal-vault-ops": undefined,
+  });
+  const selected = await discoverDeployCredentialEnvironment(
+    reader,
+    "fongap-labs/action-worker",
+    "fongap-labs/ai-gateway",
+    "",
+    "production",
+    "read-token"
+  );
+  assert.deepEqual(selected, {
+    credential_environment: "ai-gateway-ops",
+    create_deployment: false,
+  });
+  assert.ok(reader.calls.every((path) => !path.includes("/secrets")));
+});
+
+test("dynamic discovery distinguishes products sharing one source repository", async () => {
+  const reader = dynamicCredentialReader("fongap-labs/internal-vault", {
+    "internal-vault-ops": grantsJson([
+      { repository_id: 1376722122, product: "FongapCDN", environment: "production" },
+    ]),
+    production: grantsJson([
+      { repository_id: 1376722122, product: "server-edge", environment: "production" },
+    ]),
+  });
+  const product = await discoverDeployCredentialEnvironment(
+    reader,
+    "fongap-labs/action-worker",
+    "fongap-labs/internal-vault",
+    "FongapCDN",
+    "production",
+    "read-token"
+  );
+  const root = await discoverDeployCredentialEnvironment(
+    reader,
+    "fongap-labs/action-worker",
+    "fongap-labs/internal-vault",
+    "server-edge",
+    "production",
+    "read-token"
+  );
+  assert.deepEqual(product, {
+    credential_environment: "internal-vault-ops",
+    create_deployment: false,
+  });
+  assert.deepEqual(root, {
+    credential_environment: "production",
+    create_deployment: true,
+  });
+});
+
+test("dynamic discovery fails closed for partial, ambiguous, invalid, or unreadable registries", async () => {
+  const grants = grantsJson([
+    { repository_id: 1376719316, product: "", environment: "production" },
+  ]);
+  await assert.rejects(
+    discoverDeployCredentialEnvironment(
+      dynamicCredentialReader("fongap-labs/mcp-hub", { "ai-gateway-ops": grants }),
+      "fongap-labs/action-worker",
+      "fongap-labs/mcp-hub",
+      "",
+      "production",
+      "read-token"
+    ),
+    /No dynamic credential Environment grant matches/
+  );
+  await assert.rejects(
+    discoverDeployCredentialEnvironment(
+      dynamicCredentialReader("fongap-labs/ai-gateway", {
+        "ai-gateway-ops": grants,
+        "ai-gateway-backup-ops": grants,
+      }),
+      "fongap-labs/action-worker",
+      "fongap-labs/ai-gateway",
+      "",
+      "production",
+      "read-token"
+    ),
+    /ambiguous/
+  );
+  assert.throws(
+    () =>
+      parseCredentialEnvironmentGrantValue(
+        JSON.stringify({
+          schema_version: 1,
+          grants: [
+            { repository_id: 1, product: "", environment: "production" },
+            { repository_id: 2, product: "", environment: "production" },
+          ],
+        })
+      ),
+    /multiple source repositories/
+  );
+  const unreadable = {
+    async get(): Promise<unknown> {
+      throw new Error("permission denied");
+    },
+  };
+  await assert.rejects(
+    discoverDeployCredentialEnvironment(
+      unreadable,
+      "fongap-labs/action-worker",
+      "fongap-labs/ai-gateway",
+      "",
+      "production",
+      "read-token"
+    ),
+    /permission denied/
   );
 });
