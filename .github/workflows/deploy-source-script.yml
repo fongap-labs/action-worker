@@ -40,6 +40,11 @@ concurrency:
 jobs:
   prepare:
     name: Validate source-script deploy request
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     # The source validation waits up to 20 minutes for the central CI verdict of the source.
     timeout-minutes: 30
