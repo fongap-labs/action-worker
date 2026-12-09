@@ -411,6 +411,11 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.event == 'repository_dispatch')
     name: Dev write audit
+    environment:
+      name: admin-ops
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -806,6 +811,11 @@ jobs:
   skill-admissions:
     if: github.event_name != 'workflow_run'
     name: CI-gated Skill admission continuation
+    environment:
+      name: admin-ops
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
