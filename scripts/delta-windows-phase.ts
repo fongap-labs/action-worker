@@ -52,7 +52,11 @@ const wrapper = [
   "if ($null -ne $names) {",
   "  foreach ($key in @('ARCHIVE', 'LAUNCHER', 'EXECUTABLE', 'CLI', 'COMMAND')) {",
   "    $property = $names.PSObject.Properties[$key]",
-  "    if ($null -eq $property -or [string]$property.Value -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}
+  "    if ($null -eq $property -or [string]$property.Value -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') { exit 64 }",
+  "    [System.Environment]::SetEnvironmentVariable(('AW_PACKAGE_' + $key), [string]$property.Value, 'Process')",
+  "  }",
+  "}",
+  "$childArgs = @($invocation.args)",
   "& ([string]$invocation.command) @childArgs",
   "if ($null -eq $LASTEXITCODE) { exit 1 }",
   "exit $LASTEXITCODE",
@@ -121,99 +125,6 @@ async function main(): Promise<number> {
       args: invocation.args,
       ...(invocation.packageNames ? { packageNames: invocation.packageNames } : {}),
     }),
-  };
-  return runBoundedCommand(
-    stage,
-    "pwsh.exe",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-EncodedCommand",
-      Buffer.from(wrapper, "utf16le").toString("base64"),
-    ],
-    timeout * 1000,
-    env
-  );
-}
-
-if (import.meta.main) {
-  main()
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch(() => {
-      process.exitCode = 1;
-    });
-}
-) { exit 64 }",
-  "    [System.Environment]::SetEnvironmentVariable(('AW_PACKAGE_' + $key), [string]$property.Value, 'Process')",
-  "  }",
-  "}",
-  "$childArgs = @($invocation.args)",
-  "& ([string]$invocation.command) @childArgs",
-  "if ($null -eq $LASTEXITCODE) { exit 1 }",
-  "exit $LASTEXITCODE",
-].join("\n");
-
-export function runBoundedCommand(
-  stage: string,
-  command: string,
-  args: string[],
-  timeoutMs: number,
-  env: NodeJS.ProcessEnv = process.env
-): Promise<number> {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { env, stdio: "inherit", windowsHide: true, shell: false });
-    const started = Date.now();
-    let isSettled = false;
-    const finish = (code: number) => {
-      if (isSettled) return;
-      isSettled = true;
-      clearTimeout(deadline);
-      clearInterval(heartbeat);
-      resolve(code);
-    };
-    const heartbeat = setInterval(() => {
-      console.log(
-        `Delta Windows CI heartbeat stage=${stage} elapsed_s=${Math.floor((Date.now() - started) / 1000)}`
-      );
-    }, HEARTBEAT_MS);
-    const deadline = setTimeout(() => {
-      if (child.pid !== undefined && process.platform === "win32") {
-        spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
-          timeout: 10_000,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-      }
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      child.unref();
-      console.error(`Delta Windows CI phase timeout stage=${stage}`);
-      finish(124);
-    }, timeoutMs);
-    child.once("error", () => finish(1));
-    child.once("exit", (code) => finish(code ?? 1));
-  });
-}
-
-async function main(): Promise<number> {
-  const [stage, seconds, ...argv] = process.argv.slice(2);
-  const timeout = Number(seconds);
-  if (
-    process.platform !== "win32" ||
-    !stage ||
-    !/^[a-z-]+$/.test(stage) ||
-    !Number.isInteger(timeout) ||
-    timeout < 1 ||
-    timeout > MAX_TIMEOUT_SECONDS
-  ) {
-    return 64;
-  }
-  const invocation = resolvePhaseInvocation(stage, argv);
-  if (!invocation) return 64;
-  const env = {
-    ...invocation.env,
-    [invocationVariable]: JSON.stringify({ command: invocation.command, args: invocation.args }),
   };
   return runBoundedCommand(
     stage,
