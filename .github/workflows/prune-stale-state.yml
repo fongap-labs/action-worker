@@ -27,6 +27,11 @@ concurrency:
 jobs:
   branches:
     name: Prune stale branches
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     if: ${{ github.event_name != 'schedule' || github.event.schedule == '31 5 * * *' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15

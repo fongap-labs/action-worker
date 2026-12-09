@@ -20,6 +20,11 @@ concurrency:
 jobs:
   sync:
     name: Sync verified tool release (${{ matrix.tool }})
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

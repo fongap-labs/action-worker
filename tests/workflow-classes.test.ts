@@ -398,7 +398,7 @@ test("only approved entry, diagnostics and private operations expose manual disp
         assert.deepEqual(approval.permissions, {});
         assert.equal(recovery.if, "github.ref == 'refs/heads/main' && inputs.confirm == true");
         assert.equal(recovery.needs, "authorize");
-        assert.equal(recovery.environment, undefined);
+        assert.deepEqual(recovery.environment, { name: "governance-policy", deployment: false });
         const manual = triggers.workflow_dispatch as {
           inputs: Record<
             string,

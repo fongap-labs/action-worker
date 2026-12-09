@@ -412,7 +412,7 @@ jobs:
       github.event.workflow_run.event == 'repository_dispatch')
     name: Dev write audit
     environment:
-      name: admin-ops
+      name: governance-policy
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
@@ -530,6 +530,11 @@ jobs:
     # Task-source changes arrive through repository_dispatch or periodic reconciliation.
     if: github.event_name != 'push' && github.event_name != 'workflow_run'
     name: Changed task projects
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -620,6 +625,11 @@ jobs:
   task-schedules:
     if: github.event_name != 'push' && github.event_name != 'workflow_run'
     name: Scheduled task projects
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -716,6 +726,11 @@ jobs:
   deploy-schedules:
     if: github.event_name != 'push' && github.event_name != 'workflow_run'
     name: Scheduled deploys
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -812,7 +827,7 @@ jobs:
     if: github.event_name != 'workflow_run'
     name: CI-gated Skill admission continuation
     environment:
-      name: admin-ops
+      name: governance-policy
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
@@ -937,6 +952,11 @@ jobs:
     # branches for newly published vulnerabilities. It dispatches without deduplication, so it runs
     # only on its own schedule and never on the heartbeat.
     if: github.event.schedule == '17 3 * * 1'
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

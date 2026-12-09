@@ -57,7 +57,7 @@ Action Worker
 
 Action Worker 不保留项目目录、不保留项目专属的测试映射，也不保留按仓库名分支的执行逻辑。
 
-具体的仓库名称不进入源码。仓库权限从一个仓库变量 `AW_REPOSITORY_POLICY` 读取；一个仓库可以被授予 `pr`、`task`、`release-source` 与 `release-target` 能力。
+具体的仓库名称不进入源码。仓库权限从运行时 Environment 变量 `AW_REPOSITORY_POLICY` 读取；一个仓库可以被授予 `pr`、`task`、`release-source` 与 `release-target` 能力。无需管理凭据的消费者从 `governance-policy` 读取非敏感参数；必须访问管理密钥的旧消费者暂时使用 `admin-ops` 中自动同步的副本。
 
 ## 3. 合并请求
 
