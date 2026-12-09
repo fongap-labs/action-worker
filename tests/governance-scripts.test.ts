@@ -450,6 +450,36 @@ test("engineering language uses English and keeps UI copy in localization resour
     engineeringLineViolation("src/router.ts", "// 修复路由"),
     "Engineering identifiers and comments must use English."
   );
+  // Language classifiers must not reject short, ASCII-only English diagnostics.
+  for (const message of [
+    "Package directories must exist.",
+    "Use a relative entry path.",
+    "Entry is outside App.",
+    "Entry must be a file.",
+    "Portable launch requires real package directories.",
+  ]) {
+    assert.equal(
+      engineeringLineViolation(
+        "scripts/resolve-portable-launch.ts",
+        `throw new CliError("${message}", 65);`
+      ),
+      null
+    );
+  }
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/resolve-portable-launch.ts",
+      'console.error("Package directories must exist.")'
+    ),
+    null
+  );
+  assert.equal(
+    engineeringLineViolation(
+      "scripts/resolve-portable-launch.ts",
+      'throw new CliError("Ce message décrit les paramètres du système.", 65);'
+    ),
+    "Logs, errors, and test descriptions must use English."
+  );
   assert.equal(
     engineeringLineViolation("src/router.ts", 'console.error("上游失败")'),
     "Logs, errors, and test descriptions must use English."
