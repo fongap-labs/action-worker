@@ -36,7 +36,10 @@ test("CI contract job reuses trusted lockfile-scoped npm cache", () => {
 
 test("npm cache does not replace any contract verification or install", () => {
   assert.match(contract, /run: npm ci/);
-  assert.match(contract, /run: npm test/);
+  assert.match(
+    contract,
+    /run: AW_REPOSITORY_POLICY="\$\(jq -ce '\.grants' policies\/repository-access\.json\)" npm test/
+  );
   assert.match(contract, /run: python3 tests\/test-source-naming\.py/);
   assert.doesNotMatch(contract, /cache-hit/);
   const aggregate = workflow.slice(workflow.indexOf("  validate-merge:"));
