@@ -476,7 +476,8 @@ async function main(): Promise<void> {
         deploy.product,
         deploy.environment,
         credentialRoutes,
-        environmentGrants
+        environmentGrants,
+        controlToken
       );
     }
     await dispatchWithReservation(

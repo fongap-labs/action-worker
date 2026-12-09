@@ -180,12 +180,29 @@ test("protected credential owners are checked before unattended deployment dispa
     schema_version: 1,
     repositories: { "fongap-labs/internal-vault/FongapCDN": ["production"] },
   };
-  const seen: string[] = [];
+  let environmentReadCount = 0;
   const reader = (protection_rules: unknown[]) => ({
     async get(path: string): Promise<unknown> {
-      seen.push(path);
-      assert.equal(path, `repos/${controlRepository}/environments/internal-vault-ops`);
-      return { protection_rules };
+      if (path === "repos/fongap-labs/internal-vault") {
+        return { full_name: "fongap-labs/internal-vault", id: 1376722122 };
+      }
+      if (path === "repos/fongap-labs/other") {
+        return { full_name: "fongap-labs/other", id: 2 };
+      }
+      if (path === `repos/${controlRepository}/environments?per_page=100&page=1`) {
+        return { total_count: 0, environments: [] };
+      }
+      if (
+        path ===
+        `repos/${controlRepository}/environments/internal-vault-ops/variables?per_page=100&page=1`
+      ) {
+        return { total_count: 0, variables: [] };
+      }
+      if (path === `repos/${controlRepository}/environments/internal-vault-ops`) {
+        environmentReadCount += 1;
+        return { protection_rules };
+      }
+      throw new Error("Unexpected credential policy read: " + path);
     },
   });
   await assertAutomaticCredentialEnvironment(
@@ -195,9 +212,10 @@ test("protected credential owners are checked before unattended deployment dispa
     "FongapCDN",
     "production",
     routes,
-    grants
+    grants,
+    "read-token"
   );
-  assert.equal(seen.length, 1);
+  assert.equal(environmentReadCount, 1);
   await assert.rejects(
     assertAutomaticCredentialEnvironment(
       reader([{ type: "required_reviewers" }]),
@@ -206,7 +224,8 @@ test("protected credential owners are checked before unattended deployment dispa
       "FongapCDN",
       "production",
       routes,
-      grants
+      grants,
+      "read-token"
     ),
     /Environment internal-vault-ops requires reviewers/
   );
@@ -218,7 +237,8 @@ test("protected credential owners are checked before unattended deployment dispa
       "OtherProject",
       "production",
       routes,
-      grants
+      grants,
+      "read-token"
     ),
     /not authorized/
   );
@@ -228,7 +248,7 @@ test("protected credential owners are checked before unattended deployment dispa
     repositories: { "fongap-labs/other": ["production"] },
   };
   const defaultRoutes = { schema_version: 1, routes: {} };
-  const calls = seen.length;
+  const reads = environmentReadCount;
   await assertAutomaticCredentialEnvironment(
     reader([]),
     controlRepository,
@@ -236,9 +256,10 @@ test("protected credential owners are checked before unattended deployment dispa
     "",
     "production",
     defaultRoutes,
-    defaultGrants
+    defaultGrants,
+    "read-token"
   );
-  assert.equal(seen.length, calls);
+  assert.equal(environmentReadCount, reads);
 });
 
 // A repository reader for the contents API: directories list their entries, files serve base64
@@ -336,6 +357,65 @@ test("a root manifest that is automatic targets the root product", async () => {
   assert.deepEqual(
     await automaticDeployTargets(reader, "fongap-labs/example", sha, controlRepository),
     [{ product: "", environment: "production" }]
+  );
+});
+
+test("dynamic credential discovery cannot replace the currently authorized route", async () => {
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path === "repos/fongap-labs/internal-vault") {
+        return { full_name: "fongap-labs/internal-vault", id: 1376722122 };
+      }
+      if (path === `repos/${controlRepository}/environments?per_page=100&page=1`) {
+        return { total_count: 1, environments: [{ name: "production" }] };
+      }
+      if (
+        path === `repos/${controlRepository}/environments/production/variables?per_page=100&page=1`
+      ) {
+        return {
+          total_count: 1,
+          variables: [
+            {
+              name: "AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS",
+              value: JSON.stringify({
+                schema_version: 1,
+                grants: [
+                  {
+                    repository_id: 1376722122,
+                    product: "FongapCDN",
+                    environment: "production",
+                  },
+                ],
+              }),
+            },
+          ],
+        };
+      }
+      throw new Error("Unexpected dynamic authorization read: " + path);
+    },
+  };
+  await assert.rejects(
+    assertAutomaticCredentialEnvironment(
+      reader,
+      controlRepository,
+      "fongap-labs/internal-vault",
+      "FongapCDN",
+      "production",
+      {
+        schema_version: 1,
+        routes: {
+          "fongap-labs/internal-vault/FongapCDN": { production: "internal-vault-ops" },
+        },
+      },
+      {
+        schema_version: 1,
+        repositories: {
+          "fongap-labs/internal-vault/FongapCDN": ["production"],
+        },
+      },
+      "read-token"
+    ),
+    /does not match the currently authorized route/
   );
 });
 

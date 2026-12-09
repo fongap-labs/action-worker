@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parse } from "yaml";
-import { scopedMcpHubVariables } from "../scripts/export-repository-variables.ts";
+import {
+  runtimeVariableValues,
+  scopedMcpHubVariables,
+} from "../scripts/export-repository-variables.ts";
 
 test("MCP Hub deploy receives only allowlisted nonsecret Variables", () => {
   const variables: Record<string, string> = scopedMcpHubVariables({
@@ -72,4 +75,14 @@ test("MCP Hub deploy cannot evaluate toJSON(vars) or export API Tokens as Variab
   assert.equal(mcp?.env?.AW_MCP_HUB_VAR_MCP_TOTP_SECRET, undefined);
   assert.equal(mcp?.run, "node control/scripts/export-repository-variables.ts");
   assert.equal(Object.keys(mcp?.env ?? {}).length, 11);
+});
+
+test("governance-only deploy grant Variables never reach source runtime exports", () => {
+  assert.deepEqual(
+    runtimeVariableValues({
+      AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS: '{"schema_version":1,"grants":[]}',
+      AW_RUNTIME_MODE: "production",
+    }),
+    { AW_RUNTIME_MODE: "production" }
+  );
 });

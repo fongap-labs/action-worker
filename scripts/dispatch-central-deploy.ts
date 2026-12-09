@@ -27,7 +27,10 @@ import {
   readJson,
   runText,
 } from "./runtime-command.ts";
-import { selectDeployCredentialEnvironment } from "./select-deploy-credential-environment.ts";
+import {
+  discoverDeployCredentialEnvironment,
+  selectDeployCredentialEnvironment,
+} from "./select-deploy-credential-environment.ts";
 
 type DeployAdapterPolicy = {
   event_type: string;
@@ -197,15 +200,31 @@ export async function assertAutomaticCredentialEnvironment(
   product: string,
   environment: string,
   routes: unknown,
-  grants: unknown
+  grants: unknown,
+  controlToken: string
 ): Promise<void> {
-  const selected = selectDeployCredentialEnvironment(
+  const authorizedSelection = selectDeployCredentialEnvironment(
     routes,
     parseDeployEnvironmentPolicy(grants),
     sourceRepository,
     product,
     environment
   );
+  const dynamic = await discoverDeployCredentialEnvironment(
+    reader,
+    controlRepository,
+    sourceRepository,
+    product,
+    environment,
+    controlToken
+  );
+  if (dynamic && dynamic.credential_environment !== authorizedSelection.credential_environment) {
+    throw new CliError(
+      "Dynamic credential Environment does not match the currently authorized route.",
+      77
+    );
+  }
+  const selected = dynamic ?? authorizedSelection;
   if (selected.credential_environment !== environment) {
     await assertNoRequiredReviewers(reader, controlRepository, selected.credential_environment);
   }
@@ -396,7 +415,8 @@ async function main(): Promise<void> {
       target.product,
       target.environment,
       credentialRoutes,
-      environmentGrants
+      environmentGrants,
+      controlToken
     );
     const eventType = deployEventType(policy, manifest.adapter);
     const requestId = [
