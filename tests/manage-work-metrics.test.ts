@@ -2,8 +2,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   metricIncrementForWorkflow,
+  metricsPullRequestBody,
   updateMetricsChangelog,
 } from "../scripts/manage-work-metrics.ts";
+
+test("automated metrics pull request body uses Chinese governance prose", () => {
+  const body = metricsPullRequestBody({
+    dispatch: "192",
+    prGovernance: "4062",
+    aiReview: "118",
+    gate: "2679",
+    releaseGovernance: "113",
+  });
+
+  assert.equal(
+    body,
+    [
+      "已核验并汇总本次工作指标。",
+      "",
+      "- 任务分发：192",
+      "- PR 治理：4062",
+      "- AI 审查：118",
+      "- 门禁：2679",
+      "- 发布治理：113",
+    ].join("\n")
+  );
+  assert.ok(
+    body
+      .split("\n")
+      .filter(Boolean)
+      .every((line) => /\p{Script=Han}/u.test(line))
+  );
+});
 
 test("work metrics increment every completed governance surface", () => {
   assert.deepEqual(metricIncrementForWorkflow("自动 · 任务分发"), {

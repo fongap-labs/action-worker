@@ -43,6 +43,24 @@ export function metricIncrementForWorkflow(
   throw new CliError(`::error::Unsupported workflow_run source: ${workflow}`, 65);
 }
 
+export function metricsPullRequestBody(metrics: {
+  dispatch: string;
+  prGovernance: string;
+  aiReview: string;
+  gate: string;
+  releaseGovernance: string;
+}): string {
+  return [
+    "已核验并汇总本次工作指标。",
+    "",
+    `- 任务分发：${metrics.dispatch}`,
+    `- PR 治理：${metrics.prGovernance}`,
+    `- AI 审查：${metrics.aiReview}`,
+    `- 门禁：${metrics.gate}`,
+    `- 发布治理：${metrics.releaseGovernance}`,
+  ].join("\n");
+}
+
 export function updateMetricsChangelog(content: string, timestamp: string): string {
   if (
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(timestamp) ||
@@ -151,15 +169,13 @@ async function createPull(): Promise<void> {
   const token = requireEnv("GH_TOKEN");
   const repository = requireEnv("GITHUB_REPOSITORY");
   const branch = requireEnv("BRANCH");
-  const body = [
-    "Verified work metrics.",
-    "",
-    `- Task Dispatch: ${process.env.DISPATCH ?? "0"}`,
-    `- PR Governance: ${process.env.PR_GOVERNANCE ?? "0"}`,
-    `- AI Review: ${process.env.AI_REVIEW ?? "0"}`,
-    `- Gate: ${process.env.GATE ?? "0"}`,
-    `- Release Governance: ${process.env.RELEASE_GOVERNANCE ?? "0"}`,
-  ].join("\n");
+  const body = metricsPullRequestBody({
+    dispatch: process.env.DISPATCH ?? "0",
+    prGovernance: process.env.PR_GOVERNANCE ?? "0",
+    aiReview: process.env.AI_REVIEW ?? "0",
+    gate: process.env.GATE ?? "0",
+    releaseGovernance: process.env.RELEASE_GOVERNANCE ?? "0",
+  });
   const text = await runGithubCli(
     [
       "api",
