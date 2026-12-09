@@ -61,8 +61,11 @@
           },
           "packaging": {
             "type": "object",
-            "additionalProperties": false,
+            "unevaluatedProperties": false,
             "required": ["type", "platform", "arch", "format"],
+            "properties": {
+              "product": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9-]*$" }
+            },
             "oneOf": [
               {
                 "properties": {

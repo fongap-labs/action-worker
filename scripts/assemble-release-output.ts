@@ -1,7 +1,7 @@
 import { lstat, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { archivePortable } from "./archive-portable-package.ts";
-import { parsePackagingTarget } from "./release-packaging-target.ts";
+import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
 import { packageDistribution } from "./stage-package-distribution.ts";
 
@@ -34,6 +34,12 @@ export async function assembleReleaseOutput(directory: string, target: unknown):
   const recipe = (await readJson(recipePath)) as Record<string, unknown>;
   if (!recipe || typeof recipe !== "object" || Array.isArray(recipe)) {
     throw new CliError("Invalid package recipe.", 65);
+  }
+  if (packaging.product) {
+    const names = resolvePackagingNames(packaging);
+    if (recipe.output !== names.archive || (packaging.type === "portable" && recipe.launcher !== names.launcher)) {
+      throw new CliError("Package recipe does not match central naming rules.", 65);
+    }
   }
   const output = member(root, recipe.output);
   if (packaging.type === "portable") {
