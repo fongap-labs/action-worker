@@ -26,9 +26,9 @@ export async function archivePortable(
     const names = (await readdir(root)).sort();
     if (packaging.format === "zip") {
       const archiveTool = process.platform === "win32" ? "tar" : "bsdtar";
-      await runCommand(archiveTool, ["-a", "-cf", archive, "-C", root, "--", ...names]);
+      await runCommand(archiveTool, ["-a", "-cf", archive, "--", ...names], { cwd: root });
     } else {
-      await runCommand("tar", ["-czf", archive, "-C", root, "--", ...names]);
+      await runCommand("tar", ["-czf", archive, "--", ...names], { cwd: root });
     }
     if (!(await lstat(archive)).isFile()) {
       throw new CliError("The archive tool did not produce a regular output file.", 65);
