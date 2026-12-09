@@ -1,4 +1,4 @@
-import { readdir, writeFile } from "node:fs/promises";
+import { lstat, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertBranchReleaseVersion } from "./branch-publication-policy.ts";
 import { sha256File } from "./lib/stream-file-hash.ts";
@@ -8,6 +8,7 @@ import {
   RELEASE_VERSION_PATTERN,
   type ReleaseBuildManifest,
 } from "./validate-release-build-request.ts";
+import { verifyPackagingAsset } from "./verify-packaging-asset.ts";
 
 /**
  * The packaged manifest carries the display name only. The publisher appends the version to form
@@ -85,8 +86,25 @@ async function main(): Promise<void> {
     );
   }
 
+  for (const build of manifest.builds) {
+    if (build.packaging) {
+      const format = build.packaging.format;
+      const candidates = build.assets.filter(
+        (name) => format === "binary" || name.toLowerCase().endsWith(`.${format}`)
+      );
+      if (candidates.length === 0) {
+        throw new CliError("Declared packaging target has no matching release asset.", 66);
+      }
+      for (const name of candidates) {
+        await verifyPackagingAsset(build.packaging, join(artifactDir, name));
+      }
+    }
+  }
   const assets = [];
   for (const name of expected) {
+    if ((await lstat(join(artifactDir, name))).size === 0) {
+      throw new CliError("Release asset is empty.", 66);
+    }
     assets.push({ name, sha256: await sha256File(join(artifactDir, name)) });
   }
 
