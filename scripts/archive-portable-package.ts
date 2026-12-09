@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { copyFile, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { assemblePortable } from "./assemble-portable-package.ts";
 import { parsePackagingTarget } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, readJson, runCommand } from "./runtime-command.ts";
@@ -24,11 +24,12 @@ export async function archivePortable(
     await assemblePortable(target, { ...inputs, output: root });
     const archive = join(workspace, `package.${packaging.format}`);
     const names = (await readdir(root)).sort();
+    const archiveArgument = relative(root, archive);
     if (packaging.format === "zip") {
       const archiveTool = process.platform === "win32" ? "tar" : "bsdtar";
-      await runCommand(archiveTool, ["-a", "-cf", archive, "--", ...names], { cwd: root });
+      await runCommand(archiveTool, ["-a", "-cf", archiveArgument, "--", ...names], { cwd: root });
     } else {
-      await runCommand("tar", ["-czf", archive, "--", ...names], { cwd: root });
+      await runCommand("tar", ["-czf", archiveArgument, "--", ...names], { cwd: root });
     }
     if (!(await lstat(archive)).isFile()) {
       throw new CliError("The archive tool did not produce a regular output file.", 65);
