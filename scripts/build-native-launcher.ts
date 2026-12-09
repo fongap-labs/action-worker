@@ -30,7 +30,7 @@ export async function buildNativeLauncher(
   const workspace = await mkdtemp(join(tmpdir(), "native-launcher-"));
   try {
     const binary = join(workspace, windows ? "launcher.exe" : "launcher");
-    const source = fileURLToPath(new URL("./portable-launcher.rs", import.meta.url));
+    const source = fileURLToPath(new URL("./portable-native-launcher.rs", import.meta.url));
     await runCommand("rustc", ["--edition=2021", "-O", source, "-o", binary], {
       env: { ...process.env, PORTABLE_ENTRY: entry, PORTABLE_DATA_VARIABLE: dataVariable },
     });
