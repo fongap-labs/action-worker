@@ -176,7 +176,7 @@ export async function discoverDeployCredentialEnvironment(
 
   const names = await credentialEnvironmentNames(reader, controlRepository);
   const matching: string[] = [];
-  let registryConfigured = false;
+  let hasRegistryDeclaration = false;
   for (const name of names) {
     const params = await resolveParameters(
       [
@@ -193,7 +193,7 @@ export async function discoverDeployCredentialEnvironment(
     );
     const value = getParameter(params, grantVariableName);
     if (value === undefined) continue;
-    registryConfigured = true;
+    hasRegistryDeclaration = true;
     const grants = parseCredentialEnvironmentGrantValue(value);
     if (
       grants.some(
@@ -207,7 +207,7 @@ export async function discoverDeployCredentialEnvironment(
     }
   }
 
-  if (!registryConfigured) return undefined;
+  if (!hasRegistryDeclaration) return undefined;
   if (matching.length !== 1) {
     throw new CliError(
       matching.length === 0
