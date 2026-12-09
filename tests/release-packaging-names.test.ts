@@ -4,7 +4,19 @@ import { resolvePackagingNames } from "../scripts/release-packaging-target.ts";
 
 test("portable names preserve product casing and lowercase the command", () => {
   assert.deepEqual(
-    resolvePackagingNames({ type: "portable", platform: "windows", arch: "x64", format: "zip", product: "Sample" }),
-    { executable: "Sample.exe", launcher: "Sample.exe", command: "sample", cli: "Sample.cmd", archive: "Sample-win-x64.zip" }
+    resolvePackagingNames({
+      type: "portable",
+      platform: "windows",
+      arch: "x64",
+      format: "zip",
+      product: "Sample",
+    }),
+    {
+      executable: "Sample.exe",
+      launcher: "Sample.exe",
+      command: "sample",
+      cli: "Sample.cmd",
+      archive: "Sample-win-x64.zip",
+    }
   );
 });
