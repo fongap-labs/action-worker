@@ -9,7 +9,9 @@ import {
   verifyIntentObjects,
 } from "../scripts/branch-transfer-intent.ts";
 import {
+  cleanupMergedStagedTransferRef,
   createStagedTransfer,
+  transferPreparationContext,
   verifyStagedTransferProof,
 } from "../scripts/branch-transfer-staging.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
@@ -270,6 +272,192 @@ test("staging creates only a new ref and exact PR; signed proof binds original i
       verifyStagedTransferProof(reader, result.scope, ref, runId, runUrl),
       /Missing signed/
     );
+  } finally {
+    if (previous === undefined) delete process.env.AW_STATUS_KEYRING;
+    else process.env.AW_STATUS_KEYRING = previous;
+    if (previousAttempt === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
+    else process.env.GITHUB_RUN_ATTEMPT = previousAttempt;
+  }
+});
+
+test("merged staged refs are deleted only for the exact signed head without open PR references", async () => {
+  const previous = process.env.AW_STATUS_KEYRING;
+  const previousAttempt = process.env.GITHUB_RUN_ATTEMPT;
+  process.env.AW_STATUS_KEYRING = JSON.stringify({
+    schema_version: 1,
+    active: "k1",
+    keys: { k1: "A".repeat(43) },
+    legacy_tokens: [],
+  });
+  process.env.GITHUB_RUN_ATTEMPT = "1";
+  try {
+    const w = world();
+    const plan = await w.plan();
+    if (plan.kind !== "staged") assert.fail();
+    const ref = transferStageRef(plan.intent, runId);
+    const stageCommit = {
+      sha: stageHead,
+      tree: { sha: sourceTree },
+      parents: [{ sha: baseSha }],
+      message: transferStageMessage(plan.intent),
+    };
+    const stagedPull = {
+      ...w.pull,
+      number: 104,
+      state: "closed",
+      merged: true,
+      merged_at: "2026-12-08T10:00:00Z",
+      merge_commit_sha: stageMerge,
+      head: { ref, sha: stageHead, repo: w.repo },
+      base: { ref: "main", sha: baseSha, repo: w.repo },
+    };
+    const status = {
+      context: transferPreparationContext,
+      state: "success",
+      target_url: runUrl,
+      created_at: "2026-12-08T09:59:00Z",
+      description: signedStatusDescription({
+        repository,
+        sha: stageHead,
+        context: transferPreparationContext,
+        state: "success",
+        description: transferIntentDescription(plan.intent),
+        targetUrl: runUrl,
+      }),
+    };
+    w.entries.set(`${prefix}/pulls/104`, stagedPull);
+    w.entries.set(`${prefix}/git/commits/${stageHead}`, stageCommit);
+    w.entries.set(`${prefix}/git/ref/heads/${ref}`, {
+      ref: `refs/heads/${ref}`,
+      object: { sha: stageHead },
+    });
+    w.entries.set(`${prefix}/pulls?state=open&per_page=100&page=1`, []);
+    w.entries.set(`${prefix}/commits/${stageHead}/status`, { statuses: [status] });
+
+    const deleted: string[][] = [];
+    const deleteRef = async (
+      targetRepository: string,
+      targetRef: string,
+      expectedHeadSha: string
+    ) => {
+      deleted.push([targetRepository, targetRef, expectedHeadSha]);
+    };
+    assert.equal(
+      await cleanupMergedStagedTransferRef(
+        w.reader,
+        repository,
+        104,
+        stageHead,
+        ref,
+        "main",
+        103,
+        sourceSha,
+        runId,
+        runUrl,
+        deleteRef
+      ),
+      "deleted"
+    );
+    assert.deepEqual(deleted, [[repository, ref, stageHead]]);
+
+    assert.equal(
+      await cleanupMergedStagedTransferRef(
+        w.reader,
+        repository,
+        104,
+        stageHead,
+        ref,
+        "main",
+        105,
+        sourceSha,
+        runId,
+        runUrl,
+        deleteRef
+      ),
+      "scope-mismatch"
+    );
+    assert.deepEqual(deleted, [[repository, ref, stageHead]]);
+
+    w.entries.set(`${prefix}/git/ref/heads/${ref}`, {
+      ref: `refs/heads/${ref}`,
+      object: { sha: "9".repeat(40) },
+    });
+    assert.equal(
+      await cleanupMergedStagedTransferRef(
+        w.reader,
+        repository,
+        104,
+        stageHead,
+        ref,
+        "main",
+        103,
+        sourceSha,
+        runId,
+        runUrl,
+        deleteRef
+      ),
+      "head-changed"
+    );
+
+    w.entries.set(`${prefix}/git/ref/heads/${ref}`, {
+      ref: `refs/heads/${ref}`,
+      object: { sha: stageHead },
+    });
+    w.entries.set(`${prefix}/pulls?state=open&per_page=100&page=1`, [
+      { head: { ref }, base: { ref: "main" } },
+    ]);
+    assert.equal(
+      await cleanupMergedStagedTransferRef(
+        w.reader,
+        repository,
+        104,
+        stageHead,
+        ref,
+        "main",
+        103,
+        sourceSha,
+        runId,
+        runUrl,
+        deleteRef
+      ),
+      "open-pull-reference"
+    );
+
+    w.entries.set(`${prefix}/pulls?state=open&per_page=100&page=1`, []);
+    w.entries.set(`${prefix}/pulls/104`, { ...stagedPull, merged: false });
+    assert.equal(
+      await cleanupMergedStagedTransferRef(
+        w.reader,
+        repository,
+        104,
+        stageHead,
+        ref,
+        "main",
+        103,
+        sourceSha,
+        runId,
+        runUrl,
+        deleteRef
+      ),
+      "not-merged"
+    );
+    w.entries.set(`${prefix}/pulls/104`, stagedPull);
+    assert.equal(
+      await cleanupMergedStagedTransferRef(
+        w.reader,
+        repository,
+        104,
+        stageHead,
+        ref,
+        "main",
+        103,
+        sourceSha,
+        runId,
+        runUrl
+      ),
+      "write-unavailable"
+    );
+    assert.deepEqual(deleted, [[repository, ref, stageHead]]);
   } finally {
     if (previous === undefined) delete process.env.AW_STATUS_KEYRING;
     else process.env.AW_STATUS_KEYRING = previous;
