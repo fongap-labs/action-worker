@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { archivePortable } from "../scripts/archive-portable-package.ts";
+
+test("Windows ZIP archives work with drive-letter paths and named launcher", async (t) => {
+  if (process.platform !== "win32") return t.skip("Windows-specific archive regression");
+  const root = await mkdtemp(join(tmpdir(), "portable-win-archive-"));
+  try {
+    const app = join(root, "app");
+    const other = join(root, "other");
+    await mkdir(app);
+    await mkdir(other);
+    await writeFile(join(app, "Delta.exe"), "fixture");
+    await writeFile(join(app, "Delta.cmd"), "fixture");
+    await writeFile(join(other, "README.md"), "fixture");
+    const launcher = join(root, "Delta.exe");
+    await writeFile(launcher, "fixture");
+    const archive = join(root, "Delta-win-x64.zip");
+    await archivePortable(
+      { type: "portable", platform: "windows", arch: "x64", format: "zip", product: "Delta" },
+      { app, other, launcher, output: archive }
+    );
+    const result = spawnSync("tar.exe", ["-tf", archive], { encoding: "utf8", windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    for (const name of ["App/Delta.exe", "App/Delta.cmd", "Delta.exe"]) {
+      assert.ok(
+        result.stdout
+          .replaceAll("\\", "/")
+          .split(/\r?\n/)
+          .some((line) => line === name),
+        name
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
