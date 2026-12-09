@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { copyFile, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createReleaseArchive } from "./release-archive.ts";
+import { createReleaseArchive } from "./release-archive-engine.ts";
 import { parsePackagingTarget } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
 
