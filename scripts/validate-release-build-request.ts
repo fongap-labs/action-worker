@@ -13,7 +13,7 @@ import {
 import { isPinPublished, type JsonReader, readFileAt } from "./follow-github.ts";
 import { isPinValueOf, parseFollowManifest, pinValueAt } from "./follow-pins.ts";
 import { GithubReader, getJsonString, isJsonRecord } from "./github-api.ts";
-import { type PackagingTarget, parsePackagingTarget } from "./packaging-target.ts";
+import { type PackagingTarget, parsePackagingTarget } from "./release-packaging-target.ts";
 import {
   type ContentReader,
   discoverProducts,
