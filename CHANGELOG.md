@@ -3,6 +3,16 @@
 
 ## [Unreleased]
 
+- 维护: 记录 Action Worker #2416 仓库授权运行时失败关闭及全套 Linux CI 验证；私有原生保护和 MCP Hub 部署阻塞维持现状。
+
+- 维护: 记录 Delta MCP 合并后双平台验收及 Action Worker Actions 权限块静态盘点。
+
+- 维护: 记录 Delta MCP smoke 合并后的 Ubuntu/macOS 全通过及 Action Worker 主分支 CI 成功。
+
+- 维护: 记录九仓实时规则集与工作流基线、PR 合并后验证状态及 GitHub Free 能力限制。
+
+- 维护: 更新组织治理台账至 main 1d7b2fc，记录 #2413/#2409 后验收、私有 CI 证据失败与待审 PR #644。
+
 - 修复: 受管 PR 的标题、正文或目标分支编辑后重新派发中央治理，防止门禁状态与最新元数据脱节。
 
 - 修复: 自动指标更新 PR 正文改为中文，满足中央变更治理门禁。
