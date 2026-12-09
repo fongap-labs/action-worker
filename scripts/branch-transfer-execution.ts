@@ -8,6 +8,7 @@ import {
   transferPlanDescription,
 } from "./branch-transfer-intent.ts";
 import {
+  cleanupMergedStagedTransferRef,
   closeOriginalTransfer,
   closeUnusedStagedTransfer,
   createStagedTransfer,
@@ -34,7 +35,13 @@ import {
   requireLiveProtection,
 } from "./dev-merge-execution.ts";
 import { assertTrustedDevWrite } from "./dev-write-guard.ts";
-import { getJsonNumber, getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
+import {
+  getJsonNumber,
+  getJsonString,
+  githubEnvironment,
+  isJsonRecord,
+  statusAwareReader,
+} from "./github-api.ts";
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
 import { squashManagedPull } from "./managed-pr-squash.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
@@ -44,7 +51,7 @@ import { readRepositoryPolicyText, validateRepositoryCapability } from "./reposi
 import { resolveCiCapabilities } from "./resolve-ci-capabilities.ts";
 import { changedFiles, resolveCiControlDecision } from "./resolve-ci-control-ref.ts";
 import { isManagedTransferDirection, isStagedTransferDirection } from "./resolve-pr-facts.ts";
-import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain, runText } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
   originalStatusDescription,
@@ -233,6 +240,36 @@ export function assertTransferReady(
   return title;
 }
 
+async function deleteStagedTransferRefWithLease(
+  repository: string,
+  ref: string,
+  headSha: string,
+  token: string
+): Promise<void> {
+  const leaseRef = `refs/heads/${ref}`;
+  try {
+    await runText(
+      "git",
+      [
+        "-c",
+        "credential.helper=",
+        "-c",
+        "credential.helper=!gh auth git-credential",
+        "push",
+        `--force-with-lease=${leaseRef}:${headSha}`,
+        `https://github.com/${repository}.git`,
+        `:${leaseRef}`,
+      ],
+      {
+        env: { ...githubEnvironment(token), GIT_TERMINAL_PROMPT: "0" },
+        timeoutMs: 30_000,
+      }
+    );
+  } catch {
+    throw new CliError("Could not safely delete the merged staging ref.", 75);
+  }
+}
+
 async function main(): Promise<void> {
   const protectionToken = takeProtectionReadToken();
   const stage = process.argv[2];
@@ -306,6 +343,29 @@ async function main(): Promise<void> {
         runId,
         runUrl
       );
+      const branchWriteToken = process.env.AW_TRANSFER_BRANCH_WRITE_TOKEN ?? "";
+      const cleanupResult = await cleanupMergedStagedTransferRef(
+        reader,
+        repository,
+        prNumber,
+        headSha,
+        stagingRef,
+        process.env.TRANSFER_TARGET_BRANCH ?? "",
+        Number(process.env.TRANSFER_ORIGINAL_PR ?? ""),
+        process.env.TRANSFER_ORIGINAL_HEAD ?? "",
+        runId,
+        runUrl,
+        branchWriteToken
+          ? (targetRepository: string, targetRef: string, expectedHeadSha: string) =>
+              deleteStagedTransferRefWithLease(
+                targetRepository,
+                targetRef,
+                expectedHeadSha,
+                branchWriteToken
+              )
+          : undefined
+      );
+      console.log(`Temporary staging ref cleanup: ${cleanupResult}.`);
     }
     return;
   }
