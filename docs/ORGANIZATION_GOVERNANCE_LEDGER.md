@@ -11,6 +11,43 @@
 
 ## 当前摘要
 
+### 2026-12-09 P0–P5 最新执行快照
+
+- 阶段验收仍为 0/6 完成；P0–P4 有部分进展，P5 尚未开始。以下逐项结果仍须通过各阶段完整验收，不能把已合并的单项改动等同于阶段完成。
+- Action Worker 当前 main 为 61e0892214135bbf2ea65456a7dd0ac4efb98224。PR #2430 已于 07:44 UTC 合并，提交 9734fcab981a83faff4b0df6b327cd112de23253；完整 CI run 48253831839 的安全、变更治理、命名、静态分析、合同测试、真实私有沙箱、公开下游兼容、validate-merge 和自动合并均成功。该改动修复中央变量解析器失败关闭，但目前尚无运行时消费者，P1 仍未完成。
+- 九个受管仓库均以 main 为默认分支；6 个公开仓库共有 27 条活动规则集。3 个私有仓库的分支保护 API 均返回 protected=false；GitHub Free 不支持私有仓库 Rulesets，平台强制保护能力存在缺口。软件门禁只是补偿，不宣称等价。
+- 55 个工作流文件在九个仓库各自固定 main 提交上全部读取。仓库分布为 Action Worker 38、AI Gateway 2、External Vault 1、Delta Suite 2、App Source 3、Internal Vault 4、Plugins 2、MCP Hub 1、Delta 2。工作流—事件关联数为 workflow_dispatch 15、push 20、workflow_run 6、schedule 9、repository_dispatch 14、workflow_call 6、pull_request 4、pull_request_target 11、merge_group 2；一个工作流可关联多个事件。Action Worker 有 5 个本地 reusable workflow 调用点。此前静态扫描记录 489 个 uses 引用，其中 339 个外部 Action 固定到完整 SHA、150 个为本地引用，未发现可变外部引用、write-all 或缺少 permissions 块。重复派发、死锁和轮询效率仍未完成动态追踪。
+- Actions Variables/Secrets 元数据：Action Worker 仓库级 5 个变量名、17 个 Secret 名称；其他 8 仓库各 0 个变量名、各 1 个 Secret 名称。Action Worker 六个 Environment 的变量/Secret 名称数分别为 admin-ops 3/3、ai-gateway-ops 21/15、governance-policy 1/0、internal-vault-ops 0/0、mcp-hub-ops 9/6、production 0/0。这里只公布计数，不公布 Secret 名称；没有读取 Secret 值。组织级 Variables/Secrets API 与仓库 Actions 权限 API 返回 403，不能据此推断为空或使用默认权限。此前登录 UI 观察到组织级列表为空，但本轮 UI 读取超时，需保留为历史证据。
+- 每仓库最近 100 个 Actions run 的样本跨度不同，混合 PR、push、merge queue、调度和派发事件，不是统一 30 日成功率。P50/P90 为 run_started_at 到 updated_at 的秒数。
+
+| 仓库 | 成功 | 失败 | 取消 | 跳过/启动失败 | P50/P90 秒 |
+|---|---:|---:|---:|---:|---:|
+| action-worker | 47 | 31 | 7 | 跳过 15 | 38/87 |
+| ai-gateway | 97 | 0 | 3 | 0 | 8/11 |
+| external-vault | 98 | 0 | 2 | 0 | 9/11 |
+| delta-suite | 47 | 52 | 1 | 0 | 10/58 |
+| app-source | 77 | 18 | 5 | 0 | 15/1336 |
+| internal-vault | 94 | 2 | 0 | 跳过 4 | 13/120 |
+| plugins | 56 | 0 | 7 | startup_failure 37 | 7/11 |
+| mcp-hub | 100 | 0 | 0 | 0 | 9/11 |
+| delta | 95 | 0 | 5 | 0 | 9/12 |
+
+- 当前可验证的根因边界：Action Worker run 48250024717 的 Dev CI Evidence 指向失败下游 run 61063498924，但该 run 不能映射到九个受管仓库，根因未知。Delta Suite run 47765356570 与 App Source run 47765379601 的私有验证 job 返回 logs_url=null、steps=null；此前诊断曾报告付款/支出门槛，但本轮 API 无法重新验证。Plugins run 48038752962 为 startup_failure 且没有 job 记录。不得把未验证原因归结为额度、网络或代码错误。
+- 仍遵守维护者选择：mcp-hub-ops 的允许分支列表保持为空，不执行 MCP Hub 生产部署。生产凭据、Secrets、部署授权、私有额度及不可访问下游证据均未被绕过。
+
+### 当前阶段状态
+
+| 阶段 | 状态 | 仍缺的验收 |
+|---|---|---|
+| P0 全量审计 | 部分完成 | Actions 计费/额度、若干下游失败日志与组织权限 API 受限；工作流故障根因及基线覆盖仍需补齐。 |
+| P1 参数与动态发现 | 部分完成 | 解析器 PR #2430 已合并但尚未接入执行路径；仓库能力、Environment 和部署授权映射尚未迁移。 |
+| P2 中央治理引擎 | 部分完成 | 38 个中央工作流的整体收敛、可靠性恢复演练和真实任务链路验收未完成。 |
+| P3 分支、CI、发布与部署 | 部分完成 | 发布、回滚、Runner 与私有仓库平台保护的完整实测未完成。 |
+| P4 全组织迁移 | 部分完成 | 公开/私有、跨仓库发布、特殊渠道与部署型服务仍缺完整代表性试点验收。 |
+| P5 清理与稳定性 | 尚未开始 | 旧实现、重复配置、安全/隐私回归、故障恢复、正式/Beta 发布、性能和免费额度对比均未完成。 |
+
+## 历史主分支与运行记录
+
 - 2026-12-09 最新复核：Action Worker PR [#2422](https://github.com/fongap-labs/action-worker/pull/2422) 已合并，当前 `main` 为 `c10d824682b26c8ebf97d5d0dbfae1c625a4a499`；主分支 CI [48235892718](https://github.com/fongap-labs/action-worker/actions/runs/48235892718)、审计 [48235892599](https://github.com/fongap-labs/action-worker/actions/runs/48235892599) 与总控调度 [48235892590](https://github.com/fongap-labs/action-worker/actions/runs/48235892590) 成功。仓库设置 [48236032694](https://github.com/fongap-labs/action-worker/actions/runs/48236032694) 与 PR 治理 [48235938892](https://github.com/fongap-labs/action-worker/actions/runs/48235938892) 仍因 `AW_REPOSITORY_POLICY is required in GitHub Actions.` 失败。
 - PR [#2423](https://github.com/fongap-labs/action-worker/pull/2423) 保持草稿。完整扫描的 43 个策略消费者中有 20 个未取得策略变量（19 个此前无 Environment，1 个既有 `admin-ops` 作业缺变量）；PR 为这 20 个消费者补齐 `governance-policy` 或策略变量。首轮 CI [48235978324](https://github.com/fongap-labs/action-worker/actions/runs/48235978324) 因 changelog 历史条目被替换而失败；修复标题后 [48237515720](https://github.com/fongap-labs/action-worker/actions/runs/48237515720) 的合同测试发现台账标题含英文 `Environment`；台账标题修复后的 [48238222561](https://github.com/fongap-labs/action-worker/actions/runs/48238222561) 因 `docs` 提交类型不符合仓库卫生规则而失败，分支最后一笔文档提交已在未受保护的 PR 分支上以 `chore(governance): refresh policy audit ledger` 更正并保留相同文件树。最新完整 CI [48239230751](https://github.com/fongap-labs/action-worker/actions/runs/48239230751) 的安全、命名、变更治理、静态分析、合同测试、私有沙箱、下游兼容和 `validate-merge` 全部成功；自动合并因 PR 保持草稿而跳过。
 - `governance-policy` 已核实只有 `AW_REPOSITORY_POLICY` 变量且没有 Secret；`admin-ops` 原有 Secret/Variable 作用域不变。本次未读取 Secret 值，不写入 main，也不执行生产部署。
