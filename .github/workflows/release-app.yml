@@ -416,6 +416,16 @@ jobs:
         with:
           python-version: ${{ needs.prepare.outputs.python_version }}
 
+      - name: 组装声明的发布包
+        if: ${{ matrix.packaging != null }}
+        shell: bash
+        env:
+          PACKAGING_TARGET: ${{ toJSON(matrix.packaging) }}
+        run: |
+          set -Eeuo pipefail
+          node "$GITHUB_WORKSPACE/aw-release-privacy/scripts/assemble-release-output.ts" \
+            "$RUNNER_TEMP/release-build" "$PACKAGING_TARGET"
+
       - name: Enforce build asset privacy before first upload
         shell: bash
         run: |
