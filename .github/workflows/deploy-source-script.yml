@@ -27,6 +27,11 @@ on:
         description: 目标环境（须为源清单已声明者，如 production；单环境可留空）
         required: false
         type: string
+      validation_only:
+        description: Validate deployment authorization and credential Environment without deploying
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -68,6 +73,7 @@ jobs:
       trigger: ${{ steps.source.outputs.trigger }}
       credential_environment: ${{ steps.credentials.outputs.credential_environment }}
       create_deployment: ${{ steps.credentials.outputs.create_deployment }}
+      validation_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
       control_sha: ${{ steps.control_revision.outputs.sha }}
 
     steps:
@@ -335,10 +341,27 @@ jobs:
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
         run: node scripts/verify-deploy-credential-environment.ts
 
+      - name: Report read-only deployment authorization result
+        if: github.event_name == 'workflow_dispatch' && inputs.validation_only
+        env:
+          SOURCE_REPOSITORY: ${{ steps.source.outputs.source_repository }}
+          SOURCE_PRODUCT: ${{ steps.source.outputs.product }}
+          SOURCE_ENVIRONMENT: ${{ steps.source.outputs.environment }}
+          CREDENTIAL_ENVIRONMENT: ${{ steps.credentials.outputs.credential_environment }}
+        shell: bash
+        run: |
+          {
+            echo "## Read-only deployment authorization validation"
+            printf '%s\n' "- Source repository: ${SOURCE_REPOSITORY}"
+            printf '%s\n' "- Product: ${SOURCE_PRODUCT:-root product}"
+            printf '%s\n' "- Target environment: ${SOURCE_ENVIRONMENT}"
+            printf '%s\n' "- Credential Environment: ${CREDENTIAL_ENVIRONMENT}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   gateway_variables:
     # Only validated non-sensitive Variables are exported; no ops Secret crosses the trust boundary.
     needs: prepare
-    if: needs.prepare.result == 'success' && needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.validation_only != 'true' && needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
     name: Resolve AI Gateway deployment Variables from Action Worker repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -399,7 +422,7 @@ jobs:
     needs: [prepare, gateway_variables]
     # A skipped ops job is normal for non-Gateway deployments. Gateway production
     # requires an approved, successful ops read; failure cannot bypass this gate.
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && ((needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == '' && needs.gateway_variables.result == 'success') || ((needs.prepare.outputs.source_repository != 'fongap-labs/ai-gateway' || needs.prepare.outputs.environment == 'beta') && needs.gateway_variables.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.validation_only != 'true' && ((needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == '' && needs.gateway_variables.result == 'success') || ((needs.prepare.outputs.source_repository != 'fongap-labs/ai-gateway' || needs.prepare.outputs.environment == 'beta') && needs.gateway_variables.result == 'skipped')) }}
     # Exactly one GitHub Environment per deployment job. The prepare gate checks
     # the source manifest against the central authorization policy.
     environment:
