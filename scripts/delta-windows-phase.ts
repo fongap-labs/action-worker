@@ -12,7 +12,12 @@ export function resolvePhaseInvocation(
   stage: string,
   input: string[],
   inheritedEnv: NodeJS.ProcessEnv = process.env
-): { command: string; args: string[]; env: NodeJS.ProcessEnv; packageNames?: Record<string, string> } | null {
+): {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  packageNames?: Record<string, string>;
+} | null {
   const env = { ...inheritedEnv };
   const packageNames: Record<string, string> = {};
   let offset = 0;
