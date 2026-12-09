@@ -59,10 +59,8 @@ test("actual central deployments remain tracked under production", async () => {
   // production Environment job would require a second human approval after publish.
   assert.equal(workflow.jobs?.record_production_deployment?.environment, undefined);
 
-  const policy = JSON.parse(await readFile("policies/deploy-environments.json", "utf8")) as {
-    repositories: Record<string, string[]>;
-  };
-  for (const allowed of Object.values(policy.repositories)) {
-    assert.deepEqual(allowed, ["production"]);
-  }
+  const source = await readFile("scripts/validate-deploy-source.ts", "utf8");
+  assert.match(source, /discoverDeployCredentialEnvironment\(/);
+  assert.match(source, /credential_environment=\$\{credentialSelection\.credential_environment\}/);
+  assert.doesNotMatch(source, /deploy-environments\.json|deploy-credential-environments\.json/);
 });

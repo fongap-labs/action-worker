@@ -172,14 +172,6 @@ test("an automatic environment with required reviewers is refused, and an unread
 });
 
 test("protected credential owners are checked before unattended deployment dispatch", async () => {
-  const routes = {
-    schema_version: 1,
-    routes: { "fongap-labs/internal-vault/FongapCDN": { production: "internal-vault-ops" } },
-  };
-  const grants = {
-    schema_version: 1,
-    repositories: { "fongap-labs/internal-vault/FongapCDN": ["production"] },
-  };
   let environmentReadCount = 0;
   const reader = (protection_rules: unknown[]) => ({
     async get(path: string): Promise<unknown> {
@@ -190,15 +182,28 @@ test("protected credential owners are checked before unattended deployment dispa
         return { full_name: "fongap-labs/other", id: 2 };
       }
       if (path === `repos/${controlRepository}/environments?per_page=100&page=1`) {
-        return { total_count: 0, environments: [] };
+        return {
+          total_count: 2,
+          environments: [{ name: "internal-vault-ops" }, { name: "production" }],
+        };
       }
-      if (
-        path ===
-        `repos/${controlRepository}/environments/internal-vault-ops/variables?per_page=100&page=1`
-      ) {
-        return { total_count: 0, variables: [] };
+      const variableMatch = path.match(/\/environments\/([^/]+)\/variables\?/);
+      if (variableMatch) {
+        const grants =
+          decodeURIComponent(variableMatch[1] ?? "") === "internal-vault-ops"
+            ? [{ repository_id: 1376722122, product: "FongapCDN", environment: "production" }]
+            : [{ repository_id: 2, product: "", environment: "production" }];
+        return {
+          total_count: 1,
+          variables: [
+            {
+              name: "AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS",
+              value: JSON.stringify({ schema_version: 1, grants }),
+            },
+          ],
+        };
       }
-      if (path === `repos/${controlRepository}/environments/internal-vault-ops`) {
+      if (path.startsWith(`repos/${controlRepository}/environments/`)) {
         environmentReadCount += 1;
         return { protection_rules };
       }
@@ -211,8 +216,6 @@ test("protected credential owners are checked before unattended deployment dispa
     "fongap-labs/internal-vault",
     "FongapCDN",
     "production",
-    routes,
-    grants,
     "read-token"
   );
   assert.equal(environmentReadCount, 1);
@@ -223,8 +226,6 @@ test("protected credential owners are checked before unattended deployment dispa
       "fongap-labs/internal-vault",
       "FongapCDN",
       "production",
-      routes,
-      grants,
       "read-token"
     ),
     /Environment internal-vault-ops requires reviewers/
@@ -236,18 +237,11 @@ test("protected credential owners are checked before unattended deployment dispa
       "fongap-labs/internal-vault",
       "OtherProject",
       "production",
-      routes,
-      grants,
       "read-token"
     ),
-    /not authorized/
+    /No dynamic credential Environment grant matches/
   );
-  // A default route owns its credentials in the already-checked logical target.
-  const defaultGrants = {
-    schema_version: 1,
-    repositories: { "fongap-labs/other": ["production"] },
-  };
-  const defaultRoutes = { schema_version: 1, routes: {} };
+  // A dynamic grant can select the logical target itself when it owns the credentials.
   const reads = environmentReadCount;
   await assertAutomaticCredentialEnvironment(
     reader([]),
@@ -255,8 +249,6 @@ test("protected credential owners are checked before unattended deployment dispa
     "fongap-labs/other",
     "",
     "production",
-    defaultRoutes,
-    defaultGrants,
     "read-token"
   );
   assert.equal(environmentReadCount, reads);
@@ -360,17 +352,19 @@ test("a root manifest that is automatic targets the root product", async () => {
   );
 });
 
-test("dynamic credential discovery cannot replace the currently authorized route", async () => {
+test("dynamic credential grants directly select the automatic deployment Environment", async () => {
+  let selectedEnvironment = "";
   const reader = {
     async get(path: string): Promise<unknown> {
       if (path === "repos/fongap-labs/internal-vault") {
         return { full_name: "fongap-labs/internal-vault", id: 1376722122 };
       }
       if (path === `repos/${controlRepository}/environments?per_page=100&page=1`) {
-        return { total_count: 1, environments: [{ name: "production" }] };
+        return { total_count: 1, environments: [{ name: "internal-vault-ops" }] };
       }
       if (
-        path === `repos/${controlRepository}/environments/production/variables?per_page=100&page=1`
+        path ===
+        `repos/${controlRepository}/environments/internal-vault-ops/variables?per_page=100&page=1`
       ) {
         return {
           total_count: 1,
@@ -391,32 +385,22 @@ test("dynamic credential discovery cannot replace the currently authorized route
           ],
         };
       }
+      if (path === `repos/${controlRepository}/environments/internal-vault-ops`) {
+        selectedEnvironment = "internal-vault-ops";
+        return { protection_rules: [] };
+      }
       throw new Error("Unexpected dynamic authorization read: " + path);
     },
   };
-  await assert.rejects(
-    assertAutomaticCredentialEnvironment(
-      reader,
-      controlRepository,
-      "fongap-labs/internal-vault",
-      "FongapCDN",
-      "production",
-      {
-        schema_version: 1,
-        routes: {
-          "fongap-labs/internal-vault/FongapCDN": { production: "internal-vault-ops" },
-        },
-      },
-      {
-        schema_version: 1,
-        repositories: {
-          "fongap-labs/internal-vault/FongapCDN": ["production"],
-        },
-      },
-      "read-token"
-    ),
-    /does not match the currently authorized route/
+  await assertAutomaticCredentialEnvironment(
+    reader,
+    controlRepository,
+    "fongap-labs/internal-vault",
+    "FongapCDN",
+    "production",
+    "read-token"
   );
+  assert.equal(selectedEnvironment, "internal-vault-ops");
 });
 
 test("an automatic environment that requires reviewers stops the automatic targets", async () => {

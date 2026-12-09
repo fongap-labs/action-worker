@@ -1,14 +1,11 @@
-import { readFile } from "node:fs/promises";
 import { readBetaDeployPolicy, resolveBetaDeployTarget } from "./beta-deploy-authorization.ts";
-import { isDeployPolicyKey, productPolicyKey } from "./deploy-policy-key.ts";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
 import { getParameter, resolveParameters } from "./governance-param-resolver.ts";
-import { type ContentReader } from "./product-discovery.ts";
+import type { ContentReader } from "./product-discovery.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const environmentPattern = /^[a-z][a-z0-9-]{0,63}$/;
 const opsPattern = /^[a-z][a-z0-9-]{0,59}-ops$/;
-
 export type CredentialEnvironmentSelection = {
   credential_environment: string;
   create_deployment: boolean;
@@ -142,8 +139,7 @@ async function credentialEnvironmentNames(
 
 /**
  * Discover the credential Environment from its own non-sensitive grant declaration.
- * Returns undefined only while no Environment has adopted the dynamic registry.
- * API failures and partial/ambiguous registries fail closed.
+ * Missing, partial, ambiguous, or unreadable registries fail closed.
  */
 export async function discoverDeployCredentialEnvironment(
   sourceReader: ContentReader,
@@ -153,7 +149,7 @@ export async function discoverDeployCredentialEnvironment(
   environment: string,
   controlToken: string,
   controlReader: ContentReader = sourceReader
-): Promise<CredentialEnvironmentSelection | undefined> {
+): Promise<CredentialEnvironmentSelection> {
   if (
     !repositoryPattern.test(sourceRepository) ||
     !repositoryPattern.test(controlRepository) ||
@@ -198,6 +194,12 @@ export async function discoverDeployCredentialEnvironment(
     if (value === undefined) continue;
     hasRegistryDeclaration = true;
     const grants = parseCredentialEnvironmentGrantValue(value);
+    if (grants.some((grant) => name !== grant.environment && !opsPattern.test(name))) {
+      throw new CliError(
+        "Deployment grants must be stored in their target or a dedicated ops Environment.",
+        65
+      );
+    }
     if (
       grants.some(
         (grant) =>
@@ -210,7 +212,9 @@ export async function discoverDeployCredentialEnvironment(
     }
   }
 
-  if (!hasRegistryDeclaration) return undefined;
+  if (!hasRegistryDeclaration) {
+    throw new CliError("No dynamic deployment credential Environment grants are configured.", 77);
+  }
   if (matching.length !== 1) {
     throw new CliError(
       matching.length === 0
@@ -226,62 +230,14 @@ export async function discoverDeployCredentialEnvironment(
   };
 }
 
-/** Central policy cannot be supplied by an untrusted source repository. */
-export function selectDeployCredentialEnvironment(
+/** Beta targets keep their separate, product-scoped policy and reviewer boundary. */
+export function selectBetaDeployCredentialEnvironment(
   policy: unknown,
-  authorizedEnvironments: Readonly<Record<string, readonly string[]>>,
   repository: string,
-  product: string,
-  environment: string,
-  betaPolicy?: unknown
+  product: string
 ): CredentialEnvironmentSelection {
-  if (environment === "beta") {
-    const target = resolveBetaDeployTarget(betaPolicy, repository, product);
-    return { credential_environment: target.credential_environment, create_deployment: false };
-  }
-  const key = productPolicyKey(repository, product);
-  if (
-    !isDeployPolicyKey(key) ||
-    !environmentPattern.test(environment) ||
-    !authorizedEnvironments[key]?.includes(environment)
-  ) {
-    throw new CliError("Deployment credential scope is not authorized.", 77);
-  }
-  if (!isJsonRecord(policy) || policy.schema_version !== 1 || !isJsonRecord(policy.routes)) {
-    throw new CliError("Deployment credential Environment policy is invalid.", 65);
-  }
-  const opsOwners = new Map<string, string>();
-  for (const [routeKey, entry] of Object.entries(policy.routes)) {
-    if (!isDeployPolicyKey(routeKey) || !isJsonRecord(entry) || Object.keys(entry).length === 0) {
-      throw new CliError("Deployment credential Environment policy entry is invalid.", 65);
-    }
-    if (!Object.hasOwn(authorizedEnvironments, routeKey)) {
-      throw new CliError("Deployment credential Environment policy exceeds deploy grants.", 65);
-    }
-    for (const [logical, actual] of Object.entries(entry)) {
-      if (
-        !environmentPattern.test(logical) ||
-        !authorizedEnvironments[routeKey]?.includes(logical) ||
-        typeof actual !== "string" ||
-        !opsPattern.test(actual) ||
-        actual.startsWith("beta-")
-      ) {
-        throw new CliError("Deployment credential Environment route is invalid.", 65);
-      }
-      const owner = routeKey.split("/").slice(0, 2).join("/");
-      const previous = opsOwners.get(actual);
-      if (previous && previous !== owner) {
-        throw new CliError("Deployment credentials cannot cross repository ops owners.", 65);
-      }
-      opsOwners.set(actual, owner);
-    }
-  }
-  const route = policy.routes[key] as Record<string, unknown> | undefined;
-  const actual = route?.[environment];
-  return {
-    credential_environment: typeof actual === "string" ? actual : environment,
-    create_deployment: actual === undefined,
-  };
+  const target = resolveBetaDeployTarget(policy, repository, product);
+  return { credential_environment: target.credential_environment, create_deployment: false };
 }
 
 async function main(): Promise<void> {
@@ -296,27 +252,14 @@ async function main(): Promise<void> {
   const sourceRepository = process.env.DEPLOY_SOURCE_REPOSITORY ?? "";
   const product = process.env.DEPLOY_PRODUCT ?? "";
   const environment = process.env.DEPLOY_ENVIRONMENT ?? "";
-  const routes = JSON.parse(await readFile("policies/deploy-credential-environments.json", "utf8"));
-  const policy = JSON.parse(await readFile("policies/deploy-environments.json", "utf8")) as {
-    schema_version?: number;
-    repositories?: Record<string, string[]>;
-  };
-  if (policy.schema_version !== 1 || !isJsonRecord(policy.repositories)) {
-    throw new CliError("Deployment environment authorization policy is invalid.", 65);
-  }
-
-  // Keep the existing deploy authorization and route as a second, independent policy check
-  // until the Environment metadata migration is fully verified.
-  const authorizedSelection = selectDeployCredentialEnvironment(
-    routes,
-    policy.repositories,
-    sourceRepository,
-    product,
-    environment,
-    environment === "beta" ? readBetaDeployPolicy() : undefined
-  );
-  let dynamicSelection: CredentialEnvironmentSelection | undefined;
-  if (environment !== "beta") {
+  let selection: CredentialEnvironmentSelection;
+  if (environment === "beta") {
+    selection = selectBetaDeployCredentialEnvironment(
+      readBetaDeployPolicy(),
+      sourceRepository,
+      product
+    );
+  } else {
     const sourceToken = process.env.AW_SOURCE_TOKEN ?? "";
     const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
     if (!sourceToken.trim()) {
@@ -328,7 +271,7 @@ async function main(): Promise<void> {
     const apiUrl = process.env.GITHUB_API_URL ?? "https://api.github.com";
     const sourceReader = new GithubReader(apiUrl, sourceToken);
     const controlReader = new GithubReader(apiUrl, controlToken);
-    dynamicSelection = await discoverDeployCredentialEnvironment(
+    selection = await discoverDeployCredentialEnvironment(
       sourceReader,
       process.env.GITHUB_REPOSITORY ?? "",
       sourceRepository,
@@ -337,20 +280,6 @@ async function main(): Promise<void> {
       controlToken,
       controlReader
     );
-    if (
-      dynamicSelection &&
-      dynamicSelection.credential_environment !== authorizedSelection.credential_environment
-    ) {
-      throw new CliError(
-        "Dynamic credential Environment does not match the currently authorized route.",
-        77
-      );
-    }
-  }
-
-  const selection = dynamicSelection ?? authorizedSelection;
-  if (!dynamicSelection && environment !== "beta") {
-    console.log("Legacy deployment route used; dynamic Environment grants are not configured yet.");
   }
 
   await appendLines(process.env.GITHUB_OUTPUT, [

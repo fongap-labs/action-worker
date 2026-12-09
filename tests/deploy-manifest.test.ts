@@ -268,7 +268,6 @@ test("a product's manifest is read from its own directory and names its environm
     repositoryPolicy,
     runnerPolicy,
     reader,
-    undefined,
     { product: "alpha", environment: "production" }
   );
   assert.equal(resolved.product, "alpha");
@@ -284,52 +283,27 @@ test("a product's manifest is read from its own directory and names its environm
     repositoryPolicy,
     runnerPolicy,
     reader,
-    undefined,
     { product: "alpha", environment: "manual" }
   );
   assert.equal(manual.automatic, false);
 
   await assert.rejects(
-    resolveDeployManifest(
-      "fongap-labs/example",
-      sha,
-      repositoryPolicy,
-      runnerPolicy,
-      reader,
-      undefined,
-      {
-        product: "alpha",
-      }
-    ),
+    resolveDeployManifest("fongap-labs/example", sha, repositoryPolicy, runnerPolicy, reader, {
+      product: "alpha",
+    }),
     /Deploy environment is required because the manifest declares several/
   );
   await assert.rejects(
-    resolveDeployManifest(
-      "fongap-labs/example",
-      sha,
-      repositoryPolicy,
-      runnerPolicy,
-      reader,
-      undefined,
-      {
-        product: "alpha",
-        environment: "admin-ops",
-      }
-    ),
+    resolveDeployManifest("fongap-labs/example", sha, repositoryPolicy, runnerPolicy, reader, {
+      product: "alpha",
+      environment: "admin-ops",
+    }),
     /does not declare environment admin-ops/
   );
   await assert.rejects(
-    resolveDeployManifest(
-      "fongap-labs/example",
-      sha,
-      repositoryPolicy,
-      runnerPolicy,
-      reader,
-      undefined,
-      {
-        product: "../alpha",
-      }
-    ),
+    resolveDeployManifest("fongap-labs/example", sha, repositoryPolicy, runnerPolicy, reader, {
+      product: "../alpha",
+    }),
     /Deploy product name is invalid/
   );
 });
@@ -347,42 +321,14 @@ test("the root layout still reads .github/deploy.json when no product is named",
   assert.equal(resolved.environment, "production");
 });
 
-test("a product's environment is refused without a fallback to the repository key", async () => {
+test("manifest environment selection is resolved separately from runtime grants", async () => {
   const reader = contentsReader({ "projects/alpha/deploy.json": schemaTwo });
-  const environmentPolicy = {
-    schema_version: 1,
-    repositories: { "fongap-labs/example": ["production"] },
-  };
-  await assert.rejects(
-    resolveDeployManifest(
-      "fongap-labs/example",
-      sha,
-      repositoryPolicy,
-      runnerPolicy,
-      reader,
-      environmentPolicy,
-      {
-        product: "alpha",
-        environment: "production",
-      }
-    ),
-    (error: unknown) =>
-      error instanceof Error &&
-      /not allowed for fongap-labs\/example\/alpha: production/.test(error.message) &&
-      /"fongap-labs\/example\/alpha": \["production"\]/.test(error.message)
-  );
-
-  const granted = {
-    schema_version: 1,
-    repositories: { "fongap-labs/example/alpha": ["production"] },
-  };
   const resolved = await resolveDeployManifest(
     "fongap-labs/example",
     sha,
     repositoryPolicy,
     runnerPolicy,
     reader,
-    granted,
     { product: "alpha", environment: "production" }
   );
   assert.equal(resolved.environment, "production");

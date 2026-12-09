@@ -13,7 +13,7 @@ import {
   scopedBetaDeployVariables,
 } from "../scripts/export-repository-variables.ts";
 import { buildScopedDeployEnvironment } from "../scripts/run-scoped-deploy.ts";
-import { selectDeployCredentialEnvironment } from "../scripts/select-deploy-credential-environment.ts";
+import { selectBetaDeployCredentialEnvironment } from "../scripts/select-deploy-credential-environment.ts";
 import { assertExistingCredentialEnvironment } from "../scripts/verify-deploy-credential-environment.ts";
 
 const repository = "fongap-labs/delta";
@@ -39,11 +39,11 @@ test("Beta target is explicitly authorized without fallback to production or ano
       ""
     )
   );
-  assert.deepEqual(selectDeployCredentialEnvironment({}, {}, repository, "", "beta", policy), {
+  assert.deepEqual(selectBetaDeployCredentialEnvironment(policy, repository, ""), {
     credential_environment: "beta-delta-ops",
     create_deployment: false,
   });
-  assert.throws(() => selectDeployCredentialEnvironment({}, {}, repository, "", "beta"));
+  assert.throws(() => selectBetaDeployCredentialEnvironment(undefined, repository, ""));
 });
 
 test("Beta credentials and variables cannot fall back to a formal binding", () => {

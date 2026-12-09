@@ -413,8 +413,6 @@ async function main(): Promise<void> {
     parseDeployPolicy(await readJson("policies/deploy.json")),
     "source-script"
   );
-  const credentialRoutes = await readJson("policies/deploy-credential-environments.json");
-  const environmentGrants = await readJson("policies/deploy-environments.json");
   const betaPolicy = readBetaDeployPolicy();
 
   const deploys = await resolveScheduledDeploys(
@@ -475,8 +473,6 @@ async function main(): Promise<void> {
         deploy.repository,
         deploy.product,
         deploy.environment,
-        credentialRoutes,
-        environmentGrants,
         controlToken
       );
     }

@@ -81,13 +81,10 @@ test("a product of another repository never counts as this product", () => {
   assert.equal(hasProductPolicyKey(keys, "fongap-labs/internal-vault", "alpha"), true);
 });
 
-test("the hint names the central files that need an entry", () => {
-  const hint = formatGapHint([
-    { product: "alpha", missing: ["deploy-environments.json", "deploy-secrets.json"] },
-  ]);
+test("the hint names the central Secret policy that needs an entry", () => {
+  const hint = formatGapHint([{ product: "alpha", missing: ["deploy-secrets.json"] }]);
   assert.match(hint, /### Deploy Configuration Gaps/);
   assert.match(hint, /`alpha`/);
-  assert.match(hint, /policies\/deploy-environments\.json/);
   assert.match(hint, /policies\/deploy-secrets\.json/);
 });
 
@@ -97,24 +94,17 @@ test("no gap produces no hint", () => {
 
 test("a product that is registered in the central policy has no gap", () => {
   const keys = ["fongap-labs/ai-gateway", "fongap-labs/internal-vault/server-edge"];
-  const gaps = gapsForKeys(keys, keys, "fongap-labs/internal-vault", new Set(["server-edge"]));
+  const gaps = gapsForKeys(keys, "fongap-labs/internal-vault", new Set(["server-edge"]));
   assert.deepEqual(gaps, []);
 });
 
 test("the product key belongs to the target repository", () => {
   const keys = ["fongap-labs/internal-vault/server-edge"];
-  const gaps = gapsForKeys(keys, keys, "fongap-labs/action-worker", new Set(["server-edge"]));
-  assert.deepEqual(gaps, [
-    { product: "server-edge", missing: ["deploy-environments.json", "deploy-secrets.json"] },
-  ]);
+  const gaps = gapsForKeys(keys, "fongap-labs/action-worker", new Set(["server-edge"]));
+  assert.deepEqual(gaps, [{ product: "server-edge", missing: ["deploy-secrets.json"] }]);
 });
 
-test("a product that is only registered in one policy file names that file", () => {
-  const gaps = gapsForKeys(
-    ["fongap-labs/internal-vault/server-edge"],
-    [],
-    "fongap-labs/internal-vault",
-    new Set(["server-edge"])
-  );
+test("a product missing its deploy Secret declaration reports that policy", () => {
+  const gaps = gapsForKeys([], "fongap-labs/internal-vault", new Set(["server-edge"]));
   assert.deepEqual(gaps, [{ product: "server-edge", missing: ["deploy-secrets.json"] }]);
 });

@@ -134,11 +134,10 @@ async function readPolicyKeys(
 }
 
 /**
- * The gaps of the products, given the central policy keys. The product key belongs to the target
- * repository, so a product of another repository never satisfies the lookup.
+ * The gaps of the products, given the deploy Secret policy keys. Environment grants are resolved
+ * from protected Action Worker Environment Variables by the runtime deployment preflight.
  */
 export function gapsForKeys(
-  environmentKeys: readonly string[],
   secretKeys: readonly string[],
   targetRepository: string,
   products: ReadonlySet<string>
@@ -146,9 +145,6 @@ export function gapsForKeys(
   const gaps: DeployGap[] = [];
   for (const product of [...products].sort()) {
     const missing: string[] = [];
-    if (!hasProductPolicyKey(environmentKeys, targetRepository, product)) {
-      missing.push("deploy-environments.json");
-    }
     if (!hasProductPolicyKey(secretKeys, targetRepository, product)) {
       missing.push("deploy-secrets.json");
     }
@@ -165,19 +161,13 @@ export async function collectGaps(
   products: ReadonlySet<string>,
   token: string
 ): Promise<DeployGap[]> {
-  const environmentKeys = await readPolicyKeys(
-    policyRepository,
-    "policies/deploy-environments.json",
-    "repositories",
-    token
-  );
   const secretKeys = await readPolicyKeys(
     policyRepository,
     "policies/deploy-secrets.json",
     "deployments",
     token
   );
-  return gapsForKeys(environmentKeys, secretKeys, targetRepository, products);
+  return gapsForKeys(secretKeys, targetRepository, products);
 }
 
 export async function main(): Promise<void> {
