@@ -154,9 +154,11 @@ test("automatic enrollment uses one versioned policy and the existing hard merge
     workflow,
     /- name: Synchronize repository policy Environment variable\s+if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/
   );
-  assert.match(workflow, /environments\/admin-ops\/variables\/AW_REPOSITORY_POLICY/);
+  assert.match(workflow, /for environment_name in admin-ops governance-policy; do/);
+  assert.match(workflow, /\/environments\/\$environment_name\/variables\/AW_REPOSITORY_POLICY/);
   assert.match(workflow, /expected_status=204/);
   assert.match(workflow, /expected_status=201/);
+  assert.match(workflow, /Repository policy Environment drift detected/);
   assert.match(workflow, /Repository policy Environment sync failed/);
   assert.match(workflow, /Repository policy Environment synchronized \(%s grants\)/);
   assert.match(script, /safeOnboardingOnly\(base, candidate.value, inventory\)/);

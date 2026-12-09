@@ -243,7 +243,7 @@ Main Write Guard 的权威执行不得依赖业务仓库的 Actions：Action Wor
 
 ## 13. 仓库策略
 
-仓库权限由受保护的 `AW_REPOSITORY_POLICY` 运行时参数提供。Action Worker 公开仓库只允许受信任的主分支作业从 `admin-ops` Environment 读取该变量；变量值是 `owner/repository` 到 capability 数组的 JSON 对象。Environment 应限制为 `main` 分支，并且不要把同一映射设为公开仓库级变量。GitHub Actions 缺少该变量时必须失败关闭，不得从仓库内的迁移映射继续授权。
+仓库权限由运行时参数 `AW_REPOSITORY_POLICY` 提供；值为 `owner/repository` 到 capability 数组的 JSON 对象。无需管理凭据的作业从只含非敏感策略的 `governance-policy` Environment 读取；需要管理凭据的旧作业继续从主分支受限的 `admin-ops` Environment 读取同步副本。不得将策略变量设为 Secret，也不得将管理密钥加入 `governance-policy`。GitHub Actions 缺少该变量时必须失败关闭，不得从仓库内的迁移映射继续授权。
 
 本地工具暂时保留版本化策略文件作为迁移兼容值，Actions 运行时不允许将其用作回退。只有在确认所有消费者已绑定 Environment、策略同步和主分支运行均通过后，才能删除该文件。
 

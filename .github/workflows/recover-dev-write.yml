@@ -38,6 +38,11 @@ jobs:
     if: github.ref == 'refs/heads/main' && inputs.confirm == true
     needs: authorize
     name: Recover approved development write
+    environment:
+      name: governance-policy
+      deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

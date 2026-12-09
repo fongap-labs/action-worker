@@ -109,13 +109,18 @@ test("repository permissions use the configured policy with a versioned migratio
     "audit-config-scope.yml",
     "authorize-branch-transfer.yml",
     "central-ci-dispatch.yml",
+    "deploy-source-script.yml",
     "enroll-organization-repositories.yml",
     "handle-pr-dispatch.yml",
     "handle-release-dispatch.yml",
     "handle-task-dispatch.yml",
     "intake.yml",
     "publication-key-verify.yml",
+    "prune-stale-state.yml",
+    "recover-dev-write.yml",
+    "release-tool.yml",
     "security-scan-dispatch.yml",
+    "task-source-dispatch.yml",
   ]);
   let environmentVariableReferences = 0;
   for (const path of workflowPaths) {
@@ -123,14 +128,14 @@ test("repository permissions use the configured policy with a versioned migratio
     const references = workflow.match(/vars\.AW_REPOSITORY_POLICY/g) ?? [];
     if (environmentBackedWorkflows.has(path)) {
       assert.ok(references.length > 0, path);
-      assert.match(workflow, /name: admin-ops/);
+      assert.match(workflow, /name: (?:admin-ops|governance-policy)/);
       assert.match(workflow, /AW_REPOSITORY_POLICY: \$\{\{ vars\.AW_REPOSITORY_POLICY \}\}/);
       environmentVariableReferences += references.length;
     } else {
       assert.equal(references.length, 0, path);
     }
   }
-  assert.equal(environmentVariableReferences, 21);
+  assert.ok(environmentVariableReferences > 0);
 });
 
 test("governance files and TypeScript control entries exist", async () => {

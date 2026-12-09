@@ -109,7 +109,7 @@ test("completion only runs the existing dev audit, not the rest of intake", () =
   assert.match(audit.if, /github\.event\.workflow_run\.conclusion == 'success'/);
   assert.match(audit.if, /github\.event\.workflow_run\.head_repository\.full_name/);
   assert.match(audit.if, /github\.event\.workflow_run\.event == 'repository_dispatch'/);
-  assert.equal(audit.environment, undefined);
+  assert.deepEqual(audit.environment, { name: "governance-policy", deployment: false });
   const full = intake.jobs["dev-writes"];
   assert.equal(full.needs, "dev-merge-audit");
   assert.match(full.if, /needs\.dev-merge-audit\.outputs\.bootstrap_required == 'true'/);
