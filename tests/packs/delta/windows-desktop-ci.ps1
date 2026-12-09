@@ -104,6 +104,9 @@ try {
   }
   $packagingDeclaration = $windowsBuilds[0]['packaging']
   $usesCentralAssembly = $null -ne $packagingDeclaration
+  if (-not $usesCentralAssembly -and $env:CENTRAL_CI_PR_NUMBER -ne '0') {
+    throw 'Delta PR release manifest must declare central packaging.'
+  }
   $archiveName = 'Delta-win-x64.zip'
   $launcherName = ''
   $executableName = 'Delta.exe'
