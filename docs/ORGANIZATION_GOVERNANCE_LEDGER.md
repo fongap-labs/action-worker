@@ -14,7 +14,8 @@
 ### 2026-12-09 阶段最新执行快照
 
 - 阶段验收仍为 0/6 完成；P0–P4 有部分进展，P5 尚未开始。以下逐项结果仍须通过各阶段完整验收，不能把已合并的单项改动等同于阶段完成。
-- Action Worker 当前 main 为 467eea0fcf207a4d626f705940fc60ae4647b30d。参数解析器 PR #2430 与动态凭据 Environment 发现 PR #2434 均已合并；#2434 的完整 CI run 48270375522（安全、变更治理、命名、静态分析、合同测试、真实私有沙箱、公开下游兼容、validate-merge 和自动合并）全部成功，合并提交为 `34e51a5d0a887a8f2fc56c874fdf49a3e1f2d161`。手动、自动与定时部署入口已接入基于稳定仓库 ID、产品和目标环境的动态发现，并继续与现行授权路由双重校验。四个 Environment 授权变量尚未写入，动态声明真实选路未验证；其他仓库能力与参数作用域迁移仍未完成.
+- Action Worker 当前 main 为 `efb5d2c003cb9ce28f13e6161ef25af9ed664d6f`。参数解析器 PR #2430、动态凭据 Environment 发现 PR #2434 和 Environment 读取权限 PR #2446 已合并。main 上四次 `validation_only=true` 运行均成功，实际分别选择 `ai-gateway-ops`、`internal-vault-ops`、`production`（server-edge）和 `mcp-hub-ops`；部署 Job 均跳过，未触发生产部署。这验证了当前 Environment grant 声明与预检选路。静态 JSON 在 main 仍参与双重授权；当前分支 `codex/p1-dynamic-deploy-grants-20261209` 移除了运行时依赖，保留两份 JSON 作为回滚材料，待合并后的动态-only 只读验证完成后再单独清理。回归与 CI 尚待验收。其他仓库能力与参数作用域迁移仍未完成。
+- 对应只读运行证据：[AI Gateway #272](https://github.com/fongap-labs/action-worker/actions/runs/48301829602)、[FongapCDN #273](https://github.com/fongap-labs/action-worker/actions/runs/48301954453)、[Server Edge #274](https://github.com/fongap-labs/action-worker/actions/runs/48302025290)、[MCP Hub #275](https://github.com/fongap-labs/action-worker/actions/runs/48302090692)。四次均为 `validation_only=true`，没有启动部署 Job。
 - 九个受管仓库均以 main 为默认分支；6 个公开仓库共有 27 条活动规则集。3 个私有仓库的分支保护 API 均返回 protected=false；GitHub Free 不支持私有仓库 Rulesets，平台强制保护能力存在缺口。软件门禁只是补偿，不宣称等价。
 - 55 个工作流文件在九个仓库各自固定 main 提交上全部读取。仓库分布为 Action Worker 38、AI Gateway 2、External Vault 1、Delta Suite 2、App Source 3、Internal Vault 4、Plugins 2、MCP Hub 1、Delta 2。工作流—事件关联数为 workflow_dispatch 15、push 20、workflow_run 6、schedule 9、repository_dispatch 14、workflow_call 6、pull_request 4、pull_request_target 11、merge_group 2；一个工作流可关联多个事件。Action Worker 有 5 个本地 reusable workflow 调用点。此前静态扫描记录 489 个 uses 引用，其中 339 个外部 Action 固定到完整 SHA、150 个为本地引用，未发现可变外部引用、write-all 或缺少 permissions 块。重复派发、死锁和轮询效率仍未完成动态追踪。
 - Actions Variables/Secrets 元数据：Action Worker 仓库级 5 个变量名、17 个 Secret 名称；其他 8 仓库各 0 个变量名、各 1 个 Secret 名称。Action Worker 六个 Environment 的变量/Secret 名称数分别为 admin-ops 3/3、ai-gateway-ops 21/15、governance-policy 1/0、internal-vault-ops 0/0、mcp-hub-ops 9/6、production 0/0。这里只公布计数，不公布 Secret 名称；没有读取 Secret 值。组织级 Variables/Secrets API 与仓库 Actions 权限 API 返回 403，不能据此推断为空或使用默认权限。此前登录 UI 观察到组织级列表为空，但本轮 UI 读取超时，需保留为历史证据。
@@ -187,8 +188,8 @@
 
 - `scripts/organization-repository-discovery.ts` 从组织 API 返回仓库数值 ID、完整名称、可见性、归档状态和默认分支；代码注释明确发现只提供身份/生命周期元数据，不授予能力。当前中央能力授权仍以仓库全名键入 `AW_REPOSITORY_POLICY` / `policies/repository-access.json`，因此稳定 ID 发现尚未贯通到授权协议。 对 `delta`、`plugins`、`mcp-hub`、`app-source`、`internal-vault`、`external-vault` 当前可读的执行清单进行抽查，均只声明 `operations.ci`；`action-worker`、`delta-suite`、`ai-gateway` 的请求返回 404，无法区分文件缺失与权限不可见。中央部署环境映射仍有 4 个目标条目、凭据环境路由 3 条、`deploy-only` 模式 1 条；未将这些生产关系改写成未经授权的自声明。
 - PR #2416 合并前的日志曾报告 `Repository policy source: versioned migration fallback`。PR #2419 合并后的调度 [48226126499](https://github.com/fongap-labs/action-worker/actions/runs/48226126499) 暴露缺变量作业；PR #2420 合并后调度曾通过，但仓库设置/PR 分发运行 [48231410112](https://github.com/fongap-labs/action-worker/actions/runs/48231410112) 与 [48231309635](https://github.com/fongap-labs/action-worker/actions/runs/48231309635) 再次失败。PR #2423 对 38 个工作流完整扫描后补齐作业级 Environment。
-- main 上仍存在仓库/产品名称键控的 `policies/deploy-environments.json`、`policies/deploy-credential-environments.json` 与 `policies/task-execution-modes.json`。消费者位于 `dispatch-central-deploy.ts`、`dispatch-scheduled-deploys.ts`、`select-deploy-credential-environment.ts` 和 `validate-dispatch-payload.ts`。这些关系涉及部署授权、凭据环境和任务执行边界；必须先建立可信源声明与独立授权合同，再迁移，不能把名单直接搬到另一个中央 JSON/变量，也未在本轮改动。
-- P1 动态授权、环境及任务模式迁移仍未完成；当前发现与授权分离部分已具备，但新增常规仓库免改中央核心代码和不必要硬编码为零尚未验收。
+- 截至上述 main 提交，部署环境与凭据路由仍分别保存在 `policies/deploy-environments.json` 和 `policies/deploy-credential-environments.json`；任务模式仍保存在 `policies/task-execution-modes.json`。当前分支已移除前两份部署映射的运行时消费者，改由 Action Worker Environment Variables 的非敏感 grant 唯一授权；原文件暂时保留为回滚材料，待合并后验证再清理。任务模式迁移仍未开始。
+- P1 阶段尚未完成验收。动态部署 grant 的真实只读选路已验证；静态映射移除的本地回归、分支 CI、PR 合并及合并后验证仍待完成。新增常规仓库免改中央核心代码和不必要硬编码为零也尚未验收。
 
 ## 二〇二六年十二月九日合并后基线
 

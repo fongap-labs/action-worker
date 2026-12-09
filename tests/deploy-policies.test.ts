@@ -4,137 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
-import {
-  assertDeployEnvironmentAllowed,
-  parseDeployEnvironmentPolicy,
-  resolveDeployManifest,
-} from "../scripts/deploy-manifest.ts";
 import { isDeployPolicyKey, productPolicyKey } from "../scripts/deploy-policy-key.ts";
 import {
   readDeploySecretCeiling,
   readSecretAliases,
   resolveSecretScope,
 } from "../scripts/resolve-secret-scope.ts";
-
-const sha = "0123456789abcdef0123456789abcdef01234567";
-
-function encoded(value: unknown): unknown {
-  return {
-    encoding: "base64",
-    content: Buffer.from(JSON.stringify(value), "utf8").toString("base64"),
-  };
-}
-
-const runnerPolicy = {
-  schema_version: 1,
-  profiles: {
-    "production-deploy": {
-      enabled: true,
-      backend: "github-hosted",
-      trust_domain: "privileged",
-      labels: ["ubuntu-24.04"],
-      fallback_profiles: [],
-    },
-  },
-};
-
-function readerFor(environment: string) {
-  const manifest = {
-    schema_version: "1",
-    adapter: "source-script",
-    automatic: false,
-    ignore_docs_only: true,
-    runner_profile: "production-deploy",
-    environment,
-    entrypoint: "scripts/deploy.sh",
-  };
-  return {
-    async get(path: string): Promise<unknown> {
-      if (path.includes(".github/deploy.json")) return encoded(manifest);
-      if (path.includes("scripts/deploy.sh")) return { type: "file" };
-      throw new Error(`unexpected path: ${path}`);
-    },
-  };
-}
-
-const environmentPolicy = {
-  schema_version: 1,
-  repositories: { "fongap-labs/example": ["production"] },
-};
-const repositoryPolicy = { "fongap-labs/example": ["deploy"], "fongap-labs/other": ["deploy"] };
-
-test("a manifest that names an environment the central policy does not grant is refused", async () => {
-  const resolved = await resolveDeployManifest(
-    "fongap-labs/example",
-    sha,
-    repositoryPolicy,
-    runnerPolicy,
-    readerFor("production"),
-    environmentPolicy
-  );
-  assert.equal(resolved.environment, "production");
-
-  await assert.rejects(
-    resolveDeployManifest(
-      "fongap-labs/example",
-      sha,
-      repositoryPolicy,
-      runnerPolicy,
-      readerFor("admin-ops"),
-      environmentPolicy
-    ),
-    /not allowed for fongap-labs\/example: admin-ops/
-  );
-});
-
-test("a repository missing from the policy cannot deploy to any environment", async () => {
-  await assert.rejects(
-    resolveDeployManifest(
-      "fongap-labs/other",
-      sha,
-      repositoryPolicy,
-      runnerPolicy,
-      readerFor("production"),
-      environmentPolicy
-    ),
-    /not allowed for fongap-labs\/other: production. Allowed: none/
-  );
-});
-
-test("one repository cannot use the environment granted to another", () => {
-  const policy = parseDeployEnvironmentPolicy({
-    schema_version: 1,
-    repositories: { "o/a": ["production"], "o/b": ["staging"] },
-  });
-  assertDeployEnvironmentAllowed(policy, "o/a", "production");
-  assert.throws(() => assertDeployEnvironmentAllowed(policy, "o/b", "production"));
-  assert.throws(() => assertDeployEnvironmentAllowed(policy, "o/a", "staging"));
-  assert.throws(() => assertDeployEnvironmentAllowed(policy, "o/__proto__", "production"));
-});
-
-test("an invalid environment policy is rejected", () => {
-  for (const value of [
-    null,
-    { schema_version: 2, repositories: {} },
-    { schema_version: 1 },
-    { schema_version: 1, repositories: { "not a repo": ["production"] } },
-    { schema_version: 1, repositories: { "o/a": "production" } },
-    { schema_version: 1, repositories: { "o/a": ["Production"] } },
-  ]) {
-    assert.throws(() => parseDeployEnvironmentPolicy(value));
-  }
-});
-
-test("the shipped environment policy parses and keys each deploying product by its product key", async () => {
-  const policy = parseDeployEnvironmentPolicy(
-    JSON.parse(await readFile("policies/deploy-environments.json", "utf8"))
-  );
-  assert.deepEqual(policy["fongap-labs/ai-gateway"], ["production"]);
-  assert.equal(Object.hasOwn(policy, "fongap-labs/ai-gateway/inference-center"), false);
-  assert.deepEqual(policy["fongap-labs/internal-vault/server-edge"], ["production"]);
-  // The repository key is gone: the product has no fallback to it.
-  assert.equal(Object.hasOwn(policy, "fongap-labs/internal-vault"), false);
-});
 
 // --- central deploy secret ceiling ---------------------------------------------------------------
 
@@ -427,12 +302,11 @@ test("the deploy workflow selects only the authorized dynamic Secret slots", asy
   assert.equal(sourceText.includes("env: $" + "{{ secrets }}"), false);
 });
 
-test("the prepare job validates the environment against the central policy file", async () => {
+test("the prepare job validates the environment through the runtime grant resolver", async () => {
   const text = await readFile(".github/workflows/deploy-source-script.yml", "utf8");
-  assert.match(
-    text,
-    /validate-deploy-source\.ts source-script true policies\/runner\.json policies\/deploy-environments\.json/
-  );
+  assert.match(text, /validate-deploy-source\.ts source-script true policies\/runner\.json/);
+  assert.doesNotMatch(text, /policies\/deploy-environments\.json|steps\.credentials/);
+  assert.match(text, /steps\.source\.outputs\.credential_environment/);
 });
 
 test("every job that uses the admin token runs in the admin-ops environment", async () => {
@@ -469,47 +343,6 @@ test("a product key is owner/name/product, and the root layout keeps the reposit
   }
   for (const key of ["o/a/*", "o/*", "o/a/", "o/a/-x", "o/a/.., ", "o/a/a/b", "o/a/Alpha b", ""]) {
     assert.equal(isDeployPolicyKey(key), false, key);
-  }
-});
-
-test("only production can be shared across deployment policy keys", () => {
-  assert.doesNotThrow(() =>
-    parseDeployEnvironmentPolicy({
-      schema_version: 1,
-      repositories: {
-        "o/a": ["production"],
-        "o/a/alpha": ["alpha-prod"],
-        "o/a/beta": ["beta-prod"],
-      },
-    })
-  );
-  assert.doesNotThrow(() =>
-    parseDeployEnvironmentPolicy({
-      schema_version: 1,
-      repositories: { "o/a": ["production"], "o/a/alpha": ["production"] },
-    })
-  );
-  assert.throws(
-    () =>
-      parseDeployEnvironmentPolicy({
-        schema_version: 1,
-        repositories: { "o/a": ["shared-ops"], "o/a/alpha": ["shared-ops"] },
-      }),
-    /lists environment shared-ops under both o\/a and o\/a\/alpha/
-  );
-});
-
-test("a product key with a wildcard or a malformed key is refused in the environment policy", () => {
-  for (const key of ["o/a/*", "o/a/Alpha/extra", "o/a/-alpha", "o/a/alpha/"]) {
-    assert.throws(
-      () =>
-        parseDeployEnvironmentPolicy({
-          schema_version: 1,
-          repositories: { [key]: ["production"] },
-        }),
-      /Deploy environment policy entry is invalid/,
-      key
-    );
   }
 });
 
@@ -645,28 +478,32 @@ test("a product's deploy scope drops another product's secret stored in its envi
   }
 });
 
-test("the shipped policies key every deploying product by its product key", async () => {
-  const environments = parseDeployEnvironmentPolicy(
-    JSON.parse(await readFile("policies/deploy-environments.json", "utf8"))
-  );
+test("the deploy Secret policy stays product-scoped while runtime environment grants live outside JSON", async () => {
   const secrets = JSON.parse(await readFile("policies/deploy-secrets.json", "utf8")) as {
     deployments: Record<string, unknown>;
   };
-  assert.deepEqual(Object.keys(environments).sort(), [
-    "fongap-labs/ai-gateway",
-    "fongap-labs/internal-vault/FongapCDN",
-    "fongap-labs/internal-vault/server-edge",
-    "fongap-labs/mcp-hub",
-  ]);
   assert.deepEqual(Object.keys(secrets.deployments).sort(), [
     "fongap-labs/ai-gateway",
     "fongap-labs/internal-vault/FongapCDN",
     "fongap-labs/internal-vault/server-edge",
     "fongap-labs/mcp-hub",
   ]);
-  assert.deepEqual(environments["fongap-labs/mcp-hub"], ["production"]);
   const mcpSecrets = secrets.deployments["fongap-labs/mcp-hub"] as Record<string, unknown>;
   assert.deepEqual(Object.keys(mcpSecrets), ["production"]);
+  await readFile("policies/deploy-environments.json", "utf8");
+  await readFile("policies/deploy-credential-environments.json", "utf8");
+  const runtime = await Promise.all(
+    [
+      "scripts/validate-deploy-source.ts",
+      "scripts/dispatch-central-deploy.ts",
+      "scripts/dispatch-scheduled-deploys.ts",
+      ".github/workflows/deploy-source-script.yml",
+    ].map((path) => readFile(path, "utf8"))
+  );
+  assert.doesNotMatch(
+    runtime.join("\n"),
+    /deploy-environments\.json|deploy-credential-environments\.json/
+  );
 });
 
 // --- concurrency groups -------------------------------------------------------------------------

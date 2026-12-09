@@ -32,13 +32,16 @@ test("a retired source task cannot be reactivated using an old pinned commit", (
   assert.doesNotThrow(() => assertTaskExecutionAllowed(policy, "fongap-labs/other", "FongapCDN"));
 });
 
-test("the cutover deny entry has an independent centrally approved deployment", () => {
-  const routes = JSON.parse(readFileSync("policies/deploy-credential-environments.json", "utf8"));
-  const environments = JSON.parse(readFileSync("policies/deploy-environments.json", "utf8"));
-  for (const key of policy.deploy_only as string[]) {
-    assert.ok(environments.repositories[key]?.includes("production"));
-    assert.equal(routes.routes[key]?.production, "internal-vault-ops");
-  }
+test("deploy-only cutover uses runtime credential Environment grants", () => {
+  const validator = readFileSync("scripts/validate-deploy-source.ts", "utf8");
+  const resolver = readFileSync("scripts/select-deploy-credential-environment.ts", "utf8");
+  assert.match(validator, /discoverDeployCredentialEnvironment\(/);
+  assert.match(resolver, /AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS/);
+  assert.match(resolver, /matching\.length !== 1/);
+  assert.doesNotMatch(
+    validator + resolver,
+    /deploy-environments\.json|deploy-credential-environments\.json/
+  );
 });
 
 test("deploy-only cutover revokes generic task credential grants without affecting other projects", () => {

@@ -2,7 +2,6 @@ import { assertMainPublicationBranch } from "./branch-publication-policy.ts";
 import { requireToken } from "./control-token.ts";
 import {
   type DeployAdapter,
-  parseDeployEnvironmentPolicy,
   parseDeployPlan,
   type ResolvedDeployManifest,
   resolveDeployManifest,
@@ -27,10 +26,7 @@ import {
   readJson,
   runText,
 } from "./runtime-command.ts";
-import {
-  discoverDeployCredentialEnvironment,
-  selectDeployCredentialEnvironment,
-} from "./select-deploy-credential-environment.ts";
+import { discoverDeployCredentialEnvironment } from "./select-deploy-credential-environment.ts";
 
 type DeployAdapterPolicy = {
   event_type: string;
@@ -199,18 +195,9 @@ export async function assertAutomaticCredentialEnvironment(
   sourceRepository: string,
   product: string,
   environment: string,
-  routes: unknown,
-  grants: unknown,
   controlToken: string
 ): Promise<void> {
-  const authorizedSelection = selectDeployCredentialEnvironment(
-    routes,
-    parseDeployEnvironmentPolicy(grants),
-    sourceRepository,
-    product,
-    environment
-  );
-  const dynamic = await discoverDeployCredentialEnvironment(
+  const selected = await discoverDeployCredentialEnvironment(
     reader,
     controlRepository,
     sourceRepository,
@@ -218,13 +205,6 @@ export async function assertAutomaticCredentialEnvironment(
     environment,
     controlToken
   );
-  if (dynamic && dynamic.credential_environment !== authorizedSelection.credential_environment) {
-    throw new CliError(
-      "Dynamic credential Environment does not match the currently authorized route.",
-      77
-    );
-  }
-  const selected = dynamic ?? authorizedSelection;
   if (selected.credential_environment !== environment) {
     await assertNoRequiredReviewers(reader, controlRepository, selected.credential_environment);
   }
@@ -348,8 +328,6 @@ async function main(): Promise<void> {
     : [];
   const policy = parseDeployPolicy(await readJson(policyPath));
   const runnerPolicy = await readJson(runnerPolicyPath);
-  const credentialRoutes = await readJson("policies/deploy-credential-environments.json");
-  const environmentGrants = await readJson("policies/deploy-environments.json");
 
   for (const [index, target] of targets.entries()) {
     const manifest: ResolvedDeployManifest = await resolveDeployManifest(
@@ -358,7 +336,6 @@ async function main(): Promise<void> {
       repositoryPolicy,
       runnerPolicy,
       reader,
-      undefined,
       { product: target.product, environment: target.environment }
     );
     const label = `${repository} ${target.product || "(root)"} ${target.environment}`;
@@ -414,8 +391,6 @@ async function main(): Promise<void> {
       repository,
       target.product,
       target.environment,
-      credentialRoutes,
-      environmentGrants,
       controlToken
     );
     const eventType = deployEventType(policy, manifest.adapter);

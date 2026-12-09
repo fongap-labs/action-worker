@@ -609,7 +609,7 @@ Action Worker 拥有生产凭据，并负责需要 Runner 资源的重型部署�
 
 部署 manifest（源仓库中的 `.github/deploy.json`）只*请求*一个环境。两个中央策略决定授予什么：
 
-- `policies/deploy-environments.json` 按源仓库列出它可以使用的环境。`validate-deploy-source.ts` 在解析 manifest 之后立即检查其 `environment` 是否在列表中；未列出的仓库，或未对该仓库列出的环境，会在任何 Runner 启动之前以退出码 77 使部署失败。因此，仓库自身无法指定 `production`，也无法指定其他仓库的环境。
+- Action Worker 受保护 Environment 中的非敏感 `AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS` 按源仓库稳定 ID、产品和目标环境授权，并同时选出唯一凭据 Environment。手动预检、自动派发和定时派发均必须命中唯一 grant；未配置、未匹配、多重匹配或读取失败都在部署 Runner 启动前拒绝。Beta 保持独立产品策略。
 - `policies/deploy-secrets.json` 按仓库与环境列出源仓库可以在 `deploy.secrets.required` / `deploy.secrets.allowed` 中声明的密钥名称（其并集为上限），与任务的 `policies/task-secrets.json` 相同。`AW_DEPLOY_SECRET_POLICY_MODE`（仓库变量，默认 `warn`）决定超出上限的名称如何处理：`warn` 打印 `::warning::` 并继续，`enforce` 以退出码 65 失败，入口点永远不会启动。先修改策略文件，再修改源仓库的列表。成功完成一次演练部署之后，将该变量设为 `enforce`。
 
 部署作业还会：使用只读的 `AW_CHECKOUT_TOKEN` 检出目标（绝不使用 `AW_CONTROL_TOKEN`）；请求 `resolve-secret-scope.ts` 拒绝任何声明列表中的控制平面凭据（`AW_CONTROL_TOKEN`、`AW_ADMIN_TOKEN`、`AW_DISPATCH_TOKEN`、`AW_CHECKOUT_TOKEN`、`GH_TOKEN`、`NODE_OPTIONS`）；如果其中任何一个仍在环境中，则在入口点启动之前失败。

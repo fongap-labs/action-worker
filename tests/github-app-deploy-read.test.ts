@@ -57,10 +57,16 @@ test("deploy preflight routes trusted reads by repository without exposing App s
   for (const [key, value] of Object.entries(mint.with ?? {})) {
     if (key.startsWith("permission-")) assert.equal(value, "read");
   }
-  const token =
+  const repositoryScopedToken =
     "${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}";
-  assert.equal(step("Request central CI for the source").env?.AW_CONTROL_TOKEN, token);
-  assert.equal(step("Validate deploy source").env?.AW_CONTROL_TOKEN, token);
+  assert.equal(
+    step("Request central CI for the source").env?.AW_CONTROL_TOKEN,
+    repositoryScopedToken
+  );
+  assert.equal(
+    step("Validate deploy source").env?.AW_CONTROL_TOKEN,
+    "${{ steps.app_read.outputs.token }}"
+  );
   assert.equal(
     step("Attest the source main write").env?.AW_CONTROL_TOKEN,
     "${{ steps.app_read.outputs.token }}"

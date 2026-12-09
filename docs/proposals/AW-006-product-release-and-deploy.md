@@ -9,7 +9,7 @@
 1. 发布清单固定在仓库根目录 `.github/release.manifest.json`（`scripts/validate-release-build-request.ts` 读取该路径）。
 2. 部署清单固定在仓库根目录 `.github/deploy.json`（`scripts/deploy-manifest.ts` 读取该路径）。
 3. 部署并发组按仓库分组（`deploy-source-script.yml` 的 `concurrency.group` 为 `source-script-deploy-<仓库>`），同一仓库的所有产品互相排队。
-4. 密钥白名单（`policies/deploy-secrets.json`）与环境白名单（`policies/deploy-environments.json`）按仓库键分组，同一仓库的产品无法拥有独立的密钥范围。
+4. `policies/deploy-secrets.json` 按产品划分密钥上限；Action Worker Environment Variable `AW_GOVERNANCE_DEPLOY_SOURCE_GRANTS` 按稳定仓库 ID、产品和目标环境声明凭据 Environment。
 5. 自动部署的"只改文档则跳过"判断以整个提交为单位，一个产品的改动会触发整个仓库的部署。
 6. 构建脚本写死了项目路径，换一个产品就必须改脚本。
 7. 跟随型产品的固定版本靠手动修改依赖文件，发布治理要求人工填写版本号。
@@ -63,7 +63,7 @@ projects/<目录名>/
 - `Deploy Source Script` 的输入同样增加 `product`。
 - 并发组为 `source-script-deploy-<仓库>-<产品>`。
 - 自动部署的触发范围由 `triggers.paths` 决定，"只改文档"的判断在该范围内进行。
-- 密钥白名单与环境白名单的键为 `<仓库>/<产品>`（单产品仓库仍为 `<仓库>`），环境是键下的一层。这些数据放在中央策略文件中，中央代码不写产品名。
+- `policies/deploy-secrets.json` 按 `<仓库>/<产品>/<逻辑环境>` 限定 Secret 名称；Action Worker 的非敏感 Environment grant 按稳定仓库 ID、产品和逻辑目标选出凭据 Environment，中央代码不写产品名称。
 
 ## 7. 跟随型产品
 

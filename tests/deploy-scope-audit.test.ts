@@ -173,6 +173,7 @@ test("offline CLI reads live policy and pinned source without runtime Secret or 
       root,
       "fongap-labs/ai-gateway",
       "production",
+      "ai-gateway-ops",
       "-",
       sha,
       inventoryPath,

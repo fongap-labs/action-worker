@@ -7,7 +7,6 @@ import {
   resolveDeploySecretPlan,
 } from "./resolve-secret-scope.ts";
 import { CliError, isMain, runText } from "./runtime-command.ts";
-import { selectDeployCredentialEnvironment } from "./select-deploy-credential-environment.ts";
 
 type NamesOnlyInventory = ReturnType<typeof parseNamesOnlyInventory>;
 
@@ -152,20 +151,22 @@ async function main(): Promise<void> {
     sourceRoot = "",
     repository = "",
     environment = "",
+    credentialEnvironment = "",
     productArg = "",
     sha = "",
     inventoryPath = "",
   ] = args;
   if (
-    args.length !== 6 ||
+    args.length !== 7 ||
     !sourceRoot ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(environment) ||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(credentialEnvironment) ||
     !productArg ||
     !inventoryPath
   ) {
     throw new CliError(
-      "Usage: audit-deploy-secret-scope.ts <pinned-source-root> <repository> <environment> <product-or-dash> <full-source-sha> <names-only.json>",
+      "Usage: audit-deploy-secret-scope.ts <pinned-source-root> <repository> <source-environment> <credential-environment> <product-or-dash> <full-source-sha> <names-only.json>",
       64
     );
   }
@@ -195,24 +196,8 @@ async function main(): Promise<void> {
   const inventory = parseNamesOnlyInventory(
     JSON.parse(await readFile(inventoryPath, "utf8")) as unknown
   );
-  const credentialRoutes: unknown = JSON.parse(
-    await readFile("policies/deploy-credential-environments.json", "utf8")
-  );
-  const grantedEnvironments = JSON.parse(
-    await readFile("policies/deploy-environments.json", "utf8")
-  ) as { schema_version?: number; repositories?: Record<string, string[]> };
-  if (grantedEnvironments.schema_version !== 1 || !grantedEnvironments.repositories) {
-    throw new CliError("Deploy Environment authorization policy is invalid.", 65);
-  }
-  const { credential_environment } = selectDeployCredentialEnvironment(
-    credentialRoutes,
-    grantedEnvironments.repositories,
-    repository,
-    product,
-    environment
-  );
   console.log(
-    JSON.stringify(auditDeploySecretScope(plan, inventory, credential_environment), null, 2)
+    JSON.stringify(auditDeploySecretScope(plan, inventory, credentialEnvironment), null, 2)
   );
 }
 

@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 新增: 部署授权不再依赖静态 Environment 映射；手动、自动和定时派发统一按运行时 grant 选取唯一凭据 Environment。
+
 - 修复: 部署预检使用仅限控制仓库与所选来源仓库的短期 App token 读取 Environment Variables，并增加权限合同回归。
 
 - 修复: Windows 发行构建直接启动受限子进程并传递中央名称，增加真实进程环境回归。
