@@ -301,6 +301,24 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      - name: 检出中央打包工具
+        if: ${{ matrix.packaging != null }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: aw-release-assembly
+          persist-credentials: false
+
+      - name: 派生中央打包名称
+        if: ${{ matrix.packaging.product != null }}
+        shell: bash
+        env:
+          PACKAGING_TARGET: ${{ toJSON(matrix.packaging) }}
+        run: |
+          set -Eeuo pipefail
+          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/export-packaging-names.ts" "$PACKAGING_TARGET" >> "$GITHUB_ENV"
+
       - name: Run repository release build (PowerShell)
         if: ${{ endsWith(matrix.script, '.ps1') }}
         shell: pwsh
@@ -353,15 +371,6 @@ jobs:
             exit 1
           fi
           node "$script" --target "$RELEASE_TARGET" --version "$RELEASE_VERSION" --output-dir "$RELEASE_OUTPUT_DIR"
-
-      - name: 检出中央打包工具
-        if: ${{ matrix.packaging != null }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ github.repository }}
-          ref: ${{ github.sha }}
-          path: aw-release-assembly
-          persist-credentials: false
 
       - name: 组装声明的发布包
         if: ${{ matrix.packaging != null }}
