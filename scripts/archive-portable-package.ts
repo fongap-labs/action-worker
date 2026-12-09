@@ -26,7 +26,13 @@ export async function archivePortable(
     const names = (await readdir(root)).sort();
     const archiveArgument = relative(root, archive);
     if (packaging.format === "zip") {
-      const archiveTool = process.platform === "win32" ? "tar" : "bsdtar";
+      const archiveTool =
+        process.platform === "win32"
+          ? join(process.env.SystemRoot ?? process.env.WINDIR ?? "", "System32", "tar.exe")
+          : "bsdtar";
+      if (process.platform === "win32" && !process.env.SystemRoot && !process.env.WINDIR) {
+        throw new CliError("Windows system directory is unavailable.", 65);
+      }
       await runCommand(archiveTool, ["--format=zip", "-cf", archiveArgument, "--", ...names], {
         cwd: root,
       });
