@@ -87,3 +87,44 @@ test("trusted Windows package name handoff rejects malformed and wrong-phase arg
     env: {},
   });
 });
+
+test("Windows release bridge delivers all names to the actual PowerShell process", {
+  skip: process.platform !== "win32",
+}, async () => {
+  const { fileURLToPath } = await import("node:url");
+  const bridge = fileURLToPath(new URL("../scripts/delta-windows-phase.ts", import.meta.url));
+  const names = ["Delta-win-x64.zip", "Delta.exe", "Delta.exe", "Delta.cmd", "delta"];
+  const probe = [
+    "$expected = @('Delta-win-x64.zip','Delta.exe','Delta.exe','Delta.cmd','delta')",
+    "$keys = @('ARCHIVE','LAUNCHER','EXECUTABLE','CLI','COMMAND')",
+    "for ($i = 0; $i -lt $keys.Count; $i++) {",
+    "  if ([Environment]::GetEnvironmentVariable(('AW_PACKAGE_' + $keys[$i]), 'Process') -cne $expected[$i]) { exit 9 }",
+    "}",
+    "exit 0",
+  ].join("\n");
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase().startsWith("AW_PACKAGE_")) delete env[key];
+  }
+  assert.equal(
+    await runBoundedCommand(
+      "test",
+      process.execPath,
+      [
+        bridge,
+        "release-build",
+        "30",
+        "--trusted-package-names",
+        ...names,
+        "pwsh.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(probe, "utf16le").toString("base64"),
+      ],
+      40_000,
+      env
+    ),
+    0
+  );
+});
