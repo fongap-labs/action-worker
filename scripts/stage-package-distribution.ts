@@ -2,8 +2,9 @@ import { constants } from "node:fs";
 import { copyFile, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createReleaseArchive } from "./release-archive-engine.ts";
 import { parsePackagingTarget } from "./release-packaging-target.ts";
-import { CliError, handleError, isMain, readJson, runCommand } from "./runtime-command.ts";
+import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
 
 async function assertPackageTree(path: string): Promise<void> {
   const stat = await lstat(path);
@@ -28,22 +29,21 @@ export async function packageDistribution(
   const source = resolve(input);
   const destination = resolve(output);
   const stat = await lstat(source);
-  const bundle = packaging.type === "plugin" || packaging.type === "worker";
+  const bundle = packaging.type === "worker";
   if ((!stat.isFile() || stat.size === 0) && !(bundle && stat.isDirectory())) {
     throw new CliError("Expected a nonempty regular input file.", 65);
   }
   const format = packaging.format;
-  if (format !== "binary" && !destination.toLowerCase().endsWith(`.${format}`)) {
+  if (!destination.toLowerCase().endsWith(`.${format}`)) {
     throw new CliError("Output extension does not match the target.", 65);
   }
   if (
     packaging.type === "installer" ||
+    packaging.type === "plugin" ||
     packaging.type === "npm" ||
-    packaging.type === "container" ||
-    format === "exe" ||
-    format === "binary"
+    packaging.type === "container"
   ) {
-    if (format !== "binary" && !source.toLowerCase().endsWith(`.${format}`)) {
+    if (!source.toLowerCase().endsWith(`.${format}`)) {
       throw new CliError("Input must already have the requested native format.", 65);
     }
     await copyFile(source, destination, constants.COPYFILE_EXCL);
@@ -59,14 +59,9 @@ export async function packageDistribution(
   const workspace = await mkdtemp(join(tmpdir(), "distribution-"));
   try {
     const archive = join(workspace, `package.${format}`);
-    const args = stat.isDirectory()
-      ? ["-C", source, "--", "."]
-      : ["-C", dirname(source), "--", basename(source)];
-    if (format === "zip") {
-      await runCommand("bsdtar", ["-a", "-cf", archive, ...args]);
-    } else {
-      await runCommand("tar", ["-czf", archive, ...args]);
-    }
+    const cwd = stat.isDirectory() ? source : dirname(source);
+    const members = stat.isDirectory() ? ["."] : [basename(source)];
+    await createReleaseArchive(format, relative(cwd, archive), members, cwd);
     await copyFile(archive, destination, constants.COPYFILE_EXCL);
   } finally {
     await rm(workspace, { recursive: true, force: true });

@@ -319,6 +319,13 @@ jobs:
           set -Eeuo pipefail
           node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/export-packaging-names.ts" "$PACKAGING_TARGET" >> "$GITHUB_ENV"
 
+      - name: 验证 Windows ZIP 打包能力
+        if: ${{ matrix.packaging.format == 'zip' && runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --test "$GITHUB_WORKSPACE/aw-release-assembly/tests/archive-portable-windows.test.ts"
+
       - name: Run repository release build (PowerShell)
         if: ${{ endsWith(matrix.script, '.ps1') }}
         shell: pwsh
