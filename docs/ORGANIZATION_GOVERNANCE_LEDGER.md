@@ -135,7 +135,7 @@
 
 ## 2026-12-09 动态发现与授权边界复核
 
-- `scripts/organization-repository-discovery.ts` 从组织 API 返回仓库数值 ID、完整名称、可见性、归档状态和默认分支；代码注释明确发现只提供身份/生命周期元数据，不授予能力。当前中央能力授权仍以仓库全名键入 `AW_REPOSITORY_POLICY` / `policies/repository-access.json`，因此稳定 ID 发现尚未贯通到授权协议。
+- `scripts/organization-repository-discovery.ts` 从组织 API 返回仓库数值 ID、完整名称、可见性、归档状态和默认分支；代码注释明确发现只提供身份/生命周期元数据，不授予能力。当前中央能力授权仍以仓库全名键入 `AW_REPOSITORY_POLICY` / `policies/repository-access.json`，因此稳定 ID 发现尚未贯通到授权协议。 对 `delta`、`plugins`、`mcp-hub`、`app-source`、`internal-vault`、`external-vault` 当前可读的执行清单进行抽查，均只声明 `operations.ci`；`action-worker`、`delta-suite`、`ai-gateway` 的请求返回 404，无法区分文件缺失与权限不可见。中央部署环境映射仍有 4 个目标条目、凭据环境路由 3 条、`deploy-only` 模式 1 条；未将这些生产关系改写成未经授权的自声明。
 - 最新 main 的 PR-dispatch 日志仍报告 `Repository policy source: versioned migration fallback`；失败关闭并强制读取受保护 `admin-ops` 变量的改动仍在草稿 PR #2416，未进入 main。
 - main 上仍存在仓库/产品名称键控的 `policies/deploy-environments.json`、`policies/deploy-credential-environments.json` 与 `policies/task-execution-modes.json`。消费者位于 `dispatch-central-deploy.ts`、`dispatch-scheduled-deploys.ts`、`select-deploy-credential-environment.ts` 和 `validate-dispatch-payload.ts`。这些关系涉及部署授权、凭据环境和任务执行边界；必须先建立可信源声明与独立授权合同，再迁移，不能把名单直接搬到另一个中央 JSON/变量，也未在本轮改动。
 - P1 动态授权、环境及任务模式迁移仍未完成；当前发现与授权分离部分已具备，但新增常规仓库免改中央核心代码和不必要硬编码为零尚未验收。
