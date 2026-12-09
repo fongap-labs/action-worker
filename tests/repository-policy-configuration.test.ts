@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import {
   assertRepositoryPoliciesMatch,
+  assertRuntimeRepositoryPolicyConfigured,
   parseVersionedRepositoryPolicy,
   readConfiguredRepositoryPolicyText,
   readRepositoryPolicyContext,
@@ -14,6 +15,45 @@ const validPolicy = {
   "fongap-labs/action-worker": ["pr", "task"],
   "fongap-labs/private-fixture": ["pr"],
 };
+
+test("GitHub Actions fails closed when the protected repository policy is missing", () => {
+  assert.throws(
+    () => assertRuntimeRepositoryPolicyConfigured("  ", true),
+    /AW_REPOSITORY_POLICY is required in GitHub Actions/
+  );
+  assert.doesNotThrow(() =>
+    assertRuntimeRepositoryPolicyConfigured(JSON.stringify(validPolicy), true)
+  );
+  assert.doesNotThrow(() => assertRuntimeRepositoryPolicyConfigured("", false));
+});
+
+test("GitHub Actions does not use the versioned policy when its environment policy is missing", () => {
+  const previous = {
+    repository: process.env.GITHUB_REPOSITORY,
+    owner: process.env.GITHUB_REPOSITORY_OWNER,
+    actions: process.env.GITHUB_ACTIONS,
+    policy: process.env.AW_REPOSITORY_POLICY,
+  };
+  try {
+    process.env.GITHUB_REPOSITORY = "fongap-labs/action-worker";
+    process.env.GITHUB_REPOSITORY_OWNER = "fongap-labs";
+    process.env.GITHUB_ACTIONS = "true";
+    delete process.env.AW_REPOSITORY_POLICY;
+    assert.throws(
+      () => readRepositoryPolicyContext(),
+      /AW_REPOSITORY_POLICY is required in GitHub Actions/
+    );
+  } finally {
+    if (previous.repository === undefined) delete process.env.GITHUB_REPOSITORY;
+    else process.env.GITHUB_REPOSITORY = previous.repository;
+    if (previous.owner === undefined) delete process.env.GITHUB_REPOSITORY_OWNER;
+    else process.env.GITHUB_REPOSITORY_OWNER = previous.owner;
+    if (previous.actions === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = previous.actions;
+    if (previous.policy === undefined) delete process.env.AW_REPOSITORY_POLICY;
+    else process.env.AW_REPOSITORY_POLICY = previous.policy;
+  }
+});
 
 test("configured repository policy is normalized and limited to the organization", () => {
   const configuredPolicy = readConfiguredRepositoryPolicyText(
