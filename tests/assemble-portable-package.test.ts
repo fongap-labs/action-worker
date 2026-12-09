@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assemblePortable } from "../scripts/assemble-portable.ts";
+import { assemblePortable } from "../scripts/assemble-portable-package.ts";
 
 test("portable assembly creates an isolated layout and refuses to overwrite user data", async () => {
   const root = await mkdtemp(join(tmpdir(), "portable-"));

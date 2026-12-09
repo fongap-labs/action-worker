@@ -69,7 +69,7 @@ export async function assemblePortable(
 async function main(): Promise<void> {
   const [targetPath, app, other, launcher, output] = process.argv.slice(2);
   if (!targetPath || !app || !other || !launcher || !output) {
-    throw new CliError("Usage: assemble-portable.ts <target-json> <app> <other> <launcher> <output>", 64);
+    throw new CliError("Usage: assemble-portable-package.ts <target-json> <app> <other> <launcher> <output>", 64);
   }
   await assemblePortable(await readJson(targetPath), { app, other, launcher, output });
 }
