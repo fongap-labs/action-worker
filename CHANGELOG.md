@@ -3,11 +3,13 @@
 
 ## [Unreleased]
 
+- 修复: 将治理变更摘要缩短至变更记录门禁的 140 字限制内。
+
 - 修复: 将无需管理密钥的授权策略消费者绑定到仅含非敏感参数的 `governance-policy` Environment，并让可信接入作业校验后同步旧、新 Environment。
 
 - 修复: 更新开发写审计合同测试，验证该只读策略消费者使用 `governance-policy`。
 
-- 维护: 记录 PR #2420 前一 head 的 Linux 全门禁通过证据 [48221251920](https://github.com/fongap-labs/action-worker/actions/runs/48221251920)；PR 保持草稿，同步主分支后的 CI 待复核。
+- 维护: 记录 PR #2420 前一 head 全门禁成功（run 48221251920）；PR 保持草稿。
 
 - 维护: 更新组织治理台账中的合并状态、主分支门禁结果、开放 PR 列表与待维护者决策。
 
