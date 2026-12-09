@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runBoundedCommand } from "../scripts/delta-windows-phase.ts";
+import { resolvePhaseInvocation, runBoundedCommand } from "../scripts/delta-windows-phase.ts";
 
 test("bounded Windows phase preserves child success and failure codes", async () => {
   assert.equal(
@@ -21,4 +21,62 @@ test("bounded Windows phase terminates a stalled child and fails closed", async 
     250
   );
   assert.equal(code, 124);
+});
+
+test("trusted Windows packaging names are explicitly injected into the bounded child", () => {
+  const result = resolvePhaseInvocation(
+    "release-build",
+    [
+      "--trusted-package-names",
+      "Delta-win-x64.zip",
+      "Delta.exe",
+      "Delta.exe",
+      "Delta.cmd",
+      "delta",
+      "pwsh.exe",
+      "-NoProfile",
+    ],
+    { AW_PACKAGE_ARCHIVE: "stale.zip" }
+  );
+  assert.ok(result);
+  assert.equal(result.command, "pwsh.exe");
+  assert.deepEqual(result.args, ["-NoProfile"]);
+  assert.deepEqual(
+    [
+      result.env.AW_PACKAGE_ARCHIVE,
+      result.env.AW_PACKAGE_LAUNCHER,
+      result.env.AW_PACKAGE_EXECUTABLE,
+      result.env.AW_PACKAGE_CLI,
+      result.env.AW_PACKAGE_COMMAND,
+    ],
+    ["Delta-win-x64.zip", "Delta.exe", "Delta.exe", "Delta.cmd", "delta"]
+  );
+});
+
+test("trusted Windows package name handoff rejects malformed and wrong-phase arguments", () => {
+  const tokens = [
+    "--trusted-package-names",
+    "Delta-win-x64.zip",
+    "Delta.exe",
+    "Delta.exe",
+    "Delta.cmd",
+    "delta",
+    "pwsh.exe",
+  ];
+  assert.equal(resolvePhaseInvocation("release-acceptance", tokens), null);
+  assert.equal(resolvePhaseInvocation("release-build", tokens.slice(0, -2)), null);
+  assert.equal(
+    resolvePhaseInvocation("release-build", [
+      ...tokens.slice(0, 1),
+      "Delta-win-x64.zip",
+      "../unsafe.exe",
+      ...tokens.slice(3),
+    ]),
+    null
+  );
+  assert.deepEqual(resolvePhaseInvocation("release-acceptance", ["node.exe", "verify.mjs"], {}), {
+    command: "node.exe",
+    args: ["verify.mjs"],
+    env: {},
+  });
 });
