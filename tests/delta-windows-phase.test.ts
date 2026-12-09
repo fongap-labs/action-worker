@@ -39,6 +39,13 @@ test("trusted Windows packaging names are explicitly injected into the bounded c
     { AW_PACKAGE_ARCHIVE: "stale.zip" }
   );
   assert.ok(result);
+  assert.deepEqual(result.packageNames, {
+    ARCHIVE: "Delta-win-x64.zip",
+    LAUNCHER: "Delta.exe",
+    EXECUTABLE: "Delta.exe",
+    CLI: "Delta.cmd",
+    COMMAND: "delta",
+  });
   assert.equal(result.command, "pwsh.exe");
   assert.deepEqual(result.args, ["-NoProfile"]);
   assert.deepEqual(
