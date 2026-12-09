@@ -63,8 +63,8 @@ test("plugin, npm and OCI distributions preserve native tool output", async () =
       { type: "npm", platform: "any", arch: "any", format: "tgz" },
       { type: "container", platform: "linux", arch: "x64", format: "oci" },
     ]) {
-      const input = join(root, `source.${target.format}`);
-      const output = join(root, `release.${target.format}`);
+      const input = join(root, `${target.type}-source.${target.format}`);
+      const output = join(root, `${target.type}-release.${target.format}`);
       await writeFile(input, "fixture");
       await packageDistribution(target, input, output);
       assert.equal(await readFile(output, "utf8"), "fixture");
