@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 转移 PR 合并后，核验签名准备证明、PR 与 HEAD 范围及开放引用，再按精确 SHA 的 force-with-lease 清理临时 staging 分支。
+
 - 维护: 将 Delta PTC 沙箱提权浏览器回归迁入中央测试包，并在构建门禁中执行。
 
 - 修复: Delta MCP 跨平台 smoke 缺少固定测试依赖而无法启动的问题。

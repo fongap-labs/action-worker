@@ -543,7 +543,10 @@ jobs:
           TRANSFER_SNAPSHOT: ${{ needs.authorize.outputs.transfer_snapshot }}
           TRANSFER_TARGET_BRANCH: ${{ needs.authorize.outputs.target_branch }}
           TRANSFER_STAGING_REF: ${{ needs.authorize.outputs.staging_ref }}
+          TRANSFER_ORIGINAL_PR: ${{ needs.authorize.outputs.original_pr }}
+          TRANSFER_ORIGINAL_HEAD: ${{ needs.authorize.outputs.original_head }}
           AW_TRANSFER_CLEANUP_TOKEN: ${{ steps.stage_cleanup.outputs.token }}
+          AW_TRANSFER_BRANCH_WRITE_TOKEN: ${{ steps.transfer_writer.outputs.token }}
           AW_PROTECTION_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
           AW_CONTROL_TOKEN: ${{ steps.transfer_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.transfer_status.outputs.token }}
