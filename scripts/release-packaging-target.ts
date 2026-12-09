@@ -42,7 +42,6 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
   ) {
     throw new CliError("Packaging target combination is invalid.", 65);
   }
-  }
   return {
     type,
     platform,

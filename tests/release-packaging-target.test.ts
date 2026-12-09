@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import releaseBuild from "../contracts/release-build.json" with { type: "json" };
 import { test } from "node:test";
+import releaseBuild from "../contracts/release-build.json" with { type: "json" };
 import { parsePackagingTarget } from "../scripts/release-packaging-target.ts";
 
 test("mainstream packaging accepts mobile and multi-architecture targets", () => {
@@ -33,7 +33,12 @@ test("every declared packaging combination is accepted by the runtime", () => {
   for (const { properties } of releaseBuild.properties.builds.items.properties.packaging.oneOf) {
     for (const arch of properties.arch.enum) {
       for (const format of properties.format.enum) {
-        const target = { type: properties.type.const, platform: properties.platform.const, arch, format };
+        const target = {
+          type: properties.type.const,
+          platform: properties.platform.const,
+          arch,
+          format,
+        };
         assert.deepEqual(parsePackagingTarget(target), target);
       }
     }

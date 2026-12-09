@@ -38,7 +38,10 @@ export async function verifyPackagingAsset(target: unknown, path: string): Promi
   }
   if (format === "oci") {
     const listing = await runCommand("tar", ["-tf", path], { timeoutMs: 120_000 });
-    const members = listing.toString("utf8").split("\n").map((name) => name.replace(/^\.\//, ""));
+    const members = listing
+      .toString("utf8")
+      .split("\n")
+      .map((name) => name.replace(/^\.\//, ""));
     if (!members.includes("oci-layout") || !members.includes("index.json")) {
       throw new CliError("Container archive is missing required OCI layout metadata.", 66);
     }
