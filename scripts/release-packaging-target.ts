@@ -1,74 +1,35 @@
 import { CliError } from "./runtime-command.ts";
 
 const formats = {
-  "portable": {
-    "windows": [
-      "zip"
-    ],
-    "linux": [
-      "tar.gz"
-    ],
-    "macos": [
-      "zip"
-    ]
+  portable: {
+    windows: ["zip"],
+    linux: ["tar.gz"],
+    macos: ["zip"],
   },
-  "installer": {
-    "windows": [
-      "exe",
-      "msi"
-    ],
-    "linux": [
-      "appimage",
-      "deb",
-      "rpm"
-    ],
-    "macos": [
-      "dmg"
-    ],
-    "android": [
-      "apk",
-      "aab"
-    ],
-    "ios": [
-      "ipa"
-    ]
+  installer: {
+    windows: ["exe", "msi"],
+    linux: ["appimage", "deb", "rpm"],
+    macos: ["dmg"],
+    android: ["apk", "aab"],
+    ios: ["ipa"],
   },
-  "plugin": {
-    "any": [
-      "zip",
-      "tar.gz"
-    ]
+  plugin: {
+    any: ["zip", "tar.gz"],
   },
-  "npm": {
-    "any": [
-      "tgz"
-    ]
+  npm: {
+    any: ["tgz"],
   },
-  "container": {
-    "linux": [
-      "oci"
-    ]
+  container: {
+    linux: ["oci"],
   },
-  "worker": {
-    "any": [
-      "zip",
-      "tar.gz"
-    ]
+  worker: {
+    any: ["zip", "tar.gz"],
   },
-  "cli": {
-    "windows": [
-      "zip",
-      "exe"
-    ],
-    "linux": [
-      "tar.gz",
-      "binary"
-    ],
-    "macos": [
-      "tar.gz",
-      "binary"
-    ]
-  }
+  cli: {
+    windows: ["zip", "exe"],
+    linux: ["tar.gz", "binary"],
+    macos: ["tar.gz", "binary"],
+  },
 } as const;
 
 export type PackagingTarget = {

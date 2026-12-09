@@ -62,12 +62,7 @@
           "packaging": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "type",
-              "platform",
-              "arch",
-              "format"
-            ],
+            "required": ["type", "platform", "arch", "format"],
             "oneOf": [
               {
                 "properties": {
@@ -78,15 +73,10 @@
                     "const": "windows"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "zip"
-                    ]
+                    "enum": ["zip"]
                   }
                 }
               },
@@ -99,15 +89,10 @@
                     "const": "linux"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "tar.gz"
-                    ]
+                    "enum": ["tar.gz"]
                   }
                 }
               },
@@ -120,16 +105,10 @@
                     "const": "macos"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64",
-                      "universal"
-                    ]
+                    "enum": ["x64", "arm64", "universal"]
                   },
                   "format": {
-                    "enum": [
-                      "zip"
-                    ]
+                    "enum": ["zip"]
                   }
                 }
               },
@@ -142,16 +121,10 @@
                     "const": "windows"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "exe",
-                      "msi"
-                    ]
+                    "enum": ["exe", "msi"]
                   }
                 }
               },
@@ -164,17 +137,10 @@
                     "const": "linux"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "appimage",
-                      "deb",
-                      "rpm"
-                    ]
+                    "enum": ["appimage", "deb", "rpm"]
                   }
                 }
               },
@@ -187,16 +153,10 @@
                     "const": "macos"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64",
-                      "universal"
-                    ]
+                    "enum": ["x64", "arm64", "universal"]
                   },
                   "format": {
-                    "enum": [
-                      "dmg"
-                    ]
+                    "enum": ["dmg"]
                   }
                 }
               },
@@ -209,16 +169,10 @@
                     "const": "android"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "apk",
-                      "aab"
-                    ]
+                    "enum": ["apk", "aab"]
                   }
                 }
               },
@@ -231,15 +185,10 @@
                     "const": "ios"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "ipa"
-                    ]
+                    "enum": ["ipa"]
                   }
                 }
               },
@@ -252,15 +201,10 @@
                     "const": "any"
                   },
                   "arch": {
-                    "enum": [
-                      "any"
-                    ]
+                    "enum": ["any"]
                   },
                   "format": {
-                    "enum": [
-                      "zip",
-                      "tar.gz"
-                    ]
+                    "enum": ["zip", "tar.gz"]
                   }
                 }
               },
@@ -273,14 +217,10 @@
                     "const": "any"
                   },
                   "arch": {
-                    "enum": [
-                      "any"
-                    ]
+                    "enum": ["any"]
                   },
                   "format": {
-                    "enum": [
-                      "tgz"
-                    ]
+                    "enum": ["tgz"]
                   }
                 }
               },
@@ -293,15 +233,10 @@
                     "const": "linux"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "oci"
-                    ]
+                    "enum": ["oci"]
                   }
                 }
               },
@@ -314,15 +249,10 @@
                     "const": "any"
                   },
                   "arch": {
-                    "enum": [
-                      "any"
-                    ]
+                    "enum": ["any"]
                   },
                   "format": {
-                    "enum": [
-                      "zip",
-                      "tar.gz"
-                    ]
+                    "enum": ["zip", "tar.gz"]
                   }
                 }
               },
@@ -335,16 +265,10 @@
                     "const": "windows"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "zip",
-                      "exe"
-                    ]
+                    "enum": ["zip", "exe"]
                   }
                 }
               },
@@ -357,16 +281,10 @@
                     "const": "linux"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64"
-                    ]
+                    "enum": ["x64", "arm64"]
                   },
                   "format": {
-                    "enum": [
-                      "tar.gz",
-                      "binary"
-                    ]
+                    "enum": ["tar.gz", "binary"]
                   }
                 }
               },
@@ -379,17 +297,10 @@
                     "const": "macos"
                   },
                   "arch": {
-                    "enum": [
-                      "x64",
-                      "arm64",
-                      "universal"
-                    ]
+                    "enum": ["x64", "arm64", "universal"]
                   },
                   "format": {
-                    "enum": [
-                      "tar.gz",
-                      "binary"
-                    ]
+                    "enum": ["tar.gz", "binary"]
                   }
                 }
               }
