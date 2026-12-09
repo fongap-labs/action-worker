@@ -97,19 +97,19 @@ try {
     $root, $portablePolicyPath)
   # Match the trusted release workflow while preserving the legacy release contract.
   $releaseManifestPath = Join-Path $root '.github/release.manifest.json'
-  $releaseManifest = Get-Content -Raw -LiteralPath $releaseManifestPath | ConvertFrom-Json
-  $windowsBuilds = @($releaseManifest.builds | Where-Object { $_.target -ceq 'x86_64-pc-windows-msvc' })
+  $releaseManifest = Get-Content -Raw -LiteralPath $releaseManifestPath | ConvertFrom-Json -AsHashtable
+  $windowsBuilds = @($releaseManifest['builds'] | Where-Object { $_['target'] -ceq 'x86_64-pc-windows-msvc' })
   if ($windowsBuilds.Count -ne 1) {
     throw 'Delta Windows CI requires exactly one Windows x64 release build.'
   }
-  $packagingDeclaration = $windowsBuilds[0].PSObject.Properties['packaging']
-  $usesCentralAssembly = $null -ne $packagingDeclaration -and $null -ne $packagingDeclaration.Value
+  $packagingDeclaration = $windowsBuilds[0]['packaging']
+  $usesCentralAssembly = $null -ne $packagingDeclaration
   $archiveName = 'Delta-win-x64.zip'
   $launcherName = ''
   $executableName = 'Delta.exe'
   $cliName = 'delta.cmd'
   if ($usesCentralAssembly) {
-    $packagingTargetJson = ConvertTo-Json -InputObject $packagingDeclaration.Value -Depth 8 -Compress
+    $packagingTargetJson = ConvertTo-Json -InputObject $packagingDeclaration -Depth 8 -Compress
     $nameLines = @(& node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/export-packaging-names.ts') $packagingTargetJson)
     if ($LASTEXITCODE -ne 0) {
       throw 'Central packaging name derivation failed.'
@@ -124,10 +124,13 @@ try {
         throw 'Duplicate central packaging name.'
       }
       $centralNames[$key] = $Matches[2]
-      [Environment]::SetEnvironmentVariable("AW_PACKAGE_$key", $Matches[2])
+      Set-Item -Path ("Env:AW_PACKAGE_" + $key) -Value $Matches[2]
     }
     if ($centralNames.Count -ne 5) {
       throw 'Incomplete central packaging name output.'
+    }
+    if ([string]::IsNullOrEmpty($env:AW_PACKAGE_ARCHIVE)) {
+      throw 'Central Windows release packaging variables were not exported.'
     }
     $archiveName = $centralNames['ARCHIVE']
     $launcherName = $centralNames['LAUNCHER']
