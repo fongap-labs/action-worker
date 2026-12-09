@@ -28,7 +28,8 @@ test("Windows ZIP archives work with drive-letter paths and named launcher", asy
         { app, other, launcher, output: archive }
       );
     } finally {
-      process.env.PATH = originalPath;
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
     }
     const file = await open(archive, "r");
     try {

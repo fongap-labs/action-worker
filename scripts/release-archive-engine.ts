@@ -1,5 +1,5 @@
-import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, open } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 import { CliError, runCommand } from "./runtime-command.ts";
 
 export async function createReleaseArchive(
@@ -12,7 +12,7 @@ export async function createReleaseArchive(
     throw new CliError("Unsupported archive format.", 65);
   }
   const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
-  if (process.platform === "win32" && !systemRoot) {
+  if (process.platform === "win32" && (!systemRoot || !isAbsolute(systemRoot))) {
     throw new CliError("Windows system directory is unavailable.", 65);
   }
   const tool =
@@ -24,7 +24,11 @@ export async function createReleaseArchive(
   const flags = format === "zip" ? ["--format=zip", "-cf"] : ["-czf"];
   await runCommand(tool, [...flags, output, "--", ...members], { cwd });
   const signature = format === "zip" ? [0x50, 0x4b, 0x03, 0x04] : [0x1f, 0x8b];
-  const file = await open(join(cwd, output), "r");
+  const archive = resolve(cwd, output);
+  if (!(await lstat(archive)).isFile()) {
+    throw new CliError("The archive tool did not produce a regular output file.", 65);
+  }
+  const file = await open(archive, "r");
   try {
     const header = Buffer.alloc(signature.length);
     const { bytesRead } = await file.read(header, 0, header.length, 0);
