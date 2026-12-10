@@ -146,8 +146,8 @@ async function verifyAppImageToolchain(
   } catch {
     throw new CliError("The pinned AppImage runtime is unavailable.", 69);
   }
-  await requireCommand("unsquashfs", ["-version"]);
-  await requireCommand("mksquashfs", ["-version"]);
+  await locateCommand("unsquashfs");
+  await locateCommand("mksquashfs");
   await locateCommand("isoinfo");
 
   const root = await mkdtemp(join(tmpdir(), "aw-appimage-preflight-"));

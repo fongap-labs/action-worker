@@ -88,8 +88,9 @@ async function extractArchive(asset: string, destination: string): Promise<void>
   await mkdir(destination, { recursive: true });
   await runCommand(
     process.platform === "win32" ? "tar.exe" : "tar",
-    ["-xf", asset, "-C", destination],
+    ["-xf", asset],
     {
+      cwd: destination,
       timeoutMs: 120_000,
       maxBuffer: 1_000_000,
     }
@@ -161,7 +162,7 @@ async function buildLinux(root: string): Promise<void> {
   await mkdir(other);
   await copyFile(binary, join(app, "Integration"));
   await writeFile(join(other, "LICENSE.txt"), "Packaging integration license.\n", "utf8");
-  const launcher = join(root, "portable-launcher");
+  const launcher = join(root, resolvePackagingNames(portable).launcher);
   await writeExecutable(
     launcher,
     '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$HERE/App/Integration" "$@"\n'
