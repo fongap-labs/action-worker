@@ -75,13 +75,11 @@ export async function resolveManualReleaseBuild(
   if (onVisibility) onVisibility(sourceRepositoryVisibility(repo));
   const defaultBranch = getJsonString(repo, "default_branch");
   assertMainPublicationBranch(defaultBranch);
-  if (sourceBranch !== "main" && sourceBranch !== "dev") {
+  if (sourceBranch !== "main" && sourceBranch !== "dev" && sourceBranch !== "next") {
     throw new CliError("Invalid release source branch.", 64);
   }
-  if (
-    sourceBranch === "dev" &&
-    (typeof repo.private !== "boolean" || requestedVersionRaw.trim() === "")
-  ) {
+  const isBetaSource = sourceBranch === "dev" || sourceBranch === "next";
+  if (isBetaSource && (typeof repo.private !== "boolean" || requestedVersionRaw.trim() === "")) {
     throw new CliError(
       "Dev Beta build requires known source visibility and an explicit version.",
       65
@@ -91,7 +89,7 @@ export async function resolveManualReleaseBuild(
     assertBranchReleaseVersion(
       sourceBranch,
       normalizeReleaseVersion(requestedVersionRaw),
-      sourceBranch === "dev"
+      isBetaSource
     );
   }
   const commit = await reader.get(`repos/${repository}/commits/${sourceBranch}`);
@@ -101,7 +99,7 @@ export async function resolveManualReleaseBuild(
     request_id: `manual:${repository.replace("/", "-")}:${runId}:${runAttempt}`,
     source_repository: repository,
     source_sha: sourceSha,
-    ...(sourceBranch === "dev" ? { source_branch: "dev" as const } : {}),
+    ...(isBetaSource ? { source_branch: sourceBranch as "dev" | "next" } : {}),
     // The placeholder only lets product resolution read the manifest; a computed or entered
     // version replaces it before the request parses.
     requested_version:

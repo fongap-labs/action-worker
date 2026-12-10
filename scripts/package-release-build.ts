@@ -69,7 +69,7 @@ async function main(): Promise<void> {
   );
 
   const branch = process.env.RELEASE_SOURCE_BRANCH || "main";
-  assertBranchReleaseVersion(branch, version, branch === "dev");
+  assertBranchReleaseVersion(branch, version, branch === "dev" || branch === "next");
   const manifest = parseReleaseBuildManifest(await readJson(manifestPath));
   const expected = [
     ...manifest.builds.flatMap((build) => build.assets),
@@ -123,7 +123,7 @@ async function main(): Promise<void> {
     schema_version: "1",
     source_repository: sourceRepository,
     source_sha: sourceSha,
-    ...(branch === "dev" ? { source_branch: "dev" } : {}),
+    ...(branch === "dev" || branch === "next" ? { source_branch: branch } : {}),
     artifact_repository: artifactRepository,
     artifact_run_id: artifactRunId,
   };

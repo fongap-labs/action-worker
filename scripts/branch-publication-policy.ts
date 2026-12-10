@@ -70,9 +70,9 @@ export async function resolveOrdinaryDevelopmentBranch(
   authorizationPolicy?: unknown
 ): Promise<{ branch: "main" | "dev"; sha: string; tree: string }> {
   const isEnabled = isDevEnabled(policy, repository, authorizationPolicy);
-  const prefix = "repos/" + repository + "/branches/";
-  const main = await get(prefix + "main");
-  const dev = await getGithubJsonIfExists(prefix + "dev", get);
+  const prefix = `repos/${repository}/branches/`;
+  const main = await get(`${prefix}main`);
+  const dev = await getGithubJsonIfExists(`${prefix}dev`, get);
   function snapshot(value: unknown, branch: "main" | "dev") {
     if (!isJsonRecord(value) || value.name !== branch || !isJsonRecord(value.commit)) {
       throw new CliError("Managed branch snapshot is unavailable.", 75);
@@ -100,8 +100,8 @@ export async function assertOrdinaryDevelopmentTarget(
   authorizationPolicy?: unknown
 ): Promise<void> {
   if (targetBranch === "next") {
-    const metadata = await get("repos/" + repository);
-    const next = await getGithubJsonIfExists("repos/" + repository + "/branches/next", get);
+    const metadata = await get(`repos/${repository}`);
+    const next = await getGithubJsonIfExists(`repos/${repository}/branches/next`, get);
     if (
       !isJsonRecord(metadata) ||
       metadata.full_name !== repository ||
@@ -125,7 +125,7 @@ export async function assertOrdinaryDevelopmentTarget(
   );
   if (target.branch !== targetBranch) {
     throw new CliError(
-      "Ordinary PR must target " + target.branch + "; main requires authorized dev transfer.",
+      `Ordinary PR must target ${target.branch}; main requires authorized dev transfer.`,
       77
     );
   }
@@ -141,10 +141,11 @@ export function assertBranchReleaseVersion(
   isPrerelease: boolean
 ): void {
   const normalized = version.replace(/^v/, "");
+  const isBeta = branch === "dev" || branch === "next";
   if (branch === "main" && !isPrerelease && stableVersion.test(normalized)) return;
-  if (branch === "dev" && isPrerelease && betaVersion.test(normalized)) return;
+  if (isBeta && isPrerelease && betaVersion.test(normalized)) return;
   throw new CliError(
-    "Release channel mismatch: main requires stable; dev requires Beta and prerelease.",
+    "Release channel mismatch: main requires stable; dev/next requires Beta and prerelease.",
     65
   );
 }
@@ -161,20 +162,21 @@ export function assertBranchReleaseTag(
   if (
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(releaseKey) ||
     tag !== `${releaseKey}-v${version}` ||
-    !(branch === "dev" ? betaVersion : stableVersion).test(version)
+    !(branch === "dev" || branch === "next" ? betaVersion : stableVersion).test(version)
   ) {
     throw new CliError("Release tag does not match the verified branch and version.", 65);
   }
 }
 
 export function assertBranchDeployEnvironment(branch: string, environment: string): void {
-  if (
-    (branch === "main" && environment === "production") ||
-    (branch === "dev" && environment === "beta")
-  ) {
+  const isBeta = branch === "dev" || branch === "next";
+  if ((branch === "main" && environment === "production") || (isBeta && environment === "beta")) {
     return;
   }
-  throw new CliError("Deploy channel mismatch: main requires production; dev requires beta.", 65);
+  throw new CliError(
+    "Deploy channel mismatch: main requires production; dev/next requires beta.",
+    65
+  );
 }
 
 /** Existing privileged paths are main-only until dev execution and credentials are authorized. */
@@ -186,11 +188,19 @@ export function assertMainPublicationBranch(branch: string): void {
 
 /** Artifact names are scoped to their channel, with the dev prefix reserved. */
 export function branchReleaseArtifactName(branch: string, name: string): string {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name.startsWith("dev-beta-")) {
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ||
+    name.startsWith("dev-beta-") ||
+    name.startsWith("next-beta-")
+  ) {
     throw new CliError("Release artifact name is invalid or reserved.", 65);
   }
-  const result = branch === "dev" ? `dev-beta-${name}` : name;
-  if ((branch !== "main" && branch !== "dev") || result.length > 128) {
+  const result =
+    branch === "dev" ? `dev-beta-${name}` : branch === "next" ? `next-beta-${name}` : name;
+  if (branch !== "main" && branch !== "dev" && branch !== "next") {
+    throw new CliError("Release artifact channel or name length is invalid.", 65);
+  }
+  if (result.length > 128) {
     throw new CliError("Release artifact channel or name length is invalid.", 65);
   }
   return result;

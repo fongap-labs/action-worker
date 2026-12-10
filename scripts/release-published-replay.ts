@@ -16,7 +16,7 @@ export type PublishedReleaseReplay = {
   artifactRunId: number;
   requestId: string;
   isPrerelease: boolean;
-  sourceBranch?: "dev";
+  sourceBranch?: "dev" | "next";
   assets: readonly ReleaseAsset[];
 };
 
