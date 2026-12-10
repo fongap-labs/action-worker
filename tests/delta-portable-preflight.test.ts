@@ -14,7 +14,7 @@ const policy = {
 };
 const harnessSource = policy.harnessSource;
 
-function fixture({ includeHarnessSource = true, upstreamCommit = harnessSource } = {}) {
+function fixture({ includeHarnessSource = false, upstreamCommit = harnessSource } = {}) {
   const root = mkdtempSync(join(tmpdir(), "delta-portable-preflight-"));
   mkdirSync(join(root, "apps/desktop/scripts"), { recursive: true });
   writeFileSync(
@@ -69,11 +69,11 @@ test("Delta portable source preflight accepts the current metadata contract", (t
   assert.deepEqual(validatePortableSource(root, policy), policy);
 });
 
-test("Delta portable source preflight catches a missing harness source before build", (t) => {
-  const root = fixture({ includeHarnessSource: false });
+test("Delta portable source preflight rejects a legacy harness source field before build", (t) => {
+  const root = fixture({ includeHarnessSource: true });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.throws(() => validatePortableSource(root, policy), {
-    message: "DELTA_PORTABLE_PREFLIGHT_VERSION_FIELDS_MISMATCH",
+    message: "DELTA_PORTABLE_PREFLIGHT_LEGACY_VERSION_FIELD",
   });
 });
 

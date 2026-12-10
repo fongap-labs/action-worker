@@ -106,7 +106,6 @@ export function validatePortableSource(targetRoot, policy) {
   const requiredMetadata = [
     "product: 'Delta'",
     "version: releaseVersion",
-    "harnessSource: harnessSourceCommit",
     "sourceCommit,",
     "sourceDirty:",
     "platform: 'win32-x64'",
@@ -114,10 +113,8 @@ export function validatePortableSource(targetRoot, policy) {
   if (!requiredMetadata.every((field) => metadata.includes(field))) {
     fail("DELTA_PORTABLE_PREFLIGHT_VERSION_FIELDS_MISMATCH");
   }
-  if (!packer.includes(
-    "const harnessSourceCommit = JSON.parse(readFileSync(join(repositoryRoot, 'upstream.lock.json'), 'utf8')).upstream.commit",
-  )) {
-    fail("DELTA_PORTABLE_PREFLIGHT_HARNESS_SOURCE_BINDING_MISSING");
+  if (/\bharnessSource\s*[:,]/.test(metadata)) {
+    fail("DELTA_PORTABLE_PREFLIGHT_LEGACY_VERSION_FIELD");
   }
 
   const verifier = readText(
