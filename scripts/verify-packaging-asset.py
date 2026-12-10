@@ -783,7 +783,7 @@ def verify_appimage(path, target, mode):
                 offset = image.find(b"hsqs", offset + 4)
     require(valid_offset is not None, "AppImage does not contain a valid SquashFS filesystem.")
     listing = run_tool([unsquashfs, "-ll", "-offset", str(valid_offset), path], timeout=180).decode("utf-8", "replace")
-    require(re.search(r"(?:^|\s)AppRun(?:\s|$)", listing, re.MULTILINE) is not None, "AppImage filesystem is missing AppRun.")
+    require(re.search(r"(?:^|\s)(?:squashfs-root/)?AppRun(?:\s|$)", listing, re.MULTILINE) is not None, "AppImage filesystem is missing AppRun.")
 
 
 def json_member(path, name):

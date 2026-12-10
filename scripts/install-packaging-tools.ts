@@ -129,10 +129,7 @@ async function main(): Promise<void> {
   const [targetText, directory] = process.argv.slice(2);
   const githubEnvPath = process.env.GITHUB_ENV ?? "";
   if (!targetText || !directory || !githubEnvPath) {
-    throw new CliError(
-      "Usage: install-packaging-tools.ts <target-json> <output-directory>",
-      64
-    );
+    throw new CliError("Usage: install-packaging-tools.ts <target-json> <output-directory>", 64);
   }
   await installPackagingVerificationTools(
     parseJson(targetText, "Packaging target must be valid JSON.", 65),

@@ -86,15 +86,11 @@ async function verifyNative(target: PackagingTarget, asset: string): Promise<voi
 
 async function extractArchive(asset: string, destination: string): Promise<void> {
   await mkdir(destination, { recursive: true });
-  await runCommand(
-    process.platform === "win32" ? "tar.exe" : "tar",
-    ["-xf", asset],
-    {
-      cwd: destination,
-      timeoutMs: 120_000,
-      maxBuffer: 1_000_000,
-    }
-  );
+  await runCommand(process.platform === "win32" ? "tar.exe" : "tar", ["-xf", asset], {
+    cwd: destination,
+    timeoutMs: 120_000,
+    maxBuffer: 1_000_000,
+  });
 }
 
 async function extractAndRunPortable(
