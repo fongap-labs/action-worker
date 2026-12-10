@@ -47,7 +47,7 @@ test("dedicated attestation job only downloads artifacts and produces provenance
   ) as ReleaseWorkflow;
   const attest = workflow.jobs.attest;
   assert.ok(attest);
-  assert.deepEqual(attest.needs, ["prepare", "build"]);
+  assert.deepEqual(attest.needs, ["prepare", "build", "verify"]);
   assert.equal(attest.strategy?.matrix, "${{ fromJSON(needs.prepare.outputs.matrix) }}");
   assert.equal(attest.permissions?.contents, "read");
   assert.equal(attest.permissions?.["id-token"], "write");
@@ -58,20 +58,25 @@ test("dedicated attestation job only downloads artifacts and produces provenance
   const provenanceSteps = attest.steps?.slice(1);
   assert.deepEqual(
     provenanceSteps?.map((step) => step.name),
-    ["Download build artifact for attestation", "Attest build provenance"]
+    [
+      "Download build artifact for attestation",
+      "Download packaging verification record",
+      "Attest build provenance",
+      "Attest native packaging verification",
+    ]
   );
   assert.equal(provenanceSteps?.[0]?.with?.name, "release-build-${{ matrix.id }}");
-  assert.equal(provenanceSteps?.[1]?.with?.["subject-path"], "${{ runner.temp }}/release-build/*");
+  assert.equal(provenanceSteps?.[1]?.with?.name, "release-verification-${{ matrix.id }}");
+  assert.equal(provenanceSteps?.[2]?.with?.["subject-path"], "${{ runner.temp }}/release-build/*");
   assert.equal(
-    provenanceSteps?.every(
-      (step) =>
-        !step.run &&
-        !step.uses?.startsWith("actions/checkout@") &&
-        step.if === "${{ matrix.attest_asset != '' }}"
-    ),
+    provenanceSteps?.every((step) => !step.run && !step.uses?.startsWith("actions/checkout@")),
     true
   );
-  assert.deepEqual(workflow.jobs.package?.needs, ["prepare", "build", "attest"]);
+  assert.equal(provenanceSteps?.[0]?.if, "${{ matrix.attest_asset != '' }}");
+  assert.equal(provenanceSteps?.[1]?.if, "${{ matrix.packaging != null }}");
+  assert.equal(provenanceSteps?.[2]?.if, "${{ matrix.attest_asset != '' }}");
+  assert.equal(provenanceSteps?.[3]?.if, "${{ matrix.packaging != null }}");
+  assert.deepEqual(workflow.jobs.package?.needs, ["prepare", "build", "verify", "attest"]);
 });
 
 test("declared acceptance runs on the unprivileged build runner before artifact upload", async () => {

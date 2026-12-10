@@ -1,6 +1,6 @@
 import { cp, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { parsePackagingTarget } from "./release-packaging-target.ts";
+import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
 
 async function assertRegularTree(path: string): Promise<void> {
@@ -30,16 +30,13 @@ export async function assemblePortable(
   if (packaging.type !== "portable") {
     throw new CliError("Portable assembly requires a declared portable packaging target.", 65);
   }
+  const names = resolvePackagingNames(packaging);
   const app = resolve(inputs.app);
   const other = resolve(inputs.other);
   const launcher = resolve(inputs.launcher);
   const output = resolve(inputs.output);
   const name = basename(launcher);
-  if (
-    ["app", "data", "other"].includes(name.toLowerCase()) ||
-    (packaging.platform === "windows" && !name.toLowerCase().endsWith(".exe")) ||
-    (packaging.platform === "macos" && !name.endsWith(".app"))
-  ) {
+  if (name !== names.launcher || ["app", "data", "other"].includes(name.toLowerCase())) {
     throw new CliError("Portable launcher name conflicts with the required platform layout.", 65);
   }
   for (const input of [app, other, launcher]) {
@@ -61,11 +58,25 @@ export async function assemblePortable(
     );
   }
   await mkdir(output);
+  const productRoot = join(output, names.productRoot);
   try {
-    await cp(app, join(output, "App"), { recursive: true, errorOnExist: true, force: false });
-    await mkdir(join(output, "Data"));
-    await cp(other, join(output, "Other"), { recursive: true, errorOnExist: true, force: false });
-    await cp(launcher, join(output, name), { recursive: true, errorOnExist: true, force: false });
+    await mkdir(productRoot);
+    await cp(app, join(productRoot, "App"), {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+    });
+    await mkdir(join(productRoot, "Data"));
+    await cp(other, join(productRoot, "Other"), {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+    });
+    await cp(launcher, join(productRoot, name), {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+    });
   } catch (error) {
     await rm(output, { recursive: true, force: true });
     throw error;

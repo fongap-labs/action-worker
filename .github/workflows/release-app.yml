@@ -55,6 +55,7 @@ jobs:
       artifact_name: ${{ steps.request.outputs.artifact_name }}
       target_repository: ${{ steps.request.outputs.target_repository }}
       matrix: ${{ steps.request.outputs.matrix }}
+      has_packaging: ${{ contains(steps.request.outputs.matrix, '"packaging":') }}
       node_version_file: ${{ steps.request.outputs.node_version_file }}
       node_version: ${{ steps.runtime.outputs.node }}
       python_version: ${{ steps.runtime.outputs.python }}
@@ -273,13 +274,19 @@ jobs:
           python-version-file: source/${{ needs.prepare.outputs.product_root && format('{0}/', needs.prepare.outputs.product_root) || '' }}${{ needs.prepare.outputs.python_version_file }}
 
       - name: Setup Node
-        if: ${{ needs.prepare.outputs.node_version_file != '' || matrix.runner_profile == 'windows-chromium-build' }}
+        if: ${{ needs.prepare.outputs.node_version_file != '' || matrix.runner_profile == 'windows-chromium-build' || matrix.packaging != null }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ needs.prepare.outputs.node_version }}
 
       - name: Setup Python for Brave source build
         if: ${{ matrix.runner_profile == 'windows-chromium-build' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.prepare.outputs.python_version }}
+
+      - name: Setup Python for central packaging tools
+        if: ${{ matrix.packaging != null && needs.prepare.outputs.python_version_file == '' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.prepare.outputs.python_version }}
@@ -309,6 +316,47 @@ jobs:
           ref: ${{ github.sha }}
           path: aw-release-assembly
           persist-credentials: false
+
+      - name: Install ZIP archive tool
+        if: ${{ matrix.packaging.format == 'zip' && runner.os == 'Linux' }}
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libarchive-tools
+
+      - name: Install AppImage inspection tools
+        if: ${{ matrix.packaging.format == 'appimage' }}
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends genisoimage squashfs-tools
+
+      - name: Install pinned packaging verification tools
+        if: ${{ matrix.packaging.format == 'appimage' || matrix.packaging.format == 'aab' }}
+        shell: bash
+        env:
+          PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
+        run: |
+          set -Eeuo pipefail
+          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/install-packaging-verification-tools.ts" \
+            "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+
+      - name: Register QEMU for multi-architecture OCI builds
+        if: ${{ matrix.packaging.format == 'oci' && matrix.packaging.arch == 'multi' }}
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Preflight packaging toolchain
+        if: ${{ matrix.packaging != null }}
+        shell: bash
+        env:
+          PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
+          PACKAGING_BUILD_TOOLS_JSON: ${{ matrix.build_tools_json }}
+        run: |
+          set -Eeuo pipefail
+          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/packaging-toolchain-preflight.ts" \
+            "$PACKAGING_TARGET_JSON" "$PACKAGING_BUILD_TOOLS_JSON"
 
       - name: 派生中央打包名称
         if: ${{ matrix.packaging.product != null }}
@@ -467,11 +515,90 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  verify:
+    name: Verify release package / ${{ matrix.id }}
+    needs:
+      - prepare
+      - build
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ fromJSON(matrix.runner_labels_json) }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout control plane verifier
+        if: ${{ matrix.packaging != null }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        if: ${{ matrix.packaging != null }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ needs.prepare.outputs.node_version }}
+
+      - name: Setup Python
+        if: ${{ matrix.packaging != null }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.prepare.outputs.python_version }}
+
+      - name: Install AppImage inspection tools
+        if: ${{ matrix.packaging.format == 'appimage' }}
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends genisoimage squashfs-tools
+
+      - name: Install pinned Bundletool for native validation
+        if: ${{ matrix.packaging.format == 'aab' }}
+        shell: bash
+        env:
+          PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
+        run: |
+          set -Eeuo pipefail
+          node scripts/install-packaging-verification-tools.ts \
+            "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+
+      - name: Download built release asset
+        if: ${{ matrix.packaging != null }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-build-${{ matrix.id }}
+          path: ${{ runner.temp }}/release-build
+
+      - name: Verify native package and bind its digest
+        if: ${{ matrix.packaging != null }}
+        shell: bash
+        env:
+          PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
+          PACKAGING_ASSETS_JSON: ${{ matrix.packaging_assets_json }}
+          RELEASE_BUILD_ID: ${{ matrix.id }}
+          RELEASE_OUTPUT_DIR: ${{ runner.temp }}/release-build
+          RELEASE_VERIFICATION_REPORT: ${{ runner.temp }}/release-verification/${{ matrix.id }}.json
+        run: node scripts/verify-release-build-output.ts
+
+      - name: Upload native packaging verification record
+        if: ${{ matrix.packaging != null }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-verification-${{ matrix.id }}
+          path: ${{ runner.temp }}/release-verification/${{ matrix.id }}.json
+          if-no-files-found: error
+          retention-days: 7
+
   attest:
     name: Attest release assets / ${{ matrix.id }}
     needs:
       - prepare
       - build
+      - verify
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -505,6 +632,13 @@ jobs:
           name: release-build-${{ matrix.id }}
           path: ${{ runner.temp }}/release-build
 
+      - name: Download packaging verification record
+        if: ${{ matrix.packaging != null }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-verification-${{ matrix.id }}
+          path: ${{ runner.temp }}/release-verification
+
       - name: Attest build provenance
         if: ${{ matrix.attest_asset != '' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -512,6 +646,12 @@ jobs:
           # Attest all files from this business-declared build, not just the legacy opt-in marker.
           # The package step later rejects assets not listed in the business manifest.
           subject-path: ${{ runner.temp }}/release-build/*
+
+      - name: Attest native packaging verification
+        if: ${{ matrix.packaging != null }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release-verification/${{ matrix.id }}.json
 
   package:
     environment:
@@ -523,6 +663,7 @@ jobs:
     needs:
       - prepare
       - build
+      - verify
       - attest
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -570,6 +711,14 @@ jobs:
           path: ${{ runner.temp }}/release-package
           merge-multiple: true
 
+      - name: Download native packaging verification records
+        if: ${{ needs.prepare.outputs.has_packaging == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-verification-*
+          path: ${{ runner.temp }}/release-verification
+          merge-multiple: true
+
       - name: Resolve release package source scope
         id: package_scope
         env:
@@ -598,14 +747,23 @@ jobs:
       - name: Verify build provenance and signer before packaging
         env:
           GH_TOKEN: ${{ github.token }}
+          HAS_PACKAGING: ${{ needs.prepare.outputs.has_packaging }}
           RELEASE_MANIFEST_PATH: ${{ needs.prepare.outputs.manifest_path }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -Eeuo pipefail
-          node scripts/verify-release-attestations.ts \
-            "$GITHUB_WORKSPACE/source/$RELEASE_MANIFEST_PATH" \
-            "$RUNNER_TEMP/release-package" \
-            "$RELEASE_VERSION"
+          if [[ "$HAS_PACKAGING" == "true" ]]; then
+            node scripts/verify-release-attestations.ts \
+              "$GITHUB_WORKSPACE/source/$RELEASE_MANIFEST_PATH" \
+              "$RUNNER_TEMP/release-package" \
+              "$RELEASE_VERSION" \
+              "$RUNNER_TEMP/release-verification"
+          else
+            node scripts/verify-release-attestations.ts \
+              "$GITHUB_WORKSPACE/source/$RELEASE_MANIFEST_PATH" \
+              "$RUNNER_TEMP/release-package" \
+              "$RELEASE_VERSION"
+          fi
 
       # A transient GitHub Release CDN 504 must not force another manual release.
       # All attempts use the same pinned action, Syft version, and output path.
@@ -700,7 +858,8 @@ jobs:
             "$SOURCE_REPOSITORY" \
             "$SOURCE_SHA" \
             "$RELEASE_VERSION" \
-            "$RUNNER_TEMP/release-package"
+            "$RUNNER_TEMP/release-package" \
+            "$RUNNER_TEMP/release-verification"
 
       - name: Upload governed release artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

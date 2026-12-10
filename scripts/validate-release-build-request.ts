@@ -20,7 +20,12 @@ import {
   isRepositoryRelativePath,
   selectProduct,
 } from "./product-discovery.ts";
-import { type PackagingTarget, parsePackagingTarget } from "./release-packaging-target.ts";
+import {
+  assertPackagingRunner,
+  type PackagingTarget,
+  parsePackagingTarget,
+  resolvePackagingNames,
+} from "./release-packaging-target.ts";
 import {
   hasRepositoryCapability,
   readRepositoryPolicyText,
@@ -44,6 +49,7 @@ type BuildEntry = {
   /** Optional product-provided smoke/acceptance check, executed on the build platform. */
   acceptance_script?: string;
   setup_rust?: boolean;
+  build_tools?: string[];
   packaging?: PackagingTarget;
   assets: string[];
   attest_asset: string;
@@ -161,7 +167,7 @@ export function parseReleaseBuildManifest(value: unknown): ReleaseBuildManifest 
       !exactKeys(
         build,
         ["assets", "attest_asset", "id", "runner_profile", "script", "target"],
-        ["setup_rust", "acceptance_script", "packaging"]
+        ["setup_rust", "acceptance_script", "build_tools", "packaging"]
       ) ||
       typeof build.id !== "string" ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(build.id) ||
@@ -177,6 +183,13 @@ export function parseReleaseBuildManifest(value: unknown): ReleaseBuildManifest 
           !isRelativePath(build.acceptance_script) ||
           !/\.(ps1|mjs)$/.test(build.acceptance_script))) ||
       (build.setup_rust !== undefined && typeof build.setup_rust !== "boolean") ||
+      (build.build_tools !== undefined &&
+        (!Array.isArray(build.build_tools) ||
+          build.build_tools.length > 24 ||
+          build.build_tools.some(
+            (tool) => typeof tool !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$/.test(tool)
+          ) ||
+          new Set(build.build_tools).size !== build.build_tools.length)) ||
       !Array.isArray(build.assets) ||
       build.assets.length < 1 ||
       !build.assets.every((asset) => isAssetName(asset)) ||
@@ -188,7 +201,18 @@ export function parseReleaseBuildManifest(value: unknown): ReleaseBuildManifest 
     }
 
     if (Object.hasOwn(build, "packaging")) {
-      parsePackagingTarget(build.packaging);
+      const packaging = parsePackagingTarget(build.packaging);
+      const matchingAssets = build.assets.filter((asset) =>
+        asset.toLowerCase().endsWith(`.${packaging.format}`)
+      );
+      if (
+        matchingAssets.length !== 1 ||
+        (packaging.product !== undefined &&
+          matchingAssets[0] !== resolvePackagingNames(packaging).archive) ||
+        (packaging.format === "exe" && (build.build_tools?.length ?? 0) === 0)
+      ) {
+        throw new CliError("Declared packaging asset or build tools do not match the target.", 65);
+      }
     }
 
     if (ids.has(build.id)) {
@@ -349,28 +373,6 @@ export async function verifyFollowPins(
   }
 }
 
-export function assertPackagingRunner(target: PackagingTarget, labels: string[]): void {
-  const systems = new Set(
-    labels.flatMap((label) => {
-      const name = label.toLowerCase();
-      if (/^windows(?:-|$)/.test(name)) return ["windows"];
-      if (/^(ubuntu-|linux(?:-|$))/.test(name)) return ["linux"];
-      if (/^macos(?:-|$)/.test(name)) return ["macos"];
-      return [];
-    })
-  );
-  const required = target.platform === "ios" ? "macos" : target.platform;
-  if (
-    systems.size !== 1 ||
-    (required !== "any" && required !== "android" && !systems.has(required))
-  ) {
-    throw new CliError(
-      "The resolved runner operating system does not match the packaging target.",
-      65
-    );
-  }
-}
-
 export function resolveReleaseBuildMatrix(
   manifest: ReleaseBuildManifest,
   runnerPolicy: RunnerPolicy
@@ -396,7 +398,15 @@ export function resolveReleaseBuildMatrix(
       script: build.script,
       attest_asset: build.attest_asset,
       acceptance_script: build.acceptance_script ?? "",
+      build_tools_json: JSON.stringify(build.build_tools ?? []),
       ...(packaging ? { packaging } : {}),
+      ...(packaging
+        ? {
+            packaging_assets_json: JSON.stringify(
+              build.assets.filter((asset) => asset.toLowerCase().endsWith(`.${packaging.format}`))
+            ),
+          }
+        : {}),
     };
   });
 }

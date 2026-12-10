@@ -62,10 +62,49 @@
           "packaging": {
             "type": "object",
             "unevaluatedProperties": false,
+            "x-native-architectures": {
+              "windows": { "x64": 34404, "arm64": 43620 },
+              "linux": { "x64": 62, "arm64": 183 },
+              "deb": { "x64": "amd64", "arm64": "arm64" },
+              "macos": { "x64": 16777223, "arm64": 16777228, "universal": [16777223, 16777228] },
+              "ios": { "arm64": 16777228 },
+              "android": {
+                "x64": ["x86_64"],
+                "arm64": ["arm64-v8a"],
+                "universal": ["x86_64", "arm64-v8a"]
+              },
+              "oci": { "x64": ["amd64"], "arm64": ["arm64"], "multi": ["amd64", "arm64"] }
+            },
+            "x-native-tool-architectures": {
+              "windows": { "x64": "win-x64", "arm64": "win-arm64" },
+              "linux": { "x64": "x86_64", "arm64": "aarch64" },
+              "macos": { "x64": ["x86_64"], "arm64": ["arm64"], "universal": ["x86_64", "arm64"] },
+              "ios": { "arm64": "arm64" },
+              "android": {
+                "x64": ["x86_64"],
+                "arm64": ["arm64-v8a"],
+                "universal": ["x86_64", "arm64-v8a"]
+              },
+              "oci": {
+                "x64": ["linux/amd64"],
+                "arm64": ["linux/arm64"],
+                "multi": ["linux/amd64", "linux/arm64"]
+              }
+            },
             "required": ["type", "platform", "arch", "format"],
             "properties": {
-              "product": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9-]*$" }
+              "product": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9-]*$" },
+              "signature_required": { "type": "boolean" }
             },
+            "allOf": [
+              {
+                "if": {
+                  "properties": { "type": { "const": "portable" } },
+                  "required": ["type"]
+                },
+                "then": { "required": ["product"] }
+              }
+            ],
             "oneOf": [
               {
                 "properties": {
@@ -312,6 +351,12 @@
           "setup_rust": {
             "type": "boolean",
             "description": "Optional; defaults to true for legacy native builds."
+          },
+          "build_tools": {
+            "type": "array",
+            "maxItems": 24,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$" }
           },
           "assets": {
             "type": "array",

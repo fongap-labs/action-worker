@@ -11,6 +11,7 @@ test("central names are exported for product builds", () => {
     product: "Sample",
   });
   assert.match(result, /^AW_PACKAGE_EXECUTABLE=Sample\.exe$/m);
+  assert.match(result, /^AW_PACKAGE_PRODUCTROOT=Sample$/m);
   assert.match(result, /^AW_PACKAGE_CLI=Sample\.cmd$/m);
   assert.match(result, /^AW_PACKAGE_ARCHIVE=Sample-win-x64\.zip$/m);
 });

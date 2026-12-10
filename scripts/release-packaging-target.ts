@@ -3,6 +3,16 @@ import { CliError } from "./runtime-command.ts";
 
 const packagingSchema = releaseBuild.properties.builds.items.properties.packaging;
 const combinations = packagingSchema.oneOf.map(({ properties }) => properties);
+const nativeArchitectureMap = (
+  packagingSchema as typeof packagingSchema & {
+    "x-native-architectures": Record<string, Record<string, number | string[]>>;
+  }
+)["x-native-architectures"];
+const nativeToolArchitectureMap = (
+  packagingSchema as typeof packagingSchema & {
+    "x-native-tool-architectures": Record<string, Record<string, string | string[]>>;
+  }
+)["x-native-tool-architectures"];
 
 export type PackagingTarget = {
   type: string;
@@ -10,6 +20,7 @@ export type PackagingTarget = {
   arch: string;
   format: string;
   product?: string;
+  signature_required?: boolean;
 };
 
 export function parsePackagingTarget(value: unknown): PackagingTarget {
@@ -17,13 +28,15 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
     throw new CliError("The packaging target is invalid.", 65);
   }
   const entry = value as Record<string, unknown>;
-  const { type, platform, arch, format, product } = entry;
+  const { type, platform, arch, format, product, signature_required } = entry;
   if (
     Object.keys(entry).some(
-      (key) => !["type", "platform", "arch", "format", "product"].includes(key)
+      (key) =>
+        !["type", "platform", "arch", "format", "product", "signature_required"].includes(key)
     ) ||
     (product !== undefined &&
       (typeof product !== "string" || !/^[A-Za-z][A-Za-z0-9-]*$/.test(product))) ||
+    (signature_required !== undefined && typeof signature_required !== "boolean") ||
     typeof type !== "string" ||
     typeof platform !== "string" ||
     typeof arch !== "string" ||
@@ -42,13 +55,73 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
   ) {
     throw new CliError("Packaging target combination is invalid.", 65);
   }
+  if (type === "portable" && product === undefined) {
+    throw new CliError("Portable packaging requires a product name.", 65);
+  }
+  const supportsSignature =
+    ["exe", "dmg", "apk", "aab", "ipa"].includes(format) ||
+    (type === "portable" && ["windows", "macos"].includes(platform));
+  if (signature_required && !supportsSignature) {
+    throw new CliError("The declared packaging format does not support required signing.", 65);
+  }
   return {
     type,
     platform,
     arch,
     format,
     ...(typeof product === "string" ? { product } : {}),
+    ...(typeof signature_required === "boolean" ? { signature_required } : {}),
   };
+}
+
+export function assertPackagingRunner(target: PackagingTarget, labels: string[]): void {
+  const systems = new Set(
+    labels.flatMap((label) => {
+      const name = label.toLowerCase();
+      if (/^windows(?:-|$)/.test(name)) return ["windows"];
+      if (/^(ubuntu-|linux(?:-|$))/.test(name)) return ["linux"];
+      if (/^macos(?:-|$)/.test(name)) return ["macos"];
+      return [];
+    })
+  );
+  const required = target.platform === "ios" ? "macos" : target.platform;
+  if (
+    systems.size !== 1 ||
+    (required !== "any" && required !== "android" && !systems.has(required))
+  ) {
+    throw new CliError(
+      "The resolved runner operating system does not match the packaging target.",
+      65
+    );
+  }
+}
+
+export function nativeArchitectureValues(
+  platform: string,
+  arch: string
+): readonly (number | string)[] {
+  const value = nativeArchitectureMap[platform]?.[arch];
+  if (typeof value === "number" || typeof value === "string") return [value];
+  if (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === "number" || typeof item === "string")
+  ) {
+    return value;
+  }
+  throw new CliError(
+    "Native platform architecture mapping is missing from the packaging contract.",
+    65
+  );
+}
+
+export function nativeToolArchitectureValues(platform: string, arch: string): readonly string[] {
+  const value = nativeToolArchitectureMap[platform]?.[arch];
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value) && value.every((item) => typeof item === "string")) return value;
+  throw new CliError(
+    "Native tool architecture mapping is missing from the packaging contract.",
+    65
+  );
 }
 
 export function resolvePackagingNames(target: unknown) {
@@ -62,6 +135,7 @@ export function resolvePackagingNames(target: unknown) {
   const suffix = type === "installer" ? "-setup" : type === "cli" ? "-cli" : "";
   const stem = `${product}${suffix}-${platformName}-${arch}`;
   return {
+    productRoot: product,
     executable,
     launcher,
     command: product.toLowerCase(),
