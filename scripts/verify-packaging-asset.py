@@ -135,7 +135,7 @@ def validate_entries(entries, link_targets=None):
             for _ in range(128):
                 require(candidate not in visited, "Archive symbolic link chain contains a cycle.")
                 visited.add(candidate)
-                redirected = False
+                is_redirected = False
                 parts = candidate.split("/")
                 for index in range(1, len(parts) + 1):
                     prefix = "/".join(parts[:index])
@@ -143,9 +143,9 @@ def validate_entries(entries, link_targets=None):
                     if link and link[0] == "symlink":
                         replacement = safe_link_target(prefix, link[1])
                         candidate = posixpath.join(replacement, *parts[index:])
-                        redirected = True
+                        is_redirected = True
                         break
-                if not redirected:
+                if not is_redirected:
                     break
             else:
                 raise VerificationError("Archive symbolic link chain is too deep.")

@@ -243,7 +243,7 @@ export async function preflightPackagingToolchain(
   } else if (packaging.format === "ipa") {
     await requireCommand("xcodebuild", ["-version"]);
     await requireCommand("xcrun", ["--sdk", "iphoneos", "--show-sdk-version"]);
-    await requireCommand("xcrun", ["lipo", "-version"]);
+    await requireCommand("xcrun", ["--find", "lipo"]);
     if (packaging.signature_required) await locateCommand("codesign");
   } else if (packaging.format === "tgz") {
     await requireCommand("node", ["--version"]);

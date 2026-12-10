@@ -268,7 +268,7 @@ async function buildLinuxCrossPlatform(root: string): Promise<void> {
 
   const workerRoot = join(root, "worker");
   await mkdir(workerRoot);
-  await writeFile(join(workerRoot, "worker.js"), "export const integration = true;\n", "utf8");
+  await writeFile(join(workerRoot, "worker.js"), "export const isIntegration = true;\n", "utf8");
   const worker = targetFor("worker", "any", "tar.gz", "any");
   const workerAsset = assetPath(root, worker);
   await createReleaseArchive("tar.gz", workerAsset, ["worker.js"], workerRoot);
@@ -655,7 +655,7 @@ function macAppInfo(): string {
 }
 
 async function buildMacApp(root: string, arch: string): Promise<string> {
-  const appBundle = join(root, `Integration-${arch}.app`);
+  const appBundle = join(root, `macos-${arch}`, "Integration.app");
   const contents = join(appBundle, "Contents");
   const executableDirectory = join(contents, "MacOS");
   await mkdir(executableDirectory, { recursive: true });
