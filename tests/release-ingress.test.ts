@@ -347,6 +347,31 @@ test("manual release ingress passes the product only when one is entered", async
   );
 });
 
+test("explicit next Beta ingress selects next for public sources", async () => {
+  const reader = rootLayoutReader(
+    manifestJson(),
+    {
+      "repos/fongap-labs/example": { default_branch: "main", private: false },
+      "repos/fongap-labs/example/commits/next": { sha },
+    },
+    sha
+  );
+  const request = await resolveManualReleaseBuild(
+    "fongap-labs/example",
+    "1.2.3-beta.1",
+    policy(),
+    reader,
+    "123",
+    "1",
+    "",
+    undefined,
+    "next"
+  );
+  assert.equal(request.source_branch, "next");
+  assert.equal(request.source_sha, sha);
+  assert.ok(!reader.calls.includes("repos/fongap-labs/example/commits/main"));
+});
+
 test("plugins repository refuses automatic release versions and non-manual dispatches", async () => {
   const repo = "fongap-labs/plugins";
   const calls: string[] = [];

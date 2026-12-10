@@ -69,7 +69,8 @@ export function validateRelease(
     ) ||
     (request.source_branch !== undefined &&
       request.source_branch !== "main" &&
-      request.source_branch !== "dev") ||
+      request.source_branch !== "dev" &&
+      request.source_branch !== "next") ||
     request.schema_version !== "2" ||
     typeof request.request_id !== "string" ||
     !requestPattern.test(request.request_id) ||
@@ -88,7 +89,12 @@ export function validateRelease(
   ) {
     throw new CliError("release dispatch payload is invalid.", 64);
   }
-  if (request.artifact_name.startsWith("dev-beta-") !== (request.source_branch === "dev")) {
+  const isDev = request.source_branch === "dev";
+  const isNext = request.source_branch === "next";
+  if (
+    request.artifact_name.startsWith("dev-beta-") !== isDev ||
+    request.artifact_name.startsWith("next-beta-") !== isNext
+  ) {
     throw new CliError("Release artifact namespace does not match the source branch.", 65);
   }
   validateRepositoryCapability(request.source_repository, repositoryPolicy, "release-source");

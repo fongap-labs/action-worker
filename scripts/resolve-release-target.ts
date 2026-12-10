@@ -154,7 +154,7 @@ async function main(): Promise<void> {
     const value = await getGithubJson(`repos/${repository}`, readToken);
     assertMainPublicationBranch(getJsonString(value, "default_branch"));
   }
-  const isBeta = request.source_branch === "dev";
+  const isBeta = request.source_branch === "dev" || request.source_branch === "next";
   if (isBeta) {
     const run = await getGithubJson(`repos/${artifactRepository}/actions/runs/${runId}`, readToken);
     assertBetaProducer(request, run, controlRepository);
@@ -179,7 +179,7 @@ async function main(): Promise<void> {
     );
   }
   await appendLines(process.env.GITHUB_OUTPUT, [
-    `source_branch=${isBeta ? "dev" : "main"}`,
+    `source_branch=${isBeta ? request.source_branch! : "main"}`,
     `owner=${target.owner}`,
     `repository_name=${target.repository_name}`,
     `target_repository=${target.target_repository}`,

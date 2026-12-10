@@ -135,3 +135,18 @@ test("release build requests bind the explicit source branch to their version", 
   }
   assert.throws(() => parseReleaseBuildRequest({ ...request, requested_version: "1.2.3" }));
 });
+
+test("next branch is accepted as a beta release source", () => {
+  const request = {
+    schema_version: "1",
+    request_id: "release-build-1",
+    source_repository: "fongap-labs/example",
+    source_sha: "a".repeat(40),
+    requested_version: "1.2.3-beta.1",
+    source_branch: "next",
+  };
+  assert.deepEqual(parseReleaseBuildRequest(request), request);
+  assert.throws(() => parseReleaseBuildRequest({ ...request, requested_version: "1.2.3" }));
+  assert.throws(() => parseReleaseBuildRequest({ ...request, requested_version: "1.2.3-beta.0" }));
+  assert.throws(() => parseReleaseBuildRequest({ ...request, source_branch: "main" }));
+});

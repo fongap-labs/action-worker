@@ -235,7 +235,7 @@ export type ReleaseBuildRequest = {
   source_repository: string;
   source_sha: string;
   requested_version: string;
-  source_branch?: "main" | "dev";
+  source_branch?: "main" | "dev" | "next";
   // Optional: the product under projects/. Required only when the source repository has several.
   product?: string;
   // Optional: release notes the ingress computed from the release span. The packaged manifest only
@@ -262,7 +262,8 @@ export function parseReleaseBuildRequest(value: unknown): ReleaseBuildRequest {
     !RELEASE_VERSION_PATTERN.test(value.requested_version.replace(/^v/, "")) ||
     (value.source_branch !== undefined &&
       value.source_branch !== "main" &&
-      value.source_branch !== "dev") ||
+      value.source_branch !== "dev" &&
+      value.source_branch !== "next") ||
     (value.product !== undefined &&
       (typeof value.product !== "string" || !isProductName(value.product))) ||
     (value.release_notes !== undefined && typeof value.release_notes !== "string") ||
@@ -271,7 +272,11 @@ export function parseReleaseBuildRequest(value: unknown): ReleaseBuildRequest {
     throw new CliError("Release build dispatch payload is invalid.", 64);
   }
   const branch = value.source_branch ?? "main";
-  assertBranchReleaseVersion(String(branch), value.requested_version, branch === "dev");
+  assertBranchReleaseVersion(
+    String(branch),
+    value.requested_version,
+    branch === "dev" || branch === "next"
+  );
   return value as ReleaseBuildRequest;
 }
 
@@ -426,16 +431,21 @@ async function main(): Promise<void> {
   const defaultBranch = getJsonString(repository, "default_branch");
   assertMainPublicationBranch(defaultBranch);
   const branch = request.source_branch ?? "main";
-  assertBranchReleaseVersion(branch, request.requested_version, branch === "dev");
+  assertBranchReleaseVersion(
+    branch,
+    request.requested_version,
+    branch === "dev" || branch === "next"
+  );
+  const isBeta = branch === "dev" || branch === "next";
   if (
-    branch === "dev" &&
+    isBeta &&
     (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
       process.env.GITHUB_REF !== "refs/heads/main" ||
       !isJsonRecord(repository) ||
       typeof repository.private !== "boolean")
   ) {
     throw new CliError(
-      "Dev Beta build requires trusted manual control and known source visibility.",
+      "Beta build requires trusted manual control and known source visibility.",
       75
     );
   }
@@ -459,19 +469,21 @@ async function main(): Promise<void> {
 
   // Only requests that can actually acquire an enabled runner should incur the
   // (potentially long) source CI evidence wait and follow-pin verification.
-  if (branch === "dev") {
+  if (isBeta) {
     if (manifest.builds.some((build) => !build.attest_asset)) {
-      throw new CliError("Dev Beta builds require attestation for every build.", 66);
+      throw new CliError("Beta builds require attestation for every build.", 66);
     }
     const control = process.env.GITHUB_REPOSITORY ?? defaultControlRepository;
-    // Build, release and deployment reconstruct the same immutable dev proof.
+    // Build, release and deployment reconstruct the same immutable beta proof.
     await verifyCurrentBetaSource(
       reader,
       request.source_repository,
       request.source_sha,
       control,
       undefined,
-      true
+      true,
+      repositoryPolicy,
+      branch
     );
   } else {
     await requireVerifiedCiEvidence(
@@ -492,7 +504,7 @@ async function main(): Promise<void> {
   const version = normalizeReleaseVersion(request.requested_version);
   const artifactName = branchReleaseArtifactName(branch, manifest.artifact_name);
   const betaReleaseAuthorized =
-    branch === "dev" &&
+    isBeta &&
     betaReleaseEnabled(
       readBetaReleasePolicy(),
       request.source_repository,
@@ -501,12 +513,7 @@ async function main(): Promise<void> {
       manifest.target_repository
     );
 
-  if (
-    branch === "dev" &&
-    isJsonRecord(repository) &&
-    repository.private === true &&
-    !betaReleaseAuthorized
-  ) {
+  if (isBeta && isJsonRecord(repository) && repository.private === true && !betaReleaseAuthorized) {
     throw new CliError("Private Beta build requires an authorized release target.", 77);
   }
 
