@@ -131,7 +131,5 @@ test("trusted package job must verify provenance after build/attest but before u
   const verify = workflow.jobs.verify;
   assert.ok(verify);
   assert.equal(verify.if, undefined);
-  assert.ok(
-    verify.steps?.some((step) => step.name === "Verify package digest")
-  );
+  assert.ok(verify.steps?.some((step) => step.name === "Verify package digest"));
 });
