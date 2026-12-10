@@ -9,7 +9,7 @@ on:
       - "scripts/assemble-portable-package.ts"
       - "scripts/package-release-build.ts"
       - "scripts/validate-release-build-request.ts"
-      - "scripts/verify-release-build-output.ts"
+      - "scripts/verify-release-output.ts"
       - "scripts/verify-release-attestations.ts"
       - "scripts/release-packaging-target.ts"
       - "tests/*packaging*"
@@ -29,7 +29,7 @@ on:
       - "scripts/assemble-portable-package.ts"
       - "scripts/package-release-build.ts"
       - "scripts/validate-release-build-request.ts"
-      - "scripts/verify-release-build-output.ts"
+      - "scripts/verify-release-output.ts"
       - "scripts/verify-release-attestations.ts"
       - "scripts/release-packaging-target.ts"
       - "tests/*packaging*"
@@ -92,7 +92,7 @@ jobs:
         shell: bash
         env:
           PACKAGING_TARGET_JSON: '{"type":"installer","platform":"linux","arch":"${{ matrix.arch }}","format":"appimage"}'
-        run: node scripts/install-packaging-verification-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+        run: node scripts/install-packaging-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts tests/release-packaging-integration.test.ts
@@ -101,7 +101,7 @@ jobs:
         env:
           PACKAGING_INTEGRATION_SCOPE: linux-native
           PACKAGING_INTEGRATION_RUNNER_ARCH: ${{ matrix.arch }}
-        run: node scripts/packaging-integration.ts
+        run: node scripts/native-packaging-integration.ts
 
   android-and-container-packages:
     name: Android, TGZ, Worker and OCI packages
@@ -137,7 +137,7 @@ jobs:
         shell: bash
         env:
           PACKAGING_TARGET_JSON: '{"type":"installer","platform":"android","arch":"x64","format":"aab"}'
-        run: node scripts/install-packaging-verification-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+        run: node scripts/install-packaging-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts tests/release-packaging-integration.test.ts
@@ -145,7 +145,7 @@ jobs:
       - name: Build and verify real Android, TGZ, Worker and OCI packages
         env:
           PACKAGING_INTEGRATION_SCOPE: linux-cross
-        run: node scripts/packaging-integration.ts
+        run: node scripts/native-packaging-integration.ts
 
   windows-native-packages:
     name: Windows EXE and ZIP packages (${{ matrix.arch }})
@@ -186,7 +186,7 @@ jobs:
       - name: Build and verify real Windows EXE and ZIP packages
         env:
           PACKAGING_INTEGRATION_RUNNER_ARCH: ${{ matrix.arch }}
-        run: node scripts/packaging-integration.ts
+        run: node scripts/native-packaging-integration.ts
 
   apple-native-packages:
     name: macOS DMG, ZIP and iOS IPA packages (${{ matrix.arch }})
@@ -227,4 +227,4 @@ jobs:
       - name: Build and verify real macOS and iOS packages
         env:
           PACKAGING_INTEGRATION_RUNNER_ARCH: ${{ matrix.arch }}
-        run: node scripts/packaging-integration.ts
+        run: node scripts/native-packaging-integration.ts

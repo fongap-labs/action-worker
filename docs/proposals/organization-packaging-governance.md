@@ -12,11 +12,11 @@
 
 | 类型 | 格式 |
 | --- | --- |
-| Portable | ZIP、TAR.GZ |
-| Installer | EXE、DMG、AppImage、DEB、APK、AAB、IPA |
-| Plugin、npm | TGZ |
-| Container | OCI |
-| Worker | TAR.GZ |
+| 便携包 | ZIP、TAR.GZ |
+| 安装包 | EXE、DMG、AppImage、DEB、APK、AAB、IPA |
+| 插件、npm | TGZ |
+| 容器 | OCI |
+| 工作程序 | TAR.GZ |
 | CLI | ZIP、TAR.GZ |
 
 非法组合、未知字段、架构不匹配和缺少必需工具均失败关闭。工具预检在构建开始前验证真实归档能力；AppImage 使用校验过哈希的固定版本工具，AAB 使用固定版本 Bundletool。签名策略与签名验证分离，缺少签名要求时不声称已签名。
@@ -25,21 +25,21 @@
 
 中央验证器检查 ZIP/TAR.GZ/TGZ 归档完整性、路径和链接安全、重复路径、展开限制及格式内容。它验证 PE、UDIF/DMG、AppImage/ELF、DEB、APK、AAB、IPA、TGZ 和 OCI 的结构、入口、清单与声明架构；签名必需时在对应原生工具可用的平台实际验证签名。恶意归档测试覆盖路径穿越、重复路径和越界链接。
 
-发布工作流在相同构建 Runner 上验证已构建资产，将验证报告绑定到摘要证明，并在下游消费前校验证明和摘要。产物清单、哈希、隐私检查及现有发布授权继续沿用。
+发布工作流在相同构建 运行器 上验证已构建资产，将验证报告绑定到摘要证明，并在下游消费前校验证明和摘要。产物清单、哈希、隐私检查及现有发布授权继续沿用。
 
 ## 原生集成验收矩阵
 
-`.github/workflows/packaging-native-integration.yml` 从中央合同派生格式及架构目标，使用标准 GitHub-hosted Runner 生成实际产物；它不发布 Release 或 npm 包。当前工作流定义的覆盖范围如下；在工作流实际运行成功前，这些只能标记为“已实现工作流”，不能标记为“已通过 CI”。
+`.github/workflows/packaging-native-integration.yml` 从中央合同派生格式及架构目标，使用标准 GitHub 托管 运行器 生成实际产物；它不发布 发布 或 npm 包。当前工作流定义的覆盖范围如下；在工作流实际运行成功前，这些只能标记为“已实现工作流”，不能标记为“已通过 CI”。
 
-| Runner / 构建环境 | 真实产物与架构 |
+| 运行器 / 构建环境 | 真实产物与架构 |
 | --- | --- |
-| Linux x64、ARM64 原生 Runner | Portable TAR.GZ、AppImage、DEB、CLI TAR.GZ；按 Runner 架构分别构建、验证并运行便携包 |
-| Windows x64、ARM64 原生 Runner | EXE 自包含安装器、Portable ZIP、CLI ZIP；安装器实际安装并运行所嵌入应用，便携包解压到含空格及非 ASCII 字符的新路径后运行 |
-| macOS x64、ARM64 原生 Runner | 分别生成对应架构及 Universal 的 macOS Portable ZIP、DMG、CLI TAR.GZ；挂载 DMG 并运行其中应用 |
-| Linux / Android SDK | APK 和 AAB 的 x64、ARM64、Universal ABI；使用 aapt 和 Bundletool 校验，启用签名要求时执行 apksigner |
+| Linux x64、ARM64 原生 运行器 | 便携包 TAR.GZ、AppImage、DEB、CLI TAR.GZ；按 运行器 架构分别构建、验证并运行便携包 |
+| Windows x64、ARM64 原生 运行器 | EXE 自包含安装器、便携包 ZIP、CLI ZIP；安装器实际安装并运行所嵌入应用，便携包解压到含空格及非 ASCII 字符的新路径后运行 |
+| macOS x64、ARM64 原生 运行器 | 分别生成对应架构及 通用架构 的 macOS 便携包 ZIP、DMG、CLI TAR.GZ；挂载 DMG 并运行其中应用 |
+| Linux / Android SDK | APK 和 AAB 的 x64、ARM64、通用架构 ABI；使用 aapt 和 Bundletool 校验，启用签名要求时执行 apksigner |
 | macOS ARM64 / iOS SDK | ARM64 IPA，校验 Payload、Info.plist 和 Mach-O |
-| Linux / Buildx / QEMU | OCI x64、ARM64、multi 产物，校验 layout、manifest、每个 blob 摘要及平台 |
-| Linux / npm | 同一份 npm pack TGZ 分别按 npm 和 Plugin 合同验证，安装后解析入口；另验证 Worker TAR.GZ |
+| Linux / Buildx / QEMU | OCI x64、ARM64、多架构产物，校验 布局、清单、每个数据块 摘要及平台 |
+| Linux / npm | 同一份 npm pack TGZ 分别按 npm 和 插件 合同验证，安装后解析入口；另验证 工作程序 TAR.GZ |
 
 测试报告必须分别记录合同测试、原生验证器执行、真实产物构建及产物运行结果。Python 验证器不可用的环境会跳过相应单元测试；原生矩阵显式安装 Python，不能以该跳过结果代替集成验收。
 
@@ -51,9 +51,9 @@ ZIP/TAR.GZ 统一为单一 `<Product>/` 根目录，内含 `App/`、空 `Data/`�
 
 ## 实施顺序与状态
 
-1. **action-worker：** 以最新 `main`（含 #2453、#2454、#2455）为基线，已审计中央合同、命名、发布与 Runner 门禁。本分支包含中央实现候选；本机 Windows 的完整检查受 GNU tar 选项及符号链接权限限制，需以 Linux/macOS/Windows GitHub CI 结果为准。
+1. **action-worker：** 以最新 `main`（含 #2453、#2454、#2455）为基线，已审计中央合同、命名、发布与 运行器 门禁。本分支包含中央实现候选；本机 Windows 的完整检查受 GNU tar 选项及符号链接权限限制，需以 Linux/macOS/Windows GitHub CI 结果为准。
 2. **中央 CI：** 创建并检查完整中央 PR；修复实际 CI 失败。只有 PR 合并且原生工作流成功，才开始下一步。
-3. **plugins：** 将 GitHub Release 与 npm 统一为同一份 TGZ，移除 ZIP 双轨，验证安装、加载、升级、卸载、宿主兼容及 SHA256 一致性。中央 PR 合并前不得迁移。
+3. **plugins：** 将 GitHub 发布 与 npm 统一为同一份 TGZ，移除 ZIP 双轨，验证安装、加载、升级、卸载、宿主兼容及 SHA256 一致性。中央 PR 合并前不得迁移。
 4. **其他仓库：** 按 action-worker、plugins、delta、delta-suite、app-source、mcp-hub、ai-gateway 的顺序逐个评估实际需要，迁移后删除被中央替代的重复实现。
 
 中央 PR 合并、业务迁移、正式发布及迁移后的产品升级验收分别报告；其中任何一项不得从设计或工作流定义推断为已完成。

@@ -21,7 +21,7 @@ test("native packaging integration covers every declared format and Linux/Window
   const [contractText, workflowText, integrationScript] = await Promise.all([
     readFile("contracts/release-build.json", "utf8"),
     readFile(".github/workflows/packaging-native-integration.yml", "utf8"),
-    readFile("scripts/packaging-integration.ts", "utf8"),
+    readFile("scripts/native-packaging-integration.ts", "utf8"),
   ]);
   const contract = JSON.parse(contractText) as {
     properties: { builds: { items: { properties: { packaging: { oneOf: ContractRule[] } } } } };

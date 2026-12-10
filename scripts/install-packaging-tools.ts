@@ -130,7 +130,7 @@ async function main(): Promise<void> {
   const githubEnvPath = process.env.GITHUB_ENV ?? "";
   if (!targetText || !directory || !githubEnvPath) {
     throw new CliError(
-      "Usage: install-packaging-verification-tools.ts <target-json> <output-directory>",
+      "Usage: install-packaging-tools.ts <target-json> <output-directory>",
       64
     );
   }

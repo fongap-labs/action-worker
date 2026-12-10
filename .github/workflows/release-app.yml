@@ -6,21 +6,21 @@ on:
   workflow_dispatch:
     inputs:
       source_repository:
-        description: 源仓库（owner/name 形式，例如 your-org/your-app）
+        description: 源仓库名称，包含所有者和仓库名
         required: true
         type: string
       requested_version:
-        description: main 正式版 X.Y.Z；dev/next Beta X.Y.Z-beta.N（发布由中央策略控制）。plugins 仓库必须手动填写；其他仓库留空可按提交历史推算
+        description: 发布版本。正式分支使用正式版本号，开发和探索分支使用测试版本号。插件仓库必须填写，其他仓库可自动推算
         required: false
         type: string
       source_branch:
-        description: 源分支（main 正式版；dev/next Beta，发布须通过独立授权）
+        description: 源分支。正式分支发布正式版，开发和探索分支发布测试版，均须独立授权
         required: false
         type: choice
         default: main
         options: [main, dev, next]
       product:
-        description: 产品目录名（多产品仓库位于 projects/<产品>/ 下，必填；单产品仓库清单在 .github/ 根下，留空）
+        description: 产品目录名称。多产品仓库必填，单产品仓库留空
         required: false
         type: string
 
@@ -338,7 +338,7 @@ jobs:
           PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
         run: |
           set -Eeuo pipefail
-          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/install-packaging-verification-tools.ts" \
+          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/install-packaging-tools.ts" \
             "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Register QEMU for multi-architecture OCI builds
@@ -563,7 +563,7 @@ jobs:
           PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
         run: |
           set -Eeuo pipefail
-          node scripts/install-packaging-verification-tools.ts \
+          node scripts/install-packaging-tools.ts \
             "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Download built release asset
@@ -582,7 +582,7 @@ jobs:
           RELEASE_BUILD_ID: ${{ matrix.id }}
           RELEASE_OUTPUT_DIR: ${{ runner.temp }}/release-build
           RELEASE_VERIFICATION_REPORT: ${{ runner.temp }}/release-verification/${{ matrix.id }}.json
-        run: node scripts/verify-release-build-output.ts
+        run: node scripts/verify-release-output.ts
 
       - name: Upload native packaging verification record
         if: ${{ matrix.packaging != null }}
