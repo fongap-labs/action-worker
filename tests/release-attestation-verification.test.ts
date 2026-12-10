@@ -132,6 +132,6 @@ test("trusted package job must verify provenance after build/attest but before u
   assert.ok(verify);
   assert.equal(verify.if, undefined);
   assert.ok(
-    verify.steps?.some((step) => step.name === "Verify native package and bind its digest")
+    verify.steps?.some((step) => step.name === "Verify package digest")
   );
 });

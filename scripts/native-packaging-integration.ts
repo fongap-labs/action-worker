@@ -144,7 +144,7 @@ async function buildLinux(root: string): Promise<void> {
   await preflightPackagingToolchain(cli);
 
   const source = join(root, "integration.c");
-  const binary = join(root, "Integration");
+  const binary = join(root, "integration-native");
   await writeFile(source, cProgram("native-linux-integration"), "utf8");
   await runCommand("cc", ["-O2", source, "-o", binary], { timeoutMs: 120_000 });
   const binaryOutput = await runCommand(binary, []);

@@ -60,9 +60,9 @@ test("dedicated attestation job only downloads artifacts and produces provenance
     provenanceSteps?.map((step) => step.name),
     [
       "Download build artifact for attestation",
-      "Download packaging verification record",
+      "Download verification record",
       "Attest build provenance",
-      "Attest native packaging verification",
+      "Attest verification",
     ]
   );
   assert.equal(provenanceSteps?.[0]?.with?.name, "release-build-${{ matrix.id }}");
