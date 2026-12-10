@@ -1,6 +1,6 @@
 # 组织级治理重构台账
 
-更新时间：2026-12-09（Asia/Shanghai）
+更新时间：2026-12-10（Asia/Shanghai）
 状态：**进行中；全组织重构尚未完成。** 本台账只记录已取得的证据、正在执行的工作、阻塞项和未验收目标。
 
 ## 二〇二六年十二月九日策略环境运行时复核
@@ -11,13 +11,12 @@
 
 ## 当前摘要
 
-### 2026-12-09 阶段最新执行快照
+### 2026-12-10 阶段最新执行快照
 
 - 阶段验收仍为 0/6 完成；P0–P4 有部分进展，P5 尚未开始。以下逐项结果仍须通过各阶段完整验收，不能把已合并的单项改动等同于阶段完成。
-- 本轮 P1 提交草稿 PR [#2448](https://github.com/fongap-labs/action-worker/pull/2448)：中央 CI [48322330431](https://github.com/fongap-labs/action-worker/actions/runs/48322330431) 的安全、变更治理、静态分析、合同测试、私有沙箱、下游兼容及合并门禁全部通过。PR 尚未合并；未触发生产部署，旧映射继续保留为回退材料。
-- 本轮 P2 提交草稿 PR [#2449](https://github.com/fongap-labs/action-worker/pull/2449)：中央 CI [48324788861](https://github.com/fongap-labs/action-worker/actions/runs/48324788861) 的必需作业全部通过；OCR 下载改为有界请求与重试，新增的安装测试 7/7 通过。工作流收敛、恢复演练、全链路任务及性能基线仍未验收。
+- P1 PR [#2448](https://github.com/fongap-labs/action-worker/pull/2448) 已合并。合并后中央 CI 运行 [48450416688](https://github.com/fongap-labs/action-worker/actions/runs/48450416688) 的 `Prepare Central CI`、Linux、Windows 和状态发布成功；该运行没有验证部署授权。PR [#2449](https://github.com/fongap-labs/action-worker/pull/2449) 已合并，内容为 P2 OCR 下载超时与重试修复；其安装测试 7/7 通过。
 - Action Worker 工作流只读扫描记录到 38 个工作流文件和 104 处显式作业权限声明；未发现未固定到 40 位 SHA 的 `uses` 引用。该静态扫描不代表全组织门禁或 Actions 用量验收。
-- Action Worker 只读验证基线为 `efb5d2c003cb9ce28f13e6161ef25af9ed664d6f`。参数解析器 PR #2430、动态凭据 Environment 发现 PR #2434 和 Environment 读取权限 PR #2446 已合并。main 上四次 `validation_only=true` 运行均成功，实际分别选择 `ai-gateway-ops`、`internal-vault-ops`、`production`（server-edge）和 `mcp-hub-ops`；部署 Job 均跳过，未触发生产部署。这验证了当前 Environment grant 声明与预检选路。静态 JSON 在 main 仍参与双重授权；当前分支 `codex/p1-dynamic-deploy-grants-20261209` 移除了运行时依赖，保留两份 JSON 作为回滚材料，待合并后的动态-only 只读验证完成后再单独清理。更新分支后的回归与 CI 尚待验收。其他仓库能力与参数作用域迁移仍未完成。
+- PR #2448 合并前的只读验证 [#272–#275](https://github.com/fongap-labs/action-worker/actions/workflows/deploy-source-script.yml) 均成功、`validation_only=true` 且跳过部署 Job，但不能作为合并后的动态授权证据。合并后又对四个目标执行 validation-only 验证，运行 [48461970327](https://github.com/fongap-labs/action-worker/actions/runs/48461970327)、[48461978211](https://github.com/fongap-labs/action-worker/actions/runs/48461978211)、[48461987128](https://github.com/fongap-labs/action-worker/actions/runs/48461987128)、[48461996084](https://github.com/fongap-labs/action-worker/actions/runs/48461996084) 均授权检查成功，部署任务跳过。已在草稿 PR [#2458](https://github.com/fongap-labs/action-worker/pull/2458) 清理两份无运行时消费者的旧部署映射，等待 PR 门禁和合并后验证。
 - 对应只读运行证据：[AI Gateway #272](https://github.com/fongap-labs/action-worker/actions/runs/48301829602)、[FongapCDN #273](https://github.com/fongap-labs/action-worker/actions/runs/48301954453)、[Server Edge #274](https://github.com/fongap-labs/action-worker/actions/runs/48302025290)、[MCP Hub #275](https://github.com/fongap-labs/action-worker/actions/runs/48302090692)。四次均为 `validation_only=true`，没有启动部署 Job。
 - 九个受管仓库均以 main 为默认分支；6 个公开仓库共有 27 条活动规则集。3 个私有仓库的分支保护 API 均返回 protected=false；GitHub Free 不支持私有仓库 Rulesets，平台强制保护能力存在缺口。软件门禁只是补偿，不宣称等价。
 - 55 个工作流文件在九个仓库各自固定 main 提交上全部读取。仓库分布为 Action Worker 38、AI Gateway 2、External Vault 1、Delta Suite 2、App Source 3、Internal Vault 4、Plugins 2、MCP Hub 1、Delta 2。工作流—事件关联数为 workflow_dispatch 15、push 20、workflow_run 6、schedule 9、repository_dispatch 14、workflow_call 6、pull_request 4、pull_request_target 11、merge_group 2；一个工作流可关联多个事件。Action Worker 有 5 个本地 reusable workflow 调用点。此前静态扫描记录 489 个 uses 引用，其中 339 个外部 Action 固定到完整 SHA、150 个为本地引用，未发现可变外部引用、write-all 或缺少 permissions 块。重复派发、死锁和轮询效率仍未完成动态追踪。
@@ -44,7 +43,7 @@
 | 阶段 | 状态 | 仍缺的验收 |
 |---|---|---|
 | P0 全量审计 | 部分完成 | Actions 计费/额度、若干下游失败日志与组织权限 API 受限；工作流故障根因及基线覆盖仍需补齐。 |
-| P1 参数与动态发现 | 部分完成 | 解析器 PR #2430 与动态发现 PR #2434 已合并，部署入口保留现行授权双校验及静态回退；四个 Environment 声明和实际动态选路验证尚未完成，仓库能力与其他参数迁移仍待完成。 |
+| P1 参数与动态发现 | 部分完成 | 参数解析、动态发现、配置审计测试 24/24 通过；PR #2448 合并后中央 CI 成功；四个目标的只读授权验证通过且部署步骤均跳过。尚需清理旧部署映射的 PR CI/合并验证、固定能力与发布映射迁移及参数消费者全量审计。 |
 | P2 中央治理引擎 | 部分完成 | 38 个中央工作流的整体收敛、可靠性恢复演练和真实任务链路验收未完成。 |
 | P3 分支、CI、发布与部署 | 部分完成 | 发布、回滚、Runner 与私有仓库平台保护的完整实测未完成。 |
 | P4 全组织迁移 | 部分完成 | 公开/私有、跨仓库发布、特殊渠道与部署型服务仍缺完整代表性试点验收。 |
@@ -82,7 +81,7 @@
 | 阶段 | 状态 | 已核实结果 | 未完成的验收 |
 |---|---|---|---|
 | P0 全量审计与基线 | 部分完成 | 已列出 9 个受管仓库、分支、标签/Release 与当前 PR 状态；9 个仓库默认分支均为 `main`。六个公开仓库主分支受保护；Delta Suite、App Source、Internal Vault 的当前分支均返回 `protected=false`。已核对仓库级变量/密钥计数及 Action Worker 六个 Environment 的作用域、计数和分支保护。最近 100 条 Actions 样本及 `total_count=40000` 上限均未作为累计用量结论。 | 组织级 Variables/Secrets 与 Actions 账单 API 对当前 token 返回 403；已登录设置页的多组名称列表存在作用域标题读取超时，组织级归属和数量仍未知；此前“为空”的记录不作为当前结论。Actions 账单与 Action Worker 仓库级权限 API 仍受 403 限制，实际用量及仓库级覆盖项未知；私有仓库 Rulesets API 明确要求升级套餐。`mcp-hub-ops` 自定义分支策略当前无任何分支条目，目标部署尚未获验证；Delta Suite #104 关闭未合并后仍留临时分支，待确认再清理。维持 GitHub Free；Secrets 值不读取，公开台账不记录 Secret 名称。 |
-| P1 参数与动态发现 | 部分完成 | 已有 GitHub App 安装仓库清单发现及 `.github/execution-manifest.json` 执行能力声明；Windows CI 使用固定目标基线执行清单。策略 Environment 同步已失败关闭，12 个已绑定 `admin-ops` 的工作流消费者通过合同检查；相关主分支运行成功。PR #2402 已合并：配置审计通过组织仓库 API 动态发现目标，复用稳定仓库 ID 和默认分支；该发现只提供审计范围，不授予执行能力。 | 中央授权、能力及发布/部署关系仍含固定映射；Central CI prepare 和其余消费者仍需独立运行验证，统一参数解析及迁移审计未完成。中央授权映射与发布/部署策略仍待后续迁移验证；PR #2416 已合并至 `e52e1118bc5dd17f6092b3ceb9f81bed2efa2b51`；全量参数与授权迁移仍待验证。 |
+| P1 参数与动态发现 | 部分完成 | 已有 GitHub App 安装仓库清单发现、`.github/execution-manifest.json` 执行能力声明、统一参数解析器和失败关闭的配置审计。相关测试 24/24 通过；PR #2448 已合并，合并后中央 CI 运行 [48450416688](https://github.com/fongap-labs/action-worker/actions/runs/48450416688) 的 Prepare、Linux、Windows 和状态发布成功。PR #2402 的配置审计按稳定仓库 ID 动态发现目标，不自动授予能力。合并后对 ai-gateway、internal-vault/FongapCDN、internal-vault/server-edge、mcp-hub 的四次 `validation_only=true` 工作流均通过授权校验，部署步骤跳过（runs [48461970327](https://github.com/fongap-labs/action-worker/actions/runs/48461970327)、[48461978211](https://github.com/fongap-labs/action-worker/actions/runs/48461978211)、[48461987128](https://github.com/fongap-labs/action-worker/actions/runs/48461987128)、[48461996084](https://github.com/fongap-labs/action-worker/actions/runs/48461996084)）。 |
 | P2 Action Worker 核心 | 部分完成 | Intake、PR 幂等、签名门禁、集中 CI 与可信执行包已有实现；治理策略的环境同步、漂移拒绝及已绑定 `admin-ops` 的消费者迁移已通过中央门禁和主分支运行。PR #2398 的目标仓库审计范围、无目标全量回退和授权检查已合并至主分支。 | 中央治理引擎与 38 个工作流尚未完成整体收敛、依赖/权限审计、故障恢复演练或工作流数量优化；目标仓库真实运行与性能基线比较仍待验证。中央 PR Governance 运行 [48056606115](https://github.com/fongap-labs/action-worker/actions/runs/48056606115) 记录 PR #248、标题 `chore(agent): centralize repository instructions`、目标 `dev`，对应 App Source #248；其 Dev CI Evidence run 为 [60968534267](https://github.com/fongap-labs/app-source/actions/runs/60968534267)。另一中央运行 [48056583145](https://github.com/fongap-labs/action-worker/actions/runs/48056583145) 记录 PR #107、相同标题和目标 `dev`，对应 Delta Suite #107；其 Dev CI Evidence run 为 [60968520676](https://github.com/fongap-labs/delta-suite/actions/runs/60968520676)。两个源 run 的步骤日志对当前连接仍返回 404；检查注释已确认失败发生在作业启动前，原因为 GitHub 账户近期付款失败或支出限额门槛，因而没有代码测试结果；账户实际状态仍待所有者核验。 |
 | P3 分支、CI、发布、任务治理 | 部分完成 | 根 Agent 入口、PR/提交规范、中央 CI 调用器已在多个仓库接入。 | 原生规则集受 GitHub Free 与管理权限限制；软件补偿不能替代平台强制保护。正式与 Beta 发布、npm 双渠道、部署回滚和任务状态恢复尚未完成全量实测。MCP Hub #125 已合并至 `936c4b5eb571d1f4c12cad5a47589e8498ee4df9`；合并后中央 Linux/安全检查成功，但私有证据与 Windows 作业跳过，未证明产品部署。Plugins #638 当前 `Dev PR Governance` 与 `validate-merge-dev` 失败于 run [48080597828](https://github.com/fongap-labs/action-worker/actions/runs/48080597828)，PR Governance 仍待定于 [48084891107](https://github.com/fongap-labs/plugins/actions/runs/48084891107)；最近 merge-group 运行仍为 `startup_failure`，根因及成功队列验收待维护者复跑。Action Worker PR [#2406](https://github.com/fongap-labs/action-worker/pull/2406) 已于 2026-12-08 13:19 UTC 自动 squash 合并，提交 `ef8763ce478e20d3238ea8ecfe24bff1a6f07194`；PR 全套检查通过，main CI [48068983081](https://github.com/fongap-labs/action-worker/actions/runs/48068983081) 与主分支审计 [48068982906](https://github.com/fongap-labs/action-worker/actions/runs/48068982906) 成功，脱敏错误类别诊断已上线。 |
 | P4 全组织迁移 | 进行中 | 九个根指南迁移 PR 中 6 个已合并、1 个关闭未合并、2 个仍开放；Delta Suite #108 私有调用器升级已合并；Action Worker #2374 已建立受限单文件转移入口。Plugins #628/#630 已关闭未合并。 | Delta Suite #107 与 App Source #248 仍缺新的成功私有 CI 证据；常规 PAT/REST 检查读取返回 403，但 GitHub 检查诊断注释确认账户付款/支出限额门槛使作业未启动，私有测试作业被跳过。Plugins #628/#630 已关闭未合并，PR #636 已加入 `merge_group` 触发器；最近 10 次队列运行均为 `startup_failure`，当前仍缺成功证据。 |
@@ -191,8 +190,8 @@
 
 - `scripts/organization-repository-discovery.ts` 从组织 API 返回仓库数值 ID、完整名称、可见性、归档状态和默认分支；代码注释明确发现只提供身份/生命周期元数据，不授予能力。当前中央能力授权仍以仓库全名键入 `AW_REPOSITORY_POLICY` / `policies/repository-access.json`，因此稳定 ID 发现尚未贯通到授权协议。 对 `delta`、`plugins`、`mcp-hub`、`app-source`、`internal-vault`、`external-vault` 当前可读的执行清单进行抽查，均只声明 `operations.ci`；`action-worker`、`delta-suite`、`ai-gateway` 的请求返回 404，无法区分文件缺失与权限不可见。中央部署环境映射仍有 4 个目标条目、凭据环境路由 3 条、`deploy-only` 模式 1 条；未将这些生产关系改写成未经授权的自声明。
 - PR #2416 合并前的日志曾报告 `Repository policy source: versioned migration fallback`。PR #2419 合并后的调度 [48226126499](https://github.com/fongap-labs/action-worker/actions/runs/48226126499) 暴露缺变量作业；PR #2420 合并后调度曾通过，但仓库设置/PR 分发运行 [48231410112](https://github.com/fongap-labs/action-worker/actions/runs/48231410112) 与 [48231309635](https://github.com/fongap-labs/action-worker/actions/runs/48231309635) 再次失败。PR #2423 对 38 个工作流完整扫描后补齐作业级 Environment。
-- 截至上述 main 提交，部署环境与凭据路由仍分别保存在 `policies/deploy-environments.json` 和 `policies/deploy-credential-environments.json`；任务模式仍保存在 `policies/task-execution-modes.json`。当前分支已移除前两份部署映射的运行时消费者，改由 Action Worker Environment Variables 的非敏感 grant 唯一授权；原文件暂时保留为回滚材料，待合并后验证再清理。任务模式迁移仍未开始。
-- P1 阶段尚未完成验收。动态部署 grant 的真实只读选路已验证；静态映射移除的本地回归、分支 CI、PR 合并及合并后验证仍待完成。新增常规仓库免改中央核心代码和不必要硬编码为零也尚未验收。
+- 截至 main 提交 `fad5aef584aa97b1c20edbd44185c6f98bc62140`，部署环境与凭据路由原分别保存在 `policies/deploy-environments.json` 和 `policies/deploy-credential-environments.json`；任务模式仍保存在 `policies/task-execution-modes.json`。部署工作流已改由 Action Worker Environment Variables 的非敏感 grant 授权；四个目标在 validation-only 实跑中授权成功，部署步骤均跳过。本分支删除两份已无运行时消费者的旧映射，并增加防止其回归的测试；需经 PR CI 和合并后验证。
+- P1 阶段尚未完成验收。尚有 `repository-access.json` 静态对照/回退、中央仓库能力与发布固定映射，以及参数作用域和剩余消费者的全量迁移审计；新增常规仓库免改中央核心代码和不必要硬编码为零也尚未验收。
 
 ## 二〇二六年十二月九日合并后基线
 
