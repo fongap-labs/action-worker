@@ -1,4 +1,4 @@
-import { access, chmod, constants, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, constants, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createReleaseArchive } from "./release-archive-engine.ts";
@@ -159,14 +159,15 @@ async function verifyAppImageToolchain(
     await chmod(join(appDir, "AppRun"), 0o755);
     await writeFile(
       join(appDir, "integration.desktop"),
-      "[Desktop Entry]\nName=Integration\nExec=AppRun\nType=Application\nCategories=Utility;\n",
+      "[Desktop Entry]\nName=Integration\nExec=AppRun\nIcon=integration\nType=Application\nCategories=Utility;\n",
       "utf8"
     );
     await writeFile(
-      join(appDir, ".DirIcon"),
+      join(appDir, "integration.svg"),
       '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>\n',
       "utf8"
     );
+    await copyFile(join(appDir, "integration.svg"), join(appDir, ".DirIcon"));
     const architecture = nativeToolArchitectureValues("linux", target.arch)[0];
     await runCommand(tool, ["--no-appstream", "--runtime-file", runtime, appDir, output], {
       timeoutMs: 180_000,
