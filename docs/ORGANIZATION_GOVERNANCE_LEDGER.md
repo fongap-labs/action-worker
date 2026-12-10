@@ -43,7 +43,7 @@
 | 阶段 | 状态 | 仍缺的验收 |
 |---|---|---|
 | P0 全量审计 | 部分完成 | Actions 计费/额度、若干下游失败日志与组织权限 API 受限；工作流故障根因及基线覆盖仍需补齐。 |
-| P1 参数与动态发现 | 部分完成 | 参数解析、动态发现、配置审计测试 24/24 通过；PR #2448 合并后中央 CI 成功；四个目标的只读授权验证通过且部署步骤均跳过。尚需清理旧部署映射的 PR CI/合并验证、固定能力与发布映射迁移及参数消费者全量审计。 |
+| P1 参数与动态发现 | 部分完成 | 参数解析、动态发现、配置审计测试 24/24 通过；PR #2448 合并后中央 CI 成功；四个目标只读授权验证通过且部署步骤均跳过。PR #2458 已清理旧部署映射并合并，合并后 CI、主分支审计及总控调度成功。仍需迁移中央能力/发布固定映射并完成参数消费者全量审计。 |
 | P2 中央治理引擎 | 部分完成 | 38 个中央工作流的整体收敛、可靠性恢复演练和真实任务链路验收未完成。 |
 | P3 分支、CI、发布与部署 | 部分完成 | 发布、回滚、Runner 与私有仓库平台保护的完整实测未完成。 |
 | P4 全组织迁移 | 部分完成 | 公开/私有、跨仓库发布、特殊渠道与部署型服务仍缺完整代表性试点验收。 |
@@ -190,7 +190,7 @@
 
 - `scripts/organization-repository-discovery.ts` 从组织 API 返回仓库数值 ID、完整名称、可见性、归档状态和默认分支；代码注释明确发现只提供身份/生命周期元数据，不授予能力。当前中央能力授权仍以仓库全名键入 `AW_REPOSITORY_POLICY` / `policies/repository-access.json`，因此稳定 ID 发现尚未贯通到授权协议。 对 `delta`、`plugins`、`mcp-hub`、`app-source`、`internal-vault`、`external-vault` 当前可读的执行清单进行抽查，均只声明 `operations.ci`；`action-worker`、`delta-suite`、`ai-gateway` 的请求返回 404，无法区分文件缺失与权限不可见。中央部署环境映射仍有 4 个目标条目、凭据环境路由 3 条、`deploy-only` 模式 1 条；未将这些生产关系改写成未经授权的自声明。
 - PR #2416 合并前的日志曾报告 `Repository policy source: versioned migration fallback`。PR #2419 合并后的调度 [48226126499](https://github.com/fongap-labs/action-worker/actions/runs/48226126499) 暴露缺变量作业；PR #2420 合并后调度曾通过，但仓库设置/PR 分发运行 [48231410112](https://github.com/fongap-labs/action-worker/actions/runs/48231410112) 与 [48231309635](https://github.com/fongap-labs/action-worker/actions/runs/48231309635) 再次失败。PR #2423 对 38 个工作流完整扫描后补齐作业级 Environment。
-- 截至 main 提交 `fad5aef584aa97b1c20edbd44185c6f98bc62140`，部署环境与凭据路由原分别保存在 `policies/deploy-environments.json` 和 `policies/deploy-credential-environments.json`；任务模式仍保存在 `policies/task-execution-modes.json`。部署工作流已改由 Action Worker Environment Variables 的非敏感 grant 授权；四个目标在 validation-only 实跑中授权成功，部署步骤均跳过。本分支删除两份已无运行时消费者的旧映射，并增加防止其回归的测试；需经 PR CI 和合并后验证。
+- 截至 main 提交 `fad5aef584aa97b1c20edbd44185c6f98bc62140`，部署环境与凭据路由原分别保存在 `policies/deploy-environments.json` 和 `policies/deploy-credential-environments.json`；任务模式仍保存在 `policies/task-execution-modes.json`。PR #2458 删除两份无运行时消费者的旧映射并加入回归测试，已合并至 `987ac8a0e6799c995dff159ac0a0319277c6c063`。合并后 CI [48467151762](https://github.com/fongap-labs/action-worker/actions/runs/48467151762)、主分支审计 [48467151802](https://github.com/fongap-labs/action-worker/actions/runs/48467151802) 和总控调度 [48467151813](https://github.com/fongap-labs/action-worker/actions/runs/48467151813) 均成功。任务模式迁移及其他 P1 映射审计仍未完成。
 - P1 阶段尚未完成验收。尚有 `repository-access.json` 静态对照/回退、中央仓库能力与发布固定映射，以及参数作用域和剩余消费者的全量迁移审计；新增常规仓库免改中央核心代码和不必要硬编码为零也尚未验收。
 
 ## 二〇二六年十二月九日合并后基线

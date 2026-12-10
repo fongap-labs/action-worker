@@ -215,7 +215,7 @@ try {
   $requiredPaths = @(
     "App/$executableName", "App/$cliName", 'App/resources/app.asar',
     'Other/README.md', 'Other/VERSION.json', 'Other/LICENSE',
-    'Other/DEEPSEEK-HARNESS-MIT.txt', 'Other/THIRD_PARTY_NOTICES.md', 'Other/SHA256SUMS.txt'
+    'Other/THIRD_PARTY_NOTICES.md', 'Other/SHA256SUMS.txt'
   )
   if ($usesCentralAssembly) {
     $requiredPaths += $launcherName
@@ -231,7 +231,7 @@ try {
   }
   $versionRecord = Get-Content -Raw -LiteralPath (Join-Path $portableOutput 'Other/VERSION.json') | ConvertFrom-Json
   if ($versionRecord.product -cne 'Delta' -or $versionRecord.version -cne $releaseVersion -or $versionRecord.platform -cne 'win32-x64' -or
-      $versionRecord.harnessSource -cne $portablePolicy.harness_source) {
+      $null -ne $versionRecord.PSObject.Properties['harnessSource']) {
     throw 'DELTA_PORTABLE_VERSION_RECORD_MISMATCH'
   }
 
