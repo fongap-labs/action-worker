@@ -60,7 +60,7 @@ export { sha256File };
 type ReleaseRequest = {
   source_repository: string;
   source_sha: string;
-  source_branch?: "main" | "dev";
+  source_branch?: "main" | "dev" | "next";
   artifact_repository: string;
   artifact_run_id: number;
   artifact_name: string;
@@ -405,7 +405,7 @@ async function main(): Promise<void> {
 
   await validateRequest(requestPath);
   const request = asRequest(await readJson(requestPath));
-  const isBeta = request.source_branch === "dev";
+  const isBeta = request.source_branch === "dev" || request.source_branch === "next";
   const releaseWriteToken = process.env.AW_RELEASE_WRITE_API_TOKEN ?? "";
   if (!releaseWriteToken)
     throw new CliError("Scoped release writer is required; no PAT fallback.", 77);
@@ -430,7 +430,7 @@ async function main(): Promise<void> {
   const sourceRepoJson = await getGithubJson(`repos/${sourceRepository}`, controlToken);
   const defaultBranch = getJsonString(sourceRepoJson, "default_branch");
   assertMainPublicationBranch(defaultBranch);
-  const sourceBranch = isBeta ? "dev" : defaultBranch;
+  const sourceBranch = isBeta ? request.source_branch! : defaultBranch;
   const defaultCommit = await getGithubJson(
     `repos/${sourceRepository}/commits/${sourceBranch}`,
     controlToken
@@ -626,7 +626,7 @@ async function main(): Promise<void> {
     const targetBranch = getJsonString(targetRepoJson, "default_branch");
     assertMainPublicationBranch(targetBranch);
     const targetCommit = await getGithubJson(
-      `repos/${targetRepository}/commits/${isBeta && targetRepository === sourceRepository ? "dev" : targetBranch}`,
+      `repos/${targetRepository}/commits/${isBeta && targetRepository === sourceRepository ? sourceBranch : targetBranch}`,
       controlToken
     );
     const targetSha = getJsonString(targetCommit, "sha");
@@ -656,7 +656,7 @@ async function main(): Promise<void> {
         artifactRunId,
         requestId,
         isPrerelease,
-        ...(isBeta ? { sourceBranch: "dev" as const } : {}),
+        ...(isBeta ? { sourceBranch: sourceBranch as "dev" | "next" } : {}),
         assets: manifest.assets,
       });
       if (preTagNpmAsset) {

@@ -490,8 +490,10 @@ test("the deploy Secret policy stays product-scoped while runtime environment gr
   ]);
   const mcpSecrets = secrets.deployments["fongap-labs/mcp-hub"] as Record<string, unknown>;
   assert.deepEqual(Object.keys(mcpSecrets), ["production"]);
-  await readFile("policies/deploy-environments.json", "utf8");
-  await readFile("policies/deploy-credential-environments.json", "utf8");
+  await assert.rejects(readFile("policies/deploy-environments.json", "utf8"), { code: "ENOENT" });
+  await assert.rejects(readFile("policies/deploy-credential-environments.json", "utf8"), {
+    code: "ENOENT",
+  });
   const runtime = await Promise.all(
     [
       "scripts/validate-deploy-source.ts",

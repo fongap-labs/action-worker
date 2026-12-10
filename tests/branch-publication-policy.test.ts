@@ -24,7 +24,7 @@ test("ordinary development selects the live dev branch and never falls back on e
   });
   const reader = (dev: unknown) => async (path: string) => {
     if (path.endsWith("/main")) return snapshot("main");
-    assert.equal(path, "repos/" + repository + "/branches/dev");
+    assert.equal(path, `repos/${repository}/branches/dev`);
     if (dev instanceof Error) throw dev;
     return dev;
   };
@@ -82,6 +82,7 @@ test("release version and prerelease identity must match the managed branch", ()
   assert.doesNotThrow(() => assertBranchReleaseVersion("main", "v1.2.3", false));
   assert.doesNotThrow(() => assertBranchReleaseVersion("main", "1.2.3.4", false));
   assert.doesNotThrow(() => assertBranchReleaseVersion("dev", "1.2.3-beta.1", true));
+  assert.doesNotThrow(() => assertBranchReleaseVersion("next", "1.2.3-beta.1", true));
   for (const [branch, version, prerelease] of [
     ["main", "1.2.3-beta.1", true],
     ["main", "1.2.3-beta.1", false],
@@ -89,6 +90,8 @@ test("release version and prerelease identity must match the managed branch", ()
     ["dev", "1.2.3", false],
     ["dev", "1.2.3-beta.1", false],
     ["dev", "1.2.3-beta.0", true],
+    ["next", "1.2.3-beta.1", false],
+    ["next", "1.2.3-beta.0", true],
     ["dev", "1.2.3-rc.1", true],
     ["other", "1.2.3", false],
   ] as const) {
@@ -99,9 +102,11 @@ test("release version and prerelease identity must match the managed branch", ()
 test("production and beta destinations are disjoint; existing execution remains main-only", () => {
   assert.doesNotThrow(() => assertBranchDeployEnvironment("main", "production"));
   assert.doesNotThrow(() => assertBranchDeployEnvironment("dev", "beta"));
+  assert.doesNotThrow(() => assertBranchDeployEnvironment("next", "beta"));
   for (const [branch, environment] of [
     ["main", "beta"],
     ["dev", "production"],
+    ["next", "production"],
     ["main", "staging"],
     ["other", "production"],
     ["dev", ""],
@@ -117,7 +122,9 @@ test("production and beta destinations are disjoint; existing execution remains 
 test("Beta build artifacts cannot use the formal artifact namespace", () => {
   assert.equal(branchReleaseArtifactName("main", "example"), "example");
   assert.equal(branchReleaseArtifactName("dev", "example"), "dev-beta-example");
+  assert.equal(branchReleaseArtifactName("next", "example"), "next-beta-example");
   assert.throws(() => branchReleaseArtifactName("main", "dev-beta-example"));
+  assert.throws(() => branchReleaseArtifactName("main", "next-beta-example"));
   assert.throws(() => branchReleaseArtifactName("dev", "x".repeat(128)));
 });
 
@@ -127,10 +134,15 @@ test("actual tag and version must match the verified branch before publication",
   assert.doesNotThrow(() =>
     assertBranchReleaseTag("dev", key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
   );
+  assert.doesNotThrow(() =>
+    assertBranchReleaseTag("next", key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
+  );
   for (const [branch, version, prerelease, tag] of [
     ["main", "1.2.3", false, "delta-v1.2.3-beta.1"],
     ["dev", "1.2.3-beta.1", true, "delta-v1.2.3"],
     ["dev", "1.2.3-beta.1", true, "delta-v1.2.3-beta.2"],
+    ["next", "1.2.3-beta.1", true, "delta-v1.2.3"],
+    ["next", "1.2.3-beta.1", true, "delta-v1.2.3-beta.2"],
     ["main", "1.2.3", false, "other-v1.2.3"],
     ["main", "1.2.3-beta.1", true, "delta-v1.2.3-beta.1"],
     ["dev", "1.2.3", false, "delta-v1.2.3"],
@@ -144,8 +156,8 @@ test("next PR admission is independent of dev and requires an existing public br
   const policy = { dev_merge_mode: "automatic" };
   const grants = { "fongap-labs/example": ["pr"] };
   const reader = async (path: string) => {
-    if (path === "repos/" + repository) return { full_name: repository, private: false };
-    assert.equal(path, "repos/" + repository + "/branches/next");
+    if (path === `repos/${repository}`) return { full_name: repository, private: false };
+    assert.equal(path, `repos/${repository}/branches/next`);
     return { name: "next", commit: { sha: "a".repeat(40) } };
   };
   await assert.doesNotReject(
@@ -154,7 +166,7 @@ test("next PR admission is independent of dev and requires an existing public br
   await assert.rejects(
     assertOrdinaryDevelopmentTarget(
       async (path) =>
-        path === "repos/" + repository ? { full_name: repository, private: true } : undefined,
+        path === `repos/${repository}` ? { full_name: repository, private: true } : undefined,
       repository,
       "next",
       policy,

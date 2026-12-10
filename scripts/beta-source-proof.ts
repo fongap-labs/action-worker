@@ -15,7 +15,8 @@ export async function verifyCurrentBetaSource(
   controlRepository: string,
   checkChannel?: () => Promise<void>,
   isPrivateAllowed = false,
-  repositoryPolicy?: unknown
+  repositoryPolicy?: unknown,
+  branch: "dev" | "next" = "dev"
 ): Promise<number> {
   if (
     !repositoryPattern.test(repository) ||
@@ -43,9 +44,9 @@ export async function verifyCurrentBetaSource(
     );
   }
   const assertCurrent = async () => {
-    const head = await reader.get(`repos/${repository}/commits/dev`);
+    const head = await reader.get(`repos/${repository}/commits/${branch}`);
     if (getJsonString(head, "sha") !== sha) {
-      throw new CliError("Beta source is no longer the current dev HEAD.", 75);
+      throw new CliError(`Beta source is no longer the current ${branch} HEAD.`, 75);
     }
   };
   await assertCurrent();
