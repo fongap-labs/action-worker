@@ -11,17 +11,29 @@ test("portable archive contains the standard layout and refuses existing output"
   try {
     const app = join(root, "source");
     const other = join(root, "docs");
-    const launcher = join(root, "example");
+    const launcher = join(root, "Example");
     const output = join(root, "example.tar.gz");
     await mkdir(app);
     await mkdir(other);
     await writeFile(join(app, "program"), "program");
     await writeFile(launcher, "fixture");
-    const target = { type: "portable", platform: "linux", arch: "x64", format: "tar.gz" };
+    const target = {
+      type: "portable",
+      platform: "linux",
+      arch: "x64",
+      format: "tar.gz",
+      product: "Example",
+    };
     const inputs = { app, other, launcher, output };
     await archivePortable(target, inputs);
     const listing = (await runCommand("tar", ["-tzf", output])).toString("utf8");
-    for (const name of ["App/", "Data/", "Other/", "example"]) {
+    for (const name of [
+      "Example/",
+      "Example/App/",
+      "Example/Data/",
+      "Example/Other/",
+      "Example/Example",
+    ]) {
       assert.ok(listing.split(/\r?\n/).includes(name));
     }
     const original = await readFile(output);

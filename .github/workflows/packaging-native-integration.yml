@@ -1,0 +1,246 @@
+name: 自动 · 打包原生产物集成验收
+
+on:
+  pull_request:
+    paths:
+      - "contracts/release-build.json"
+      - "scripts/*packaging*"
+      - "scripts/verify-packaging-asset.*"
+      - "scripts/assemble-portable-package.ts"
+      - "scripts/package-release-build.ts"
+      - "scripts/validate-release-build-request.ts"
+      - "scripts/verify-release-output.ts"
+      - "scripts/verify-release-attestations.ts"
+      - "scripts/release-packaging-target.ts"
+      - "tests/*packaging*"
+      - "tests/archive-portable-package.test.ts"
+      - "tests/assemble-portable-package.test.ts"
+      - "tests/*release-build*.test.ts"
+      - "tests/*attestation*.test.ts"
+      - "tests/release-packaging-*.test.ts"
+      - ".github/workflows/release-app.yml"
+      - ".github/workflows/packaging-native-integration.yml"
+  push:
+    branches: [main, next]
+    paths:
+      - "contracts/release-build.json"
+      - "scripts/*packaging*"
+      - "scripts/verify-packaging-asset.*"
+      - "scripts/assemble-portable-package.ts"
+      - "scripts/package-release-build.ts"
+      - "scripts/validate-release-build-request.ts"
+      - "scripts/verify-release-output.ts"
+      - "scripts/verify-release-attestations.ts"
+      - "scripts/release-packaging-target.ts"
+      - "tests/*packaging*"
+      - "tests/archive-portable-package.test.ts"
+      - "tests/assemble-portable-package.test.ts"
+      - "tests/*release-build*.test.ts"
+      - "tests/*attestation*.test.ts"
+      - "tests/release-packaging-*.test.ts"
+      - ".github/workflows/release-app.yml"
+      - ".github/workflows/packaging-native-integration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-native-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-native-packages:
+    name: Linux native packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Install native archive inspection tools
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends genisoimage libarchive-tools squashfs-tools
+
+      - name: Install pinned AppImage toolchain
+        shell: bash
+        env:
+          PACKAGING_TARGET_JSON: '{"type":"installer","platform":"linux","arch":"${{ matrix.arch }}","format":"appimage"}'
+        run: node scripts/install-packaging-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+
+      - name: Run packaging contract and hostile archive tests
+        run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts tests/release-packaging-integration.test.ts
+
+      - name: Build and verify real Linux packages for the runner architecture
+        env:
+          PACKAGING_INTEGRATION_SCOPE: linux-native
+          PACKAGING_INTEGRATION_RUNNER_ARCH: ${{ matrix.arch }}
+        run: node scripts/native-packaging-integration.ts
+
+  android-and-container-packages:
+    name: Android, TGZ, Worker and OCI packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Register QEMU for OCI multi-architecture builds
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Install pinned Android Bundletool
+        shell: bash
+        env:
+          PACKAGING_TARGET_JSON: '{"type":"installer","platform":"android","arch":"x64","format":"aab"}'
+        run: node scripts/install-packaging-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+
+      - name: Run packaging contract and hostile archive tests
+        run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts tests/release-packaging-integration.test.ts
+
+      - name: Build and verify real Android, TGZ, Worker and OCI packages
+        env:
+          PACKAGING_INTEGRATION_SCOPE: linux-cross
+        run: node scripts/native-packaging-integration.ts
+
+  windows-native-packages:
+    name: Windows EXE and ZIP packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Run packaging contract and hostile archive tests
+        run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts tests/release-packaging-integration.test.ts
+
+      - name: Build and verify real Windows EXE and ZIP packages
+        env:
+          PACKAGING_INTEGRATION_RUNNER_ARCH: ${{ matrix.arch }}
+        run: node scripts/native-packaging-integration.ts
+
+  apple-native-packages:
+    name: macOS DMG, ZIP and iOS IPA packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x64
+          - runner: macos-15
+            arch: arm64
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Run packaging contract and hostile archive tests
+        run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts
+
+      - name: Build and verify real macOS and iOS packages
+        env:
+          PACKAGING_INTEGRATION_RUNNER_ARCH: ${{ matrix.arch }}
+        run: node scripts/native-packaging-integration.ts

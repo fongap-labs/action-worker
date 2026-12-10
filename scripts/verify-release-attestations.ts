@@ -13,6 +13,7 @@ const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 
 export type RequiredAttestation = { asset: string; build: string };
+export type RequiredPackagingVerification = { record: string; build: string };
 /** A legacy beta may opt out; formal releases must have evidence for every build asset. */
 export function requiredAttestations(
   manifest: ReleaseBuildManifest,
@@ -32,6 +33,14 @@ export function requiredAttestations(
     for (const asset of build.assets) result.push({ asset, build: build.id });
   }
   return result;
+}
+
+export function requiredPackagingVerifications(
+  manifest: ReleaseBuildManifest
+): RequiredPackagingVerification[] {
+  return manifest.builds.flatMap((build) =>
+    build.packaging ? [{ record: `${build.id}.json`, build: build.id }] : []
+  );
 }
 
 export function verifyArguments(
@@ -84,21 +93,25 @@ export function hasVerifiedAsset(result: unknown, name: string, digest: string):
 }
 
 async function main(): Promise<void> {
-  const [manifestFile, artifactDir, version] = process.argv.slice(2);
+  const [manifestFile, artifactDir, version, verificationDir] = process.argv.slice(2);
   const signerRepository = process.env.GITHUB_REPOSITORY ?? "";
   const controlSha = process.env.GITHUB_SHA ?? "";
   if (!manifestFile || !artifactDir || !version) {
     throw new CliError(
-      "Usage: verify-release-attestations.ts <manifest> <artifact-dir> <version>",
+      "Usage: verify-release-attestations.ts <manifest> <artifact-dir> <version> [verification-dir]",
       64
     );
   }
   assert.match(version, /^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/);
   const manifest = parseReleaseBuildManifest(await readJson(manifestFile));
   const needs = requiredAttestations(manifest, version);
-  for (const requirement of needs) {
-    const file = join(artifactDir, requirement.asset);
-    const bytes = await readFile(file);
+  const verifySubjectAttestation = async (file: string, subject: string, label: string) => {
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(file);
+    } catch {
+      throw new CliError(`Attested release subject is missing: ${label}.`, 66);
+    }
     const digest = createHash("sha256").update(bytes).digest("hex");
     const argv = verifyArguments(file, signerRepository, controlSha);
     const processResult = spawnSync("gh", argv, {
@@ -109,7 +122,7 @@ async function main(): Promise<void> {
     });
     if (processResult.error || processResult.status !== 0) {
       throw new CliError(
-        `Release attestation verification failed for ${requirement.asset}: ${processResult.error?.message ?? processResult.stderr?.slice(0, 500)}`,
+        `Release attestation verification failed for ${label}: ${processResult.error?.message ?? processResult.stderr?.slice(0, 500)}`,
         66
       );
     }
@@ -117,17 +130,37 @@ async function main(): Promise<void> {
     try {
       evidence = JSON.parse(processResult.stdout);
     } catch {
-      throw new CliError(`Attestation CLI returned invalid JSON for ${requirement.asset}.`, 66);
+      throw new CliError(`Attestation CLI returned invalid JSON for ${label}.`, 66);
     }
-    if (!hasVerifiedAsset(evidence, requirement.asset, digest)) {
-      throw new CliError(
-        `Verified attestation does not match ${requirement.asset} SHA256 digest.`,
-        66
-      );
+    if (!hasVerifiedAsset(evidence, subject, digest)) {
+      throw new CliError(`Verified attestation does not match ${label} SHA256 digest.`, 66);
     }
+  };
+  for (const requirement of needs) {
+    await verifySubjectAttestation(
+      join(artifactDir, requirement.asset),
+      requirement.asset,
+      `${requirement.build} / ${requirement.asset}`
+    );
     console.log(`Verified release provenance: ${requirement.build} / ${requirement.asset}`);
   }
-  console.log(`Verified ${needs.length} release asset attestations.`);
+  const packagingRecords = requiredPackagingVerifications(manifest);
+  if (packagingRecords.length > 0) {
+    if (!verificationDir) {
+      throw new CliError("Native packaging attestation records are required.", 66);
+    }
+    for (const record of packagingRecords) {
+      await verifySubjectAttestation(
+        join(verificationDir, record.record),
+        record.record,
+        `${record.build} / native packaging verification`
+      );
+      console.log(`Verified native packaging attestation: ${record.build}`);
+    }
+  }
+  console.log(
+    `Verified ${needs.length} release asset attestations and ${packagingRecords.length} packaging record attestations.`
+  );
 }
 
 if (isMain(import.meta.url)) main().catch(handleError);

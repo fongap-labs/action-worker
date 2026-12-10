@@ -70,6 +70,7 @@ const classes = {
     "enroll-organization-repositories.yml",
     "publication-key-verify.yml",
     "main-write-guard.yml",
+    "packaging-native-integration.yml",
     "prune-stale-state.yml",
     "repair-failure-discovery.yml",
     "release-tool.yml",

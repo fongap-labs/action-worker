@@ -1,4 +1,4 @@
-import { lstat, readdir, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertBranchReleaseVersion } from "./branch-publication-policy.ts";
 import { sha256File } from "./lib/stream-file-hash.ts";
@@ -45,8 +45,14 @@ export function buildReleaseManifest(
 }
 
 export function parsePackageArguments(args: readonly string[]) {
-  const [manifestPath = "", sourceRepository = "", sourceSha = "", version = "", artifactDir = ""] =
-    args;
+  const [
+    manifestPath = "",
+    sourceRepository = "",
+    sourceSha = "",
+    version = "",
+    artifactDir = "",
+    verificationDir = "",
+  ] = args;
   // The version is the one the release request validated: a formal X.Y.Z or a beta X.Y.Z-beta.N.
   if (
     !manifestPath ||
@@ -60,13 +66,77 @@ export function parsePackageArguments(args: readonly string[]) {
       64
     );
   }
-  return { manifestPath, sourceRepository, sourceSha, version, artifactDir };
+  return { manifestPath, sourceRepository, sourceSha, version, artifactDir, verificationDir };
+}
+
+async function verifyNativeRecord(
+  verificationDir: string,
+  build: ReleaseBuildManifest["builds"][number],
+  assetName: string,
+  assetPath: string
+): Promise<void> {
+  if (!build.packaging || !verificationDir) {
+    throw new CliError("A native packaging verification record is required.", 66);
+  }
+  let report: unknown;
+  try {
+    report = JSON.parse(
+      await readFile(join(verificationDir, `${build.id}.json`), "utf8")
+    ) as unknown;
+  } catch {
+    throw new CliError("Native packaging verification record is missing or invalid.", 66);
+  }
+  if (
+    !report ||
+    typeof report !== "object" ||
+    Array.isArray(report) ||
+    JSON.stringify(Object.keys(report).sort()) !==
+      JSON.stringify(
+        [
+          "schema_version",
+          "build_id",
+          "target",
+          "asset_name",
+          "sha256",
+          "status",
+          "mode",
+          "signature",
+        ].sort()
+      )
+  ) {
+    throw new CliError("Native packaging verification record is invalid.", 66);
+  }
+  const value = report as Record<string, unknown>;
+  const signature = build.packaging.signature_required ? "required-and-verified" : "not-required";
+  const expectedTarget = build.packaging as unknown as Record<string, unknown>;
+  const actualTarget =
+    value.target && typeof value.target === "object" && !Array.isArray(value.target)
+      ? (value.target as Record<string, unknown>)
+      : {};
+  const targetMatches =
+    JSON.stringify(Object.keys(actualTarget).sort()) ===
+      JSON.stringify(Object.keys(expectedTarget).sort()) &&
+    Object.keys(expectedTarget).every((key) => actualTarget[key] === expectedTarget[key]);
+  if (
+    value.schema_version !== 1 ||
+    value.build_id !== build.id ||
+    !targetMatches ||
+    value.asset_name !== assetName ||
+    value.sha256 !== (await sha256File(assetPath)) ||
+    value.status !== "verified" ||
+    value.mode !== "native" ||
+    value.signature !== signature
+  ) {
+    throw new CliError(
+      "Native packaging verification record does not match the release asset.",
+      66
+    );
+  }
 }
 
 async function main(): Promise<void> {
-  const { manifestPath, sourceRepository, sourceSha, version, artifactDir } = parsePackageArguments(
-    process.argv.slice(2)
-  );
+  const { manifestPath, sourceRepository, sourceSha, version, artifactDir, verificationDir } =
+    parsePackageArguments(process.argv.slice(2));
 
   const branch = process.env.RELEASE_SOURCE_BRANCH || "main";
   assertBranchReleaseVersion(branch, version, branch === "dev" || branch === "next");
@@ -89,15 +159,15 @@ async function main(): Promise<void> {
   for (const build of manifest.builds) {
     if (build.packaging) {
       const format = build.packaging.format;
-      const candidates = build.assets.filter(
-        (name) => format === "binary" || name.toLowerCase().endsWith(`.${format}`)
-      );
-      if (candidates.length === 0) {
+      const candidates = build.assets.filter((name) => name.toLowerCase().endsWith(`.${format}`));
+      if (candidates.length !== 1) {
         throw new CliError("Declared packaging target has no matching release asset.", 66);
       }
-      for (const name of candidates) {
-        await verifyPackagingAsset(build.packaging, join(artifactDir, name));
-      }
+      const name = candidates[0];
+      if (!name) throw new CliError("Declared packaging asset is missing.", 66);
+      const path = join(artifactDir, name);
+      await verifyPackagingAsset(build.packaging, path, { mode: "structural" });
+      await verifyNativeRecord(verificationDir, build, name, path);
     }
   }
   const assets = [];

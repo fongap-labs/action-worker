@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import releaseBuild from "../contracts/release-build.json" with { type: "json" };
-import { parsePackagingTarget } from "../scripts/release-packaging-target.ts";
+import {
+  nativeArchitectureValues,
+  nativeToolArchitectureValues,
+  parsePackagingTarget,
+} from "../scripts/release-packaging-target.ts";
 
 test("mainstream packaging accepts mobile and multi-architecture targets", () => {
   for (const target of [
@@ -38,9 +42,52 @@ test("every declared packaging combination is accepted by the runtime", () => {
           platform: properties.platform.const,
           arch,
           format,
+          ...(properties.type.const === "portable" ? { product: "Sample" } : {}),
         };
-        assert.deepEqual(parsePackagingTarget(target), target);
+        const { product, ...unpackaged } = target;
+        assert.deepEqual(
+          parsePackagingTarget(target),
+          product === undefined ? unpackaged : { ...unpackaged, product }
+        );
       }
     }
   }
+});
+
+test("native package architecture mappings cover every declared platform and architecture", () => {
+  for (const { properties } of releaseBuild.properties.builds.items.properties.packaging.oneOf) {
+    const platform = properties.platform.const;
+    if (platform === "any") continue;
+    const formats = properties.format.enum;
+    const nativePlatform =
+      platform === "linux" && formats.includes("oci")
+        ? "oci"
+        : platform === "linux" && formats.includes("deb")
+          ? "deb"
+          : platform;
+    const toolPlatform = platform === "linux" && formats.includes("oci") ? "oci" : platform;
+    for (const arch of properties.arch.enum) {
+      if (platform === "android" || formats.includes("oci")) {
+        assert.equal(
+          nativeArchitectureValues(nativePlatform, arch).length,
+          arch === "universal" || arch === "multi" ? 2 : 1
+        );
+        assert.equal(
+          nativeToolArchitectureValues(toolPlatform, arch).length,
+          arch === "universal" || arch === "multi" ? 2 : 1
+        );
+      } else {
+        assert.ok(
+          nativeArchitectureValues(nativePlatform, arch).length > 0,
+          `${nativePlatform}/${arch}`
+        );
+        assert.ok(
+          nativeToolArchitectureValues(toolPlatform, arch).length > 0,
+          `${toolPlatform}/${arch}`
+        );
+      }
+    }
+  }
+  assert.deepEqual(nativeArchitectureValues("macos", "universal"), [16777223, 16777228]);
+  assert.deepEqual(nativeToolArchitectureValues("oci", "multi"), ["linux/amd64", "linux/arm64"]);
 });

@@ -12,6 +12,7 @@ test("portable names preserve product casing and lowercase the command", () => {
       product: "Sample",
     }),
     {
+      productRoot: "Sample",
       executable: "Sample.exe",
       launcher: "Sample.exe",
       command: "sample",

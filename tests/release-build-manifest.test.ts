@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { assertPackagingRunner } from "../scripts/release-packaging-target.ts";
 import { parseRunnerPolicy, resolveRunnerProfile } from "../scripts/runner-policy.ts";
 import {
-  assertPackagingRunner,
   parseReleaseBuildManifest,
   resolveReleaseBuildMatrix,
 } from "../scripts/validate-release-build-request.ts";
@@ -281,12 +281,53 @@ test("release preflight rejects a privileged runner without weakening trust boun
 
 test("typed packaging is optional and rejects unsupported combinations", async () => {
   const policy = parseRunnerPolicy(JSON.parse(await readFile("policies/runner.json", "utf8")));
-  const packaging = { type: "portable", platform: "windows", arch: "x64", format: "zip" };
+  const packaging = {
+    type: "portable",
+    platform: "windows",
+    arch: "x64",
+    format: "zip",
+    product: "Example",
+  };
+  const build = {
+    ...manifest.builds[0],
+    assets: ["Example-win-x64.zip"],
+    attest_asset: "Example-win-x64.zip",
+    packaging,
+  };
   const parsed = parseReleaseBuildManifest({
     ...manifest,
-    builds: [{ ...manifest.builds[0], packaging }],
+    builds: [build],
   });
   assert.deepEqual(resolveReleaseBuildMatrix(parsed, policy)[0]?.packaging, packaging);
+  assert.throws(
+    () =>
+      parseReleaseBuildManifest({
+        ...manifest,
+        builds: [{ ...manifest.builds[0], packaging: { ...packaging, product: undefined } }],
+      }),
+    /product name/
+  );
+  assert.throws(
+    () =>
+      parseReleaseBuildManifest({
+        ...manifest,
+        builds: [
+          {
+            ...manifest.builds[0],
+            assets: ["example.deb"],
+            attest_asset: "example.deb",
+            packaging: {
+              type: "installer",
+              platform: "linux",
+              arch: "x64",
+              format: "deb",
+              signature_required: true,
+            },
+          },
+        ],
+      }),
+    /does not support required signing/
+  );
   for (const invalid of [
     { ...packaging, type: "unknown" },
     { ...packaging, format: "dmg" },
@@ -321,7 +362,14 @@ test("release matrix rejects a mismatched resolved packaging runner", async () =
   const packaging = { type: "installer", platform: "macos", arch: "arm64", format: "dmg" };
   const parsed = parseReleaseBuildManifest({
     ...manifest,
-    builds: [{ ...manifest.builds[0], packaging }],
+    builds: [
+      {
+        ...manifest.builds[0],
+        assets: ["example.dmg"],
+        attest_asset: "example.dmg",
+        packaging,
+      },
+    ],
   });
   assert.throws(() => resolveReleaseBuildMatrix(parsed, policy), /operating system/);
 });

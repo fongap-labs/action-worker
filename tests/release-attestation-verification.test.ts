@@ -6,6 +6,7 @@ import { parseReleaseBuildManifest } from "../scripts/validate-release-build-req
 import {
   hasVerifiedAsset,
   requiredAttestations,
+  requiredPackagingVerifications,
   verifyArguments,
 } from "../scripts/verify-release-attestations.ts";
 
@@ -43,6 +44,30 @@ test("formal releases require attestation for every asset; legacy betas may opt 
   };
   assert.throws(() => requiredAttestations(unprotected, "1.2.3"), /does not declare attestation/);
   assert.deepEqual(requiredAttestations(unprotected, "1.2.3-beta.1"), []);
+});
+
+test("each typed packaging build requires a separately attested native verification record", () => {
+  const packaged = parseReleaseBuildManifest({
+    ...sample,
+    builds: [
+      {
+        ...sample.builds[0],
+        assets: ["Example-win-x64.zip"],
+        attest_asset: "Example-win-x64.zip",
+        packaging: {
+          type: "portable",
+          platform: "windows",
+          arch: "x64",
+          format: "zip",
+          product: "Example",
+        },
+      },
+    ],
+  });
+  assert.deepEqual(requiredPackagingVerifications(packaged), [
+    { record: "portable.json", build: "portable" },
+  ]);
+  assert.deepEqual(requiredPackagingVerifications(sample), []);
 });
 
 test("verification binds identity to central workflow and source digest", () => {
@@ -84,6 +109,7 @@ test("trusted package job must verify provenance after build/attest but before u
       string,
       {
         needs?: string[];
+        if?: string;
         permissions?: Record<string, string>;
         steps?: { name?: string; run?: string }[];
       }
@@ -91,7 +117,7 @@ test("trusted package job must verify provenance after build/attest but before u
   };
   const pkg = workflow.jobs.package;
   assert.ok(pkg);
-  assert.deepEqual(pkg.needs, ["prepare", "build", "attest"]);
+  assert.deepEqual(pkg.needs, ["prepare", "build", "verify", "attest"]);
   assert.equal(pkg.permissions?.attestations, "read");
   assert.notEqual(pkg.permissions?.["id-token"], "write");
   const steps = pkg.steps ?? [];
@@ -101,4 +127,9 @@ test("trusted package job must verify provenance after build/attest but before u
   const packageIndex = steps.findIndex((x) => x.name === "Build manifest and provenance");
   assert.ok(verifyIndex >= 0 && packageIndex > verifyIndex);
   assert.match(steps[verifyIndex]?.run ?? "", /verify-release-attestations.ts/);
+  assert.match(steps[verifyIndex]?.run ?? "", /release-verification/);
+  const verify = workflow.jobs.verify;
+  assert.ok(verify);
+  assert.equal(verify.if, undefined);
+  assert.ok(verify.steps?.some((step) => step.name === "Verify package digest"));
 });

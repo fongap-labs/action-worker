@@ -17,15 +17,27 @@ test("portable assembly creates an isolated layout and refuses to overwrite user
     await writeFile(join(app, "program"), "program");
     await writeFile(join(other, "LICENSE"), "license");
     await writeFile(launcher, "fixture");
-    const target = { type: "portable", platform: "windows", arch: "x64", format: "zip" };
+    const target = {
+      type: "portable",
+      platform: "windows",
+      arch: "x64",
+      format: "zip",
+      product: "Example",
+    };
     const inputs = { app, other, launcher, output };
     await assemblePortable(target, inputs);
-    assert.deepEqual((await readdir(output)).sort(), ["App", "Data", "Example.exe", "Other"]);
-    assert.deepEqual(await readdir(join(output, "Data")), []);
-    assert.equal(await readFile(join(output, "App", "program"), "utf8"), "program");
-    await writeFile(join(output, "Data", "settings"), "user");
+    assert.deepEqual(await readdir(output), ["Example"]);
+    assert.deepEqual((await readdir(join(output, "Example"))).sort(), [
+      "App",
+      "Data",
+      "Example.exe",
+      "Other",
+    ]);
+    assert.deepEqual(await readdir(join(output, "Example", "Data")), []);
+    assert.equal(await readFile(join(output, "Example", "App", "program"), "utf8"), "program");
+    await writeFile(join(output, "Example", "Data", "settings"), "user");
     await assert.rejects(() => assemblePortable(target, inputs));
-    assert.equal(await readFile(join(output, "Data", "settings"), "utf8"), "user");
+    assert.equal(await readFile(join(output, "Example", "Data", "settings"), "utf8"), "user");
     await assert.rejects(() =>
       assemblePortable(target, { ...inputs, output: join(app, "nested") })
     );
