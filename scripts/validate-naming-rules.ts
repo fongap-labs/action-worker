@@ -133,6 +133,7 @@ function newFileSegments(path: string): string[] | null {
   if (extension === "ts") stem = stem.replace(/\.(?:test|spec)$/, "");
   if (extension === "py" && stem.startsWith("test_")) stem = stem.slice(5);
   if (["__init__", "main", "lib", "build"].includes(stem)) return null;
+  if (extension === "rs" && stem === "mod") return null;
   return stem.split(/[-_]+/).filter(Boolean);
 }
 
