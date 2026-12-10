@@ -150,7 +150,7 @@ test("all central setup-node steps consume the central version and never source 
         if (!step.uses?.startsWith("actions/setup-node@")) continue;
         setupCount++;
         assert.equal(step.with?.["node-version-file"], undefined, file + ":" + job);
-        if (file === "release-app.yml" && job === "build") {
+        if (file === "release-app.yml" && (job === "build" || job === "verify")) {
           assert.equal(step.with?.["node-version"], "${{ needs.prepare.outputs.node_version }}");
         } else {
           assert.equal(step.with?.["node-version"], "${{ steps.runtime.outputs.node }}");

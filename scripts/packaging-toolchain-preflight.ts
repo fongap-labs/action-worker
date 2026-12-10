@@ -100,7 +100,7 @@ async function verifyDebToolchain(): Promise<void> {
   try {
     const source = join(root, "source");
     const control = join(source, "DEBIAN");
-    await mkdir(control);
+    await mkdir(control, { recursive: true });
     await writeFile(
       join(control, "control"),
       "Package: action-worker-preflight\nVersion: 1.0.0\nArchitecture: all\nDescription: Packaging toolchain preflight\n",

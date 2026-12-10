@@ -573,7 +573,7 @@ jobs:
           name: release-build-${{ matrix.id }}
           path: ${{ runner.temp }}/release-build
 
-      - name: Verify package digest
+      - name: Verify native package and bind its digest
         if: ${{ matrix.packaging != null }}
         shell: bash
         env:
@@ -632,7 +632,7 @@ jobs:
           name: release-build-${{ matrix.id }}
           path: ${{ runner.temp }}/release-build
 
-      - name: Download verification record
+      - name: Download packaging verification record
         if: ${{ matrix.packaging != null }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -647,7 +647,7 @@ jobs:
           # The package step later rejects assets not listed in the business manifest.
           subject-path: ${{ runner.temp }}/release-build/*
 
-      - name: Attest verification
+      - name: Attest native packaging verification
         if: ${{ matrix.packaging != null }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

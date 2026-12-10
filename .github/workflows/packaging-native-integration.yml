@@ -69,10 +69,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.runtime.outputs.node }}
 
       - name: Install dependencies
         run: npm ci
@@ -80,7 +84,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: ${{ steps.runtime.outputs.python }}
 
       - name: Install native archive inspection tools
         run: |
@@ -115,10 +119,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.runtime.outputs.node }}
 
       - name: Install dependencies
         run: npm ci
@@ -126,7 +134,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: ${{ steps.runtime.outputs.python }}
 
       - name: Register QEMU for OCI multi-architecture builds
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -167,10 +175,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.runtime.outputs.node }}
 
       - name: Install dependencies
         run: npm ci
@@ -178,7 +190,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: ${{ steps.runtime.outputs.python }}
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts tests/release-packaging-integration.test.ts
@@ -208,10 +220,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: ${{ steps.runtime.outputs.node }}
 
       - name: Install dependencies
         run: npm ci
@@ -219,7 +235,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: ${{ steps.runtime.outputs.python }}
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts tests/verify-packaging-asset.test.ts
