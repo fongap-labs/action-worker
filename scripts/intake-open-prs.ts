@@ -31,6 +31,7 @@ import {
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
+import { postMergeQueueDispatch, scanMergeQueues } from "./intake-merge-queues.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { findActiveIncidents } from "./main-write-incidents.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
@@ -1066,7 +1067,7 @@ async function reserveStatus(
   token: string,
   repository: string,
   headSha: string,
-  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance" | "Next CI Evidence",
+  context: string,
   description: string
 ): Promise<void> {
   const runId = process.env.GITHUB_RUN_ID ?? "";
@@ -1132,6 +1133,17 @@ async function main(): Promise<void> {
   const reader = statusAwareReader(apiUrl, controlToken, statusToken);
   const branchPolicy = readBranchPolicy();
   const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
+  // Queue entries are found from their refs first: GitHub drops an entry whose gate stays silent.
+  const queues = await scanMergeQueues(
+    policy,
+    reader,
+    (entry) => postMergeQueueDispatch(controlRepository, dispatchToken, entry),
+    controlRepository,
+    (repository, headSha, context, description) =>
+      reserveStatus(controlRepository, statusToken, repository, headSha, context, description),
+    target
+  );
+  console.log(JSON.stringify({ merge_queues: queues }));
   const result = await scanOpenPullRequests(
     policy,
     reader,
