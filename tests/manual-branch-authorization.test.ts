@@ -93,7 +93,8 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
   assert.ok(steps.indexOf(ref) < steps.indexOf(approve));
   assert.equal(approve.env?.AW_DEV_REF_TOKEN, "${{ steps.ref_app.outputs.token }}");
   assert.doesNotMatch(source, /name: branch-transfer/);
-  assert.equal(source.match(/permission-contents: write/g)?.length, 3);
+  // The fourth contents writer is the control-repository intake wake token.
+  assert.equal(source.match(/permission-contents: write/g)?.length, 4);
   assert.equal(source.match(/permission-pull-requests: write/g)?.length, 3);
   assert.ok(source.includes("needs.transfer-governance.result == 'success'"));
   assert.ok(source.includes("needs.transfer-linux.result == 'success'"));
@@ -112,6 +113,14 @@ test("branch authorization reuses admin-ops and never signs an unchecked request
     assert.ok(step?.if?.includes("needs.transfer-linux.result == 'success'"));
     assert.ok(step?.if?.includes("needs.transfer-windows.result == 'success'"));
   }
+  const wake = execute.find((step) => step.name === "Mint scoped intake wake token") as
+    | { id?: string; if?: string; with?: Record<string, string> }
+    | undefined;
+  assert.equal(wake?.id, "wake_app");
+  assert.equal(wake?.if, "steps.transfer_writer.outputs.token != ''");
+  assert.equal(wake?.with?.repositories, "${{ github.event.repository.name }}");
+  assert.equal(wake?.with?.["permission-contents"], "write");
+  assert.equal(wake?.with?.["permission-pull-requests"], undefined);
   assert.ok(source.includes("TRANSFER_ORIGINAL_SNAPSHOT:"));
   assert.ok(source.includes("AW_TRANSFER_CLEANUP_TOKEN:"));
   assert.ok(source.includes("if: always() && steps.transfer_status.outputs.token != ''"));

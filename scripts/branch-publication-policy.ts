@@ -69,8 +69,8 @@ export function mergeQueueRule(
       ? { type: "merge_queue", parameters }
       : undefined;
   }
-  // Transfer PRs still write main of a dev-enabled repository by direct squash.
-  return has("merge-queue") && !isEnabled ? { type: "merge_queue", parameters } : undefined;
+  // Ordinary PRs and authorized transfers both enter a granted main queue.
+  return has("merge-queue") ? { type: "merge_queue", parameters } : undefined;
 }
 
 export function devMergeQueueRule(
