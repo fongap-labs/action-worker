@@ -1,4 +1,4 @@
-import { lstat, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { archivePortable } from "./archive-portable-package.ts";
 import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
