@@ -16,6 +16,7 @@ import {
   verificationRecorder,
 } from "../scripts/ci-evidence.ts";
 import {
+  mergeGroupCiScopeDescription,
   mergeGroupRunIdentity,
   mergeGroupWorkflowPath,
   prCiScopeDescription,
@@ -876,7 +877,7 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
       { ...run, event: "push" },
       { ...run, path: ".github/workflows/other.yml" },
       { ...run, head_repository: { full_name: "other/repo" } },
-      { ...run, head_branch: "gh-readonly-queue/next/pr-7-aaaaaaa" },
+      { ...run, head_branch: "gh-readonly-queue/release/pr-7-aaaaaaa" },
       { ...run, conclusion: "failure" },
       { ...run, head_sha: "invalid" },
     ]) {
@@ -1079,6 +1080,68 @@ test("CI status producer refuses a mismatched branch and an unscoped dev success
     resolveCiSuccessDescription(targetRepository, targetSha, "CI Evidence", "ok", {}),
     "ok"
   );
+});
+
+test("merge group CI evidence binds the queue ref, base and combined commit", () => {
+  const headRef = `refs/heads/gh-readonly-queue/dev/pr-7-${"b".repeat(40)}`;
+  const env = {
+    AW_CI_SCOPE_BRANCH: "dev",
+    AW_CI_SCOPE_BASE_SHA: "b".repeat(40),
+    AW_CI_SCOPE_MERGE_GROUP_REF: headRef,
+  };
+  const scope = {
+    repository: targetRepository,
+    targetBranch: "dev",
+    headRef,
+    baseSha: "b".repeat(40),
+    headSha: targetSha,
+  };
+  const description = resolveCiSuccessDescription(
+    targetRepository,
+    targetSha,
+    "Dev CI Evidence",
+    "ok",
+    env
+  );
+  assert.equal(description, mergeGroupCiScopeDescription(scope));
+  assert.match(description, /^queue-v1=/);
+  assert.notEqual(
+    description,
+    prCiScopeDescription({
+      repository: targetRepository,
+      prNumber: 7,
+      targetBranch: "dev",
+      baseSha: "b".repeat(40),
+      headSha: targetSha,
+      mergeSha: targetSha,
+    })
+  );
+  assert.notEqual(
+    mergeGroupCiScopeDescription({ ...scope, headSha: "c".repeat(40) }),
+    description,
+    "a rebuilt queue entry must not reuse earlier evidence"
+  );
+  assert.throws(
+    () =>
+      resolveCiSuccessDescription(targetRepository, targetSha, "Dev CI Evidence", "ok", {
+        ...env,
+        AW_CI_SCOPE_PR_NUMBER: "7",
+      }),
+    /cannot carry a PR snapshot/
+  );
+  assert.throws(
+    () => resolveCiSuccessDescription(targetRepository, targetSha, "CI Evidence", "ok", env),
+    /context does not match/
+  );
+  for (const invalid of [
+    { ...scope, targetBranch: "main" },
+    { ...scope, headRef: "refs/heads/feature/topic" },
+    { ...scope, headRef: `refs/heads/gh-readonly-queue/legacy/pr-7-${"b".repeat(40)}` },
+    { ...scope, baseSha: targetSha },
+    { ...scope, baseSha: "" },
+  ]) {
+    assert.throws(() => mergeGroupCiScopeDescription(invalid), /Invalid merge group CI scope/);
+  }
 });
 
 test("dev CI wait verifies its own live snapshot and refuses a retargeted PR", async () => {

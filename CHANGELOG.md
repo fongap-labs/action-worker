@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 新增: 中央 CI 增加 merge_group 入口，实时复核队列引用与组合提交，仅在组合提交上发布带队列范围的 CI Evidence 与合并门禁，不触发发布、部署及后续派发，队列证据不得替代分支或 PR 证据。
+
 - 新增: 统一 CI 事件模型，规范化 PR、merge_group 与 push 事件并校验队列引用及组合提交，中央 CI 验证增加 merge_group 触发。
 
 - 修复: 允许 Rust 原生模块入口文件 `mod.rs`，保留其他脚本的三段式命名约束。

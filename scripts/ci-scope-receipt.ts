@@ -94,6 +94,43 @@ export type MergeGroupSnapshot = {
   headSha: string;
 };
 
+export type MergeGroupCiScope = {
+  repository: string;
+  targetBranch: string;
+  headRef: string;
+  baseSha: string;
+  headSha: string;
+};
+
+export const mergeGroupHeadRefPattern =
+  /^refs\/heads\/gh-readonly-queue\/(main|dev|next)\/pr-[1-9][0-9]*-[0-9a-f]{40}$/;
+
+// Binds queue evidence to the exact combined commit; PR snapshot evidence never matches it.
+export function mergeGroupCiScopeDescription(scope: MergeGroupCiScope): string {
+  if (
+    !repositoryPattern.test(scope.repository) ||
+    mergeGroupHeadRefPattern.exec(scope.headRef)?.[1] !== scope.targetBranch ||
+    !shaPattern.test(scope.baseSha) ||
+    !shaPattern.test(scope.headSha) ||
+    scope.baseSha === scope.headSha
+  ) {
+    throw new CliError("Invalid merge group CI scope.", 65);
+  }
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "action-worker-merge-group-ci-scope-v1",
+        scope.repository.toLowerCase(),
+        scope.targetBranch,
+        scope.headRef,
+        scope.baseSha,
+        scope.headSha,
+      ])
+    )
+    .digest("base64url");
+  return `queue-v1=${digest}`;
+}
+
 export const mergeGroupWorkflowPath = ".github/workflows/notify-action-worker.yml";
 
 export function mergeGroupRunIdentity(repository: string, run: unknown) {
@@ -111,7 +148,9 @@ export function mergeGroupRunIdentity(repository: string, run: unknown) {
     return undefined;
   }
   const headBranch = getJsonString(run, "head_branch").replace(/^refs\/heads\//, "");
-  const match = /^gh-readonly-queue\/(main|dev)\/pr-([1-9][0-9]*)-[a-f0-9]{7,64}$/.exec(headBranch);
+  const match = /^gh-readonly-queue\/(main|dev|next)\/pr-([1-9][0-9]*)-[a-f0-9]{7,64}$/.exec(
+    headBranch
+  );
   const prNumber = Number(match?.[2]);
   const headSha = getJsonString(run, "head_sha");
   const headRef = `refs/heads/${headBranch}`;
@@ -123,7 +162,7 @@ export function mergeGroupRunIdentity(repository: string, run: unknown) {
   ) {
     return undefined;
   }
-  const targetBranch = match[1] === "dev" ? "dev" : "main";
+  const targetBranch = match[1] as "main" | "dev" | "next";
   return { targetBranch, prNumber, headRef, headSha };
 }
 
