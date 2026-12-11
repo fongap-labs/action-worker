@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 维护: 合并队列授权扩展至 plugins、delta、external-vault 与 mcp-hub，中央规则同步为其 main、next 及已启用的 dev 规则集追加单 PR squash 队列；私有仓库与控制仓库仍不加队列。
+
 - 修复: 中央便携包在最终命名及组装完成后重新生成已有 SHA256 清单，覆盖实际文件并排除用户数据及清单自身。
 
 - 新增: next 合并接入原生合并队列，与 main 共用 `merge-queue` 授权及队列执行器；组合提交经中央 CI 验证后由执行器签发 `validate-merge-next`，队列未生效时回退直接 squash，控制仓库仍不加队列。

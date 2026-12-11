@@ -298,7 +298,15 @@ test("merge queue requires an explicit repository capability and retains native 
   assert.ok(queue);
   assert.equal(protectedMergeRuleset(dev, "dev", false, queue), true);
   assert.equal(protectedMergeRuleset(dev, "dev"), false);
-  assert.equal(devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy), undefined);
+  // The shared merge-queue capability also enrolls an enabled dev branch.
+  assert.ok(devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy));
+  assert.equal(
+    devMergeQueueRule(policy, "fongap-labs/delta", {
+      ...repositoryPolicy,
+      "fongap-labs/delta": ["pr", "task", "dev"],
+    }),
+    undefined
+  );
   assert.equal(
     devMergePolicyEnabled(
       policy,
