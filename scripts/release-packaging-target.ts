@@ -130,16 +130,18 @@ export function resolvePackagingNames(target: unknown) {
     throw new CliError("A product name is required to derive packaging names.", 65);
   }
   const platformName = platform === "windows" ? "win" : platform;
-  const executable = platform === "windows" ? `${product}.exe` : product;
-  const launcher = platform === "macos" ? `${product}.app` : executable;
+  const command = product.toLowerCase();
+  const executable = platform === "windows" ? `${command}.exe` : command;
+  const launcher =
+    platform === "macos" ? `${product}.app` : platform === "windows" ? `${product}.exe` : product;
   const suffix = type === "installer" ? "-setup" : type === "cli" ? "-cli" : "";
   const stem = `${product}${suffix}-${platformName}-${arch}`;
   return {
     productRoot: product,
     executable,
     launcher,
-    command: product.toLowerCase(),
-    cli: platform === "windows" ? `${product}.cmd` : product.toLowerCase(),
+    command,
+    cli: platform === "windows" ? `${command}.cmd` : command,
     archive: `${stem}.${format}`,
   };
 }

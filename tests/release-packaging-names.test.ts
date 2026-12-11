@@ -13,10 +13,10 @@ test("portable names preserve product casing and lowercase the command", () => {
     }),
     {
       productRoot: "Sample",
-      executable: "Sample.exe",
+      executable: "sample.exe",
       launcher: "Sample.exe",
       command: "sample",
-      cli: "Sample.cmd",
+      cli: "sample.cmd",
       archive: "Sample-win-x64.zip",
     }
   );

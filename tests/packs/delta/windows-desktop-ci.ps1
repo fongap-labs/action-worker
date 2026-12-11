@@ -29,8 +29,8 @@ function Invoke-Checked {
     }
     $trustedArguments = @()
     if ($script:stage -eq 'release-build' -and $script:phasePackagingRequired) {
-      if ($script:phasePackagingValues.Count -ne 5) {
-        throw 'Delta Windows CI requires five trusted package names at process handoff.'
+      if ($script:phasePackagingValues.Count -ne 6) {
+        throw 'Delta Windows CI requires six trusted package names at process handoff.'
       }
       $trustedArguments = @('--trusted-package-names') + $script:phasePackagingValues
     }
@@ -129,7 +129,7 @@ try {
     }
     $centralNames = @{}
     foreach ($line in $nameLines) {
-      if ($line -cnotmatch '^AW_PACKAGE_(ARCHIVE|LAUNCHER|EXECUTABLE|CLI|COMMAND)=([A-Za-z0-9][A-Za-z0-9._-]*)$') {
+      if ($line -cnotmatch '^AW_PACKAGE_(ARCHIVE|LAUNCHER|EXECUTABLE|CLI|COMMAND|PRODUCTROOT)=([A-Za-z0-9][A-Za-z0-9._-]*)$') {
         throw 'Invalid central packaging name output.'
       }
       $key = $Matches[1]
@@ -139,7 +139,7 @@ try {
       $centralNames[$key] = $Matches[2]
       Set-Item -Path ("Env:AW_PACKAGE_" + $key) -Value $Matches[2]
     }
-    if ($centralNames.Count -ne 5) {
+    if ($centralNames.Count -ne 6) {
       throw 'Incomplete central packaging name output.'
     }
     if ([string]::IsNullOrEmpty($env:AW_PACKAGE_ARCHIVE)) {
@@ -155,7 +155,8 @@ try {
       $centralNames['LAUNCHER'],
       $centralNames['EXECUTABLE'],
       $centralNames['CLI'],
-      $centralNames['COMMAND']
+      $centralNames['COMMAND'],
+      $centralNames['PRODUCTROOT']
     )
   }
   # CI must build exactly the same archive that the release worker builds.
@@ -201,6 +202,14 @@ try {
   }
   Invoke-Checked $sevenZip @('x', '-y', "-o$portableOutput", $archive)
 
+  if ($usesCentralAssembly) {
+    $productRoot = $centralNames['PRODUCTROOT']
+    $roots = @(Get-ChildItem -LiteralPath $portableOutput -Force)
+    if ($roots.Count -ne 1 -or $roots[0].Name -cne $productRoot -or -not $roots[0].PSIsContainer -or ($roots[0].Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+      throw 'DELTA_PORTABLE_PRODUCT_ROOT'
+    }
+    $portableOutput = Join-Path $portableOutput $productRoot
+  }
   $stage = 'portable-output-layout'
   Write-Host "Delta Windows CI start stage=$stage"
   $children = @(Get-ChildItem -LiteralPath $portableOutput -Force | Select-Object -ExpandProperty Name | Sort-Object -CaseSensitive)

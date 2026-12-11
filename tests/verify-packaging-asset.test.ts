@@ -51,12 +51,12 @@ test("portable archive requires standard roots and empty data", async (t) => {
     for (const name of ["App", "Data", "Other"]) {
       await mkdir(join(payload, "Sample", name));
     }
-    await copyFile(process.execPath, join(payload, "Sample", "App", "Sample"));
-    await chmod(join(payload, "Sample", "App", "Sample"), 0o755);
+    await copyFile(process.execPath, join(payload, "Sample", "App", "sample"));
+    await chmod(join(payload, "Sample", "App", "sample"), 0o755);
     const launcher = join(payload, "Sample", "Sample");
     await writeFile(
       launcher,
-      '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$HERE/App/Sample" "$@"\n'
+      '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$HERE/App/sample" "$@"\n'
     );
     await chmod(launcher, 0o755);
     const path = join(root, "portable.tar.gz");
