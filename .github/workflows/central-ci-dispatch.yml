@@ -404,6 +404,7 @@ jobs:
           TARGET_PRIVATE: ${{ steps.visibility.outputs.is_private }}
           AW_DELTA_PRUNE_POLICY: ${{ vars.AW_DELTA_PRUNE_POLICY }}
           AW_DELTA_PRUNE_CANDIDATE_SHA: ${{ steps.merge_ref.outputs.merge_sha || steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
+          AW_DELTA_PRUNE_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.queue_facts.outputs.target_branch || 'main' }}
         run: node scripts/engineering-gate-api.ts "$REPOSITORY" "$POLICY_BASE_SHA" "$POLICY_HEAD_SHA"
 
       - name: Mint CI lease status token

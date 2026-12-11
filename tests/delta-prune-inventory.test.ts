@@ -85,6 +85,29 @@ test("static inventory fails on missing, malformed and non-regular manifest evid
   );
 });
 
+test("root manifest is optional only for a package-free next tree", () => {
+  const rustTree = parseDeltaPruneTree(entry("Cargo.toml") + entry("crates/core/src/lib.rs"));
+  assert.deepEqual(inspectDeltaPruneInventory(policy, rustTree, new Map(), "next"), []);
+  for (const branch of ["main", "dev", undefined]) {
+    assert.deepEqual(inspectDeltaPruneInventory(policy, rustTree, new Map(), branch), [
+      "Missing root package manifest",
+    ]);
+  }
+  const nested = parseDeltaPruneTree(entry("Cargo.toml") + entry("tools/web/package.json"));
+  assert.deepEqual(
+    inspectDeltaPruneInventory(policy, nested, new Map([["tools/web/package.json", "{}"]]), "next"),
+    ["Missing root package manifest"]
+  );
+  const denied = parseDeltaPruneTree(entry("Cargo.toml") + entry("packages/old/src/lib.rs"));
+  assert.deepEqual(inspectDeltaPruneInventory(policy, denied, new Map(), "next"), [
+    "Denied package path: packages/old",
+  ]);
+  const evidence = new Map([["stray/package.json", "{}"]]);
+  assert.deepEqual(inspectDeltaPruneInventory(policy, rustTree, evidence, "next"), [
+    "Unexpected package manifest evidence: stray/package.json",
+  ]);
+});
+
 test("declared closure separates runtime and development dependencies, including cycles", () => {
   const manifests = new Map(
     Object.entries({
