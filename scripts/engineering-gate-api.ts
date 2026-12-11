@@ -608,7 +608,12 @@ async function main(): Promise<void> {
         if (process.env.TARGET_PRIVATE !== "false") {
           throw new CliError("Delta pruning inventory requires a verified public target.", 65);
         }
-        await auditDeltaPruneInventory(process.env.AW_DELTA_PRUNE_CANDIDATE_SHA || head, rawPolicy);
+        // An unset target branch falls back to main, which enforces every inventory rule.
+        await auditDeltaPruneInventory(
+          process.env.AW_DELTA_PRUNE_CANDIDATE_SHA || head,
+          rawPolicy,
+          process.env.AW_DELTA_PRUNE_TARGET_BRANCH || "main"
+        );
       }
     }
   } catch (error) {

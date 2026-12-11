@@ -43,7 +43,8 @@ function aliasTarget(specifier: string): string | undefined {
 export function inspectDeltaPruneInventory(
   policy: DeltaPrunePolicy,
   entries: readonly TreeEntry[],
-  manifests: ReadonlyMap<string, string>
+  manifests: ReadonlyMap<string, string>,
+  targetBranch = "main"
 ): string[] {
   const findings = new Set<string>();
   const deniedPackages = new Set(policy.deniedPackages);
@@ -118,7 +119,12 @@ export function inspectDeltaPruneInventory(
       }
     }
   }
-  if (!manifestPaths.has("package.json")) findings.add("Missing root package manifest");
+  // A next tree that declares no npm package at all has no dependency to deny, so only then is the
+  // root manifest optional. Any package manifest in the tree restores the root manifest rule.
+  const packageFreeNext = targetBranch === "next" && manifestPaths.size === 0;
+  if (!manifestPaths.has("package.json") && !packageFreeNext) {
+    findings.add("Missing root package manifest");
+  }
   for (const path of manifests.keys()) {
     if (!manifestPaths.has(path)) findings.add("Unexpected package manifest evidence: " + path);
   }
@@ -317,9 +323,13 @@ async function auditDeltaSourceRules(
 
 export async function auditDeltaPruneInventory(
   candidate: string,
-  rawPolicy: string
+  rawPolicy: string,
+  targetBranch: string
 ): Promise<void> {
   if (!shaPattern.test(candidate)) throw new CliError("Invalid Delta pruning revision.", 65);
+  if (!["main", "dev", "next"].includes(targetBranch)) {
+    throw new CliError("Invalid Delta pruning target branch.", 65);
+  }
   const { policy, digest } = parseDeltaPrunePolicy(rawPolicy, Date.now());
   const root = mkdtempSync(join(tmpdir(), "aw-delta-prune-"));
   const env = {
@@ -378,13 +388,14 @@ export async function auditDeltaPruneInventory(
         })
       );
     }
-    const findings = inspectDeltaPruneInventory(policy, entries, manifests);
+    const findings = inspectDeltaPruneInventory(policy, entries, manifests, targetBranch);
     const sourceRules = await auditDeltaSourceRules(root, candidate, policy, entries, env);
     const deniedSourceCount = sourceRules.reduce((sum, rule) => sum + rule.denied, 0);
     console.log(
       JSON.stringify({
         check: "delta-prune-static-inventory",
         candidate,
+        targetBranch,
         policyDigest: digest,
         manifestCount: manifests.size,
         findings,

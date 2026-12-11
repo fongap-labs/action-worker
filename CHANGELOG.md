@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: Delta 静态裁剪清单按目标分支检查根 package.json；仅当 next 分支整棵树不含任何 package.json 时免除该项，其余隐私与裁剪规则保持不变。
+
 - 维护: 合并队列授权扩展至 plugins、delta、external-vault 与 mcp-hub，中央规则同步为其 main、next 及已启用的 dev 规则集追加单 PR squash 队列；私有仓库与控制仓库仍不加队列。
 
 - 修复: 中央便携包在最终命名及组装完成后重新生成已有 SHA256 清单，覆盖实际文件并排除用户数据及清单自身。
