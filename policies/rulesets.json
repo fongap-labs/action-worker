@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "dev_merge_mode": "automatic",
-  "dev_merge_queue": {
+  "merge_queue": {
     "parameters": {
       "check_response_timeout_minutes": 30,
       "grouping_strategy": "ALLGREEN",

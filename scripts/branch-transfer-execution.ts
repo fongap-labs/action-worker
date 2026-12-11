@@ -1,5 +1,9 @@
 import { resolveTransferPrNumber } from "./authorize-branch-operation.ts";
-import { devMergeQueueRule, readBranchPolicy } from "./branch-publication-policy.ts";
+import {
+  devMergeQueueRule,
+  mergeQueueRule,
+  readBranchPolicy,
+} from "./branch-publication-policy.ts";
 import { assertBranchTransferExecutionAuthorization } from "./branch-transfer-approval.ts";
 import {
   readTransferPlan,
@@ -29,11 +33,7 @@ import {
   readCurrentTransferScope,
 } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
-import {
-  devMergePolicyEnabled,
-  executeVerifiedDevQueue,
-  requireLiveProtection,
-} from "./dev-merge-execution.ts";
+import { devMergePolicyEnabled, requireLiveProtection } from "./dev-merge-execution.ts";
 import { assertTrustedDevWrite } from "./dev-write-guard.ts";
 import {
   getJsonNumber,
@@ -44,6 +44,7 @@ import {
 } from "./github-api.ts";
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
 import { squashManagedPull } from "./managed-pr-squash.ts";
+import { executeVerifiedQueue } from "./merge-queue-execution.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { takeProtectionReadToken, withProtectionReads } from "./protection-read-scope.ts";
@@ -405,7 +406,10 @@ async function main(): Promise<void> {
   }
   const isPrivateBootstrap = repo.private === true;
   const queue = devMergeQueueRule(policy, repository);
-  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap, queue);
+  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap, {
+    main: mergeQueueRule(policy, repository, "main"),
+    dev: queue,
+  });
   const originalPr = stagingRef ? Number(process.env.TRANSFER_ORIGINAL_PR ?? "") : prNumber;
   const originalHead = stagingRef ? (process.env.TRANSFER_ORIGINAL_HEAD ?? "") : headSha;
   const originalSnapshot = stagingRef ? (process.env.TRANSFER_ORIGINAL_SNAPSHOT ?? "") : snapshot;
@@ -697,7 +701,7 @@ async function main(): Promise<void> {
     try {
       const result =
         queue && scope.targetBranch === "dev"
-          ? await executeVerifiedDevQueue(
+          ? await executeVerifiedQueue(
               reader,
               latest,
               mergeToken,

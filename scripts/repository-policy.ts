@@ -7,6 +7,7 @@ export const repositoryCapabilities = [
   "task",
   "dev",
   "dev-merge-queue",
+  "merge-queue",
   "release-source",
   "release-target",
   "deploy",

@@ -1110,10 +1110,10 @@ jobs:
             gate="validate-merge"
             if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then gate="validate-merge-dev"; fi
             if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then gate="validate-merge-next"; fi
-            # The dev merge executor alone releases a green dev queue gate, together with the
-            # signed merge receipt. A failure still dequeues the combined commit at once.
-            if [[ "$AW_CI_SCOPE_BRANCH" == "dev" && "$state" == "success" ]]; then
-              echo "Dev queue gate is left to the dev merge executor."
+            # Only the merge executor releases a green queue gate, after it rechecks the current
+            # PR approval and merge scope. A failure still dequeues the combined commit at once.
+            if [[ "$state" == "success" ]]; then
+              echo "Queue gate is left to the merge executor."
             else
               node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" "$state" \
                 "$gate" "$description" "$RUN_URL"
