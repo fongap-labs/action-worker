@@ -842,7 +842,8 @@ jobs:
     if: ${{ !cancelled() && needs.govern.result == 'success' && needs.govern.outputs.dev_approved == 'true' && github.event.client_payload.target_branch == 'dev' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Covers the 30-minute queue validation window of the dev merge executor.
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -953,6 +954,17 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
+      - name: Mint scoped intake wake token
+        if: steps.dev_execution.outputs.enabled == 'true'
+        id: wake_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Execute admitted development merge
         if: steps.dev_execution.outputs.enabled == 'true'
         env:
@@ -960,6 +972,7 @@ jobs:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.dev_receipt_app.outputs.token }}
           AW_MERGE_WRITE_TOKEN: ${{ steps.merge_app.outputs.token }}
+          AW_DISPATCH_API_TOKEN: ${{ steps.wake_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}

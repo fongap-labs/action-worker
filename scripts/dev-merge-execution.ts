@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { managedRepositoryRulesets } from "./apply-repository-settings.ts";
 import { devMergeQueueRule } from "./branch-publication-policy.ts";
-import { type JsonReader, latestCiStatus } from "./ci-evidence.ts";
+import { controlRepositoryOf, type JsonReader, latestCiStatus } from "./ci-evidence.ts";
 import {
   devGovernanceReceipt,
   type PrCiScope,
@@ -16,6 +16,7 @@ import {
   GithubHttpError,
   getJsonArray,
   getJsonString,
+  githubEnvironment,
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
@@ -26,11 +27,12 @@ import {
   readManagedQueueEntry,
   squashManagedPull,
 } from "./managed-pr-squash.ts";
+import { listPullQueueRefs, verifyCentralMergeGroupEvidence } from "./merge-group-evidence.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
 import { takeProtectionReadToken, withProtectionReads } from "./protection-read-scope.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
-import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
 import {
   latestAttestedStatus,
   originalStatusDescription,
@@ -40,6 +42,33 @@ import { postGithubCommitStatus } from "./status-write-retry.ts";
 
 const appId = 5609149;
 const shaPattern = /^[0-9a-f]{40}$/;
+
+// Central queue CI needs one intake cycle plus a full run; GitHub's queue timeout is 30 minutes.
+export const queueValidationAttempts = 120;
+const queueValidationDelayMs = 15_000;
+
+/** Starts central intake as soon as the queue ref exists; the schedule remains the fallback. */
+async function wakeQueueIntake(repository: string): Promise<void> {
+  const token = process.env.AW_DISPATCH_API_TOKEN ?? "";
+  const controlRepository = process.env.GITHUB_REPOSITORY ?? "";
+  if (!token || !controlRepository) return;
+  try {
+    await runCommand(
+      "gh",
+      ["api", "--method", "POST", `repos/${controlRepository}/dispatches`, "--input", "-"],
+      {
+        env: githubEnvironment(token),
+        input: JSON.stringify({ event_type: "run-intake", client_payload: { repository } }),
+        timeoutMs: 30_000,
+        maxBuffer: 1024 * 1024,
+      }
+    );
+  } catch {
+    console.warn(
+      "::warning::Central intake wake-up failed; scheduled intake still finds the queue."
+    );
+  }
+}
 
 /** The central ruleset, not an environment flag or a dispatch payload, controls activation. */
 export function protectedMergeRuleset(
@@ -391,6 +420,8 @@ export async function executeVerifiedDevQueue(
   if (!nodeId) throw new CliError("Queue PR identity is unavailable.", 75);
   await requireCurrent();
   let queueEntry = "";
+  let isIntakeWoken = false;
+  const centralEvidence = Symbol("central queue CI evidence");
   const entry = async () => {
     const current = await readManagedQueueEntry(nodeId, scope.headSha, "dev", writeToken);
     if (queueEntry && current !== queueEntry) {
@@ -399,48 +430,64 @@ export async function executeVerifiedDevQueue(
     if (current) queueEntry = current;
     return current;
   };
-  return completeQueuedDevMerge({
-    entry,
-    enqueue: async () => {
-      queueEntry = await enqueueManagedPull(nodeId, scope.headSha, writeToken);
-      return queueEntry;
+  return completeQueuedDevMerge(
+    {
+      entry,
+      enqueue: async () => {
+        queueEntry = await enqueueManagedPull(nodeId, scope.headSha, writeToken);
+        return queueEntry;
+      },
+      runs: async () => {
+        if (!isIntakeWoken && (await listPullQueueRefs(reader, scope)).length > 0) {
+          isIntakeWoken = true;
+          await wakeQueueIntake(scope.repository);
+        }
+        const bridgeRuns = getJsonArray(
+          await reader.get(
+            `${prefix}/actions/workflows/notify-action-worker.yml/runs?event=merge_group&status=success&per_page=20`
+          ),
+          "workflow_runs"
+        );
+        return [...bridgeRuns, centralEvidence];
+      },
+      approve: async (run) => {
+        const current = await requireCurrent();
+        const verify = () =>
+          run === centralEvidence
+            ? verifyCentralMergeGroupEvidence(
+                reader,
+                current,
+                controlRepositoryOf(),
+                requireCurrent
+              )
+            : verifyMergeGroupRun(reader, current, run, approvedBridge, requireCurrent);
+        const group = await verify();
+        if (!group) return false;
+        if (!(await entry())) throw new CliError("The queue entry could not be verified.", 75);
+        if (!(await verify())) return false;
+        await publish(group.headSha);
+        return true;
+      },
+      result: async () => {
+        const current = await reader.get(pullPath);
+        const sha = getJsonString(current, "merge_commit_sha");
+        if (isJsonRecord(current) && current.merged === true && shaPattern.test(sha)) {
+          return { merged: true, sha };
+        }
+        if (
+          getJsonString(current, "state") !== "open" ||
+          !isJsonRecord(current) ||
+          getJsonString(current.head, "sha") !== scope.headSha ||
+          getJsonString(current.base, "ref") !== scope.targetBranch
+        ) {
+          throw new CliError("Queue PR changed or closed without a merge.", 75);
+        }
+        return undefined;
+      },
+      wait: () => sleep(queueValidationDelayMs),
     },
-    runs: async () =>
-      getJsonArray(
-        await reader.get(
-          `${prefix}/actions/workflows/notify-action-worker.yml/runs?event=merge_group&status=success&per_page=20`
-        ),
-        "workflow_runs"
-      ),
-    approve: async (run) => {
-      const current = await requireCurrent();
-      const group = await verifyMergeGroupRun(reader, current, run, approvedBridge, requireCurrent);
-      if (!group) return false;
-      if (!(await entry())) throw new CliError("The queue entry could not be verified.", 75);
-      if (!(await verifyMergeGroupRun(reader, current, run, approvedBridge, requireCurrent))) {
-        return false;
-      }
-      await publish(group.headSha);
-      return true;
-    },
-    result: async () => {
-      const current = await reader.get(pullPath);
-      const sha = getJsonString(current, "merge_commit_sha");
-      if (isJsonRecord(current) && current.merged === true && shaPattern.test(sha)) {
-        return { merged: true, sha };
-      }
-      if (
-        getJsonString(current, "state") !== "open" ||
-        !isJsonRecord(current) ||
-        getJsonString(current.head, "sha") !== scope.headSha ||
-        getJsonString(current.base, "ref") !== scope.targetBranch
-      ) {
-        throw new CliError("Queue PR changed or closed without a merge.", 75);
-      }
-      return undefined;
-    },
-    wait: () => sleep(5_000),
-  });
+    queueValidationAttempts
+  );
 }
 
 async function main(): Promise<void> {

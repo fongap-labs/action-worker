@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { hasVerifiedControlStatus } from "../scripts/ci-evidence.ts";
+import {
+  mergeGroupCiScopeDescription,
+  type PrCiScope,
+  prCiScopeDescription,
+} from "../scripts/ci-scope-receipt.ts";
+import { queueValidationAttempts } from "../scripts/dev-merge-execution.ts";
+import {
+  listPullQueueRefs,
+  verifyCentralMergeGroupEvidence,
+} from "../scripts/merge-group-evidence.ts";
+import { CliError } from "../scripts/runtime-command.ts";
+import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
+
+const controlRepository = "fongap-labs/action-worker";
+const repository = "fongap-labs/plugins";
+const approved: PrCiScope = {
+  repository,
+  prNumber: 638,
+  targetBranch: "dev",
+  baseSha: "a".repeat(40),
+  headSha: "c".repeat(40),
+  mergeSha: "d".repeat(40),
+};
+const queueSha = "b".repeat(40);
+const otherSha = "e".repeat(40);
+const tree = "f".repeat(40);
+const headRef = `refs/heads/gh-readonly-queue/dev/pr-638-${approved.headSha}`;
+const prefix = `repos/${repository}`;
+const matchingPath = `${prefix}/git/matching-refs/heads/gh-readonly-queue/dev/pr-638-`;
+const refPath = `${prefix}/git/ref/${headRef.slice("refs/".length)}`;
+const statusPath = `${prefix}/commits/${queueSha}/status`;
+const queueScope = {
+  repository,
+  targetBranch: "dev",
+  headRef,
+  baseSha: approved.baseSha,
+  headSha: queueSha,
+};
+const run = {
+  id: 42,
+  repository: { full_name: controlRepository },
+  path: ".github/workflows/central-ci-dispatch.yml",
+  head_branch: "main",
+  status: "completed",
+  conclusion: "success",
+  run_started_at: "2026-10-02T13:10:15Z",
+  updated_at: "2026-10-02T13:11:57Z",
+};
+
+function evidence(
+  description: string,
+  options: { context?: string; sha?: string; signed?: boolean } = {}
+) {
+  const raw = {
+    statuses: [
+      {
+        context: options.context ?? "Dev CI Evidence",
+        state: "success",
+        description,
+        target_url: `https://github.com/${controlRepository}/actions/runs/42`,
+        created_at: "2026-10-02T13:11:43Z",
+      },
+    ],
+  };
+  return options.signed === false
+    ? raw
+    : attestFixtureStatuses(raw, repository, options.sha ?? queueSha);
+}
+
+function queueRef(ref = headRef, sha = queueSha) {
+  return { ref, object: { type: "commit", sha } };
+}
+
+function queue(overrides: Record<string, unknown> = {}) {
+  const responses = new Map<string, unknown>([
+    [matchingPath, [queueRef()]],
+    [refPath, queueRef()],
+    [
+      `${prefix}/git/commits/${queueSha}`,
+      { sha: queueSha, parents: [{ sha: approved.baseSha }], tree: { sha: tree } },
+    ],
+    [`${prefix}/git/commits/${approved.mergeSha}`, { sha: approved.mergeSha, tree: { sha: tree } }],
+    [statusPath, evidence(mergeGroupCiScopeDescription(queueScope))],
+    [`repos/${controlRepository}/actions/runs/42`, run],
+  ]);
+  for (const [path, value] of Object.entries(overrides)) {
+    if (value === undefined) responses.delete(path);
+    else responses.set(path, value);
+  }
+  return {
+    get: async (path: string): Promise<unknown> => {
+      if (!responses.has(path)) throw new CliError(`gh: Not Found (HTTP 404) ${path}`, 1);
+      return responses.get(path);
+    },
+  };
+}
+
+const current = async () => approved;
+
+test("central queue evidence approves only the combined commit still queued for the PR", async () => {
+  const expected = {
+    baseRef: "refs/heads/dev",
+    baseSha: approved.baseSha,
+    headRef,
+    headSha: queueSha,
+  };
+  assert.deepEqual(await listPullQueueRefs(queue(), approved), [expected]);
+  assert.deepEqual(
+    await verifyCentralMergeGroupEvidence(queue(), approved, controlRepository, current),
+    expected
+  );
+});
+
+test("central queue evidence rejects PR scope, unsigned, foreign and stale queue proofs", async () => {
+  const queueDescription = mergeGroupCiScopeDescription(queueScope);
+  const otherPrRef = `refs/heads/gh-readonly-queue/dev/pr-639-${approved.headSha}`;
+  for (const overrides of [
+    { [statusPath]: evidence(prCiScopeDescription(approved)) },
+    { [statusPath]: evidence(queueDescription, { signed: false }) },
+    { [statusPath]: evidence(queueDescription, { sha: otherSha }) },
+    { [statusPath]: evidence(queueDescription, { context: "CI Evidence" }) },
+    {
+      [statusPath]: evidence(mergeGroupCiScopeDescription({ ...queueScope, baseSha: otherSha })),
+    },
+    { [statusPath]: undefined },
+    { [matchingPath]: undefined },
+    { [matchingPath]: [] },
+    { [matchingPath]: [queueRef(otherPrRef)] },
+    { [matchingPath]: [{ ref: headRef, object: { type: "tag", sha: queueSha } }] },
+    { [matchingPath]: [queueRef(headRef, otherSha)] },
+    { [refPath]: queueRef(headRef, otherSha) },
+    { [refPath]: undefined },
+  ]) {
+    assert.equal(
+      await verifyCentralMergeGroupEvidence(queue(overrides), approved, controlRepository, current),
+      undefined
+    );
+  }
+  for (const readCurrent of [
+    async () => undefined,
+    async () => ({ ...approved, headSha: otherSha }),
+  ]) {
+    assert.equal(
+      await verifyCentralMergeGroupEvidence(queue(), approved, controlRepository, readCurrent),
+      undefined
+    );
+  }
+});
+
+test("queue-scoped Dev CI Evidence counts only when the caller names the verified queue scope", async () => {
+  const reader = queue();
+  const statuses = await reader.get(statusPath);
+  const options = {
+    controlRepository,
+    targetRepository: repository,
+    targetSha: queueSha,
+    runAttempts: 1,
+    retryDelayMs: 0,
+  };
+  const verify = (extra: Record<string, unknown>) =>
+    hasVerifiedControlStatus(reader, statuses, "Dev CI Evidence", { ...options, ...extra });
+  assert.equal(await verify({ expectedMergeGroupScope: queueScope }), true);
+  assert.equal(await verify({}), false);
+  assert.equal(
+    await verify({ expectedMergeGroupScope: queueScope, expectedPrScope: approved }),
+    false
+  );
+  assert.equal(
+    await verify({ expectedMergeGroupScope: { ...queueScope, headSha: otherSha } }),
+    false
+  );
+  assert.equal(
+    await verify({
+      expectedMergeGroupScope: {
+        ...queueScope,
+        targetBranch: "next",
+        headRef: headRef.replace("/dev/", "/next/"),
+      },
+    }),
+    false
+  );
+});
+
+test("dev queue waits cover the 30-minute check response window", () => {
+  const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
+    dev_merge_queue: { parameters: Record<string, unknown> };
+  };
+  assert.equal(policy.dev_merge_queue.parameters.check_response_timeout_minutes, 30);
+  assert.ok(queueValidationAttempts * 15 >= 30 * 60);
+  const dispatch = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
+  const merge = dispatch.slice(dispatch.indexOf("  dev-merge:"));
+  assert.match(merge, /^ {4}timeout-minutes: 40$/m);
+  const wake = merge.indexOf("- name: Mint scoped intake wake token");
+  const execute = merge.indexOf("- name: Execute admitted development merge");
+  assert.ok(wake > 0 && wake < execute);
+  assert.match(
+    merge.slice(execute),
+    /AW_DISPATCH_API_TOKEN: \$\{\{ steps\.wake_app\.outputs\.token \}\}/
+  );
+  const transfer = readFileSync(".github/workflows/authorize-branch-transfer.yml", "utf8");
+  assert.match(
+    transfer.slice(transfer.indexOf("  transfer-execute:")),
+    /^ {4}timeout-minutes: 40$/m
+  );
+});
