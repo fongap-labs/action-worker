@@ -183,16 +183,19 @@ export function managedRepositoryRulesets(
     });
   }
   const queue = devMergeQueueRule(policy, repository, repositoryPolicy);
-  // The control plane main stays outside the queue until its own queue CI is proven.
-  const mainQueue =
+  // The control plane stays outside the queue until its own queue CI is proven.
+  const branchQueue = (name: string) =>
     repository === controlRepository
       ? undefined
-      : mergeQueueRule(policy, repository, "main", repositoryPolicy);
-  const scoped = rulesetsForRepository(rulesets, repository, controlRepository).map((rule) =>
-    mainQueue && rule.name === "Protect Main Branch"
-      ? { ...rule, rules: [...rule.rules, mainQueue] }
-      : rule
-  );
+      : name === "Protect Main Branch"
+        ? mergeQueueRule(policy, repository, "main", repositoryPolicy)
+        : name === "Protect Next Branch"
+          ? mergeQueueRule(policy, repository, "next", repositoryPolicy)
+          : undefined;
+  const scoped = rulesetsForRepository(rulesets, repository, controlRepository).map((rule) => {
+    const queued = branchQueue(rule.name);
+    return queued ? { ...rule, rules: [...rule.rules, queued] } : rule;
+  });
   if (!isDevEnabled(policy, repository, repositoryPolicy)) return scoped;
   if (!isDevReady) return scoped;
   const main = rulesets.find((rule) => rule.name === "Protect Main Branch");

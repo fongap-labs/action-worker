@@ -37,7 +37,7 @@ export type MergeQueueRule = { type: "merge_queue"; parameters: Record<string, u
 export function mergeQueueRule(
   policy: unknown,
   repository: string,
-  branch: "main" | "dev",
+  branch: "main" | "dev" | "next",
   authorizationPolicy?: unknown
 ): MergeQueueRule | undefined {
   if (!isJsonRecord(policy) || policy.merge_queue === undefined) return undefined;
@@ -69,7 +69,7 @@ export function mergeQueueRule(
       ? { type: "merge_queue", parameters }
       : undefined;
   }
-  // Ordinary PRs and authorized transfers both enter a granted main queue.
+  // Ordinary main and next PRs, and authorized transfers into main, enter a granted queue.
   return has("merge-queue") ? { type: "merge_queue", parameters } : undefined;
 }
 

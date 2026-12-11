@@ -391,17 +391,18 @@ export async function assertCurrentMergeCiScope(
 }
 
 /** Central policy selects the queue; until central settings enable it, live protection decides. */
-async function usesMainMergeQueue(
+async function usesMergeQueue(
   pull: unknown,
   repository: string,
-  readToken: string
+  readToken: string,
+  targetBranch: "main" | "next"
 ): Promise<boolean> {
   if (repository === defaultControlRepository) return false;
   const grants: unknown = JSON.parse(readRepositoryPolicyText());
-  if (!mergeQueueRule(readBranchPolicy(), repository, "main", grants)) return false;
+  if (!mergeQueueRule(readBranchPolicy(), repository, targetBranch, grants)) return false;
   if (!(await isPullMergeQueueEnabled(getJsonString(pull, "node_id"), readToken))) {
     console.warn(
-      "::warning::Main merge queue is not live yet; using the protected direct squash merge."
+      `::warning::The ${targetBranch} merge queue is not live yet; using the protected direct squash merge.`
     );
     return false;
   }
@@ -412,7 +413,7 @@ async function usesMainMergeQueue(
  * The queue merges a combined commit, so its gate is released only while the current PR head
  * still carries every signed approval and central CI attests the exact queued snapshot.
  */
-async function mergeThroughMainQueue(
+async function mergeThroughQueue(
   reader: JsonReader,
   identity: {
     repository: string;
@@ -420,15 +421,20 @@ async function mergeThroughMainQueue(
     headSha: string;
     baseSha: string;
     governanceRunUrl: string;
+    targetBranch: "main" | "next";
   },
   writeToken: string
 ): Promise<string> {
-  const { repository, prNumber, headSha, baseSha, governanceRunUrl } = identity;
-  const context = gateContextsForBranch(gateContract, "main").merge_validation;
+  const { repository, prNumber, headSha, baseSha, governanceRunUrl, targetBranch } = identity;
+  const context = gateContextsForBranch(gateContract, targetBranch).merge_validation;
   const statusPath = `repos/${repository}/commits/${headSha}/status`;
   const readApproved = async (): Promise<PrCiScope> => {
     const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
     const statuses = await reader.get(statusPath);
+    const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, targetBranch);
+    if (!scope || scope.baseSha !== baseSha) {
+      throw new CliError("Merge queue requires the exact current CI snapshot.", 75);
+    }
     assertReadyForAutomaticMerge(
       pull,
       statuses,
@@ -436,13 +442,20 @@ async function mergeThroughMainQueue(
       prNumber,
       headSha,
       baseSha,
-      governanceRunUrl
+      governanceRunUrl,
+      defaultControlRepository,
+      targetBranch,
+      scope
     );
-    await assertCurrentMergeCiScope(reader, statuses, repository, prNumber, headSha, baseSha);
-    const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "main");
-    if (!scope || scope.baseSha !== baseSha) {
-      throw new CliError("Main queue requires the exact current CI snapshot.", 75);
-    }
+    await assertCurrentMergeCiScope(
+      reader,
+      statuses,
+      repository,
+      prNumber,
+      headSha,
+      baseSha,
+      targetBranch
+    );
     return scope;
   };
   const approved = await readApproved();
@@ -453,7 +466,7 @@ async function mergeThroughMainQueue(
   });
   const description = originalStatusDescription(gate);
   if (gate?.state !== "success" || !description) {
-    throw new CliError("Main queue requires the current signed head gate.", 75);
+    throw new CliError("Merge queue requires the current signed head gate.", 75);
   }
   const result = await executeVerifiedQueue(
     reader,
@@ -462,7 +475,7 @@ async function mergeThroughMainQueue(
     async () => {
       const current = await readApproved();
       if (prCiScopeDescription(current) !== prCiScopeDescription(approved)) {
-        throw new CliError("Main queue PR snapshot changed.", 75);
+        throw new CliError("The pull request snapshot changed while it was queued.", 75);
       }
       return current;
     },
@@ -611,10 +624,10 @@ async function main(): Promise<void> {
     readBranchPolicy()
   );
   const reader = { get: (path: string) => getGithubJson(path, readToken) };
-  if (targetBranch === "main" && (await usesMainMergeQueue(pull, repository, readToken))) {
-    const sha = await mergeThroughMainQueue(
+  if (await usesMergeQueue(pull, repository, readToken, targetBranch)) {
+    const sha = await mergeThroughQueue(
       reader,
-      { repository, prNumber: Number(number), headSha, baseSha, governanceRunUrl },
+      { repository, prNumber: Number(number), headSha, baseSha, governanceRunUrl, targetBranch },
       writeToken
     );
     const merged = await getGithubJson(pullPath, readToken);
@@ -622,7 +635,7 @@ async function main(): Promise<void> {
       !isJsonRecord(merged) ||
       merged.merged !== true ||
       getJsonString(merged.head, "sha") !== headSha ||
-      getJsonString(merged.base, "ref") !== "main" ||
+      getJsonString(merged.base, "ref") !== targetBranch ||
       getJsonString(merged, "merge_commit_sha") !== sha
     ) {
       throw new CliError("GitHub did not confirm the queued immutable-head merge.", 75);

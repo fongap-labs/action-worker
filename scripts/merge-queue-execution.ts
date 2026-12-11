@@ -72,7 +72,7 @@ export async function completeQueuedMerge(transport: QueueTransport, attempts = 
   throw new CliError("Merge queue did not complete within the bounded validation window.", 75);
 }
 
-/** Queue transport is shared by ordinary main, dev and explicitly authorized transfer PRs.
+/** Queue transport is shared by ordinary main, dev, next and explicitly authorized transfer PRs.
  * Callers must independently revalidate their branch-specific admission before publication. */
 export async function executeVerifiedQueue(
   reader: JsonReader,
@@ -82,8 +82,8 @@ export async function executeVerifiedQueue(
   publish: (sha: string) => Promise<void>
 ) {
   const branch = scope.targetBranch;
-  if (branch !== "main" && branch !== "dev") {
-    throw new CliError("Only main and dev queue execution is enrolled.", 75);
+  if (branch !== "main" && branch !== "dev" && branch !== "next") {
+    throw new CliError("Only main, dev and next queue execution is enrolled.", 75);
   }
   const prefix = `repos/${scope.repository}`;
   const pullPath = `${prefix}/pulls/${scope.prNumber}`;
