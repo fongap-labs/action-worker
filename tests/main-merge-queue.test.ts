@@ -18,6 +18,7 @@ test("main merge queue follows the explicit capability for every main writer", (
     ...grants,
     "fongap-labs/example": ["pr", "merge-queue"],
     "fongap-labs/dev-example": ["pr", "dev", "merge-queue"],
+    "fongap-labs/dev-only": ["pr", "dev", "dev-merge-queue"],
   };
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", "main", pilot)?.type, "merge_queue");
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", "dev", pilot), undefined);
@@ -25,9 +26,13 @@ test("main merge queue follows the explicit capability for every main writer", (
   assert.ok(mergeQueueRule(policy, "fongap-labs/dev-example", "main", pilot));
   assert.ok(mergeQueueRule(policy, "fongap-labs/dev-example", "dev", pilot));
   assert.ok(mergeQueueRule(policy, "fongap-labs/dev-example", "next", pilot));
-  assert.equal(mergeQueueRule(policy, "fongap-labs/plugins", "main", pilot), undefined);
-  assert.equal(mergeQueueRule(policy, "fongap-labs/plugins", "next", pilot), undefined);
-  assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", "dev", pilot));
+  assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", "main", pilot), undefined);
+  assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", "next", pilot), undefined);
+  assert.ok(mergeQueueRule(policy, "fongap-labs/dev-only", "dev", pilot));
+  for (const branch of ["main", "dev", "next"] as const) {
+    assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", branch, pilot), branch);
+  }
+  assert.equal(mergeQueueRule(policy, "fongap-labs/internal-vault", "main", pilot), undefined);
   assert.equal(mergeQueueRule(policy, control, "main", pilot), undefined);
   assert.equal(grants[control]?.includes("merge-queue"), false);
 });
@@ -51,7 +56,13 @@ test("only the main and next rulesets of a queued repository carry the native qu
   for (const rule of rules.filter((item) => !queued.has(item.name))) {
     assert.equal(JSON.stringify(rule.rules).includes("merge_queue"), false, rule.name);
   }
-  const unqueued = managedRepositoryRulesets(policy, "fongap-labs/mcp-hub", control, true, grants);
+  const unqueued = managedRepositoryRulesets(
+    policy,
+    "fongap-labs/internal-vault",
+    control,
+    true,
+    grants
+  );
   const plain = unqueued.find((rule) => rule.name === "Protect Main Branch");
   assert.equal(protectedMergeRuleset(plain, "main"), true);
   for (const rule of unqueued) {

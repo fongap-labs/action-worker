@@ -80,13 +80,20 @@ test("repository permissions use the configured policy with a versioned migratio
   const required: Record<string, string[]> = {
     "fongap-labs/action-worker": ["pr", "task"],
     "fongap-labs/ai-gateway": ["pr", "task", "deploy", "merge-queue"],
-    "fongap-labs/delta": ["pr", "task", "dev", "release-source", "release-target"],
+    "fongap-labs/delta": ["pr", "task", "dev", "release-source", "release-target", "merge-queue"],
     "fongap-labs/delta-suite": ["pr", "task", "dev"],
     "fongap-labs/app-source": ["pr", "task", "dev", "release-source"],
     "fongap-labs/internal-vault": ["pr", "task", "release-source", "deploy"],
-    "fongap-labs/external-vault": ["pr", "task", "release-source", "release-target"],
-    "fongap-labs/plugins": ["pr", "dev", "dev-merge-queue", "release-source", "release-target"],
-    "fongap-labs/mcp-hub": ["pr", "task", "deploy"],
+    "fongap-labs/external-vault": ["pr", "task", "release-source", "release-target", "merge-queue"],
+    "fongap-labs/plugins": [
+      "pr",
+      "dev",
+      "dev-merge-queue",
+      "release-source",
+      "release-target",
+      "merge-queue",
+    ],
+    "fongap-labs/mcp-hub": ["pr", "task", "deploy", "merge-queue"],
   };
   for (const [repository, capabilities] of Object.entries(required)) {
     assert.deepEqual(grants[repository], capabilities);
