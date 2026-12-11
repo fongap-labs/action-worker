@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
@@ -66,6 +66,29 @@ export async function assemblePortable(
       errorOnExist: true,
       force: false,
     });
+    if (packaging.platform === "windows") {
+      const stagedApp = join(productRoot, "App");
+      const files = await readdir(stagedApp);
+      for (const expected of [names.executable, names.cli]) {
+        const matches = files.filter((file) => file.toLowerCase() === expected.toLowerCase());
+        if (expected === names.cli && matches.length === 0) continue;
+        const actual = matches[0];
+        if (
+          matches.length !== 1 ||
+          actual === undefined ||
+          !(await lstat(join(stagedApp, actual))).isFile()
+        ) {
+          throw new CliError("Missing or ambiguous portable application entry.", 65);
+        }
+        if (actual !== expected) {
+          await mkdir(join(stagedApp, ".entry-rename"));
+          const intermediate = join(stagedApp, ".entry-rename", expected);
+          await rename(join(stagedApp, actual), intermediate);
+          await rename(intermediate, join(stagedApp, expected));
+          await rm(join(stagedApp, ".entry-rename"), { recursive: true });
+        }
+      }
+    }
     await mkdir(join(productRoot, "Data"));
     await cp(other, join(productRoot, "Other"), {
       recursive: true,

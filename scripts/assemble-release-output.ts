@@ -1,4 +1,4 @@
-import { lstat, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { archivePortable } from "./archive-portable-package.ts";
 import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
@@ -49,20 +49,6 @@ export async function assembleReleaseOutput(directory: string, target: unknown):
   }
   const output = member(root, recipe.output);
   if (packaging.type === "portable") {
-    if (packaging.product && packaging.platform === "windows") {
-      const names = resolvePackagingNames(packaging);
-      const app = member(staging, recipe.app);
-      const files = await readdir(app);
-      const expected = [names.executable];
-      if (files.some((name) => name.toLowerCase() === names.cli.toLowerCase())) {
-        expected.push(names.cli);
-      }
-      for (const name of expected) {
-        if (!files.includes(name) || !(await lstat(join(app, name))).isFile()) {
-          throw new CliError("Portable application entry does not match central naming rules.", 65);
-        }
-      }
-    }
     await archivePortable(packaging, {
       app: member(staging, recipe.app),
       other: member(staging, recipe.other),
