@@ -64,7 +64,7 @@ export async function readManagedQueueEntry(
   branch: string,
   token: string
 ): Promise<string> {
-  if (!nodeId || !shaPattern.test(headSha) || (branch !== "main" && branch !== "dev")) {
+  if (!nodeId || !shaPattern.test(headSha) || !["main", "dev", "next"].includes(branch)) {
     throw new CliError("Invalid queue read identity.", 65);
   }
   const data = await queueGraphql(
