@@ -30,9 +30,10 @@ test("trusted Windows packaging names are explicitly injected into the bounded c
       "--trusted-package-names",
       "Delta-win-x64.zip",
       "Delta.exe",
-      "Delta.exe",
-      "Delta.cmd",
+      "delta.exe",
+      "delta.cmd",
       "delta",
+      "Delta",
       "pwsh.exe",
       "-NoProfile",
     ],
@@ -42,9 +43,10 @@ test("trusted Windows packaging names are explicitly injected into the bounded c
   assert.deepEqual(result.packageNames, {
     ARCHIVE: "Delta-win-x64.zip",
     LAUNCHER: "Delta.exe",
-    EXECUTABLE: "Delta.exe",
-    CLI: "Delta.cmd",
+    EXECUTABLE: "delta.exe",
+    CLI: "delta.cmd",
     COMMAND: "delta",
+    PRODUCTROOT: "Delta",
   });
   assert.equal(result.command, "pwsh.exe");
   assert.deepEqual(result.args, ["-NoProfile"]);
@@ -55,8 +57,9 @@ test("trusted Windows packaging names are explicitly injected into the bounded c
       result.env.AW_PACKAGE_EXECUTABLE,
       result.env.AW_PACKAGE_CLI,
       result.env.AW_PACKAGE_COMMAND,
+      result.env.AW_PACKAGE_PRODUCTROOT,
     ],
-    ["Delta-win-x64.zip", "Delta.exe", "Delta.exe", "Delta.cmd", "delta"]
+    ["Delta-win-x64.zip", "Delta.exe", "delta.exe", "delta.cmd", "delta", "Delta"]
   );
 });
 
@@ -65,9 +68,10 @@ test("trusted Windows package name handoff rejects malformed and wrong-phase arg
     "--trusted-package-names",
     "Delta-win-x64.zip",
     "Delta.exe",
-    "Delta.exe",
-    "Delta.cmd",
+    "delta.exe",
+    "delta.cmd",
     "delta",
+    "Delta",
     "pwsh.exe",
   ];
   assert.equal(resolvePhaseInvocation("release-acceptance", tokens), null);
@@ -93,10 +97,10 @@ test("Windows release bridge delivers all names to the actual PowerShell process
 }, async () => {
   const { fileURLToPath } = await import("node:url");
   const bridge = fileURLToPath(new URL("../scripts/delta-windows-phase.ts", import.meta.url));
-  const names = ["Delta-win-x64.zip", "Delta.exe", "Delta.exe", "Delta.cmd", "delta"];
+  const names = ["Delta-win-x64.zip", "Delta.exe", "delta.exe", "delta.cmd", "delta", "Delta"];
   const probe = [
-    "$expected = @('Delta-win-x64.zip','Delta.exe','Delta.exe','Delta.cmd','delta')",
-    "$keys = @('ARCHIVE','LAUNCHER','EXECUTABLE','CLI','COMMAND')",
+    "$expected = @('Delta-win-x64.zip','Delta.exe','delta.exe','delta.cmd','delta','Delta')",
+    "$keys = @('ARCHIVE','LAUNCHER','EXECUTABLE','CLI','COMMAND','PRODUCTROOT')",
     "for ($i = 0; $i -lt $keys.Count; $i++) {",
     "  if ([Environment]::GetEnvironmentVariable(('AW_PACKAGE_' + $keys[$i]), 'Process') -cne $expected[$i]) { exit 9 }",
     "}",
