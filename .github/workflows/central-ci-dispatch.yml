@@ -132,13 +132,13 @@ jobs:
 
       # A merge group is a GitHub-built combined commit, not a PR snapshot. Its facts are re-read
       # live; a rebuilt or removed queue entry is never tested and never receives a verdict.
-      - name: Resolve merge group CI request
+      - name: Resolve the queued combined commit for CI
         id: queue_facts
         if: github.event.action == 'run-central-ci-merge-group'
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: node scripts/resolve-merge-group-ci.ts
+        run: node scripts/merge-group-ci.ts
 
       - name: Resolve branch CI request
         id: ref_facts
@@ -218,7 +218,7 @@ jobs:
           echo "is_private=$(gh api "repos/$REPOSITORY" --jq '.private')" >> "$GITHUB_OUTPUT"
 
       # Queue CI is public-only until private queue commits have source-owned evidence.
-      - name: Require public merge group CI
+      - name: Require a public repository for queued commit CI
         if: github.event.action == 'run-central-ci-merge-group'
         env:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
@@ -926,7 +926,7 @@ jobs:
           repositories: ${{ steps.status_scope.outputs.repository_name }}
           permission-pull-requests: read
 
-      - name: Mint merge group verdict read token
+      - name: Mint queued commit verdict read token
         if: needs.prepare.outputs.merge_group_ref != ''
         id: queue_read_app
         uses: ./.github/actions/mint-app-token

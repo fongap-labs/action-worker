@@ -3,10 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { hasVerifiedCiEvidence } from "../scripts/ci-evidence.ts";
 import { mergeGroupCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
-import {
-  parseMergeGroupCiRequest,
-  verifyLiveMergeGroup,
-} from "../scripts/resolve-merge-group-ci.ts";
+import { parseMergeGroupCiRequest, verifyLiveMergeGroup } from "../scripts/merge-group-ci.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { resolveCiSuccessDescription } from "../scripts/write-commit-status.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
@@ -216,8 +213,11 @@ test("central CI validates a merge group without release, deploy or PR evidence 
     prepare,
     /id: queue_facts\n\s+if: github\.event\.action == 'run-central-ci-merge-group'/
   );
-  assert.match(prepare, /run: node scripts\/resolve-merge-group-ci\.ts/);
-  assert.match(prepare, /Require public merge group CI[\s\S]*?run: test "\$IS_PRIVATE" = "false"/);
+  assert.match(prepare, /run: node scripts\/merge-group-ci\.ts/);
+  assert.match(
+    prepare,
+    /Require a public repository for queued commit CI[\s\S]*?run: test "\$IS_PRIVATE" = "false"/
+  );
   assert.match(
     prepare,
     /merge_group_ref: \$\{\{ steps\.queue_facts\.outputs\.merge_group_ref \|\| '' \}\}/
