@@ -46,13 +46,13 @@ test("Windows ZIP archives work with drive-letter paths and named launcher", asy
     );
     const result = spawnSync(systemTar, ["-tf", archive], { encoding: "utf8", windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
-    for (const name of ["App/Delta.exe", "App/Delta.cmd", "Delta.exe"]) {
+    for (const name of ["Delta/App/Delta.exe", "Delta/App/Delta.cmd", "Delta/Other/README.md", "Delta/Delta.exe", "Delta/Data/"]) {
       assert.ok(
         result.stdout
           .replaceAll("\\", "/")
           .split(/\r?\n/)
-          .some((line) => line === name),
-        name
+          .some((line) => line.replace(/\/$/, "") === name.replace(/\/$/, "")),
+        `Missing ${name} in archive listing:\n${result.stdout}`
       );
     }
   } finally {
