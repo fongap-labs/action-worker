@@ -808,7 +808,7 @@ jobs:
         run: node scripts/resolve-pr-facts.ts fetch
 
       - name: Mint queue status token
-        if: needs.govern.outputs.target_branch == 'main'
+        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
         id: queue_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -819,7 +819,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint scoped intake wake token
-        if: needs.govern.outputs.target_branch == 'main'
+        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
         id: wake_app
         uses: ./.github/actions/mint-app-token
         with:
