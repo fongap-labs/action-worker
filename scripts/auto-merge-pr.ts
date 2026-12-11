@@ -1,4 +1,8 @@
-import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
+import {
+  assertOrdinaryDevelopmentTarget,
+  mergeQueueRule,
+  readBranchPolicy,
+} from "./branch-publication-policy.ts";
 import { defaultControlRepository, type JsonReader } from "./ci-evidence.ts";
 import {
   nextGovernanceReceipt,
@@ -6,6 +10,7 @@ import {
   prCiScopeDescription,
   readCurrentPrCiScope,
 } from "./ci-scope-receipt.ts";
+import { requireToken } from "./control-token.ts";
 import { getGithubJson, getJsonString, isJsonRecord, runGithubCli } from "./github-api.ts";
 import {
   gateContextsForBranch,
@@ -13,11 +18,18 @@ import {
   requiredGateContexts,
 } from "./governance-gate-contract.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
-import { squashManagedPull } from "./managed-pr-squash.ts";
+import { isPullMergeQueueEnabled, squashManagedPull } from "./managed-pr-squash.ts";
+import { executeVerifiedQueue } from "./merge-queue-execution.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
+import { readRepositoryPolicyText } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
-import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
+import {
+  latestAttestedStatus,
+  originalStatusDescription,
+  signedStatusDescription,
+} from "./status-attestation.ts";
+import { postGithubCommitStatus } from "./status-write-retry.ts";
 
 const SHA = /^[0-9a-f]{40}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -378,6 +390,101 @@ export async function assertCurrentMergeCiScope(
   }
 }
 
+/** Central policy selects the queue; until central settings enable it, live protection decides. */
+async function usesMainMergeQueue(
+  pull: unknown,
+  repository: string,
+  readToken: string
+): Promise<boolean> {
+  if (repository === defaultControlRepository) return false;
+  const grants: unknown = JSON.parse(readRepositoryPolicyText());
+  if (!mergeQueueRule(readBranchPolicy(), repository, "main", grants)) return false;
+  if (!(await isPullMergeQueueEnabled(getJsonString(pull, "node_id"), readToken))) {
+    console.warn(
+      "::warning::Main merge queue is not live yet; using the protected direct squash merge."
+    );
+    return false;
+  }
+  return true;
+}
+
+/**
+ * The queue merges a combined commit, so its gate is released only while the current PR head
+ * still carries every signed approval and central CI attests the exact queued snapshot.
+ */
+async function mergeThroughMainQueue(
+  reader: JsonReader,
+  identity: {
+    repository: string;
+    prNumber: number;
+    headSha: string;
+    baseSha: string;
+    governanceRunUrl: string;
+  },
+  writeToken: string
+): Promise<string> {
+  const { repository, prNumber, headSha, baseSha, governanceRunUrl } = identity;
+  const context = gateContextsForBranch(gateContract, "main").merge_validation;
+  const statusPath = `repos/${repository}/commits/${headSha}/status`;
+  const readApproved = async (): Promise<PrCiScope> => {
+    const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
+    const statuses = await reader.get(statusPath);
+    assertReadyForAutomaticMerge(
+      pull,
+      statuses,
+      repository,
+      prNumber,
+      headSha,
+      baseSha,
+      governanceRunUrl
+    );
+    await assertCurrentMergeCiScope(reader, statuses, repository, prNumber, headSha, baseSha);
+    const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "main");
+    if (!scope || scope.baseSha !== baseSha) {
+      throw new CliError("Main queue requires the exact current CI snapshot.", 75);
+    }
+    return scope;
+  };
+  const approved = await readApproved();
+  const gate = latestAttestedStatus(await reader.get(statusPath), {
+    repository,
+    sha: headSha,
+    context,
+  });
+  const description = originalStatusDescription(gate);
+  if (gate?.state !== "success" || !description) {
+    throw new CliError("Main queue requires the current signed head gate.", 75);
+  }
+  const result = await executeVerifiedQueue(
+    reader,
+    approved,
+    writeToken,
+    async () => {
+      const current = await readApproved();
+      if (prCiScopeDescription(current) !== prCiScopeDescription(approved)) {
+        throw new CliError("Main queue PR snapshot changed.", 75);
+      }
+      return current;
+    },
+    async (sha) => {
+      const status = {
+        repository,
+        sha,
+        state: "success" as const,
+        context,
+        description,
+        targetUrl: governanceRunUrl,
+      };
+      await postGithubCommitStatus({
+        ...status,
+        token: requireToken("status"),
+        description: signedStatusDescription(status),
+      });
+    }
+  );
+  return result.sha;
+}
+
 async function main(): Promise<void> {
   const [repository = "", number = "", headSha = "", baseSha = "", governanceRunUrl = ""] =
     process.argv.slice(2);
@@ -503,6 +610,26 @@ async function main(): Promise<void> {
     targetBranch,
     readBranchPolicy()
   );
+  const reader = { get: (path: string) => getGithubJson(path, readToken) };
+  if (targetBranch === "main" && (await usesMainMergeQueue(pull, repository, readToken))) {
+    const sha = await mergeThroughMainQueue(
+      reader,
+      { repository, prNumber: Number(number), headSha, baseSha, governanceRunUrl },
+      writeToken
+    );
+    const merged = await getGithubJson(pullPath, readToken);
+    if (
+      !isJsonRecord(merged) ||
+      merged.merged !== true ||
+      getJsonString(merged.head, "sha") !== headSha ||
+      getJsonString(merged.base, "ref") !== "main" ||
+      getJsonString(merged, "merge_commit_sha") !== sha
+    ) {
+      throw new CliError("GitHub did not confirm the queued immutable-head merge.", 75);
+    }
+    console.log(`Verified queued squash merge: ${repository}#${number}@${headSha}.`);
+    return;
+  }
   try {
     await squashManagedPull(repository, Number(number), headSha, writeToken);
   } catch (error) {

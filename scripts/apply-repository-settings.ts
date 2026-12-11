@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { formalTagProtection, readBetaReleasePolicy } from "./beta-release-authorization.ts";
-import { devMergeQueueRule, isDevEnabled } from "./branch-publication-policy.ts";
+import { devMergeQueueRule, isDevEnabled, mergeQueueRule } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { devRulesetSnapshot } from "./create-protected-dev.ts";
 import { isClosedDevProtection } from "./dev-bootstrap-authorization.ts";
@@ -183,7 +183,16 @@ export function managedRepositoryRulesets(
     });
   }
   const queue = devMergeQueueRule(policy, repository, repositoryPolicy);
-  const scoped = rulesetsForRepository(rulesets, repository, controlRepository);
+  // The control plane main stays outside the queue until its own queue CI is proven.
+  const mainQueue =
+    repository === controlRepository
+      ? undefined
+      : mergeQueueRule(policy, repository, "main", repositoryPolicy);
+  const scoped = rulesetsForRepository(rulesets, repository, controlRepository).map((rule) =>
+    mainQueue && rule.name === "Protect Main Branch"
+      ? { ...rule, rules: [...rule.rules, mainQueue] }
+      : rule
+  );
   if (!isDevEnabled(policy, repository, repositoryPolicy)) return scoped;
   if (!isDevReady) return scoped;
   const main = rulesets.find((rule) => rule.name === "Protect Main Branch");

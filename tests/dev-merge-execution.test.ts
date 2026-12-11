@@ -6,13 +6,13 @@ import { devMergeQueueRule } from "../scripts/branch-publication-policy.ts";
 import { isClosedDevProtection } from "../scripts/dev-bootstrap-authorization.ts";
 import {
   authorizeDevMerge,
-  completeQueuedDevMerge,
   devMergePolicyEnabled,
   executeDevMerge,
   protectedMergeRuleset,
   requireLiveProtection,
 } from "../scripts/dev-merge-execution.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
+import { completeQueuedMerge } from "../scripts/merge-queue-execution.ts";
 
 const policy: Record<string, unknown> = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
 const repositoryPolicy = {
@@ -269,7 +269,7 @@ test("automatic dev policy follows explicit repository capabilities", () => {
 });
 
 test("merge queue requires an explicit repository capability and retains native protection", () => {
-  const queuePolicy = policy.dev_merge_queue as Record<string, unknown>;
+  const queuePolicy = policy.merge_queue as Record<string, unknown>;
   const withoutQueueGrant = {
     ...repositoryPolicy,
     "fongap-labs/plugins": ["pr", "dev"],
@@ -334,14 +334,14 @@ test("queue admission is not merge success and unverified groups cannot pass", a
       isMerged = true;
     },
   };
-  assert.deepEqual(await completeQueuedDevMerge(transport, 2), { merged: true, sha });
+  assert.deepEqual(await completeQueuedMerge(transport, 2), { merged: true, sha });
   isMerged = false;
   isApproved = false;
   entry = "";
   await assert.rejects(
-    completeQueuedDevMerge({ ...transport, approve: async () => false, wait: async () => {} }, 2),
+    completeQueuedMerge({ ...transport, approve: async () => false, wait: async () => {} }, 2),
     /bounded validation window/
   );
   isMerged = true;
-  await assert.rejects(completeQueuedDevMerge(transport, 2), /before central approval/);
+  await assert.rejects(completeQueuedMerge(transport, 2), /before central approval/);
 });

@@ -64,7 +64,7 @@ export async function readManagedQueueEntry(
   branch: string,
   token: string
 ): Promise<string> {
-  if (!nodeId || !shaPattern.test(headSha) || branch !== "dev") {
+  if (!nodeId || !shaPattern.test(headSha) || (branch !== "main" && branch !== "dev")) {
     throw new CliError("Invalid queue read identity.", 65);
   }
   const data = await queueGraphql(
@@ -89,6 +89,25 @@ export async function readManagedQueueEntry(
   const entry = getJsonString(pull.mergeQueueEntry, "id");
   if (!entry) throw new CliError("The queue entry response is invalid.", 75);
   return entry;
+}
+
+/** Live base-branch queue state; the central policy alone never proves the queue exists. */
+export async function isPullMergeQueueEnabled(nodeId: string, token: string): Promise<boolean> {
+  if (!nodeId) throw new CliError("Invalid queue read identity.", 65);
+  const data = await queueGraphql(
+    `query($id: ID!) {
+      node(id: $id) {
+        ... on PullRequest { id isMergeQueueEnabled }
+      }
+    }`,
+    { id: nodeId },
+    token
+  );
+  const pull = isJsonRecord(data) ? data.node : undefined;
+  if (!isJsonRecord(pull) || pull.id !== nodeId || typeof pull.isMergeQueueEnabled !== "boolean") {
+    throw new CliError("The merge queue state is unavailable.", 75);
+  }
+  return pull.isMergeQueueEnabled;
 }
 
 export async function enqueueManagedPull(

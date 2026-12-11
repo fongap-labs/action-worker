@@ -31,13 +31,17 @@ export function isDevEnabled(
   );
 }
 
-export function devMergeQueueRule(
+export type MergeQueueRule = { type: "merge_queue"; parameters: Record<string, unknown> };
+
+/** Native queue rule for one managed branch, enabled only by an explicit repository capability. */
+export function mergeQueueRule(
   policy: unknown,
   repository: string,
+  branch: "main" | "dev",
   authorizationPolicy?: unknown
-) {
-  if (!isJsonRecord(policy) || policy.dev_merge_queue === undefined) return undefined;
-  const queue = policy.dev_merge_queue;
+): MergeQueueRule | undefined {
+  if (!isJsonRecord(policy) || policy.merge_queue === undefined) return undefined;
+  const queue = policy.merge_queue;
   if (!isJsonRecord(queue) || Object.keys(queue).length !== 1) {
     throw new CliError("The merge queue policy is invalid.", 65);
   }
@@ -58,10 +62,23 @@ export function devMergeQueueRule(
   ) {
     throw new CliError("Merge queue policy requires single-PR squash and bounded checks.", 65);
   }
-  if (!isEnabled || !hasRepositoryCapability(repository, grants, "dev-merge-queue")) {
-    return undefined;
+  const has = (capability: "merge-queue" | "dev-merge-queue") =>
+    hasRepositoryCapability(repository, grants, capability);
+  if (branch === "dev") {
+    return isEnabled && (has("dev-merge-queue") || has("merge-queue"))
+      ? { type: "merge_queue", parameters }
+      : undefined;
   }
-  return { type: "merge_queue", parameters };
+  // Transfer PRs still write main of a dev-enabled repository by direct squash.
+  return has("merge-queue") && !isEnabled ? { type: "merge_queue", parameters } : undefined;
+}
+
+export function devMergeQueueRule(
+  policy: unknown,
+  repository: string,
+  authorizationPolicy?: unknown
+): MergeQueueRule | undefined {
+  return mergeQueueRule(policy, repository, "dev", authorizationPolicy);
 }
 
 export async function resolveOrdinaryDevelopmentBranch(

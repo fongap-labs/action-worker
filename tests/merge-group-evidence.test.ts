@@ -7,11 +7,11 @@ import {
   type PrCiScope,
   prCiScopeDescription,
 } from "../scripts/ci-scope-receipt.ts";
-import { queueValidationAttempts } from "../scripts/dev-merge-execution.ts";
 import {
   listPullQueueRefs,
   verifyCentralMergeGroupEvidence,
 } from "../scripts/merge-group-evidence.ts";
+import { queueValidationAttempts } from "../scripts/merge-queue-execution.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
@@ -187,9 +187,9 @@ test("queue-scoped Dev CI Evidence counts only when the caller names the verifie
 
 test("dev queue waits cover the 30-minute check response window", () => {
   const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
-    dev_merge_queue: { parameters: Record<string, unknown> };
+    merge_queue: { parameters: Record<string, unknown> };
   };
-  assert.equal(policy.dev_merge_queue.parameters.check_response_timeout_minutes, 30);
+  assert.equal(policy.merge_queue.parameters.check_response_timeout_minutes, 30);
   assert.ok(queueValidationAttempts * 15 >= 30 * 60);
   const dispatch = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const merge = dispatch.slice(dispatch.indexOf("  dev-merge:"));

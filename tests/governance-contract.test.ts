@@ -79,7 +79,7 @@ test("repository permissions use the configured policy with a versioned migratio
   }
   const required: Record<string, string[]> = {
     "fongap-labs/action-worker": ["pr", "task"],
-    "fongap-labs/ai-gateway": ["pr", "task", "deploy"],
+    "fongap-labs/ai-gateway": ["pr", "task", "deploy", "merge-queue"],
     "fongap-labs/delta": ["pr", "task", "dev", "release-source", "release-target"],
     "fongap-labs/delta-suite": ["pr", "task", "dev"],
     "fongap-labs/app-source": ["pr", "task", "dev", "release-source"],
