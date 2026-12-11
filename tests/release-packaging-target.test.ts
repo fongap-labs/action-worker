@@ -99,14 +99,27 @@ test("all declared release formats preserve brand names and lowercase internal e
       for (const format of properties.format.enum) {
         const type = properties.type.const;
         const platform = properties.platform.const;
-        const names = resolvePackagingNames({ type, platform, arch, format, product: "Sample-App" });
+        const names = resolvePackagingNames({
+          type,
+          platform,
+          arch,
+          format,
+          product: "Sample-App",
+        });
         const suffix = type === "installer" ? "-setup" : type === "cli" ? "-cli" : "";
         const platformName = platform === "windows" ? "win" : platform;
         assert.equal(names.productRoot, "Sample-App");
         assert.equal(names.command, "sample-app");
         assert.equal(names.executable, platform === "windows" ? "sample-app.exe" : "sample-app");
         assert.equal(names.cli, platform === "windows" ? "sample-app.cmd" : "sample-app");
-        assert.equal(names.launcher, platform === "windows" ? "Sample-App.exe" : platform === "macos" ? "Sample-App.app" : "Sample-App");
+        assert.equal(
+          names.launcher,
+          platform === "windows"
+            ? "Sample-App.exe"
+            : platform === "macos"
+              ? "Sample-App.app"
+              : "Sample-App"
+        );
         assert.equal(names.archive, `Sample-App${suffix}-${platformName}-${arch}.${format}`);
       }
     }

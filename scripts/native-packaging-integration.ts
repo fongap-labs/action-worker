@@ -161,7 +161,9 @@ async function buildLinux(root: string): Promise<void> {
   const launcher = join(root, resolvePackagingNames(portable).launcher);
   await writeExecutable(
     launcher,
-    '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$HERE/App/' + resolvePackagingNames(portable).executable + '" "$@"\n'
+    '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$HERE/App/' +
+      resolvePackagingNames(portable).executable +
+      '" "$@"\n'
   );
   const portableAsset = assetPath(root, portable);
   await archivePortable(portable, { app, other, launcher, output: portableAsset });
@@ -701,7 +703,10 @@ async function buildMac(root: string): Promise<void> {
     const other = join(root, `portable-other-${target.arch}`);
     await mkdir(app);
     await mkdir(other);
-    await copyFile(join(appBundle, "Contents", "MacOS", "Integration"), join(app, resolvePackagingNames(target).executable));
+    await copyFile(
+      join(appBundle, "Contents", "MacOS", "Integration"),
+      join(app, resolvePackagingNames(target).executable)
+    );
     await writeFile(join(other, "LICENSE.txt"), "Packaging integration license.\n", "utf8");
     const portableAsset = assetPath(root, target);
     await archivePortable(target, {
@@ -780,7 +785,12 @@ async function buildMac(root: string): Promise<void> {
     );
     await chmod(join(cliRoot, resolvePackagingNames(target).executable), 0o755);
     const cliAsset = assetPath(root, target);
-    await createReleaseArchive("tar.gz", cliAsset, [resolvePackagingNames(target).executable], cliRoot);
+    await createReleaseArchive(
+      "tar.gz",
+      cliAsset,
+      [resolvePackagingNames(target).executable],
+      cliRoot
+    );
     await verifyNative(target, cliAsset);
   }
 

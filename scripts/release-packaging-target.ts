@@ -132,7 +132,8 @@ export function resolvePackagingNames(target: unknown) {
   const platformName = platform === "windows" ? "win" : platform;
   const command = product.toLowerCase();
   const executable = platform === "windows" ? `${command}.exe` : command;
-  const launcher = platform === "macos" ? `${product}.app` : platform === "windows" ? `${product}.exe` : product;
+  const launcher =
+    platform === "macos" ? `${product}.app` : platform === "windows" ? `${product}.exe` : product;
   const suffix = type === "installer" ? "-setup" : type === "cli" ? "-cli" : "";
   const stem = `${product}${suffix}-${platformName}-${arch}`;
   return {

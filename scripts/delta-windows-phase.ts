@@ -4,7 +4,14 @@ import { spawn, spawnSync } from "node:child_process";
 const HEARTBEAT_MS = 60_000;
 const MAX_TIMEOUT_SECONDS = 3600;
 const invocationVariable = "AW_DELTA_PHASE_INVOCATION";
-const packageNameKeys = ["ARCHIVE", "LAUNCHER", "EXECUTABLE", "CLI", "COMMAND", "PRODUCTROOT"] as const;
+const packageNameKeys = [
+  "ARCHIVE",
+  "LAUNCHER",
+  "EXECUTABLE",
+  "CLI",
+  "COMMAND",
+  "PRODUCTROOT",
+] as const;
 const packageNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** Pass nonsecret, centrally derived package names explicitly across the bounded process hop. */
