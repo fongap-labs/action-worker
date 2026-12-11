@@ -250,6 +250,11 @@ export async function hasVerifiedControlStatus(
     trace("ci-not-run", { context });
     return false;
   }
+  // Queue evidence proves only a combined queue commit; it never stands in for branch or PR CI.
+  if (originalStatusDescription(status).startsWith("queue-v1=")) {
+    trace("merge-group-scope", { context });
+    return false;
+  }
   if ([devCiEvidenceContext, nextCiEvidenceContext].includes(context) && !options.expectedPrScope) {
     trace("pr-scope-mismatch", { context });
     return false;

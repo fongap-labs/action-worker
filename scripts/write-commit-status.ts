@@ -1,4 +1,4 @@
-import { prCiScopeDescription } from "./ci-scope-receipt.ts";
+import { mergeGroupCiScopeDescription, prCiScopeDescription } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
@@ -16,8 +16,34 @@ export function resolveCiSuccessDescription(
   const main = contract.status_contexts.ci_evidence;
   const dev = contract.dev_status_contexts.ci_evidence;
   const next = contract.next_status_contexts.ci_evidence;
-  if (![main, dev, next].includes(context)) return description;
   const number = env.AW_CI_SCOPE_PR_NUMBER;
+  const queueRef = env.AW_CI_SCOPE_MERGE_GROUP_REF ?? "";
+  // A queue commit's merge gate is bound to the same queue scope as its CI Evidence.
+  const gates = [
+    contract.status_contexts,
+    contract.dev_status_contexts,
+    contract.next_status_contexts,
+  ].map((item) => item.merge_validation);
+  if (![main, dev, next].includes(context) && !(queueRef && gates.includes(context))) {
+    return description;
+  }
+  if (queueRef) {
+    if (number !== undefined && number !== "0") {
+      throw new CliError("Merge group CI evidence cannot carry a PR snapshot scope.", 65);
+    }
+    const targetBranch = env.AW_CI_SCOPE_BRANCH ?? "";
+    const branchContexts = gateContextsForBranch(contract, targetBranch);
+    if (branchContexts.ci_evidence !== context && branchContexts.merge_validation !== context) {
+      throw new CliError("CI status context does not match the target branch.", 65);
+    }
+    return mergeGroupCiScopeDescription({
+      repository,
+      targetBranch,
+      headRef: queueRef,
+      baseSha: env.AW_CI_SCOPE_BASE_SHA ?? "",
+      headSha: sha,
+    });
+  }
   if (number === undefined || number === "0") {
     if (context !== main || (env.AW_CI_SCOPE_BRANCH && env.AW_CI_SCOPE_BRANCH !== "main")) {
       throw new CliError("Dev CI success requires an explicit PR snapshot scope.", 65);

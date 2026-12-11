@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { mergeGroupHeadRefPattern } from "./ci-scope-receipt.ts";
 import { getJsonString, isJsonRecord, type JsonRecord } from "./github-api.ts";
 import {
   type GateContract,
@@ -41,8 +42,6 @@ type EventFacts = Pick<
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const branchRefPrefix = "refs/heads/";
-const queueRefPattern =
-  /^refs\/heads\/gh-readonly-queue\/(main|dev|next)\/pr-[1-9][0-9]*-[0-9a-f]{40}$/;
 
 function reject(reason: string): never {
   throw new CliError(`Untrusted CI event: ${reason}`, 65);
@@ -94,7 +93,7 @@ function mergeGroupFacts(payload: JsonRecord, ref: string, runSha: string): Even
   const group = requireRecord(payload.merge_group, "merge_group");
   const headRef = getJsonString(group, "head_ref");
   const targetBranch = requireActiveBranch(
-    queueRefPattern.exec(headRef)?.[1] ?? "",
+    mergeGroupHeadRefPattern.exec(headRef)?.[1] ?? "",
     "merge group head ref"
   );
   if (getJsonString(group, "base_ref") !== `${branchRefPrefix}${targetBranch}`) {

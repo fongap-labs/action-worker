@@ -37,7 +37,7 @@ test("main CI reuses successful evidence before heavy jobs", () => {
   assert.doesNotMatch(workflow, /ci-evidence/);
   assert.match(
     workflow,
-    /should_run: \$\{\{ steps\.ref_facts\.outputs\.should_run \|\| 'true' \}\}/
+    /should_run: \$\{\{ steps\.ref_facts\.outputs\.should_run \|\| steps\.queue_facts\.outputs\.should_run \|\| 'true' \}\}/
   );
   assert.match(
     workflow,
@@ -197,7 +197,7 @@ test("a pull request CI that fails in prepare still publishes a CI Evidence verd
   const job = workflow.slice(workflow.indexOf("  prepare-failure:"), workflow.length);
   assert.match(
     job,
-    /if: always\(\) && needs\.prepare\.result == 'failure' && \(github\.event\.action == 'run-central-ci' \|\| github\.event\.action == 'run-central-ci-ref'\)/
+    /if: always\(\) && needs\.prepare\.result == 'failure' && \(github\.event\.action == 'run-central-ci' \|\| github\.event\.action == 'run-central-ci-ref' \|\| github\.event\.action == 'run-central-ci-merge-group'\)/
   );
   assert.match(job, /permissions: \{\}/);
   assert.match(job, /\[ "\$current_head" != "\$REQUESTED_HEAD_SHA" \]/);
@@ -277,9 +277,9 @@ test("synthetic PR merge ref lag is retried but a changed PR head still fails cl
 
 test("PR diff base and pinned merge base remain separate", () => {
   const pinnedBase =
-    "base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha }}";
+    "base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}";
   const reviewedBase =
-    "diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha }}";
+    "diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}";
   assert.ok(workflow.includes(pinnedBase));
   assert.ok(workflow.includes(reviewedBase));
   const pinStep = workflow.slice(
@@ -317,7 +317,10 @@ test("main CI rejects a changed PR direction before pinning or publishing eviden
   assert.match(workflow, /Mint CI verdict target read token/);
   assert.match(workflow, /PR direction or head changed; no verdict/);
   assert.match(workflow, /PR direction changed; no failure verdict/);
-  assert.match(workflow, /if: success\(\) && steps\.ci_publish\.outputs\.published == 'true'/);
+  assert.match(
+    workflow,
+    /if: success\(\) && needs\.prepare\.outputs\.merge_group_ref == '' && steps\.ci_publish\.outputs\.published == 'true'/
+  );
 });
 
 test("CI verdict receives the immutable PR snapshot for signed scope receipts", () => {

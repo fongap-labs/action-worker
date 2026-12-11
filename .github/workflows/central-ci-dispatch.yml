@@ -2,7 +2,7 @@ name: 自动 · CI 分发
 
 on:
   repository_dispatch:
-    types: [run-central-ci, run-central-ci-ref]
+    types: [run-central-ci, run-central-ci-ref, run-central-ci-merge-group]
 
 permissions:
   contents: read
@@ -27,28 +27,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      repository: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
+      repository: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
       owner: ${{ steps.api_scope.outputs.owner }}
       repository_name: ${{ steps.api_scope.outputs.repository_name }}
-      pr_number: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number }}
-      target_branch: ${{ steps.payload.outputs.target_branch || 'main' }}
+      pr_number: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number }}
+      target_branch: ${{ steps.payload.outputs.target_branch || steps.queue_facts.outputs.target_branch || 'main' }}
       controller_dev: ${{ steps.api_scope.outputs.is_control_repository == 'true' && steps.payload.outputs.target_branch == 'dev' }}
       pr_title: ${{ steps.facts.outputs.title }}
-      base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha }}
-      diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha }}
-      head_sha: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha }}
+      base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+      diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+      head_sha: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
       merge_sha: ${{ steps.merge_ref.outputs.merge_sha || '' }}
-      control_ref: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref }}
+      control_ref: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
       candidate_control: ${{ steps.ci_control.outputs.candidate_control || 'false' }}
       is_private: ${{ steps.visibility.outputs.is_private }}
       has_windows: ${{ steps.capabilities.outputs.has_windows }}
       linux_shards: ${{ steps.capabilities.outputs.linux_shards }}
       private_windows_numeric_diagnostic: ${{ steps.capabilities.outputs.private_windows_numeric_diagnostic }}
-      should_run: ${{ steps.ref_facts.outputs.should_run || 'true' }}
+      should_run: ${{ steps.ref_facts.outputs.should_run || steps.queue_facts.outputs.should_run || 'true' }}
       revalidation: ${{ steps.ref_facts.outputs.revalidation || 'false' }}
       historical: ${{ steps.ref_facts.outputs.historical || 'false' }}
       native_private_pilot: ${{ steps.native_pilot.outputs.enabled || 'false' }}
       native_private_ref: ${{ steps.native_ref.outputs.enabled || 'false' }}
+      merge_group_ref: ${{ steps.queue_facts.outputs.merge_group_ref || '' }}
 
     steps:
       - name: Mask target repository and commit identities
@@ -129,6 +130,16 @@ jobs:
           permission-statuses: read
           permission-pull-requests: read
 
+      # A merge group is a GitHub-built combined commit, not a PR snapshot. Its facts are re-read
+      # live; a rebuilt or removed queue entry is never tested and never receives a verdict.
+      - name: Resolve the queued combined commit for CI
+        id: queue_facts
+        if: github.event.action == 'run-central-ci-merge-group'
+        env:
+          GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+        run: node scripts/merge-group-ci.ts
+
       - name: Resolve branch CI request
         id: ref_facts
         if: github.event.action == 'run-central-ci-ref'
@@ -193,18 +204,25 @@ jobs:
 
       - name: Validate central CI target
         env:
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
+          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
         run: node scripts/repository-policy.ts validate "$REPOSITORY" pr
 
       - name: Resolve target visibility
         id: visibility
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
+          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
         shell: bash
         run: |
           set -Eeuo pipefail
           echo "is_private=$(gh api "repos/$REPOSITORY" --jq '.private')" >> "$GITHUB_OUTPUT"
+
+      # Queue CI is public-only until private queue commits have source-owned evidence.
+      - name: Require a public repository for queued commit CI
+        if: github.event.action == 'run-central-ci-merge-group'
+        env:
+          IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
+        run: test "$IS_PRIVATE" = "false"
 
       - name: Validate control credential
         if: github.event.action == 'run-central-ci'
@@ -239,11 +257,11 @@ jobs:
       - name: Resolve native private CI pilot
         id: native_pilot
         env:
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
+          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
           EVENT_ACTION: ${{ github.event.action }}
-          PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || '0' }}
-          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || 'main' }}
+          PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number || '0' }}
+          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.queue_facts.outputs.target_branch || 'main' }}
         run: node scripts/native-ci-enrollment.ts "$REPOSITORY" "$IS_PRIVATE" "$EVENT_ACTION" "$PR_NUMBER" "$TARGET_BRANCH"
 
       - name: Require source-owned private development CI
@@ -261,10 +279,10 @@ jobs:
       - name: Resolve source-owned private main
         id: native_ref
         env:
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
+          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
           EVENT_ACTION: ${{ github.event.action }}
-          PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || '0' }}
+          PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number || '0' }}
         run: node scripts/native-ref-enrollment.ts "$REPOSITORY" "$IS_PRIVATE" "$EVENT_ACTION" "$PR_NUMBER"
 
       - name: Resolve PR facts
@@ -368,24 +386,24 @@ jobs:
         id: capabilities
         env:
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
-          CONTROL_REF: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref }}
+          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
+          CONTROL_REF: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
         run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"
 
       # Applies to both central sandboxes and source-owned native private CI evidence.
       # No target code is checked out or executed in this privileged preparation job.
       - name: Enforce central engineering ownership before CI routing
-        if: steps.ref_facts.outputs.should_run != 'false'
+        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false'
         env:
-          CENTRAL_CI_PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number }}
+          CENTRAL_CI_PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number }}
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository }}
-          POLICY_BASE_SHA: ${{ steps.merge_ref.outputs.base_sha || steps.ref_facts.outputs.base_sha }}
-          POLICY_HEAD_SHA: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha }}
+          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
+          POLICY_BASE_SHA: ${{ steps.merge_ref.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+          POLICY_HEAD_SHA: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
           TARGET_PRIVATE: ${{ steps.visibility.outputs.is_private }}
           AW_DELTA_PRUNE_POLICY: ${{ vars.AW_DELTA_PRUNE_POLICY }}
-          AW_DELTA_PRUNE_CANDIDATE_SHA: ${{ steps.merge_ref.outputs.merge_sha || steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha }}
+          AW_DELTA_PRUNE_CANDIDATE_SHA: ${{ steps.merge_ref.outputs.merge_sha || steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
         run: node scripts/engineering-gate-api.ts "$REPOSITORY" "$POLICY_BASE_SHA" "$POLICY_HEAD_SHA"
 
       - name: Mint CI lease status token
@@ -908,9 +926,21 @@ jobs:
           repositories: ${{ steps.status_scope.outputs.repository_name }}
           permission-pull-requests: read
 
+      - name: Mint queued commit verdict read token
+        if: needs.prepare.outputs.merge_group_ref != ''
+        id: queue_read_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ steps.status_scope.outputs.owner }}
+          repositories: ${{ steps.status_scope.outputs.repository_name }}
+          permission-contents: read
+
       - name: Classify failed CI evidence
         if: >-
           always() && needs.prepare.outputs.target_branch == 'main' &&
+          needs.prepare.outputs.merge_group_ref == '' &&
           (needs.linux.result == 'failure' || needs.security.result == 'failure' ||
           needs.windows.result == 'failure')
         continue-on-error: true
@@ -936,6 +966,8 @@ jobs:
           AW_CI_SCOPE_BRANCH: ${{ needs.prepare.outputs.target_branch }}
           AW_CI_SCOPE_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
           AW_CI_SCOPE_MERGE_SHA: ${{ needs.prepare.outputs.merge_sha }}
+          AW_CI_SCOPE_MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
+          QUEUE_READ_TOKEN: ${{ steps.queue_read_app.outputs.token }}
           LINUX_RESULT: ${{ needs.linux.result }}
           CONTROLLER_DEV: ${{ needs.prepare.outputs.controller_dev }}
           CONTROLLER_DEV_RESULT: ${{ needs['controller-dev-ci'].result }}
@@ -960,6 +992,17 @@ jobs:
           if [[ "$NATIVE_PRIVATE_PILOT" != "true" && "$NATIVE_PRIVATE_REF" != "true" ]] && [[ "$LINUX_RESULT" == "cancelled" || "$SECURITY_RESULT" == "cancelled" || "$WINDOWS_RESULT" == "cancelled" ]]; then
             echo "Central CI was cancelled for $REPOSITORY@$HEAD_SHA; CI Evidence is left to the run that replaces it."
             exit 0
+          fi
+
+          # A merge group verdict belongs only to the combined commit the queue still holds.
+          if [[ -n "$AW_CI_SCOPE_MERGE_GROUP_REF" ]]; then
+            [[ "$AW_CI_SCOPE_MERGE_GROUP_REF" =~ ^refs/heads/gh-readonly-queue/(main|dev|next)/pr-[1-9][0-9]*-[0-9a-f]{40}$ ]] || exit 75
+            [[ "${BASH_REMATCH[1]}" == "$AW_CI_SCOPE_BRANCH" && "$PR_NUMBER" == "0" && -n "$QUEUE_READ_TOKEN" ]] || exit 75
+            queue_head="$(GH_TOKEN="$QUEUE_READ_TOKEN" gh api "repos/$REPOSITORY/git/ref/${AW_CI_SCOPE_MERGE_GROUP_REF#refs/}" --jq '.object.sha' 2>/dev/null || true)"
+            if [[ "$queue_head" != "$HEAD_SHA" ]]; then
+              echo "Merge group was rebuilt or removed; no verdict for the stale queue commit."
+              exit 0
+            fi
           fi
 
           if [ "$PR_NUMBER" != "0" ]; then
@@ -1038,6 +1081,14 @@ jobs:
           if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" "$state" \
             "$context" "$description" "$RUN_URL"
+          if [[ -n "$AW_CI_SCOPE_MERGE_GROUP_REF" ]]; then
+            # The queue's required gate receives its own verdict on the combined commit only.
+            gate="validate-merge"
+            if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then gate="validate-merge-dev"; fi
+            if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then gate="validate-merge-next"; fi
+            node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" "$state" \
+              "$gate" "$description" "$RUN_URL"
+          fi
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "state=$state" >> "$GITHUB_OUTPUT"
           if [[ "$state" != "success" ]]; then
@@ -1046,7 +1097,7 @@ jobs:
           fi
 
       - name: Dispatch asynchronous CI follow-ups
-        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
+        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
         uses: ./.github/actions/mint-app-token
         id: followup_dispatch_app
         with:
@@ -1057,7 +1108,7 @@ jobs:
           permission-contents: write
 
       - name: Send CI follow-up event
-        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
+        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
@@ -1135,7 +1186,7 @@ jobs:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Report Central CI Prepare Failure
     needs: prepare
-    if: always() && needs.prepare.result == 'failure' && (github.event.action == 'run-central-ci' || github.event.action == 'run-central-ci-ref') && needs.prepare.outputs.owner != '' && needs.prepare.outputs.repository_name != '' && needs.prepare.outputs.head_sha != ''
+    if: always() && needs.prepare.result == 'failure' && (github.event.action == 'run-central-ci' || github.event.action == 'run-central-ci-ref' || github.event.action == 'run-central-ci-merge-group') && needs.prepare.outputs.owner != '' && needs.prepare.outputs.repository_name != '' && needs.prepare.outputs.head_sha != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -1207,6 +1258,7 @@ jobs:
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
+          MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
@@ -1216,7 +1268,15 @@ jobs:
 
           # A failed PREPARE has no Linux/Windows verdict. Only the immutable
           # source revision that remains current may receive its signed red gate.
-          if [ "$PR_NUMBER" = "0" ]; then
+          gate=""
+          if [[ -n "$MERGE_GROUP_REF" ]]; then
+            [[ "$MERGE_GROUP_REF" =~ ^refs/heads/gh-readonly-queue/(main|dev|next)/pr-[1-9][0-9]*-[0-9a-f]{40}$ ]] || exit 0
+            [[ "${BASH_REMATCH[1]}" == "$TARGET_BRANCH" ]] || exit 0
+            current_head="$(gh api "repos/$REPOSITORY/git/ref/${MERGE_GROUP_REF#refs/}" --jq '.object.sha' 2>/dev/null || true)"
+            gate="validate-merge"
+            if [[ "$TARGET_BRANCH" == "dev" ]]; then gate="validate-merge-dev"; fi
+            if [[ "$TARGET_BRANCH" == "next" ]]; then gate="validate-merge-next"; fi
+          elif [ "$PR_NUMBER" = "0" ]; then
             [ "$TARGET_BRANCH" = "main" ] || exit 0
             default_branch="$(gh api "repos/$REPOSITORY" --jq '.default_branch')"
             [ "$default_branch" = "main" ] || exit 0
@@ -1242,6 +1302,10 @@ jobs:
           if [[ "$TARGET_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" failure \
             "$context" "Central CI stopped before running tests; open the run for the reason" "$RUN_URL"
+          if [[ -n "$gate" ]]; then
+            node scripts/write-commit-status.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" failure \
+              "$gate" "Central CI stopped before running tests; open the run for the reason" "$RUN_URL"
+          fi
           echo "published=true" >> "$GITHUB_OUTPUT"
 
       - name: Mint prepare failure PR continuation token
