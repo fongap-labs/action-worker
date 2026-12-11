@@ -61,6 +61,21 @@ test("CI range resolver recovers the root on a zero-before initial push", () => 
   assert.deepEqual(calls, [["rev-list", "--max-parents=0", head]]);
 });
 
+test("CI range resolver validates every change since the merge queue base", () => {
+  const noGit = (): never => {
+    throw new Error("Git should not be required for a merge group");
+  };
+  const group = { ...input, event: "merge_group", mergeGroupBase: base, mergeGroupHead: head };
+  assert.deepEqual(resolveCiChangeRange(group, noGit), { base, head });
+  for (const invalid of [
+    { ...group, mergeGroupBase: "" },
+    { ...group, mergeGroupHead: root },
+    { ...group, mergeGroupHead: undefined },
+  ]) {
+    assert.throws(() => resolveCiChangeRange(invalid, noGit), /Merge group range/);
+  }
+});
+
 test("CI range resolver prefers parent and falls back to root for other events", () => {
   assert.deepEqual(
     resolveCiChangeRange({ ...input, event: "other" }, () => base),

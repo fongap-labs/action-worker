@@ -23,6 +23,8 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -106,6 +108,13 @@ jobs:
             npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           fi
 
+      # PR runs execute the base runtime, which adopts the model once this script reaches main.
+      - name: Normalize validation event
+        if: inputs.dev_merge_sha == '' && github.event_name != 'pull_request'
+        env:
+          AW_POLICY_REVISION: ${{ github.event.merge_group.base_sha || github.sha }}
+        run: node scripts/ci-event-model.ts
+
       - name: Resolve change range
         id: range
         env:
@@ -115,6 +124,8 @@ jobs:
           PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_SHA: ${{ github.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -223,6 +234,8 @@ jobs:
           PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_SHA: ${{ github.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-change-range.ts
 
       - name: Validate naming rules
@@ -280,6 +293,8 @@ jobs:
           PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_SHA: ${{ github.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-change-range.ts
 
       - name: Validate security gate
