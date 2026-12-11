@@ -156,12 +156,12 @@ async function buildLinux(root: string): Promise<void> {
   const other = join(root, "portable-other");
   await mkdir(app);
   await mkdir(other);
-  await copyFile(binary, join(app, "Integration"));
+  await copyFile(binary, join(app, resolvePackagingNames(portable).executable));
   await writeFile(join(other, "LICENSE.txt"), "Packaging integration license.\n", "utf8");
   const launcher = join(root, resolvePackagingNames(portable).launcher);
   await writeExecutable(
     launcher,
-    '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$HERE/App/Integration" "$@"\n'
+    '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$HERE/App/' + resolvePackagingNames(portable).executable + '" "$@"\n'
   );
   const portableAsset = assetPath(root, portable);
   await archivePortable(portable, { app, other, launcher, output: portableAsset });
@@ -249,10 +249,10 @@ async function buildLinux(root: string): Promise<void> {
 
   const cliRoot = join(root, "linux-cli");
   await mkdir(cliRoot);
-  await copyFile(binary, join(cliRoot, "Integration"));
-  await chmod(join(cliRoot, "Integration"), 0o755);
+  await copyFile(binary, join(cliRoot, resolvePackagingNames(cli).executable));
+  await chmod(join(cliRoot, resolvePackagingNames(cli).executable), 0o755);
   const cliAsset = assetPath(root, cli);
-  await createReleaseArchive("tar.gz", cliAsset, ["Integration"], cliRoot);
+  await createReleaseArchive("tar.gz", cliAsset, [resolvePackagingNames(cli).executable], cliRoot);
   await verifyNative(cli, cliAsset);
   if (scope === "linux-native") return;
   await buildLinuxCrossPlatform(root);
@@ -550,9 +550,9 @@ async function buildWindows(root: string): Promise<void> {
   const other = join(root, "portable-other");
   await mkdir(app);
   await mkdir(other);
-  await copyFile(appBinary, join(app, "Integration.exe"));
+  await copyFile(appBinary, join(app, resolvePackagingNames(portable).executable));
   await writeFile(join(other, "LICENSE.txt"), "Packaging integration license.\n", "utf8");
-  const launcher = join(root, "Integration.exe");
+  const launcher = join(root, resolvePackagingNames(portable).launcher);
   await copyFile(appBinary, launcher);
   const portableAsset = assetPath(root, portable);
   await archivePortable(portable, {
@@ -571,9 +571,9 @@ async function buildWindows(root: string): Promise<void> {
 
   const cliRoot = join(root, "windows-cli");
   await mkdir(cliRoot);
-  await copyFile(appBinary, join(cliRoot, "Integration.exe"));
+  await copyFile(appBinary, join(cliRoot, resolvePackagingNames(cli).executable));
   const cliAsset = assetPath(root, cli);
-  await createReleaseArchive("zip", cliAsset, ["Integration.exe"], cliRoot);
+  await createReleaseArchive("zip", cliAsset, [resolvePackagingNames(cli).executable], cliRoot);
   await verifyNative(cli, cliAsset);
 
   const installerProject = join(root, "windows-installer");
@@ -701,7 +701,7 @@ async function buildMac(root: string): Promise<void> {
     const other = join(root, `portable-other-${target.arch}`);
     await mkdir(app);
     await mkdir(other);
-    await copyFile(join(appBundle, "Contents", "MacOS", "Integration"), join(app, "Integration"));
+    await copyFile(join(appBundle, "Contents", "MacOS", "Integration"), join(app, resolvePackagingNames(target).executable));
     await writeFile(join(other, "LICENSE.txt"), "Packaging integration license.\n", "utf8");
     const portableAsset = assetPath(root, target);
     await archivePortable(target, {
@@ -776,11 +776,11 @@ async function buildMac(root: string): Promise<void> {
     await mkdir(cliRoot);
     await copyFile(
       join(appBundle, "Contents", "MacOS", "Integration"),
-      join(cliRoot, "Integration")
+      join(cliRoot, resolvePackagingNames(target).executable)
     );
-    await chmod(join(cliRoot, "Integration"), 0o755);
+    await chmod(join(cliRoot, resolvePackagingNames(target).executable), 0o755);
     const cliAsset = assetPath(root, target);
-    await createReleaseArchive("tar.gz", cliAsset, ["Integration"], cliRoot);
+    await createReleaseArchive("tar.gz", cliAsset, [resolvePackagingNames(target).executable], cliRoot);
     await verifyNative(target, cliAsset);
   }
 
