@@ -5,6 +5,7 @@ import {
   nativeArchitectureValues,
   nativeToolArchitectureValues,
   parsePackagingTarget,
+  resolvePackagingNames,
 } from "../scripts/release-packaging-target.ts";
 
 test("mainstream packaging accepts mobile and multi-architecture targets", () => {
@@ -90,4 +91,24 @@ test("native package architecture mappings cover every declared platform and arc
   }
   assert.deepEqual(nativeArchitectureValues("macos", "universal"), [16777223, 16777228]);
   assert.deepEqual(nativeToolArchitectureValues("oci", "multi"), ["linux/amd64", "linux/arm64"]);
+});
+
+test("all declared release formats preserve brand names and lowercase internal entries", () => {
+  for (const { properties } of releaseBuild.properties.builds.items.properties.packaging.oneOf) {
+    for (const arch of properties.arch.enum) {
+      for (const format of properties.format.enum) {
+        const type = properties.type.const;
+        const platform = properties.platform.const;
+        const names = resolvePackagingNames({ type, platform, arch, format, product: "Sample-App" });
+        const suffix = type === "installer" ? "-setup" : type === "cli" ? "-cli" : "";
+        const platformName = platform === "windows" ? "win" : platform;
+        assert.equal(names.productRoot, "Sample-App");
+        assert.equal(names.command, "sample-app");
+        assert.equal(names.executable, platform === "windows" ? "sample-app.exe" : "sample-app");
+        assert.equal(names.cli, platform === "windows" ? "sample-app.cmd" : "sample-app");
+        assert.equal(names.launcher, platform === "windows" ? "Sample-App.exe" : platform === "macos" ? "Sample-App.app" : "Sample-App");
+        assert.equal(names.archive, `Sample-App${suffix}-${platformName}-${arch}.${format}`);
+      }
+    }
+  }
 });
