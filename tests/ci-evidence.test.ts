@@ -1219,3 +1219,46 @@ test("dev CI wait verifies its own live snapshot and refuses a retargeted PR", a
     /explicit PR number/
   );
 });
+
+test("publication reuses exact merged main queue evidence, not unmerged or mismatched evidence", async () => {
+  const baseSha = "b".repeat(40);
+  const scope = {
+    repository: targetRepository,
+    targetBranch: "main",
+    headRef: `refs/heads/gh-readonly-queue/main/pr-7-${baseSha}`,
+    baseSha,
+    headSha: targetSha,
+  };
+  const response = evidenceStatus({ description: mergeGroupCiScopeDescription(scope) });
+  const pull = {
+    number: 7,
+    merge_commit_sha: targetSha,
+    merged_at: "2026-10-02T13:12:00Z",
+    base: { ref: "main", repo: { full_name: targetRepository } },
+  };
+  let pulls = [pull];
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path.endsWith("/status")) return response;
+      if (path.endsWith("/pulls")) return pulls;
+      if (path.includes("/git/commits/")) {
+        return { sha: targetSha, parents: [{ sha: baseSha }] };
+      }
+      return controlRun();
+    },
+  };
+  await requireVerifiedCiEvidence(reader, targetRepository, targetSha, noDelay);
+  for (const invalid of [
+    [],
+    [{ ...pull, merged_at: "" }],
+    [{ ...pull, merge_commit_sha: baseSha }],
+    [{ ...pull, number: 8 }],
+    [{ ...pull, base: { ...pull.base, ref: "dev" } }],
+  ]) {
+    pulls = invalid;
+    await assert.rejects(
+      requireVerifiedCiEvidence(reader, targetRepository, targetSha, noDelay),
+      /not produced by a successful Action Worker CI run/
+    );
+  }
+});

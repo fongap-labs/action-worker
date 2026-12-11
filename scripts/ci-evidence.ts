@@ -446,6 +446,50 @@ export function isVerifiedCiFailureRun(
   );
 }
 
+// A queue commit that actually landed on main may reuse its exact signed CI result.
+// Reconstruct the original scope from immutable commit ancestry and the merged PR,
+// rather than relying on a queue ref that GitHub deletes after merging.
+async function mergedMainQueueScope(
+  reader: JsonReader,
+  repository: string,
+  sha: string,
+  description: string
+): Promise<MergeGroupCiScope | undefined> {
+  if (!repositoryPattern.test(repository) || !/^[0-9a-f]{40}$/.test(sha)) return undefined;
+  const prefix = `repos/${repository}`;
+  const commit = await reader.get(`${prefix}/git/commits/${sha}`);
+  if (!isJsonRecord(commit) || commit.sha !== sha || !Array.isArray(commit.parents)) {
+    return undefined;
+  }
+  const baseSha = getJsonString(commit.parents[0], "sha");
+  if (!/^[0-9a-f]{40}$/.test(baseSha) || baseSha === sha) return undefined;
+  const pulls = await reader.get(`${prefix}/commits/${sha}/pulls`);
+  if (!Array.isArray(pulls)) return undefined;
+  for (const pull of pulls) {
+    if (
+      !isJsonRecord(pull) ||
+      pull.merge_commit_sha !== sha ||
+      !getJsonString(pull, "merged_at") ||
+      !isJsonRecord(pull.base) ||
+      pull.base.ref !== "main" ||
+      getJsonString(pull.base.repo, "full_name") !== repository ||
+      !Number.isSafeInteger(pull.number) ||
+      Number(pull.number) < 1
+    ) {
+      continue;
+    }
+    const scope = {
+      repository,
+      targetBranch: "main",
+      headRef: `refs/heads/gh-readonly-queue/main/pr-${pull.number}-${baseSha}`,
+      baseSha,
+      headSha: sha,
+    };
+    if (mergeGroupCiScopeDescription(scope) === description) return scope;
+  }
+  return undefined;
+}
+
 /** Wait for a verified successful CI Evidence on a commit; fail closed when it never appears. */
 export async function requireVerifiedCiEvidence(
   reader: JsonReader,
@@ -464,11 +508,19 @@ export async function requireVerifiedCiEvidence(
     const state = getJsonString(latest, "state");
     const runUrl = getJsonString(latest, "target_url");
     if (state === "success") {
+      const description = originalStatusDescription(latest);
+      const queueScope =
+        !options.expectedPrScope &&
+        !options.expectedMergeGroupScope &&
+        description.startsWith("queue-v1=")
+          ? await mergedMainQueueScope(reader, repository, sha, description)
+          : undefined;
       if (
         await hasVerifiedCiEvidence(reader, response, {
           ...options,
           targetRepository: repository,
           targetSha: sha,
+          expectedMergeGroupScope: options.expectedMergeGroupScope ?? queueScope,
         })
       )
         return;
