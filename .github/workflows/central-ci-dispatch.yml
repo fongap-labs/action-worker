@@ -408,7 +408,7 @@ jobs:
 
       - name: Mint CI lease status token
         id: lease_status_app
-        if: github.event.action == 'run-central-ci-ref' && steps.ref_facts.outputs.should_run == 'true'
+        if: (github.event.action == 'run-central-ci-ref' && steps.ref_facts.outputs.should_run == 'true') || (github.event.action == 'run-central-ci-merge-group' && steps.queue_facts.outputs.should_run == 'true')
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -437,6 +437,30 @@ jobs:
           }
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending \
             "CI Evidence" "Central CI running; awaiting test verdict" "$RUN_URL"
+
+      # Intake reserves a short lease on the queued commit. Transfer it to this run so later
+      # intakes see an active verdict job instead of dispatching the same commit again.
+      - name: Attach queued commit CI lease to active Central CI run
+        if: github.event.action == 'run-central-ci-merge-group' && steps.queue_facts.outputs.should_run == 'true'
+        env:
+          AW_STATUS_API_TOKEN: ${{ steps.lease_status_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          REPOSITORY: ${{ steps.queue_facts.outputs.repository }}
+          HEAD_SHA: ${{ steps.queue_facts.outputs.head_sha }}
+          TARGET_BRANCH: ${{ steps.queue_facts.outputs.target_branch }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Cannot attach Central CI lease to an invalid head SHA." >&2
+            exit 65
+          }
+          context="CI Evidence"
+          if [[ "$TARGET_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
+          if [[ "$TARGET_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
+          node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending \
+            "$context" "Central CI running; awaiting test verdict" "$RUN_URL"
 
       # On PR dispatch the first governance run can now finish while CI
       # continues. Transfer the pending lease to the real Central CI run.
