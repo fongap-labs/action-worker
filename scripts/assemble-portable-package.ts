@@ -72,13 +72,18 @@ export async function assemblePortable(
       for (const expected of [names.executable, names.cli]) {
         const matches = files.filter((file) => file.toLowerCase() === expected.toLowerCase());
         if (expected === names.cli && matches.length === 0) continue;
-        if (matches.length !== 1 || !(await lstat(join(stagedApp, matches[0]))).isFile()) {
+        const actual = matches[0];
+        if (
+          matches.length !== 1 ||
+          actual === undefined ||
+          !(await lstat(join(stagedApp, actual))).isFile()
+        ) {
           throw new CliError("Missing or ambiguous portable application entry.", 65);
         }
-        if (matches[0] !== expected) {
+        if (actual !== expected) {
           await mkdir(join(stagedApp, ".entry-rename"));
           const intermediate = join(stagedApp, ".entry-rename", expected);
-          await rename(join(stagedApp, matches[0]), intermediate);
+          await rename(join(stagedApp, actual), intermediate);
           await rename(intermediate, join(stagedApp, expected));
           await rm(join(stagedApp, ".entry-rename"), { recursive: true });
         }
