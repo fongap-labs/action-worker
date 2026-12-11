@@ -1,4 +1,9 @@
-import { type PrCiScope, prCiScopeDescription } from "./ci-scope-receipt.ts";
+import {
+  type MergeGroupCiScope,
+  mergeGroupCiScopeDescription,
+  type PrCiScope,
+  prCiScopeDescription,
+} from "./ci-scope-receipt.ts";
 import {
   getJsonArray,
   getJsonNumber,
@@ -105,6 +110,8 @@ export type VerifiedCiEvidenceOptions = {
   targetRepository?: string;
   targetSha?: string;
   expectedPrScope?: PrCiScope;
+  /** Set only by a caller that has itself verified the live queue ref and combined commit. */
+  expectedMergeGroupScope?: MergeGroupCiScope;
   approvedStatusFingerprint?: string;
   workflowPaths?: readonly string[];
   runAttempts?: number;
@@ -250,12 +257,29 @@ export async function hasVerifiedControlStatus(
     trace("ci-not-run", { context });
     return false;
   }
-  // Queue evidence proves only a combined queue commit; it never stands in for branch or PR CI.
-  if (originalStatusDescription(status).startsWith("queue-v1=")) {
+  const queueScope = options.expectedMergeGroupScope;
+  if (queueScope) {
+    // Queue evidence counts only for the exact combined commit the caller verified as queued.
+    if (
+      options.expectedPrScope ||
+      context !== gateContextsForBranch(gateContract, queueScope.targetBranch).ci_evidence ||
+      queueScope.repository.toLowerCase() !== targetRepository.toLowerCase() ||
+      queueScope.headSha !== targetSha ||
+      originalStatusDescription(status) !== mergeGroupCiScopeDescription(queueScope)
+    ) {
+      trace("merge-group-scope-mismatch", { context });
+      return false;
+    }
+  } else if (originalStatusDescription(status).startsWith("queue-v1=")) {
+    // Queue evidence proves only a combined queue commit; it never stands in for branch or PR CI.
     trace("merge-group-scope", { context });
     return false;
   }
-  if ([devCiEvidenceContext, nextCiEvidenceContext].includes(context) && !options.expectedPrScope) {
+  if (
+    [devCiEvidenceContext, nextCiEvidenceContext].includes(context) &&
+    !options.expectedPrScope &&
+    !queueScope
+  ) {
     trace("pr-scope-mismatch", { context });
     return false;
   }

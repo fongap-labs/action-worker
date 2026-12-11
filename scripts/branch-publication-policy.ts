@@ -53,7 +53,8 @@ export function devMergeQueueRule(
     parameters.max_entries_to_merge !== 1 ||
     parameters.min_entries_to_merge !== 1 ||
     parameters.min_entries_to_merge_wait_minutes !== 0 ||
-    parameters.check_response_timeout_minutes !== 5
+    // Queue CI is found by central intake, so the window must cover one intake cycle plus CI.
+    parameters.check_response_timeout_minutes !== 30
   ) {
     throw new CliError("Merge queue policy requires single-PR squash and bounded checks.", 65);
   }

@@ -428,7 +428,8 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # A dev transfer may wait through the 30-minute queue validation window.
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
