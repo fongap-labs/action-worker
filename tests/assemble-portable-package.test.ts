@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ test("portable assembly creates an isolated layout and refuses to overwrite user
     await writeFile(join(app, "Example.EXE"), "program");
     await writeFile(join(other, "LICENSE"), "license");
     await writeFile(launcher, "fixture");
+    await writeFile(join(other, "SHA256SUMS.txt"), "stale  App/Example.EXE\n");
     const target = {
       type: "portable",
       platform: "windows",
@@ -36,6 +38,13 @@ test("portable assembly creates an isolated layout and refuses to overwrite user
     assert.deepEqual(await readdir(join(output, "Example", "Data")), []);
     assert.deepEqual(await readdir(join(output, "Example", "App")), ["example.exe"]);
     assert.equal(await readFile(join(output, "Example", "App", "example.exe"), "utf8"), "program");
+    const manifest = await readFile(join(output, "Example", "Other", "SHA256SUMS.txt"), "utf8");
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+    assert.deepEqual(manifest.trimEnd().split("\n").sort(), [
+      `${hash("program")}  App/example.exe`,
+      `${hash("fixture")}  Example.exe`,
+      `${hash("license")}  Other/LICENSE`,
+    ].sort());
     await writeFile(join(output, "Example", "Data", "settings"), "user");
     await assert.rejects(() => assemblePortable(target, inputs));
     assert.equal(await readFile(join(output, "Example", "Data", "settings"), "utf8"), "user");

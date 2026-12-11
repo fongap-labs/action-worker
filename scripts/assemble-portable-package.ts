@@ -1,4 +1,6 @@
-import { cp, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { cp, lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
@@ -15,6 +17,34 @@ async function assertRegularTree(path: string): Promise<void> {
       65
     );
   }
+}
+
+async function refreshPortableChecksums(root: string): Promise<void> {
+  const manifest = join(root, "Other", "SHA256SUMS.txt");
+  try {
+    if (!(await lstat(manifest)).isFile()) {
+      throw new CliError("Portable checksum manifest must be a regular file.", 65);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  const entries: string[] = [];
+  async function visit(directory: string): Promise<void> {
+    for (const name of (await readdir(directory)).sort()) {
+      const path = join(directory, name);
+      if (path === manifest || path === join(root, "Data")) continue;
+      if ((await lstat(path)).isDirectory()) {
+        await visit(path);
+      } else {
+        const hash = createHash("sha256");
+        for await (const chunk of createReadStream(path)) hash.update(chunk);
+        entries.push(`${hash.digest("hex")}  ${relative(root, path).split(sep).join("/")}`);
+      }
+    }
+  }
+  await visit(root);
+  await writeFile(manifest, `${entries.join("\n")}\n`, "utf8");
 }
 
 function isWithin(parent: string, child: string): boolean {
@@ -100,6 +130,7 @@ export async function assemblePortable(
       errorOnExist: true,
       force: false,
     });
+    await refreshPortableChecksums(productRoot);
   } catch (error) {
     await rm(output, { recursive: true, force: true });
     throw error;
