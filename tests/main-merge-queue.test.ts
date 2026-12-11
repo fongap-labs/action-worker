@@ -13,7 +13,7 @@ const grants = (
 ).grants;
 const control = "fongap-labs/action-worker";
 
-test("main merge queue follows the explicit capability and skips dev-enabled repositories", () => {
+test("main merge queue follows the explicit capability for every main writer", () => {
   const pilot = {
     ...grants,
     "fongap-labs/example": ["pr", "merge-queue"],
@@ -21,7 +21,7 @@ test("main merge queue follows the explicit capability and skips dev-enabled rep
   };
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", "main", pilot)?.type, "merge_queue");
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", "dev", pilot), undefined);
-  assert.equal(mergeQueueRule(policy, "fongap-labs/dev-example", "main", pilot), undefined);
+  assert.ok(mergeQueueRule(policy, "fongap-labs/dev-example", "main", pilot));
   assert.ok(mergeQueueRule(policy, "fongap-labs/dev-example", "dev", pilot));
   assert.equal(mergeQueueRule(policy, "fongap-labs/plugins", "main", pilot), undefined);
   assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", "dev", pilot));
@@ -58,4 +58,16 @@ test("queued main merges publish the gate only through the verified executor", (
   assert.match(job, /timeout-minutes: 40/);
   assert.match(job, /AW_STATUS_API_TOKEN: \$\{\{ steps\.queue_status_app\.outputs\.token \}\}/);
   assert.match(job, /AW_DISPATCH_API_TOKEN: \$\{\{ steps\.wake_app\.outputs\.token \}\}/);
+});
+
+test("authorized transfers enter the target queue and keep the released tip gate", () => {
+  const source = readFileSync("scripts/branch-transfer-execution.ts", "utf8");
+  assert.match(source, /targetQueue\n\s+\? await executeVerifiedQueue\(/);
+  assert.match(source, /!targetQueue &&/);
+  assert.match(source, /sha !== scope\.mergeSha && sha !== writeSha/);
+  assert.doesNotMatch(source, /scope\.targetBranch === "dev"\n\s+\? await executeVerifiedQueue/);
+  const workflow = readFileSync(".github/workflows/authorize-branch-transfer.yml", "utf8");
+  const job = workflow.slice(workflow.indexOf("\n  transfer-execute:\n"));
+  assert.match(job, /AW_DISPATCH_API_TOKEN: \$\{\{ steps\.wake_app\.outputs\.token \}\}/);
+  assert.match(job, /timeout-minutes: 40/);
 });

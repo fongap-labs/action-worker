@@ -355,7 +355,8 @@ test("only approved entry, diagnostics and private operations expose manual disp
       assert.equal(writer.if, "inputs.confirm && inputs.operation == 'initialize-dev'");
       assert.equal(writer.uses, "./.github/actions/mint-app-token");
       assert.equal(writer.with?.repositories, "${{ steps.api_scope.outputs.repository_name }}");
-      assert.equal(source.match(/permission-contents: write/g)?.length, 3);
+      // The fourth contents writer is the control-repository intake wake token.
+      assert.equal(source.match(/permission-contents: write/g)?.length, 4);
       assert.doesNotMatch(source, /name: branch-transfer/);
       const execute = workflow.jobs?.["transfer-execute"] as Job & {
         environment?: { name: string; deployment: boolean };
@@ -373,10 +374,16 @@ test("only approved entry, diagnostics and private operations expose manual disp
       const transferWriters = (execute.steps ?? []).filter(
         (step) => step.with?.["permission-contents"] === "write"
       );
-      assert.equal(transferWriters.length, 1);
-      assert.equal(transferWriters[0]?.id, "transfer_writer");
+      assert.deepEqual(
+        transferWriters.map((step) => step.id),
+        ["transfer_writer", "wake_app"]
+      );
       assert.equal(transferWriters[0]?.with?.["permission-pull-requests"], "write");
       assert.equal(transferWriters[0]?.with?.["permission-workflows"], undefined);
+      const wakeWriter = transferWriters[1];
+      assert.equal(wakeWriter?.with?.repositories, "${{ github.event.repository.name }}");
+      assert.equal(wakeWriter?.with?.["permission-pull-requests"], undefined);
+      assert.equal(wakeWriter?.with?.["permission-workflows"], undefined);
       assert.match(source, /if: inputs.confirm/);
       assert.match(source, /scripts\/authorize-branch-operation\.ts verify/);
       assert.match(source, /scripts\/authorize-branch-operation\.ts approve/);

@@ -405,11 +405,11 @@ async function main(): Promise<void> {
     );
   }
   const isPrivateBootstrap = repo.private === true;
-  const queue = devMergeQueueRule(policy, repository);
-  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap, {
+  const queues = {
     main: mergeQueueRule(policy, repository, "main"),
-    dev: queue,
-  });
+    dev: devMergeQueueRule(policy, repository),
+  };
+  await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap, queues);
   const originalPr = stagingRef ? Number(process.env.TRANSFER_ORIGINAL_PR ?? "") : prNumber;
   const originalHead = stagingRef ? (process.env.TRANSFER_ORIGINAL_HEAD ?? "") : headSha;
   const originalSnapshot = stagingRef ? (process.env.TRANSFER_ORIGINAL_SNAPSHOT ?? "") : snapshot;
@@ -678,6 +678,11 @@ async function main(): Promise<void> {
   };
   const current = await requireCurrent();
   const signedSnapshots = new Set([scope.mergeSha, current.mergeSha]);
+  // Native queues are per branch; a target without one keeps the guarded direct squash.
+  const targetQueue =
+    scope.targetBranch === "main" || scope.targetBranch === "dev"
+      ? queues[scope.targetBranch]
+      : undefined;
   let writeSha = "";
   let hasIssuedReceipt = false;
   try {
@@ -699,44 +704,43 @@ async function main(): Promise<void> {
       await publish(latest.mergeSha, gateContext, "success", snapshot);
     }
     try {
-      const result =
-        queue && scope.targetBranch === "dev"
-          ? await executeVerifiedQueue(
-              reader,
-              latest,
-              mergeToken,
-              async () => {
-                const current = await requireCurrent();
-                const gate = latestCiStatus(
-                  await reader.get(`repos/${repository}/commits/${headSha}/status`),
-                  gateContext
-                );
-                if (
-                  gate?.state !== "success" ||
-                  !hasValidStatusAttestation(gate, {
-                    repository,
-                    sha: headSha,
-                    context: gateContext,
-                  }) ||
-                  statusRunAttempt(gate) !== 1 ||
-                  getJsonString(gate, "target_url") !== runUrl ||
-                  originalStatusDescription(gate) !== snapshot
-                ) {
-                  throw new CliError("Transfer queue requires the current signed head gate.", 75);
-                }
-                return current;
-              },
-              async (sha) => {
-                signedSnapshots.add(sha);
-                await publish(sha, gateContext, "success", snapshot);
+      const result = targetQueue
+        ? await executeVerifiedQueue(
+            reader,
+            latest,
+            mergeToken,
+            async () => {
+              const current = await requireCurrent();
+              const gate = latestCiStatus(
+                await reader.get(`repos/${repository}/commits/${headSha}/status`),
+                gateContext
+              );
+              if (
+                gate?.state !== "success" ||
+                !hasValidStatusAttestation(gate, {
+                  repository,
+                  sha: headSha,
+                  context: gateContext,
+                }) ||
+                statusRunAttempt(gate) !== 1 ||
+                getJsonString(gate, "target_url") !== runUrl ||
+                originalStatusDescription(gate) !== snapshot
+              ) {
+                throw new CliError("Transfer queue requires the current signed head gate.", 75);
               }
-            )
-          : await squashManagedPull(repository, prNumber, headSha, mergeToken);
+              return current;
+            },
+            async (sha) => {
+              signedSnapshots.add(sha);
+              await publish(sha, gateContext, "success", snapshot);
+            }
+          )
+        : await squashManagedPull(repository, prNumber, headSha, mergeToken);
       writeSha = result.sha;
     } catch (error) {
       const after = await reader.get(pullPath);
       if (
-        !(queue && scope.targetBranch === "dev") &&
+        !targetQueue &&
         isJsonRecord(after) &&
         after.merged === true &&
         getJsonString(after.head, "sha") === headSha
@@ -766,7 +770,8 @@ async function main(): Promise<void> {
       await closeHeadGate();
     } finally {
       for (const sha of signedSnapshots) {
-        if (!hasIssuedReceipt || sha !== scope.mergeSha) {
+        // A queued write makes the combined commit the target tip; its released gate stays.
+        if (!hasIssuedReceipt || (sha !== scope.mergeSha && sha !== writeSha)) {
           await publish(sha, gateContext, "failure", snapshot);
         }
       }
