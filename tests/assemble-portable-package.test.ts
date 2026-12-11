@@ -40,11 +40,14 @@ test("portable assembly creates an isolated layout and refuses to overwrite user
     assert.equal(await readFile(join(output, "Example", "App", "example.exe"), "utf8"), "program");
     const manifest = await readFile(join(output, "Example", "Other", "SHA256SUMS.txt"), "utf8");
     const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-    assert.deepEqual(manifest.trimEnd().split("\n").sort(), [
-      `${hash("program")}  App/example.exe`,
-      `${hash("fixture")}  Example.exe`,
-      `${hash("license")}  Other/LICENSE`,
-    ].sort());
+    assert.deepEqual(
+      manifest.trimEnd().split("\n").sort(),
+      [
+        `${hash("program")}  App/example.exe`,
+        `${hash("fixture")}  Example.exe`,
+        `${hash("license")}  Other/LICENSE`,
+      ].sort()
+    );
     await writeFile(join(output, "Example", "Data", "settings"), "user");
     await assert.rejects(() => assemblePortable(target, inputs));
     assert.equal(await readFile(join(output, "Example", "Data", "settings"), "utf8"), "user");
