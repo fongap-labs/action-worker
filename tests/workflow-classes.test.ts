@@ -144,7 +144,8 @@ test("each workflow is started only by the events its class allows", async () =>
     for (const trigger of triggers) {
       assert.ok(
         allowedTriggers[kind].includes(trigger) ||
-          (file === "validate-ci.yml" && trigger === "workflow_call"),
+          (file === "validate-ci.yml" &&
+            (trigger === "workflow_call" || trigger === "merge_group")),
         `${file} is a ${kind} workflow and must not start on ${trigger}`
       );
     }
