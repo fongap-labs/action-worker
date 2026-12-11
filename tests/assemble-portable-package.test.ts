@@ -14,7 +14,7 @@ test("portable assembly creates an isolated layout and refuses to overwrite user
     const output = join(root, "output");
     await mkdir(app);
     await mkdir(other);
-    await writeFile(join(app, "program"), "program");
+    await writeFile(join(app, "Example.EXE"), "program");
     await writeFile(join(other, "LICENSE"), "license");
     await writeFile(launcher, "fixture");
     const target = {
@@ -34,7 +34,8 @@ test("portable assembly creates an isolated layout and refuses to overwrite user
       "Other",
     ]);
     assert.deepEqual(await readdir(join(output, "Example", "Data")), []);
-    assert.equal(await readFile(join(output, "Example", "App", "program"), "utf8"), "program");
+    assert.deepEqual(await readdir(join(output, "Example", "App")), ["example.exe"]);
+    assert.equal(await readFile(join(output, "Example", "App", "example.exe"), "utf8"), "program");
     await writeFile(join(output, "Example", "Data", "settings"), "user");
     await assert.rejects(() => assemblePortable(target, inputs));
     assert.equal(await readFile(join(output, "Example", "Data", "settings"), "utf8"), "user");
