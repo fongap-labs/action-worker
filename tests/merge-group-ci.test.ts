@@ -232,6 +232,11 @@ test("central CI validates a merge group without release, deploy or PR evidence 
   );
   assert.match(finalize, /no verdict for the stale queue commit\./);
   assert.match(finalize, /gate="validate-merge-dev"/);
+  // Only the dev merge executor may release a green dev queue gate with its merge receipt.
+  assert.match(
+    finalize,
+    /if \[\[ "\$AW_CI_SCOPE_BRANCH" == "dev" && "\$state" == "success" \]\]; then\n\s+echo "Dev queue gate is left to the dev merge executor\."\n\s+else\n\s+node scripts\/write-commit-status\.ts "\$REPOSITORY" "\$HEAD_SHA" "\$state" \\\n\s+"\$gate"/
+  );
   for (const name of [
     "Classify failed CI evidence",
     "Dispatch asynchronous CI follow-ups",
