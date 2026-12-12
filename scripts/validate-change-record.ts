@@ -12,6 +12,7 @@ import { containsHan } from "./contains-han-characters.ts";
 import { assertEnglishText } from "./detect-natural-language.ts";
 import { validateAgentGuideChange } from "./generate-agent-guide.ts";
 import { isJsonRecord } from "./github-api.ts";
+import { readSharedChangeSet } from "./prepare-change-set.ts";
 import {
   appendLines,
   CliError,
@@ -20,6 +21,7 @@ import {
   readJson,
   runText,
 } from "./runtime-command.ts";
+import { shouldUseTrustedChangeSet } from "./trusted-change-set.ts";
 
 type ChangeRecord = {
   schema_version: "1";
@@ -410,7 +412,8 @@ export async function validateChange(
   head: string,
   root: string,
   policyDir: string,
-  isAuthorizedTransfer = false
+  isAuthorizedTransfer = false,
+  sharedPaths?: readonly string[]
 ): Promise<ChangeRecord> {
   const value = await readJson(join(policyDir, "release.json"));
   if (!isJsonRecord(value) || typeof value.changelog_file !== "string") {
@@ -437,12 +440,12 @@ export async function validateChange(
     throw new CliError(`::error::Unsupported change type: ${changeType}.`, 64);
   }
   const changelogFile = value.changelog_file;
-  const changedText = await runText(
-    "git",
-    ["diff", "--name-only", "--diff-filter=ACMRD", base, head],
-    { cwd: root }
-  );
-  const changedPaths = changedText.split(/\r?\n/).filter(Boolean);
+  const changedText = sharedPaths
+    ? undefined
+    : await runText("git", ["diff", "--name-only", "--diff-filter=ACMRD", base, head], {
+        cwd: root,
+      });
+  const changedPaths = [...(sharedPaths ?? changedText?.split(/\r?\n/).filter(Boolean) ?? [])];
   // Release PRs promote [Unreleased] into one verified version section.
   if (changeType === "chore" && scope === "release") {
     await assertReleasePullRequest(value, root, base, changedPaths);
@@ -600,7 +603,20 @@ async function main(): Promise<void> {
     const body = bodyPath ? await readFile(bodyPath, "utf8") : (process.env.PR_BODY ?? "");
     validatePullRequestBody(body);
   }
-  const record = await validateChange(title, base, head, root, policyDir, isAuthorizedTransfer);
+  const sharedPath = process.env.AW_SHARED_CHANGE_SET;
+  const shared =
+    sharedPath && shouldUseTrustedChangeSet(base)
+      ? await readSharedChangeSet(sharedPath)
+      : undefined;
+  const record = await validateChange(
+    title,
+    base,
+    head,
+    root,
+    policyDir,
+    isAuthorizedTransfer,
+    shared?.acmrd_paths
+  );
   const repository = process.env.AW_VALIDATED_REPOSITORY;
   if (repository && repository !== "fongap-labs/action-worker") {
     await validateAgentGuideChange(

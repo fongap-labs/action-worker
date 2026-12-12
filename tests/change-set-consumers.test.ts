@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import { listChangeSet } from "../scripts/detect-pr-context.ts";
+import { readSharedChangeSet } from "../scripts/prepare-change-set.ts";
+import { validateEngineeringDiff } from "../scripts/validate-engineering-language.ts";
+
+const prepare = resolve("scripts/prepare-change-set.ts");
+
+async function fixture(): Promise<{ root: string; base: string; head: string }> {
+  const root = await mkdtemp(join(tmpdir(), "aw-shared-consumer-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "CI Test");
+  git("config", "user.email", "ci-test");
+  await writeFile(join(root, "README.md"), "# Fixture\n", "utf8");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  await writeFile(join(root, "README.md"), "# Fixture\n\nMore text.\n", "utf8");
+  await writeFile(join(root, "notes.txt"), "value\n", "utf8");
+  git("add", ".");
+  git("commit", "-qm", "change");
+  return { root, base, head: git("rev-parse", "HEAD") };
+}
+
+test("prepared change set is valid and reuses the authority result", async () => {
+  const { root, base, head } = await fixture();
+  try {
+    const outputPath = join(root, "shared.json");
+    const run = spawnSync(process.execPath, [prepare, base, head, root, outputPath], {
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const shared = await readSharedChangeSet(outputPath);
+    const expected = (await listChangeSet(base, head, root)).map((entry) => entry.path);
+    assert.deepEqual(shared.changed_files, expected);
+    assert.deepEqual(shared.acmrd_paths, expected);
+    assert.deepEqual(shared.acmr_paths, ["README.md", "notes.txt"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("engineering diff result is identical with and without the shared change set", async () => {
+  const { root, base, head } = await fixture();
+  try {
+    const shared = {
+      changed_files: (await listChangeSet(base, head, root)).map((entry) => entry.path),
+      acmr_paths: ["README.md", "notes.txt"],
+      acr_paths: ["notes.txt"],
+      acmrd_paths: ["README.md", "notes.txt"],
+    };
+    const direct = await validateEngineeringDiff(base, head, root);
+    const reused = await validateEngineeringDiff(base, head, root, undefined, shared.changed_files);
+    assert.deepEqual(reused, direct);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("shared change set input rejects escaping paths", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aw-shared-input-"));
+  try {
+    const path = join(root, "shared.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        changed_files: ["../escape"],
+        acmr_paths: [],
+        acr_paths: [],
+        acmrd_paths: [],
+      })
+    );
+    await assert.rejects(readSharedChangeSet(path), /Invalid trusted change set field/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
