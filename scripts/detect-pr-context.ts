@@ -46,7 +46,8 @@ export type ChangeStatus = "A" | "C" | "D" | "M" | "R" | "T";
 export type ChangeEntry = { path: string; status: ChangeStatus };
 
 export function parseChangeSet(raw: string): ChangeEntry[] {
-  const fields = raw.split("\0").filter(Boolean);
+  const fields = raw.split("\0");
+  if (fields.at(-1) === "") fields.pop();
   const entries: ChangeEntry[] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const status = fields[index] ?? "";

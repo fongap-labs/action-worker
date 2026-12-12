@@ -99,13 +99,11 @@ pub fn is_repository_name(value: &str) -> bool {
 
 pub fn is_safe_relative_path(value: &str) -> bool {
     let bytes = value.as_bytes();
-    let has_drive = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
     !value.is_empty()
         && value.encode_utf16().count() <= 512
         && !value.starts_with('/')
+        && !value.starts_with('\\')
         && !has_drive
         && !value.split(['/', '\\']).any(|part| part == "..")
 }
@@ -121,7 +119,10 @@ pub struct ChangeEntry {
 /// Only single-letter statuses and non-empty paths are accepted; malformed
 /// fields are skipped so an unexpected git output cannot forge an entry.
 pub fn parse_change_set(raw: &str) -> Vec<ChangeEntry> {
-    let fields: Vec<&str> = raw.split('\0').filter(|field| !field.is_empty()).collect();
+    let mut fields: Vec<&str> = raw.split('\0').collect();
+    if fields.last() == Some(&"") {
+        fields.pop();
+    }
     let mut entries = Vec::new();
     for pair in fields.as_chunks::<2>().0 {
         let status = pair[0];
