@@ -89,7 +89,7 @@ test("bootstrap bases do not reuse the shared change set", () => {
 test("trusted change set rejects escaping paths", () => {
   assert.throws(
     () => trustedAcmrPaths({ acmr_paths: ["../outside"] }),
-    /Invalid trusted change set path/
+    /Invalid trusted change set field: acmr_paths/
   );
   assert.throws(() => trustedAcmrPaths({ changed_files: ["a.txt"] }), /Invalid trusted change set/);
 });

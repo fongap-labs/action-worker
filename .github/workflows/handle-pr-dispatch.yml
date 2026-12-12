@@ -421,6 +421,7 @@ jobs:
         env:
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          AW_CONTEXT_CHANGE_SET: /tmp/pr-context.json
         working-directory: target
         run: node "$GITHUB_WORKSPACE/scripts/validate-naming-rules.ts" "$BASE_SHA" "$HEAD_SHA"
 

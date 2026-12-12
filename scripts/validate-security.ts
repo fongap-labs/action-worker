@@ -12,8 +12,14 @@ import {
 import {
   resolveEngineeringDiffBase,
   type SourceImportBaseline,
-  sourceImportBaselineForBase,
 } from "./source-import-baselines.ts";
+import {
+  readTrustedChangeSet,
+  shouldUseTrustedChangeSet,
+  trustedPaths,
+} from "./trusted-change-set.ts";
+
+export { shouldUseTrustedChangeSet } from "./trusted-change-set.ts";
 
 type NamedPattern = {
   name: string;
@@ -160,31 +166,11 @@ function artifactContextAllowlist(value: unknown, rules: Set<string>): ArtifactC
 }
 
 export function trustedAcmrPaths(value: unknown): string[] {
-  if (!isJsonRecord(value) || !Array.isArray(value.acmr_paths)) {
-    throw new CliError("::error::Invalid trusted change set.", 65);
-  }
-  const paths = value.acmr_paths;
-  const isSafe = (item: unknown): item is string =>
-    typeof item === "string" &&
-    item.length > 0 &&
-    item.length <= 512 &&
-    !item.startsWith("/") &&
-    !/^[A-Za-z]:[\\/]/.test(item) &&
-    !item.split(/[\\/]+/).includes("..");
-  if (!paths.every(isSafe)) {
-    throw new CliError("::error::Invalid trusted change set path.", 65);
-  }
-  return [...new Set(paths)].sort();
+  return trustedPaths(value, "acmr_paths");
 }
 
-export async function readTrustedAcmrPaths(path: string): Promise<string[]> {
-  return trustedAcmrPaths(await readJson(path));
-}
-
-// Bootstrap PRs compare against a pinned upstream commit. The shared context is
-// computed from the original base, so its paths must not be reused for that range.
-export function shouldUseTrustedChangeSet(base: string): boolean {
-  return !sourceImportBaselineForBase(base);
+async function readTrustedAcmrPaths(path: string): Promise<string[]> {
+  return (await readTrustedChangeSet(path)).acmr_paths;
 }
 
 export function workflowContentHash(content: string): string {
