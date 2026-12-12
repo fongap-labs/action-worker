@@ -9,6 +9,9 @@ import {
   changeAreaForPath,
   detectContext,
   listChangedFiles,
+  listChangeSet,
+  parseChangeSet,
+  pathsForStatuses,
   projectTypeForPath,
 } from "../scripts/detect-pr-context.ts";
 
@@ -42,6 +45,46 @@ test("deleted and moved workflow files remain part of PR context", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("change set keeps per-path status in one authoritative diff", async () => {
+  const root = await mkdtemp(join(tmpdir(), "action-worker-change-set-"));
+  try {
+    await exec("git", ["init", "-q"], { cwd: root });
+    await exec("git", ["config", "user.email", "local-test"], { cwd: root });
+    await exec("git", ["config", "user.name", "Test"], { cwd: root });
+    await writeFile(join(root, "modified.txt"), "base\n", "utf8");
+    await writeFile(join(root, "deleted.txt"), "base\n", "utf8");
+    await exec("git", ["add", "."], { cwd: root });
+    await exec("git", ["commit", "-qm", "base"], { cwd: root });
+    const { stdout: base } = await exec("git", ["rev-parse", "HEAD"], { cwd: root });
+
+    await writeFile(join(root, "modified.txt"), "head\n", "utf8");
+    await writeFile(join(root, "added.txt"), "head\n", "utf8");
+    await rm(join(root, "deleted.txt"));
+    await exec("git", ["add", "-A"], { cwd: root });
+    await exec("git", ["commit", "-qm", "change"], { cwd: root });
+    const { stdout: head } = await exec("git", ["rev-parse", "HEAD"], { cwd: root });
+
+    const entries = await listChangeSet(base.trim(), head.trim(), root);
+    assert.deepEqual(entries.map((entry) => entry.status).sort(), ["A", "D", "M"]);
+    assert.deepEqual(pathsForStatuses(entries, ["A", "C", "M", "R"]).sort(), [
+      "added.txt",
+      "modified.txt",
+    ]);
+    assert.deepEqual(
+      pathsForStatuses(entries, ["A", "C", "D", "M", "R", "T"]).sort(),
+      (await listChangedFiles(base.trim(), head.trim(), root)).sort()
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("change set parser ignores malformed fields", () => {
+  assert.deepEqual(parseChangeSet("M\0a.txt\0UNKNOWN\0b.txt\0\0"), [
+    { path: "a.txt", status: "M" },
+  ]);
 });
 
 test("project type detection follows changed monorepo paths before root manifests", async () => {
