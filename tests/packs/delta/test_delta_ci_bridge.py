@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from kit_target import target_root
 
 
@@ -126,6 +128,7 @@ def test_execution_manifest_preserves_trusted_ci_shards() -> None:
     }
 
 
+@pytest.mark.main_layout
 def test_windows_ci_builds_and_relocates_the_portable_layout() -> None:
     source = (PACK_ROOT / "windows-desktop-ci.ps1").read_text(encoding="utf-8")
     assert PRODUCT_ROOT.joinpath(".nvmrc").read_text(encoding="utf-8").strip() == "22"

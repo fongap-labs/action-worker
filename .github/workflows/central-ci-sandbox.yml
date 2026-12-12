@@ -319,6 +319,7 @@ jobs:
           CENTRAL_CI_HEAD_SHA: ${{ inputs.head_sha }}
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           CENTRAL_CI_SHARD: ${{ inputs.shard }}
+          CENTRAL_CI_TARGET_BRANCH: ${{ inputs.target_branch }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
           TARGET_PRIVATE: ${{ inputs.is_private }}
         shell: bash
@@ -691,6 +692,7 @@ jobs:
           CENTRAL_CI_BASE_SHA: ${{ inputs.base_sha }}
           CENTRAL_CI_HEAD_SHA: ${{ inputs.head_sha }}
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
+          CENTRAL_CI_TARGET_BRANCH: ${{ inputs.target_branch }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
           TARGET_PRIVATE: ${{ inputs.is_private }}
         shell: pwsh

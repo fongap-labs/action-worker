@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from kit_target import target_root
+
+pytestmark = pytest.mark.main_layout
 
 
 def test_goal_progress_guard_stops_three_identical_rounds() -> None:

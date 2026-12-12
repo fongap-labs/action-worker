@@ -4,7 +4,11 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from kit_target import target_root
+
+pytestmark = pytest.mark.main_layout
 
 
 def test_todo_projection_survives_turns_and_session_restore(tmp_path: Path) -> None:

@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from kit_target import target_root
+
+pytestmark = pytest.mark.main_layout
 
 
 def test_repository_reference_scanner_preserves_history_and_trusted_pins() -> None:

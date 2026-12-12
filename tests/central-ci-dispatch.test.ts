@@ -108,6 +108,19 @@ test("finalization waits for every Linux shard", () => {
   assert.match(workflow, /if node scripts\/ci-required-jobs\.ts "\$LINUX_RESULT"/);
 });
 
+test("both platform sandboxes receive the validated target branch", () => {
+  const start = workflow.indexOf("  linux:\n");
+  const end = workflow.indexOf("\n  security:", start);
+  assert.match(
+    workflow.slice(start, end),
+    /target_branch: \$\{\{ needs\.prepare\.outputs\.target_branch \}\}/
+  );
+  assert.equal(
+    (sandbox.match(/CENTRAL_CI_TARGET_BRANCH: \$\{\{ inputs\.target_branch \}\}/g) ?? []).length,
+    2
+  );
+});
+
 test("fast-only change plans are published and validated by the final gate", () => {
   const finalize = workflow.slice(
     workflow.indexOf("  finalize:"),
