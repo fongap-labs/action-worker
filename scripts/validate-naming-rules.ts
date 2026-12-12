@@ -1,6 +1,6 @@
 import { basename, dirname, extname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
-import { namingPolicy } from "./naming-policy.ts";
+import { namingPolicy } from "./naming-policy-loader.ts";
 import {
   appendLines,
   CliError,

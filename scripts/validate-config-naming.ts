@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import { namingPolicy } from "./naming-policy.ts";
+import { namingPolicy } from "./naming-policy-loader.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 const platformNames = new Set([
