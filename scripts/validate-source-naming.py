@@ -51,20 +51,43 @@ def bool_annotation(annotation: str) -> bool:
     }
 
 
-def changed_paths(root: Path, base: str, head: str, diff_filter: str = "ACMR") -> list[Path]:
-    proc = subprocess.run(
-        ["git", "diff", "--name-only", f"--diff-filter={diff_filter}", base, head],
-        cwd=root,
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    )
+def changed_paths(
+    root: Path,
+    base: str,
+    head: str,
+    diff_filter: str = "ACMR",
+    shared_paths: list[str] | None = None,
+) -> list[Path]:
+    if shared_paths is None:
+        proc = subprocess.run(
+            ["git", "diff", "--name-only", f"--diff-filter={diff_filter}", base, head],
+            cwd=root,
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        raw_paths = proc.stdout.splitlines()
+    else:
+        raw_paths = shared_paths
     result: list[Path] = []
-    for raw in proc.stdout.splitlines():
+    for raw in raw_paths:
         path = Path(raw)
         if raw and (root / path).is_file() and not is_skipped(path):
             result.append(path)
     return result
+
+
+def read_change_paths(path: str) -> tuple[list[str], list[str]]:
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("shared change set must be an object")
+    acmr = value.get("acmr_paths")
+    acr = value.get("acr_paths")
+    if not isinstance(acmr, list) or not all(isinstance(item, str) for item in acmr):
+        raise ValueError("shared change set has invalid acmr_paths")
+    if not isinstance(acr, list) or not all(isinstance(item, str) for item in acr):
+        raise ValueError("shared change set has invalid acr_paths")
+    return acmr, acr
 
 
 def add(errors: list[str], path: Path, message: str) -> None:
@@ -356,8 +379,8 @@ def load_naming_policy() -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print("usage: validate-source-naming.py <base-sha> <head-sha>", file=sys.stderr)
+    if len(sys.argv) not in {3, 4}:
+        print("usage: validate-source-naming.py <base-sha> <head-sha> [shared-change-set]", file=sys.stderr)
         return 64
 
     root = Path.cwd()
@@ -381,8 +404,15 @@ def main() -> int:
         BOOL_PREFIXES_PY = tuple(identifier_policy.get("boolean_prefixes_python_rust", BOOL_PREFIXES_PY))
         BOOL_PREFIXES_TS = tuple(identifier_policy.get("boolean_prefixes_typescript", BOOL_PREFIXES_TS))
     errors: list[str] = []
-    files = changed_paths(root, sys.argv[1], sys.argv[2])
-    introduced = set(changed_paths(root, sys.argv[1], sys.argv[2], "ACR"))
+    try:
+        shared_acmr, shared_acr = read_change_paths(sys.argv[3]) if len(sys.argv) == 4 else (None, None)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        print(f"unable to load shared change set: {error}", file=sys.stderr)
+        return 65
+    files = changed_paths(root, sys.argv[1], sys.argv[2], shared_paths=shared_acmr)
+    introduced = set(
+        changed_paths(root, sys.argv[1], sys.argv[2], "ACR", shared_paths=shared_acr)
+    )
 
     for path in files:
         if path in introduced:

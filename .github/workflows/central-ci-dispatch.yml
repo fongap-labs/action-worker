@@ -798,6 +798,7 @@ jobs:
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
           FORCE_FULL_VALIDATION: ${{ needs.prepare.outputs.controller_dev }}
+          AW_SHARED_CHANGE_SET_OUTPUT: ${{ runner.temp }}/action-worker-change-set.json
         run: node scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" "$FORCE_FULL_VALIDATION"
 
       - name: Fast source syntax screen
@@ -805,6 +806,7 @@ jobs:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
           BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-change-set.json
         run: node scripts/fast-screen-target.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA" "$TARGET_PRIVATE"
 
       - name: Scan the change for secrets

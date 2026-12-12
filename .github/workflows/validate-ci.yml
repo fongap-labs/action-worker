@@ -135,12 +135,27 @@ jobs:
             node scripts/ci-change-range.ts
           fi
 
+      - name: Prepare trusted change set
+        id: shared_change_set
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -d runtime-control ]; then
+            node runtime-control/scripts/prepare-change-set.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/action-worker-trusted-change-set.json"
+          else
+            node scripts/prepare-change-set.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/action-worker-trusted-change-set.json"
+          fi
+
       - name: Resolve trusted CI execution plan
         id: execution_plan
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
           FORCE_FULL_VALIDATION: ${{ github.event_name != 'pull_request' || inputs.dev_merge_sha != '' }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-trusted-change-set.json
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -160,6 +175,7 @@ jobs:
           AW_VALIDATED_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-trusted-change-set.json
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -173,6 +189,7 @@ jobs:
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-trusted-change-set.json
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -185,65 +202,6 @@ jobs:
       - name: Remove trusted CI policy checkout
         if: github.event_name == 'pull_request' || inputs.dev_merge_sha != ''
         run: rm -rf runtime-control
-  naming:
-    name: Naming rules
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.dev_merge_sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Checkout trusted dev runtime policy
-        if: inputs.dev_merge_sha != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: runtime-control
-          persist-credentials: false
-
-      - name: Resolve central runtime versions
-        id: runtime
-        shell: bash
-        env:
-          DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
-        run: |
-          set -Eeuo pipefail
-          if [ -n "$DEV_MERGE_SHA" ]; then
-            node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
-            rm -rf runtime-control
-          else
-            node scripts/resolve-runtime-versions.mjs --github-output .
-          fi
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ steps.runtime.outputs.node }}
-
-      - name: Resolve change range
-        id: range
-        shell: bash
-        env:
-          AW_CI_EVENT_NAME: ${{ inputs.dev_merge_sha != '' && 'pull_request' || github.event_name }}
-          PR_BASE_SHA: ${{ inputs.dev_base_sha || github.event.pull_request.base.sha }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_SHA: ${{ inputs.dev_head_sha || github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          GITHUB_SHA: ${{ github.sha }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: node scripts/ci-change-range.ts
-
-      - name: Validate naming rules
-        env:
-          BASE_SHA: ${{ steps.range.outputs.base }}
-          HEAD_SHA: ${{ steps.range.outputs.head }}
-        run: node scripts/validate-naming-rules.ts "$BASE_SHA" "$HEAD_SHA"
-
   security:
     name: Security checks
     runs-on: ubuntu-24.04
@@ -297,14 +255,30 @@ jobs:
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-change-range.ts
 
-      - name: Validate security gate
+      - name: Prepare shared governance change set
+        id: change_set
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
+        run: node scripts/prepare-change-set.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/action-worker-change-set.json"
+
+      - name: Validate naming rules
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+          AW_CONTEXT_CHANGE_SET: ${{ runner.temp }}/action-worker-change-set.json
+        run: node scripts/validate-naming-rules.ts "$BASE_SHA" "$HEAD_SHA"
+
+      - name: Validate security gate
+        if: ${{ !cancelled() && steps.range.outcome == 'success' && steps.change_set.outcome == 'success' }}
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+          AW_CONTEXT_CHANGE_SET: ${{ runner.temp }}/action-worker-change-set.json
         run: node scripts/validate-security.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies/security.json"
 
   static:
-    needs: [change-governance, naming, security]
+    needs: [change-governance, security]
     if: needs.change-governance.outputs.full_ci_required == 'true'
     name: Static analysis
     runs-on: ubuntu-24.04
@@ -404,7 +378,7 @@ jobs:
         run: "$ACTIONLINT_EXECUTABLE -color"
 
   contracts:
-    needs: [change-governance, naming, security, static]
+    needs: [change-governance, security, static]
     if: needs.change-governance.outputs.full_ci_required == 'true' && needs.static.result == 'success'
     name: Contract tests
     runs-on: ubuntu-24.04
@@ -472,7 +446,7 @@ jobs:
         run: python3 tests/test-source-naming.py
 
   private-sandbox-integration:
-    needs: [change-governance, naming, security, static]
+    needs: [change-governance, security, static]
     if: needs.change-governance.outputs.full_ci_required == 'true' && needs.static.result == 'success'
     name: Real private sandbox integration
     runs-on: ubuntu-24.04
@@ -525,7 +499,7 @@ jobs:
         run: node --test tests/integration/private-sandbox-e2e.test.ts tests/integration/private-publication-e2e.test.ts
 
   downstream-compatibility:
-    needs: [change-governance, naming, security, static]
+    needs: [change-governance, security, static]
     if: needs.change-governance.outputs.full_ci_required == 'true' && needs.static.result == 'success'
     name: Public downstream compatibility
     runs-on: ubuntu-24.04
@@ -637,7 +611,6 @@ jobs:
     name: validate-merge
     needs:
       - change-governance
-      - naming
       - security
       - static
       - contracts
@@ -657,8 +630,7 @@ jobs:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           CHANGE_GOVERNANCE_RESULT: ${{ needs.change-governance.result }}
-          NAMING_RESULT: ${{ needs.naming.result }}
-          SECURITY_RESULT: ${{ needs.security.result }}
+          FAST_GOVERNANCE_RESULT: ${{ needs.security.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           CONTRACT_RESULT: ${{ needs.contracts.result }}
           PRIVATE_SANDBOX_RESULT: ${{ needs.private-sandbox-integration.result }}
@@ -691,13 +663,12 @@ jobs:
           esac
 
           if [ "$CHANGE_GOVERNANCE_RESULT" != "success" ] ||
-            [ "$NAMING_RESULT" != "success" ] ||
-            [ "$SECURITY_RESULT" != "success" ] ||
+            [ "$FAST_GOVERNANCE_RESULT" != "success" ] ||
             [ "$STATIC_RESULT" != "$heavy_expected" ] ||
             [ "$CONTRACT_RESULT" != "$heavy_expected" ] ||
             [ "$PRIVATE_SANDBOX_RESULT" != "$heavy_expected" ] ||
             [ "$DOWNSTREAM_RESULT" != "$heavy_expected" ]; then
-            echo "::error::CI failed: full=$FULL_CI_REQUIRED change-governance=$CHANGE_GOVERNANCE_RESULT naming=$NAMING_RESULT security=$SECURITY_RESULT static=$STATIC_RESULT contracts=$CONTRACT_RESULT private-sandbox=$PRIVATE_SANDBOX_RESULT downstream=$DOWNSTREAM_RESULT" >&2
+            echo "::error::CI failed: full=$FULL_CI_REQUIRED change-governance=$CHANGE_GOVERNANCE_RESULT fast-governance=$FAST_GOVERNANCE_RESULT static=$STATIC_RESULT contracts=$CONTRACT_RESULT private-sandbox=$PRIVATE_SANDBOX_RESULT downstream=$DOWNSTREAM_RESULT" >&2
             exit 1
           fi
 
