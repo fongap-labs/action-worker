@@ -7,6 +7,36 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 const MANIFEST_PATH = "rust-engine/dist/manifest.json";
 const CARGO_PATH = "rust-engine/Cargo.toml";
 
+type RustBuildManifest = {
+  name: string;
+  version: string;
+  sourceSha: string;
+  isSourceDirty: boolean;
+  target: string;
+  toolchain: string;
+  binary: string;
+  sha256: string;
+  bytes: number;
+};
+
+export function renderBuildManifest(value: RustBuildManifest): string {
+  return [
+    "{",
+    `  "schema_version": 1,`,
+    `  "source_sha": "${value.sourceSha}",`,
+    `  "source_dirty": ${value.isSourceDirty},`,
+    `  "name": "${value.name}",`,
+    `  "version": "${value.version}",`,
+    `  "target": "${value.target}",`,
+    `  "toolchain": "${value.toolchain}",`,
+    `  "binary": "${value.binary}",`,
+    `  "sha256": "${value.sha256}",`,
+    `  "bytes": ${value.bytes}`,
+    "}",
+    "",
+  ].join("\n");
+}
+
 function run(command: string, args: readonly string[]): string {
   const result = spawnSync(command, [...args], { encoding: "utf8" });
   if (result.error || result.status !== 0) {
@@ -39,6 +69,11 @@ function main(): void {
   if (target) buildArgs.push("--target", target);
   run("cargo", buildArgs);
 
+  const sourceSha = run("git", ["rev-parse", "HEAD"]);
+  if (!/^[0-9a-f]{40}$/.test(sourceSha)) {
+    throw new CliError("Rust build source SHA is invalid.", 65);
+  }
+  const isSourceDirty = run("git", ["status", "--porcelain", "--untracked-files=all"]) !== "";
   const binaryName = process.platform === "win32" ? `${name}.exe` : name;
   const binaryPath = join("rust-engine", "target", target, "release", binaryName);
   const bytes = statSync(binaryPath).size;
@@ -46,19 +81,17 @@ function main(): void {
   const toolchain = run("rustc", ["--version"]);
   const resolvedTarget = target || /^host:\s*(.+)$/m.exec(run("rustc", ["-vV"]))?.[1] || "unknown";
 
-  const manifest = [
-    "{",
-    `  "schema_version": 1,`,
-    `  "name": "${name}",`,
-    `  "version": "${version}",`,
-    `  "target": "${resolvedTarget}",`,
-    `  "toolchain": "${toolchain}",`,
-    `  "binary": "${binaryName}",`,
-    `  "sha256": "${sha256}",`,
-    `  "bytes": ${bytes}`,
-    "}",
-    "",
-  ].join("\n");
+  const manifest = renderBuildManifest({
+    name,
+    version,
+    sourceSha,
+    isSourceDirty,
+    target: resolvedTarget,
+    toolchain,
+    binary: binaryName,
+    sha256,
+    bytes,
+  });
   mkdirSync("rust-engine/dist", { recursive: true });
   writeFileSync(MANIFEST_PATH, manifest, "utf8");
   console.log(`${name} ${version} ${resolvedTarget} sha256=${sha256}`);
