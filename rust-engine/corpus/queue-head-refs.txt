@@ -1,0 +1,20 @@
+match	refs/heads/gh-readonly-queue/main/pr-1-0123456789abcdef0123456789abcdef01234567
+match	refs/heads/gh-readonly-queue/dev/pr-2485-abcdef0123456789abcdef0123456789abcdef01
+match	refs/heads/gh-readonly-queue/next/pr-7-0000000000000000000000000000000000000000
+match	refs/heads/gh-readonly-queue/main/pr-9007199254740991-0123456789abcdef0123456789abcdef01234567
+match	refs/heads/gh-readonly-queue/main/pr-10-9999999999999999999999999999999999999999
+reject	refs/heads/gh-readonly-queue/legacy/pr-7-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/release/pr-7-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/main/pr-0-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/main/pr-01-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/main/pr-abc-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/main/pr-9007199254740992-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/main/pr-18446744073709551616-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/main/pr-7-0123456789ABCDEF0123456789ABCDEF01234567
+reject	refs/heads/gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef0123456
+reject	refs/heads/gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef012345678
+reject	refs/heads/gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef0123456g
+reject	gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef01234567
+reject	refs/heads/gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef01234567/extra
+reject	refs/heads/feature/topic
+reject	
