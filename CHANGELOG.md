@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 新增: Delta 裁剪策略支持可选分支项目根 branchProjectRoots，路径规则同时按项目根匹配，根清单仅在无本地工作区依赖时可缺省；未配置时行为不变。
+
 - 修复: Delta 静态裁剪清单按目标分支检查根 package.json；仅当 next 分支整棵树不含任何 package.json 时免除该项，其余隐私与裁剪规则保持不变。
 
 - 维护: 合并队列授权扩展至 plugins、delta、external-vault 与 mcp-hub，中央规则同步为其 main、next 及已启用的 dev 规则集追加单 PR squash 队列；私有仓库与控制仓库仍不加队列。

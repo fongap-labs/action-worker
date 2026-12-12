@@ -82,3 +82,23 @@ test("optional source privacy rules are exact, deterministic and reject broad ex
     assert.throws(() => parse({ ...base, deniedSourceRules }), /invalid/);
   }
 });
+
+test("branch project roots are optional, exact and leave the digest unchanged when absent", () => {
+  const scoped = parse({ ...base, branchProjectRoots: { next: "projects/delta" } });
+  assert.deepEqual(scoped.policy.branchProjectRoots, { next: "projects/delta" });
+  assert.notEqual(scoped.digest, parse(base).digest);
+  assert.equal(parse(base).policy.branchProjectRoots, undefined);
+  for (const branchProjectRoots of [
+    {},
+    [],
+    { feature: "projects/delta" },
+    { next: "/projects" },
+    { next: "projects/" },
+    { next: "projects//delta" },
+    { next: "../outside" },
+    { next: "" },
+    { next: 1 },
+  ]) {
+    assert.throws(() => parse({ ...base, branchProjectRoots }), /invalid/);
+  }
+});
