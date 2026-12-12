@@ -7,6 +7,7 @@
 
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
+const MAX_SAFE_PR_NUMBER: u64 = 9_007_199_254_740_991;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct QueueHead<'a> {
@@ -59,9 +60,12 @@ pub fn parse_queue_head(head_ref: &str) -> Option<QueueHead<'_>> {
         return None;
     }
 
-    // The authority rejects unsafe integers; `u64::parse` likewise rejects
-    // overflow, so both implementations agree on every representable input.
+    // The authority rejects unsafe integers, so numbers above 2^53 - 1 must
+    // be rejected here as well, not only values that overflow `u64`.
     let pr_number = digits.parse::<u64>().ok()?;
+    if pr_number > MAX_SAFE_PR_NUMBER {
+        return None;
+    }
     Some(QueueHead {
         target_branch,
         pr_number,
@@ -107,6 +111,7 @@ mod tests {
             "pr-abc",
             "pr-1a",
             "pr-1-2",
+            "9007199254740992",
             "18446744073709551616",
         ] {
             let head_ref = format!("refs/heads/gh-readonly-queue/main/{pr}-{SHA}");
