@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 维护: 删除未被任何工作流、脚本或测试引用的治理执行脚手架，以及已被 `governance-failure-recovery.ts` 完全覆盖的同功能重复恢复模块；权威恢复实现及其回归测试保持不变，减少无消费方的治理代码面。
+
 - 修复: 更新 Delta CI bridge 测试以接受中央批准的 merge_group 通知模板，允许 edited PR 事件并校验观察入口。
 
 - 修复: 中央 CI 向 Linux 沙箱传入已校验的目标分支；Delta 测试包测 next 时跳过仅适用于 main 目录结构的 8 项用例，其余用例照常运行，main 与 dev 覆盖不变。
