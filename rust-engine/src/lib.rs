@@ -97,6 +97,19 @@ pub fn is_repository_name(value: &str) -> bool {
         })
 }
 
+pub fn is_safe_relative_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let has_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    !value.is_empty()
+        && value.encode_utf16().count() <= 512
+        && !value.starts_with('/')
+        && !has_drive
+        && !value.split(['/', '\\']).any(|part| part == "..")
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ChangeEntry {
     pub path: String,
