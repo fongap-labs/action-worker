@@ -3,10 +3,11 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use aw_engine::{
-    is_active_branch, is_full_sha, is_repository_name, parse_change_set, parse_queue_head,
+    is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
+    parse_queue_head,
 };
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | validate-identity <sha> <branch> <repository>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -128,6 +129,13 @@ fn run() -> ExitCode {
                 is_full_sha(sha),
                 is_active_branch(branch),
                 is_repository_name(repository)
+            );
+            ExitCode::SUCCESS
+        }
+        [command, path] if command == "validate-path" => {
+            println!(
+                "{{\"is_safe_relative_path\":{}}}",
+                is_safe_relative_path(path)
             );
             ExitCode::SUCCESS
         }

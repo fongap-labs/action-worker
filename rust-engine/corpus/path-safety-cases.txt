@@ -1,0 +1,11 @@
+scripts/a.ts	1
+a/b/c.txt	1
+docs/a b.md	1
+/absolute.txt	0
+../escape	0
+a/../b	0
+a\..\b	0
+C:/windows.txt	0
+C:\windows.txt	0
+	0
+x.txt	1
