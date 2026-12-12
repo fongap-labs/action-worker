@@ -5,6 +5,9 @@
 *~
 node_modules/
 
+# Rust governance engine build output
+rust-engine/target/
+
 # OS metadata
 .DS_Store
 Thumbs.db
