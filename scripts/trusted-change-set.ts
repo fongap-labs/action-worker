@@ -13,7 +13,7 @@ const isSafePath = (item: unknown): item is string =>
   item.length <= 512 &&
   !item.startsWith("/") &&
   !item.startsWith("\\") &&
-  !/^[A-Za-z]:[\\/]/.test(item) &&
+  !/^[A-Za-z]:/.test(item) &&
   !item.split(/[\\/]+/).includes("..");
 
 export function trustedPaths(value: unknown, key: string): string[] {
