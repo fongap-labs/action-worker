@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { posix, dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
@@ -1162,8 +1162,12 @@ async function approvedWorkflowPaths(head: string, root: string): Promise<Set<st
     const sha256 = (entry as { sha256?: unknown }).sha256;
     if (typeof path !== "string" || typeof sha256 !== "string") continue;
     try {
-      const content = (await runCommand("git", ["show", `${head}:${path}`], { cwd: root })).toString("utf8");
-      const digest = createHash("sha256").update(content.replace(/\r\n/g, "\n"), "utf8").digest("hex");
+      const content = (
+        await runCommand("git", ["show", `${head}:${path}`], { cwd: root })
+      ).toString("utf8");
+      const digest = createHash("sha256")
+        .update(content.replace(/\r\n/g, "\n"), "utf8")
+        .digest("hex");
       if (digest === sha256) approved.add(path);
     } catch {
       // An absent or unreadable workflow is not an approved workflow.
