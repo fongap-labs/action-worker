@@ -19,6 +19,13 @@ function cleanLanguageSample(value: string): string {
     .trim();
 }
 
+export function isShortAsciiLanguageSample(value: string): boolean {
+  if (!/^[\x20-\x7E]*$/.test(value)) return false;
+  const words = value.match(/[A-Za-z]{2,}/g) ?? [];
+  const letters = value.match(/[A-Za-z]/g) ?? [];
+  return words.length < 8 || letters.length < 64;
+}
+
 /** Detect natural-language prose after the caller classifies its file and purpose. */
 export function detectNaturalLanguage(
   value: string,
@@ -48,7 +55,7 @@ export function detectNaturalLanguage(
 }
 
 export function assertEnglishText(label: string, value: string): void {
-  const detected = detectNaturalLanguage(value);
+  const detected = isShortAsciiLanguageSample(value) ? null : detectNaturalLanguage(value);
   if (containsHan(value) || (detected && detected !== "eng")) {
     throw new CliError(
       `::error::${label} must use English engineering text; detected ${detected ?? "cmn"}.`,

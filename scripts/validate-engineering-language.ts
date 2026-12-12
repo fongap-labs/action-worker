@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { containsHan } from "./contains-han-characters.ts";
-import { detectNaturalLanguage } from "./detect-natural-language.ts";
+import { detectNaturalLanguage, isShortAsciiLanguageSample } from "./detect-natural-language.ts";
 import { readSharedChangeSet } from "./prepare-change-set.ts";
 import {
   appendLines,
@@ -710,13 +710,7 @@ async function readCommitFile(head: string, path: string, root: string): Promise
 
 function hasNonEnglishEngineeringProse(value: string): boolean {
   if (/^\s*[A-Za-z]{3,}ed\s+(?:a|an|the|no)\b/i.test(value)) return false;
-  // Short ASCII phrases do not contain enough evidence for reliable language identification.
-  // Keep script and accented-language checks while avoiding false positives for English errors.
-  if (/^[\x20-\x7E]*$/.test(value)) {
-    const words = value.match(/[A-Za-z]{2,}/g) ?? [];
-    const letters = value.match(/[A-Za-z]/g) ?? [];
-    if (words.length < 8 || letters.length < 64) return false;
-  }
+  if (isShortAsciiLanguageSample(value)) return false;
   const detected = detectNaturalLanguage(value, { englishConfidenceThreshold: 0.75 });
   return Boolean(detected && detected !== "eng");
 }
