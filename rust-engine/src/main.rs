@@ -1,11 +1,32 @@
 use std::fs::read_to_string;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::Instant;
 
-use aw_engine::parse_queue_head;
+use aw_engine::{parse_change_set, parse_queue_head};
 
-const USAGE: &str =
-    "Usage: aw-engine <parse-queue-head <head_ref> | bench-queue-head <corpus> <iterations>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root>>";
+const SHA_PATTERN: [char; 16] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+];
+
+fn is_full_sha(value: &str) -> bool {
+    value.len() == 40 && value.chars().all(|ch| SHA_PATTERN.contains(&ch))
+}
+
+fn json_escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
 
 fn bench(corpus: &str, iterations: &str) -> Result<(), String> {
     let text = read_to_string(corpus).map_err(|error| format!("Unable to read corpus: {error}"))?;
@@ -31,17 +52,55 @@ fn bench(corpus: &str, iterations: &str) -> Result<(), String> {
     }
     let elapsed_ns = start.elapsed().as_nanos();
     println!(
-    "{{\"matches\":{matches},\"elapsed_ns\":{elapsed_ns},\"refs\":{},\"iterations\":{iterations}}}",
-    refs.len()
-  );
+        "{{\"matches\":{matches},\"elapsed_ns\":{elapsed_ns},\"refs\":{},\"iterations\":{iterations}}}",
+        refs.len()
+    );
+    Ok(())
+}
+
+fn changed_files(base: &str, head: &str, root: &str) -> Result<(), String> {
+    if !is_full_sha(base) || !is_full_sha(head) {
+        return Err("Change scan requires full commit SHAs.".to_string());
+    }
+    let output = Command::new("git")
+        .args([
+            "diff",
+            "--no-ext-diff",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            base,
+            head,
+            "--",
+        ])
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("Unable to run git diff: {error}"))?;
+    if !output.status.success() {
+        return Err("git diff failed.".to_string());
+    }
+    let raw =
+        String::from_utf8(output.stdout).map_err(|_| "git output is not UTF-8.".to_string())?;
+    let entries = parse_change_set(&raw);
+    let fields: Vec<String> = entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "{{\"path\":\"{}\",\"status\":\"{}\"}}",
+                json_escape(&entry.path),
+                entry.status
+            )
+        })
+        .collect();
+    println!("{{\"entries\":[{}]}}", fields.join(","));
     Ok(())
 }
 
 fn run() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    match (args.next().as_deref(), args.next(), args.next()) {
-        (Some("parse-queue-head"), Some(head_ref), None) => {
-            match parse_queue_head(&head_ref) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [command, head_ref] if command == "parse-queue-head" => {
+            match parse_queue_head(head_ref) {
                 Some(queue) => println!(
                     "{{\"target_branch\":\"{}\",\"pr_number\":{},\"head_ref\":\"{}\"}}",
                     queue.target_branch, queue.pr_number, queue.head_ref
@@ -50,8 +109,17 @@ fn run() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        (Some("bench-queue-head"), Some(corpus), Some(iterations)) => {
-            match bench(&corpus, &iterations) {
+        [command, corpus, iterations] if command == "bench-queue-head" => {
+            match bench(corpus, iterations) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(64)
+                }
+            }
+        }
+        [command, base, head, root] if command == "changed-files" => {
+            match changed_files(base, head, root) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");
