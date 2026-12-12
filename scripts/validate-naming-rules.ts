@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { basename, dirname, extname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
+import { namingPolicy } from "./naming-policy.ts";
 import {
   appendLines,
   CliError,
@@ -37,70 +37,6 @@ const nativeNames = new Set([
   "pyproject.toml",
   "requirements.txt",
 ]);
-
-type NamingPolicy = {
-  schema_version: number;
-  file_names: {
-    max_kebab_segments: number;
-    min_new_semantic_segments: number;
-    lifecycle_banned_terms: string[];
-    generic_warning_terms: string[];
-  };
-};
-
-async function readNamingPolicy(): Promise<NamingPolicy> {
-  let value: unknown;
-  try {
-    value = JSON.parse(
-      await readFile(
-        join(dirname(fileURLToPath(import.meta.url)), "../policies/naming.json"),
-        "utf8"
-      )
-    );
-  } catch (error) {
-    throw new CliError("Unable to read policies/naming.json: " + String(error), 65);
-  }
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("schema_version" in value) ||
-    value.schema_version !== 1 ||
-    !("file_names" in value) ||
-    typeof value.file_names !== "object" ||
-    value.file_names === null
-  ) {
-    throw new CliError("Invalid policies/naming.json.", 65);
-  }
-  const fileNames = value.file_names as Record<string, unknown>;
-  const maxSegments = fileNames.max_kebab_segments;
-  const minNewSegments = fileNames.min_new_semantic_segments;
-  const lifecycle = fileNames.lifecycle_banned_terms;
-  const generic = fileNames.generic_warning_terms;
-  if (
-    typeof maxSegments !== "number" ||
-    !Number.isSafeInteger(maxSegments) ||
-    maxSegments < 1 ||
-    typeof minNewSegments !== "number" ||
-    !Number.isSafeInteger(minNewSegments) ||
-    minNewSegments < 1 ||
-    minNewSegments > maxSegments ||
-    !Array.isArray(lifecycle) ||
-    !lifecycle.every((item) => typeof item === "string") ||
-    !Array.isArray(generic) ||
-    !generic.every((item) => typeof item === "string")
-  ) {
-    throw new CliError("Invalid filename naming policy.", 65);
-  }
-  return {
-    schema_version: 1,
-    file_names: {
-      max_kebab_segments: maxSegments,
-      min_new_semantic_segments: minNewSegments,
-      lifecycle_banned_terms: lifecycle,
-      generic_warning_terms: generic,
-    },
-  };
-}
 
 function isKebab(stem: string, maxSegments: number): boolean {
   const repeat = "{0," + Math.max(0, maxSegments - 1) + "}";
@@ -153,7 +89,7 @@ export async function validateNames(
   trustedChangeSetPath?: string
 ): Promise<{ failures: number; warnings: number; files: number }> {
   const comparisonBase = await resolveEngineeringDiffBase(base, process.cwd());
-  const policy = await readNamingPolicy();
+  const policy = namingPolicy;
   const maxSegments = policy.file_names.max_kebab_segments;
   const minNewSegments = policy.file_names.min_new_semantic_segments;
   const lifecycleTerms = policy.file_names.lifecycle_banned_terms;
@@ -249,7 +185,7 @@ async function main(): Promise<void> {
       ? await readTrustedChangeSet(trustedPath)
       : undefined;
   const result = await validateNames(base, head, trusted, trusted ? trustedPath : undefined);
-  const policy = await readNamingPolicy();
+  const policy = namingPolicy;
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "## Naming rules",
     "",
