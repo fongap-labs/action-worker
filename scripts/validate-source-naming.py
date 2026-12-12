@@ -77,7 +77,7 @@ def changed_paths(
     return result
 
 
-def load_shared_paths(path: str) -> tuple[list[str], list[str]]:
+def read_change_paths(path: str) -> tuple[list[str], list[str]]:
     value = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("shared change set must be an object")
@@ -405,7 +405,7 @@ def main() -> int:
         BOOL_PREFIXES_TS = tuple(identifier_policy.get("boolean_prefixes_typescript", BOOL_PREFIXES_TS))
     errors: list[str] = []
     try:
-        shared_acmr, shared_acr = load_shared_paths(sys.argv[3]) if len(sys.argv) == 4 else (None, None)
+        shared_acmr, shared_acr = read_change_paths(sys.argv[3]) if len(sys.argv) == 4 else (None, None)
     except (OSError, json.JSONDecodeError, ValueError) as error:
         print(f"unable to load shared change set: {error}", file=sys.stderr)
         return 65
