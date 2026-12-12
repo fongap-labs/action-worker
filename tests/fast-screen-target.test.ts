@@ -92,6 +92,17 @@ test("fast screen parses changed files without executing target code", (context)
   assert.equal(existsSync(marker), false);
 });
 
+test("fast screen consumes shared paths without running another Git diff", (context) => {
+  const root = mkdtempSync(join(tmpdir(), "fast-screen-shared-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src", "settings.json"), '{"enabled":true}\n');
+
+  const result = screenChangedFiles(root, "0".repeat(40), "1".repeat(40), ["src/settings.json"]);
+
+  assert.deepEqual(result, { checked: 1, deferred: 0, failures: [] });
+});
+
 test("fast screen blocks malformed source and redacts private paths", (context) => {
   const { root, commit } = createRepository();
   context.after(() => rmSync(root, { recursive: true, force: true }));

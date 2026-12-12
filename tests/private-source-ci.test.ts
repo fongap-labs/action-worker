@@ -136,6 +136,8 @@ test("private source changes are screened before security and platform suites", 
   assert.ok(plan?.run?.includes("aw/scripts/central-ci-plan.ts"));
   assert.ok(install?.run?.includes("npm ci --ignore-scripts"));
   assert.ok(screen?.run?.includes("aw/scripts/fast-screen-target.ts"));
+  assert.ok(JSON.stringify(plan?.env).includes("AW_SHARED_CHANGE_SET_OUTPUT"));
+  assert.ok(JSON.stringify(screen?.env).includes("AW_SHARED_CHANGE_SET"));
   assert.ok(steps.indexOf(plan!) < steps.indexOf(install!));
   assert.ok(steps.indexOf(install!) < steps.indexOf(screen!));
   assert.ok(linux.needs?.includes("security"));

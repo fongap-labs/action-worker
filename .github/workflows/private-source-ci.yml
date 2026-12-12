@@ -115,6 +115,7 @@ jobs:
           BASE_SHA: ${{ inputs.base_sha }}
           HEAD_SHA: ${{ inputs.head_sha }}
           HAS_WINDOWS: ${{ steps.plan.outputs.has_windows }}
+          AW_SHARED_CHANGE_SET_OUTPUT: ${{ runner.temp }}/action-worker-change-set.json
         run: node aw/scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/merge" "$GITHUB_WORKSPACE/aw/policies" "$HAS_WINDOWS" false
       - name: Install central fast-screen parser
         if: steps.change_tier.outputs.full_ci_required == 'true'
@@ -124,6 +125,7 @@ jobs:
         env:
           BASE_SHA: ${{ inputs.base_sha }}
           HEAD_SHA: ${{ inputs.head_sha }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-change-set.json
         run: node aw/scripts/fast-screen-target.ts "$GITHUB_WORKSPACE/merge" "$BASE_SHA" "$HEAD_SHA" true
 
   linux:

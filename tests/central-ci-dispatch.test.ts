@@ -61,6 +61,10 @@ test("fast source screening and security gates must pass before platform CI star
   assert.match(security, /- name: Resolve trusted CI execution plan/);
   assert.match(
     security,
+    /AW_SHARED_CHANGE_SET_OUTPUT: \$\{\{ runner\.temp \}\}\/action-worker-change-set\.json/
+  );
+  assert.match(
+    security,
     /FORCE_FULL_VALIDATION: \$\{\{ needs\.prepare\.outputs\.controller_dev \}\}/
   );
   assert.match(security, /node scripts\/central-ci-plan\.ts/);
@@ -70,6 +74,10 @@ test("fast source screening and security gates must pass before platform CI star
       security.indexOf("Fast source syntax screen")
   );
   assert.match(security, /node scripts\/fast-screen-target\.ts/);
+  assert.ok(
+    security.indexOf("Resolve trusted CI execution plan") <
+      security.indexOf("Fast source syntax screen")
+  );
   assert.match(security, /- name: Scan the change for secrets/);
   assert.match(security, /- name: Enforce central engineering ownership/);
   assert.match(security, /- name: Check dependency lockfile integrity/);

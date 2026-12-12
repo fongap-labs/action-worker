@@ -3,7 +3,8 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
-import { CliError, handleError, isMain } from "./runtime-command.ts";
+import { sharedChangeSet } from "./prepare-change-set.ts";
+import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const maxFileBytes = 8 * 1024 * 1024;
@@ -232,7 +233,8 @@ function checkTypeScript(
 export function screenChangedFiles(
   targetRoot: string,
   baseSha: string,
-  headSha: string
+  headSha: string,
+  sharedPaths?: readonly string[]
 ): FastScreenResult {
   if (!shaPattern.test(baseSha) || !shaPattern.test(headSha)) {
     throw new CliError("Fast screen requires full base and head commit SHAs.", 64);
@@ -245,28 +247,33 @@ export function screenChangedFiles(
     throw new CliError("Fast screen target checkout is unavailable.", 65);
   }
 
-  const diff = spawnSync(
-    "git",
-    [
-      "diff",
-      "--no-ext-diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      "--diff-filter=ACMRT",
-      baseSha,
-      headSha,
-      "--",
-    ],
-    { cwd: root, encoding: "buffer", maxBuffer: 16 * 1024 * 1024, windowsHide: true }
-  );
-  if (diff.error || diff.status !== 0 || !Buffer.isBuffer(diff.stdout)) {
-    throw new CliError("Fast screen could not resolve the changed file set.", 65);
+  let paths: string[];
+  if (sharedPaths !== undefined) {
+    paths = [...sharedPaths];
+  } else {
+    const diff = spawnSync(
+      "git",
+      [
+        "diff",
+        "--no-ext-diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        "--diff-filter=ACMRT",
+        baseSha,
+        headSha,
+        "--",
+      ],
+      { cwd: root, encoding: "buffer", maxBuffer: 16 * 1024 * 1024, windowsHide: true }
+    );
+    if (diff.error || diff.status !== 0 || !Buffer.isBuffer(diff.stdout)) {
+      throw new CliError("Fast screen could not resolve the changed file set.", 65);
+    }
+    paths = diff.stdout.toString("utf8").split("\0").filter(Boolean);
   }
 
   const result: FastScreenResult = { checked: 0, deferred: 0, failures: [] };
   const typeScriptFiles: string[] = [];
-  const paths = diff.stdout.toString("utf8").split("\0").filter(Boolean);
 
   for (const path of paths) {
     const parser = fastScreenParser(path);
@@ -353,7 +360,13 @@ function main(): void {
     );
   }
 
-  const result = screenChangedFiles(targetRoot, baseSha, headSha);
+  const sharedPath = process.env.AW_SHARED_CHANGE_SET;
+  const sharedPaths = sharedPath
+    ? sharedChangeSet(
+        parseJson(readFileSync(sharedPath, "utf8"), "::error::Invalid shared change set.", 65)
+      ).acmrt_paths
+    : undefined;
+  const result = screenChangedFiles(targetRoot, baseSha, headSha, sharedPaths);
   for (const failure of result.failures) {
     console.error(describeFastScreenFailure(failure, targetPrivate === "true"));
   }

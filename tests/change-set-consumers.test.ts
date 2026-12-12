@@ -10,6 +10,7 @@ import { readSharedChangeSet } from "../scripts/prepare-change-set.ts";
 import { validateEngineeringDiff } from "../scripts/validate-engineering-language.ts";
 
 const prepare = resolve("scripts/prepare-change-set.ts");
+const centralPlan = resolve("scripts/central-ci-plan.ts");
 
 async function fixture(): Promise<{ root: string; base: string; head: string }> {
   const root = await mkdtemp(join(tmpdir(), "aw-shared-consumer-"));
@@ -19,11 +20,13 @@ async function fixture(): Promise<{ root: string; base: string; head: string }> 
   git("config", "user.name", "CI Test");
   git("config", "user.email", "ci-test");
   await writeFile(join(root, "README.md"), "# Fixture\n", "utf8");
+  await writeFile(join(root, "obsolete.json"), "{}\n", "utf8");
   git("add", ".");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
   await writeFile(join(root, "README.md"), "# Fixture\n\nMore text.\n", "utf8");
   await writeFile(join(root, "notes.txt"), "value\n", "utf8");
+  await rm(join(root, "obsolete.json"));
   git("add", ".");
   git("commit", "-qm", "change");
   return { root, base, head: git("rev-parse", "HEAD") };
@@ -41,8 +44,21 @@ test("prepared change set is valid and reuses the authority result", async () =>
     const expected = (await listChangeSet(base, head, root)).map((entry) => entry.path);
     assert.deepEqual(shared.changed_files, expected);
     assert.deepEqual(shared.acmrd_paths, expected);
+    assert.deepEqual(shared.acmrt_paths, ["README.md", "notes.txt"]);
     assert.deepEqual(shared.acmr_paths, ["README.md", "notes.txt"]);
     const policyDir = resolve("policies");
+    const planOutputPath = join(root, "plan-change-set.json");
+    const planRun = spawnSync(
+      process.execPath,
+      [centralPlan, base, head, root, policyDir, "true", "false"],
+      {
+        cwd: resolve("."),
+        encoding: "utf8",
+        env: { ...process.env, AW_SHARED_CHANGE_SET_OUTPUT: planOutputPath },
+      }
+    );
+    assert.equal(planRun.status, 0, planRun.stderr);
+    assert.deepEqual(await readSharedChangeSet(planOutputPath), shared);
     const directContext = await detectContext(base, head, root, policyDir);
     const reusedContext = await detectContext(base, head, root, policyDir, shared);
     assert.deepEqual(reusedContext, directContext);
@@ -57,6 +73,7 @@ test("engineering diff result is identical with and without the shared change se
     const shared = {
       changed_files: (await listChangeSet(base, head, root)).map((entry) => entry.path),
       acmr_paths: ["README.md", "notes.txt"],
+      acmrt_paths: ["README.md", "notes.txt"],
       acr_paths: ["notes.txt"],
       acmrd_paths: ["README.md", "notes.txt"],
     };
@@ -77,6 +94,7 @@ test("shared change set input rejects escaping paths", async () => {
       JSON.stringify({
         changed_files: ["../escape"],
         acmr_paths: [],
+        acmrt_paths: [],
         acr_paths: [],
         acmrd_paths: [],
       })
