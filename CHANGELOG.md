@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 工程语言门禁对中央批准的 notify-action-worker 工作流跳过文案检查，避免逐字节同步批准模板时被本地化规则误报；安全门禁仍逐字节校验批准哈希。
+
 - 修复: Delta 静态裁剪清单按目标分支检查根 package.json；仅当 next 分支整棵树不含任何 package.json 时免除该项，其余隐私与裁剪规则保持不变。
 
 - 维护: 合并队列授权扩展至 plugins、delta、external-vault 与 mcp-hub，中央规则同步为其 main、next 及已启用的 dev 规则集追加单 PR squash 队列；私有仓库与控制仓库仍不加队列。

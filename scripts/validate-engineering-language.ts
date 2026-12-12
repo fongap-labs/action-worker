@@ -1,4 +1,7 @@
-import { posix } from "node:path";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { posix, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { containsHan } from "./contains-han-characters.ts";
@@ -8,6 +11,7 @@ import {
   CliError,
   handleError,
   isMain,
+  runCommand,
   runText,
   runTextLines,
 } from "./runtime-command.ts";
@@ -1141,6 +1145,33 @@ export function diffHeaderPath(header: string): string | null {
   return unquoted.startsWith("b/") ? unquoted.slice(2) : null;
 }
 
+async function approvedWorkflowPaths(head: string, root: string): Promise<Set<string>> {
+  const approved = new Set<string>();
+  const policyPath = join(dirname(fileURLToPath(import.meta.url)), "../policies/security.json");
+  let policy: unknown;
+  try {
+    policy = JSON.parse(await readFile(policyPath, "utf8"));
+  } catch {
+    return approved;
+  }
+  const entries = (policy as { approved_workflows?: unknown })?.approved_workflows;
+  if (!Array.isArray(entries)) return approved;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const path = (entry as { path?: unknown }).path;
+    const sha256 = (entry as { sha256?: unknown }).sha256;
+    if (typeof path !== "string" || typeof sha256 !== "string") continue;
+    try {
+      const content = (await runCommand("git", ["show", `${head}:${path}`], { cwd: root })).toString("utf8");
+      const digest = createHash("sha256").update(content.replace(/\r\n/g, "\n"), "utf8").digest("hex");
+      if (digest === sha256) approved.add(path);
+    } catch {
+      // An absent or unreadable workflow is not an approved workflow.
+    }
+  }
+  return approved;
+}
+
 export async function validateEngineeringDiff(
   base: string,
   head: string,
@@ -1154,6 +1185,7 @@ export async function validateEngineeringDiff(
   let failures = 0;
   const seen = new Set<string>();
   const comparisonBase = await resolveEngineeringDiffBase(base, root, trusted);
+  const approvedWorkflows = await approvedWorkflowPaths(head, root);
   for await (const raw of runTextLines(
     "git",
     ["diff", "--unified=0", "--diff-filter=ACMR", comparisonBase, head],
@@ -1187,6 +1219,7 @@ export async function validateEngineeringDiff(
       continue;
     }
     additions += 1;
+    if (approvedWorkflows.has(path)) continue;
     const line = raw.slice(1);
     let templateComments = "";
     if (HTML_TEMPLATE.test(path)) {
