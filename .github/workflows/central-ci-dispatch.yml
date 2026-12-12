@@ -653,6 +653,7 @@ jobs:
     uses: ./.github/workflows/central-ci-sandbox.yml
     with:
       platform: linux
+      target_branch: ${{ needs.prepare.outputs.target_branch }}
       shard: ${{ matrix.shard }}
       repository: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
       owner: ${{ needs.prepare.outputs.owner }}

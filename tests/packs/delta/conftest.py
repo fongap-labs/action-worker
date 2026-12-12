@@ -2,7 +2,29 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
+
+# Branches whose source tree does not carry the Delta main product layout.
+_BRANCHES_WITHOUT_MAIN_LAYOUT = frozenset({"next"})
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "main_layout: requires the Delta main branch product source layout"
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip main-layout suites only for a trusted branch known to lack that layout."""
+    branch = os.environ.get("CENTRAL_CI_TARGET_BRANCH", "main")
+    if branch not in _BRANCHES_WITHOUT_MAIN_LAYOUT:
+        return
+    skip = pytest.mark.skip(reason=f"Delta {branch} branch does not carry the main source layout")
+    for item in items:
+        if item.get_closest_marker("main_layout") is not None:
+            item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)

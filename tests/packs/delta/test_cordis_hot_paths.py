@@ -3,7 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+import pytest
+
 import kit_target
+
+pytestmark = pytest.mark.main_layout
 
 
 def _read_target(path: str) -> str:
