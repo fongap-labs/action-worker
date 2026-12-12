@@ -1390,7 +1390,7 @@ test("self CI requires deterministic security checks", async () => {
   requireText(workflow, [
     "Security checks",
     "validate-security.ts",
-    "SECURITY_RESULT",
+    "FAST_GOVERNANCE_RESULT",
     "validate-naming-rules.ts",
     "actionlint",
     "node-version: ${{ steps.runtime.outputs.node }}",
