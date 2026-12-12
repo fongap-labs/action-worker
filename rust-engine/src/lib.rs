@@ -1,0 +1,139 @@
+//! Shadow implementation of the merge-group head-ref rule.
+//!
+//! The TypeScript `mergeGroupHeadRefPattern` in `scripts/ci-scope-receipt.ts`
+//! remains the production authority. This module is used only for shadow
+//! validation until the switch conditions recorded in `docs/ARCHITECTURE.md`
+//! are met.
+
+const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
+const SHA_LENGTH: usize = 40;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct QueueHead<'a> {
+    pub target_branch: &'a str,
+    pub pr_number: u64,
+    pub head_ref: &'a str,
+}
+
+/// Parses a managed merge-queue head ref.
+///
+/// Returns `None` for any ref the TypeScript authority rejects, so callers can
+/// treat "not a queue ref" and "malformed queue ref" uniformly.
+pub fn parse_queue_head(head_ref: &str) -> Option<QueueHead<'_>> {
+    let queue = head_ref.strip_prefix(HEAD_REF_PREFIX)?;
+    let mut parts = queue.split('/');
+    let target_branch = parts.next()?;
+    let queue_part = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !matches!(target_branch, "main" | "dev" | "next") {
+        return None;
+    }
+
+    let mut fields = queue_part.split('-');
+    if fields.next()? != "pr" {
+        return None;
+    }
+    let digits = fields.next()?;
+    let head_sha = fields.next()?;
+    if fields.next().is_some() {
+        return None;
+    }
+
+    let first_digit = *digits.as_bytes().first()?;
+    if !(b'1'..=b'9').contains(&first_digit) {
+        return None;
+    }
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    if head_sha.len() != SHA_LENGTH {
+        return None;
+    }
+    if !head_sha
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+
+    // The authority rejects unsafe integers; `u64::parse` likewise rejects
+    // overflow, so both implementations agree on every representable input.
+    let pr_number = digits.parse::<u64>().ok()?;
+    Some(QueueHead {
+        target_branch,
+        pr_number,
+        head_ref,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_queue_head, QueueHead};
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn accepts_managed_queue_branches() {
+        for target in ["main", "dev", "next"] {
+            let head_ref = format!("refs/heads/gh-readonly-queue/{target}/pr-7-{SHA}");
+            assert_eq!(
+                parse_queue_head(&head_ref),
+                Some(QueueHead {
+                    target_branch: target,
+                    pr_number: 7,
+                    head_ref: &head_ref,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unmanaged_queue_branches() {
+        for target in ["legacy", "release", "feature", "Main", ""] {
+            let head_ref = format!("refs/heads/gh-readonly-queue/{target}/pr-7-{SHA}");
+            assert_eq!(parse_queue_head(&head_ref), None);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_pull_request_numbers() {
+        for pr in [
+            "pr-0",
+            "pr-01",
+            "pr-",
+            "pr-abc",
+            "pr-1a",
+            "pr-1-2",
+            "18446744073709551616",
+        ] {
+            let head_ref = format!("refs/heads/gh-readonly-queue/main/{pr}-{SHA}");
+            assert_eq!(parse_queue_head(&head_ref), None);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_combined_commit_shas() {
+        let short = &SHA[..39];
+        let long = format!("{SHA}a");
+        let upper = SHA.to_uppercase();
+        let non_hex = format!("g{SHA}");
+        for sha in [short, &long, &upper, &non_hex] {
+            let head_ref = format!("refs/heads/gh-readonly-queue/main/pr-7-{sha}");
+            assert_eq!(parse_queue_head(&head_ref), None);
+        }
+    }
+
+    #[test]
+    fn rejects_wrong_ref_shapes() {
+        let bare = format!("gh-readonly-queue/main/pr-7-{SHA}");
+        let extra = format!("refs/heads/gh-readonly-queue/main/pr-7-{SHA}/extra");
+        let missing_sha = "refs/heads/gh-readonly-queue/main/pr-7";
+        let missing_pr = format!("refs/heads/gh-readonly-queue/main/{SHA}");
+        for head_ref in [bare.as_str(), &extra, missing_sha, &missing_pr, ""] {
+            assert_eq!(parse_queue_head(head_ref), None);
+        }
+    }
+}

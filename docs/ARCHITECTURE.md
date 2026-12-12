@@ -705,3 +705,13 @@ main = 当前基线
 ```
 
 Action Worker 只维护一条长期分支：`main`。
+
+## 17. 原生治理引擎（影子验证）
+
+`rust-engine/` 是单一逻辑治理引擎的最小骨架，当前只承担影子验证：
+
+- 权威实现仍是 `scripts/ci-scope-receipt.ts` 的 `mergeGroupHeadRefPattern` 和现有确定性门禁；影子引擎不得写入门禁状态、不得改变 Required Checks。
+- 首批迁移的规则是合并队列 `head_ref` 校验，输入与输出由 CLI `aw-engine parse-queue-head <head_ref>` 给出结构化结果；不匹配返回 `null`，用法错误退出码为 64。
+- 工具链由 `rust-engine/rust-toolchain.toml` 固定，依赖保持为零；构建产物目录不入库。
+
+切换到权威实现的条件：历史真实样本回放一致、Action Worker 自身连续验证通过、代表性业务仓库试点通过、跨平台结论一致、增量与全量一致，且生产切换获得授权。切换稳定后删除被替代的 TypeScript 实现及临时双重校验，不长期保留两套活动规则。
