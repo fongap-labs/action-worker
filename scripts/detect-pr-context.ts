@@ -39,17 +39,47 @@ function stringList(value: unknown, key: string): string[] {
   return value[key];
 }
 
+export type ChangeStatus = "A" | "C" | "D" | "M" | "R" | "T";
+export type ChangeEntry = { path: string; status: ChangeStatus };
+
+export function parseChangeSet(raw: string): ChangeEntry[] {
+  const fields = raw.split("\0").filter(Boolean);
+  const entries: ChangeEntry[] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const status = fields[index] ?? "";
+    const path = fields[index + 1] ?? "";
+    if (!["A", "C", "D", "M", "R", "T"].includes(status) || !path) continue;
+    entries.push({ path, status: status as ChangeStatus });
+  }
+  return entries;
+}
+
+export function pathsForStatuses(
+  entries: readonly ChangeEntry[],
+  statuses: readonly ChangeStatus[]
+): string[] {
+  return entries.filter((entry) => statuses.includes(entry.status)).map((entry) => entry.path);
+}
+
+export async function listChangeSet(
+  base: string,
+  head: string,
+  root: string
+): Promise<ChangeEntry[]> {
+  const raw = await runText(
+    "git",
+    ["diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", base, head, "--"],
+    { cwd: root }
+  );
+  return parseChangeSet(raw);
+}
+
 export async function listChangedFiles(
   base: string,
   head: string,
   root: string
 ): Promise<string[]> {
-  const changedText = await runText(
-    "git",
-    ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head, "--"],
-    { cwd: root }
-  );
-  return changedText.split("\0").filter(Boolean);
+  return (await listChangeSet(base, head, root)).map((entry) => entry.path);
 }
 
 export function projectTypeForPath(path: string): string | null {
