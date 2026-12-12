@@ -12,7 +12,8 @@ const listKeys = [
   "deniedDependencies",
 ] as const;
 const keys = new Set<string>(["version", ...listKeys, "exceptions", "thresholds"]);
-const optionalKeys = new Set<string>(["deniedSourceRules"]);
+const optionalKeys = new Set<string>(["deniedSourceRules", "branchProjectRoots"]);
+const projectBranches = new Set<string>(["main", "dev", "next"]);
 const identifier = /^[A-Za-z0-9@._:/-]{1,256}$/;
 
 type ListKey = (typeof listKeys)[number];
@@ -28,6 +29,7 @@ export type DeltaPrunePolicy = Record<ListKey, string[]> & {
   exceptions: PolicyException[];
   thresholds: Record<string, number>;
   deniedSourceRules?: DeltaDeniedSourceRule[];
+  branchProjectRoots?: Record<string, string>;
 };
 
 function invalid(): never {
@@ -145,12 +147,32 @@ export function parseDeltaPrunePolicy(
     }
     deniedSourceRules = rules.sort((a, b) => (a.term < b.term ? -1 : a.term > b.term ? 1 : 0));
   }
+  // Optional per-branch project root. It only re-anchors path rules; it never removes one.
+  let branchProjectRoots: Record<string, string> | undefined;
+  if (Object.hasOwn(value, "branchProjectRoots")) {
+    const roots = value.branchProjectRoots;
+    if (!isJsonRecord(roots) || Object.keys(roots).length === 0) invalid();
+    const entries = Object.entries(roots).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const [branch, root] of entries) {
+      if (
+        !projectBranches.has(branch) ||
+        !exactId(root) ||
+        root.startsWith("/") ||
+        root.endsWith("/") ||
+        root.includes("//")
+      ) {
+        invalid();
+      }
+    }
+    branchProjectRoots = Object.fromEntries(entries) as Record<string, string>;
+  }
   const policy: DeltaPrunePolicy = {
     version: value.version,
     ...lists,
     exceptions,
     thresholds,
     ...(deniedSourceRules === undefined ? {} : { deniedSourceRules }),
+    ...(branchProjectRoots === undefined ? {} : { branchProjectRoots }),
   };
   const digest = createHash("sha256").update(JSON.stringify(policy)).digest("hex");
   return { policy, digest };

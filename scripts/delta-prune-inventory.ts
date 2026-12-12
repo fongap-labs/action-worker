@@ -39,6 +39,11 @@ function aliasTarget(specifier: string): string | undefined {
   return /^(?:npm|workspace):((?:@[^/@]+\/)?[^/@:]+)@/.exec(specifier)?.[1];
 }
 
+function projectRelativePath(projectRoot: string | undefined, path: string): string | undefined {
+  if (projectRoot === undefined || !path.startsWith(projectRoot + "/")) return undefined;
+  return path.slice(projectRoot.length + 1);
+}
+
 /** Inspect only immutable paths and package declarations, never execute product code. */
 export function inspectDeltaPruneInventory(
   policy: DeltaPrunePolicy,
@@ -50,14 +55,26 @@ export function inspectDeltaPruneInventory(
   const deniedPackages = new Set(policy.deniedPackages);
   const deniedDependencies = new Set(policy.deniedDependencies);
   const allowedEntrypoints = new Set(policy.allowedEntrypoints);
+  const projectRoot = policy.branchProjectRoots?.[targetBranch];
   const manifestPaths = new Set<string>();
+  let hasLocalWorkspace = false;
   for (const entry of entries) {
     const { path } = entry;
-    const app = /^apps\/[^/]+/.exec(path)?.[0];
-    if (app && !allowedEntrypoints.has(app)) findings.add("Unapproved application root: " + app);
-    for (const denied of deniedPackages) {
-      if (path === denied || path.startsWith(denied + "/")) {
-        findings.add("Denied package path: " + denied);
+    // Path rules apply to the tree path and to its project-relative path, so a configured project
+    // root can only add matches.
+    const relative = projectRelativePath(projectRoot, path);
+    for (const candidatePath of relative === undefined ? [path] : [path, relative]) {
+      // Under a project root only directories are application roots, so package markers such as
+      // apps/__init__.py are not applications. The tree path keeps the original rule.
+      const appPattern = candidatePath === path ? /^apps\/[^/]+/ : /^apps\/[^/]+(?=\/)/;
+      const app = appPattern.exec(candidatePath)?.[0];
+      if (app && !allowedEntrypoints.has(app)) {
+        findings.add("Unapproved application root: " + app);
+      }
+      for (const denied of deniedPackages) {
+        if (candidatePath === denied || candidatePath.startsWith(denied + "/")) {
+          findings.add("Denied package path: " + denied);
+        }
       }
     }
     if (path !== "package.json" && !path.endsWith("/package.json")) continue;
@@ -85,6 +102,7 @@ export function inspectDeltaPruneInventory(
     if (typeof manifest.name === "string" && deniedPackages.has(manifest.name)) {
       findings.add("Denied package name: " + manifest.name + " in " + path);
     }
+    if (manifest.workspaces !== undefined) hasLocalWorkspace = true;
     for (const field of dependencyFields) {
       const dependencies = manifest[field];
       if (dependencies === undefined) continue;
@@ -97,6 +115,7 @@ export function inspectDeltaPruneInventory(
           findings.add("Invalid dependency declaration: " + path + " " + name);
           continue;
         }
+        if (/^(?:workspace|file|link):/.test(specifier)) hasLocalWorkspace = true;
         const alias = aliasTarget(specifier);
         for (const candidate of alias === undefined ? [name] : [name, alias]) {
           if (deniedDependencies.has(candidate) || deniedPackages.has(candidate)) {
@@ -119,10 +138,12 @@ export function inspectDeltaPruneInventory(
       }
     }
   }
-  // A next tree that declares no npm package at all has no dependency to deny, so only then is the
-  // root manifest optional. Any package manifest in the tree restores the root manifest rule.
+  // A next tree that declares no npm package at all has no dependency to deny. Under a configured
+  // project root, the root manifest is optional only while no manifest declares a local workspace.
+  const rootManifest = projectRoot === undefined ? "package.json" : projectRoot + "/package.json";
   const packageFreeNext = targetBranch === "next" && manifestPaths.size === 0;
-  if (!manifestPaths.has("package.json") && !packageFreeNext) {
+  const standaloneProject = projectRoot !== undefined && !hasLocalWorkspace;
+  if (!manifestPaths.has(rootManifest) && !packageFreeNext && !standaloneProject) {
     findings.add("Missing root package manifest");
   }
   for (const path of manifests.keys()) {
@@ -134,8 +155,10 @@ export function inspectDeltaPruneInventory(
 /** Declared workspace edges only. Unreached packages are review candidates, never deletion authority. */
 export function describeDeltaPruneClosure(
   policy: DeltaPrunePolicy,
-  manifests: ReadonlyMap<string, string>
+  manifests: ReadonlyMap<string, string>,
+  targetBranch = "main"
 ) {
+  const projectRoot = policy.branchProjectRoots?.[targetBranch];
   const packages = new Map<string, Record<string, unknown>>();
   const names = new Map<string, string[]>();
   const unresolved = new Set<string>();
@@ -208,8 +231,9 @@ export function describeDeltaPruneClosure(
   }
   const roots = policy.allowedEntrypoints.flatMap((entry) => {
     const matches = [...packages.keys()].filter((path) => {
-      const directory = posix.dirname(path);
-      return entry === directory || entry === path || entry.startsWith(directory + "/");
+      const view = projectRelativePath(projectRoot, path) ?? path;
+      const directory = posix.dirname(view);
+      return entry === directory || entry === view || entry.startsWith(directory + "/");
     });
     const root = matches.sort((a, b) => b.length - a.length)[0];
     if (root === undefined) {
@@ -396,11 +420,12 @@ export async function auditDeltaPruneInventory(
         check: "delta-prune-static-inventory",
         candidate,
         targetBranch,
+        projectRoot: policy.branchProjectRoots?.[targetBranch] ?? null,
         policyDigest: digest,
         manifestCount: manifests.size,
         findings,
         sourcePrivacy: { configured: sourceRules.length > 0, rules: sourceRules },
-        closure: describeDeltaPruneClosure(policy, manifests),
+        closure: describeDeltaPruneClosure(policy, manifests, targetBranch),
       })
     );
     if (deniedSourceCount > 0) {
