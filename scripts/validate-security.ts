@@ -12,6 +12,7 @@ import {
 import {
   resolveEngineeringDiffBase,
   type SourceImportBaseline,
+  sourceImportBaselineForBase,
 } from "./source-import-baselines.ts";
 
 type NamedPattern = {
@@ -178,6 +179,12 @@ export function trustedAcmrPaths(value: unknown): string[] {
 
 export async function readTrustedAcmrPaths(path: string): Promise<string[]> {
   return trustedAcmrPaths(await readJson(path));
+}
+
+// Bootstrap PRs compare against a pinned upstream commit. The shared context is
+// computed from the original base, so its paths must not be reused for that range.
+export function shouldUseTrustedChangeSet(base: string): boolean {
+  return !sourceImportBaselineForBase(base);
 }
 
 export function workflowContentHash(content: string): string {
@@ -427,7 +434,10 @@ async function main(): Promise<void> {
   }
   const [base = "", head = "", root = "", policyPath = ""] = args;
   const trustedChangeSet = process.env.AW_CONTEXT_CHANGE_SET;
-  const trustedPaths = trustedChangeSet ? await readTrustedAcmrPaths(trustedChangeSet) : undefined;
+  const trustedPaths =
+    trustedChangeSet && shouldUseTrustedChangeSet(base)
+      ? await readTrustedAcmrPaths(trustedChangeSet)
+      : undefined;
   const violations = await collectSecurityViolations(
     root,
     base,
