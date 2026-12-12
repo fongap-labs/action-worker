@@ -102,6 +102,7 @@ test("change set parser ignores malformed fields", () => {
   assert.deepEqual(parseChangeSet("M\0a.txt\0UNKNOWN\0b.txt\0\0"), [
     { path: "a.txt", status: "M" },
   ]);
+  assert.deepEqual(parseChangeSet("M\0\0M\0ok.txt\0"), [{ path: "ok.txt", status: "M" }]);
 });
 
 test("project type detection follows changed monorepo paths before root manifests", async () => {

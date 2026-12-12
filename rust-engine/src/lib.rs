@@ -121,7 +121,10 @@ pub struct ChangeEntry {
 /// Only single-letter statuses and non-empty paths are accepted; malformed
 /// fields are skipped so an unexpected git output cannot forge an entry.
 pub fn parse_change_set(raw: &str) -> Vec<ChangeEntry> {
-    let fields: Vec<&str> = raw.split('\0').filter(|field| !field.is_empty()).collect();
+    let mut fields: Vec<&str> = raw.split('\0').collect();
+    if fields.last() == Some(&"") {
+        fields.pop();
+    }
     let mut entries = Vec::new();
     for pair in fields.as_chunks::<2>().0 {
         let status = pair[0];
