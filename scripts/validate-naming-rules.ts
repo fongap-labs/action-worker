@@ -149,7 +149,8 @@ export function commandFailureMessage(error: unknown): string {
 export async function validateNames(
   base: string,
   head: string,
-  trusted?: TrustedChangeSet
+  trusted?: TrustedChangeSet,
+  trustedChangeSetPath?: string
 ): Promise<{ failures: number; warnings: number; files: number }> {
   const comparisonBase = await resolveEngineeringDiffBase(base, process.cwd());
   const policy = await readNamingPolicy();
@@ -226,12 +227,13 @@ export async function validateNames(
       join(scriptDir, "validate-source-naming.py"),
       comparisonBase,
       head,
+      ...(trusted && trustedChangeSetPath ? [trustedChangeSetPath] : []),
     ]);
   } catch (error) {
     console.error(commandFailureMessage(error));
     failures += 1;
   }
-  failures += await validateConfigNames(comparisonBase, head);
+  failures += await validateConfigNames(comparisonBase, head, trusted?.acmr_paths);
   return { failures, warnings, files: files.length };
 }
 
@@ -246,7 +248,7 @@ async function main(): Promise<void> {
     trustedPath && shouldUseTrustedChangeSet(base)
       ? await readTrustedChangeSet(trustedPath)
       : undefined;
-  const result = await validateNames(base, head, trusted);
+  const result = await validateNames(base, head, trusted, trusted ? trustedPath : undefined);
   const policy = await readNamingPolicy();
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "## Naming rules",

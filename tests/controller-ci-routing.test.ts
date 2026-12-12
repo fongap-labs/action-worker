@@ -13,7 +13,7 @@ type Job = {
 const workflow = readFileSync(".github/workflows/validate-ci.yml", "utf8");
 const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
 
-test("trusted change planning keeps governance, naming and security mandatory", () => {
+test("trusted planning keeps naming and security mandatory in one fast job", () => {
   assert.equal(
     jobs["change-governance"]?.outputs?.full_ci_required,
     "${{ steps.execution_plan.outputs.full_ci_required }}"
@@ -25,15 +25,18 @@ test("trusted change planning keeps governance, naming and security mandatory", 
     plan?.env?.FORCE_FULL_VALIDATION,
     "${{ github.event_name != 'pull_request' || inputs.dev_merge_sha != '' }}"
   );
-  assert.equal(jobs.naming?.if, undefined);
   assert.equal(jobs.security?.if, undefined);
+  assert.equal(jobs.naming, undefined);
+  const fastSteps = jobs.security?.steps ?? [];
+  assert.ok(fastSteps.some((step) => step.name === "Validate naming rules"));
+  assert.ok(fastSteps.some((step) => step.name === "Validate security gate"));
 });
 
 test("only expensive controller validation jobs are conditional on the trusted plan", () => {
   const staticJob = jobs.static;
   assert.ok(staticJob?.needs?.includes("change-governance"));
-  assert.ok(staticJob?.needs?.includes("naming"));
   assert.ok(staticJob?.needs?.includes("security"));
+  assert.equal(staticJob?.needs?.includes("naming"), false);
   assert.ok(staticJob?.if?.includes("full_ci_required == 'true'"));
 
   for (const name of ["contracts", "private-sandbox-integration", "downstream-compatibility"]) {
@@ -55,6 +58,6 @@ test("final merge gate accepts only full success or deliberate fast-tier skips",
   assert.ok(aggregate?.run?.includes('true) heavy_expected="success"'));
   assert.ok(aggregate?.run?.includes('false) heavy_expected="skipped"'));
   assert.ok(aggregate?.run?.includes('"$STATIC_RESULT" != "$heavy_expected"'));
-  assert.ok(aggregate?.run?.includes('"$SECURITY_RESULT" != "success"'));
+  assert.ok(aggregate?.run?.includes('"$FAST_GOVERNANCE_RESULT" != "success"'));
   assert.deepEqual(jobs["automatic-squash-merge"]?.needs, ["validate-merge"]);
 });

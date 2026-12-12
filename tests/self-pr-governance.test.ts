@@ -7,7 +7,7 @@ import { validateChange } from "../scripts/validate-change-record.ts";
 test("controller PR governance reuses shared validators and blocks merge on failure", async () => {
   const workflow = await readFile(".github/workflows/validate-ci.yml", "utf8");
   const start = workflow.indexOf("  change-governance:");
-  const end = workflow.indexOf("  naming:", start);
+  const end = workflow.indexOf("  security:", start);
   assert.ok(start >= 0 && end > start, "controller change-governance job must exist");
   const job = workflow.slice(start, end);
 
@@ -28,7 +28,7 @@ test("controller PR governance reuses shared validators and blocks merge on fail
   assert.ok(dispatchWorkflow.includes("INITIAL_BODY_PATH: ${{ steps.facts.outputs.body_path }}"));
   assert.ok(dispatchWorkflow.includes("PR_BODY_PATH: ${{ steps.resolved.outputs.body_path }}"));
   assert.ok(dispatchWorkflow.includes('AW_REQUIRE_PR_BODY: "true"'));
-  assert.match(workflow, /needs:\n\s+- change-governance\n\s+- naming/);
+  assert.match(workflow, /needs:\n\s+- change-governance\n\s+- security/);
   assert.match(workflow, /CHANGE_GOVERNANCE_RESULT: \$\{\{ needs\.change-governance\.result \}\}/);
   assert.match(workflow, /if \[ "\$CHANGE_GOVERNANCE_RESULT" != "success" \]/);
   assert.match(workflow, /--arg title "\$PR_TITLE"/);

@@ -226,9 +226,17 @@ export function validateConfigText(path: string, text: string): string[] {
   return errors;
 }
 
-export async function validateConfigNames(base: string, head: string): Promise<number> {
-  const changed = await runText("git", ["diff", "--name-only", "--diff-filter=ACMR", base, head]);
-  const paths = changed ? changed.split(/\r?\n/).filter(Boolean).filter(shouldScan) : [];
+export async function validateConfigNames(
+  base: string,
+  head: string,
+  sharedPaths?: readonly string[]
+): Promise<number> {
+  const paths = sharedPaths
+    ? [...new Set(sharedPaths)].filter(shouldScan)
+    : (await runText("git", ["diff", "--name-only", "--diff-filter=ACMR", base, head]))
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .filter(shouldScan);
   const errors: string[] = [];
 
   for (const path of paths) {

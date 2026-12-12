@@ -111,7 +111,7 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
   const changeRangeSteps = Object.values(validate.jobs).flatMap((job) =>
     (job.steps ?? []).filter((step) => step.run?.includes("scripts/ci-change-range.ts"))
   );
-  assert.equal(changeRangeSteps.length, 3);
+  assert.equal(changeRangeSteps.length, 2);
   for (const step of changeRangeSteps) {
     assert.equal(step.env?.PR_BASE_REF, "${{ github.event.pull_request.base.ref }}");
   }
@@ -140,7 +140,7 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
 
 test("controller CI runs fast checks before detailed contract and integration validation", async () => {
   const validate = await workflow("validate-ci.yml");
-  const fast = ["change-governance", "naming", "security", "static"].sort();
+  const fast = ["change-governance", "security", "static"].sort();
   for (const name of ["contracts", "private-sandbox-integration", "downstream-compatibility"]) {
     const needs = validate.jobs[name]?.needs;
     assert.ok(Array.isArray(needs), `${name} must declare fast-screen dependencies`);
@@ -148,6 +148,34 @@ test("controller CI runs fast checks before detailed contract and integration va
   }
   const staticSteps = validate.jobs.static?.steps ?? [];
   const contractSteps = validate.jobs.contracts?.steps ?? [];
+  const fastGovernanceSteps = validate.jobs.security?.steps ?? [];
+  assert.equal(validate.jobs.naming, undefined);
+  const rangeIndex = fastGovernanceSteps.findIndex(
+    (step) => step.name === "Resolve security range"
+  );
+  const changeSetIndex = fastGovernanceSteps.findIndex(
+    (step) => step.name === "Prepare shared governance change set"
+  );
+  const namingIndex = fastGovernanceSteps.findIndex(
+    (step) => step.name === "Validate naming rules"
+  );
+  const securityIndex = fastGovernanceSteps.findIndex(
+    (step) => step.name === "Validate security gate"
+  );
+  assert.ok(rangeIndex >= 0 && rangeIndex < changeSetIndex);
+  assert.ok(changeSetIndex < namingIndex && namingIndex < securityIndex);
+  assert.equal(
+    fastGovernanceSteps[namingIndex]?.env?.AW_CONTEXT_CHANGE_SET,
+    "${{ runner.temp }}/action-worker-change-set.json"
+  );
+  assert.equal(
+    fastGovernanceSteps[securityIndex]?.env?.AW_CONTEXT_CHANGE_SET,
+    "${{ runner.temp }}/action-worker-change-set.json"
+  );
+  assert.match(
+    fastGovernanceSteps[securityIndex]?.if ?? "",
+    /steps\.change_set\.outcome == 'success'/
+  );
   assert.equal(
     staticSteps.some((step) => step.name === "Dry-run direct ingress Worker bundle"),
     false,
