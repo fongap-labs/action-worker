@@ -73,6 +73,30 @@ pub fn parse_queue_head(head_ref: &str) -> Option<QueueHead<'_>> {
     })
 }
 
+pub fn is_full_sha(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+pub fn is_active_branch(value: &str) -> bool {
+    matches!(value, "main" | "dev" | "next")
+}
+
+pub fn is_repository_name(value: &str) -> bool {
+    let mut parts = value.split('/');
+    let owner = parts.next().unwrap_or("");
+    let name = parts.next().unwrap_or("");
+    parts.next().is_none()
+        && !owner.is_empty()
+        && !name.is_empty()
+        && [owner, name].iter().all(|part| {
+            part.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+        })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ChangeEntry {
     pub path: String,

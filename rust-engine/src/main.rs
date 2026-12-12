@@ -2,16 +2,11 @@ use std::fs::read_to_string;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
-use aw_engine::{parse_change_set, parse_queue_head};
+use aw_engine::{
+    is_active_branch, is_full_sha, is_repository_name, parse_change_set, parse_queue_head,
+};
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root>>";
-const SHA_PATTERN: [char; 16] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-];
-
-fn is_full_sha(value: &str) -> bool {
-    value.len() == 40 && value.chars().all(|ch| SHA_PATTERN.contains(&ch))
-}
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | validate-identity <sha> <branch> <repository>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -126,6 +121,15 @@ fn run() -> ExitCode {
                     ExitCode::from(64)
                 }
             }
+        }
+        [command, sha, branch, repository] if command == "validate-identity" => {
+            println!(
+                "{{\"is_full_sha\":{},\"is_active_branch\":{},\"is_repository\":{}}}",
+                is_full_sha(sha),
+                is_active_branch(branch),
+                is_repository_name(repository)
+            );
+            ExitCode::SUCCESS
         }
         _ => {
             eprintln!("{USAGE}");
