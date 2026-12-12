@@ -398,6 +398,12 @@ test("Server Edge external configuration uses its registered owner prefix", () =
 
 test("engineering language uses English and keeps UI copy in localization resources", () => {
   assert.doesNotThrow(() => assertEnglishText("PR title summary", "centralize merge policy"));
+  for (const summary of [
+    "Fix false positives in brief change descriptions",
+    "Avoid misclassifying release version metadata",
+  ]) {
+    assert.doesNotThrow(() => assertEnglishText("PR title summary", summary), summary);
+  }
   assert.throws(() => assertEnglishText("PR title summary", "统一合并门禁"));
   assert.throws(
     () => assertEnglishText("PR title summary", "Ce texte décrit la politique du dépôt."),
