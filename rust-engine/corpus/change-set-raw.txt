@@ -1,0 +1,5 @@
+M\0a.txt\0A\0b.txt\0	M:a.txt|A:b.txt
+D\0deleted.txt\0M\0a.txt\0	D:deleted.txt|M:a.txt
+X\0bad.txt\0M\0ok.txt\0	M:ok.txt
+M\0\0M\0ok.txt\0	M:M
+A\0dir/a b.txt\0	A:dir/a b.txt

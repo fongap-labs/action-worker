@@ -73,6 +73,41 @@ pub fn parse_queue_head(head_ref: &str) -> Option<QueueHead<'_>> {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct ChangeEntry {
+    pub path: String,
+    pub status: char,
+}
+
+/// Parses NUL-separated `git diff --name-status -z` output.
+///
+/// Only single-letter statuses and non-empty paths are accepted; malformed
+/// fields are skipped so an unexpected git output cannot forge an entry.
+pub fn parse_change_set(raw: &str) -> Vec<ChangeEntry> {
+    let fields: Vec<&str> = raw.split('\0').filter(|field| !field.is_empty()).collect();
+    let mut entries = Vec::new();
+    for pair in fields.as_chunks::<2>().0 {
+        let status = pair[0];
+        let path = pair[1];
+        if status.len() != 1
+            || !matches!(
+                status.as_bytes()[0],
+                b'A' | b'C' | b'D' | b'M' | b'R' | b'T'
+            )
+        {
+            continue;
+        }
+        if path.is_empty() {
+            continue;
+        }
+        entries.push(ChangeEntry {
+            path: path.to_string(),
+            status: status.as_bytes()[0] as char,
+        });
+    }
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::{parse_queue_head, QueueHead};

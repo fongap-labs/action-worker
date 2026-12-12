@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,6 +80,21 @@ test("change set keeps per-path status in one authoritative diff", async () => {
     );
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("change set parser agrees with the Rust shadow corpus", () => {
+  const corpus = readFileSync(
+    new URL("../rust-engine/corpus/change-set-raw.txt", import.meta.url),
+    "utf8"
+  );
+  for (const row of corpus.split("\n")) {
+    if (row === "") continue;
+    const [raw, expected] = row.split("\t");
+    const actual = parseChangeSet((raw ?? "").replace(/\\0/g, "\0"))
+      .map((entry) => `${entry.status}:${entry.path}`)
+      .join("|");
+    assert.equal(actual, expected);
   }
 });
 
