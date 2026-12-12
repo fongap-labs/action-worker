@@ -106,6 +106,7 @@ pub fn is_safe_relative_path(value: &str) -> bool {
     !value.is_empty()
         && value.encode_utf16().count() <= 512
         && !value.starts_with('/')
+        && !value.starts_with('\\')
         && !has_drive
         && !value.split(['/', '\\']).any(|part| part == "..")
 }

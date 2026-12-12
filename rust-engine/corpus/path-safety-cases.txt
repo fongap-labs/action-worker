@@ -7,5 +7,7 @@ a/../b	0
 a\..\b	0
 C:/windows.txt	0
 C:\windows.txt	0
+\windows.txt	0
+\\server\share\file.txt	0
 	0
 x.txt	1
