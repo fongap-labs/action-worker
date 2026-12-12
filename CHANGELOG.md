@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 更新 Delta CI bridge 测试以接受中央批准的 merge_group 通知模板，允许 edited PR 事件并校验观察入口。
+
 - 修复: 中央 CI 向 Linux 沙箱传入已校验的目标分支；Delta 测试包测 next 时跳过仅适用于 main 目录结构的 8 项用例，其余用例照常运行，main 与 dev 覆盖不变。
 
 - 修复: 工程语言门禁对中央批准的 notify-action-worker 工作流跳过文案检查，避免逐字节同步批准模板时被本地化规则误报；安全门禁仍逐字节校验批准哈希。

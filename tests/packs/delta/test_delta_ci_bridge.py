@@ -37,7 +37,11 @@ def test_pull_request_workflows_use_only_approved_central_bridges() -> None:
 def test_notification_workflow_only_dispatches_pr_facts() -> None:
     source = _workflow_source("notify-action-worker.yml")
     assert "pull_request_target:" in source
-    assert "types: [opened, synchronize, reopened, closed]" in source
+    assert re.search(
+        r"types: \[opened, synchronize, reopened(?:, edited)?, closed\]", source
+    )
+    assert "merge_group:\n    types: [checks_requested]" in source
+    assert "name: Observe merge group" in source
     assert "push:\n    branches: [main]" in source
     assert "permissions: {}" in source
     assert "github.actor != 'dependabot[bot]'" in source
