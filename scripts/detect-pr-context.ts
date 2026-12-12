@@ -1,6 +1,7 @@
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isJsonRecord } from "./github-api.ts";
+import type { SharedChangeSet } from "./prepare-change-set.ts";
 import {
   appendLines,
   CliError,
@@ -165,7 +166,8 @@ export async function detectContext(
   base: string,
   head: string,
   root: string,
-  policyDir: string
+  policyDir: string,
+  sharedChangeSet?: SharedChangeSet
 ): Promise<ContextResult> {
   const workflow = await readJson(join(policyDir, "workflow.json"));
   const security = await readJson(join(policyDir, "security.json"));
@@ -179,10 +181,19 @@ export async function detectContext(
   }
   const prefixes = stringList(workflow, "path_prefixes");
   const terms = stringList(security, "path_terms").map((term) => term.toLowerCase());
-  const changeSet = await listChangeSet(base, head, root);
-  const changedFiles = changeSet.map((entry) => entry.path);
-  const acmrPaths = pathsForStatuses(changeSet, ["A", "C", "M", "R"]);
-  const acrPaths = pathsForStatuses(changeSet, ["A", "C", "R"]);
+  let changedFiles: string[];
+  let acmrPaths: string[];
+  let acrPaths: string[];
+  if (sharedChangeSet) {
+    changedFiles = sharedChangeSet.changed_files;
+    acmrPaths = sharedChangeSet.acmr_paths;
+    acrPaths = sharedChangeSet.acr_paths;
+  } else {
+    const changeSet = await listChangeSet(base, head, root);
+    changedFiles = changeSet.map((entry) => entry.path);
+    acmrPaths = pathsForStatuses(changeSet, ["A", "C", "M", "R"]);
+    acrPaths = pathsForStatuses(changeSet, ["A", "C", "R"]);
+  }
   const areas = new Set<string>();
   const impacts = new Set<string>();
 

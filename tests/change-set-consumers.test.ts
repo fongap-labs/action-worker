@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { listChangeSet } from "../scripts/detect-pr-context.ts";
+import { detectContext, listChangeSet } from "../scripts/detect-pr-context.ts";
 import { readSharedChangeSet } from "../scripts/prepare-change-set.ts";
 import { validateEngineeringDiff } from "../scripts/validate-engineering-language.ts";
 
@@ -42,6 +42,10 @@ test("prepared change set is valid and reuses the authority result", async () =>
     assert.deepEqual(shared.changed_files, expected);
     assert.deepEqual(shared.acmrd_paths, expected);
     assert.deepEqual(shared.acmr_paths, ["README.md", "notes.txt"]);
+    const policyDir = resolve("policies");
+    const directContext = await detectContext(base, head, root, policyDir);
+    const reusedContext = await detectContext(base, head, root, policyDir, shared);
+    assert.deepEqual(reusedContext, directContext);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

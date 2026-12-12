@@ -135,12 +135,27 @@ jobs:
             node scripts/ci-change-range.ts
           fi
 
+      - name: Prepare trusted change set
+        id: shared_change_set
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -d runtime-control ]; then
+            node runtime-control/scripts/prepare-change-set.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/action-worker-trusted-change-set.json"
+          else
+            node scripts/prepare-change-set.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/action-worker-trusted-change-set.json"
+          fi
+
       - name: Resolve trusted CI execution plan
         id: execution_plan
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
           FORCE_FULL_VALIDATION: ${{ github.event_name != 'pull_request' || inputs.dev_merge_sha != '' }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-trusted-change-set.json
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -160,6 +175,7 @@ jobs:
           AW_VALIDATED_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-trusted-change-set.json
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -173,6 +189,7 @@ jobs:
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
+          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-trusted-change-set.json
         shell: bash
         run: |
           set -Eeuo pipefail

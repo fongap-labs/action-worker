@@ -30,6 +30,26 @@ test("trusted planning keeps naming and security mandatory in one fast job", () 
   const fastSteps = jobs.security?.steps ?? [];
   assert.ok(fastSteps.some((step) => step.name === "Validate naming rules"));
   assert.ok(fastSteps.some((step) => step.name === "Validate security gate"));
+  const governanceSteps = jobs["change-governance"]?.steps ?? [];
+  const changeSetIndex = governanceSteps.findIndex(
+    (step) => step.name === "Prepare trusted change set"
+  );
+  const planIndex = governanceSteps.findIndex(
+    (step) => step.name === "Resolve trusted CI execution plan"
+  );
+  assert.ok(changeSetIndex >= 0 && changeSetIndex < planIndex);
+  for (const stepName of [
+    "Resolve trusted CI execution plan",
+    "Validate PR change record",
+    "Validate engineering language",
+  ]) {
+    const step = governanceSteps.find((candidate) => candidate.name === stepName);
+    assert.equal(
+      step?.env?.AW_SHARED_CHANGE_SET,
+      "${{ runner.temp }}/action-worker-trusted-change-set.json",
+      stepName
+    );
+  }
 });
 
 test("only expensive controller validation jobs are conditional on the trusted plan", () => {

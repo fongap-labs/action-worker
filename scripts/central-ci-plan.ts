@@ -1,4 +1,5 @@
 import { detectContext } from "./detect-pr-context.ts";
+import { readSharedChangeSet } from "./prepare-change-set.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -83,7 +84,9 @@ async function main(): Promise<void> {
     throw new CliError("Central CI plan capability flags must be true or false.", 64);
   }
 
-  const context = await detectContext(base, head, root, policyDir);
+  const sharedPath = process.env.AW_SHARED_CHANGE_SET;
+  const sharedChangeSet = sharedPath ? await readSharedChangeSet(sharedPath) : undefined;
+  const context = await detectContext(base, head, root, policyDir, sharedChangeSet);
   const plan = resolveCentralCiPlan(context, windowsText === "true", forceFullText === "true");
   if (process.env.GITHUB_OUTPUT) {
     await appendLines(process.env.GITHUB_OUTPUT, [
