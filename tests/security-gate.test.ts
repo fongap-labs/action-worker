@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { listChangeSet, pathsForStatuses } from "../scripts/detect-pr-context.ts";
 import { runText } from "../scripts/runtime-command.ts";
-import { collectSecurityViolations } from "../scripts/validate-security.ts";
+import { collectSecurityViolations, trustedAcmrPaths } from "../scripts/validate-security.ts";
 
 const policyPath = resolve("policies/security.json");
 
@@ -49,6 +50,39 @@ test("security gate rejects added credentials without echoing their value", asyn
     true
   );
   assert.equal(JSON.stringify(violations).includes(token), false);
+});
+
+test("trusted change set reproduces the gate result without a second diff", async (context) => {
+  const root = await initRepo();
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const base = await git(root, ["rev-parse", "HEAD"]);
+  await writeFile(join(root, ".env"), "SAFE_PLACEHOLDER=value\n", "utf8");
+  await git(root, ["add", "."]);
+  await git(root, ["commit", "-qm", "unsafe"]);
+  const head = await git(root, ["rev-parse", "HEAD"]);
+
+  const changeSet = await listChangeSet(base, head, root);
+  const trusted = { acmr_paths: pathsForStatuses(changeSet, ["A", "C", "M", "R"]) };
+  assert.deepEqual(trustedAcmrPaths(trusted), [".env"]);
+  assert.deepEqual(
+    await collectSecurityViolations(
+      root,
+      base,
+      head,
+      policyPath,
+      undefined,
+      trustedAcmrPaths(trusted)
+    ),
+    await collectSecurityViolations(root, base, head, policyPath)
+  );
+});
+
+test("trusted change set rejects escaping paths", () => {
+  assert.throws(
+    () => trustedAcmrPaths({ acmr_paths: ["../outside"] }),
+    /Invalid trusted change set path/
+  );
+  assert.throws(() => trustedAcmrPaths({ changed_files: ["a.txt"] }), /Invalid trusted change set/);
 });
 
 test("security gate rejects sensitive files and unpinned workflow actions", async (context) => {

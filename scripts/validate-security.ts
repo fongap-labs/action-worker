@@ -158,6 +158,28 @@ function artifactContextAllowlist(value: unknown, rules: Set<string>): ArtifactC
   });
 }
 
+export function trustedAcmrPaths(value: unknown): string[] {
+  if (!isJsonRecord(value) || !Array.isArray(value.acmr_paths)) {
+    throw new CliError("::error::Invalid trusted change set.", 65);
+  }
+  const paths = value.acmr_paths;
+  const isSafe = (item: unknown): item is string =>
+    typeof item === "string" &&
+    item.length > 0 &&
+    item.length <= 512 &&
+    !item.startsWith("/") &&
+    !/^[A-Za-z]:[\\/]/.test(item) &&
+    !item.split(/[\\/]+/).includes("..");
+  if (!paths.every(isSafe)) {
+    throw new CliError("::error::Invalid trusted change set path.", 65);
+  }
+  return [...new Set(paths)].sort();
+}
+
+export async function readTrustedAcmrPaths(path: string): Promise<string[]> {
+  return trustedAcmrPaths(await readJson(path));
+}
+
 export function workflowContentHash(content: string): string {
   return createHash("sha256").update(content.replace(/\r\n/g, "\n"), "utf8").digest("hex");
 }
@@ -294,7 +316,8 @@ export async function collectSecurityViolations(
   base: string,
   head: string,
   policyPath: string,
-  trusted?: SourceImportBaseline
+  trusted?: SourceImportBaseline,
+  trustedPaths?: readonly string[]
 ): Promise<SecurityViolation[]> {
   if (!/^[0-9a-f]{40}$/i.test(base) || !/^[0-9a-f]{40}$/i.test(head)) {
     throw new CliError("::error::Security scan requires full base and head commit SHAs.", 64);
@@ -321,15 +344,21 @@ export async function collectSecurityViolations(
     regex: compile(pattern, "m"),
   }));
 
-  const names = await runText(
-    "git",
-    ["diff", "--name-only", "--diff-filter=ACMR", comparisonBase, head, "--"],
-    { cwd: root }
-  );
-  const changed = names
-    .split(/\r?\n/)
-    .map((item) => item.trim())
-    .filter(Boolean);
+  const names = trustedPaths
+    ? undefined
+    : await runText(
+        "git",
+        ["diff", "--name-only", "--diff-filter=ACMR", comparisonBase, head, "--"],
+        {
+          cwd: root,
+        }
+      );
+  const changed = trustedPaths
+    ? [...trustedPaths]
+    : (names ?? "")
+        .split(/\r?\n/)
+        .map((item) => item.trim())
+        .filter(Boolean);
   const violations: SecurityViolation[] = [];
 
   for (const path of changed) {
@@ -397,7 +426,16 @@ async function main(): Promise<void> {
     );
   }
   const [base = "", head = "", root = "", policyPath = ""] = args;
-  const violations = await collectSecurityViolations(root, base, head, policyPath);
+  const trustedChangeSet = process.env.AW_CONTEXT_CHANGE_SET;
+  const trustedPaths = trustedChangeSet ? await readTrustedAcmrPaths(trustedChangeSet) : undefined;
+  const violations = await collectSecurityViolations(
+    root,
+    base,
+    head,
+    policyPath,
+    undefined,
+    trustedPaths
+  );
   if (violations.length > 0) {
     // This CI is public even when its target repository is private. Do not leak a
     // changed path, source line, match value or runner-local path in annotations.
