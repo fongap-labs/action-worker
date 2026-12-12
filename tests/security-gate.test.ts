@@ -5,7 +5,11 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { listChangeSet, pathsForStatuses } from "../scripts/detect-pr-context.ts";
 import { runText } from "../scripts/runtime-command.ts";
-import { collectSecurityViolations, trustedAcmrPaths } from "../scripts/validate-security.ts";
+import {
+  collectSecurityViolations,
+  shouldUseTrustedChangeSet,
+  trustedAcmrPaths,
+} from "../scripts/validate-security.ts";
 
 const policyPath = resolve("policies/security.json");
 
@@ -75,6 +79,11 @@ test("trusted change set reproduces the gate result without a second diff", asyn
     ),
     await collectSecurityViolations(root, base, head, policyPath)
   );
+});
+
+test("bootstrap bases do not reuse the shared change set", () => {
+  assert.equal(shouldUseTrustedChangeSet("7556dc8dfede03053e35359f2b55dd299da1f3ee"), false);
+  assert.equal(shouldUseTrustedChangeSet("a".repeat(40)), true);
 });
 
 test("trusted change set rejects escaping paths", () => {
