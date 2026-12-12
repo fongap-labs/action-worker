@@ -178,6 +178,7 @@ test("only approved entry, diagnostics and private operations expose manual disp
         "discover-proposals",
         "compute-proposals",
         "propose-dependencies",
+        "rust-engine-shadow",
         "private-proposals",
       ]);
       const jobs = workflow.jobs as Record<

@@ -21,6 +21,7 @@ test("organization configuration scope audit is automatic and bound to protected
     "discover-proposals",
     "compute-proposals",
     "propose-dependencies",
+    "rust-engine-shadow",
     "private-proposals",
   ]);
 
