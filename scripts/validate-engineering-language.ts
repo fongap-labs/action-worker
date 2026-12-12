@@ -6,6 +6,7 @@ import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { containsHan } from "./contains-han-characters.ts";
 import { detectNaturalLanguage } from "./detect-natural-language.ts";
+import { readSharedChangeSet } from "./prepare-change-set.ts";
 import {
   appendLines,
   CliError,
@@ -20,6 +21,7 @@ import {
   SOURCE_IMPORT_BASELINES,
   type SourceImportBaseline,
 } from "./source-import-baselines.ts";
+import { shouldUseTrustedChangeSet } from "./trusted-change-set.ts";
 
 const MARKDOWN = /\.md$/i;
 const HUMAN_DOCUMENT = /\.(?:md|mdx|markdown)$/i;
@@ -1180,7 +1182,8 @@ export async function validateEngineeringDiff(
   base: string,
   head: string,
   root: string,
-  trusted: SourceImportBaseline | readonly SourceImportBaseline[] = SOURCE_IMPORT_BASELINES
+  trusted: SourceImportBaseline | readonly SourceImportBaseline[] = SOURCE_IMPORT_BASELINES,
+  sharedPaths?: readonly string[]
 ): Promise<{ files: number; additions: number; failures: number }> {
   let path = "";
   let templateCommentState: HtmlCommentState = NO_HTML_COMMENT;
@@ -1237,14 +1240,16 @@ export async function validateEngineeringDiff(
       failures += 1;
     }
   }
-  const diffNames = await runText(
-    "git",
-    ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=ACDMR", comparisonBase, head],
-    { cwd: root }
-  );
-  const contentPaths = [...new Set([...seen, ...diffNames.split("\0").filter(Boolean)])].filter(
-    (path) => isHumanDocumentPath(path) || localeResourceRoute(path) !== null
-  );
+  const diffText = sharedPaths
+    ? undefined
+    : await runText(
+        "git",
+        ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=ACDMR", comparisonBase, head],
+        { cwd: root }
+      );
+  const contentPaths = [
+    ...new Set([...seen, ...(sharedPaths ?? diffText?.split("\0").filter(Boolean) ?? [])]),
+  ].filter((path) => isHumanDocumentPath(path) || localeResourceRoute(path) !== null);
   if (contentPaths.length > 0) {
     const tree = await runText("git", ["ls-tree", "-r", "--name-only", head], { cwd: root });
     const trackedPaths = new Set(tree.split("\n").filter(Boolean));
@@ -1291,7 +1296,13 @@ async function main(): Promise<void> {
       64
     );
   }
-  const result = await validateEngineeringDiff(args[0] ?? "", args[1] ?? "", args[2] ?? "");
+  const [base = "", head = "", root = ""] = args;
+  const sharedPath = process.env.AW_SHARED_CHANGE_SET;
+  const shared =
+    sharedPath && shouldUseTrustedChangeSet(base)
+      ? await readSharedChangeSet(sharedPath)
+      : undefined;
+  const result = await validateEngineeringDiff(base, head, root, undefined, shared?.changed_files);
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "## Engineering language",
     "",

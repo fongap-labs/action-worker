@@ -377,9 +377,16 @@ jobs:
           echo "::error::PR branch refreshed before CI; new HEAD requires a fresh signed gate."
           exit 75
 
+      - name: Prepare shared change set
+        env:
+          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+        run: node scripts/prepare-shared-change-set.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" /tmp/shared-change-set.json
+
       - name: Validate change record
         id: change
         env:
+          AW_SHARED_CHANGE_SET: /tmp/shared-change-set.json
           PR_TITLE: ${{ steps.resolved.outputs.title }}
           PR_BODY_PATH: ${{ steps.resolved.outputs.body_path }}
           AW_REQUIRE_PR_BODY: "true"
@@ -390,6 +397,7 @@ jobs:
 
       - name: Validate engineering language
         env:
+          AW_SHARED_CHANGE_SET: /tmp/shared-change-set.json
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
         run: node scripts/validate-engineering-language.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target"

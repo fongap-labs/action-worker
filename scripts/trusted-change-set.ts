@@ -15,7 +15,7 @@ const isSafePath = (item: unknown): item is string =>
   !/^[A-Za-z]:[\\/]/.test(item) &&
   !item.split(/[\\/]+/).includes("..");
 
-export function trustedPaths(value: unknown, key: keyof TrustedChangeSet): string[] {
+export function trustedPaths(value: unknown, key: string): string[] {
   if (!isJsonRecord(value) || !Array.isArray(value[key]) || !value[key].every(isSafePath)) {
     throw new CliError(`::error::Invalid trusted change set field: ${key}.`, 65);
   }
