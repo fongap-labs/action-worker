@@ -428,6 +428,7 @@ jobs:
         env:
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          AW_CONTEXT_CHANGE_SET: /tmp/pr-context.json
         run: node scripts/validate-security.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies/security.json"
 
       # Change code from an author without write access runs centrally only after a maintainer

@@ -12,6 +12,7 @@ import {
 
 type ContextResult = {
   changed_files: string[];
+  acmr_paths: string[];
   project_types: string[];
   change_areas: string[];
   changelog_changed: boolean;
@@ -177,7 +178,9 @@ export async function detectContext(
   }
   const prefixes = stringList(workflow, "path_prefixes");
   const terms = stringList(security, "path_terms").map((term) => term.toLowerCase());
-  const changedFiles = await listChangedFiles(base, head, root);
+  const changeSet = await listChangeSet(base, head, root);
+  const changedFiles = changeSet.map((entry) => entry.path);
+  const acmrPaths = pathsForStatuses(changeSet, ["A", "C", "M", "R"]);
   const areas = new Set<string>();
   const impacts = new Set<string>();
 
@@ -264,6 +267,7 @@ export async function detectContext(
     ["api", "performance", "compatibility", "release"].some((value) => impacts.has(value));
   return {
     changed_files: changedFiles,
+    acmr_paths: acmrPaths,
     project_types: [...projects].sort(),
     change_areas: [...areas].sort(),
     changelog_changed: hasChangelog,

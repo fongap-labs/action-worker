@@ -131,6 +131,7 @@ test("project type detection follows changed monorepo paths before root manifest
 
     const rustContext = await detectContext(base.trim(), rustHead.trim(), root, policyDir);
     assert.deepEqual(rustContext.project_types, ["rust"]);
+    assert.deepEqual(rustContext.acmr_paths, ["crates/delta-core/src/runtime.rs"]);
 
     await writeFile(join(root, "README.md"), "# Test\n\nDocs only.\n", "utf8");
     await exec("git", ["add", "."], { cwd: root });
