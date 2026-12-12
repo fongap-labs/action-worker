@@ -10,6 +10,11 @@ import {
   runText,
 } from "./runtime-command.ts";
 import { resolveEngineeringDiffBase } from "./source-import-baselines.ts";
+import {
+  readTrustedChangeSet,
+  shouldUseTrustedChangeSet,
+  type TrustedChangeSet,
+} from "./trusted-change-set.ts";
 import { validateConfigNames } from "./validate-config-naming.ts";
 
 const nativeNames = new Set([
@@ -143,7 +148,8 @@ export function commandFailureMessage(error: unknown): string {
 
 export async function validateNames(
   base: string,
-  head: string
+  head: string,
+  trusted?: TrustedChangeSet
 ): Promise<{ failures: number; warnings: number; files: number }> {
   const comparisonBase = await resolveEngineeringDiffBase(base, process.cwd());
   const policy = await readNamingPolicy();
@@ -151,22 +157,16 @@ export async function validateNames(
   const minNewSegments = policy.file_names.min_new_semantic_segments;
   const lifecycleTerms = policy.file_names.lifecycle_banned_terms;
   const genericTerms = new Set(policy.file_names.generic_warning_terms);
-  const changed = await runText("git", [
-    "diff",
-    "--name-only",
-    "--diff-filter=ACMR",
-    comparisonBase,
-    head,
-  ]);
-  const introduced = await runText("git", [
-    "diff",
-    "--name-only",
-    "--diff-filter=ACR",
-    comparisonBase,
-    head,
-  ]);
-  const introducedPaths = new Set(introduced ? introduced.split(/\r?\n/).filter(Boolean) : []);
-  const files = changed ? changed.split(/\r?\n/).filter(Boolean) : [];
+  const changedText = trusted
+    ? undefined
+    : await runText("git", ["diff", "--name-only", "--diff-filter=ACMR", comparisonBase, head]);
+  const introducedText = trusted
+    ? undefined
+    : await runText("git", ["diff", "--name-only", "--diff-filter=ACR", comparisonBase, head]);
+  const introducedPaths = new Set(
+    trusted?.acr_paths ?? introducedText?.split(/\r?\n/).filter(Boolean) ?? []
+  );
+  const files = trusted?.acmr_paths ?? changedText?.split(/\r?\n/).filter(Boolean) ?? [];
   let failures = 0;
   let warnings = 0;
   console.log(`Checking ${files.length} changed paths`);
@@ -240,7 +240,13 @@ async function main(): Promise<void> {
   if (args.length !== 2) {
     throw new CliError("Usage: validate-naming-rules.ts <base-sha> <head-sha>", 64);
   }
-  const result = await validateNames(args[0] ?? "", args[1] ?? "");
+  const [base = "", head = ""] = args;
+  const trustedPath = process.env.AW_CONTEXT_CHANGE_SET;
+  const trusted =
+    trustedPath && shouldUseTrustedChangeSet(base)
+      ? await readTrustedChangeSet(trustedPath)
+      : undefined;
+  const result = await validateNames(base, head, trusted);
   const policy = await readNamingPolicy();
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "## Naming rules",

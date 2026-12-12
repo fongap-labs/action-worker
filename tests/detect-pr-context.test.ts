@@ -72,6 +72,7 @@ test("change set keeps per-path status in one authoritative diff", async () => {
       "added.txt",
       "modified.txt",
     ]);
+    assert.deepEqual(pathsForStatuses(entries, ["A", "C", "R"]), ["added.txt"]);
     assert.deepEqual(
       pathsForStatuses(entries, ["A", "C", "D", "M", "R", "T"]).sort(),
       (await listChangedFiles(base.trim(), head.trim(), root)).sort()
@@ -132,6 +133,7 @@ test("project type detection follows changed monorepo paths before root manifest
     const rustContext = await detectContext(base.trim(), rustHead.trim(), root, policyDir);
     assert.deepEqual(rustContext.project_types, ["rust"]);
     assert.deepEqual(rustContext.acmr_paths, ["crates/delta-core/src/runtime.rs"]);
+    assert.deepEqual(rustContext.acr_paths, []);
 
     await writeFile(join(root, "README.md"), "# Test\n\nDocs only.\n", "utf8");
     await exec("git", ["add", "."], { cwd: root });

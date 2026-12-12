@@ -13,6 +13,7 @@ import {
 type ContextResult = {
   changed_files: string[];
   acmr_paths: string[];
+  acr_paths: string[];
   project_types: string[];
   change_areas: string[];
   changelog_changed: boolean;
@@ -181,6 +182,7 @@ export async function detectContext(
   const changeSet = await listChangeSet(base, head, root);
   const changedFiles = changeSet.map((entry) => entry.path);
   const acmrPaths = pathsForStatuses(changeSet, ["A", "C", "M", "R"]);
+  const acrPaths = pathsForStatuses(changeSet, ["A", "C", "R"]);
   const areas = new Set<string>();
   const impacts = new Set<string>();
 
@@ -268,6 +270,7 @@ export async function detectContext(
   return {
     changed_files: changedFiles,
     acmr_paths: acmrPaths,
+    acr_paths: acrPaths,
     project_types: [...projects].sort(),
     change_areas: [...areas].sort(),
     changelog_changed: hasChangelog,

@@ -61,6 +61,51 @@ test("unchanged legacy paths may be edited, but newly introduced paths must foll
   }
 });
 
+test("naming gate reuses the trusted change set without changing its verdict", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aw-naming-shared-set-"));
+  const validator = resolve("scripts/validate-naming-rules.ts");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.name", "CI Test");
+    git("config", "user.email", "ci-test");
+    await mkdir(join(root, "scripts"));
+    const legacy = join(root, "scripts/legacy-release-ingress-handler.ts");
+    await writeFile(legacy, "export const count = 1;\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+
+    await writeFile(legacy, "export const count = 2;\n");
+    await writeFile(join(root, "scripts/brand-new-extra-filename.ts"), "export const count = 3;\n");
+    git("add", ".");
+    git("commit", "-qm", "invalid new filename");
+    const head = git("rev-parse", "HEAD");
+
+    const readPaths = (filter: string) =>
+      git("diff", "--name-only", `--diff-filter=${filter}`, base, head).split("\n").filter(Boolean);
+    const contextPath = join(root, "context.json");
+    await writeFile(
+      contextPath,
+      JSON.stringify({ acmr_paths: readPaths("ACMR"), acr_paths: readPaths("ACR") })
+    );
+
+    const run = (trusted: boolean) =>
+      spawnSync(process.execPath, [validator, base, head], {
+        cwd: root,
+        encoding: "utf8",
+        env: trusted ? { ...process.env, AW_CONTEXT_CHANGE_SET: contextPath } : { ...process.env },
+      });
+    const direct = run(false);
+    const reused = run(true);
+    assert.equal(reused.status, direct.status);
+    assert.equal(reused.status, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("source naming checks new violations but preserves unchanged inherited identifiers", async () => {
   const root = await mkdtemp(join(tmpdir(), "aw-source-naming-"));
   const validator = resolve("scripts/validate-source-naming.py");
