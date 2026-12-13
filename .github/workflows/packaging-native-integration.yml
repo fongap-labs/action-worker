@@ -287,7 +287,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          node scripts/engine-artifact-manifest.ts "rust-engine/target/${{ matrix.target }}/release/${{ matrix.binary }}" "rust-engine/Cargo.toml" "${{ matrix.target }}" "rust-engine/target/${{ matrix.target }}/release/manifest.json"
+          "rust-engine/target/${{ matrix.target }}/release/${{ matrix.binary }}" artifact-manifest "rust-engine/target/${{ matrix.target }}/release/${{ matrix.binary }}" "rust-engine/Cargo.toml" "${{ matrix.target }}" "rust-engine/target/${{ matrix.target }}/release/manifest.json"
 
       - name: Upload release binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
