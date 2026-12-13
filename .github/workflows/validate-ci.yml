@@ -678,7 +678,10 @@ jobs:
         if: inputs.dev_merge_sha == '' && steps.ci_manifest_delta.outputs.required == 'true'
         env:
           AW_CI_COMPAT_READ_TOKEN: ${{ steps.ci_inventory.outputs.token }}
-        run: node scripts/ci-contract-compatibility.ts
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
+        run: |
+          set -Eeuo pipefail
+          "$ENGINE_PATH" ci-contract-compatibility
 
   validate-merge:
     name: validate-merge
