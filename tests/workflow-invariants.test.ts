@@ -109,7 +109,7 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
     "${{ github.event_name == 'pull_request' }}"
   );
   const changeRangeSteps = Object.values(validate.jobs).flatMap((job) =>
-    (job.steps ?? []).filter((step) => step.run?.includes("scripts/ci-change-range.ts"))
+    (job.steps ?? []).filter((step) => step.run?.includes("resolve-ci-range"))
   );
   assert.equal(changeRangeSteps.length, 2);
   for (const step of changeRangeSteps) {

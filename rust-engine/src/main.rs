@@ -10,7 +10,7 @@ use aw_engine::{
 };
 use serde_json::Value;
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -185,6 +185,95 @@ fn normalize_event(event_path: &str, contract_path: &str) -> Result<(), String> 
     Ok(())
 }
 
+fn git_text(root: &str, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("Unable to run git: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("git command failed: {}", args.join(" ")));
+    }
+    Ok(String::from_utf8(output.stdout)
+        .map_err(|_| "git output is not UTF-8.".to_string())?
+        .trim()
+        .to_string())
+}
+
+fn root_commit(sha: &str, root: &str) -> Result<String, String> {
+    Ok(git_text(root, &["rev-list", "--max-parents=0", sha])?
+        .lines()
+        .last()
+        .unwrap_or("")
+        .to_string())
+}
+
+fn resolve_ci_range(root: &str) -> Result<(String, String), String> {
+    let env = |key: &str| std::env::var(key).unwrap_or_default();
+    let event = env("AW_CI_EVENT_NAME");
+    let event = if event.is_empty() {
+        env("GITHUB_EVENT_NAME")
+    } else {
+        event
+    };
+    let sha = env("GITHUB_SHA");
+    if event == "merge_group" {
+        let base = env("MERGE_GROUP_BASE_SHA");
+        if !is_full_sha(&base) || !is_full_sha(&sha) || env("MERGE_GROUP_HEAD_SHA") != sha {
+            return Err(
+                "Merge group range requires the queue base and the exact combined head."
+                    .to_string(),
+            );
+        }
+        return Ok((base, sha));
+    }
+    if event == "pull_request" {
+        let pr_head = env("PR_HEAD_SHA");
+        let ref_name = env("PR_BASE_REF");
+        if ref_name.is_empty() {
+            return Ok((env("PR_BASE_SHA"), pr_head));
+        }
+        let remote = format!("refs/remotes/origin/{ref_name}");
+        git_text(root, &["check-ref-format", &remote])?;
+        let tip = git_text(
+            root,
+            &["rev-parse", "--verify", &format!("{remote}^{{commit}}")],
+        )?;
+        return Ok((git_text(root, &["merge-base", &tip, &pr_head])?, pr_head));
+    }
+    if event == "push" {
+        let before = env("PUSH_BEFORE_SHA");
+        return Ok((
+            if before == "0".repeat(40) {
+                root_commit(&sha, root)?
+            } else {
+                before
+            },
+            sha,
+        ));
+    }
+    let base = match git_text(root, &["rev-parse", &format!("{sha}^")]) {
+        Ok(value) => value,
+        Err(_) => root_commit(&sha, root)?,
+    };
+    Ok((base, sha))
+}
+
+fn resolve_ci_range_command(root: &str) -> Result<(), String> {
+    let (base, head) = resolve_ci_range(root)?;
+    let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
+    if path.is_empty() {
+        return Err("GITHUB_OUTPUT is required for CI range resolution.".to_string());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("Unable to open GitHub output: {error}"))?;
+    writeln!(file, "base={base}\nhead={head}")
+        .map_err(|error| format!("Unable to write GitHub output: {error}"))
+}
+
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -234,6 +323,13 @@ fn run() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        [command, root] if command == "resolve-ci-range" => match resolve_ci_range_command(root) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(65)
+            }
+        },
         [command, event_path, contract_path] if command == "normalize-ci-event" => {
             match normalize_event(event_path, contract_path) {
                 Ok(()) => ExitCode::SUCCESS,
