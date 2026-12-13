@@ -1,31 +1,80 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { selectArtifact, verifyDigest } from "../scripts/fetch-engine-artifact.ts";
+import {
+  parseDistributionPolicy,
+  selectArtifact,
+  verifyDigest,
+} from "../scripts/fetch-engine-artifact.ts";
+
+const policyText = JSON.stringify({
+  schema_version: 1,
+  name: "aw-engine",
+  version: "0.1.0",
+  source_repository: "fongap-labs/action-worker",
+  source_workflow: "packaging-native-integration.yml",
+  artifact_prefix: "rust-engine-",
+});
 
 const artifacts = [
   { id: 1, name: "rust-engine-x86_64-unknown-linux-gnu", archive_download_url: "a" },
   { id: 2, name: "rust-engine-x86_64-pc-windows-msvc", archive_download_url: "b" },
 ];
 
-test("artifact selection requires exactly one trusted name", () => {
-  assert.equal(selectArtifact(artifacts, "x86_64-unknown-linux-gnu").id, 1);
-  assert.throws(() => selectArtifact(artifacts, "aarch64-apple-darwin"), /missing or ambiguous/);
+test("distribution policy pins version and trusted source", () => {
+  const policy = parseDistributionPolicy(JSON.parse(policyText));
+  assert.equal(policy.version, "0.1.0");
+  assert.equal(policy.source_repository, "fongap-labs/action-worker");
   assert.throws(
-    () => selectArtifact([...artifacts, artifacts[0]!], "x86_64-unknown-linux-gnu"),
+    () => parseDistributionPolicy({ ...JSON.parse(policyText), version: "latest" }),
+    /invalid/
+  );
+  assert.throws(
+    () => parseDistributionPolicy({ ...JSON.parse(policyText), source_repository: "other/repo" }),
+    /invalid/
+  );
+});
+
+test("pinned version matches the Rust package manifest", () => {
+  const policy = parseDistributionPolicy(JSON.parse(policyText));
+  const cargo = readFileSync(new URL("../rust-engine/Cargo.toml", import.meta.url), "utf8");
+  assert.equal(policy.version, /^version\s*=\s*"([^"]+)"/m.exec(cargo)?.[1]);
+});
+
+test("artifact selection requires exactly one trusted name", () => {
+  const policy = parseDistributionPolicy(JSON.parse(policyText));
+  assert.equal(selectArtifact(artifacts, "x86_64-unknown-linux-gnu", policy.artifact_prefix).id, 1);
+  assert.throws(
+    () => selectArtifact(artifacts, "aarch64-apple-darwin", policy.artifact_prefix),
+    /missing or ambiguous/
+  );
+  assert.throws(
+    () =>
+      selectArtifact(
+        [...artifacts, artifacts[0]!],
+        "x86_64-unknown-linux-gnu",
+        policy.artifact_prefix
+      ),
     /missing or ambiguous/
   );
 });
 
-test("digest verification rejects tampered binaries and malformed manifests", () => {
+test("digest verification rejects tampered binaries, wrong versions and malformed manifests", () => {
+  const policy = parseDistributionPolicy(JSON.parse(policyText));
   const bytes = new TextEncoder().encode("binary");
   const manifest = {
     name: "aw-engine",
+    version: "0.1.0",
     sha256: createHash("sha256").update(bytes).digest("hex"),
     bytes: bytes.length,
   };
-  assert.doesNotThrow(() => verifyDigest(bytes, manifest));
-  assert.throws(() => verifyDigest(new TextEncoder().encode("binarY"), manifest), /does not match/);
-  assert.throws(() => verifyDigest(bytes, { ...manifest, name: "other" }), /invalid/);
-  assert.throws(() => verifyDigest(bytes, { ...manifest, bytes: 999 }), /invalid/);
+  assert.doesNotThrow(() => verifyDigest(bytes, manifest, policy));
+  assert.throws(
+    () => verifyDigest(new TextEncoder().encode("binarY"), manifest, policy),
+    /does not match/
+  );
+  assert.throws(() => verifyDigest(bytes, { ...manifest, version: "0.2.0" }, policy), /invalid/);
+  assert.throws(() => verifyDigest(bytes, { ...manifest, name: "other" }, policy), /invalid/);
+  assert.throws(() => verifyDigest(bytes, { ...manifest, bytes: 999 }, policy), /invalid/);
 });
