@@ -9,10 +9,11 @@ use aw_engine::{
     ci_event_normalizer::{normalize_ci_event, output_lines},
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
+    runtime_version_resolver::resolve_runtime_versions,
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -295,6 +296,65 @@ fn build_artifact_manifest(
     write(output, format!("{text}\n")).map_err(|error| format!("Unable to write manifest: {error}"))
 }
 
+fn runtime_versions(
+    policy_path: &str,
+    should_write_output: bool,
+    root: Option<&str>,
+) -> Result<(), String> {
+    let raw = read_to_string(policy_path)
+        .map_err(|error| format!("Unable to read runtime policy: {error}"))?;
+    let policy: Value = serde_json::from_str(&raw)
+        .map_err(|error| format!("Runtime policy is invalid: {error}"))?;
+    let package_manager = root.and_then(|root| {
+        let manifest = std::path::Path::new(root).join("package.json");
+        let text = std::fs::read_to_string(manifest).ok()?;
+        let value: Value = serde_json::from_str(&text).ok()?;
+        value
+            .get("packageManager")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let plan = resolve_runtime_versions(&policy, package_manager.as_deref())?;
+    if should_write_output {
+        let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
+        if path.is_empty() {
+            return Err("GitHub output file is required.".to_string());
+        }
+        let lines = [
+            format!(
+                "node={}",
+                plan.get("node").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
+                "python={}",
+                plan.get("python").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
+                "pnpm={}",
+                plan.get("pnpm").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
+                "requires_pnpm={}",
+                plan.get("requires_pnpm")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            ),
+        ];
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| format!("Unable to open GitHub output: {error}"))?;
+        writeln!(file, "{}", lines.join("\n"))
+            .map_err(|error| format!("Unable to write GitHub output: {error}"))?;
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&plan).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
 fn central_ci_plan(
     base: &str,
     head: &str,
@@ -435,6 +495,37 @@ fn verify_engine_artifact(binary: &str, manifest_path: &str) -> Result<(), Strin
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [command, policy] if command == "resolve-runtime-versions" => {
+            match runtime_versions(policy, false, None) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
+        }
+        [command, policy, output]
+            if command == "resolve-runtime-versions" && output == "--github-output" =>
+        {
+            match runtime_versions(policy, true, None) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
+        }
+        [command, policy, output, root]
+            if command == "resolve-runtime-versions" && output == "--github-output" =>
+        {
+            match runtime_versions(policy, true, Some(root)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
+        }
         [command, head_ref] if command == "parse-queue-head" => {
             match parse_queue_head(head_ref) {
                 Some(queue) => println!(

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
@@ -10,6 +10,7 @@ export type EngineDistribution = {
   schema_version: 1;
   name: string;
   version: string;
+  distribution_run_id: number;
   source_repository: string;
   source_workflow: string;
   artifact_prefix: string;
@@ -27,6 +28,8 @@ export function parseDistributionPolicy(value: unknown): EngineDistribution {
     !isText(policy.name) ||
     !isText(policy.version) ||
     !/^\d+\.\d+\.\d+$/.test(policy.version as string) ||
+    !Number.isSafeInteger(policy.distribution_run_id) ||
+    (policy.distribution_run_id as number) < 1 ||
     !isText(policy.source_repository) ||
     !/^fongap-labs\/[A-Za-z0-9_.-]+$/.test(policy.source_repository as string) ||
     !isText(policy.source_workflow) ||
@@ -82,11 +85,9 @@ function run(command: string, args: readonly string[]): string {
 
 function main(): void {
   const [target = "", outputDir = "", runIdText = ""] = process.argv.slice(2);
-  if (!target || !outputDir || !/^\d+$/.test(runIdText)) {
-    throw new CliError("Usage: fetch-engine-artifact.ts <target> <output-dir> <run-id>", 64);
+  if (!target || !outputDir || (!/^\d+$/.test(runIdText) && runIdText !== "pinned")) {
+    throw new CliError("Usage: fetch-engine-artifact.ts <target> <output-dir> <run-id|pinned>", 64);
   }
-  const runId = Number(runIdText);
-  if (!Number.isSafeInteger(runId)) throw new CliError("Artifact run id is invalid.", 64);
 
   const policyPath = join(
     dirname(fileURLToPath(import.meta.url)),
@@ -95,6 +96,10 @@ function main(): void {
   const policy = parseDistributionPolicy(
     parseJson(readFileSync(policyPath, "utf8"), "Engine distribution policy is not valid JSON.", 65)
   );
+  const runId = runIdText === "pinned" ? policy.distribution_run_id : Number(runIdText);
+  if (!Number.isSafeInteger(runId) || runId < 1) {
+    throw new CliError("Artifact run id is invalid.", 64);
+  }
 
   const artifacts: unknown = parseJson(
     run("gh", ["api", `repos/${policy.source_repository}/actions/runs/${runId}/artifacts`]),
@@ -119,14 +124,9 @@ function main(): void {
   }
   mkdirSync(outputDir, { recursive: true });
   const archive = join(outputDir, `${artifact.name}.zip`);
-  execFileSync("gh", [
-    "api",
-    artifact.archive_download_url,
-    "-H",
-    "Accept: application/zip",
-    "-o",
-    archive,
-  ]);
+  const archiveBytes = execFileSync("gh", ["api", artifact.archive_download_url]);
+  if (archiveBytes.length === 0) throw new CliError("Artifact download is empty.", 65);
+  writeFileSync(archive, archiveBytes);
   const extracted = join(outputDir, artifact.name);
   mkdirSync(extracted, { recursive: true });
   run("python", ["-m", "zipfile", "-e", archive, extracted]);
@@ -136,6 +136,8 @@ function main(): void {
   const binaryName = files.find((name) => name === policy.name);
   if (!manifestName || !binaryName) throw new CliError("Artifact contents are incomplete.", 65);
   const binary = join(extracted, binaryName);
+  // Archive extraction does not preserve the executable bit on all platforms.
+  chmodSync(binary, 0o755);
   verifyDigest(
     readFileSync(binary),
     parseJson(

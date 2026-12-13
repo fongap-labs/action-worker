@@ -12,6 +12,7 @@ const policyText = JSON.stringify({
   schema_version: 1,
   name: "aw-engine",
   version: "0.1.0",
+  distribution_run_id: 49105426258,
   source_repository: "fongap-labs/action-worker",
   source_workflow: "packaging-native-integration.yml",
   artifact_prefix: "rust-engine-",
@@ -25,6 +26,7 @@ const artifacts = [
 test("distribution policy pins version and trusted source", () => {
   const policy = parseDistributionPolicy(JSON.parse(policyText));
   assert.equal(policy.version, "0.1.0");
+  assert.equal(policy.distribution_run_id, 49105426258);
   assert.equal(policy.source_repository, "fongap-labs/action-worker");
   assert.throws(
     () => parseDistributionPolicy({ ...JSON.parse(policyText), version: "latest" }),
