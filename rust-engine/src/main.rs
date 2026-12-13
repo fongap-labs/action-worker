@@ -4,13 +4,14 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use aw_engine::{
+    artifact_manifest::artifact_manifest,
     ci_event_normalizer::{normalize_ci_event, output_lines},
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
 };
 use serde_json::Value;
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | artifact-manifest <binary> <cargo-toml> <target> <output> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -274,6 +275,25 @@ fn resolve_ci_range_command(root: &str) -> Result<(), String> {
         .map_err(|error| format!("Unable to write GitHub output: {error}"))
 }
 
+fn build_artifact_manifest(
+    binary: &str,
+    cargo: &str,
+    target: &str,
+    output: &str,
+) -> Result<(), String> {
+    let bytes = std::fs::read(binary).map_err(|error| format!("Unable to read binary: {error}"))?;
+    if bytes.len() > 512 * 1024 * 1024 {
+        return Err("Rust engine binary is too large.".to_string());
+    }
+    let cargo =
+        read_to_string(cargo).map_err(|error| format!("Unable to read manifest: {error}"))?;
+    let binary_name = binary.rsplit(['/', '\\']).next().unwrap_or(binary);
+    let manifest = artifact_manifest(&cargo, binary_name, target, &bytes)?;
+    let text = serde_json::to_string_pretty(&manifest)
+        .map_err(|error| format!("Unable to encode manifest: {error}"))?;
+    write(output, format!("{text}\n")).map_err(|error| format!("Unable to write manifest: {error}"))
+}
+
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -330,6 +350,15 @@ fn run() -> ExitCode {
                 ExitCode::from(65)
             }
         },
+        [command, binary, cargo, target, output] if command == "artifact-manifest" => {
+            match build_artifact_manifest(binary, cargo, target, output) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
+        }
         [command, event_path, contract_path] if command == "normalize-ci-event" => {
             match normalize_event(event_path, contract_path) {
                 Ok(()) => ExitCode::SUCCESS,

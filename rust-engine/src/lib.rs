@@ -5,6 +5,8 @@
 //! validation until the switch conditions recorded in `docs/ARCHITECTURE.md`
 //! are met.
 
+#[path = "artifact-manifest-builder.rs"]
+pub mod artifact_manifest;
 #[path = "ci-event-normalizer.rs"]
 pub mod ci_event_normalizer;
 
