@@ -678,6 +678,7 @@ jobs:
         if: inputs.dev_merge_sha == '' && steps.ci_manifest_delta.outputs.required == 'true'
         env:
           AW_CI_COMPAT_READ_TOKEN: ${{ steps.ci_inventory.outputs.token }}
+          GH_TOKEN: ${{ steps.ci_inventory.outputs.token }}
           ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
         run: |
           set -Eeuo pipefail
