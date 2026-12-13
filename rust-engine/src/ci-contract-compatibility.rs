@@ -51,7 +51,9 @@ fn manifest_is_compatible(value: &Value) -> bool {
         Ok(value) => value,
         Err(_) => return false,
     };
-    if root.get("schema_version").and_then(Value::as_i64) != Some(1) {
+    let schema_ok = root.get("schema_version").and_then(Value::as_i64) == Some(1)
+        || root.get("schema_version").and_then(Value::as_str) == Some("1");
+    if !schema_ok {
         return false;
     }
     let operations = match root.get("operations").and_then(Value::as_object) {

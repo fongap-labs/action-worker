@@ -301,12 +301,28 @@ struct GithubReader;
 
 impl ReadJson for GithubReader {
     fn get(&self, path: &str, is_optional: bool) -> Result<Option<Value>, String> {
-        let url = format!("https://api.github.com/{path}");
-        let mut args = vec!["api".to_string(), url];
-        if is_optional {
-            args.push("--silent".to_string());
+        let token = std::env::var("AW_CI_COMPAT_READ_TOKEN").unwrap_or_default();
+        if token.is_empty() {
+            return Err("CI compatibility read token is missing.".to_string());
         }
-        let output = Command::new("gh")
+        let url = format!("https://api.github.com/{path}");
+        let mut args = vec![
+            "-fsS".to_string(),
+            "-H".to_string(),
+            "Accept: application/vnd.github+json".to_string(),
+            "-H".to_string(),
+            format!("Authorization: Bearer {token}"),
+            "-H".to_string(),
+            "X-GitHub-Api-Version: 2022-11-28".to_string(),
+            "-H".to_string(),
+            "User-Agent: fongap-labs-ci-compatibility".to_string(),
+            url,
+        ];
+        if is_optional {
+            args.insert(0, "-sS".to_string());
+            args[0] = "-sS".to_string();
+        }
+        let output = Command::new("curl")
             .args(&args)
             .output()
             .map_err(|error| format!("Unable to call GitHub API: {error}"))?;
@@ -314,7 +330,11 @@ impl ReadJson for GithubReader {
             return Ok(None);
         }
         if !output.status.success() {
-            return Err("CI compatibility inventory read failed.".to_string());
+            let detail = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "CI compatibility inventory read failed: {}",
+                detail.trim()
+            ));
         }
         let value: Value = serde_json::from_slice(&output.stdout)
             .map_err(|_| "CI compatibility inventory read failed.".to_string())?;
