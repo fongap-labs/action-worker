@@ -9,6 +9,8 @@
 pub mod artifact_manifest;
 #[path = "ci-context-planner.rs"]
 pub mod ci_context;
+#[path = "ci-contract-compatibility.rs"]
+pub mod ci_contract_compatibility;
 #[path = "ci-event-normalizer.rs"]
 pub mod ci_event_normalizer;
 #[path = "runtime-version-resolver.rs"]
