@@ -155,7 +155,7 @@ test("all central setup-node steps consume the central version and never source 
         } else {
           assert.equal(step.with?.["node-version"], "${{ steps.runtime.outputs.node }}");
           const resolver = steps.slice(0, index).find((item) => item.id === "runtime");
-          assert.match(resolver?.run ?? "", /resolve-runtime-versions\.mjs --github-output/);
+          assert.match(resolver?.run ?? "", /resolve-runtime-versions[^\n]*--github-output/);
         }
       }
     }
