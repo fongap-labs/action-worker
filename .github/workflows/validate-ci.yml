@@ -50,6 +50,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        id: trusted_engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "path=$(node scripts/fetch-engine-artifact.ts x86_64-unknown-linux-gnu "$RUNNER_TEMP/aw-engine" pinned)" >> "$GITHUB_OUTPUT"
+
       - name: Verify exact controller dev PR head and base
         if: inputs.dev_merge_sha != ''
         env:
@@ -85,12 +94,14 @@ jobs:
       - name: Resolve central runtime versions
         id: runtime
         shell: bash
+        env:
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
         run: |
           set -Eeuo pipefail
           if [ -d runtime-control ]; then
             node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
           else
-            node scripts/resolve-runtime-versions.mjs --github-output .
+            "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
           fi
 
       - name: Setup Node
@@ -216,6 +227,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        id: trusted_engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "path=$(node scripts/fetch-engine-artifact.ts x86_64-unknown-linux-gnu "$RUNNER_TEMP/aw-engine" pinned)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout trusted dev runtime policy
         if: inputs.dev_merge_sha != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,6 +248,7 @@ jobs:
         id: runtime
         shell: bash
         env:
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
           DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
         run: |
           set -Eeuo pipefail
@@ -235,7 +256,7 @@ jobs:
             node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
             rm -rf runtime-control
           else
-            node scripts/resolve-runtime-versions.mjs --github-output .
+            "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
           fi
 
       - name: Setup Node
@@ -303,6 +324,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        id: trusted_engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "path=$(node scripts/fetch-engine-artifact.ts x86_64-unknown-linux-gnu "$RUNNER_TEMP/aw-engine" pinned)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout trusted dev runtime policy
         if: inputs.dev_merge_sha != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -315,13 +345,14 @@ jobs:
         id: runtime
         shell: bash
         env:
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
           DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
         run: |
           set -Eeuo pipefail
           if [ -n "$DEV_MERGE_SHA" ]; then
             node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
           else
-            node scripts/resolve-runtime-versions.mjs --github-output .
+            "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
           fi
 
       - name: Setup Node
@@ -403,6 +434,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        id: trusted_engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "path=$(node scripts/fetch-engine-artifact.ts x86_64-unknown-linux-gnu "$RUNNER_TEMP/aw-engine" pinned)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout trusted dev runtime policy
         if: inputs.dev_merge_sha != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -415,6 +455,7 @@ jobs:
         id: runtime
         shell: bash
         env:
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
           DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
         run: |
           set -Eeuo pipefail
@@ -422,7 +463,7 @@ jobs:
             node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
             rm -rf runtime-control
           else
-            node scripts/resolve-runtime-versions.mjs --github-output .
+            "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
           fi
 
       - name: Setup Node
@@ -471,6 +512,15 @@ jobs:
         with:
           ref: ${{ inputs.dev_merge_sha || github.sha }}
           persist-credentials: false
+      - name: Fetch trusted engine
+        id: trusted_engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "path=$(node scripts/fetch-engine-artifact.ts x86_64-unknown-linux-gnu "$RUNNER_TEMP/aw-engine" pinned)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout trusted dev runtime policy
         if: inputs.dev_merge_sha != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -483,6 +533,7 @@ jobs:
         id: runtime
         shell: bash
         env:
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
           DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
         run: |
           set -Eeuo pipefail
@@ -490,7 +541,7 @@ jobs:
             node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
             rm -rf runtime-control
           else
-            node scripts/resolve-runtime-versions.mjs --github-output .
+            "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
           fi
 
       - name: Setup Node
@@ -525,6 +576,15 @@ jobs:
           ref: ${{ inputs.dev_merge_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Fetch trusted engine
+        id: trusted_engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "path=$(node scripts/fetch-engine-artifact.ts x86_64-unknown-linux-gnu "$RUNNER_TEMP/aw-engine" pinned)" >> "$GITHUB_OUTPUT"
 
       - name: Detect central CI contract changes
         id: ci_manifest_delta
@@ -564,6 +624,7 @@ jobs:
         id: runtime
         shell: bash
         env:
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
           DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
         run: |
           set -Eeuo pipefail
@@ -571,7 +632,7 @@ jobs:
             node runtime-control/scripts/resolve-runtime-versions.mjs --github-output runtime-control
             rm -rf runtime-control
           else
-            node scripts/resolve-runtime-versions.mjs --github-output .
+            "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
           fi
 
       - name: Setup Node
@@ -692,10 +753,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        id: trusted_engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "path=$(node scripts/fetch-engine-artifact.ts x86_64-unknown-linux-gnu "$RUNNER_TEMP/aw-engine" pinned)" >> "$GITHUB_OUTPUT"
+
       - name: Resolve central runtime versions
         if: failure()
         id: runtime
-        run: node scripts/resolve-runtime-versions.mjs --github-output .
+        env:
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
+        run: |
+          "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
 
       - name: Setup Node for diagnostics
         if: failure()
