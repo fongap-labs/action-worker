@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{read_to_string, write, OpenOptions};
 use std::io::Write;
 use std::process::{Command, ExitCode};
@@ -8,13 +9,14 @@ use aw_engine::{
     ci_context::{detect_context, resolve_central_ci_plan},
     ci_contract_compatibility::{scan, ReadJson},
     ci_event_normalizer::{normalize_ci_event, output_lines},
+    config_naming_validator::{external_policy, should_scan, validate_config_text},
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
     runtime_version_resolver::resolve_runtime_versions,
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -360,6 +362,90 @@ fn ci_contract_compatibility() -> Result<(), String> {
     Ok(())
 }
 
+/// Returns `Ok(true)` when naming rules pass, `Ok(false)` when violations were
+/// reported, and `Err` when the inputs are invalid.
+fn validate_config_naming_command(
+    policy_path: &str,
+    base: &str,
+    head: &str,
+    root: &str,
+) -> Result<bool, String> {
+    if !is_full_sha(base) || !is_full_sha(head) {
+        return Err("Configuration naming requires full commit SHAs.".to_string());
+    }
+    let raw = read_to_string(policy_path)
+        .map_err(|error| format!("Unable to read naming policy: {error}"))?;
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|error| format!("Naming policy is invalid: {error}"))?;
+    let policy = external_policy(&value)?;
+
+    let paths = match std::env::var("AW_SHARED_CHANGE_SET") {
+        Ok(path) if !path.is_empty() => {
+            let raw = read_to_string(&path)
+                .map_err(|error| format!("Unable to read shared change set: {error}"))?;
+            let value: Value = serde_json::from_str(&raw)
+                .map_err(|error| format!("Shared change set is invalid: {error}"))?;
+            value
+                .get("acmr_paths")
+                .and_then(Value::as_array)
+                .ok_or("Shared change set requires acmr_paths.")?
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|path| is_safe_relative_path(path))
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        }
+        _ => {
+            let diff = Command::new("git")
+                .args([
+                    "diff",
+                    "--no-ext-diff",
+                    "--name-only",
+                    "--diff-filter=ACMR",
+                    base,
+                    head,
+                    "--",
+                ])
+                .current_dir(root)
+                .output()
+                .map_err(|error| format!("Unable to run git diff: {error}"))?;
+            if !diff.status.success() {
+                return Err("git diff failed.".to_string());
+            }
+            String::from_utf8(diff.stdout)
+                .map_err(|_| "git output is not UTF-8.".to_string())?
+                .lines()
+                .filter(|path| is_safe_relative_path(path))
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        }
+    };
+
+    let mut errors = BTreeSet::new();
+    let mut scanned = 0usize;
+    for path in paths {
+        if !should_scan(&path) {
+            continue;
+        }
+        scanned += 1;
+        let file = std::path::Path::new(root).join(&path);
+        let Ok(text) = read_to_string(file) else {
+            continue;
+        };
+        for error in validate_config_text(&policy, &path, &text) {
+            errors.insert(error);
+        }
+    }
+    if !errors.is_empty() {
+        for error in &errors {
+            eprintln!("::error::{error}");
+        }
+        return Ok(false);
+    }
+    println!("Configuration naming conventions passed ({scanned} changed config files).");
+    Ok(true)
+}
+
 fn runtime_versions(
     policy_path: &str,
     should_write_output: bool,
@@ -631,6 +717,16 @@ fn run() -> ExitCode {
                 Err(error) => {
                     eprintln!("{error}");
                     ExitCode::from(64)
+                }
+            }
+        }
+        [command, policy, base, head, root] if command == "validate-config-naming" => {
+            match validate_config_naming_command(policy, base, head, root) {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::from(1),
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
                 }
             }
         }
