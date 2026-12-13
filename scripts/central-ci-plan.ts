@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { detectContext, listChangeSet } from "./detect-pr-context.ts";
-import { readSharedChangeSet, sharedChangeSetFromEntries } from "./prepare-change-set.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { readSharedChangeSet, sharedChangeSetFromEntries } from "./shared-change-set.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 

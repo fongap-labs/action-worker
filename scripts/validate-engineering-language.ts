@@ -6,7 +6,6 @@ import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { containsHan } from "./contains-han-characters.ts";
 import { detectNaturalLanguage, isShortAsciiLanguageSample } from "./detect-natural-language.ts";
-import { readSharedChangeSet } from "./prepare-change-set.ts";
 import {
   appendLines,
   CliError,
@@ -16,6 +15,7 @@ import {
   runText,
   runTextLines,
 } from "./runtime-command.ts";
+import { readSharedChangeSet } from "./shared-change-set.ts";
 import {
   resolveEngineeringDiffBase,
   SOURCE_IMPORT_BASELINES,

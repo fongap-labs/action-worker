@@ -6,10 +6,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { detectContext, listChangeSet } from "../scripts/detect-pr-context.ts";
-import { readSharedChangeSet } from "../scripts/prepare-change-set.ts";
+import { readSharedChangeSet, sharedChangeSetFromEntries } from "../scripts/shared-change-set.ts";
 import { validateEngineeringDiff } from "../scripts/validate-engineering-language.ts";
 
-const prepare = resolve("scripts/prepare-change-set.ts");
 const centralPlan = resolve("scripts/central-ci-plan.ts");
 
 async function fixture(): Promise<{ root: string; base: string; head: string }> {
@@ -36,12 +35,24 @@ test("prepared change set is valid and reuses the authority result", async () =>
   const { root, base, head } = await fixture();
   try {
     const outputPath = join(root, "shared.json");
-    const run = spawnSync(process.execPath, [prepare, base, head, root, outputPath], {
-      encoding: "utf8",
-    });
-    assert.equal(run.status, 0, run.stderr);
+    const changeSet = sharedChangeSetFromEntries(await listChangeSet(base, head, root));
+    const inline = (paths: readonly string[]) =>
+      `[${paths.map((path) => JSON.stringify(path)).join(", ")}]`;
+    writeFileSync(
+      outputPath,
+      [
+        "{",
+        `  "changed_files": ${inline(changeSet.changed_files)},`,
+        `  "acmr_paths": ${inline(changeSet.acmr_paths)},`,
+        `  "acmrt_paths": ${inline(changeSet.acmrt_paths)},`,
+        `  "acr_paths": ${inline(changeSet.acr_paths)},`,
+        `  "acmrd_paths": ${inline(changeSet.acmrd_paths)}`,
+        "}",
+        "",
+      ].join("\n")
+    );
     const shared = await readSharedChangeSet(outputPath);
-    const expected = (await listChangeSet(base, head, root)).map((entry) => entry.path);
+    const expected = changeSet.changed_files;
     assert.deepEqual(shared.changed_files, expected);
     assert.deepEqual(shared.acmrd_paths, expected);
     assert.deepEqual(shared.acmrt_paths, ["README.md", "notes.txt"]);

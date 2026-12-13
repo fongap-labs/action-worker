@@ -1,4 +1,4 @@
-use std::fs::read_to_string;
+use std::fs::{read_to_string, write};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
@@ -7,7 +7,7 @@ use aw_engine::{
     parse_queue_head,
 };
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -92,6 +92,59 @@ fn changed_files(base: &str, head: &str, root: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn prepare_change_set(base: &str, head: &str, root: &str, output_path: &str) -> Result<(), String> {
+    if !is_full_sha(base) || !is_full_sha(head) {
+        return Err("Change set requires full commit SHAs.".to_string());
+    }
+    let diff = Command::new("git")
+        .args([
+            "diff",
+            "--no-ext-diff",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            base,
+            head,
+            "--",
+        ])
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("Unable to run git diff: {error}"))?;
+    if !diff.status.success() {
+        return Err("git diff failed.".to_string());
+    }
+    let raw = String::from_utf8(diff.stdout).map_err(|_| "git output is not UTF-8.".to_string())?;
+    let entries = parse_change_set(&raw);
+    let inline = |items: Vec<&str>| {
+        format!(
+            "[{}]",
+            items
+                .iter()
+                .map(|item| format!("\"{}\"", json_escape(item)))
+                .collect::<Vec<String>>()
+                .join(", ")
+        )
+    };
+    let paths = |statuses: &str| {
+        inline(
+            entries
+                .iter()
+                .filter(|entry| statuses.contains(entry.status))
+                .map(|entry| entry.path.as_str())
+                .collect(),
+        )
+    };
+    let all = paths("ACDMRT");
+    let text = format!(
+        "{{\n  \"changed_files\": {all},\n  \"acmr_paths\": {},\n  \"acmrt_paths\": {},\n  \"acr_paths\": {},\n  \"acmrd_paths\": {}\n}}\n",
+        paths("ACMR"),
+        paths("ACMRT"),
+        paths("ACR"),
+        paths("ACMRD")
+    );
+    write(output_path, text).map_err(|error| format!("Unable to write change set: {error}"))
+}
+
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -116,6 +169,15 @@ fn run() -> ExitCode {
         }
         [command, base, head, root] if command == "changed-files" => {
             match changed_files(base, head, root) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(64)
+                }
+            }
+        }
+        [command, base, head, root, output] if command == "prepare-change-set" => {
+            match prepare_change_set(base, head, root, output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");

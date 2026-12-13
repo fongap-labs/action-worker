@@ -1,7 +1,6 @@
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isJsonRecord } from "./github-api.ts";
-import type { SharedChangeSet } from "./prepare-change-set.ts";
 import {
   appendLines,
   CliError,
@@ -10,6 +9,7 @@ import {
   readJson,
   runText,
 } from "./runtime-command.ts";
+import type { SharedChangeSet } from "./shared-change-set.ts";
 
 type ContextResult = {
   changed_files: string[];
