@@ -5,13 +5,14 @@ use std::time::Instant;
 
 use aw_engine::{
     artifact_manifest::{artifact_manifest, verify_artifact},
+    ci_context::{detect_context, resolve_central_ci_plan},
     ci_event_normalizer::{normalize_ci_event, output_lines},
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -294,6 +295,125 @@ fn build_artifact_manifest(
     write(output, format!("{text}\n")).map_err(|error| format!("Unable to write manifest: {error}"))
 }
 
+fn central_ci_plan(
+    base: &str,
+    head: &str,
+    root: &str,
+    policy_dir: &str,
+    windows: &str,
+    force: &str,
+) -> Result<(), String> {
+    if !matches!(windows, "true" | "false") || !matches!(force, "true" | "false") {
+        return Err("Central CI capability flags must be true or false.".to_string());
+    }
+    let root = std::path::Path::new(root);
+    let context = detect_context(base, head, root, std::path::Path::new(policy_dir))?;
+    let shared_output = std::env::var("AW_SHARED_CHANGE_SET_OUTPUT").unwrap_or_default();
+    if !shared_output.is_empty() {
+        let fields = [
+            "changed_files",
+            "acmr_paths",
+            "acmrt_paths",
+            "acr_paths",
+            "acmrd_paths",
+        ];
+        let lines: Vec<String> = fields
+            .iter()
+            .map(|field| {
+                let values = context
+                    .get(*field)
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|item| serde_json::to_string(item.as_str().unwrap_or("")))
+                            .collect::<Result<Vec<String>, _>>()
+                            .unwrap_or_default()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                format!("  \"{field}\": [{values}]")
+            })
+            .collect();
+        write(&shared_output, format!("{{\n{}\n}}\n", lines.join(",\n")))
+            .map_err(|error| format!("Unable to write shared change set: {error}"))?;
+    }
+    let plan = resolve_central_ci_plan(&context, windows == "true", force == "true")?;
+    let output_path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
+    if !output_path.is_empty() {
+        let areas = plan
+            .get("change_areas")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| item.as_str().unwrap_or(""))
+                    .collect::<Vec<&str>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        let lines = [
+            format!(
+                "tier={}",
+                plan.get("tier").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
+                "full_ci_required={}",
+                plan.get("full_ci_required")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            ),
+            format!(
+                "run_linux={}",
+                plan.get("run_linux")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            ),
+            format!(
+                "run_windows={}",
+                plan.get("run_windows")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            ),
+            format!(
+                "change_areas={}",
+                if areas.is_empty() { "none" } else { &areas }
+            ),
+            format!(
+                "reason={}",
+                plan.get("reason").and_then(Value::as_str).unwrap_or("")
+            ),
+        ];
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(output_path)
+            .map_err(|error| format!("Unable to open GitHub output: {error}"))?;
+        writeln!(file, "{}", lines.join("\n"))
+            .map_err(|error| format!("Unable to write GitHub output: {error}"))?;
+    }
+    let mut result = plan;
+    let object = result
+        .as_object_mut()
+        .ok_or("Central CI plan is malformed.")?;
+    object.insert(
+        "changed_file_count".to_string(),
+        json!(context
+            .get("changed_files")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)),
+    );
+    object.insert(
+        "risk".to_string(),
+        context.get("risk").cloned().unwrap_or(Value::Null),
+    );
+    println!(
+        "{}",
+        serde_json::to_string(&result).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
 fn verify_engine_artifact(binary: &str, manifest_path: &str) -> Result<(), String> {
     let bytes = std::fs::read(binary).map_err(|error| format!("Unable to read binary: {error}"))?;
     let raw = read_to_string(manifest_path)
@@ -368,6 +488,15 @@ fn run() -> ExitCode {
                 ExitCode::from(65)
             }
         },
+        [command, base, head, root, policy, windows, force] if command == "central-ci-plan" => {
+            match central_ci_plan(base, head, root, policy, windows, force) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
+        }
         [command, binary, cargo, target, output] if command == "artifact-manifest" => {
             match build_artifact_manifest(binary, cargo, target, output) {
                 Ok(()) => ExitCode::SUCCESS,

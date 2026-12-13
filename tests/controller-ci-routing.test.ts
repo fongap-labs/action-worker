@@ -20,7 +20,7 @@ test("trusted planning keeps naming and security mandatory in one fast job", () 
   );
   const steps = jobs["change-governance"]?.steps ?? [];
   const plan = steps.find((step) => step.name === "Resolve trusted CI execution plan");
-  assert.ok(plan?.run?.includes("central-ci-plan.ts"));
+  assert.ok(plan?.run?.includes("central-ci-plan"));
   assert.equal(
     plan?.env?.FORCE_FULL_VALIDATION,
     "${{ github.event_name != 'pull_request' || inputs.dev_merge_sha != '' }}"

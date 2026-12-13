@@ -162,9 +162,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           if [ -d runtime-control ]; then
-            node runtime-control/scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/runtime-control/policies" false "$FORCE_FULL_VALIDATION"
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/runtime-control/policies" false "$FORCE_FULL_VALIDATION"
           else
-            node scripts/central-ci-plan.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies" false "$FORCE_FULL_VALIDATION"
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies" false "$FORCE_FULL_VALIDATION"
           fi
 
       # Reuse the exact change-record policy applied to managed repositories.

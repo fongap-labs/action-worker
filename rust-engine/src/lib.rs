@@ -7,6 +7,8 @@
 
 #[path = "artifact-manifest-builder.rs"]
 pub mod artifact_manifest;
+#[path = "ci-context-planner.rs"]
+pub mod ci_context;
 #[path = "ci-event-normalizer.rs"]
 pub mod ci_event_normalizer;
 
