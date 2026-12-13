@@ -5,6 +5,9 @@
 //! validation until the switch conditions recorded in `docs/ARCHITECTURE.md`
 //! are met.
 
+#[path = "ci-event-normalizer.rs"]
+pub mod ci_event_normalizer;
+
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
 const MAX_SAFE_PR_NUMBER: u64 = 9_007_199_254_740_991;

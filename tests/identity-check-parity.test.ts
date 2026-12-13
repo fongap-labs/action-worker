@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { isActiveBranch } from "../scripts/ci-event-model.ts";
 
+const activeBranches = ["main", "dev", "next"];
+const isActiveBranch = (branch: string) => activeBranches.includes(branch);
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 

@@ -109,11 +109,21 @@ jobs:
           fi
 
       # PR runs execute the base runtime, which adopts the model once this script reaches main.
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build Rust governance engine
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Normalize validation event
         if: inputs.dev_merge_sha == '' && github.event_name != 'pull_request'
         env:
           AW_POLICY_REVISION: ${{ github.event.merge_group.base_sha || github.sha }}
-        run: node scripts/ci-event-model.ts
+        run: |
+          set -Eeuo pipefail
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" normalize-ci-event "$GITHUB_EVENT_PATH" "$GITHUB_WORKSPACE/policies/gate-contract.json"
 
       - name: Resolve change range
         id: range
@@ -134,14 +144,6 @@ jobs:
           else
             node scripts/ci-change-range.ts
           fi
-
-      - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
-        with:
-          toolchain: 1.100.1
-
-      - name: Build Rust governance engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
       - name: Prepare trusted change set
         id: shared_change_set

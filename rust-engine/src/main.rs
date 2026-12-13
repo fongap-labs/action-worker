@@ -1,13 +1,16 @@
-use std::fs::{read_to_string, write};
+use std::fs::{read_to_string, write, OpenOptions};
+use std::io::Write;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use aw_engine::{
+    ci_event_normalizer::{normalize_ci_event, output_lines},
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
 };
+use serde_json::Value;
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -145,6 +148,43 @@ fn prepare_change_set(base: &str, head: &str, root: &str, output_path: &str) -> 
     write(output_path, text).map_err(|error| format!("Unable to write change set: {error}"))
 }
 
+fn normalize_event(event_path: &str, contract_path: &str) -> Result<(), String> {
+    let raw =
+        read_to_string(event_path).map_err(|error| format!("Unable to read event: {error}"))?;
+    let payload: Value =
+        serde_json::from_str(&raw).map_err(|error| format!("Event is not valid JSON: {error}"))?;
+    let raw = read_to_string(contract_path)
+        .map_err(|error| format!("Unable to read gate contract: {error}"))?;
+    let contract: Value =
+        serde_json::from_str(&raw).map_err(|error| format!("Gate contract is invalid: {error}"))?;
+    let env = |key: &str| std::env::var(key).unwrap_or_default();
+    let event = normalize_ci_event(
+        &env("GITHUB_EVENT_NAME"),
+        &payload,
+        &env("GITHUB_REPOSITORY"),
+        &env("GITHUB_REF"),
+        &env("GITHUB_SHA"),
+        &env("AW_POLICY_REVISION"),
+        &contract,
+    )?;
+    let output_path = env("GITHUB_OUTPUT");
+    if !output_path.is_empty() {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(output_path)
+            .map_err(|error| format!("Unable to open GitHub output: {error}"))?;
+        writeln!(file, "{}", output_lines(&event).join("\n"))
+            .map_err(|error| format!("Unable to write GitHub output: {error}"))?;
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&event)
+            .map_err(|error| format!("Unable to encode event: {error}"))?
+    );
+    Ok(())
+}
+
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -193,6 +233,15 @@ fn run() -> ExitCode {
                 is_repository_name(repository)
             );
             ExitCode::SUCCESS
+        }
+        [command, event_path, contract_path] if command == "normalize-ci-event" => {
+            match normalize_event(event_path, contract_path) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
         }
         [command, path] if command == "validate-path" => {
             println!(
