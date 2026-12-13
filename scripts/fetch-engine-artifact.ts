@@ -1,13 +1,50 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
 type Artifact = { id: number; name: string; archive_download_url: string };
+export type EngineDistribution = {
+  schema_version: 1;
+  name: string;
+  version: string;
+  source_repository: string;
+  source_workflow: string;
+  artifact_prefix: string;
+};
 
-export function selectArtifact(artifacts: readonly Artifact[], target: string): Artifact {
-  const name = `rust-engine-${target}`;
+export function parseDistributionPolicy(value: unknown): EngineDistribution {
+  if (typeof value !== "object" || value === null) {
+    throw new CliError("Engine distribution policy is invalid.", 65);
+  }
+  const policy = value as Record<string, unknown>;
+  const isText = (item: unknown) =>
+    typeof item === "string" && item.length > 0 && item.length <= 200;
+  if (
+    policy.schema_version !== 1 ||
+    !isText(policy.name) ||
+    !isText(policy.version) ||
+    !/^\d+\.\d+\.\d+$/.test(policy.version as string) ||
+    !isText(policy.source_repository) ||
+    !/^fongap-labs\/[A-Za-z0-9_.-]+$/.test(policy.source_repository as string) ||
+    !isText(policy.source_workflow) ||
+    !/^[a-z][a-z0-9-]*\.ya?ml$/.test(policy.source_workflow as string) ||
+    !isText(policy.artifact_prefix) ||
+    !/^[a-z][a-z0-9-]*-$/.test(policy.artifact_prefix as string)
+  ) {
+    throw new CliError("Engine distribution policy is invalid.", 65);
+  }
+  return policy as unknown as EngineDistribution;
+}
+
+export function selectArtifact(
+  artifacts: readonly Artifact[],
+  target: string,
+  prefix: string
+): Artifact {
+  const name = `${prefix}${target}`;
   const matches = artifacts.filter((artifact) => artifact.name === name);
   if (matches.length !== 1 || !Number.isSafeInteger(matches[0]?.id)) {
     throw new CliError(`Trusted engine artifact is missing or ambiguous: ${name}.`, 65);
@@ -15,13 +52,18 @@ export function selectArtifact(artifacts: readonly Artifact[], target: string): 
   return matches[0]!;
 }
 
-export function verifyDigest(bytes: Uint8Array, manifest: unknown): void {
+export function verifyDigest(
+  bytes: Uint8Array,
+  manifest: unknown,
+  policy: EngineDistribution
+): void {
   if (typeof manifest !== "object" || manifest === null) {
     throw new CliError("Engine artifact manifest is invalid.", 65);
   }
   const value = manifest as Record<string, unknown>;
   if (
-    value.name !== "aw-engine" ||
+    value.name !== policy.name ||
+    value.version !== policy.version ||
     typeof value.sha256 !== "string" ||
     !/^[0-9a-f]{64}$/.test(value.sha256) ||
     value.bytes !== bytes.length
@@ -40,29 +82,22 @@ function run(command: string, args: readonly string[]): string {
 
 function main(): void {
   const [target = "", outputDir = "", runIdText = ""] = process.argv.slice(2);
-  if (!target || !outputDir) {
-    throw new CliError("Usage: fetch-engine-artifact.ts <target> <output-dir> [run-id]", 64);
+  if (!target || !outputDir || !/^\d+$/.test(runIdText)) {
+    throw new CliError("Usage: fetch-engine-artifact.ts <target> <output-dir> <run-id>", 64);
   }
-  const repository = process.env.AW_VALIDATED_REPOSITORY ?? "fongap-labs/action-worker";
-  const workflow = "packaging-native-integration.yml";
-  const runId =
-    runIdText ||
-    JSON.parse(
-      run("gh", [
-        "api",
-        `repos/${repository}/actions/workflows/${workflow}/runs`,
-        "-f",
-        "status=success",
-        "-f",
-        "branch=main",
-        "-f",
-        "per_page=1",
-        "--jq",
-        ".workflow_runs[0].id",
-      ])
-    );
+  const runId = Number(runIdText);
+  if (!Number.isSafeInteger(runId)) throw new CliError("Artifact run id is invalid.", 64);
+
+  const policyPath = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../policies/engine-distribution.json"
+  );
+  const policy = parseDistributionPolicy(
+    parseJson(readFileSync(policyPath, "utf8"), "Engine distribution policy is not valid JSON.", 65)
+  );
+
   const artifacts: unknown = parseJson(
-    run("gh", ["api", `repos/${repository}/actions/runs/${runId}/artifacts`]),
+    run("gh", ["api", `repos/${policy.source_repository}/actions/runs/${runId}/artifacts`]),
     "Artifact inventory is not valid JSON.",
     65
   );
@@ -74,7 +109,14 @@ function main(): void {
   ) {
     throw new CliError("Artifact inventory is malformed.", 65);
   }
-  const artifact = selectArtifact(artifacts.artifacts as Artifact[], target);
+  const artifact = selectArtifact(
+    artifacts.artifacts as Artifact[],
+    target,
+    policy.artifact_prefix
+  );
+  if (typeof artifact.archive_download_url !== "string" || !artifact.archive_download_url) {
+    throw new CliError("Artifact download source is invalid.", 65);
+  }
   mkdirSync(outputDir, { recursive: true });
   const archive = join(outputDir, `${artifact.name}.zip`);
   execFileSync("gh", [
@@ -91,7 +133,7 @@ function main(): void {
 
   const files = readdirSync(extracted);
   const manifestName = files.find((name) => name === "manifest.json");
-  const binaryName = files.find((name) => name.startsWith("aw-engine"));
+  const binaryName = files.find((name) => name === policy.name);
   if (!manifestName || !binaryName) throw new CliError("Artifact contents are incomplete.", 65);
   const binary = join(extracted, binaryName);
   verifyDigest(
@@ -100,7 +142,8 @@ function main(): void {
       readFileSync(join(extracted, manifestName), "utf8"),
       "Manifest is not valid JSON.",
       65
-    )
+    ),
+    policy
   );
   console.log(binary);
 }
