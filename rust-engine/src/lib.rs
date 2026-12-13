@@ -7,6 +7,8 @@
 
 #[path = "artifact-manifest-builder.rs"]
 pub mod artifact_manifest;
+#[path = "change-record-validator.rs"]
+pub mod change_record_validator;
 #[path = "ci-context-planner.rs"]
 pub mod ci_context;
 #[path = "ci-contract-compatibility.rs"]
