@@ -281,7 +281,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build release binary
-        run: cargo build --release --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml" --target ${{ matrix.target }}
+        run: cargo build --release --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml" --target ${{ matrix.target }}
 
       - name: Create binary manifest
         shell: bash
