@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { basename, dirname, extname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { namingPolicy } from "./naming-policy-loader.ts";
@@ -15,7 +16,43 @@ import {
   shouldUseTrustedChangeSet,
   type TrustedChangeSet,
 } from "./trusted-change-set.ts";
-import { validateConfigNames } from "./validate-config-naming.ts";
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+
+function engineBinary(): string {
+  const candidate = join(scriptDir, "../rust-engine/target/debug/aw-engine");
+  return existsSync(`${candidate}.exe`) ? `${candidate}.exe` : candidate;
+}
+
+// External configuration naming is validated by the Rust engine. The engine
+// binary is built from the same checked-out commit in every workflow that runs
+// this governance script, so the rule has a single implementation.
+async function validateConfigNamesWithEngine(
+  base: string,
+  head: string,
+  trustedChangeSetPath?: string
+): Promise<boolean> {
+  const env = { ...process.env };
+  if (trustedChangeSetPath) env.AW_SHARED_CHANGE_SET = trustedChangeSetPath;
+  try {
+    const output = await runCommand(
+      engineBinary(),
+      [
+        "validate-config-naming",
+        join(scriptDir, "../policies/naming.json"),
+        base,
+        head,
+        process.cwd(),
+      ],
+      { env }
+    );
+    process.stdout.write(output);
+    return true;
+  } catch (error) {
+    console.error(commandFailureMessage(error));
+    return false;
+  }
+}
 
 const nativeNames = new Set([
   "README.md",
@@ -157,7 +194,6 @@ export async function validateNames(
       }
     }
   }
-  const scriptDir = dirname(fileURLToPath(import.meta.url));
   try {
     await runCommand("python3", [
       join(scriptDir, "validate-source-naming.py"),
@@ -169,7 +205,15 @@ export async function validateNames(
     console.error(commandFailureMessage(error));
     failures += 1;
   }
-  failures += await validateConfigNames(comparisonBase, head, trusted?.acmr_paths);
+  if (
+    !(await validateConfigNamesWithEngine(
+      comparisonBase,
+      head,
+      trusted ? trustedChangeSetPath : undefined
+    ))
+  ) {
+    failures += 1;
+  }
   return { failures, warnings, files: files.length };
 }
 

@@ -35,7 +35,6 @@ import {
 } from "../scripts/repository-policy.ts";
 import { shouldResume } from "../scripts/should-resume-ocr.ts";
 import { validateEvidence } from "../scripts/validate-ci-evidence.ts";
-import { validateConfigText } from "../scripts/validate-config-naming.ts";
 import { taskConcurrencyGroup, validateDispatch } from "../scripts/validate-dispatch-payload.ts";
 import {
   diffHeaderPath,
@@ -365,34 +364,6 @@ test("change-area detection keeps changelog metadata out of release routing", ()
   assert.equal(
     changeAreaForPath("src/request/model-fallback.ts", workflowPrefixes, "CHANGELOG.md"),
     "source"
-  );
-});
-
-test("external configuration recognizes registered system prefixes", () => {
-  assert.deepEqual(
-    validateConfigText(
-      ".github/workflows/release.yml",
-      "${{ vars.DELTA_RELEASE_TARGET_REPOSITORY }}"
-    ),
-    []
-  );
-  assert.ok(
-    validateConfigText(".github/workflows/release.yml", "${{ vars.RELEASE_TARGET_REPOSITORY }}")
-      .length > 0
-  );
-});
-
-test("Server Edge external configuration uses its registered owner prefix", () => {
-  assert.deepEqual(
-    validateConfigText(
-      ".github/workflows/deployment-readiness.yml",
-      "${{ vars.SERVER_EDGE_TARGET_HOST }}"
-    ),
-    []
-  );
-  assert.ok(
-    validateConfigText(".github/workflows/deployment-readiness.yml", "${{ vars.EDGE_TARGET_HOST }}")
-      .length > 0
   );
 });
 
