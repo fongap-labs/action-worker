@@ -298,3 +298,43 @@ jobs:
             rust-engine/target/${{ matrix.target }}/release/manifest.json
           if-no-files-found: error
           retention-days: 7
+
+  update-engine-pin:
+    name: Update pinned engine version
+    needs:
+      [
+        linux-native-packages,
+        android-and-container-packages,
+        windows-native-packages,
+        apple-native-packages,
+        rust-engine-binaries,
+      ]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Update fixed engine run id
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -Eeuo pipefail
+          node scripts/publish-engine-pin.ts "$RUN_ID"
