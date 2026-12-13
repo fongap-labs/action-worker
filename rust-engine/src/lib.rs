@@ -15,6 +15,8 @@ pub mod ci_context;
 pub mod ci_contract_compatibility;
 #[path = "ci-event-normalizer.rs"]
 pub mod ci_event_normalizer;
+#[path = "config-naming-validator.rs"]
+pub mod config_naming_validator;
 #[path = "runtime-version-resolver.rs"]
 pub mod runtime_version_resolver;
 
