@@ -129,7 +129,21 @@ function main(): void {
   writeFileSync(archive, archiveBytes);
   const extracted = join(outputDir, artifact.name);
   mkdirSync(extracted, { recursive: true });
-  run("python", ["-m", "zipfile", "-e", archive, extracted]);
+  let extractedArchive = false;
+  for (const command of ["python", "python3", "py"]) {
+    const args =
+      command === "py"
+        ? ["-3", "-m", "zipfile", "-e", archive, extracted]
+        : ["-m", "zipfile", "-e", archive, extracted];
+    try {
+      run(command, args);
+      extractedArchive = true;
+      break;
+    } catch {
+      // Try the next available Python entry point.
+    }
+  }
+  if (!extractedArchive) throw new CliError("No Python zip extractor is available.", 65);
 
   const files = readdirSync(extracted);
   const manifestName = files.find((name) => name === "manifest.json");
