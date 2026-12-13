@@ -1,4 +1,4 @@
-use aw_engine::artifact_manifest::artifact_manifest;
+use aw_engine::artifact_manifest::{artifact_manifest, verify_artifact};
 
 const CARGO: &str = "[package]\nname = \"aw-engine\"\nversion = \"0.1.0\"\n";
 
@@ -16,6 +16,15 @@ fn artifact_manifest_pins_identity_and_digest() {
     let sha = manifest["sha256"].as_str().expect("digest must be text");
     assert_eq!(sha.len(), 64);
     assert!(sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
+}
+
+#[test]
+fn verify_artifact_accepts_the_matching_binary() {
+    let bytes = b"binary fixture";
+    let manifest = artifact_manifest(CARGO, "aw-engine", "target", bytes).expect("manifest");
+    assert!(verify_artifact(bytes, &manifest, "aw-engine").is_ok());
+    assert!(verify_artifact(b"tampered", &manifest, "aw-engine").is_err());
+    assert!(verify_artifact(bytes, &manifest, "other-engine").is_err());
 }
 
 #[test]

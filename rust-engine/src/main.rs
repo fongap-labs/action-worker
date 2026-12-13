@@ -4,14 +4,14 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use aw_engine::{
-    artifact_manifest::artifact_manifest,
+    artifact_manifest::{artifact_manifest, verify_artifact},
     ci_event_normalizer::{normalize_ci_event, output_lines},
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
 };
 use serde_json::Value;
 
-const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | artifact-manifest <binary> <cargo-toml> <target> <output> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -294,6 +294,24 @@ fn build_artifact_manifest(
     write(output, format!("{text}\n")).map_err(|error| format!("Unable to write manifest: {error}"))
 }
 
+fn verify_engine_artifact(binary: &str, manifest_path: &str) -> Result<(), String> {
+    let bytes = std::fs::read(binary).map_err(|error| format!("Unable to read binary: {error}"))?;
+    let raw = read_to_string(manifest_path)
+        .map_err(|error| format!("Unable to read manifest: {error}"))?;
+    let manifest: Value = serde_json::from_str(&raw)
+        .map_err(|error| format!("Manifest is not valid JSON: {error}"))?;
+    verify_artifact(&bytes, &manifest, "aw-engine")?;
+    println!(
+        "{{\"verified\":true,\"version\":\"{}\",\"target\":\"{}\"}}",
+        manifest
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        manifest.get("target").and_then(Value::as_str).unwrap_or("")
+    );
+    Ok(())
+}
+
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -352,6 +370,15 @@ fn run() -> ExitCode {
         },
         [command, binary, cargo, target, output] if command == "artifact-manifest" => {
             match build_artifact_manifest(binary, cargo, target, output) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
+        }
+        [command, binary, manifest_path] if command == "verify-artifact" => {
+            match verify_engine_artifact(binary, manifest_path) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");
