@@ -11,6 +11,8 @@ pub mod artifact_manifest;
 pub mod ci_context;
 #[path = "ci-event-normalizer.rs"]
 pub mod ci_event_normalizer;
+#[path = "runtime-version-resolver.rs"]
+pub mod runtime_version_resolver;
 
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
