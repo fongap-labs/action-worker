@@ -47,7 +47,7 @@ fn encode(manifest: Value) -> Value {
 
 fn compatible() -> Value {
     json!({
-        "schema_version": 1,
+        "schema_version": "1",
         "operations": { "ci": { "jobs": [
             { "id": "linux", "runner_profile": "linux-standard", "command": ["./test.sh"], "timeout_minutes": 10, "capability_requests": [] }
         ] } }
@@ -84,7 +84,7 @@ fn unsupported_downstream_jobs_block_compatibility() {
     manifests.insert(
         "fongap-labs/private-app".to_string(),
         Some(encode(json!({
-            "schema_version": 1,
+            "schema_version": "1",
             "operations": { "ci": { "jobs": [
                 { "id": "linux", "runner_profile": "linux-standard", "command": ["./test.sh"], "timeout_minutes": 10, "capability_requests": [] },
                 { "id": "security-regression", "runner_profile": "linux-standard", "command": ["./test.sh"], "timeout_minutes": 10, "capability_requests": [] }
