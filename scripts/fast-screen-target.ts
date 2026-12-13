@@ -3,8 +3,8 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
-import { sharedChangeSet } from "./prepare-change-set.ts";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
+import { sharedChangeSet } from "./shared-change-set.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const maxFileBytes = 8 * 1024 * 1024;

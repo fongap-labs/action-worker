@@ -12,7 +12,6 @@ import { containsHan } from "./contains-han-characters.ts";
 import { assertEnglishText } from "./detect-natural-language.ts";
 import { validateAgentGuideChange } from "./generate-agent-guide.ts";
 import { isJsonRecord } from "./github-api.ts";
-import { readSharedChangeSet } from "./prepare-change-set.ts";
 import {
   appendLines,
   CliError,
@@ -21,6 +20,7 @@ import {
   readJson,
   runText,
 } from "./runtime-command.ts";
+import { readSharedChangeSet } from "./shared-change-set.ts";
 import { shouldUseTrustedChangeSet } from "./trusted-change-set.ts";
 
 type ChangeRecord = {
