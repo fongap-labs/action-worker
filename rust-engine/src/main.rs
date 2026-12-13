@@ -6,6 +6,7 @@ use std::time::Instant;
 use aw_engine::{
     artifact_manifest::{artifact_manifest, verify_artifact},
     ci_context::{detect_context, resolve_central_ci_plan},
+    ci_contract_compatibility::{scan, ReadJson},
     ci_event_normalizer::{normalize_ci_event, output_lines},
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
@@ -13,7 +14,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -296,6 +297,49 @@ fn build_artifact_manifest(
     write(output, format!("{text}\n")).map_err(|error| format!("Unable to write manifest: {error}"))
 }
 
+struct GithubReader;
+
+impl ReadJson for GithubReader {
+    fn get(&self, path: &str, is_optional: bool) -> Result<Option<Value>, String> {
+        let url = format!("https://api.github.com/{path}");
+        let mut args = vec!["api".to_string(), url];
+        if is_optional {
+            args.push("--silent".to_string());
+        }
+        let output = Command::new("gh")
+            .args(&args)
+            .output()
+            .map_err(|error| format!("Unable to call GitHub API: {error}"))?;
+        if is_optional && !output.status.success() {
+            return Ok(None);
+        }
+        if !output.status.success() {
+            return Err("CI compatibility inventory read failed.".to_string());
+        }
+        let value: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|_| "CI compatibility inventory read failed.".to_string())?;
+        Ok(Some(value))
+    }
+}
+
+fn ci_contract_compatibility() -> Result<(), String> {
+    if std::env::var("AW_CI_COMPAT_READ_TOKEN")
+        .unwrap_or_default()
+        .is_empty()
+    {
+        return Err("CI compatibility read token is missing.".to_string());
+    }
+    let result = scan(&GithubReader)?;
+    println!(
+        "CI compatibility inventory: {} authorized, {} active, {} archived, {} manifests, {} incompatible; identities withheld.",
+        result.repositories, result.active, result.archived, result.manifests, result.incompatible
+    );
+    if result.incompatible > 0 {
+        return Err("Downstream CI manifests require migration; merge refused.".to_string());
+    }
+    Ok(())
+}
+
 fn runtime_versions(
     policy_path: &str,
     should_write_output: bool,
@@ -495,6 +539,13 @@ fn verify_engine_artifact(binary: &str, manifest_path: &str) -> Result<(), Strin
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [command] if command == "ci-contract-compatibility" => match ci_contract_compatibility() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(75)
+            }
+        },
         [command, policy] if command == "resolve-runtime-versions" => {
             match runtime_versions(policy, false, None) {
                 Ok(()) => ExitCode::SUCCESS,
