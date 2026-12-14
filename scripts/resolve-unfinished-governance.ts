@@ -9,6 +9,7 @@ import {
 import {
   type GateContract,
   gateContextsForBranch,
+  gateContextsForRole,
   loadGateContract,
 } from "./governance-gate-contract.ts";
 import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
