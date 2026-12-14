@@ -571,7 +571,7 @@ test("PR workflow uses TypeScript controls and preserves ordering", async () => 
     "validate-pr-payload.ts",
     "validate-control-access.ts",
     "set-pr-status.ts",
-    "validate-engineering-language.ts",
+    'aw-engine" validate-engineering-language',
     "publish-pr-review.ts",
     "wait-ci-evidence.ts",
     "validate-ci-evidence.ts",

@@ -6,9 +6,20 @@
 //! Chinese, and other scripts) and proves parity with a recorded TypeScript
 //! corpus.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentState {
+    None,
+    Html,
+    Hugo,
+}
 
 use crate::change_record_validator::contains_han;
 
@@ -585,6 +596,119 @@ pub fn documentation_language_violations(path: &str, content: &str) -> Vec<Strin
 
 /// Mirrors `diffHeaderPath`.
 /// Mirrors `markdownLinkViolations`.
+/// Mirrors `validateEngineeringDiff`. Returns (files, additions, failures, messages).
+pub fn validate_engineering_diff(
+    base: &str,
+    head: &str,
+    root: &Path,
+    policy_path: &Path,
+    shared_paths: Option<&[String]>,
+) -> Result<(usize, usize, usize, Vec<String>), String> {
+    let approved = approved_workflow_paths(head, root, policy_path);
+    let diff = git(
+        root,
+        &["diff", "--unified=0", "--diff-filter=ACMR", base, head],
+    )?;
+    let mut path = String::new();
+    let mut comment_state = CommentState::None;
+    let mut files = 0usize;
+    let mut additions = 0usize;
+    let mut failures = 0usize;
+    let mut messages = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for raw in diff.lines() {
+        if raw.starts_with("diff --git ") {
+            path.clear();
+            continue;
+        }
+        if raw.starts_with("+++ ") {
+            path = diff_header_path(raw).unwrap_or_default();
+            comment_state = CommentState::None;
+            if !path.is_empty() && seen.insert(path.clone()) {
+                files += 1;
+                if !path.is_ascii()
+                    && !path.contains("tests/packs/")
+                    && !path.contains("tests/fixtures/")
+                    && !path.contains("vendor/")
+                    && !path.contains("output/")
+                {
+                    messages.push(format!(
+                        "::error file={path}::Maintained filenames and directories must use English."
+                    ));
+                    failures += 1;
+                }
+            }
+            continue;
+        }
+        if path.is_empty() || !raw.starts_with('+') || raw.starts_with("+++") {
+            continue;
+        }
+        additions += 1;
+        if approved.contains(&path) {
+            continue;
+        }
+        let line = &raw[1..];
+        let mut comments = String::new();
+        if is_html_template(&path) {
+            let (state, text) = scan_html_comments(comment_state, line);
+            comment_state = state;
+            comments = text;
+        }
+        if let Some(violation) = engineering_line_violation(&path, line, &comments) {
+            messages.push(format!("::error file={path}::{path}: {violation}"));
+            failures += 1;
+        }
+    }
+
+    let mut content_paths: BTreeSet<String> = seen.clone();
+    if let Some(paths) = shared_paths {
+        for path in paths {
+            content_paths.insert(path.clone());
+        }
+    } else {
+        let names = git(
+            root,
+            &["diff", "--name-only", "-z", "--no-renames", "--diff-filter=ACDMR", base, head],
+        )?;
+        for path in names.split('\0').filter(|value| !value.is_empty()) {
+            content_paths.insert(path.to_string());
+        }
+    }
+    let content_paths: Vec<String> = content_paths
+        .into_iter()
+        .filter(|path| human_document(path) || locale_route(path).is_some())
+        .collect();
+    if !content_paths.is_empty() {
+        let tree = git(root, &["ls-tree", "-r", "--name-only", head])?;
+        let tracked: BTreeSet<String> = tree.lines().map(str::to_string).collect();
+        for path in &content_paths {
+            if human_document(path) && tracked.contains(path) {
+                let Ok(content) = git(root, &["show", &format!("{head}:{path}")]) else {
+                    messages.push(format!(
+                        "::error file={path}::Changed documentation must be readable from the checked commit."
+                    ));
+                    failures += 1;
+                    continue;
+                };
+                for violation in documentation_language_violations(path, &content) {
+                    messages.push(format!("::error file={path}::{violation}"));
+                    failures += 1;
+                }
+                for violation in markdown_link_violations(path, &content, &tracked) {
+                    messages.push(format!("::error file={path}::{violation}"));
+                    failures += 1;
+                }
+            }
+        }
+        for violation in validate_localization_resource_changes(&content_paths, head, root, Some(base)) {
+            messages.push(format!("::error::{violation}"));
+            failures += 1;
+        }
+    }
+    Ok((files, additions, failures, messages))
+}
+
 pub fn markdown_link_violations(
     source_path: &str,
     content: &str,
@@ -711,6 +835,232 @@ pub fn validate_localization_values(
                     index + 1,
                     route.locale
                 ));
+            }
+        }
+    }
+    failures
+}
+
+/// Mirrors `scanHtmlComments`.
+pub fn scan_html_comments(state: CommentState, line: &str) -> (CommentState, String) {
+    let mut current = state;
+    let mut pieces = String::new();
+    let mut index = 0;
+    while index < line.len() {
+        if current == CommentState::None {
+            let html_open = line[index..].find("<!--").map(|at| index + at);
+            let hugo_open = line[index..].find("{{/*").map(|at| index + at);
+            match (html_open, hugo_open) {
+                (None, None) => break,
+                (Some(html), Some(hugo)) if html < hugo => {
+                    pieces.push_str(&line[index..html]);
+                    current = CommentState::Html;
+                    index = html + 4;
+                }
+                (Some(html), Some(hugo)) if hugo < html => {
+                    pieces.push_str(&line[index..hugo]);
+                    current = CommentState::Hugo;
+                    index = hugo + 4;
+                }
+                (Some(html), None) => {
+                    pieces.push_str(&line[index..html]);
+                    current = CommentState::Html;
+                    index = html + 4;
+                }
+                (None, Some(hugo)) => {
+                    pieces.push_str(&line[index..hugo]);
+                    current = CommentState::Hugo;
+                    index = hugo + 4;
+                }
+                _ => unreachable!(),
+            }
+            continue;
+        }
+        let close = if current == CommentState::Hugo {
+            line[index..].find("*/}}").map(|at| (index + at, 4))
+        } else {
+            line[index..].find("-->").map(|at| (index + at, 3))
+        };
+        match close {
+            Some((at, length)) => {
+                pieces.push_str(&line[index..at]);
+                index = at + length;
+                current = CommentState::None;
+            }
+            None => {
+                pieces.push_str(&line[index..]);
+                break;
+            }
+        }
+    }
+    (current, pieces)
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|_| "git command failed.".to_string())?;
+    if !output.status.success() {
+        return Err("git command failed.".to_string());
+    }
+    String::from_utf8(output.stdout).map_err(|_| "git output is not UTF-8.".to_string())
+}
+
+fn workflow_content_hash(content: &str) -> String {
+    format!("{:x}", Sha256::digest(content.replace("\r\n", "\n").as_bytes()))
+}
+
+fn approved_workflow_paths(head: &str, root: &Path, policy_path: &Path) -> BTreeSet<String> {
+    let mut approved = BTreeSet::new();
+    let Ok(raw) = fs::read_to_string(policy_path) else {
+        return approved;
+    };
+    let Ok(policy) = serde_json::from_str::<Value>(&raw) else {
+        return approved;
+    };
+    let Some(entries) = policy.get("approved_workflows").and_then(Value::as_array) else {
+        return approved;
+    };
+    for entry in entries {
+        let Some(path) = entry.get("path").and_then(Value::as_str) else { continue };
+        let Some(sha) = entry.get("sha256").and_then(Value::as_str) else { continue };
+        if let Ok(content) = git(root, &["show", &format!("{head}:{path}")]) {
+            if workflow_content_hash(&content) == sha {
+                approved.insert(path.to_string());
+            }
+        }
+    }
+    approved
+}
+
+fn parse_flat_values(content: &str) -> Result<Vec<String>, String> {
+    let value: Value = serde_json::from_str(content).map_err(|_| "invalid".to_string())?;
+    fn collect(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                for item in fields.values() {
+                    collect(item, out);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    collect(item, out);
+                }
+            }
+            Value::String(text) => out.push(text.clone()),
+            _ => {}
+        }
+    }
+    let mut values = Vec::new();
+    collect(&value, &mut values);
+    Ok(values)
+}
+
+fn resource_keys(content: &str) -> Result<Vec<String>, String> {
+    let value: Value = serde_json::from_str(content).map_err(|_| "invalid".to_string())?;
+    let object = value.as_object().ok_or("invalid")?;
+    let mut keys: Vec<String> = object.keys().cloned().collect();
+    keys.sort();
+    Ok(keys)
+}
+
+/// Mirrors `validateLocalizationResourceChanges`.
+pub fn validate_localization_resource_changes(
+    changed_paths: &[String],
+    head: &str,
+    root: &Path,
+    base: Option<&str>,
+) -> Vec<String> {
+    let routes: Vec<(String, LocaleRoute)> = changed_paths
+        .iter()
+        .filter_map(|path| locale_route(path).map(|route| (path.clone(), route)))
+        .collect();
+    if routes.is_empty() {
+        return Vec::new();
+    }
+    let Ok(tree) = git(root, &["ls-tree", "-r", "--name-only", head]) else {
+        return Vec::new();
+    };
+    let tracked: BTreeSet<String> = tree.lines().map(str::to_string).collect();
+    let mut by_identity: BTreeMap<String, Vec<(String, LocaleRoute)>> = BTreeMap::new();
+    for path in &tracked {
+        if let Some(route) = locale_route(path) {
+            by_identity.entry(route.identity.clone()).or_default().push((path.clone(), route));
+        }
+    }
+    let supported = ["en-US", "zh-CN"];
+    let mut failures = Vec::new();
+    let mut inspected = BTreeSet::new();
+    for (path, route) in &routes {
+        if !inspected.insert(route.identity.clone()) {
+            continue;
+        }
+        let peers = by_identity.get(&route.identity).cloned().unwrap_or_default();
+        let languages: BTreeSet<&str> = peers.iter().map(|(_, r)| r.locale.as_str()).collect();
+        if tracked.contains(path)
+            && (!supported.contains(&route.locale.as_str()) || route.canonical_path != *path)
+        {
+            failures.push(format!("{path}: localization resources must use the en-US or zh-CN locale ID."));
+            continue;
+        }
+        if peers.is_empty() {
+            continue;
+        }
+        let unexpected: Vec<&str> = languages.iter().copied().filter(|l| !supported.contains(l)).collect();
+        if !unexpected.is_empty() {
+            failures.push(format!("{path}: unsupported locale resources remain for {}.", unexpected.join(", ")));
+            continue;
+        }
+        if languages.len() != supported.len() {
+            failures.push(format!("{path}: both en-US and zh-CN resources must be present."));
+            continue;
+        }
+        let en = peers.iter().find(|(_, r)| r.locale == "en-US");
+        let zh = peers.iter().find(|(_, r)| r.locale == "zh-CN");
+        let (Some((en_path, en_route)), Some((zh_path, zh_route))) = (en, zh) else {
+            failures.push(format!("{path}: both en-US and zh-CN resources must be present."));
+            continue;
+        };
+        let (Ok(en_text), Ok(zh_text)) = (
+            git(root, &["show", &format!("{head}:{en_path}")]),
+            git(root, &["show", &format!("{head}:{zh_path}")]),
+        ) else {
+            failures.push(format!("{path}: localization resources must be readable from the checked commit."));
+            continue;
+        };
+        let (Ok(en_keys), Ok(zh_keys)) = (resource_keys(&en_text), resource_keys(&zh_text)) else {
+            failures.push(format!("{path}: localization resource syntax or format is invalid."));
+            continue;
+        };
+        if en_keys != zh_keys {
+            failures.push(format!("{path}: en-US and zh-CN resources must have matching keys."));
+        }
+        let previous = |path: &str| -> Option<BTreeSet<String>> {
+            let b = base?;
+            let text = git(root, &["show", &format!("{b}:{path}")]).ok()?;
+            parse_flat_values(&text).ok().map(|values| values.into_iter().collect())
+        };
+        let en_prev = previous(en_path);
+        let zh_prev = previous(zh_path);
+        for (text, route, prev) in [(&en_text, en_route, en_prev), (&zh_text, zh_route, zh_prev)] {
+            let expected = if route.locale == "zh-CN" { "cmn" } else { "eng" };
+            if let Ok(values) = parse_flat_values(text) {
+                for (index, value) in values.iter().enumerate() {
+                    if prev.as_ref().map(|p| p.contains(value)).unwrap_or(false) {
+                        continue;
+                    }
+                    if let Some(lang) = detect_language(value) {
+                        if lang != expected {
+                            failures.push(format!(
+                                "Localization string {} must use {}; detected {lang}.",
+                                index + 1,
+                                route.locale
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
