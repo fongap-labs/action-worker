@@ -403,7 +403,7 @@ async function main(): Promise<void> {
               transientReadFailure
                 ? "GitHub API temporarily unavailable"
                 : error instanceof MainWriteVerificationPendingError
-                  ? "Central PR evidence is still running"
+                  ? "PR evidence is still running"
                   : "Untrusted main write",
               runUrl
             );
