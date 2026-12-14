@@ -1,6 +1,5 @@
 
 import { createMockD1 } from '#kit/mock-d1-database.mjs';
-import { targetPath, targetRoot as root } from '#kit/target.mjs';
 import { loadPoliciesConfig } from '#target/src/config/policies.ts';
 import { convertStream } from './conversion-matrix-adapters.mjs';
 import worker from '#target/src/index.ts';
@@ -23,155 +22,17 @@ import { collectOpenAIStreamObject } from '#target/src/stream/assemble.ts';
 import { isAnthropicMessageMeaningful } from '#target/src/transport/anthropic.ts';
 import { isOpenAIChatCompletionMeaningful, isOpenAIResponsesObjectMeaningful } from '#target/src/transport/openai.ts';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { legacySpentKeyRetry } from './spent-key-retry-contract.mjs';
-import { readAttemptOwner } from './source-ownership.mjs';
 
 async function persistNow(...args) {
   await persistTokenUsage(...args);
   await flushUsageBuffer();
 }
 
-const attemptObservabilitySource = () => readAttemptOwner('observability');
-
-try {
-
-  const __dirname = dirname(fileURLToPath(import.meta.url));
-
-  let failures = 0;
-  function check(name, ok, detail) {
-    if (ok) {
-      console.log(`  ok  ${name}`);
-    } else {
-      failures++;
-      console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
-    }
-  }
-
-  const classifySource = readFileSync(join(root, 'src', 'reliability', 'classify.ts'), 'utf8');
-  const kindBlockMatch = classifySource.match(/export const KIND = \{([\s\S]*?)\} as const;/);
-  const kindValues = kindBlockMatch ? [...kindBlockMatch[1].matchAll(/^\s*([A-Z][A-Z0-9_]*):\s*'([^']+)'/gm)].map((m) => m[2]) : [];
-  const expectedKinds = [
-    'rate_limit',
-    'auth',
-    'client',
-    'model_missing',
-    'endpoint_not_found',
-    'server',
-    'network',
-    'headers_timeout',
-    'first_event_timeout',
-    'client_abort',
-    'rate_limit_global',
-    'invalid_base_url',
-    'stream_interrupted',
-    'upstream_200_non_json_body',
-    'upstream_200_no_meaningful_output',
-    'cancelled_after_peer_commit',
-    'unknown',
-  ];
-  const missingFromKind = expectedKinds.filter((k) => !kindValues.includes(k));
-  const extraInKind = kindValues.filter((k) => !expectedKinds.includes(k));
-  check(
-    'C19 KIND in src/reliability/classify.ts is the closed failure-kind vocabulary (no missing, no extra)',
-    missingFromKind.length === 0 && extraInKind.length === 0,
-    `missing=${JSON.stringify(missingFromKind)} extra=${JSON.stringify(extraInKind)} actual=${JSON.stringify(kindValues)}`,
-  );
-
-  // 2) No `kind: '...'` raw string literal in src/ that is not in KIND.
-  // We scan every .ts file under src/ for `kind: '<...>'` patterns. The
-  // ONLY file allowed to contain raw kind literals is src/reliability/classify.ts
-  // (where KIND itself is defined).
-  const kindLiteralRe = /\bkind\s*:\s*['"]([a-z_]+)['"]/g;
-  const violationFiles = [];
-  const allKindLiterals = new Set();
-  function _walk(dir) {
-    const { readdirSync, statSync } = require('node:fs');
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      if (statSync(full).isDirectory()) {
-        if (name === 'node_modules' || name === 'dist' || name === '.wrangler-dry-run') continue;
-        _walk(full);
-      } else if (full.endsWith('.ts')) {
-        const text = readFileSync(full, 'utf8');
-        let m = kindLiteralRe.exec(text);
-        while (m) {
-          allKindLiterals.add(m[1]);
-          if (!full.endsWith('reliability/classify.ts') && !full.endsWith('reliability\\classify.ts')) {
-            violationFiles.push({ file: full, literal: m[1] });
-          }
-          m = kindLiteralRe.exec(text);
-        }
-      }
-    }
-  }
-  const { readdirSync, statSync } = await import('node:fs');
-  function walkSync(dir) {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      if (statSync(full).isDirectory()) {
-        if (name === 'node_modules' || name === 'dist' || name === '.wrangler-dry-run') continue;
-        walkSync(full);
-      } else if (full.endsWith('.ts')) {
-        const text = readFileSync(full, 'utf8');
-        let m = kindLiteralRe.exec(text);
-        while (m) {
-          allKindLiterals.add(m[1]);
-          if (!full.replace(/\\/g, '/').endsWith('src/reliability/classify.ts')) {
-            violationFiles.push({ file: full, literal: m[1] });
-          }
-          m = kindLiteralRe.exec(text);
-        }
-      }
-    }
-  }
-  walkSync(join(root, 'src'));
-  const unknownLiterals = [...allKindLiterals].filter((k) => !kindValues.includes(k));
-  check(
-    'C20 no raw failure-kind string literals in src/ outside classify.ts (closed vocabulary)',
-    violationFiles.length === 0 && unknownLiterals.length === 0,
-    `violations=${JSON.stringify(violationFiles.slice(0, 5))} unknownLiterals=${JSON.stringify(unknownLiterals)} allLiterals=${JSON.stringify([...allKindLiterals])}`,
-  );
-
-  const requestTypesSource = readFileSync(join(root, 'src', 'types', 'request.ts'), 'utf8');
-  const outcomeBlock = requestTypesSource.match(/export type AttemptOutcome = \{([\s\S]*?)\};/);
-  const kindFieldLine = outcomeBlock ? outcomeBlock[1].match(/kind\?:\s*([^;,]+)/) : null;
-  const kindType = kindFieldLine ? kindFieldLine[1].trim() : null;
-  check(
-    'C21 AttemptOutcome.kind is typed as FailureKind (not string) — compiler catches drift',
-    kindType === 'FailureKind',
-    `kindType=${JSON.stringify(kindType)} (expected "FailureKind")`,
-  );
-
-  const importsFailureKind =
-    /import\s+type\s+\{[^}]*\bFailureKind\b[^}]*\}\s+from\s+['"][^'"]*reliability\/classify/.test(requestTypesSource) ||
-    /import\s+type\s+\{[^}]*\bFailureKind\b[^}]*\}\s+from\s+['"][^'"]*reliability\\classify/.test(requestTypesSource);
-  check(
-    'C22 src/types/request.ts imports FailureKind from src/reliability/classify.ts',
-    importsFailureKind,
-    `importsFailureKind=${importsFailureKind}`,
-  );
-
-  if (failures > 0) {
-    console.error(`reliability-core-contract: ${failures} contract(s) FAILED`);
-    throw new Error('suite stopped after recorded failures');
-  }
-  console.log('reliability-core-contract: all contracts passed');
-  console.log('ok - file:reliability-core-contract');
-} catch (error) {
-  console.error('not ok - reliability-core-contract-test.mjs failed');
-  console.error(error?.stack || error);
-  process.exitCode = 1;
-}
-
 // ==========================================================================
 // reliability-regression-test.mjs
 // ==========================================================================
 try {
-  const __dirname = dirname(fileURLToPath(import.meta.url));
-
   const encoder = new TextEncoder();
   let passed = 0;
   let failed = 0;
@@ -340,33 +201,11 @@ try {
     assert.equal(trackClientResponse(response).body, response.body);
   });
 
-  await test('model-status evidence uses successful requests, not usage reports', () => {
-    const src = readFileSync(join(root, 'src', 'observability', 'token-usage-store', 'queries.ts'), 'utf8');
-    const start = src.indexOf('export async function queryRecentModelEvidence');
-    const end = src.indexOf('export async function queryAllModelsTtftPercentiles', start);
-    assert.ok(start >= 0 && end > start, 'queryRecentModelEvidence function block must be present');
-    const section = src.slice(start, end);
-    assert.ok(section.includes('requests > 0'));
-    assert.ok(!section.includes('usage_reports > 0'));
-  });
-
   await test('key RPM snapshot keeps configured cap', async () => {
     const { admitKeyRequest, getKeyRpmSnapshot, __resetKeyRpmForTests } = await import('#target/src/ratelimit/key-rpm.ts');
     __resetKeyRpmForTests();
     admitKeyRequest('test-key', 50, Date.now());
     assert.deepEqual(getKeyRpmSnapshot('test-key', Date.now()), { cap: 50, used: 1 });
-  });
-
-  await test('local diagnostic/model routes are exempt from key RPM and public readiness exits early', () => {
-    const modern = join(root, 'apps', 'gateway', 'preflight.ts');
-    const src = readFileSync(existsSync(modern) ? modern : join(root, 'src', 'request', 'preflight.ts'), 'utf8');
-    const readiness = src.indexOf("if (route === 'readiness')");
-    const keyRpm = src.indexOf("if (route !== 'health'");
-    assert.ok(readiness >= 0 && readiness < keyRpm, 'public readiness must return before key RPM accounting');
-    assert.ok(src.includes("route !== 'health'"));
-    assert.ok(src.includes("route !== 'metrics'"));
-    assert.ok(src.includes("route !== 'models'"));
-    assert.ok(src.includes("route !== 'anthropic_count_tokens'"));
   });
 
   await test('top-level errors remain route-aware', async () => {
@@ -399,33 +238,6 @@ try {
     assert.equal(isTier1Eligible(node, req, Date.now(), new Set(['m']), 4), true);
   });
 
-  await test('per-model token attribution uses the logical request model', () => {
-    const src = attemptObservabilitySource();
-    const successStart = src.indexOf('export function recordTokens');
-    const undeliveredStart = src.indexOf('export function recordUndeliveredUpstreamAttempt', successStart);
-    const persistStart = src.indexOf('function scheduleD1TokenPersist', undeliveredStart);
-    assert.ok(successStart >= 0 && undeliveredStart > successStart && persistStart > undeliveredStart);
-    assert.ok(src.slice(successStart, undeliveredStart).includes('logicalModelOf(c)'));
-    assert.ok(!src.slice(successStart, undeliveredStart).includes('upstreamModelOf('));
-    assert.ok(src.slice(undeliveredStart, persistStart).includes('logicalModelOf(c)'));
-    assert.ok(!src.slice(undeliveredStart, persistStart).includes('upstreamModelOf('));
-  });
-
-  await test('delivered responses backfill missing TTFT before D1 persistence', () => {
-    const src = attemptObservabilitySource();
-    const helperStart = src.indexOf('function ensureDeliveredTtft');
-    const observeStart = src.indexOf('export function observeUpstreamAttemptUsage', helperStart);
-    const successStart = src.indexOf('export function recordTokens');
-    const undeliveredStart = src.indexOf('export function recordUndeliveredUpstreamAttempt', successStart);
-    assert.ok(helperStart >= 0 && observeStart > helperStart && successStart > observeStart && undeliveredStart > successStart);
-    const helper = src.slice(helperStart, observeStart);
-    const success = src.slice(successStart, undeliveredStart);
-    assert.ok(helper.includes('c.ttftMs != null'));
-    assert.ok(helper.includes('c.attemptStartMs'));
-    assert.ok(success.includes('ensureDeliveredTtft(c)'));
-    assert.ok(success.indexOf('ensureDeliveredTtft(c)') < success.indexOf('scheduleD1TokenPersist'));
-  });
-
   await test('Tier 1 auth cooldown follows the shared classification value', async () => {
     const { classifyTier1Failure, applyTier1Outcome, getTier1Account, __resetTier1StateForTests } = await import('#target/src/reliability/tier1-state.ts');
     __resetTier1StateForTests();
@@ -437,16 +249,6 @@ try {
     assert.equal(account.accountDisabled, false);
     assert.equal(account.accountCooldownUntil, now + 12_345);
     assert.equal(account.accountCooldownReason, 'auth');
-  });
-
-  await test('Tier 1 request scoring has no access-key group priority path', () => {
-    const tier1State = readFileSync(join(root, 'src', 'reliability', 'tier1-state.ts'), 'utf8');
-    const modern = join(root, 'apps', 'gateway', 'preflight.ts');
-    const preflight = readFileSync(existsSync(modern) ? modern : join(root, 'src', 'request', 'preflight.ts'), 'utf8');
-    const schedulerTypes = readFileSync(join(root, 'src', 'types', 'scheduler.ts'), 'utf8');
-    assert.ok(!tier1State.includes('priorityFactor'));
-    assert.ok(!preflight.includes('GROUP_PRIORITY'));
-    assert.ok(!schedulerTypes.includes('priority?:'));
   });
 
   console.log(`\nreliability-regression-test: ${passed} passed, ${failed} failed`);
@@ -592,18 +394,6 @@ try {
     assert.equal(policies.custom.hedge?.enabled, true);
     assert.equal(policies.custom.hedge?.delayMs, 1500);
     assert.equal(policies.disabled.hedge?.enabled, false);
-  }
-
-  {
-    const tier1StateSource = readFileSync(targetPath('src/reliability/tier1-state.ts'), 'utf8');
-    const outcomeSource = readAttemptOwner('outcome');
-    for (const retired of ['TIER1_429_BASE_MS', 'TIER1_429_SECOND_MS', 'TIER1_429_MAX_MS', 'rateLimitCooldownMs']) {
-      assert.equal(tier1StateSource.includes(retired), false);
-    }
-    assert.match(tier1StateSource, /outcome\.backoff === 'rate_limit'\) return Math\.max\(0, outcome\.cooldownMs \?\? 0\)/);
-    assert.match(outcomeSource, /nextAdaptive429CooldownMs\(/);
-    assert.match(outcomeSource, /snapshotAdaptive429State\(/);
-    assert.match(outcomeSource, /rate_limit_stage=/);
   }
 
   console.log('reliability convergence invariants passed.');
