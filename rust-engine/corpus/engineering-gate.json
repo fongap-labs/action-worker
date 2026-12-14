@@ -99,9 +99,7 @@
     {
       "path": "README.zh-CN.md",
       "content": "# {{WORD}}\n",
-      "violations": [
-        "README.zh-CN.md: Maintained documentation must not be duplicated as per-language Markdown files."
-      ]
+      "violations": ["README.zh-CN.md: Maintained documentation must not be duplicated as per-language Markdown files."]
     },
     {
       "path": "CHANGELOG.md",
@@ -116,9 +114,7 @@
     {
       "path": "docs/README.md",
       "content": "# {{TITLE}}\n\nThis is a deliberately long English paragraph with enough words to trigger the documentation language detector.\n",
-      "violations": [
-        "docs/README.md: Human-facing documentation must use Simplified Chinese; detected eng."
-      ]
+      "violations": ["docs/README.md: Human-facing documentation must use Simplified Chinese; detected eng."]
     }
   ],
   "headers": [
@@ -176,9 +172,7 @@
     {
       "path": "docs/README.md",
       "content": "See [guide](./guide.md) and [bad](./missing.md).",
-      "violations": [
-        "docs/README.md: broken relative Markdown link: ./missing.md."
-      ]
+      "violations": ["docs/README.md: broken relative Markdown link: ./missing.md."]
     },
     {
       "path": "docs/README.md",
@@ -193,9 +187,7 @@
     {
       "path": "docs/README.md",
       "content": "![image](./assets/pic.png)",
-      "violations": [
-        "docs/README.md: broken relative Markdown link: ./assets/pic.png."
-      ]
+      "violations": ["docs/README.md: broken relative Markdown link: ./assets/pic.png."]
     }
   ],
   "locales": [
@@ -241,9 +233,7 @@
         "identity": "src/i18n/{locale}.json",
         "locale": "en-US"
       },
-      "violations": [
-        "Localization string 1 must use en-US; detected cmn."
-      ]
+      "violations": ["Localization string 1 must use en-US; detected cmn."]
     },
     {
       "path": "src/i18n/zh-CN.json",
@@ -254,9 +244,7 @@
         "identity": "src/i18n/{locale}.json",
         "locale": "zh-CN"
       },
-      "violations": [
-        "Localization string 1 must use zh-CN; detected eng."
-      ]
+      "violations": ["Localization string 1 must use zh-CN; detected eng."]
     }
   ]
 }
