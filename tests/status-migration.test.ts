@@ -184,6 +184,34 @@ test("the app-source baseline recovery is pinned to the approved CI-only write a
   ]);
 });
 
+test("the delta-212 recovery is pinned to the queue-merged write and reviewed gate", () => {
+  const policy = JSON.parse(
+    readFileSync(new URL("../policies/dev-write-recoveries.json", import.meta.url), "utf8")
+  );
+  const recovery = policy.recoveries.find(
+    (entry: Record<string, unknown>) => entry.id === "delta-212"
+  );
+  assert.ok(recovery);
+  assert.equal(recovery.mode, "merged-write");
+  assert.equal(recovery.repository, "fongap-labs/delta");
+  assert.equal(recovery.incident_number, 215);
+  assert.equal(recovery.pr_number, 212);
+  assert.equal(recovery.write_sha, "bd1d1845f1d2fb0b764c86088bc9a5b9ee0b332a");
+  assert.equal(recovery.base_sha, "628e9264abeb8ee241aebc322ca19118397eb4e2");
+  assert.equal(recovery.head_sha, "b44928285a23f39431e36503c0d2912514692124");
+  assert.equal(recovery.merge_sha, "a6db1b62a70e42b25bcb3be62025c7ab5ed9158d");
+  assert.equal(recovery.gate_failure_stage, "merge-execution");
+  assert.equal(recovery.ci_run_id, 48920808768);
+  assert.equal(recovery.gate_run_id, 48922050889);
+  assert.equal(recovery.fix_pr_number, 2469);
+  assert.equal(recovery.fix_run_id, 48715494618);
+  assert.deepEqual(Object.keys(recovery.status_receipts).sort(), [
+    "Dev CI Evidence",
+    "Dev PR Governance",
+    "validate-merge-dev",
+  ]);
+});
+
 test("approved recovery CI receipt still requires the successful original publisher run", async () => {
   const policy = JSON.parse(
     readFileSync(new URL("../policies/dev-write-recoveries.json", import.meta.url), "utf8")
