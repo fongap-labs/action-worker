@@ -270,12 +270,12 @@ try {
   assert.deepEqual(requiredDeploySecrets, mandatory);
   assert.ok(deployScript.indexOf('sync_runtime_secrets preflight') < deployScript.indexOf('deployment-recovery.ts snapshot'));
   assert.ok(deployScript.indexOf('sync_runtime_secrets reconcile') < deployScript.indexOf('persistent-deployment.mjs verify-secrets'));
-  assert.match(deployScript, /persistent-deployment\.mjs preflight/);
-  assert.match(deployScript, /persistent-deployment\.mjs prepare/);
-  assert.match(deployScript, /cloudflare-wrangler\.mjs secret list/);
-  assert.match(deployScript, /persistent-deployment\.mjs verify-secrets/);
-  assert.match(deployScript, /cloudflare-wrangler\.mjs deploy/);
-  assert.match(deployScript, /persistent-deployment\.mjs health-check/);
+  assert.match(deployScript, /persistent-deployment\.ts preflight/);
+  assert.match(deployScript, /persistent-deployment\.ts prepare/);
+  assert.match(deployScript, /cloudflare-wrangler\.ts secret list/);
+  assert.match(deployScript, /persistent-deployment\.ts verify-secrets/);
+  assert.match(deployScript, /cloudflare-wrangler\.ts deploy/);
+  assert.match(deployScript, /persistent-deployment\.ts health-check/);
   assert.doesNotMatch(deployScript, /--secrets-file|gateway-secrets\.json/);
   assert.doesNotMatch(deployScript, /AW_DISPATCH_TOKEN|AW_CONTROL_TOKEN|AW_ADMIN_TOKEN/);
   ok(`source-owned deploy script verifies remote Cloudflare Secrets while preserving ${RUNTIME_VAR_NAMES.length} centrally configured runtime variables`);
