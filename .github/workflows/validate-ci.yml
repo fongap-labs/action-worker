@@ -667,10 +667,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ENGINE_PATH: ${{ steps.trusted_engine.outputs.path }}
           AW_CI_EVENT_NAME: ${{ inputs.dev_merge_sha != '' && 'pull_request' || github.event_name }}
           BASE_SHA: ${{ inputs.dev_base_sha || (github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before) }}
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-downstream-compatibility "$BASE_SHA"
+          "$ENGINE_PATH" validate-downstream-compatibility "$BASE_SHA"
 
       - name: Require private inventory validation before controller contract changes
         if: inputs.dev_merge_sha != '' && steps.ci_manifest_delta.outputs.required == 'true'
