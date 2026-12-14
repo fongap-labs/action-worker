@@ -5,7 +5,7 @@ import worker from '#target/src/index.ts';
 import { corsHeaders } from '#target/src/protocol/http.ts';
 import { gatewayError, buildBudgetExhaustedResponse, buildExhaustedResponse } from '#target/src/request/errors.ts';
 import { preflight } from '#target/src/request/preflight.ts';
-import { buildWranglerConfig, DEFAULT_OPTIMAL_VARS } from '#target/scripts/github-deployment-config.mjs';
+import { buildWranglerConfig, DEFAULT_OPTIMAL_VARS } from '#target/scripts/github-deployment-config.ts';
 import { makeEnv, AIR_KEY } from './hardening-fixtures.mjs';
 
 function guardedCenterEnv(extra = {}) {

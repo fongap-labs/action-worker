@@ -84,7 +84,7 @@ try {
 
   const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
   const central = fs.readFileSync(path.join(root, '.github', 'scripts', 'central-ci.sh'), 'utf8');
-  const migrationsCheck = fs.readFileSync(path.join(root, 'scripts', 'migrations-check.mjs'), 'utf8');
+  const migrationsCheck = fs.readFileSync(path.join(root, 'scripts', 'migrations-check.ts'), 'utf8');
 
   assert.match(workflow, /run-central-ci-ref/, 'main CI must dispatch to Action Worker');
   assert.match(central, /npm run validate:merge/, 'central CI must execute merge validation with full checkout history');
@@ -105,7 +105,7 @@ try {
 
   const here = path.dirname(fileURLToPath(import.meta.url));
 
-  const checkPath = path.join(root, 'scripts', 'migrations-check.mjs');
+  const checkPath = path.join(root, 'scripts', 'migrations-check.ts');
 
   const _source = await import(pathToFileURL(checkPath).href).catch(() => null);
 

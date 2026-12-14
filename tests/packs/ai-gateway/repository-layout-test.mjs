@@ -27,8 +27,8 @@ const testName = /(?:^|[-_.])test(?:[-_.]|\.)/i;
 const misplacedScriptTests = walk(scriptsDir)
   .filter((file) => testName.test(path.basename(file)))
   .map((file) => path.relative(root, file))
-  .filter((file) => file !== path.join('scripts', 'test.mjs'));
-assert.deepEqual(misplacedScriptTests, [], 'scripts/ must contain tooling, not executable test files');
+  .filter((file) => file !== path.join('scripts', 'test.ts'));
+assert.deepEqual(misplacedScriptTests, [], 'scripts/ must contain tooling, not test files');
 
 const misplacedRuntimeTests = walk(srcDir)
   .filter((file) => testName.test(path.basename(file)))

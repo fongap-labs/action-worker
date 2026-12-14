@@ -26,7 +26,6 @@ try {
     'scripts/README.md',
     'docs/architecture/overview.md',
     'docs/architecture/protocol-model.md',
-    'docs/architecture/two-tier-cutover.md',
     'docs/architecture/routing-model.md',
     'docs/architecture/reliability-model.md',
     'docs/architecture/repository-layout.md',
@@ -1175,7 +1174,7 @@ try {
 
   const router = read('src/request/router.ts');
   const diagnostics = read('src/observability/diagnostic-endpoints.ts');
-  const deploy = read('scripts/github-deployment-config.mjs');
+  const deploy = read('scripts/github-deployment-config.ts');
   const toolingReadme = read('scripts/README.md');
   const product = read('docs/governance/product-policy.md');
 
