@@ -159,5 +159,84 @@
         "locale": "app"
       }
     }
+  ],
+  "links": [
+    {
+      "path": "docs/README.md",
+      "content": "See [guide](./guide.md) and [bad](./missing.md).",
+      "violations": ["docs/README.md: broken relative Markdown link: ./missing.md."]
+    },
+    {
+      "path": "docs/README.md",
+      "content": "[external](https://example.com)",
+      "violations": []
+    },
+    {
+      "path": "docs/README.md",
+      "content": "[ref]: ./guide.md",
+      "violations": []
+    },
+    {
+      "path": "docs/README.md",
+      "content": "![image](./assets/pic.png)",
+      "violations": ["docs/README.md: broken relative Markdown link: ./assets/pic.png."]
+    }
+  ],
+  "locales": [
+    {
+      "path": "src/i18n/zh-CN.json",
+      "content": "{\"greeting\": \"{{BODY}}\"}",
+      "route": {
+        "canonicalPath": "src/i18n/zh-CN.json",
+        "extension": "json",
+        "identity": "src/i18n/{locale}.json",
+        "locale": "zh-CN"
+      },
+      "violations": []
+    },
+    {
+      "path": "src/i18n/en-US.json",
+      "content": "{\"greeting\": \"Hello world, this is English prose.\"}",
+      "route": {
+        "canonicalPath": "src/i18n/en-US.json",
+        "extension": "json",
+        "identity": "src/i18n/{locale}.json",
+        "locale": "en-US"
+      },
+      "violations": []
+    },
+    {
+      "path": "src/i18n/en-US.json",
+      "content": "{\"greeting\": \"{{WORD}}\"}",
+      "route": {
+        "canonicalPath": "src/i18n/en-US.json",
+        "extension": "json",
+        "identity": "src/i18n/{locale}.json",
+        "locale": "en-US"
+      },
+      "violations": []
+    },
+    {
+      "path": "src/i18n/en-US.json",
+      "content": "{\"greeting\": \"{{LONGCN}}\"}",
+      "route": {
+        "canonicalPath": "src/i18n/en-US.json",
+        "extension": "json",
+        "identity": "src/i18n/{locale}.json",
+        "locale": "en-US"
+      },
+      "violations": ["Localization string 1 must use en-US; detected cmn."]
+    },
+    {
+      "path": "src/i18n/zh-CN.json",
+      "content": "{\"greeting\": \"Hello world, this is English prose for detection.\"}",
+      "route": {
+        "canonicalPath": "src/i18n/zh-CN.json",
+        "extension": "json",
+        "identity": "src/i18n/{locale}.json",
+        "locale": "zh-CN"
+      },
+      "violations": ["Localization string 1 must use zh-CN; detected eng."]
+    }
   ]
 }
