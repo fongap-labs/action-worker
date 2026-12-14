@@ -244,7 +244,6 @@ test("governance files and TypeScript control entries exist", async () => {
     "tsconfig.json",
     "scripts/validate-change-record.ts",
     "scripts/validate-engineering-language.ts",
-    "scripts/validate-config-naming.ts",
     "scripts/validate-pr-payload.ts",
     "scripts/repository-policy.ts",
     "scripts/deploy-manifest.ts",

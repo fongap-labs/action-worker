@@ -160,6 +160,22 @@
     {
       "path": ".github/workflows/private-source-ci.yml",
       "sha256": "ad044ce51973b897625b4c36fe1945c51baa444ee1084d09da2f897f3007b436"
+    },
+    {
+      "path": ".github/workflows/private-source-ci.yml",
+      "sha256": "d1ec5f6f48168255386ec9f9f65082c3c5bd544fc21d7e90f0a33907c76854a5"
+    },
+    {
+      "path": ".github/workflows/private-source-security.yml",
+      "sha256": "d51ee977830e25fc21220425bdeeb33926806a1f8d81501f0b836a45b4d12064"
+    },
+    {
+      "path": ".github/workflows/private-source-security.yml",
+      "sha256": "dae56f4fe18b9b53eb84c56ebbaa4299b965c9715428195fd44ba3dbca31a21f"
+    },
+    {
+      "path": ".github/workflows/private-ref-ci.yml",
+      "sha256": "5ab0ad4417542cec59faaa36f29b9dde3980456fcbf9aa33fff2599edfb0241c"
     }
   ],
   "privacy_patterns": [
