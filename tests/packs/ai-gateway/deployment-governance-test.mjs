@@ -25,13 +25,13 @@ try {
   });
   assert.match(deployScript, /DEPLOY_SOURCE_SHA/);
   assert.match(deployScript, /AIG_IS_DEPLOY_ENABLED/);
-  assert.match(deployScript, /cloudflare-wrangler\.mjs deploy/);
-  assert.match(deployScript, /cloudflare-wrangler\.mjs rollback/);
-  assert.match(deployScript, /persistent-deployment\.mjs preflight/);
-  assert.match(deployScript, /persistent-deployment\.mjs verify-secrets/);
+  assert.match(deployScript, /cloudflare-wrangler\.ts deploy/);
+  assert.match(deployScript, /cloudflare-wrangler\.ts rollback/);
+  assert.match(deployScript, /persistent-deployment\.ts preflight/);
+  assert.match(deployScript, /persistent-deployment\.ts verify-secrets/);
   assert.match(deployScript, /secret list/);
   assert.doesNotMatch(deployScript, /--secrets-file|gateway-secrets\.json/);
-  assert.match(deployScript, /persistent-deployment\.mjs health-check/);
+  assert.match(deployScript, /persistent-deployment\.ts health-check/);
   assert.doesNotMatch(deployScript, /AW_DISPATCH_TOKEN|AW_CONTROL_TOKEN|AW_ADMIN_TOKEN/);
   assert.doesNotMatch(deployScript, /wrangler@\d+\.\d+\.\d+/);
 
@@ -68,7 +68,7 @@ try {
     assert.match(result.stderr, message);
     assert.doesNotMatch(result.stdout, /Deployment complete|deployment completed/i);
   }
-  assert.match(deploy, /cloudflare-wrangler\.mjs deploy/);
+  assert.match(deploy, /cloudflare-wrangler\.ts deploy/);
   assert.doesNotMatch(deploy, /AW_DISPATCH_TOKEN|AW_CONTROL_TOKEN|AW_ADMIN_TOKEN/);
   assert.doesNotMatch(deploy, /wrangler@\d+\.\d+\.\d+/);
 
