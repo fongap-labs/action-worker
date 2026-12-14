@@ -138,6 +138,25 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
   );
 });
 
+test("PR governance keeps advisory AI review outside the deterministic gate path", async () => {
+  const governance = await readFile(`${workflowDirectory}/handle-pr-dispatch.yml`, "utf8");
+  const advisory = await readFile(`${workflowDirectory}/handle-pr-review.yml`, "utf8");
+  assert.match(governance, /aw-engine" resolve-pr-plan @pr-context-file/);
+  assert.match(governance, /aw-engine" validate-security/);
+  assert.match(governance, /aw-engine" validate-change-record/);
+  assert.equal(governance.includes("dispatch-pr-review.ts"), false);
+  assert.equal(governance.includes("run-pr-review"), false);
+  assert.ok(governance.includes('AI_REVIEW_STATE: ""'));
+  assert.ok(governance.includes("run: node scripts/auto-merge-pr.ts"));
+  assert.ok(governance.includes("PR_STATUS_CONTEXT: validate-merge"));
+  assert.ok(governance.includes("node scripts/validate-ci-evidence.ts"));
+  assert.ok(governance.includes("Enforce main write CI contract"));
+  assert.ok(governance.includes("steps.base_plan.outputs.ci_required != 'true'"));
+  assert.equal(governance.includes("CI not run: the governance plan does not require CI"), false);
+  assert.equal(governance.includes("Publish explicit no-CI evidence"), false);
+  assert.ok(advisory.includes("types: [run-pr-review]"));
+});
+
 test("controller CI runs fast checks before detailed contract and integration validation", async () => {
   const validate = await workflow("validate-ci.yml");
   const fast = ["change-governance", "security", "static"].sort();

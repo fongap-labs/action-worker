@@ -165,7 +165,7 @@ Git diff
 
 `change_areas` 只说明变更触及了哪些技术区域（source / workflow / test / script 等），它不是变更类别。
 
-`resolve-pr-plan.ts` 产生：
+`aw-engine resolve-pr-plan` 产生：
 
 ```text
 checks

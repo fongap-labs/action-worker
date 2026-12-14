@@ -30,6 +30,8 @@ pub mod security_gate;
 pub mod pre_push_security;
 #[path = "runtime-version-resolver.rs"]
 pub mod runtime_version_resolver;
+#[path = "pr-plan.rs"]
+pub mod pr_plan;
 
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
