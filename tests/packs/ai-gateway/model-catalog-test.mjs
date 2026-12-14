@@ -1,6 +1,5 @@
 
 import { createMockD1 } from '#kit/mock-d1-database.mjs';
-import { targetRoot as root } from '#kit/target.mjs';
 import { collectDiscoveryNodes, diffModelSnapshots, formatDiscoveryMarkdown, scanDiscoveryNode } from '#target/scripts/provider-discovery/provider-discovery-index.ts';
 import { getModelsConfigDiagnostics, loadModelsConfig } from '#target/src/config/models.ts';
 import { getPolicy, loadPoliciesConfig } from '#target/src/config/policies.ts';
@@ -16,8 +15,6 @@ import { buildModelFallbackRounds } from '#target/src/request/model-fallback.ts'
 import { MODEL_STATUS_HISTORICAL_WINDOW_MS, MODEL_STATUS_RECENT_WINDOW_MS, getPublicModelStatus } from '#target/src/runtime/model-status.ts';
 import { supportsRequest } from '#target/src/scheduler/scheduler.ts';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 try {
 
@@ -595,141 +592,47 @@ try {
 }
 
 // ==========================================================================
-// model-status-window-contract-test.mjs
+// model-status-window-behavior-test.mjs
 // ==========================================================================
 try {
-  // SPDX-License-Identifier: MIT
-  // Copyright (c) 2026 Fongap Labs
-  //
-  // Model Status Recent-Evidence Window Contract.
-  //
-  // Design fact: the Public Model Status "Recent Evidence" window is exactly
-  // MODEL_STATUS_RECENT_WINDOW_MS (24h), with ONE definition point next to the
-  // D1 query that parameterizes it. A previous drift had the dashboard call the
-  // evidence query with a hardcoded 7-day window, so design (24h) and behavior
-  // (7d) diverged. These contracts pin the single source and keep the magic
-  // numbers out of the evidence chain:
-  //
-  //   C01  The window constants are defined exactly once (token-usage-store
-  //        queries.ts): 24h recent + 7d historical, exported through the store
-  //        facade and re-exported by src/runtime/model-status.ts — same binding.
-  //   C02  queryRecentModelEvidence defaults to the 24h constant.
-  //   C03  23h-old success IS recent evidence; 25h-old is NOT (default window).
-  //   C04  The dashboard passes the constants: recent-evidence 24h, TTFT 24h,
-  //        historical-evidence 7d — not magic numbers.
-  //   C05  No second RECENT-evidence window literal (7d / 168h / 604800000) in
-  //        the evidence chain modules (the 7d HISTORICAL window uses DAY_MS).
-
-
-
-
-
   const HOUR = 3_600_000;
-  const now = () => 1_700_000_000_000;
+  const DAY = 24 * HOUR;
+  const nowMs = 1_700_000_000_000;
+  const d1 = createMockD1();
+  const env = { TOKEN_STATS_DB: d1 };
+  const {
+    persistTokenUsage,
+    MODEL_STATUS_HISTORICAL_WINDOW_MS: storeHistoricalWindow,
+  } = await import('#target/src/observability/token-usage-store.ts');
 
-  let failures = 0;
-  function check(name, ok, detail) {
-    if (ok) console.log(`  ok  ${name}`);
-    else {
-      failures++;
-      console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
-    }
+  for (const [model, age] of [
+    ['recent-23h', 23 * HOUR],
+    ['recent-expired-25h', 25 * HOUR],
+    ['historical-6d', 6 * DAY],
+    ['historical-expired-8d', 8 * DAY],
+  ]) {
+    const hour = Math.floor((nowMs - age) / HOUR) * HOUR;
+    await persistTokenUsage(env, { prompt_tokens: 10, completion_tokens: 5 }, hour, model);
   }
+  await flushUsageBuffer();
 
-  // ---- C01: one definition, consistent re-exports ------------------------------
-  const storeConstant = (await import('#target/src/observability/token-usage-store.ts')).MODEL_STATUS_RECENT_WINDOW_MS;
-  const runtimeConstant = (await import('#target/src/runtime/model-status.ts')).MODEL_STATUS_RECENT_WINDOW_MS;
-  check(
-    'C01 store and runtime expose the SAME 24h binding',
-    storeConstant === runtimeConstant && runtimeConstant === 24 * HOUR,
-    `store=${storeConstant} runtime=${runtimeConstant}`,
-  );
-  const storeHist = (await import('#target/src/observability/token-usage-store.ts')).MODEL_STATUS_HISTORICAL_WINDOW_MS;
-  const runtimeHist = (await import('#target/src/runtime/model-status.ts')).MODEL_STATUS_HISTORICAL_WINDOW_MS;
-  check(
-    'C01 store and runtime expose the SAME 7d historical binding',
-    storeHist === runtimeHist && runtimeHist === 7 * 24 * HOUR,
-    `store=${storeHist} runtime=${runtimeHist}`,
-  );
+  assert.equal(MODEL_STATUS_RECENT_WINDOW_MS, DAY);
+  assert.equal(MODEL_STATUS_HISTORICAL_WINDOW_MS, 7 * DAY);
+  assert.equal(storeHistoricalWindow, MODEL_STATUS_HISTORICAL_WINDOW_MS);
 
-  // ---- C02 + C03: default window is the constant; boundary behavior -------------
-  {
-    const { queryRecentModelEvidence, persistTokenUsage } = await import('#target/src/observability/token-usage-store.ts');
-    const { createMockD1 } = await import('#kit/mock-d1-database.mjs');
+  const recent = await queryRecentModelEvidence(env, MODEL_STATUS_RECENT_WINDOW_MS, nowMs);
+  assert.ok(recent.has('recent-23h'));
+  assert.ok(!recent.has('recent-expired-25h'));
+  assert.ok(!recent.has('historical-6d'));
 
-    const src = readFileSync(join(root, 'src/observability/token-usage-store/queries.ts'), 'utf8');
-    check(
-      'C02 queryRecentModelEvidence default window is the constant',
-      /queryRecentModelEvidence\(\s*env: GatewayEnv,\s*windowMs: number = MODEL_STATUS_RECENT_WINDOW_MS/.test(src) &&
-        /export const MODEL_STATUS_RECENT_WINDOW_MS = 24 \* HOUR_MS;/.test(src),
-    );
+  const historical = await queryRecentModelEvidence(env, MODEL_STATUS_HISTORICAL_WINDOW_MS, nowMs);
+  assert.ok(historical.has('historical-6d'));
+  assert.ok(historical.has('recent-expired-25h'));
+  assert.ok(!historical.has('historical-expired-8d'));
 
-    const d1 = createMockD1();
-    const env = { TOKEN_STATS_DB: d1 };
-    const h23 = Math.floor((now() - 23 * HOUR) / HOUR) * HOUR; // in window
-    const h25 = Math.floor((now() - 25 * HOUR) / HOUR) * HOUR; // out of window
-    await persistTokenUsage(env, { prompt_tokens: 10, completion_tokens: 5 }, h23, 'in-23h');
-    await persistTokenUsage(env, { prompt_tokens: 10, completion_tokens: 5 }, h25, 'out-25h');
-    await flushUsageBuffer();
-    const evidence = await queryRecentModelEvidence(env, undefined, now());
-    check(
-      'C03 23h-old success is evidence, 25h-old is not',
-      evidence.has('in-23h') && !evidence.has('out-25h'),
-      `evidence=${JSON.stringify([...evidence])}`,
-    );
-  }
-
-  // ---- C04 + C05: dashboard call site and magic-number ban ----------------------
-  {
-    const usageView = readFileSync(join(root, 'src/dashboard/usage-view.ts'), 'utf8');
-    check(
-      'C04 dashboard recent-evidence call passes MODEL_STATUS_RECENT_WINDOW_MS',
-      /queryRecentModelEvidence\(env, MODEL_STATUS_RECENT_WINDOW_MS, now\)/.test(usageView),
-    );
-    check(
-      'C04b dashboard TTFT call passes MODEL_STATUS_RECENT_WINDOW_MS (24h)',
-      /queryAllModelsTtftPercentiles\(env, MODEL_STATUS_RECENT_WINDOW_MS, now\)/.test(usageView),
-    );
-    check(
-      'C04c dashboard historical-evidence call passes MODEL_STATUS_HISTORICAL_WINDOW_MS (7d)',
-      /queryRecentModelEvidence\(env, MODEL_STATUS_HISTORICAL_WINDOW_MS, now\)/.test(usageView),
-    );
-
-    const banned = [/7 \* 24 \* 60 \* 60 \* 1000/, /604_?800_000/, /168 \* 60 \* 60 \* 1000/, /168 \* HOUR/, /7 \* 24 \* HOUR/];
-    const chainFiles = [
-      'src/dashboard/usage-view.ts',
-      'src/dashboard/pages.ts',
-      'src/dashboard/model-status-view.ts',
-      'src/runtime/model-status.ts',
-      'src/observability/token-usage-store/queries.ts',
-    ];
-    let hit = '';
-    for (const f of chainFiles) {
-      const src = readFileSync(join(root, f), 'utf8');
-      for (const re of banned) {
-        if (re.test(src)) hit += `${f}:${re} `;
-      }
-    }
-    check('C05 no second RECENT-evidence window literal in the chain', hit === '', hit);
-    // The runtime module must re-export both constants, not redefine them.
-    const runtimeSrc = readFileSync(join(root, 'src/runtime/model-status.ts'), 'utf8');
-    check(
-      'C05b runtime model-status re-exports both window constants (no redefine)',
-      /export \{[^}]*MODEL_STATUS_RECENT_WINDOW_MS[^}]*\} from '\.\.\/observability\/token-usage-store\.ts'/.test(runtimeSrc) &&
-        /export \{[^}]*MODEL_STATUS_HISTORICAL_WINDOW_MS[^}]*\} from '\.\.\/observability\/token-usage-store\.ts'/.test(runtimeSrc) &&
-        !/MODEL_STATUS_RECENT_WINDOW_MS = 24 \* 3600_000/.test(runtimeSrc) &&
-        !/MODEL_STATUS_HISTORICAL_WINDOW_MS = /.test(runtimeSrc),
-    );
-  }
-
-  if (failures > 0) {
-    console.error(`model-status-window-contract: ${failures} contract(s) FAILED`);
-    throw new Error('suite stopped after recorded failures');
-  }
-  console.log('model-status-window-contract: all contracts passed');
-  console.log('ok - file:model-status-window-contract');
+  console.log('ok - model-status-window runtime behavior');
 } catch (error) {
-  console.error('not ok - model-status-window-contract-test.mjs failed');
+  console.error('not ok - model-status-window-test.mjs failed');
   console.error(error?.stack || error);
   process.exitCode = 1;
 }

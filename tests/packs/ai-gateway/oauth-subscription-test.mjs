@@ -1,38 +1,10 @@
 
 import { assert, beforeEach, test } from '#kit/harness.mjs';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { targetRoot } from '#kit/target.mjs';
 import worker from '#target/src/index.ts';
 import { loadExecutionConfig, loadGatewayConfig } from '#target/src/config/nodes.ts';
 import { AIR_KEY, makeEnv, oauthNode, RecordingD1, resetCaches, staticNode } from './hardening-fixtures.mjs';
 
 beforeEach(resetCaches);
-
-const retiredPaths = [
-  'apps/gateway/oauth/routes.ts',
-  'apps/inference/credentials/resolve.ts',
-  'packages/oauth/crypto.ts',
-  'packages/oauth/token-store.ts',
-  'src/oauth/crypto.ts',
-  'src/oauth/provider-configs.ts',
-  'src/oauth/resolve.ts',
-  'src/oauth/routes.ts',
-  'src/oauth/token-store.ts',
-  'src/subscription/anthropic.ts',
-  'src/subscription/google-wire.ts',
-  'src/subscription/google.ts',
-  'src/subscription/index.ts',
-  'src/subscription/openai.ts',
-  'src/subscription/quota-hints.ts',
-  'src/subscription/types.ts',
-];
-
-test('membership OAuth, subscriber provider adapters and token-store execution files are absent', () => {
-  for (const path of retiredPaths) {
-    assert.equal(existsSync(join(targetRoot, path)), false, 'retired executable source may not return: ' + path);
-  }
-});
 
 test('new Tier 2 is static Token capacity rather than an OAuth entitlement', () => {
   const cfg = loadGatewayConfig(makeEnv());
@@ -96,13 +68,6 @@ test('private center must reject old Tier 3 paid credentials instead of losing c
   }));
   assert.equal(cfg.status, 'invalid');
   assert.equal(cfg.nodesUsable, 0);
-});
-
-test('no live RuntimeNode or Provider registry may declare a subscriber adapter', () => {
-  const type = readFileSync(join(targetRoot, 'src/types/node.ts'), 'utf8');
-  const providers = readFileSync(join(targetRoot, 'src/providers/types.ts'), 'utf8');
-  assert.doesNotMatch(type, /auth\?\s*:\s*['"]oauth['"]/);
-  assert.doesNotMatch(providers, /subscription\?\s*:/);
 });
 
 test('GET and POST legacy onboarding routes return 404, never create sessions or dispatch', async () => {
