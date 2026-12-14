@@ -1,0 +1,386 @@
+{
+  "baseline": {
+    "schema_version": 1,
+    "profiles": {
+      "control-standard": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "control",
+        "labels": ["ubuntu-24.04"],
+        "fallback_profiles": []
+      },
+      "control-self-hosted": {
+        "enabled": false,
+        "backend": "self-hosted",
+        "trust_domain": "control",
+        "labels": ["self-hosted", "linux", "aw-control"],
+        "fallback_profiles": ["control-standard"]
+      },
+      "linux-standard": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["ubuntu-24.04"],
+        "fallback_profiles": []
+      },
+      "windows-build": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["windows-latest"],
+        "fallback_profiles": []
+      },
+      "windows-chromium-build": {
+        "enabled": false,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["aw-chromium-build"],
+        "fallback_profiles": []
+      },
+      "trusted-deploy": {
+        "enabled": false,
+        "backend": "self-hosted",
+        "trust_domain": "privileged",
+        "labels": [],
+        "fallback_profiles": []
+      },
+      "production-deploy": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "privileged",
+        "labels": ["ubuntu-24.04"],
+        "fallback_profiles": []
+      },
+      "macos-build": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["macos-15"],
+        "fallback_profiles": []
+      }
+    }
+  },
+  "cases": [
+    {
+      "label": "no-change",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "control-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "control",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "control-self-hosted": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "control",
+            "labels": ["self-hosted", "linux", "aw-control"],
+            "fallback_profiles": ["control-standard"]
+          },
+          "linux-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "windows-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["windows-latest"],
+            "fallback_profiles": []
+          },
+          "windows-chromium-build": {
+            "enabled": false,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["aw-chromium-build"],
+            "fallback_profiles": []
+          },
+          "trusted-deploy": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "privileged",
+            "labels": [],
+            "fallback_profiles": []
+          },
+          "production-deploy": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "privileged",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "macos-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["macos-15"],
+            "fallback_profiles": []
+          }
+        }
+      },
+      "error": null,
+      "findings": []
+    },
+    {
+      "label": "disable-self-hosted",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "control-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "control",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "control-self-hosted": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "control",
+            "labels": ["self-hosted", "linux", "aw-control"],
+            "fallback_profiles": ["control-standard"]
+          },
+          "linux-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "windows-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["windows-latest"],
+            "fallback_profiles": []
+          },
+          "windows-chromium-build": {
+            "enabled": false,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["aw-chromium-build"],
+            "fallback_profiles": []
+          },
+          "trusted-deploy": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "privileged",
+            "labels": [],
+            "fallback_profiles": []
+          },
+          "production-deploy": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "privileged",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "macos-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["macos-15"],
+            "fallback_profiles": []
+          }
+        }
+      },
+      "error": null,
+      "findings": []
+    },
+    {
+      "label": "change-labels",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "control-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "control",
+            "labels": ["ubuntu-22.04"],
+            "fallback_profiles": []
+          },
+          "control-self-hosted": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "control",
+            "labels": ["self-hosted", "linux", "aw-control"],
+            "fallback_profiles": ["control-standard"]
+          },
+          "linux-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "windows-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["windows-latest"],
+            "fallback_profiles": []
+          },
+          "windows-chromium-build": {
+            "enabled": false,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["aw-chromium-build"],
+            "fallback_profiles": []
+          },
+          "trusted-deploy": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "privileged",
+            "labels": [],
+            "fallback_profiles": []
+          },
+          "production-deploy": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "privileged",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "macos-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["macos-15"],
+            "fallback_profiles": []
+          }
+        }
+      },
+      "error": null,
+      "findings": [
+        "fongap-labs/alpha/deploy.json: runner control-standard changed from control-standard ubuntu-24.04 to control-standard ubuntu-22.04",
+        "fongap-labs/gamma/deploy.json: runner control-self-hosted changed from control-standard ubuntu-24.04 to control-standard ubuntu-22.04"
+      ]
+    },
+    {
+      "label": "change-trust",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "control-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "control",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "control-self-hosted": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "control",
+            "labels": ["self-hosted", "linux", "aw-control"],
+            "fallback_profiles": ["control-standard"]
+          },
+          "linux-standard": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "privileged",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "windows-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["windows-latest"],
+            "fallback_profiles": []
+          },
+          "windows-chromium-build": {
+            "enabled": false,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["aw-chromium-build"],
+            "fallback_profiles": []
+          },
+          "trusted-deploy": {
+            "enabled": false,
+            "backend": "self-hosted",
+            "trust_domain": "privileged",
+            "labels": [],
+            "fallback_profiles": []
+          },
+          "production-deploy": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "privileged",
+            "labels": ["ubuntu-24.04"],
+            "fallback_profiles": []
+          },
+          "macos-build": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["macos-15"],
+            "fallback_profiles": []
+          }
+        }
+      },
+      "error": null,
+      "findings": []
+    }
+  ],
+  "manifests": [
+    {
+      "path": "deploy.json",
+      "manifest": {
+        "schema_version": "1",
+        "adapter": "source-script",
+        "entrypoint": "dist/index.js",
+        "runner_profile": "control-standard",
+        "ignore_docs_only": false,
+        "environment": "production",
+        "automatic": true
+      },
+      "profiles": [
+        {
+          "repository": "fongap-labs/alpha",
+          "path": "deploy.json",
+          "runner_profile": "control-standard"
+        }
+      ]
+    },
+    {
+      "path": "projects/desktop/release.manifest.json",
+      "manifest": {
+        "schema_version": 1,
+        "root": "packages",
+        "artifact_name": "desktop-build",
+        "target_repository": "fongap-labs/example",
+        "release_key": "desktop",
+        "release_name": "Desktop",
+        "release_notes": "",
+        "license_expression": "Apache-2.0",
+        "node_version_file": "",
+        "python_version_file": "",
+        "sbom_asset": "",
+        "builds": [
+          {
+            "id": "linux",
+            "runner_profile": "linux-standard",
+            "target": "portable",
+            "script": "build.mjs",
+            "assets": ["example.zip"],
+            "attest_asset": "example.zip"
+          }
+        ]
+      },
+      "profiles": [
+        {
+          "repository": "fongap-labs/alpha",
+          "path": "projects/desktop/release.manifest.json#linux",
+          "runner_profile": "linux-standard"
+        }
+      ]
+    }
+  ]
+}

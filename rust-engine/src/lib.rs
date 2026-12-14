@@ -21,6 +21,8 @@ pub mod config_naming_validator;
 pub mod change_record_gate;
 #[path = "dependency-drift-gate.rs"]
 pub mod dependency_gate;
+#[path = "downstream-compat-gate.rs"]
+pub mod downstream_compat_gate;
 #[path = "engineering-language-gate.rs"]
 pub mod engineering_gate;
 #[path = "runner-policy-gate.rs"]
