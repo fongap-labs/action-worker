@@ -780,7 +780,13 @@ try {
     /credentials belong in secrets/,
   );
   assert.throws(
-    () => normalizeRuntimeConfig({ vars: fixture().vars, secrets: { AIG_ACCESS_KEY_AIR: 'x' } }),
+    () => normalizeRuntimeConfig({ vars: fixture().vars,
+          secrets: {
+            AIG_ACCESS_KEY_AIR: 'x',
+            AIG_INFERENCE_AUTH_KEY: fixture().secrets.AIG_INFERENCE_AUTH_KEY,
+            AIG_PERCEPTION_AUTH_KEY: fixture().secrets.AIG_PERCEPTION_AUTH_KEY,
+            AIG_GENERATION_AUTH_KEY: fixture().secrets.AIG_GENERATION_AUTH_KEY,
+          } }),
     /TIER\[12\]_CREDENTIALS|TIER[12]_CREDENTIALS/,
   );
   assert.throws(
