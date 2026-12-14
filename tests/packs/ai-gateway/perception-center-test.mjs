@@ -12,7 +12,7 @@ import {
 import {
   __resetTier1StateForTests,
 } from "#target/src/reliability/tier1-state.ts";
-import { buildPrivateCenterConfig, verifyPrivateCenterSecretNames } from "#target/scripts/private-center-config.mjs";
+import { buildPrivateCenterConfig, verifyPrivateCenterSecretNames } from "#target/scripts/private-center-config.ts";
 
 const ACCESS_KEY = "perception-test-access-key";
 const PERCEPTION_KEY = "perception-center-private-auth-key-0123456789";
@@ -285,7 +285,7 @@ test("one source deployment prepares all three private centers before Gateway pu
   assert.match(deploy, /for center in ai-inference-center ai-perception-center ai-generation-center/);
   const firstCenterPublish = deploy.indexOf('action-worker:center:$center:$DEPLOY_SOURCE_SHA');
   const gatewayPublish = deploy.indexOf('action-worker:deploy:$DEPLOY_SOURCE_SHA');
-  const firstInventoryCheck = deploy.indexOf('private-center-config.mjs verify-inventory');
+  const firstInventoryCheck = deploy.indexOf('private-center-config.ts verify-inventory');
   assert.ok(firstCenterPublish >= 0 && gatewayPublish > firstCenterPublish);
   assert.ok(firstInventoryCheck > firstCenterPublish && gatewayPublish > firstInventoryCheck);
   assert.match(deploy, /deployment-recovery\.mjs snapshot/);
