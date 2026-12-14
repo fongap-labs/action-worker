@@ -149,6 +149,49 @@
       },
       "fix_pr_number": 2293,
       "fix_run_id": 47000110035
+    },
+    {
+      "id": "delta-212",
+      "mode": "merged-write",
+      "repository": "fongap-labs/delta",
+      "write_sha": "bd1d1845f1d2fb0b764c86088bc9a5b9ee0b332a",
+      "base_sha": "628e9264abeb8ee241aebc322ca19118397eb4e2",
+      "pr_number": 212,
+      "head_sha": "b44928285a23f39431e36503c0d2912514692124",
+      "merge_sha": "a6db1b62a70e42b25bcb3be62025c7ab5ed9158d",
+      "incident_number": 215,
+      "incident_audit_run_id": 48924011322,
+      "ci_run_id": 48920808768,
+      "gate_run_id": 48922050889,
+      "gate_failure_stage": "merge-execution",
+      "status_receipts": {
+        "Dev CI Evidence": {
+          "id": 61385483110,
+          "context": "Dev CI Evidence",
+          "state": "success",
+          "description": "scope-v1=p3nfXh-VwLLdIh_NmUfFt3vLOoabUrk8EZxywecNDeg [aw2:k1:1:SnaQi0IvyoLdc5WeSZB3k0xcCfJhURHNdiQxf6O88bU]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/48920808768",
+          "created_at": "2026-12-12T02:54:36Z"
+        },
+        "Dev PR Governance": {
+          "id": 61385535629,
+          "context": "Dev PR Governance",
+          "state": "success",
+          "description": "dev-v1=pYjdrmFSMZARyhybwJR-t8u27g5HkMhplOo3pcd2jmU [aw2:k1:1:WMTb7A2qKFwYhk_a_d72gwLnW6EFTEGzwvoueGIltRk]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/48922050889",
+          "created_at": "2026-12-12T02:56:05Z"
+        },
+        "validate-merge-dev": {
+          "id": 61385539028,
+          "context": "validate-merge-dev",
+          "state": "success",
+          "description": "dev-v1=pYjdrmFSMZARyhybwJR-t8u27g5HkMhplOo3pcd2jmU [aw2:k1:1:ucl2vUcOZ7Es8TXMmTsVHLBNPu5l_hhyaOjK6n88i0A]",
+          "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/48922050889",
+          "created_at": "2026-12-12T02:56:10Z"
+        }
+      },
+      "fix_pr_number": 2469,
+      "fix_run_id": 48715494618
     }
   ]
 }
