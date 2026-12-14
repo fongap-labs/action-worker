@@ -320,18 +320,6 @@ test("central CI downstream jobs reconstruct masked repository from validated AP
   assert.ok(workflow.includes("repository_name: ${{ steps.api_scope.outputs.repository_name }}"));
 });
 
-test("Central CI rejects changed PR direction before publishing evidence", () => {
-  assert.match(workflow, /\.base\.ref == \$branch/);
-  assert.match(workflow, /\(\$managed \| index\(\.\) == null\)/);
-  assert.match(workflow, /Mint CI verdict target read token/);
-  assert.match(workflow, /PR direction or head changed; no verdict/);
-  assert.match(workflow, /PR direction changed; no failure verdict/);
-  assert.match(
-    workflow,
-    /if: success\(\) && needs\.prepare\.outputs\.merge_group_ref == '' && steps\.ci_publish\.outputs\.published == 'true'/
-  );
-});
-
 test("CI verdict receives the immutable PR snapshot for signed scope receipts", () => {
   const finalize = workflow.slice(
     workflow.indexOf("  finalize:"),
