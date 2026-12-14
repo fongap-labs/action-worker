@@ -1016,16 +1016,13 @@ jobs:
             [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && -n "$GH_TOKEN" ]] || exit 75
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
             scope_status=0
-          printf '%s' "$pull" | node scripts/central-ci-pr-scope.ts "$HEAD_SHA" "$AW_CI_SCOPE_BRANCH" "$MANAGED_BRANCHES" || scope_status=$?
-          if [[ "$scope_status" -eq 1 ]]; then
-            echo "Central CI PR direction or head changed; no verdict for the stale scope."
-            exit 0
-          elif [[ "$scope_status" -ne 0 ]]; then
-            echo "::error::Unable to validate the current PR CI scope." >&2
-            exit 75
-          fi
+            printf '%s' "$pull" | node scripts/central-ci-pr-scope.ts "$HEAD_SHA" "$AW_CI_SCOPE_BRANCH" "$MANAGED_BRANCHES" || scope_status=$?
+            if [[ "$scope_status" -eq 1 ]]; then
               echo "Central CI PR direction or head changed; no verdict for the stale scope."
               exit 0
+            elif [[ "$scope_status" -ne 0 ]]; then
+              echo "::error::Unable to validate the current PR CI scope." >&2
+              exit 75
             fi
           fi
 
