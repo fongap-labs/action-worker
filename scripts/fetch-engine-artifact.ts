@@ -55,6 +55,12 @@ export function selectArtifact(
   return matches[0]!;
 }
 
+export function selectEngineBinary(files: readonly string[], name: string): string | undefined {
+  // Windows release artifacts carry the executable suffix, including when they are
+  // downloaded on another platform for cross-platform packaging.
+  return files.find((file) => file === name || file === `${name}.exe`);
+}
+
 export function verifyDigest(
   bytes: Uint8Array,
   manifest: unknown,
@@ -147,7 +153,7 @@ function main(): void {
 
   const files = readdirSync(extracted);
   const manifestName = files.find((name) => name === "manifest.json");
-  const binaryName = files.find((name) => name === policy.name);
+  const binaryName = selectEngineBinary(files, policy.name);
   if (!manifestName || !binaryName) throw new CliError("Artifact contents are incomplete.", 65);
   const binary = join(extracted, binaryName);
   // Archive extraction does not preserve the executable bit on all platforms.

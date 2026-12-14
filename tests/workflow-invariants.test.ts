@@ -403,3 +403,42 @@ test("legacy dev notifications wake intake without entering main governance", as
   assert.match(wake?.run ?? "", /event_type:"run-intake"/);
   assert.doesNotMatch(wake?.run ?? "", /run-pr-governance|statuses\//);
 });
+
+test("production workflows build the Rust engine before engine-dependent scripts", async () => {
+  const engineCallers: Array<[string, string, string]> = [
+    ["deploy-source-script.yml", "prepare", "Validate deploy source"],
+    ["release-app.yml", "prepare", "Validate release build request"],
+    ["handle-pr-dispatch.yml", "auto-merge", "Automatically merge CI-green PR"],
+    ["handle-pr-dispatch.yml", "dev-merge", "Execute admitted development merge"],
+    ["authorize-branch-transfer.yml", "transfer-execute", "Execute verified immutable transfer"],
+  ];
+  for (const [workflowName, jobName, stepName] of engineCallers) {
+    const parsed = await workflow(workflowName);
+    const steps = parsed.jobs[jobName]?.steps ?? [];
+    const caller = steps.findIndex((step) => step.name === stepName);
+    assert.ok(caller >= 0, `${workflowName}#${jobName} must keep ${stepName}`);
+    const build = steps.findIndex((step) =>
+      step.run?.includes('cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"')
+    );
+    assert.ok(
+      build >= 0 && build < caller,
+      `${workflowName}#${jobName} must build the Rust engine before ${stepName}`
+    );
+  }
+});
+
+test("every Rust toolchain setup pins the repository toolchain", async () => {
+  const toolchain = /^channel\s*=\s*"([^"]+)"/m.exec(
+    await readFile("rust-engine/rust-toolchain.toml", "utf8")
+  )?.[1];
+  assert.ok(toolchain, "the repository must declare one Rust toolchain");
+  for (const name of await workflowNames()) {
+    const parsed = await workflow(name);
+    for (const [jobName, job] of Object.entries(parsed.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (!step.uses?.startsWith("dtolnay/rust-toolchain")) continue;
+        assert.equal(step.with?.toolchain, toolchain, `${name}#${jobName}`);
+      }
+    }
+  }
+});
