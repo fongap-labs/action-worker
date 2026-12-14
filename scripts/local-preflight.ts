@@ -15,7 +15,7 @@ export function preflightSteps(mode: PreflightMode): PreflightStep[] {
           "--test",
           "tests/workflow-environments.test.ts",
           "tests/release-build-manifest.test.ts",
-          "tests/release-build-attestation-isolation.test.ts",
+          "tests/release-attestation.test.ts",
         ],
       },
     ];
