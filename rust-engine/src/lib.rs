@@ -1,9 +1,6 @@
-//! Shadow implementation of the merge-group head-ref rule.
-//!
-//! The TypeScript `mergeGroupHeadRefPattern` in `scripts/ci-scope-receipt.ts`
-//! remains the production authority. This module is used only for shadow
-//! validation until the switch conditions recorded in `docs/ARCHITECTURE.md`
-//! are met.
+//! Shared production primitives for the central Rust engine.
+
+use serde_json::Value;
 
 #[path = "artifact-manifest-builder.rs"]
 pub mod artifact_manifest;
@@ -19,26 +16,44 @@ pub mod ci_diagnostics_gate;
 pub mod ci_contract_compatibility;
 #[path = "ci-event-normalizer.rs"]
 pub mod ci_event_normalizer;
-#[path = "config-naming-validator.rs"]
-pub mod config_naming_validator;
 #[path = "change-record-gate.rs"]
 pub mod change_record_gate;
 #[path = "dependency-drift-gate.rs"]
 pub mod dependency_gate;
 #[path = "downstream-compat-gate.rs"]
 pub mod downstream_compat_gate;
-#[path = "engineering-language-gate.rs"]
-pub mod engineering_gate;
 #[path = "runner-policy-gate.rs"]
 pub mod runner_policy_gate;
 #[path = "security-policy-gate.rs"]
 pub mod security_gate;
+#[path = "pre-push-security.rs"]
+pub mod pre_push_security;
 #[path = "runtime-version-resolver.rs"]
 pub mod runtime_version_resolver;
 
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
 const MAX_SAFE_PR_NUMBER: u64 = 9_007_199_254_740_991;
+const BRANCH_POLICY: &str = include_str!("../../policies/rulesets.json");
+
+fn branch_names() -> Option<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_str::<Value>(BRANCH_POLICY)
+        .ok()?
+        .get("branch_roles")?
+        .as_object()
+        .cloned()
+}
+
+pub fn branch_role(value: &str) -> Option<&'static str> {
+    let roles = branch_names()?;
+    ["stable", "development", "beta"].into_iter().find(|role| {
+        roles.get(*role).and_then(Value::as_str) == Some(value)
+    })
+}
+
+pub fn branch_name_for_role(role: &str) -> Option<String> {
+    branch_names()?.get(role)?.as_str().map(str::to_string)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct QueueHead<'a> {
@@ -59,7 +74,7 @@ pub fn parse_queue_head(head_ref: &str) -> Option<QueueHead<'_>> {
     if parts.next().is_some() {
         return None;
     }
-    if !matches!(target_branch, "main" | "dev" | "next") {
+    if !is_active_branch(target_branch) {
         return None;
     }
 
@@ -112,7 +127,7 @@ pub fn is_full_sha(value: &str) -> bool {
 }
 
 pub fn is_active_branch(value: &str) -> bool {
-    matches!(value, "main" | "dev" | "next")
+    branch_role(value).is_some()
 }
 
 pub fn is_repository_name(value: &str) -> bool {
@@ -179,22 +194,21 @@ pub fn parse_change_set(raw: &str) -> Vec<ChangeEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_queue_head, QueueHead};
+    use super::{branch_name_for_role, parse_queue_head};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
     #[test]
     fn accepts_managed_queue_branches() {
-        for target in ["main", "dev", "next"] {
+        for target in ["stable", "development", "beta"]
+            .into_iter()
+            .filter_map(branch_name_for_role)
+        {
             let head_ref = format!("refs/heads/gh-readonly-queue/{target}/pr-7-{SHA}");
-            assert_eq!(
-                parse_queue_head(&head_ref),
-                Some(QueueHead {
-                    target_branch: target,
-                    pr_number: 7,
-                    head_ref: &head_ref,
-                })
-            );
+            let parsed = parse_queue_head(&head_ref).expect("managed branch queue ref");
+            assert_eq!(parsed.target_branch, target);
+            assert_eq!(parsed.pr_number, 7);
+            assert_eq!(parsed.head_ref, head_ref);
         }
     }
 

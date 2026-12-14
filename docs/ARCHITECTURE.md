@@ -63,7 +63,7 @@ Action Worker 不保留项目目录、不保留项目专属的测试映射，也
 
 兜底入口是 `intake.yml` 的 `Pull requests` 作业。它扫描 `AW_REPOSITORY_POLICY` 中受管仓库的未关闭 PR，并为每个缺少结论的 PR 向 `handle-pr-dispatch.yml` 提交一个治理任务。业务仓库的 Actions 不是安全前提。
 
-实时入口是业务仓库中唯一的桥接 `notify-action-worker.yml`（模板见 `templates/bridge/`）：PR 变化时发送 `run-pr-governance`，PR 关闭时发送 `cancel-pr-work`，`main` 有 push 时发送 `run-intake`。它不得保存命名规则、Agent、模型、门禁阈值、中央密钥或审查规则，也不得执行重型任务。
+实时入口是业务仓库中唯一的桥接 `notify-action-worker.yml`（模板见 `templates/bridge/`）：PR 变化时发送 `run-pr-governance`，PR 关闭时发送 `cancel-pr-work`，默认发布分支有 push 时发送 `run-intake`。它不保存中央策略、密钥或审查规则，也不执行重型任务。
 
 ```text
 受管仓库的 PR
@@ -131,7 +131,7 @@ main/dev 的 PR 控制引用均固定为本次合并快照的 base SHA，经过�
 
 - 检出方式：公开目标使用本次运行的只读 `github.token`。只有私有目标，调用方才会传入 `checkout_token`，即只读的 `AW_CHECKOUT_TOKEN`（仅有 `Contents: Read` 权限，且仅限私有的受管仓库）。GitHub 在服务端评估该令牌，公开目标收到的值为空。
 - 执行目标源码的作业（沙箱与依赖修复的计算作业）不得引用 `AW_CONTROL_TOKEN` 或 `AW_ADMIN_TOKEN`。
-- 每个 `actions/checkout` 都使用 `persist-credentials: false`；唯一例外是需要提交的 `update-work-metrics.yml`。
+- 每个 `actions/checkout` 都使用 `persist-credentials: false`。
 - `security-scan-dispatch.yml` 的 CodeQL 作业不携带任何密钥，只生成 SARIF 产物；单独的 `publish` 作业持有 `AW_ADMIN_TOKEN` 并上传它。
 - `tests/workflow-invariants.test.ts` 把这些边界转化为测试。
 
@@ -153,14 +153,14 @@ change_type = feat / fix / docs / style / refactor / perf /
 attributes  = breaking / security / migration
 ```
 
-Rust 治理引擎的 `validate-change-record` 命令根据 PR 标题与 CHANGELOG 构建并校验该记录。
+Rust 治理引擎的 `validate-change-record` 命令根据 PR 标题与发布说明策略分类变更。`feat`、`fix` 仍需更新 CHANGELOG；`chore`、`refactor`、`ci`、`test`、`build`、`docs`、`style` 不需要发布说明。
 
-`detect-pr-context.ts` 随后基于以下证据构建技术上下文：
+`aw-engine central-ci-plan` 基于以下证据构建技术上下文：
 
 ```text
 Git diff
 仓库标记
-CHANGELOG
+发布说明中的影响标记
 ```
 
 `change_areas` 只说明变更触及了哪些技术区域（source / workflow / test / script 等），它不是变更类别。
@@ -170,7 +170,6 @@ CHANGELOG
 ```text
 checks
 tests
-naming_required
 review_required
 review_agent
 review_model
@@ -319,7 +318,7 @@ rules/*.json
 
 ### 7.3 合并请求中的智能体
 
-PR 计划首先做出确定性决定。只有当 `review` Agent 启用时，PR 才进入 AI Review。当 `review.enabled=false` 时，PR 仍然运行命名检查、CI Evidence、Change Record 与其他确定性门禁，并且绝不会因为 AI 不可靠而失败。
+PR 计划首先做出确定性决定。只有当 `review` Agent 启用时，PR 才进入 AI Review。当 `review.enabled=false` 时，PR 仍然运行 CI Evidence、Change Record 与其他影响运行和安全的检查，并且绝不会因为 AI 不可靠而失败。
 
 `triage` 是独立的 Agent。只有当它自身启用、并且确实需要审查时，它才参与路由；仅靠 triage 无法把已关闭的审查重新打开。
 
@@ -618,7 +617,7 @@ Action Worker 拥有生产凭据，并负责需要 Runner 资源的重型部署�
 
 ## 14. 目录结构
 
-Action Worker 按职责分层。当前的工作流按分类列于下方（分类规则见 [03_NAMING_CONVENTIONS.md](03_NAMING_CONVENTIONS.md) 第 8.2 节，由 `tests/workflow-classes.test.ts` 强制执行）。业务能力通过通用合同、清单与策略与之连接；没有任何长期工作流以产品命名：
+Action Worker 按职责分层。当前的工作流按入口、对账、事件处理、维护和可复用任务分类。业务能力通过通用合同、清单与策略与之连接：
 
 ```text
 .github/workflows/
@@ -645,7 +644,6 @@ Action Worker 按职责分层。当前的工作流按分类列于下方（分类
   main-write-guard.yml
   prune-stale-state.yml
   release-tool.yml
-  update-work-metrics.yml
   validate-ci.yml
 
   # 可复用：只被其他工作流调用
@@ -655,7 +653,7 @@ contracts/
   PR / Task / Release / Release Build / Deploy / Provenance 合同
 
 policies/
-  repository / execution / naming / review / release / deploy / CI 策略
+  repository / execution / review / release / deploy / CI 策略
 
 rules/
   architecture / code / release / security / workflow 审查规则
@@ -669,8 +667,6 @@ tests/
 docs/
   架构、治理、命名、CHANGELOG、开发与接入指南
 ```
-
-`tests/workflow-naming.test.ts` 检查工作流名称（见 [03_NAMING_CONVENTIONS.md](03_NAMING_CONVENTIONS.md) §8）；两个保留旧名称的文件（`handle-pr-dispatch.yml`、`handle-pr-review.yml`）在那里记录了原因。
 
 禁止重新引入项目专属的配置层，例如：
 
@@ -698,20 +694,14 @@ validate-merge
 
 合同同时验证架构治理的边界，因此随着功能增加，仓库不会重新长出项目专属的配置。
 
-## 16. 版本
+## 16. 分支角色与发布
 
-```text
-main = 当前基线
-```
+中央策略在 `policies/rulesets.json` 中定义 stable、development、beta 三种角色：`main` 是正式发布分支，`dev` 与 `next` 是同级开发分支。`dev` 可通过受治理的 PR 推进正式发布；`next` 可独立发布 Beta，不能合并到 stable。仓库接入时读取实际默认分支和分支存在状态；没有 development 或 beta 分支的仓库不需要创建它们。
 
-Action Worker 只维护一条长期分支：`main`。
+工作流和脚本通过 `branch-publication-policy.ts` 读取角色映射，并按目标仓库实际分支状态执行。不要在各调用方复制分支名称名单。
 
-## 17. 原生治理引擎（影子验证）
+## 17. Rust 执行引擎
 
-`rust-engine/` 是单一逻辑治理引擎的最小骨架，当前只承担影子验证：
+`rust-engine/` 是中央 CI 和任务处理的生产执行引擎。工作流通过统一 CLI 调用它执行变更集规划、CI 事件规范化、变更记录验证、依赖漂移检查、分发载荷准入、下游兼容性和产物校验等确定性逻辑。TypeScript 负责 GitHub API、权限令牌和任务编排；不再以影子运行或固定观察次数作为生产切换条件。
 
-- 权威实现仍是 `scripts/ci-scope-receipt.ts` 的 `mergeGroupHeadRefPattern` 和现有确定性门禁；影子引擎不得写入门禁状态、不得改变 Required Checks。
-- 首批迁移的规则是合并队列 `head_ref` 校验，输入与输出由 CLI `aw-engine parse-queue-head <head_ref>` 给出结构化结果；不匹配返回 `null`，用法错误退出码为 64。
-- 工具链由 `rust-engine/rust-toolchain.toml` 固定，依赖保持为零；构建产物目录不入库。
-
-切换到权威实现的条件：历史真实样本回放一致、Action Worker 自身连续验证通过、代表性业务仓库试点通过、跨平台结论一致、增量与全量一致，且生产切换获得授权。切换稳定后删除被替代的 TypeScript 实现及临时双重校验，不长期保留两套活动规则。
+Rust 工具链由 `rust-engine/rust-toolchain.toml` 固定，构建产物目录不入库。对仍留在 TypeScript 的代码，应以 GitHub I/O 或运行时编排为主；纯规则逻辑迁入 Rust 后，应删除被替代实现和重复验证。

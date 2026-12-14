@@ -30,9 +30,7 @@ test("main and PR prepare failures both enter a signed fail-closed evidence publ
   assert.match(failed.run ?? "", /pulls\/\$PR_NUMBER/);
   assert.match(failed.run ?? "", /"\$current_head" != "\$REQUESTED_HEAD_SHA"/);
   assert.match(failed.run ?? "", /write-commit-status\.ts/);
-  assert.match(failed.run ?? "", /"CI Evidence"/);
   assert.match(failed.run ?? "", / failure /);
-  assert.doesNotMatch(failed.run ?? "", /"CI Evidence" "Central CI passed"/);
 });
 
 test("only failed PR preparation queues PR governance, main uses signed status deduplication", () => {

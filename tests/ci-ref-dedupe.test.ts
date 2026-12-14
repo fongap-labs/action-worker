@@ -136,8 +136,8 @@ test("cancelled old leases expire and allow evidence recovery", async () => {
 
 test("branch CI skip does not bypass any required gate or publish synthetic success", () => {
   const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
-  assert.match(workflow, /node scripts\/should-run-central-ci\.ts/);
-  assert.match(workflow, /should_run=\$should_run/);
+  assert.match(workflow, /node scripts\/resolve-branch-ci-ref\.ts/);
+  assert.match(workflow, /steps\.ref_facts\.outputs\.should_run == 'true'/);
   assert.match(workflow, /needs\.prepare\.outputs\.should_run != 'false'/);
   assert.match(workflow, /name: Publish Central CI/);
 });

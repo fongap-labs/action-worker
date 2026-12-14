@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { verifyCurrentBetaSource } from "./beta-source-proof.ts";
-import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  branchRoleOf,
+} from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability } from "./repository-policy.ts";
@@ -42,7 +45,6 @@ export function betaReleaseEnabled(
 ): boolean {
   return (
     betaReleaseMode(policy) === "automatic" &&
-    isDevEnabled(readBranchPolicy(), repository, repositoryPolicy) &&
     /^fongap-labs\/[A-Za-z0-9_.-]+$/.test(repository) &&
     repository !== controlRepository &&
     hasRepositoryCapability(repository, repositoryPolicy, "pr") &&
@@ -116,7 +118,8 @@ export function assertBetaProducer(
 ): void {
   if (
     !isJsonRecord(request) ||
-    request.source_branch !== "dev" ||
+    typeof request.source_branch !== "string" ||
+    branchRoleOf(request.source_branch) !== "beta" ||
     request.artifact_repository !== controlRepository ||
     request.source_repository === controlRepository ||
     !isJsonRecord(run) ||
@@ -124,13 +127,13 @@ export function assertBetaProducer(
     run.id !== request.artifact_run_id ||
     run.path !== ".github/workflows/release-app.yml" ||
     run.event !== "workflow_dispatch" ||
-    run.head_branch !== "main" ||
+    run.head_branch !== branchNameForRole("stable") ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
     !Number.isSafeInteger(run.run_attempt) ||
     request.request_id !== `release-build-${run.id}-${run.run_attempt}`
   ) {
-    throw new CliError("Beta publication requires the exact successful central dev build.", 75);
+    throw new CliError("Beta publication requires the exact successful central beta build.", 75);
   }
 }
 
@@ -142,7 +145,7 @@ export async function verifyBetaReleaseSource(
   policy: unknown,
   repositoryPolicy: unknown,
   targetRepository = repository
-): Promise<number> {
+): Promise<void> {
   if (
     !betaReleaseEnabled(policy, repository, repositoryPolicy, controlRepository, targetRepository)
   ) {

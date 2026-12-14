@@ -1,3 +1,4 @@
+import { branchNameForRole, isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { parseBetaDeployTargets, readBetaDeployPolicy } from "./beta-deploy-authorization.ts";
 import {
   assertFormalTagProtection,
@@ -30,7 +31,7 @@ export async function planBetaReleaseReadiness(
     !isJsonRecord(repo) ||
     repo.full_name !== repository ||
     repo.private !== false ||
-    repo.default_branch !== "main"
+    repo.default_branch !== branchNameForRole("stable")
   ) {
     return { probe: false };
   }
@@ -93,7 +94,7 @@ export async function auditBetaDeployReadiness(
           !isJsonRecord(repo) ||
           repo.full_name !== repository ||
           repo.private !== false ||
-          repo.default_branch !== "main"
+          repo.default_branch !== branchNameForRole("stable")
         ) {
           throw new CliError("Source eligibility unverified.", 77);
         }
@@ -136,7 +137,7 @@ async function main(): Promise<void> {
   const control = process.env.GITHUB_REPOSITORY ?? "";
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     control !== "fongap-labs/action-worker"
   ) {
     throw new CliError("Beta readiness audit requires trusted central Actions.", 77);

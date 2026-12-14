@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
 import {
   fetchAndVerifyPrivateRef,
@@ -13,10 +14,11 @@ const identity: PrivateRefIdentity = {
   repository: "fongap-labs/private-fixture",
   headSha: "b".repeat(40),
   beforeSha: "a".repeat(40),
+  branchName: branchNameForRole("stable"),
   linuxShards: ["checks", "desktop"],
   hasWindows: true,
 };
-const prefix = "Private main source verification / ";
+const prefix = "Private branch source verification / ";
 
 function fixture() {
   const run = {
@@ -26,7 +28,7 @@ function fixture() {
     workflow_id: 123,
     path: ".github/workflows/private-ref-ci.yml",
     event: "push",
-    head_branch: "main",
+    head_branch: identity.branchName,
     head_sha: identity.headSha,
     status: "completed",
     conclusion: "success",
@@ -34,12 +36,12 @@ function fixture() {
     repository: { full_name: identity.repository, id: 999 },
   };
   const names = [
-    "Verify protected private main and CI plan",
-    "Private main security and dependencies",
-    "Private main Linux (checks)",
-    "Private main Linux (desktop)",
-    "Private main Windows",
-    "Private main CI complete",
+    "Verify protected private branch and CI plan",
+    "Private branch security and dependencies",
+    "Private branch Linux (checks)",
+    "Private branch Linux (desktop)",
+    "Private branch Windows",
+    "Private branch CI complete",
   ];
   const jobs = names.map((name) => ({
     name: prefix + name,
@@ -53,7 +55,7 @@ function fixture() {
   };
 }
 
-test("private main policy pins guarded source-owned callers to the trusted template", async () => {
+test("private branch policy pins guarded source-owned callers to the trusted template", async () => {
   const [text, policyText] = await Promise.all([
     readFile("templates/bridge/private-ref-ci.yml", "utf8"),
     readFile("policies/private-ref-callers.json", "utf8"),
@@ -73,12 +75,12 @@ test("private main policy pins guarded source-owned callers to the trusted templ
     assert.equal(caller.sha256, expectedHash);
   }
   assert.ok(text.includes("push:"));
-  assert.ok(text.includes("branches: [main]"));
-  assert.match(text, /private-ref-\$\{\{ github\.sha \}\}/);
+  assert.ok(text.includes("branch_name: ${{ github.ref_name }}"));
+  assert.doesNotMatch(text, /branches:\s*\[[^\]]+\]/);
   assert.doesNotMatch(text, /secrets\.|workflow_dispatch|pull_request_target|write-all/);
 });
 
-test("main evidence requires all exact jobs and rejects unsafe results", () => {
+test("managed branch evidence requires all exact jobs and rejects unsafe results", () => {
   const x = fixture();
   assert.deepEqual(verifyPrivateRefEvidence(identity, x.runs, x.jobs), {
     runId: 101,
@@ -122,7 +124,7 @@ test("main evidence requires all exact jobs and rejects unsafe results", () => {
   }
 });
 
-test("private main polling reads child jobs only after the latest exact run succeeds", async () => {
+test("private branch polling reads child jobs only after the latest exact run succeeds", async () => {
   const callerText = await readFile("templates/bridge/private-ref-ci.yml", "utf8");
   const policy = JSON.parse(await readFile("policies/private-ref-callers.json", "utf8")) as {
     callers: { repository: string }[];
@@ -134,8 +136,8 @@ test("private main polling reads child jobs only after the latest exact run succ
   run.repository.full_name = repository;
   const root = `repos/${repository}`;
   const urls = new Map<string, unknown>([
-    [root, { full_name: repository, private: true, default_branch: "main" }],
-    [`${root}/git/ref/heads/main`, { object: { sha: request.headSha } }],
+    [root, { full_name: repository, private: true, default_branch: branchNameForRole("stable") }],
+    [`${root}/git/ref/heads/${request.branchName}`, { object: { sha: request.headSha } }],
     [
       `${root}/git/commits/${request.headSha}`,
       { sha: request.headSha, parents: [{ sha: request.beforeSha }] },

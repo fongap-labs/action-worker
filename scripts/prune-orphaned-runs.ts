@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { existsSync } from "node:fs";
 import {
   GithubHttpError,
@@ -89,7 +90,7 @@ async function main(): Promise<void> {
   }
   // Every workflow file is read from this checkout, so it must be main. If the running workflow's
   // own file is missing, the checkout is wrong and every workflow would look removed.
-  if (process.env.GITHUB_REF !== "refs/heads/main") {
+  if (!isStableWorkflowRef()) {
     throw new CliError("::error::Orphaned runs are pruned only from a checkout of main.", 64);
   }
   const ownPath = workflowRef.replace(`${repository}/`, "").replace(/@.*$/, "");

@@ -7,8 +7,11 @@ import {
   matchesCompletedDevMerge,
   requiresDevBootstrapAudit,
 } from "../scripts/audit-dev-writes.ts";
-import { engineeringLineViolation } from "../scripts/validate-engineering-language.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 const control = "fongap-labs/action-worker";
 const repository = "fongap-labs/example";
@@ -19,7 +22,7 @@ const run = {
   id: 42,
   repository: { full_name: control },
   path: ".github/workflows/handle-pr-dispatch.yml",
-  head_branch: "main",
+  head_branch: stableBranch,
   event: "repository_dispatch",
   status: "completed",
   conclusion: "success",
@@ -39,7 +42,7 @@ test("only a trusted completed PR publisher can select a dev audit", async () =>
   for (const invalid of [
     { ...run, status: "in_progress" },
     { ...run, conclusion: "failure" },
-    { ...run, head_branch: "dev" },
+    { ...run, head_branch: developmentBranch },
     { ...run, repository: { full_name: repository } },
     { ...run, path: ".github/workflows/intake.yml" },
     { ...run, event: "pull_request" },
@@ -90,10 +93,9 @@ test("completion only runs the existing dev audit, not the rest of intake", () =
   const intake = parse(readFileSync(path, "utf8"));
   const handler = parse(readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8"));
   assert.deepEqual(intake.on.workflow_run.workflows, [handler.name]);
-  assert.deepEqual(intake.on.workflow_run.branches, ["main"]);
-  const reference = `workflows: ["${handler.name}"]`;
-  assert.equal(engineeringLineViolation(path, reference), null);
-  assert.notEqual(engineeringLineViolation(".github/workflows/other.yml", reference), null);
+  assert.equal(intake.on.workflow_run.branches, undefined);
+  const auditJob = intake.jobs["dev-merge-audit"] as { if?: string };
+  assert.match(auditJob.if ?? "", /workflow_run\.head_branch == github\.event\.repository\.default_branch/);
   for (const name of [
     "pull-requests",
     "main-ci",

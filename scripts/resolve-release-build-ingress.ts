@@ -1,6 +1,8 @@
 import {
   assertBranchReleaseVersion,
   assertMainPublicationBranch,
+  branchNameForRole,
+  branchRoleOf,
 } from "./branch-publication-policy.ts";
 import { bumpForChanges, loadReleaseSpan, nextVersion } from "./compute-release-version.ts";
 import { GithubReader, getJsonString, isJsonRecord } from "./github-api.ts";
@@ -64,7 +66,7 @@ export async function resolveManualReleaseBuild(
   runAttempt: string,
   product = "",
   onVisibility?: (isPrivate: boolean) => void,
-  sourceBranch = "main"
+  sourceBranch = branchNameForRole("stable")
 ): Promise<ReturnType<typeof parseReleaseBuildRequest>> {
   enforcePluginsManualVersion(repository, requestedVersionRaw, "workflow_dispatch");
   validateRepositoryCapability(repository, policy, "release-source");
@@ -75,13 +77,17 @@ export async function resolveManualReleaseBuild(
   if (onVisibility) onVisibility(sourceRepositoryVisibility(repo));
   const defaultBranch = getJsonString(repo, "default_branch");
   assertMainPublicationBranch(defaultBranch);
-  if (sourceBranch !== "main" && sourceBranch !== "dev" && sourceBranch !== "next") {
+  const sourceRole = branchRoleOf(sourceBranch);
+  if (!sourceRole) {
     throw new CliError("Invalid release source branch.", 64);
   }
-  const isBetaSource = sourceBranch === "dev" || sourceBranch === "next";
+  if (sourceRole !== "stable" && sourceRole !== "beta") {
+    throw new CliError("Release builds must use the stable or beta branch.", 65);
+  }
+  const isBetaSource = sourceRole === "beta";
   if (isBetaSource && (typeof repo.private !== "boolean" || requestedVersionRaw.trim() === "")) {
     throw new CliError(
-      "Dev Beta build requires known source visibility and an explicit version.",
+      "Beta build requires known source visibility and an explicit version.",
       65
     );
   }
@@ -99,7 +105,7 @@ export async function resolveManualReleaseBuild(
     request_id: `manual:${repository.replace("/", "-")}:${runId}:${runAttempt}`,
     source_repository: repository,
     source_sha: sourceSha,
-    ...(isBetaSource ? { source_branch: sourceBranch as "dev" | "next" } : {}),
+    ...(isBetaSource ? { source_branch: sourceBranch } : {}),
     // The placeholder only lets product resolution read the manifest; a computed or entered
     // version replaces it before the request parses.
     requested_version:
@@ -153,8 +159,9 @@ async function main(): Promise<void> {
       )
     );
     enforcePluginsManualVersion(request.source_repository, request.requested_version, eventName);
-    assertMainPublicationBranch(request.source_branch ?? "main");
-    assertBranchReleaseVersion("main", request.requested_version, false);
+    const stableBranch = branchNameForRole("stable");
+    assertMainPublicationBranch(request.source_branch ?? stableBranch);
+    assertBranchReleaseVersion(stableBranch, request.requested_version, false);
     const token = process.env.AW_CONTROL_TOKEN ?? "";
     if (!token) throw new CliError("AW_CONTROL_TOKEN is required.", 77);
     const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
@@ -182,7 +189,7 @@ async function main(): Promise<void> {
       (visibility) => {
         isPrivate = visibility;
       },
-      process.env.RELEASE_SOURCE_BRANCH || "main"
+      process.env.RELEASE_SOURCE_BRANCH || branchNameForRole("stable")
     );
   } else {
     throw new CliError(`Unsupported release ingress event: ${eventName}.`, 64);
@@ -196,7 +203,8 @@ async function main(): Promise<void> {
     `request_json=${encoded}`,
     `source_repository=${request.source_repository}`,
     `source_sha=${request.source_sha}`,
-    `source_branch=${request.source_branch ?? "main"}`,
+    `source_branch=${request.source_branch ?? branchNameForRole("stable")}`,
+    `source_role=${branchRoleOf(request.source_branch ?? branchNameForRole("stable")) ?? "unmanaged"}`,
     `is_private=${isPrivate}`,
   ];
   const notes = request.release_notes ?? "";

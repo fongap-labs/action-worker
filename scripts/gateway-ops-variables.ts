@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { isJsonRecord } from "./github-api.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
@@ -181,7 +182,7 @@ async function main(): Promise<void> {
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_REPOSITORY !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     !process.env.GITHUB_OUTPUT
   ) {
     throw new CliError("Gateway ops Variable export requires approved main-branch Actions.", 77);

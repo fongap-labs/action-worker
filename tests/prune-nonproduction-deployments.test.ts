@@ -41,12 +41,12 @@ test("deployment backlog is automatically retried every thirty minutes without r
     jobs: Record<string, { if?: string }>;
   };
   assert.deepEqual(workflow.on.schedule, [{ cron: "31 5 * * *" }, { cron: "17,47 * * * *" }]);
-  assert.equal(
-    workflow.jobs.deployments?.if,
-    "${{ github.event_name == 'schedule' && github.event.schedule == '17,47 * * * *' }}"
+  assert.match(
+    workflow.jobs.deployments?.if ?? "",
+    /github\.event\.schedule == '17,47 \* \* \* \*'.*github\.ref_name == github\.event\.repository\.default_branch/
   );
-  const dailyOnly =
-    "${{ github.event_name != 'schedule' || github.event.schedule == '31 5 * * *' }}";
-  assert.equal(workflow.jobs.branches?.if, dailyOnly);
-  assert.equal(workflow.jobs.runs?.if, dailyOnly);
+  for (const job of [workflow.jobs.branches, workflow.jobs.runs]) {
+    assert.match(job?.if ?? "", /github\.event\.schedule == '31 5 \* \* \*'/);
+    assert.match(job?.if ?? "", /github\.ref_name == github\.event\.repository\.default_branch/);
+  }
 });

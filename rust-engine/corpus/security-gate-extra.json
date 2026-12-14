@@ -1,0 +1,105 @@
+{
+  "scenarios": [
+    {
+      "label": "modern-secret-formats",
+      "files": {
+        "src/tokens.txt": "anthropic={{ANTHROPIC}}\nproject={{PROJECT_KEY}}\nopenai={{OPENAI_KEY}}\nnvidia={{NVIDIA_KEY}}\nhuggingface={{HF_KEY}}\ntailscale={{TAILSCALE_KEY}}\ncloudflare={{CLOUDFLARE_KEY}}\n"
+      },
+      "violations": [
+        {
+          "rule": "cloudflare-api-token",
+          "path": "src/tokens.txt",
+          "line": 7
+        },
+        {
+          "rule": "huggingface-token",
+          "path": "src/tokens.txt",
+          "line": 5
+        },
+        {
+          "rule": "nvidia-api-key",
+          "path": "src/tokens.txt",
+          "line": 4
+        },
+        {
+          "rule": "openai-anthropic-key",
+          "path": "src/tokens.txt",
+          "line": 1
+        },
+        {
+          "rule": "openai-anthropic-key",
+          "path": "src/tokens.txt",
+          "line": 2
+        },
+        {
+          "rule": "openai-anthropic-key",
+          "path": "src/tokens.txt",
+          "line": 3
+        },
+        {
+          "rule": "tailscale-auth-key",
+          "path": "src/tokens.txt",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "label": "local-private-paths",
+      "files": {
+        "src/paths.txt": "email={{EMAIL}}\nunix={{UNIX_HOME}}\nmac={{MAC_HOME}}\nwindows={{WINDOWS_HOME}}\nuri={{FILE_URI}}\n"
+      },
+      "violations": [
+        {
+          "rule": "privacy-email-address",
+          "path": "src/paths.txt",
+          "line": 1
+        },
+        {
+          "rule": "privacy-local-file-uri",
+          "path": "src/paths.txt",
+          "line": 5
+        },
+        {
+          "rule": "privacy-unix-home-path",
+          "path": "src/paths.txt",
+          "line": 2
+        },
+        {
+          "rule": "privacy-unix-home-path",
+          "path": "src/paths.txt",
+          "line": 3
+        },
+        {
+          "rule": "privacy-unix-home-path",
+          "path": "src/paths.txt",
+          "line": 5
+        },
+        {
+          "rule": "privacy-windows-home-path",
+          "path": "src/paths.txt",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "label": "environment-indirection",
+      "files": {
+        ".github/workflows/safe.yml": "name: Safe\non: workflow_dispatch\njobs:\n  publish:\n    runs-on: ubuntu-24.04\n    steps:\n      - env:\n          HEAD_REF: ${{ needs.prepare.outputs.head_ref }}\n        run: node publish.ts \"$HEAD_REF\"\n"
+      },
+      "violations": []
+    },
+    {
+      "label": "inline-expression-in-shell",
+      "files": {
+        ".github/workflows/unsafe.yml": "name: Unsafe\non: workflow_dispatch\njobs:\n  publish:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: node publish.ts \"${{ github.event.issue.title }}\"\n"
+      },
+      "violations": [
+        {
+          "rule": "expression-as-shell-argument",
+          "path": ".github/workflows/unsafe.yml",
+          "line": null
+        }
+      ]
+    }
+  ]
+}

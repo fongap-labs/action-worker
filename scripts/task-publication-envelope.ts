@@ -16,6 +16,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { isJsonRecord } from "./github-api.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { taskStateBranch } from "./task-state.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 const maxFileBytes = 50 * 1024 * 1024;
 const maxTotalBytes = 100 * 1024 * 1024;
@@ -38,17 +39,18 @@ export type PublicationIdentity = {
   project: string;
   bootstrap_ref: string;
   request_id: string;
-  target_branch?: "main" | "dev";
+  target_branch?: string;
 };
 
 function aad(identity: PublicationIdentity): Buffer {
   const { target_branch, ...legacyIdentity } = identity;
-  const branch = taskStateBranch(target_branch ?? "main");
+  const actualBranch = target_branch ?? branchNameForRole("stable");
+  const role = taskStateBranch(actualBranch);
   return Buffer.from(
     JSON.stringify({
       schema_version: "1",
       ...legacyIdentity,
-      ...(branch === "dev" ? { target_branch: branch } : {}),
+      ...(role === "development" ? { target_branch: actualBranch } : {}),
     })
   );
 }
@@ -279,7 +281,7 @@ async function main(): Promise<void> {
     project: process.env.PROJECT ?? "",
     bootstrap_ref: process.env.BOOTSTRAP_REF ?? "",
     request_id: process.env.REQUEST_ID ?? "",
-    target_branch: taskStateBranch(process.env.AW_TASK_TARGET_BRANCH ?? "main"),
+    target_branch: process.env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable"),
   };
   if (operation === "check-keys") {
     const publicKey = process.env.AW_PUBLICATION_PUBLIC_KEY ?? "";

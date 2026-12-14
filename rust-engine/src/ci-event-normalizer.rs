@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::{is_active_branch, is_full_sha, is_repository_name, parse_queue_head};
+use crate::{branch_role, is_active_branch, is_full_sha, is_repository_name, parse_queue_head};
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 
@@ -59,12 +59,14 @@ fn repository_name(value: &Value) -> Result<String, String> {
 }
 
 fn gate_context(contract: &Value, branch: &str) -> Result<String, String> {
-    let key = match branch {
-        "dev" => "dev_status_contexts",
-        "next" => "next_status_contexts",
-        _ => "status_contexts",
-    };
-    let contexts = object(contract.get(key).ok_or("Invalid gate contract.")?, key)?;
+    let role = branch_role(branch).ok_or("Invalid gate contract.")?;
+    let contexts = object(
+        contract
+            .get("branch_status_contexts")
+            .and_then(|value| value.get(role))
+            .ok_or("Invalid gate contract.")?,
+        "branch_status_contexts",
+    )?;
     contexts
         .get("merge_validation")
         .and_then(Value::as_str)

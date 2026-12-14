@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { GithubReader } from "../scripts/github-api.ts";
 import {
+  branchNameForRole,
+  isStableWorkflowRef,
+} from "../scripts/branch-publication-policy.ts";
+import {
   describeRequestFailure,
   gracePeriodMs,
   isDeletableRun,
@@ -82,13 +86,21 @@ test("only completed runs are deleted, within the token's hourly budget", () => 
   assert.ok(maxDeletionsPerRun < 1000);
 });
 
-test("the prune workflow deletes runs with the workflow token from a checkout of main", async () => {
+test("the prune workflow deletes runs only from the stable branch checkout", async () => {
   const workflow = await readFile(".github/workflows/prune-stale-state.yml", "utf8");
   const runs = workflow.slice(workflow.indexOf("  runs:"));
   assert.match(runs, /permissions:\n\s+actions: write\n\s+contents: read\n/);
   assert.match(runs, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(runs, /secrets\./);
   const script = await readFile("scripts/prune-orphaned-runs.ts", "utf8");
-  assert.match(script, /GITHUB_REF !== "refs\/heads\/main"/);
+  assert.match(script, /isStableWorkflowRef\(\)/);
   assert.match(script, /The running workflow file is not in this checkout/);
+  assert.equal(
+    isStableWorkflowRef({ GITHUB_REF: `refs/heads/${branchNameForRole("stable")}` }),
+    true
+  );
+  assert.equal(
+    isStableWorkflowRef({ GITHUB_REF: `refs/heads/${branchNameForRole("development")}` }),
+    false
+  );
 });

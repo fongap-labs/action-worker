@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
-import { readBranchPolicy, resolveOrdinaryDevelopmentBranch } from "./branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  branchRoleOf,
+  readBranchPolicy,
+  resolveOrdinaryDevelopmentBranch,
+} from "./branch-publication-policy.ts";
 import { GithubHttpError, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
@@ -72,7 +77,7 @@ export function validateAgentRequest(
   if (
     env.eventName !== "workflow_dispatch" ||
     env.repository !== CONTROLLER ||
-    env.ref !== "refs/heads/main" ||
+    env.ref !== `refs/heads/${branchNameForRole("stable")}` ||
     !isJsonRecord(event)
   ) {
     throw new CliError(
@@ -155,11 +160,11 @@ export async function resolveTrustedTaskSource(
   repository: string,
   token: string,
   fetcher: typeof githubGet = githubGet
-): Promise<{ branch: "main" | "dev"; sha: string }> {
+): Promise<{ branch: string; sha: string }> {
   if (!REPO.test(repository)) throw new CliError("Invalid repository.", 64);
   const metadata = await fetcher(token, `repos/${repository}`);
   if (
-    metadata.default_branch !== "main" ||
+    metadata.default_branch !== branchNameForRole("stable") ||
     metadata.archived === true ||
     metadata.disabled === true
   ) {
@@ -170,7 +175,7 @@ export async function resolveTrustedTaskSource(
     repository,
     readBranchPolicy()
   );
-  if (target.branch === "dev" && metadata.private !== false) {
+  if (branchRoleOf(target.branch) === "development" && metadata.private !== false) {
     throw new CliError("Private dev task execution is not yet admitted.", 77);
   }
   return { branch: target.branch, sha: target.sha };
@@ -178,9 +183,12 @@ export async function resolveTrustedTaskSource(
 
 export function agentDispatchPayload(
   request: AgentRequest,
-  source: { branch: "main" | "dev"; sha: string }
+  source: { branch: string; sha: string }
 ): Record<string, unknown> {
-  if (!SHA.test(source.sha) || (source.branch !== "main" && source.branch !== "dev")) {
+  if (
+    !SHA.test(source.sha) ||
+    (branchRoleOf(source.branch) !== "stable" && branchRoleOf(source.branch) !== "development")
+  ) {
     throw new CliError("Invalid trusted source identity.", 64);
   }
   return {

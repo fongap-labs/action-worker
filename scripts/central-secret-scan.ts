@@ -3,9 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { engineeringOwnershipDiffBase } from "./engineering-gate-api.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
-import { ensureSourceImportAvailable } from "./source-import-baselines.ts";
+import { ensureSourceImportAvailable, resolveSourceImportBase } from "./source-import-baselines.ts";
 
 // Central secret scan of the commits a pull request adds (gitleaks, pinned and checksum-verified).
 //
@@ -276,7 +275,7 @@ export async function main(argv: string[], environment: NodeJS.ProcessEnv): Prom
     const work = await mkdtemp(join(environment.RUNNER_TEMP || tmpdir(), "gitleaks-"));
     const bin = environment.GITLEAKS_BIN || (await download(work));
     const report = join(work, "report.json");
-    const comparisonBase = engineeringOwnershipDiffBase(base);
+    const comparisonBase = resolveSourceImportBase(base);
     const scanHead =
       comparisonBase === base
         ? head

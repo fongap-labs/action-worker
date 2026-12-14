@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { branchNameForRole, branchRulesetName, isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { GithubReader, isGithubMissing, isJsonRecord } from "./github-api.ts";
 import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { CliError, isMain } from "./runtime-command.ts";
@@ -162,14 +163,18 @@ export async function readInstallationInventory(
  * required check while periodic Intake provides the verdict. Report this as
  * polling-only, not as verified real-time security enforcement.
  */
-export function hasProtectedMainGate(value: unknown, context: string): boolean {
+export function hasProtectedStableGate(
+  value: unknown,
+  context: string,
+  stableBranch = branchNameForRole("stable")
+): boolean {
   if (!isJsonRecord(value) || value.target !== "branch" || value.enforcement !== "active") {
     return false;
   }
   if (!Array.isArray(value.bypass_actors) || value.bypass_actors.length > 0) return false;
   if (!isJsonRecord(value.conditions) || !isJsonRecord(value.conditions.ref_name)) return false;
   const include = value.conditions.ref_name.include;
-  if (!Array.isArray(include) || !include.includes("refs/heads/main")) return false;
+  if (!Array.isArray(include) || !include.includes(`refs/heads/${stableBranch}`)) return false;
   if (!Array.isArray(value.rules)) return false;
   return value.rules.some((rule) => {
     if (!isJsonRecord(rule) || rule.type !== "required_status_checks") return false;
@@ -183,22 +188,24 @@ export function hasProtectedMainGate(value: unknown, context: string): boolean {
   });
 }
 
-export function requiredMainCheck(value: unknown): string {
+export function requiredStableCheck(value: unknown): string {
   if (!isJsonRecord(value) || !Array.isArray(value.rulesets)) {
     throw new CliError("Security coverage ruleset policy is malformed.", 65);
   }
-  const main = value.rulesets.find((x) => isJsonRecord(x) && x.name === "Protect Main Branch");
-  if (!isJsonRecord(main) || !Array.isArray(main.rules)) {
-    throw new CliError("Main branch ruleset policy is unavailable.", 65);
+  const stable = value.rulesets.find(
+    (x) => isJsonRecord(x) && x.name === branchRulesetName("stable", value)
+  );
+  if (!isJsonRecord(stable) || !Array.isArray(stable.rules)) {
+    throw new CliError("Stable branch ruleset policy is unavailable.", 65);
   }
-  const status = main.rules.find((x) => isJsonRecord(x) && x.type === "required_status_checks");
+  const status = stable.rules.find((x) => isJsonRecord(x) && x.type === "required_status_checks");
   if (!isJsonRecord(status) || !isJsonRecord(status.parameters)) {
-    throw new CliError("Main status rule is unavailable.", 65);
+    throw new CliError("Stable status rule is unavailable.", 65);
   }
   const checks = status.parameters.required_status_checks;
   const context = Array.isArray(checks) && isJsonRecord(checks[0]) ? checks[0].context : null;
   if (typeof context !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(context)) {
-    throw new CliError("Main branch check context is invalid.", 65);
+    throw new CliError("Stable branch check context is invalid.", 65);
   }
   return context;
 }
@@ -216,7 +223,7 @@ export async function readProtectedPolling(
     for (const entry of list) {
       if (!isJsonRecord(entry) || !Number.isSafeInteger(entry.id)) return "unknown";
       const detail = await reader.get(`repos/${repository}/rulesets/${entry.id}`);
-      if (hasProtectedMainGate(detail, context)) return "protected-polling";
+      if (hasProtectedStableGate(detail, context)) return "protected-polling";
     }
     return "absent";
   } catch {
@@ -228,9 +235,9 @@ async function main(): Promise<void> {
   const token = process.env.AW_INVENTORY_TOKEN ?? "";
   const currentRepository = process.env.GITHUB_REPOSITORY ?? "";
   const ref = process.env.GITHUB_REF ?? "";
-  if (!token || !currentRepository || ref !== "refs/heads/main") {
+  if (!token || !currentRepository || !isStableWorkflowRef({ GITHUB_REF: ref })) {
     throw new CliError(
-      "Security coverage audit requires the trusted main and an App read token.",
+      "Security coverage audit requires the trusted stable ref and an App read token.",
       77
     );
   }
@@ -245,7 +252,7 @@ async function main(): Promise<void> {
   };
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const inventory = await readInstallationInventory(reader);
-  const expectedContext = requiredMainCheck(
+  const expectedContext = requiredStableCheck(
     JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown
   );
   const bridges = new Map<string, "present" | "absent" | "protected-polling" | "unknown">();

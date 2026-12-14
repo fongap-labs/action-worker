@@ -1,12 +1,12 @@
 //! Rust implementation of the central task dispatch payload gate.
 //!
-//! Mirrors `scripts/validate-dispatch-payload.ts` and the repository-capability
-//! subset of `scripts/repository-policy.ts`. The TypeScript functions are the
-//! recorded authority; `tests/dispatch_payload_corpus.rs` proves parity.
+//! Validates and normalizes organization task dispatch payloads before any
+//! source credentials are admitted.
 
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use crate::{branch_name_for_role, branch_role};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
@@ -60,7 +60,7 @@ fn as_str(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str)
 }
 
-/// Mirrors `validateDispatch`.
+/// Validates the payload fields and the managed target branch role.
 pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationError> {
     let object = value
         .as_object()
@@ -165,10 +165,11 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
             64,
         ));
     }
-    let target_branch = as_str(object.get("target_branch")).unwrap_or("main");
-    if target_branch != "main" && target_branch != "dev" {
+    let default_branch = branch_name_for_role("stable").unwrap_or_default();
+    let target_branch = as_str(object.get("target_branch")).unwrap_or(&default_branch);
+    if !matches!(branch_role(target_branch), Some("stable" | "development")) {
         return Err(ValidationError::new(
-            "::error::Task target_branch must be main or dev.",
+            "::error::Task target_branch must use the stable or development role.",
             64,
         ));
     }
@@ -180,7 +181,7 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
     })
 }
 
-/// Mirrors `taskConcurrencyGroup`.
+/// Returns an opaque task key, separating development work from stable work.
 pub fn task_concurrency_group(
     repository: &str,
     project: &str,
@@ -194,14 +195,14 @@ pub fn task_concurrency_group(
             64,
         ));
     }
-    if target_branch != "main" && target_branch != "dev" {
+    if !matches!(branch_role(target_branch), Some("stable" | "development")) {
         return Err(ValidationError::new(
             "::error::Task concurrency target branch is invalid.",
             64,
         ));
     }
     let mut identity = vec![repository.to_lowercase(), project.to_string()];
-    if target_branch == "dev" {
+    if branch_role(target_branch) == Some("development") {
         identity.push(target_branch.to_string());
     }
     let encoded = serde_json::to_string(&identity).unwrap_or_default();
@@ -211,7 +212,7 @@ pub fn task_concurrency_group(
         .collect())
 }
 
-/// Mirrors `assertTaskExecutionAllowed`.
+/// Enforces the task execution mode policy before source credentials are admitted.
 pub fn assert_task_execution_allowed(
     policy: &Value,
     repository: &str,

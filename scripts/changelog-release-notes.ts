@@ -11,7 +11,6 @@ import {
   getJsonString,
   isGithubMissing,
 } from "./github-api.ts";
-import { ensureNoLegacyChangelogFragments } from "./lib/changelog-fragment-guard.ts";
 import { CliError } from "./runtime-command.ts";
 
 export type ReleasePolicy = {
@@ -139,11 +138,6 @@ export async function prepareReleaseNotes(options: ReleaseNotesOptions): Promise
     return releaseSectionBody(snapshot, releaseUrl);
   }
 
-  await ensureNoLegacyChangelogFragments(
-    `repos/${repository}/contents/changelog.d?ref=${encodeURIComponent(baseSha)}`,
-    token,
-    "Legacy changelog.d entries remain; move them to CHANGELOG.md before release."
-  );
   const previousTag = await lastStableTag(options);
   const previous = previousTag
     ? await readFileAt(repository, policy.changelog_file, previousTag, token)

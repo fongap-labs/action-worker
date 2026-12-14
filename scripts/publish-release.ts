@@ -12,12 +12,11 @@ import {
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
   assertMainPublicationBranch,
+  branchNameForRole,
+  branchRoleOf,
 } from "./branch-publication-policy.ts";
+import { gateContextsForRole, loadGateContract } from "./governance-gate-contract.ts";
 import { prepareReleaseNotes, type ReleasePolicy } from "./changelog-release-notes.ts";
-import {
-  assertExactMergedChangelogResume,
-  publishChangelogRelease,
-} from "./changelog-release-pr.ts";
 import { controlRepositoryOf, hasVerifiedCiEvidence } from "./ci-evidence.ts";
 import { requireStatusToken } from "./control-token.ts";
 import {
@@ -37,12 +36,6 @@ import { takeProtectionReadToken, withProtectionReads } from "./protection-read-
 import { dispatchAndWaitForNpm } from "./release-npm-dispatch.ts";
 import { selectPreTagNpmAsset, verifyPublishedNpmBeforeTag } from "./release-npm-gate.ts";
 import { assertMatchingPublishedRelease } from "./release-published-replay.ts";
-import {
-  parseTwoPhaseReleasePolicy,
-  selectReleasePhase,
-  selectVerifiedReleaseNotes,
-  type TwoPhaseReleasePolicy,
-} from "./release-two-phase-mode.ts";
 import { readRepositoryPolicyText } from "./repository-policy.ts";
 import {
   appendLines,
@@ -60,7 +53,7 @@ export { sha256File };
 type ReleaseRequest = {
   source_repository: string;
   source_sha: string;
-  source_branch?: "main" | "dev" | "next";
+  source_branch?: string;
   artifact_repository: string;
   artifact_run_id: number;
   artifact_name: string;
@@ -273,18 +266,6 @@ async function readReleasePolicy(): Promise<ReleasePolicy> {
   };
 }
 
-async function readTwoPhaseStagingPolicy(): Promise<TwoPhaseReleasePolicy> {
-  const value = await readJson(
-    join(
-      dirname(fileURLToPath(import.meta.url)),
-      "..",
-      "policies",
-      "release-two-phase-staging.json"
-    )
-  );
-  return parseTwoPhaseReleasePolicy(value);
-}
-
 // Only an unpublished draft is ever rolled back: no tag exists until the Release is published.
 /**
  * A publication PATCH may have succeeded even if its response was lost.
@@ -405,11 +386,12 @@ async function main(): Promise<void> {
 
   await validateRequest(requestPath);
   const request = asRequest(await readJson(requestPath));
-  const isBeta = request.source_branch === "dev" || request.source_branch === "next";
+  const sourceBranch = request.source_branch ?? branchNameForRole("stable");
+  const isBeta = branchRoleOf(sourceBranch) === "beta";
   const releaseWriteToken = process.env.AW_RELEASE_WRITE_API_TOKEN ?? "";
   if (!releaseWriteToken)
     throw new CliError("Scoped release writer is required; no PAT fallback.", 77);
-  if (isBeta && (process.env.AW_NPM_DISPATCH_TOKEN || process.env.AW_RELEASE_PR_WRITE_API_TOKEN)) {
+  if (isBeta && process.env.AW_NPM_DISPATCH_TOKEN) {
     throw new CliError("Beta release cannot receive formal-only publication capabilities.", 77);
   }
   const sourceRepository = request.source_repository;
@@ -430,9 +412,9 @@ async function main(): Promise<void> {
   const sourceRepoJson = await getGithubJson(`repos/${sourceRepository}`, controlToken);
   const defaultBranch = getJsonString(sourceRepoJson, "default_branch");
   assertMainPublicationBranch(defaultBranch);
-  const sourceBranch = isBeta ? request.source_branch! : defaultBranch;
+  const publicationBranch = isBeta ? sourceBranch : defaultBranch;
   const defaultCommit = await getGithubJson(
-    `repos/${sourceRepository}/commits/${sourceBranch}`,
+    `repos/${sourceRepository}/commits/${publicationBranch}`,
     controlToken
   );
   const defaultSha = getJsonString(defaultCommit, "sha");
@@ -448,21 +430,23 @@ async function main(): Promise<void> {
   );
   const betaPolicy = isBeta ? readBetaReleasePolicy() : undefined;
   const betaRepositoryPolicy = isBeta ? JSON.parse(readRepositoryPolicyText()) : undefined;
-  const writePr = isBeta
-    ? await verifyBetaReleaseSource(
-        sourceReader,
-        sourceRepository,
-        sourceSha,
-        controlRepository,
-        betaPolicy,
-        betaRepositoryPolicy,
-        approvedTarget
-      )
-    : (await assertTrustedMainWrite(sourceReader, sourceRepository, sourceSha, true)).pr_number;
-  const writeEvidence = isBeta
-    ? `Dev Write Guard: success via PR #${writePr}`
-    : `Main Write Guard: success via PR #${writePr}`;
-  const ciEvidence = `${isBeta ? "Dev" : "Central"} CI Evidence: success`;
+  let writeEvidence: string;
+  if (isBeta) {
+    await verifyBetaReleaseSource(
+      sourceReader,
+      sourceRepository,
+      sourceSha,
+      controlRepository,
+      betaPolicy,
+      betaRepositoryPolicy,
+      approvedTarget
+    );
+    writeEvidence = "Beta branch CI evidence: verified";
+  } else {
+    const mainWrite = await assertTrustedMainWrite(sourceReader, sourceRepository, sourceSha, true);
+    writeEvidence = `Main Write Guard: success via PR #${mainWrite.pr_number}`;
+  }
+  const ciEvidence = `${gateContextsForRole(loadGateContract(), isBeta ? "beta" : "stable").ci_evidence}: success`;
 
   const runJson = await waitForCompletedRun(artifactRepository, artifactRunId, controlToken);
   const runRepository = isJsonRecord(runJson) ? getJsonString(runJson.repository, "full_name") : "";
@@ -656,7 +640,7 @@ async function main(): Promise<void> {
         artifactRunId,
         requestId,
         isPrerelease,
-        ...(isBeta ? { sourceBranch: sourceBranch as "dev" | "next" } : {}),
+        ...(isBeta ? { sourceBranch } : {}),
         assets: manifest.assets,
       });
       if (preTagNpmAsset) {
@@ -695,89 +679,20 @@ async function main(): Promise<void> {
       );
     }
 
-    // The actual production workflow intentionally has no two-phase opt-in
-    // variable or PR write token. Only a separately approved staging target
-    // can activate the changelog PR -> signed gate -> Main Write Guard path.
-    const phase = selectReleasePhase(
-      {
-        mode: process.env.AW_RELEASE_TWO_PHASE_MODE,
-        targetRepository,
-        prToken: process.env.AW_RELEASE_PR_WRITE_API_TOKEN,
-        statusToken: process.env.AW_RELEASE_PR_STATUS_API_TOKEN,
-      },
-      await readTwoPhaseStagingPolicy()
-    );
-    if (
-      isBeta &&
-      (phase.kind !== "read-only" ||
-        (targetRepository === sourceRepository && targetSha !== sourceSha))
-    ) {
+    if (isBeta && targetRepository === sourceRepository && targetSha !== sourceSha) {
       throw new CliError(
-        "Beta publication must preserve its exact source and cannot stage a changelog.",
+        "Beta publication must preserve its exact source revision.",
         75
       );
     }
-    if (
-      phase.kind === "staging" &&
-      sourceRepository === targetRepository &&
-      (defaultSha !== targetSha || defaultBranch !== targetBranch)
-    ) {
-      throw new CliError(
-        "::error::Staging source/target default branch moved during release validation.",
-        65
-      );
-    }
-    if (
-      phase.kind === "staging" &&
-      sourceRepository === targetRepository &&
-      sourceSha !== defaultSha &&
-      manifest.changelog_entries === undefined
-    ) {
-      // A previous, protected stage-one squash merge is the ONLY permitted
-      // reason for a same-repository unscoped Release source to go stale.
-      // This proof is read-only and precedes all staging PR/Release writes.
-      await assertExactMergedChangelogResume({
-        repository: targetRepository,
-        defaultBranch: targetBranch,
-        sourceSha,
-        mergeSha: targetSha,
-        tag,
-        version: manifest.version,
-        releaseUrl: `https://github.com/${targetRepository}/releases/tag/${tag}`,
-        policy: await readReleasePolicy(),
-        token: phase.prToken,
-      });
-    } else {
-      await assertSourceCurrent(sourceRepository, sourceSha, defaultSha, manifest, controlToken);
-    }
+    await assertSourceCurrent(sourceRepository, sourceSha, defaultSha, manifest, controlToken);
     if (targetRepository !== sourceRepository || (!isBeta && targetSha !== sourceSha)) {
       await assertTrustedMainWrite(sourceReader, targetRepository, targetSha, true);
     }
-    let releaseSha = targetSha;
-    let stagedNotes: string | undefined;
+    const releaseSha = targetSha;
     const releaseTagUrl = `https://github.com/${targetRepository}/releases/tag/${tag}`;
-    if (phase.kind === "staging") {
-      const staged = await publishChangelogRelease({
-        repository: targetRepository,
-        defaultBranch: targetBranch,
-        baseSha: targetSha,
-        tag,
-        version: manifest.version,
-        date: new Date().toISOString().slice(0, 10),
-        releaseUrl: releaseTagUrl,
-        policy: await readReleasePolicy(),
-        token: phase.prToken,
-        statusToken: phase.statusToken,
-        entries: manifest.changelog_entries,
-        timeoutMinutes: phase.timeoutMinutes,
-      });
-      releaseSha = staged.mergeSha;
-      stagedNotes = staged.notes;
-    }
-    // The signed manifest cannot replace notes from the governed staging merge.
-    const verifiedNotes = selectVerifiedReleaseNotes(phase, manifest.release_notes, stagedNotes);
     const releaseNotes =
-      verifiedNotes ||
+      manifest.release_notes ||
       (await prepareReleaseNotes({
         repository: targetRepository,
         baseSha: targetSha,

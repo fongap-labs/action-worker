@@ -2,6 +2,7 @@ import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -14,10 +15,10 @@ export function classifyPrMergeability(
   prNumber: number,
   headSha: string,
   baseSha: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): MergePreflightResult {
   if (
-    !["main", "dev", "next"].includes(targetBranch) ||
+    !branchRoleOf(targetBranch) ||
     !repositoryPattern.test(repository) ||
     !Number.isSafeInteger(prNumber) ||
     prNumber < 1 ||
@@ -58,7 +59,7 @@ export function classifyPrMergeability(
     return "retry";
   }
   if (pull.mergeable_state === "behind") {
-    if (targetBranch === "dev" || targetBranch === "next") {
+    if (branchRoleOf(targetBranch) !== "stable") {
       throw new CliError(
         `${targetBranch} PR cannot be automatically refreshed; revalidate within its own task branch.`,
         75
@@ -92,7 +93,7 @@ async function main(): Promise<void> {
       prNumber,
       headSha,
       baseSha,
-      process.env.AW_PR_TARGET_BRANCH ?? "main"
+      process.env.AW_PR_TARGET_BRANCH ?? branchNameForRole("stable")
     );
     if (outcome === "ready") {
       console.log("PR mergeability preflight passed for the current head and base.");

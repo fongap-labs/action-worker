@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { managedRepositoryRulesets } from "../scripts/apply-repository-settings.ts";
 import { resolveBranchSourceSha } from "../scripts/authorize-branch-operation.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import {
   bootstrapApprovalComment,
   DevBootstrapPendingError,
@@ -19,10 +21,18 @@ const control = "fongap-labs/action-worker";
 const sha = "a".repeat(40);
 const now = Date.parse("2026-11-25T12:00:00Z");
 const prefix = `repos/${repository}`;
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
   rulesets: Array<Record<string, unknown>>;
 };
-const closed = policy.rulesets.find((rule) => rule.name === "Protect Dev Branch");
+const closed = managedRepositoryRulesets(
+  policy,
+  repository,
+  control,
+  false,
+  { [repository]: ["pr"] }
+).find((rule) => rule.branch_role === "development");
 
 test("development initialization needs exact locked rules and explicit immutable approval", () => {
   assert.equal(isClosedDevProtection(closed), true);
@@ -32,7 +42,7 @@ test("development initialization needs exact locked rules and explicit immutable
     bootstrapApprovalComment(repository, sha, 42, 1),
     `approve-dev-init 42/1 ${repository} ${sha}`
   );
-  assert.throws(() => bootstrapApprovalComment(repository, "main", 42, 1));
+  assert.throws(() => bootstrapApprovalComment(repository, "not-a-sha", 42, 1));
 });
 
 test("unsigned, expired and changed bootstrap evidence cannot establish dev trust", async () => {
@@ -49,7 +59,7 @@ test("unsigned, expired and changed bootstrap evidence cannot establish dev trus
       {
         id: 42,
         repository: { full_name: control },
-        head_branch: "main",
+        head_branch: stableBranch,
         path: ".github/workflows/authorize-branch-transfer.yml",
         status: "completed",
         conclusion: "success",
@@ -57,11 +67,11 @@ test("unsigned, expired and changed bootstrap evidence cannot establish dev trus
         updated_at: "2026-11-25T11:01:00Z",
       },
     ],
-    [prefix, { full_name: repository, private: false, default_branch: "main" }],
+    [prefix, { full_name: repository, private: false, default_branch: stableBranch }],
     [`${prefix}/rulesets?includes_parents=false&per_page=100`, [{ ...closed, id: 12 }]],
     [`${prefix}/rulesets/12?includes_parents=false`, closed],
-    [`${prefix}/branches/main`, { commit: { sha: "b".repeat(40) } }],
-    [`${prefix}/branches/dev`, { commit: { sha } }],
+    [`${prefix}/branches/${stableBranch}`, { commit: { sha: "b".repeat(40) } }],
+    [`${prefix}/branches/${developmentBranch}`, { commit: { sha } }],
     [`${prefix}/compare/${sha}...${"b".repeat(40)}`, { status: "diverged" }],
   ]);
   const reader = {
@@ -107,7 +117,7 @@ test("the signed receipt of a running manual initialization defers the dev audit
       return {
         id: 42,
         repository: { full_name: control },
-        head_branch: "main",
+        head_branch: stableBranch,
         path: ".github/workflows/authorize-branch-transfer.yml",
         event: "workflow_dispatch",
         run_attempt: 1,
@@ -124,7 +134,7 @@ test("the signed receipt of a running manual initialization defers the dev audit
 test("existing dev adoption locks the same main SHA and never accepts a PR identity", async () => {
   const reader = {
     async get(path: string): Promise<unknown> {
-      assert.equal(path, `${prefix}/branches/main`);
+      assert.equal(path, `${prefix}/branches/${stableBranch}`);
       return { commit: { sha } };
     },
   };
@@ -135,11 +145,11 @@ test("existing dev adoption locks the same main SHA and never accepts a PR ident
 
 test("existing dev adoption cannot move a divergent baseline or use a bypassed rule", async () => {
   const responses = new Map<string, unknown>([
-    [prefix, { full_name: repository, private: false, default_branch: "main" }],
+    [prefix, { full_name: repository, private: false, default_branch: stableBranch }],
     [`${prefix}/rulesets?includes_parents=false&per_page=100`, [{ ...closed, id: 12 }]],
     [`${prefix}/rulesets/12?includes_parents=false`, closed],
-    [`${prefix}/branches/main`, { commit: { sha } }],
-    [`${prefix}/branches/dev`, { commit: { sha: "b".repeat(40) } }],
+    [`${prefix}/branches/${stableBranch}`, { commit: { sha } }],
+    [`${prefix}/branches/${developmentBranch}`, { commit: { sha: "b".repeat(40) } }],
   ]);
   const reader = {
     async get(path: string): Promise<unknown> {
@@ -151,7 +161,7 @@ test("existing dev adoption cannot move a divergent baseline or use a bypassed r
     verifyBootstrapSource(reader, repository, sha, control, true),
     /branch identity changed/
   );
-  responses.set(`${prefix}/branches/dev`, { commit: { sha } });
+  responses.set(`${prefix}/branches/${developmentBranch}`, { commit: { sha } });
   responses.set(`${prefix}/rulesets/12?includes_parents=false`, {
     ...closed,
     bypass_actors: [{ actor_id: 1 }],
@@ -195,11 +205,11 @@ test("automatic adoption verifies the same protected trusted main, never writes 
     created_at: "2026-11-25T11:00:00Z",
   };
   const responses = new Map<string, unknown>([
-    [prefix, { full_name: repository, private: false, default_branch: "main" }],
+    [prefix, { full_name: repository, private: false, default_branch: stableBranch }],
     [`${prefix}/rulesets?includes_parents=false&per_page=100`, [{ ...closed, id: 12 }]],
     [`${prefix}/rulesets/12?includes_parents=false`, closed],
-    [`${prefix}/branches/main`, { commit: { sha } }],
-    [`${prefix}/branches/dev`, { commit: { sha } }],
+    [`${prefix}/branches/${stableBranch}`, { commit: { sha } }],
+    [`${prefix}/branches/${developmentBranch}`, { commit: { sha } }],
     [`${prefix}/issues?state=open&per_page=100&page=1`, []],
     [
       `${prefix}/commits/${sha}/status`,
@@ -210,7 +220,7 @@ test("automatic adoption verifies the same protected trusted main, never writes 
       {
         id: 42,
         repository: { full_name: control },
-        head_branch: "main",
+        head_branch: stableBranch,
         path: ".github/workflows/intake.yml",
         status: "completed",
         conclusion: "success",
@@ -228,9 +238,9 @@ test("automatic adoption verifies the same protected trusted main, never writes 
   const adopt = () =>
     verifyAutomaticDevAdoption(reader, repository, sha, { statuses: [] }, control);
   assert.equal(await adopt(), `init-v1=${sha}`);
-  responses.set(`${prefix}/branches/main`, { commit: { sha: "b".repeat(40) } });
+  responses.set(`${prefix}/branches/${stableBranch}`, { commit: { sha: "b".repeat(40) } });
   assert.equal(await adopt(), undefined);
-  responses.set(`${prefix}/branches/main`, { commit: { sha } });
+  responses.set(`${prefix}/branches/${stableBranch}`, { commit: { sha } });
   responses.set(`${prefix}/issues?state=open&per_page=100&page=1`, [
     { number: 614, title: "Dev write incident: example", author_association: "OWNER" },
   ]);
@@ -248,11 +258,11 @@ test("controller bootstrap requires closed protection and trusted main, not auto
     created_at: "2026-11-25T11:00:00Z",
   };
   const responses = new Map<string, unknown>([
-    [path, { full_name: control, private: false, default_branch: "main" }],
+    [path, { full_name: control, private: false, default_branch: stableBranch }],
     [`${path}/rulesets?includes_parents=false&per_page=100`, [{ ...closed, id: 12 }]],
     [`${path}/rulesets/12?includes_parents=false`, closed],
-    [`${path}/branches/main`, { commit: { sha } }],
-    [`${path}/branches/dev`, { commit: { sha } }],
+    [`${path}/branches/${stableBranch}`, { commit: { sha } }],
+    [`${path}/branches/${developmentBranch}`, { commit: { sha } }],
     [`${path}/issues?state=open&per_page=100&page=1`, []],
     [`${path}/commits/${sha}/status`, attestFixtureStatuses({ statuses: [status] }, control, sha)],
     [
@@ -260,7 +270,7 @@ test("controller bootstrap requires closed protection and trusted main, not auto
       {
         id: 42,
         repository: { full_name: control },
-        head_branch: "main",
+        head_branch: stableBranch,
         path: ".github/workflows/intake.yml",
         status: "completed",
         conclusion: "success",
@@ -315,7 +325,7 @@ test("completed manual authorization survives a later legitimate main advance", 
   const run = (id: number, path: string) => ({
     id,
     repository: { full_name: control },
-    head_branch: "main",
+    head_branch: stableBranch,
     path,
     status: "completed",
     conclusion: "success",
@@ -344,11 +354,11 @@ test("completed manual authorization survives a later legitimate main advance", 
     merge_base_commit: { sha },
   };
   const responses = new Map<string, unknown>([
-    [prefix, { full_name: repository, private: false, default_branch: "main" }],
+    [prefix, { full_name: repository, private: false, default_branch: stableBranch }],
     [`${prefix}/rulesets?includes_parents=false&per_page=100`, [{ ...closed, id: 12 }]],
     [`${prefix}/rulesets/12?includes_parents=false`, closed],
-    [`${prefix}/branches/main`, { commit: { sha: mainSha } }],
-    [`${prefix}/branches/dev`, { commit: { sha } }],
+    [`${prefix}/branches/${stableBranch}`, { commit: { sha: mainSha } }],
+    [`${prefix}/branches/${developmentBranch}`, { commit: { sha } }],
     [`${prefix}/issues?state=open&per_page=100&page=1`, []],
     [`${prefix}/commits/${sha}/status`, statuses],
     [comparePath, comparison],
@@ -377,6 +387,6 @@ test("completed manual authorization survives a later legitimate main advance", 
   responses.set(comparePath, { ...comparison, merge_base_commit: { sha: mainSha } });
   await assert.rejects(audit(), /branch identity changed/);
   responses.set(comparePath, comparison);
-  responses.set(`${prefix}/branches/dev`, { commit: { sha: mainSha } });
+  responses.set(`${prefix}/branches/${developmentBranch}`, { commit: { sha: mainSha } });
   await assert.rejects(audit(), /branch identity changed/);
 });

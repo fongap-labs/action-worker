@@ -1,3 +1,4 @@
+import { branchNameForRole, isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
@@ -33,8 +34,8 @@ export function selectBridgeCandidates(
     }
     seen.add(item.full_name);
     if (item.full_name === control || item.archived || item.disabled) continue;
-    // The approved bridge listens to main pushes; do not claim non-main coverage.
-    if (item.default_branch !== "main") {
+    // The approved bridge listens to the repository's stable branch; do not claim other coverage.
+    if (item.default_branch !== branchNameForRole("stable")) {
       throw new CliError("Central CI inventory has an unsupported default branch.", 77);
     }
     targets.push({ repository: item.full_name, default_branch: item.default_branch });
@@ -47,7 +48,7 @@ async function hasPendingBridgePullRequest(
   repository: string
 ): Promise<boolean> {
   const pulls = await reader.get(
-    "repos/" + repository + "/pulls?state=open&base=main&per_page=100"
+    "repos/" + repository + "/pulls?state=open&base=" + branchNameForRole("stable") + "&per_page=100"
   );
   if (!Array.isArray(pulls) || pulls.length >= 100) {
     throw new CliError("Central CI pending PR inventory is incomplete.", 77);
@@ -77,14 +78,15 @@ async function hasInitializedMain(
   repository: string
 ): Promise<boolean> {
   try {
-    const ref = await reader.get("repos/" + repository + "/git/ref/heads/main");
+    const stableBranch = branchNameForRole("stable");
+    const ref = await reader.get("repos/" + repository + "/git/ref/heads/" + stableBranch);
     if (
       !isJsonRecord(ref) ||
       !isJsonRecord(ref.object) ||
       typeof ref.object.sha !== "string" ||
       !/^[a-f0-9]{40}$/.test(ref.object.sha)
     ) {
-      throw new CliError("Central CI main reference is invalid.", 77);
+      throw new CliError("Central CI stable reference is invalid.", 77);
     }
     return true;
   } catch (error) {
@@ -93,7 +95,7 @@ async function hasInitializedMain(
     if (
       !isJsonRecord(metadata) ||
       metadata.full_name !== repository ||
-      metadata.default_branch !== "main" ||
+      metadata.default_branch !== branchNameForRole("stable") ||
       metadata.size !== 0 ||
       metadata.archived !== false
     ) {
@@ -113,7 +115,7 @@ export async function missingBridges(
   for (const candidate of candidates) {
     try {
       const response = await reader.get(
-        "repos/" + candidate.repository + "/contents/" + bridgePath + "?ref=main"
+        "repos/" + candidate.repository + "/contents/" + bridgePath + "?ref=" + encodeURIComponent(candidate.default_branch)
       );
       if (!isJsonRecord(response) || response.type !== "file") {
         throw new CliError("Central CI bridge metadata is invalid.", 65);
@@ -188,7 +190,7 @@ async function existingOnboarding(
   const repository = target.repository;
   const query = encodeURIComponent("fongap-labs:" + branchName);
   const response = await reader.get(
-    "repos/" + repository + "/pulls?state=open&head=" + query + "&base=main&per_page=100"
+    "repos/" + repository + "/pulls?state=open&head=" + query + "&base=" + encodeURIComponent(target.default_branch) + "&per_page=100"
   );
   if (!Array.isArray(response) || response.length > 1) {
     throw new CliError("Central CI onboarding pull request inventory is ambiguous.", 77);
@@ -250,7 +252,7 @@ async function createBridgePullRequest(
     throw new CliError("Central CI target default branch cannot be verified.", 77);
   }
 
-  // Resume only a previously created empty branch at the exact current main SHA.
+  // Resume only a previously created empty branch at the exact current stable SHA.
   // Never overwrite a branch containing edits, and never force-push.
   let hasExistingBranch = false;
   try {
@@ -299,11 +301,11 @@ async function main(): Promise<void> {
   const token = process.env.AW_INVENTORY_TOKEN ?? "";
   if (
     process.env.GITHUB_REPOSITORY !== controlRepository ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     !token ||
     !["plan", "apply"].includes(mode)
   ) {
-    throw new CliError("Central CI enrollment requires trusted main and a read token.", 77);
+    throw new CliError("Central CI enrollment requires trusted stable workflow and a read token.", 77);
   }
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const inventory = await readInstallationInventory(reader);

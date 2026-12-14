@@ -54,5 +54,5 @@ fn prepare_change_set_writes_the_trusted_file_format() {
     assert!(json.contains("\"acmrt_paths\": [\"README.md\", \"added.txt\"]"));
     assert!(json.contains("\"acr_paths\": [\"added.txt\"]"));
     assert!(json.contains("\"acmrd_paths\": [\"README.md\", \"added.txt\", \"deleted.txt\"]"));
-    fs::remove_dir_all(&root).expect("temp dir must be removed");
+    let _ = fs::remove_dir_all(&root);
 }

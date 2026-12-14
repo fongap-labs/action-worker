@@ -551,7 +551,7 @@ pub fn parse_dependency_policy(value: &Value, organization: &str) -> Result<Depe
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
             || !repository.starts_with(&format!("{organization}/"))
-            || !matches!(string(fields.get("branch")), Some("main" | "dev" | "next"))
+            || !string(fields.get("branch")).is_some_and(crate::is_active_branch)
             || string(fields.get("dependency")).is_none()
             || catalog
                 .get(string(fields.get("dependency")).expect("dependency"))

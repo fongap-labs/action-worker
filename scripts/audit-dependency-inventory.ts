@@ -22,10 +22,11 @@ import {
 } from "./plan-dependency-remediation.ts";
 import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 import { type InventoryRepo, readInstallationInventory } from "./security-coverage-audit.ts";
 
 type Reader = Pick<GithubReader, "get">;
-type Branch = "main" | "dev";
+type Branch = string;
 type Declaration = { key: string; version: string };
 type Observation = {
   branch: Branch;
@@ -222,7 +223,7 @@ export async function inspectRef(
       reader.get(path)
     );
     if (ref === undefined) {
-      if (branch === "dev") result.state = "absent";
+      if (branchRoleOf(branch) === "development") result.state = "absent";
       return result;
     }
     if (!isJsonRecord(ref) || ref.name !== branch || !isJsonRecord(ref.commit)) return result;
@@ -361,7 +362,10 @@ export async function inventoryDependencies(
       continue;
     }
     if (repo.private) privateRepositories++;
-    for (const branch of ["main", "dev"] as const) {
+    for (const branch of [
+      branchNameForRole("stable"),
+      branchNameForRole("development"),
+    ]) {
       const result = await inspectRef(reader, repo.full_name, branch);
       if (result.state === "incomplete") incomplete++;
       if (result.state === "scanned") {

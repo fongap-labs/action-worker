@@ -13,9 +13,8 @@ on:
         type: string
       target_branch:
         description: Validated target branch for branch-sensitive CI operations
-        required: false
+        required: true
         type: string
-        default: main
       shard:
         description: Manifest-declared Linux shard; all runs every phase
         required: false
@@ -462,7 +461,7 @@ jobs:
           fi
           echo "Trusted overlay pack passed."
 
-      - name: Verify public npm main cache seed
+      - name: Verify public npm stable cache seed
         id: public_npm_cache_seed
         if: success() && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.public_npm_cache_key.outputs.key != '' && steps.public_npm_cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -476,9 +475,10 @@ jobs:
           [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 0
           [[ "$(git -C target rev-parse HEAD)" == "$EXPECTED_HEAD_SHA" ]] || exit 0
           git -C target diff --quiet HEAD -- package-lock.json || exit 0
-          remote="$(git -c credential.helper= ls-remote --exit-code "https://github.com/$TARGET_REPOSITORY.git" refs/heads/main)"
-          read -r actual ref extra <<< "$remote"
-          [[ "$actual" == "$EXPECTED_HEAD_SHA" && "$ref" == refs/heads/main && -z "$extra" ]] || exit 0
+          mapfile -t remote < <(git -c credential.helper= ls-remote --symref --exit-code "https://github.com/$TARGET_REPOSITORY.git" HEAD)
+          [[ "${#remote[@]}" == 2 ]] || exit 0
+          [[ "${remote[0]}" =~ ^ref:\ refs/heads/[A-Za-z0-9._/-]+\ HEAD$ ]] || exit 0
+          [[ "${remote[1]}" == "$EXPECTED_HEAD_SHA\ HEAD" ]] || exit 0
           [[ -d "$RUNNER_TEMP/public-npm-cache/_cacache" && ! -L "$RUNNER_TEMP/public-npm-cache/_cacache" ]] || exit 0
           echo "eligible=true" >> "$GITHUB_OUTPUT"
 
@@ -490,7 +490,7 @@ jobs:
           path: ${{ runner.temp }}/public-npm-cache/_cacache
           key: ${{ steps.public_npm_cache_key.outputs.key }}
 
-      - name: Verify public pnpm main cache seed
+      - name: Verify public pnpm stable cache seed
         id: public_pnpm_seed
         if: success() && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.public_pnpm_key.outputs.key != '' && steps.public_pnpm_cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -504,9 +504,10 @@ jobs:
           [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 0
           [[ "$(git -C target rev-parse HEAD)" == "$EXPECTED_HEAD_SHA" ]] || exit 0
           git -C target diff --quiet HEAD -- pnpm-lock.yaml pnpm-workspace.yaml || exit 0
-          remote="$(git -c credential.helper= ls-remote --exit-code "https://github.com/$TARGET_REPOSITORY.git" refs/heads/main)"
-          read -r actual ref extra <<< "$remote"
-          [[ "$actual" == "$EXPECTED_HEAD_SHA" && "$ref" == refs/heads/main && -z "$extra" ]] || exit 0
+          mapfile -t remote < <(git -c credential.helper= ls-remote --symref --exit-code "https://github.com/$TARGET_REPOSITORY.git" HEAD)
+          [[ "${#remote[@]}" == 2 ]] || exit 0
+          [[ "${remote[0]}" =~ ^ref:\ refs/heads/[A-Za-z0-9._/-]+\ HEAD$ ]] || exit 0
+          [[ "${remote[1]}" == "$EXPECTED_HEAD_SHA\ HEAD" ]] || exit 0
           [[ -d "$RUNNER_TEMP/public-pnpm-store" && ! -L "$RUNNER_TEMP/public-pnpm-store" ]] || exit 0
           echo "eligible=true" >> "$GITHUB_OUTPUT"
 
@@ -662,7 +663,7 @@ jobs:
         run: node aw/scripts/prepare-test-pack.ts "${{ github.workspace }}/aw" "${{ github.workspace }}/ci-control/.github/test-pack.json"
 
       # Only restore the package store. repository_dispatch runs on control main,
-      # so target PR code must NEVER write a shared main-scoped cache.
+      # so target PR code must NEVER write a shared default-branch cache.
       # No node_modules, build outputs, credentials or CI evidence is cached.
       - name: Restore Delta Windows pnpm store
         id: delta_pnpm_cache
@@ -795,12 +796,12 @@ jobs:
 
           Write-Host "Central Windows CI passed for $env:TARGET_REPOSITORY."
 
-      # repository_dispatch runs under Action Worker main, not Delta main.
+      # repository_dispatch runs under Action Worker stable, not the target repository.
       # A non-PR dispatch is insufficient proof of the target's default branch.
-      # Validate the actual checked-out SHA against live Delta main just before
+      # Validate the actual checked-out SHA against the target's live default branch just before
       # attempting to seed a shared cache; target PRs are always read-only.
-      - name: Verify current Delta main cache seed
-        id: delta_main_cache_seed
+      - name: Verify current Delta stable cache seed
+        id: delta_stable_cache_seed
         if: success() && inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && steps.runtime.outputs.requires_pnpm == 'true' && inputs.pr_number == '0' && steps.delta_pnpm_cache.outputs.cache-hit != 'true'
         continue-on-error: true
         shell: pwsh
@@ -815,16 +816,17 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $checkout -cne $expected) { exit 0 }
 
           # Only a public fixed GitHub remote; no credentials or target-provided URL.
-          $remote = @( & git -c credential.helper= ls-remote https://github.com/fongap-labs/delta.git refs/heads/main 2>$null )
-          if ($LASTEXITCODE -ne 0 -or $remote.Count -ne 1) { exit 0 }
-          $match = [regex]::Match([string]$remote[0], '^([0-9a-f]{40})\s+refs/heads/main$')
-          if (-not $match.Success -or $match.Groups[1].Value -cne $expected) { exit 0 }
+          $remote = @( & git -c credential.helper= ls-remote --symref https://github.com/fongap-labs/delta.git HEAD 2>$null )
+          if ($LASTEXITCODE -ne 0 -or $remote.Count -ne 2) { exit 0 }
+          $branch = [regex]::Match([string]$remote[0], '^ref: refs/heads/[A-Za-z0-9._/-]+\s+HEAD$')
+          $head = [regex]::Match([string]$remote[1], '^([0-9a-f]{40})\s+HEAD$')
+          if (-not $branch.Success -or -not $head.Success -or $head.Groups[1].Value -cne $expected) { exit 0 }
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'eligible=true'
 
-      # Only a verified, current public Delta main run may write this cache.
+      # Only a verified, current public Delta default branch run may write this cache.
       # CI success and the frozen install never depend on the cache being present.
-      - name: Save verified Delta main pnpm store
-        if: success() && inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.delta_main_cache_seed.outputs.eligible == 'true' && steps.delta_pnpm_cache.outputs.cache-hit != 'true'
+      - name: Save verified Delta stable pnpm store
+        if: success() && inputs.repository == 'fongap-labs/delta' && inputs.is_private == 'false' && inputs.pr_number == '0' && steps.delta_stable_cache_seed.outputs.eligible == 'true' && steps.delta_pnpm_cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

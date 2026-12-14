@@ -29,6 +29,7 @@ import {
   shouldCreateIncident,
 } from "./main-write-incidents.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
@@ -159,13 +160,14 @@ export async function auditRepositoryMain(
 }> {
   const repositoryValue = await reader.get(`repos/${repository}`);
   const defaultBranch = getJsonString(repositoryValue, "default_branch");
-  if (defaultBranch !== "main") {
+  const stableBranch = branchNameForRole("stable");
+  if (defaultBranch !== stableBranch) {
     throw new CliError(
       `::error::Managed repository default branch must be main: ${repository}.`,
       65
     );
   }
-  const mainCommit = await reader.get(`repos/${repository}/commits/main`);
+  const mainCommit = await reader.get(`repos/${repository}/commits/${stableBranch}`);
   const mainSha = getJsonString(mainCommit, "sha");
   if (!shaPattern.test(mainSha)) {
     throw new CliError(`::error::Managed repository main SHA is invalid: ${repository}.`, 65);

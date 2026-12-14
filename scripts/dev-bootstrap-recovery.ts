@@ -12,6 +12,7 @@ import {
   verifyBootstrapSource,
 } from "./dev-bootstrap-authorization.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { ProtectionReadError } from "./protection-read-scope.ts";
 import {
   latestAttestedStatus,
@@ -68,7 +69,7 @@ export async function recoverInterruptedDevBootstrap(
     getJsonNumber(run, "id") !== runId ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
     run.path !== branchAuthorizationWorkflow ||
-    run.head_branch !== "main" ||
+    run.head_branch !== branchNameForRole("stable") ||
     run.event !== "workflow_dispatch" ||
     run.run_attempt !== 1 ||
     run.status !== "completed" ||
@@ -142,7 +143,7 @@ export async function recoverInterruptedDevBootstrap(
   const listPath = `${prefix}?includes_parents=false&per_page=100`;
   const listed = await reader.get(listPath);
   if (!Array.isArray(listed)) return undefined;
-  const closed = listed.filter((rule) => getJsonString(rule, "name") === "Protect Dev Branch");
+  const closed = listed.filter((rule) => getJsonString(rule, "name") === "Protect Development Branch");
   const guards = listed.filter((rule) => getJsonString(rule, "name") === temporaryDevGuardName);
   const closedId = getJsonNumber(closed[0], "id");
   const guardId = getJsonNumber(guards[0], "id");

@@ -65,7 +65,6 @@ test("job error text distinguishes temporary faults from permanent blockers", ()
     ],
     ["AssertionError: expected 2 to equal 3", "source_test", "do_not_retry"],
     ["central-ci: phase=biome status=failed exit=1", "source_test", "do_not_retry"],
-    ["Engineering identifiers and comments must use English.", "source_test", "do_not_retry"],
     ["Secret scanning security gate failed", "security_gate", "do_not_retry"],
     ["Task expired because the head SHA was superseded", "stale_task", "do_not_retry"],
     ["Unexpected gateway response", "unknown", "unknown"],

@@ -5,7 +5,6 @@ name: 自动 · 状态清理
 # Actions sidebar lists only workflows that exist.
 on:
   push:
-    branches: [main]
     paths:
       - .github/workflows/prune-stale-state.yml
       - scripts/prune-stale-branches.ts
@@ -32,7 +31,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: ${{ github.event_name != 'schedule' || github.event.schedule == '31 5 * * *' }}
+    if: (github.event_name == 'schedule' && github.event.schedule == '31 5 * * *') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -75,7 +74,7 @@ jobs:
 
   runs:
     name: Prune runs of removed workflows
-    if: ${{ github.event_name != 'schedule' || github.event.schedule == '31 5 * * *' }}
+    if: (github.event_name == 'schedule' && github.event.schedule == '31 5 * * *') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Deleting runs of this repository needs actions: write; no central secret is used.
@@ -106,7 +105,7 @@ jobs:
   deployments:
     name: Prune non-production Deployment history
     # Every half-hour schedule prunes a bounded batch; push events never prune history.
-    if: ${{ github.event_name == 'schedule' && github.event.schedule == '17,47 * * * *' }}
+    if: (github.event_name == 'schedule' && github.event.schedule == '17,47 * * * *') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

@@ -115,7 +115,7 @@ export async function verifyRepairPullRequest(
   const governanceStatus = latestAttestedStatus(statuses, {
     repository: identity.repository,
     sha: identity.head_sha,
-    context: contract.status_contexts.pr_governance,
+    context: contract.branch_status_contexts.stable.pr_governance,
   });
   const governanceRunUrl = getJsonString(governanceStatus, "target_url");
   const governanceRunId = requireTrustedRunId(governanceRunUrl, controlRepository, "governance");
@@ -145,7 +145,7 @@ export async function verifyRepairPullRequest(
   const governanceVerified = await hasVerifiedControlStatus(
     reader,
     statuses,
-    contract.status_contexts.pr_governance,
+    contract.branch_status_contexts.stable.pr_governance,
     {
       controlRepository,
       targetRepository: identity.repository,
@@ -163,12 +163,12 @@ export async function verifyRepairPullRequest(
   const ciStatus = latestAttestedStatus(statuses, {
     repository: identity.repository,
     sha: identity.head_sha,
-    context: contract.status_contexts.ci_evidence,
+    context: contract.branch_status_contexts.stable.ci_evidence,
   });
   const mergeStatus = latestAttestedStatus(statuses, {
     repository: identity.repository,
     sha: identity.head_sha,
-    context: contract.status_contexts.merge_validation,
+    context: contract.branch_status_contexts.stable.merge_validation,
   });
   const ciRunId = requireTrustedRunId(
     getJsonString(ciStatus, "target_url"),

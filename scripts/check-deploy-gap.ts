@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { getJsonArray, getJsonString, isJsonRecord, runGithubCli } from "./github-api.ts";
 import { isProductName } from "./product-discovery.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 export type DeployGap = {
   product: string;
@@ -113,7 +114,7 @@ async function readPolicyKeys(
   token: string
 ): Promise<string[]> {
   const response = await runGithubCli(
-    ["api", `repos/${repository}/contents/${path}?ref=main`],
+    ["api", `repos/${repository}/contents/${path}?ref=${encodeURIComponent(branchNameForRole("stable"))}`],
     token
   );
   const record = JSON.parse(response) as unknown;

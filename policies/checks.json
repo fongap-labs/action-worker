@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "always": ["naming", "secret-scan"],
+  "always": ["secret-scan"],
   "by_change_area": {
     "workflow": ["actionlint"],
     "script": ["shellcheck"],

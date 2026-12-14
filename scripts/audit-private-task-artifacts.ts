@@ -9,6 +9,7 @@ import {
 } from "./github-api.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { taskStateArtifactName } from "./task-state.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 type Reader = { get(path: string): Promise<unknown> };
 type Candidate = { repository: string; project: string };
@@ -122,7 +123,7 @@ export async function auditTaskArtifacts(
         runCache.set(
           artifact.run,
           getJsonString(run, "path") === workflowPath &&
-            getJsonString(run, "head_branch") === "main" &&
+            getJsonString(run, "head_branch") === branchNameForRole("stable") &&
             getJsonString(run, "conclusion") === "success"
         );
       }

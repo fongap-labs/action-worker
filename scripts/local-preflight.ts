@@ -22,7 +22,6 @@ export function preflightSteps(mode: PreflightMode): PreflightStep[] {
   }
   return [
     { command: "npm", args: ["run", "check"] },
-    { command: "python3", args: ["tests/test-source-naming.py"] },
   ];
 }
 
@@ -48,7 +47,7 @@ function main(): void {
     console.log(
       "Usage: npm run preflight [-- quick|full]\n" +
         "quick: typecheck, lint and focused environment/release contracts\n" +
-        "full:  all local typecheck/lint/tests and source naming tests\n" +
+        "full:  all local typecheck/lint/tests\n" +
         "Neither mode replaces remote security, GitHub permission, runner isolation or merge checks."
     );
     return;

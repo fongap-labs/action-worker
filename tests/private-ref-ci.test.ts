@@ -21,7 +21,7 @@ type Workflow = {
 
 const path = ".github/workflows/private-ref-ci.yml";
 
-test("private main CI accepts only a protected, immutable private push", async () => {
+test("private managed branch CI accepts only a protected, immutable private push", async () => {
   const source = await readFile(path, "utf8");
   const workflow = parse(source) as Workflow;
   assert.deepEqual(workflow.permissions, { contents: "read" });
@@ -29,7 +29,7 @@ test("private main CI accepts only a protected, immutable private push", async (
   assert.doesNotMatch(source, /pull_request_target|workflow_dispatch|repository_dispatch/);
   const prepare = workflow.jobs.prepare;
   assert.ok(prepare);
-  const checkout = prepare.steps.find((s) => s.name === "Checkout protected private main commit");
+  const checkout = prepare.steps.find((s) => s.name === "Checkout protected private branch commit");
   assert.equal(checkout?.with?.["fetch-depth"], 2);
   const prWorkflow = parse(
     await readFile(".github/workflows/private-source-ci.yml", "utf8")
@@ -45,7 +45,7 @@ test("private main CI accepts only a protected, immutable private push", async (
   const serialized = source;
   for (const marker of [
     '"$EVENT" == "push"',
-    '"$REF" == "refs/heads/main"',
+    '"$REF" == "refs/heads/$BRANCH_NAME"',
     '"$IS_PRIVATE" == "true"',
     '"$HEAD_SHA" == "$EVENT_SHA"',
     '"$HEAD_SHA" == "$EVENT_AFTER"',
@@ -57,7 +57,7 @@ test("private main CI accepts only a protected, immutable private push", async (
   assert.match(serialized, /node aw\/scripts\/private-ci-plan\.ts/);
 });
 
-test("private main Linux and Windows run pinned source code on caller runners", async () => {
+test("private managed branch Linux and Windows run pinned source code on caller runners", async () => {
   const workflow = parse(await readFile(path, "utf8")) as Workflow;
   const linux = workflow.jobs.linux;
   const windows = workflow.jobs.windows;
@@ -68,13 +68,13 @@ test("private main Linux and Windows run pinned source code on caller runners", 
     "${{ fromJSON(needs.prepare.outputs.linux_shards) }}"
   );
   assert.match(windows.if ?? "", /has_windows == 'true'/);
-  const linuxRun = linux.steps.find((s) => s.name === "Run private main Linux CI")?.run ?? "";
+  const linuxRun = linux.steps.find((s) => s.name === "Run private branch Linux CI")?.run ?? "";
   assert.match(linuxRun, /--verify-docs-ref/);
   assert.match(linuxRun, /central-ci\.sh/);
   assert.match(JSON.stringify(linux.steps), /CENTRAL_CI_PR_NUMBER/);
   for (const name of ["linux", "windows"]) {
     const steps = workflow.jobs[name]?.steps ?? [];
-    const checkout = steps.find((s) => s.name === "Checkout exact private main commit");
+    const checkout = steps.find((s) => s.name === "Checkout exact private branch commit");
     const pack = steps.find((s) => s.name === "Checkout pinned public test pack");
     assert.equal(checkout?.with?.ref, "${{ inputs.ref_sha }}");
     assert.equal(pack?.with?.ref, "${{ inputs.action_worker_sha }}");
@@ -85,7 +85,7 @@ test("private main Linux and Windows run pinned source code on caller runners", 
   }
 });
 
-test("private main security and complete result remain fail-closed", async () => {
+test("private managed branch security and complete result remain fail-closed", async () => {
   const source = await readFile(path, "utf8");
   const workflow = parse(source) as Workflow;
   const security = workflow.jobs.security;
@@ -94,15 +94,17 @@ test("private main security and complete result remain fail-closed", async () =>
   assert.ok(verify);
   assert.deepEqual(verify.needs, ["prepare", "linux", "security", "windows"]);
   assert.equal(verify.if, "always()");
-  assert.match(JSON.stringify(security.steps), /validate-security\.ts/);
+  const securityInvocation = JSON.stringify(security.steps);
+  assert.match(securityInvocation, /rust-engine.*aw-engine/);
+  assert.match(securityInvocation, /validate-security/);
   assert.match(JSON.stringify(security.steps), /dependency-lock-integrity\.ts/);
   const policy = security.steps.find(
     (s) => s.name === "Checkout protected current security policy"
   );
   assert.equal(policy?.with?.repository, "fongap-labs/action-worker");
-  assert.equal(policy?.with?.ref, "main");
+  assert.equal(policy?.with?.ref, "${{ inputs.action_worker_sha }}");
   assert.equal(policy?.with?.["persist-credentials"], false);
-  const run = verify.steps.find((s) => s.name === "Require complete private source execution")?.run;
+  const run = verify.steps.find((s) => s.name === "Require complete private branch execution")?.run;
   assert.ok(run);
   assert.match(run, /"\$PREPARE" == "success"/);
   assert.match(run, /"\$LINUX" == "success"/);

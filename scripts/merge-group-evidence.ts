@@ -1,7 +1,7 @@
 import { hasVerifiedControlStatus, type JsonReader } from "./ci-evidence.ts";
 import {
   type MergeGroupSnapshot,
-  mergeGroupHeadRefPattern,
+  parseManagedQueueHead,
   type PrCiScope,
   verifyMergeGroupSnapshot,
 } from "./ci-scope-receipt.ts";
@@ -27,7 +27,7 @@ export async function listPullQueueRefs(
     const headRef = getJsonString(item, "ref");
     const headSha = getJsonString(item.object, "sha");
     if (
-      mergeGroupHeadRefPattern.exec(headRef)?.[1] !== approved.targetBranch ||
+      parseManagedQueueHead(headRef)?.target_branch !== approved.targetBranch ||
       !headRef.startsWith(`refs/${prefix}`) ||
       getJsonString(item.object, "type") !== "commit" ||
       !shaPattern.test(headSha)

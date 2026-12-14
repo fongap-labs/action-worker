@@ -222,7 +222,7 @@ test("a mismatched or untrusted audit snapshot fails closed before PR evidence",
   ]) {
     await assert.rejects(
       validateMainWriteProvenance(reader, repository, mainSha, false, snapshot),
-      /default branch must be main|could not be resolved exactly/
+      /default branch must use the stable role|could not be resolved exactly/
     );
   }
   assert.deepEqual(requests, [], "invalid pinned snapshots must not consult GitHub for PR data");

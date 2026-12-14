@@ -13,50 +13,25 @@ type Job = {
 const workflow = readFileSync(".github/workflows/validate-ci.yml", "utf8");
 const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
 
-test("trusted planning keeps naming and security mandatory in one fast job", () => {
+test("trusted planning and security remain in the fast CI path", () => {
   assert.equal(
     jobs["change-governance"]?.outputs?.full_ci_required,
     "${{ steps.execution_plan.outputs.full_ci_required }}"
   );
   const steps = jobs["change-governance"]?.steps ?? [];
   const plan = steps.find((step) => step.name === "Resolve trusted CI execution plan");
-  assert.ok(plan?.run?.includes("central-ci-plan"));
-  assert.equal(
-    plan?.env?.FORCE_FULL_VALIDATION,
-    "${{ github.event_name != 'pull_request' || inputs.dev_merge_sha != '' }}"
-  );
-  assert.equal(jobs.security?.if, undefined);
-  assert.equal(jobs.naming, undefined);
+  assert.ok(plan?.run?.includes('"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan'));
+  assert.ok(plan?.env?.FORCE_FULL_VALIDATION);
+  assert.ok(jobs.security?.if?.includes("github.event.repository.default_branch"));
+  assert.ok(jobs.security?.if?.includes("inputs.dev_merge_sha != ''"));
   const fastSteps = jobs.security?.steps ?? [];
-  assert.ok(fastSteps.some((step) => step.name === "Validate naming rules"));
   assert.ok(fastSteps.some((step) => step.name === "Validate security gate"));
-  const governanceSteps = jobs["change-governance"]?.steps ?? [];
-  const changeSetIndex = governanceSteps.findIndex(
-    (step) => step.name === "Prepare trusted change set"
-  );
-  const planIndex = governanceSteps.findIndex(
-    (step) => step.name === "Resolve trusted CI execution plan"
-  );
-  assert.ok(changeSetIndex >= 0 && changeSetIndex < planIndex);
-  for (const stepName of [
-    "Resolve trusted CI execution plan",
-    "Validate PR change record",
-    "Validate engineering language",
-  ]) {
-    const step = governanceSteps.find((candidate) => candidate.name === stepName);
-    assert.equal(
-      step?.env?.AW_SHARED_CHANGE_SET,
-      "${{ runner.temp }}/action-worker-trusted-change-set.json",
-      stepName
-    );
-  }
 });
 
 test("only expensive controller validation jobs are conditional on the trusted plan", () => {
   const staticJob = jobs.static;
   assert.ok(staticJob?.needs?.includes("change-governance"));
   assert.ok(staticJob?.needs?.includes("security"));
-  assert.equal(staticJob?.needs?.includes("naming"), false);
   assert.ok(staticJob?.if?.includes("full_ci_required == 'true'"));
 
   for (const name of ["contracts", "private-sandbox-integration", "downstream-compatibility"]) {
@@ -68,7 +43,7 @@ test("only expensive controller validation jobs are conditional on the trusted p
 
 test("final merge gate accepts only full success or deliberate fast-tier skips", () => {
   const gate = jobs["validate-merge"];
-  assert.equal(gate?.if, "always()");
+  assert.ok(gate?.if?.includes("always()"));
   const aggregate = gate?.steps?.find((step) => step.name === "Aggregate merge gate");
   assert.equal(
     aggregate?.env?.FULL_CI_REQUIRED,

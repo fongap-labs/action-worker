@@ -6,10 +6,6 @@ on:
 
 permissions: {}
 
-# The request is validated before any execution job or source credential is admitted.
-env:
-  AW_TASK_TARGET_BRANCH: ${{ github.event.client_payload.target_branch || 'main' }}
-
 # Serialize the complete state lifecycle, not only execution. Colons separate
 # repository/project because neither validated identity permits ':'.
 # Any external writer must still adopt the same protocol before pilot activation.
@@ -35,6 +31,8 @@ jobs:
     outputs:
       schema_version: ${{ steps.payload.outputs.schema_version }}
       task_group: ${{ steps.payload.outputs.task_group }}
+      target_branch: ${{ steps.payload.outputs.target_branch }}
+      target_role: ${{ steps.payload.outputs.target_role }}
       agent_domain: ${{ steps.payload.outputs.agent_domain }}
       operation: ${{ steps.payload.outputs.operation }}
       is_private: ${{ steps.visibility.outputs.is_private }}
@@ -142,7 +140,7 @@ jobs:
 
       - name: Gate explicit stateless public isolation pilot
         id: isolation
-        if: steps.payload.outputs.target_branch == 'dev' || (vars.AW_TASK_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_TASK_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group)
+        if: steps.payload.outputs.target_role == 'development' || (vars.AW_TASK_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_TASK_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group)
         env:
           AW_CONTROL_TOKEN: ${{ steps.task_read_app.outputs.token }}
           TASK_SOURCE_REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -157,7 +155,7 @@ jobs:
 
       - name: Gate independent private isolation pilot
         id: private_isolation
-        if: steps.payload.outputs.target_branch == 'main' && vars.AW_PRIVATE_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_PRIVATE_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group
+        if: steps.payload.outputs.target_role == 'stable' && vars.AW_PRIVATE_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_PRIVATE_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group
         env:
           AW_PRIVATE_ISOLATION_LOCK_ATTESTED: ${{ vars.AW_PRIVATE_ISOLATION_LOCK_ATTESTED }}
           AW_CONTROL_TOKEN: ${{ steps.task_read_app.outputs.token }}
@@ -235,7 +233,7 @@ jobs:
 
   execute:
     name: Execute task
-    if: "!cancelled() && needs.validate.result == 'success' && (github.event.client_payload.target_branch || 'main') == 'main' && (needs.task_ops_vars.result == 'success' || needs.task_ops_vars.result == 'skipped') && needs.validate.outputs.isolation_mode != 'true' && needs.validate.outputs.private_isolation_mode != 'true'"
+    if: "!cancelled() && needs.validate.result == 'success' && needs.validate.outputs.target_role == 'stable' && (needs.task_ops_vars.result == 'success' || needs.task_ops_vars.result == 'skipped') && needs.validate.outputs.isolation_mode != 'true' && needs.validate.outputs.private_isolation_mode != 'true'"
     needs: [validate, task_ops_vars]
     outputs:
       publication_staged: ${{ steps.publication.outputs.staged }}
@@ -336,7 +334,6 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          test "$AW_TASK_TARGET_BRANCH" = "main"
           test "$(git -C task-source rev-parse HEAD)" = "$BOOTSTRAP_REF"
 
       - name: Export repository variables
@@ -1359,9 +1356,10 @@ jobs:
 
           selected="$(node scripts/validate-task-publication.ts select-target "$TARGET_REPOSITORY")"
           target_branch="$(jq -er '.branch' <<< "$selected")"
+          target_role="$(jq -er '.role' <<< "$selected")"
           target_sha="$(jq -er '.sha' <<< "$selected")"
           merge_context="validate-merge"
-          if [ "$target_branch" = "dev" ]; then
+          if [ "$target_role" = "development" ]; then
               merge_context="validate-merge-dev"
           fi
           rm -rf "$WORK_DIR/target"
@@ -1429,27 +1427,6 @@ jobs:
           if [ "$TASK_SOURCE_PRIVATE" != "false" ]; then
               COMMIT_MESSAGE="chore: publish task outputs"
           fi
-          if [[ "$COMMIT_MESSAGE" == chore:* ]]; then
-              changelog="$WORK_DIR/target/CHANGELOG.md"
-              if [ ! -f "$changelog" ]; then
-                  echo "::error::Publication requires a target CHANGELOG.md for chore governance." >&2
-                  exit 65
-              fi
-              changelog_next="$(mktemp)"
-              changelog_entry="$(node -e 'process.stdout.write("- \u7ef4\u62a4: \u540c\u6b65\u81ea\u52a8\u4efb\u52a1\u8f93\u51fa\uff08\u8fd0\u884c\u0020" + process.env.GITHUB_RUN_ID + "-" + process.env.GITHUB_RUN_ATTEMPT + "\uff09\uff0c\u4fdd\u7559\u8bb8\u53ef\u58f0\u660e\u3002")')"
-              if ! awk -v entry="$changelog_entry" '
-                  /^## \[Unreleased\]$/ && !inserted { print; print ""; print entry; inserted=1; next }
-                  { print }
-                  END { if (!inserted) exit 65 }
-              ' "$changelog" > "$changelog_next"; then
-                  rm -f "$changelog_next"
-                  echo "::error::Publication target lacks the expected Unreleased changelog heading." >&2
-                  exit 65
-              fi
-              cat "$changelog_next" > "$changelog"
-              rm -f "$changelog_next"
-              git -C "$WORK_DIR/target" add -- CHANGELOG.md
-          fi
           test -n "$COMMIT_BODY"
           git -C "$WORK_DIR/target" commit -m "$COMMIT_MESSAGE" -m "$COMMIT_BODY"
           test "$(node scripts/validate-task-publication.ts select-target "$TARGET_REPOSITORY")" = "$selected"
@@ -1490,7 +1467,7 @@ jobs:
                   echo "::error::Publication pull request #${pr_number} conflicts with $TARGET_REPOSITORY/$target_branch; a concurrent change touched $DEST_DIR." >&2
                   exit 1
               fi
-              if [ "$merge_state" = "BEHIND" ] && [ "$target_branch" = "dev" ]; then
+              if [ "$merge_state" = "BEHIND" ] && [ "$target_role" = "development" ]; then
                   echo "::error::Development publication branch needs refresh; inspect the open PR." >&2
                   exit 75
               fi

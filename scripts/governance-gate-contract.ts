@@ -1,4 +1,10 @@
 import { readFileSync } from "node:fs";
+import {
+  branchRoles,
+  branchRoleOf,
+  branchNameForRole,
+  type BranchRole,
+} from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
 // These keys describe proof roles, not human-readable GitHub status names.
@@ -14,9 +20,7 @@ export type WorkflowTrustRole = (typeof workflowTrustRoles)[number];
 
 export type GateContract = {
   schema_version: 1;
-  status_contexts: Record<GateRole, string>;
-  dev_status_contexts: Record<GateRole, string>;
-  next_status_contexts: Record<GateRole, string>;
+  branch_status_contexts: Record<BranchRole, Record<GateRole, string>>;
   trusted_workflows: Record<WorkflowTrustRole, readonly string[]>;
   advisory: { merge_blocked_label: string };
 };
@@ -61,9 +65,7 @@ export function parseGateContract(raw: unknown): GateContract {
     root,
     [
       "schema_version",
-      "status_contexts",
-      "dev_status_contexts",
-      "next_status_contexts",
+      "branch_status_contexts",
       "trusted_workflows",
       "advisory",
     ],
@@ -73,28 +75,23 @@ export function parseGateContract(raw: unknown): GateContract {
     throw new CliError("Invalid gate contract schema version.", 65);
   }
 
-  const declaredContexts = object(root.status_contexts, "status_contexts");
-  exactKeys(declaredContexts, gateRoles, "status_contexts");
-  const contexts = {} as Record<GateRole, string>;
-  for (const role of gateRoles) {
-    contexts[role] = nonemptyString(declaredContexts[role], `status_contexts.${role}`);
-  }
-  const declaredDevContexts = object(root.dev_status_contexts, "dev_status_contexts");
-  exactKeys(declaredDevContexts, gateRoles, "dev_status_contexts");
-  const devContexts = {} as Record<GateRole, string>;
-  for (const role of gateRoles) {
-    devContexts[role] = nonemptyString(declaredDevContexts[role], `dev_status_contexts.${role}`);
-  }
-  const declaredNextContexts = object(root.next_status_contexts, "next_status_contexts");
-  exactKeys(declaredNextContexts, gateRoles, "next_status_contexts");
-  const nextContexts = {} as Record<GateRole, string>;
-  for (const role of gateRoles) {
-    nextContexts[role] = nonemptyString(declaredNextContexts[role], `next_status_contexts.${role}`);
+  const declaredContexts = object(root.branch_status_contexts, "branch_status_contexts");
+  exactKeys(declaredContexts, branchRoles, "branch_status_contexts");
+  const branchContexts = {} as Record<BranchRole, Record<GateRole, string>>;
+  for (const role of branchRoles) {
+    const contexts = object(declaredContexts[role], `branch_status_contexts.${role}`);
+    exactKeys(contexts, gateRoles, `branch_status_contexts.${role}`);
+    const mapped = {} as Record<GateRole, string>;
+    for (const gateRole of gateRoles) {
+      mapped[gateRole] = nonemptyString(
+        contexts[gateRole],
+        `branch_status_contexts.${role}.${gateRole}`
+      );
+    }
+    branchContexts[role] = mapped;
   }
   const allContexts = [
-    ...Object.values(contexts),
-    ...Object.values(devContexts),
-    ...Object.values(nextContexts),
+    ...Object.values(branchContexts).flatMap((contexts) => Object.values(contexts)),
   ];
   if (new Set(allContexts.map((context) => context.toLowerCase())).size !== allContexts.length) {
     throw new CliError("Invalid gate contract: status contexts must be unique.", 65);
@@ -134,9 +131,7 @@ export function parseGateContract(raw: unknown): GateContract {
   }
   return {
     schema_version: 1,
-    status_contexts: contexts,
-    dev_status_contexts: devContexts,
-    next_status_contexts: nextContexts,
+    branch_status_contexts: branchContexts,
     trusted_workflows: workflows,
     advisory: { merge_blocked_label: mergeBlockedLabel },
   };
@@ -160,13 +155,22 @@ export function gateContextsForBranch(
   contract: GateContract,
   branch: string
 ): Record<GateRole, string> {
-  if (branch === "main") return contract.status_contexts;
-  if (branch === "dev") return contract.dev_status_contexts;
-  if (branch === "next") return contract.next_status_contexts;
-  throw new CliError("Invalid gate target branch.", 65);
+  const role = branchRoleOf(branch);
+  if (!role) throw new CliError("Invalid gate target branch.", 65);
+  return contract.branch_status_contexts[role];
 }
 
-export function requiredGateContexts(contract: GateContract, branch = "main"): readonly string[] {
+export function gateContextsForRole(
+  contract: GateContract,
+  role: BranchRole
+): Record<GateRole, string> {
+  return contract.branch_status_contexts[role];
+}
+
+export function requiredGateContexts(
+  contract: GateContract,
+  branch = branchNameForRole("stable")
+): readonly string[] {
   const contexts = gateContextsForBranch(contract, branch);
   return gateRoles.map((role) => contexts[role]);
 }

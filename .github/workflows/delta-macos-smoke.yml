@@ -2,7 +2,6 @@ name: 自动 · macOS 验收
 
 on:
   pull_request:
-    branches: [main]
     paths:
       - "tests/packs/delta/browser-use-smoke.mjs"
       - ".github/workflows/delta-macos-smoke.yml"
@@ -11,7 +10,6 @@ on:
   schedule:
     - cron: "17 5 * * 0"
   push:
-    branches: [main]
     paths:
       - "tests/packs/delta/browser-use-smoke.mjs"
       - ".github/workflows/delta-macos-smoke.yml"
@@ -43,7 +41,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fongap-labs/delta
-          ref: main
           path: delta
           persist-credentials: false
           fetch-depth: 1

@@ -3,7 +3,10 @@ import { verifyCurrentBetaSource } from "./beta-source-proof.ts";
 import {
   assertBranchReleaseVersion,
   assertMainPublicationBranch,
+  branchNameForRole,
+  branchRoleOf,
   branchReleaseArtifactName,
+  isStableWorkflowRef,
 } from "./branch-publication-policy.ts";
 import {
   centralCiWait,
@@ -259,7 +262,7 @@ export type ReleaseBuildRequest = {
   source_repository: string;
   source_sha: string;
   requested_version: string;
-  source_branch?: "main" | "dev" | "next";
+  source_branch?: string;
   // Optional: the product under projects/. Required only when the source repository has several.
   product?: string;
   // Optional: release notes the ingress computed from the release span. The packaged manifest only
@@ -268,8 +271,15 @@ export type ReleaseBuildRequest = {
 };
 
 export function parseReleaseBuildRequest(value: unknown): ReleaseBuildRequest {
+  if (!isJsonRecord(value)) {
+    throw new CliError("Release build dispatch payload is invalid.", 64);
+  }
+  const branch =
+    typeof value.source_branch === "string"
+      ? value.source_branch
+      : branchNameForRole("stable");
+  const role = branchRoleOf(branch);
   if (
-    !isJsonRecord(value) ||
     !exactKeys(
       value,
       ["request_id", "requested_version", "schema_version", "source_repository", "source_sha"],
@@ -285,9 +295,7 @@ export function parseReleaseBuildRequest(value: unknown): ReleaseBuildRequest {
     typeof value.requested_version !== "string" ||
     !RELEASE_VERSION_PATTERN.test(value.requested_version.replace(/^v/, "")) ||
     (value.source_branch !== undefined &&
-      value.source_branch !== "main" &&
-      value.source_branch !== "dev" &&
-      value.source_branch !== "next") ||
+      (typeof value.source_branch !== "string" || role === undefined)) ||
     (value.product !== undefined &&
       (typeof value.product !== "string" || !isProductName(value.product))) ||
     (value.release_notes !== undefined && typeof value.release_notes !== "string") ||
@@ -295,11 +303,10 @@ export function parseReleaseBuildRequest(value: unknown): ReleaseBuildRequest {
   ) {
     throw new CliError("Release build dispatch payload is invalid.", 64);
   }
-  const branch = value.source_branch ?? "main";
   assertBranchReleaseVersion(
     String(branch),
     value.requested_version,
-    branch === "dev" || branch === "next"
+    role === "development" || role === "beta"
   );
   return value as ReleaseBuildRequest;
 }
@@ -440,17 +447,21 @@ async function main(): Promise<void> {
   const repository = await reader.get(`repos/${request.source_repository}`);
   const defaultBranch = getJsonString(repository, "default_branch");
   assertMainPublicationBranch(defaultBranch);
-  const branch = request.source_branch ?? "main";
+  const branch = request.source_branch ?? branchNameForRole("stable");
+  const role = branchRoleOf(branch);
   assertBranchReleaseVersion(
     branch,
     request.requested_version,
-    branch === "dev" || branch === "next"
+    role === "development" || role === "beta"
   );
-  const isBeta = branch === "dev" || branch === "next";
+  if (role !== "stable" && role !== "beta") {
+    throw new CliError("Release builds must use the stable or beta branch.", 65);
+  }
+  const isBeta = role === "beta";
   if (
     isBeta &&
     (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
-      process.env.GITHUB_REF !== "refs/heads/main" ||
+      !isStableWorkflowRef() ||
       !isJsonRecord(repository) ||
       typeof repository.private !== "boolean")
   ) {
@@ -531,6 +542,7 @@ async function main(): Promise<void> {
     `source_repository=${request.source_repository}`,
     `source_sha=${request.source_sha}`,
     `source_branch=${branch}`,
+    `source_role=${role ?? "unmanaged"}`,
     `beta_release_enabled=${betaReleaseAuthorized}`,
     `product=${product}`,
     `manifest_path=${manifest_path}`,

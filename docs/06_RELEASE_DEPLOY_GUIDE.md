@@ -8,7 +8,7 @@
 
 | 目的 | 工作流 | 手动输入 | 自动触发 |
 |------|--------|----------|----------|
-| 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository` (owner/name)、`requested_version` (正式版 `X.Y.Z`，可留空=自动计算正式版；dev Beta 手动构建，发布需专项授权)、`product` (多产品时必填) | `run-release-build` 分发事件 |
+| 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository` (owner/name)、`requested_version` (正式版 `X.Y.Z`，可留空=自动计算正式版；开发分支 Beta 手动构建，发布需专项授权)、`product` (多产品时必填) | `run-release-build` 分发事件 |
 | 补发已发布 Release 中的 npm 包 | `手动 · 补发 npm 包` (`release-npm.yml`) | `repository` (owner/name)、`tag` | `run-npm-republish` 分发事件 |
 | 发布上游镜像的第三方工具 | `自动 · 工具发布` (`release-tool.yml`) | 无 | 定时，每 6 小时 |
 | 部署某个源提交 | `手动 · 部署服务` (`deploy-source-script.yml`) | `source_repository` (owner/name)、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
@@ -23,7 +23,7 @@
 
 1. 目标改动已通过 PR 合并进 `main`
 2. `source_repository` 写成 `owner/name`，且该仓库在 `AW_REPOSITORY_POLICY` 中具备对应能力（`release-source` / `deploy`）
-3. 发布时 `requested_version` 手动填写正式版如 `v1.2.3`。主分支禁止 Beta，开发分支仅允许 `X.Y.Z-beta.N`，现有发布应用工作流支持手动选择公开仓库 dev 的可信提交，构建并上传 `dev-beta-` 前缀的独立产物；要求独立写入审计、真实 dev PR CI 及全部构建证明。只有中央 `policies/beta-release-targets.json` 明确授权的公开同仓库目标才会进入 Beta 发布，默认空名单。发布前必须核验实际 `Protect Formal Tags` 规则，独立配置 `AW_BETA_RELEASE_APP_CLIENT_ID` 与 `AW_BETA_RELEASE_APP_PRIVATE_KEY`，不得使用正式发布凭据；仅创建 dev SHA 上的 GitHub 预发布，不设为 Latest、不发 npm、不部署。现有保护和凭据尚未完成实机配置及验收。留空由 Action Worker 按上次正式版之后的 Conventional Commits 自动计算下一个正式版
+3. 发布时 `requested_version` 手动填写正式版如 `v1.2.3`。stable 分支禁止 Beta；development 与 beta 是同级角色，各自仅允许 `X.Y.Z-beta.N`。发布应用工作流支持手动选择已有 Beta 分支的可信提交，构建并上传独立 Beta 产物；要求可信 CI 及全部构建证明。只有中央 `policies/beta-release-targets.json` 明确授权的公开同仓库目标才会进入 Beta 发布，默认空名单。发布前必须核验实际 `Protect Formal Tags` 规则，独立配置 Beta 发布凭据，不得使用正式发布凭据；仅创建 Beta SHA 上的 GitHub 预发布，不设为 Latest、不发 npm、不部署。留空由 Action Worker 按上次正式版之后的 Conventional Commits 自动计算下一个正式版。
 
 ---
 
@@ -47,15 +47,15 @@
 | `Repository has root manifests in .github/ and products under projects/.` | 根清单与 projects 共存 | 只保留一种布局（见 §5） |
 | `Release key is declared by more than one product` | 两产品 `release_key` 相同 | 给其中一个改用不同 `release_key` |
 | `Product release manifest must declare root` | 缺少 `root` 或 `root` 非法 | 填相对仓库根目录的路径，不以 `/` 开头、不含 `..` |
-| `Source SHA has no successful Main Write Guard status` | `main` SHA 未证明来自合法 PR 合并 | 几分钟后重启；仍出现则查看最新 `自动 · 总控调度` → `Main write audit` 作业 |
-| `Source SHA failed Main Write Guard` / `not uniquely attributable to a merged pull request` | `main` 有直接 push 等非法提交 | 通过新 PR 合并提交（需通过 `validate-merge`），让 `main` HEAD 回到合法合并 |
+| `Source SHA has no successful Main Write Guard status` | stable SHA 未证明来自合法 PR 合并 | 几分钟后重启；仍出现则查看最新 `自动 · 总控调度` → `Main write audit` 作业 |
+| `Source SHA failed Main Write Guard` / `not uniquely attributable to a merged pull request` | stable 分支有直接 push 等非法提交 | 通过新 PR 合并提交（需通过 stable 合并门禁），让 stable HEAD 回到合法合并 |
 
 **PR 治理常见失败**：
 
 | 日志报错 | 处理 |
 |----------|------|
-| `PR title must use type(scope)!: summary format` | 改成 `fix(deploy): retry the health check` 格式；报错列出允许类型 |
-| `Invalid CHANGELOG entry` / `CHANGELOG uses unsupported category` / `must be Chinese text` | CHANGELOG 写成 `- 修复: 中文摘要`，类别仅为新增、修复、维护，摘要用中文（见 `04_CHANGELOG_CONVENTIONS.md` §5） |
+| `PR title must include a supported change type and summary` | 检查标题是否包含受支持的变更类型和非空摘要 |
+| `Invalid CHANGELOG entry` / `CHANGELOG uses unsupported category` | 检查条目类别及发布工具要求的结构（见 `04_CHANGELOG_CONVENTIONS.md`） |
 | `Attribution check failed` | 作者/提交者/trailer/署名行出现 AI 名称。改成自己的 GitHub 账号，重写提交，强制推送 |
 
 ---
@@ -72,25 +72,9 @@
 → 发布草稿为正式 Release；此时 tag 指向已验证的目标提交
 ```
 
-**当前 `handle-release-dispatch.yml` 没有开启两阶段发布**，既不向发布作业注入 `AW_RELEASE_TWO_PHASE_MODE=staging`，也不提供阶段一的目标 PR 写入凭据。默认 `publish-release.ts` 直接读取目标 CHANGELOG；manifest 的非空 `release_notes` 可以优先用作说明，否则由只读 CHANGELOG 生成。没有可发布的变更日志条目时保持原有拒绝语义，提交跨度列表不是 Release 说明的后备来源。
+Manifest 的非空 `release_notes` 可以作为发布说明；否则从目标仓库的只读 CHANGELOG 生成。提交跨度列表不作为发布说明的后备来源。
 
 发布的最后一步是 GitHub `PATCH draft=false`：调用**发出之前**发生失败时，才可对确认为本次新建、尚未发布的草稿进行最佳努力清理；如果正式发布请求已发出但响应丢失、超时或失败，**不得自动删除可能已发布的 Release 或 tag**，应由授权维护者核对 Release 状态、tag SHA 与受管目标提交后决定恢复。成功完成资产校验不等于已发布成功。
-
-### 受控非生产试点：两阶段发布（目前禁用）
-
-```text
-明确获批的 staging 目标仓库 + 审核过的目标 PR 写入和状态读取凭据
-→ 固定不可变来源/产物 SHA 与中央 CI/Main Write Guard 验证
-→ CHANGELOG 版本小节 PR（chore(release): <tag>）
-→ 签名 validate-merge 与受保护 PR 合并
-→ 合并 SHA Main Write Guard + 实际合并版本小节/manifest 条目一致性
-→ 以该 merge SHA 创建草稿 Release → 上传和校验资产
-→ 受控正式发布 → tag 指向该 merge SHA
-```
-
-该源码路径已接线，但 `policies/release-two-phase-staging.json` 的 `approved_staging_repositories` **默认为空**；除非治理 PR 明确批准目标，且受保护 staging 运行环境同时提供独立的目标 `pull-requests:write` 与状态读取凭据，否则一律 fail-closed。生产工作流的权限和行为不因源码存在而变化。
-
-阶段一复用历史 PR 时必须核验 tag/来源仓库/受保护目标、实际合并后的版本号和 manifest 条目及 Main Write Guard；合并后版本小节是 staging Release 说明的权威来源，manifest 若显式提供不同的 `release_notes` 则拒绝。阶段一 PR 合并和 Main Write Guard 共享单次截止时间；staging 源码预算为 12 分钟，**不代表**现有 20 分钟生产作业已有足够时间完成全链路。未获批准的真实非生产 E2E、重试、取消及发布失败回滚验收不得标记成功。详情见 [受控试点手册](release-two-phase-staging.md) 和 [#1495](https://github.com/fongap-labs/action-worker/issues/1495)。
 
 - 业务仓库保留构建/打包脚本，在 `.github/release.manifest.json`（单产品）或 `projects/<产品>/release.manifest.json`（多产品）声明构建目标、产物、`runner_profile`。
 - Manifest **不含版本**；版本来自发布请求，留空时由三类提交计算。具体产品仍须符合它自己的显式版本策略。
@@ -165,11 +149,11 @@ tag: dsh-ui-delta-v0.1.0-beta.2
 
 应用源码和发行资产归同一个仓库时，仍由 Action Worker 集中执行 CI、构建、发布与主分支来源验证，不在项目仓库新建本地发布工作流。中央 `policies/repository-access.json` 必须显式授予该仓库 `pr`、`release-source` 和 `release-target`，仅有基础 `pr` 授权不能发布。
 
-项目单产品清单 `.github/release.manifest.json`（或多产品 `projects/<产品>/release.manifest.json`）应将 `target_repository` 指向自己的 `owner/name`，由中央发布作业在**该仓库**创建 Release、tag 与资产。发布仍要求实际源码与构建脚本、非空产物、中央 CI Evidence、可信 main 写入来源及所有产物的校验和来源证明；仓库尚为空或缺少真实执行清单时不得用占位构建、空测试或人工创建 Release 代替验证。
+项目单产品清单 `.github/release.manifest.json`（或多产品 `projects/<产品>/release.manifest.json`）应将 `target_repository` 指向自己的 `owner/name`，由中央发布作业在**该仓库**创建 Release、tag 与资产。发布仍要求实际源码与构建脚本、非空产物、中央 CI Evidence、可信 stable 写入来源及所有产物的校验和来源证明；仓库尚为空或缺少真实执行清单时不得用占位构建、空测试或人工创建 Release 代替验证。
 
 ## 5. 部署流程详解
 
-中央正式发布及部署入口必须验证实际默认分支为 `main`，正式部署逻辑目标只能选择 `production`。开发分支只允许手动 `beta` 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验真实 dev 写入及 CI 证据、当前 dev HEAD、源清单中的 beta 环境以及带人工审核的专属 `beta-…-ops` 凭据环境。Beta 不申请 main 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库能力仍由 `repository-access.json` 限制；正式环境由 Action Worker Environment grant 唯一授权。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
+中央正式发布及部署入口必须验证实际默认分支与 stable 角色一致，正式部署逻辑目标只能选择 `production`。development 与 beta 分支只允许手动 Beta 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验该分支当前 HEAD 及可信 CI 证据、源清单中的 Beta 环境以及带人工审核的专属 Beta 凭据环境。Beta 不申请 stable 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库能力仍由 `repository-access.json` 限制；正式环境由 Action Worker Environment grant 唯一授权。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
 
 ```
 不可变源码
@@ -274,7 +258,7 @@ Cloudflare Worker Secrets：保留 MCP Hub 业务运行时密钥
 
 ### 受保护任务运维变量消费
 
-中央任务分发优先直接使用 Action Worker Repository/已授权 Organization 的任务 Variables。对 `fongap-labs/internal-vault` 中中央任务密钥策略已授权 `CLOUDFLARE_ACCOUNT_ID_PRIMARY` 的项目，当该 Variable 在任务执行 Job 的普通作用域不可见时，先由 `internal-vault-ops` 的只读受保护 Job 精确读取一个 32 位十六进制账户 ID，校验请求来源、项目及 `main`，仅用 GitHub Job Output 交付这一非敏感值；执行 Job 再核对无来源冲突后写入当前任务进程的 `GITHUB_ENV`。仓库级已可见时跳过运维 Job，减少人工审批。运维 Job 不 checkout 业务仓库、不运行业务代码，不读取/输出任何 Secret。可选/必需 Secret 仍通过原任务 32 槽位白名单从执行 Job 可见的受保护来源注入；不得以本机制跨 Job 传 Secret，也不得绑定整个通用任务执行 Job 到 `internal-vault-ops`。私有隔离试点保持原 NO-GO/准入规则，不借此放宽。
+中央任务分发优先直接使用 Action Worker Repository/已授权 Organization 的任务 Variables。对 `fongap-labs/internal-vault` 中中央任务密钥策略已授权 `CLOUDFLARE_ACCOUNT_ID_PRIMARY` 的项目，当该 Variable 在任务执行 Job 的普通作用域不可见时，先由 `internal-vault-ops` 的只读受保护 Job 精确读取一个 32 位十六进制账户 ID，校验请求来源、项目及 stable 目标，交付这一非敏感值；执行 Job 再核对无来源冲突后写入当前任务进程的 `GITHUB_ENV`。仓库级已可见时跳过运维 Job。运维 Job 不 checkout 业务仓库、不运行业务代码，不读取/输出任何 Secret。Secret 仍通过任务执行 Job 可见的受保护来源注入；不得以本机制跨 Job 传 Secret，也不得绑定通用任务执行 Job 到 `internal-vault-ops`。私有隔离试点保持现有准入规则。
 
 ### 组织级配置作用域自动审计
 

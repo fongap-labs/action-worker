@@ -17,12 +17,15 @@ import {
 } from "../scripts/dispatch-scheduled-deploys.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import { assertDeployTrigger } from "../scripts/validate-deploy-source.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const head = "0123456789abcdef0123456789abcdef01234567";
 const newerHead = "abcdef0123456789abcdef0123456789abcdef01";
 const controlRepository = "fongap-labs/action-worker";
 const repository = "fongap-labs/example";
+const stableBranch = branchNameForRole("stable");
+const betaBranch = branchNameForRole("beta");
 
 function at(value: string): Date {
   return new Date(value);
@@ -105,7 +108,7 @@ const alphaManifest = {
 
 function productRoutes(manifest: unknown, environments: Record<string, unknown>) {
   return {
-    [`repos/${repository}`]: { default_branch: "main" },
+    [`repos/${repository}`]: { default_branch: stableBranch },
     [`repos/${repository}/commits/main`]: { sha: head },
     [`repos/${repository}/contents/projects`]: [{ name: "alpha", type: "dir", size: 0 }],
     [`repos/${repository}/contents/projects/alpha`]: [
@@ -246,7 +249,7 @@ const run = {
   id: 123,
   repository: { full_name: controlRepository },
   path: ".github/workflows/central-ci-dispatch.yml",
-  head_branch: "main",
+  head_branch: stableBranch,
   status: "completed",
   conclusion: "success",
   run_started_at: "2026-10-02T13:10:15Z",
@@ -390,7 +393,7 @@ test("the Intake deploy-schedules job matches the task-schedules job", async () 
   );
 });
 
-test("shared scheduler selects Beta only on dev and only with an exact authorized product", async () => {
+test("shared scheduler selects Beta from the beta branch and an exact authorized product", async () => {
   const manifest = {
     ...alphaManifest,
     environments: {
@@ -401,11 +404,11 @@ test("shared scheduler selects Beta only on dev and only with an exact authorize
   const routes = {
     ...productRoutes(manifest, { production: open }),
     [`repos/${repository}`]: {
-      default_branch: "main",
+      default_branch: stableBranch,
       full_name: repository,
       private: false,
     },
-    [`repos/${repository}/commits/dev`]: { sha: newerHead },
+    [`repos/${repository}/commits/${betaBranch}`]: { sha: newerHead },
   };
   const reader = repositoryReader(routes);
   let repositoryReads = 0;
@@ -434,10 +437,10 @@ test("shared scheduler selects Beta only on dev and only with an exact authorize
   assert.equal(targets.length, 1);
   const selected = targets[0]!;
   assert.equal(selected.head_sha, newerHead);
-  assert.equal(selected.source_branch, "dev");
+  assert.equal(selected.source_branch, betaBranch);
   assert.equal(selected.environment, "beta");
   const body = JSON.parse(scheduledDeployRequestBody(selected, "run-source-script-deploy"));
-  assert.equal(body.client_payload.source_branch, "dev");
+  assert.equal(body.client_payload.source_branch, betaBranch);
   assert.equal(body.client_payload.environment, "beta");
   assert.equal(body.client_payload.trigger, "schedule");
 });

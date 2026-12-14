@@ -34,12 +34,12 @@ test("private release preflight rejects moved SHA, unsafe source and bad version
   const workflow = parse(readFileSync(file, "utf8")) as Workflow;
   const steps = workflow.jobs.preflight?.steps ?? [];
   const guard = steps[0];
-  assert.equal(guard?.name, "Require private manual main release at exact SHA");
+  assert.equal(guard?.name, "Require private manual stable release at exact SHA");
   const run = guard?.run ?? "";
   for (const required of [
     '"$EVENT" == "workflow_dispatch"',
     '"$IS_PRIVATE" == "true"',
-    '"$REF" == "refs/heads/main"',
+    '"$REF" == "refs/heads/$DEFAULT_BRANCH"',
     '"$SOURCE_SHA" == "$EVENT_SHA"',
     '"$ACTION_WORKER_SHA" =~ ^[0-9a-f]{40}$',
     '"$PRODUCT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$',
@@ -54,7 +54,7 @@ test("private release preflight rejects moved SHA, unsafe source and bad version
 test("private source and public control are pinned, credentials are not retained", () => {
   const workflow = parse(readFileSync(file, "utf8")) as Workflow;
   const steps = workflow.jobs.preflight?.steps ?? [];
-  const source = steps.find((x) => x.name === "Checkout exact private main source");
+  const source = steps.find((x) => x.name === "Checkout exact private stable source");
   const control = steps.find((x) => x.name === "Checkout immutable public Action Worker control");
   assert.equal(source?.with?.ref, "${{ inputs.source_sha }}");
   assert.equal(control?.with?.ref, "${{ inputs.action_worker_sha }}");
@@ -79,8 +79,6 @@ test("private release caller is a pinned read-only central template", () => {
   const path = "templates/bridge/private-release-preflight.yml";
   const source = readFileSync(path, "utf8");
   const caller = parse(source);
-  const policy = JSON.parse(readFileSync("policies/engineering-ownership.json", "utf8"));
-  assert.equal(policy.workflow_templates[file], path);
   assert.deepEqual(Object.keys(caller.on), ["workflow_dispatch"]);
   assert.deepEqual(caller.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(caller.jobs), ["preflight"]);

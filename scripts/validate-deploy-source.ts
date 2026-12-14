@@ -8,6 +8,9 @@ import { assertBetaPushReceipt } from "./beta-push-dispatch.ts";
 import {
   assertBranchDeployEnvironment,
   assertMainPublicationBranch,
+  branchNameForRole,
+  branchRoleOf,
+  isStableWorkflowRef,
 } from "./branch-publication-policy.ts";
 import {
   centralCiWait,
@@ -44,7 +47,7 @@ export type DeployRequest = {
   request_id: string;
   source_repository: string;
   source_sha: string;
-  source_branch?: "main" | "dev";
+  source_branch?: string;
   // Optional: empty or absent selects the only product (or the root manifest) of the source.
   product?: string;
   environment?: string;
@@ -78,8 +81,8 @@ export function parseDeployRequest(value: unknown): DeployRequest {
     typeof value.source_sha !== "string" ||
     !shaPattern.test(value.source_sha) ||
     (value.source_branch !== undefined &&
-      value.source_branch !== "main" &&
-      value.source_branch !== "dev") ||
+      (typeof value.source_branch !== "string" ||
+        !["stable", "beta"].includes(branchRoleOf(value.source_branch) ?? ""))) ||
     (value.product !== undefined &&
       (typeof value.product !== "string" ||
         (value.product !== "" && !isProductName(value.product)))) ||
@@ -91,12 +94,12 @@ export function parseDeployRequest(value: unknown): DeployRequest {
   ) {
     throw new CliError("::error::Deploy request is invalid.", 64);
   }
-  if (value.source_branch === "dev") {
+  if (branchRoleOf(value.source_branch ?? branchNameForRole("stable")) === "beta") {
     if (
       value.environment !== "beta" ||
       !["manual", "schedule", "push"].includes(String(value.trigger))
     ) {
-      throw new CliError("Dev deployment requires an explicit Beta request and trigger.", 65);
+      throw new CliError("Beta deployment requires an explicit Beta request and trigger.", 65);
     }
   } else if (value.environment === "beta") {
     throw new CliError("Beta deployment cannot use the main branch.", 65);
@@ -106,7 +109,7 @@ export function parseDeployRequest(value: unknown): DeployRequest {
 
 /** Scheduled Beta ingress cannot masquerade as a manual request. */
 export function assertBetaDeployIngress(request: DeployRequest, event: string): void {
-  if (request.source_branch !== "dev") return;
+  if (branchRoleOf(request.source_branch ?? branchNameForRole("stable")) !== "beta") return;
   if (
     (event === "workflow_dispatch" && request.trigger === "manual") ||
     (event === "repository_dispatch" &&
@@ -156,7 +159,7 @@ async function main(): Promise<void> {
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_REPOSITORY !== defaultControlRepository ||
-    process.env.GITHUB_REF !== "refs/heads/main"
+    !isStableWorkflowRef()
   ) {
     throw new CliError("Deploy validation requires the trusted Action Worker main workflow.", 77);
   }
@@ -198,13 +201,14 @@ async function main(): Promise<void> {
   const repository = await reader.get(`repos/${request.source_repository}`);
   const defaultBranch = getJsonString(repository, "default_branch");
   assertMainPublicationBranch(defaultBranch);
-  const branch = request.source_branch ?? "main";
+  const branch = request.source_branch ?? branchNameForRole("stable");
+  const isBeta = branchRoleOf(branch) === "beta";
   if (request.environment) assertBranchDeployEnvironment(branch, request.environment);
   assertBetaDeployIngress(request, process.env.GITHUB_EVENT_NAME ?? "");
   if (
-    branch === "dev" &&
+    isBeta &&
     (process.env.GITHUB_REPOSITORY !== defaultControlRepository ||
-      process.env.GITHUB_REF !== "refs/heads/main" ||
+      !isStableWorkflowRef() ||
       !isJsonRecord(repository) ||
       repository.private !== false)
   ) {
@@ -223,7 +227,7 @@ async function main(): Promise<void> {
   if (resolvedSha !== request.source_sha) {
     throw new CliError("::error::Deploy source commit could not be resolved exactly.", 65);
   }
-  if ((branch === "dev" || requireDefaultHeadRaw === "true") && resolvedSha !== defaultSha) {
+  if ((isBeta || requireDefaultHeadRaw === "true") && resolvedSha !== defaultSha) {
     throw new CliError(
       `::error::Deploy source is stale; default HEAD moved: expected=${defaultSha} actual=${resolvedSha}.`,
       75
@@ -240,7 +244,7 @@ async function main(): Promise<void> {
     );
   }
   const betaTarget =
-    branch === "dev"
+    isBeta
       ? resolveBetaDeployTarget(readBetaDeployPolicy(), request.source_repository, product.name)
       : undefined;
   const manifest = await resolveDeployManifest(
@@ -261,7 +265,7 @@ async function main(): Promise<void> {
   assertDeployTrigger(trigger, manifest);
 
   const credentialSelection =
-    branch === "dev"
+    isBeta
       ? selectBetaDeployCredentialEnvironment(
           readBetaDeployPolicy(),
           request.source_repository,
@@ -277,8 +281,8 @@ async function main(): Promise<void> {
           reader
         );
 
-  let writePr: number;
-  if (branch === "dev") {
+  let writeEvidence: string;
+  if (isBeta) {
     if (!betaTarget) throw new CliError("Beta deployment target is unavailable.", 77);
     assertBetaDeployTrigger(betaTarget, trigger, manifest);
     if (trigger === "push") {
@@ -296,12 +300,13 @@ async function main(): Promise<void> {
     ) {
       throw new CliError("Beta deployment requires an isolated hosted runner.", 75);
     }
-    writePr = await verifyBetaDeploySource(
+    await verifyBetaDeploySource(
       reader,
       request.source_repository,
       resolvedSha,
       defaultControlRepository
     );
+    writeEvidence = "Beta branch CI evidence: verified";
   } else {
     // The main deployment requests central CI immediately before validation.
     await requireVerifiedCiEvidence(reader, request.source_repository, resolvedSha, centralCiWait);
@@ -311,7 +316,7 @@ async function main(): Promise<void> {
       resolvedSha,
       true
     );
-    writePr = mainWrite.pr_number;
+    writeEvidence = `Main Write Guard: success via PR #${mainWrite.pr_number}`;
   }
 
   await appendLines(process.env.GITHUB_OUTPUT, [
@@ -319,6 +324,7 @@ async function main(): Promise<void> {
     `source_sha=${resolvedSha}`,
     `default_branch=${defaultBranch}`,
     `source_branch=${branch}`,
+    `source_role=${branchRoleOf(branch) ?? "unmanaged"}`,
     `adapter=${manifest.adapter}`,
     `product=${manifest.product}`,
     `product_directory=${manifest.product_directory}`,
@@ -343,8 +349,8 @@ async function main(): Promise<void> {
     `- Trigger: ${trigger}`,
     `- Runner profile: ${manifest.runner_profile}`,
     `- Require default HEAD: ${requireDefaultHeadRaw}`,
-    `- ${branch === "dev" ? "Dev" : "Central"} CI Evidence: verified Action Worker success`,
-    `- ${branch === "dev" ? "Dev" : "Main"} Write Guard: success via PR #${writePr}`,
+    `- ${isBeta ? "Beta" : "Central"} CI Evidence: verified Action Worker success`,
+    `- ${writeEvidence}`,
   ]);
 }
 

@@ -8,11 +8,16 @@ import {
 } from "./github-api.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 type Result =
   | { state: "absent" | "moving" | "invalid" | "unavailable" }
-  | { state: "identical" | "main-ahead" | "dev-ahead" | "diverged"; ahead: number; behind: number };
+  | {
+      state: "identical" | "stable-ahead" | "development-ahead" | "diverged";
+      ahead: number;
+      behind: number;
+    };
 
 async function branchSha(reader: JsonReader, repository: string, branch: string): Promise<string> {
   const value = await getGithubJsonIfExists(`repos/${repository}/branches/${branch}`, (path) =>
@@ -27,15 +32,20 @@ async function branchSha(reader: JsonReader, repository: string, branch: string)
 }
 
 /** Report commit ancestry, not semantic changes. Never operate on a moving compare ref. */
-export async function inspectBranchDrift(reader: JsonReader, repository: string): Promise<Result> {
-  const main = await branchSha(reader, repository, "main");
-  if (!main) return { state: "invalid" };
-  const dev = await branchSha(reader, repository, "dev");
-  if (!dev) return { state: "absent" };
+export async function inspectBranchDrift(
+  reader: JsonReader,
+  repository: string,
+  stableBranch = branchNameForRole("stable"),
+  developmentBranch = branchNameForRole("development")
+): Promise<Result> {
+  const stable = await branchSha(reader, repository, stableBranch);
+  if (!stable) return { state: "invalid" };
+  const development = await branchSha(reader, repository, developmentBranch);
+  if (!development) return { state: "absent" };
   let ahead = 0;
   let behind = 0;
-  if (main !== dev) {
-    const compare = await reader.get(`repos/${repository}/compare/${main}...${dev}?per_page=1`);
+  if (stable !== development) {
+    const compare = await reader.get(`repos/${repository}/compare/${stable}...${development}?per_page=1`);
     if (
       !isJsonRecord(compare) ||
       typeof compare.ahead_by !== "number" ||
@@ -45,7 +55,7 @@ export async function inspectBranchDrift(reader: JsonReader, repository: string)
       compare.ahead_by < 0 ||
       compare.behind_by < 0 ||
       compare.ahead_by + compare.behind_by === 0 ||
-      getJsonString(compare.base_commit, "sha") !== main
+      getJsonString(compare.base_commit, "sha") !== stable
     ) {
       return { state: "invalid" };
     }
@@ -55,13 +65,19 @@ export async function inspectBranchDrift(reader: JsonReader, repository: string)
     if (compare.status !== expected) return { state: "invalid" };
   }
   if (
-    (await branchSha(reader, repository, "main")) !== main ||
-    (await branchSha(reader, repository, "dev")) !== dev
+    (await branchSha(reader, repository, stableBranch)) !== stable ||
+    (await branchSha(reader, repository, developmentBranch)) !== development
   ) {
     return { state: "moving" };
   }
   const state =
-    ahead && behind ? "diverged" : ahead ? "dev-ahead" : behind ? "main-ahead" : "identical";
+    ahead && behind
+      ? "diverged"
+      : ahead
+        ? "development-ahead"
+        : behind
+          ? "stable-ahead"
+          : "identical";
   return { state, ahead, behind };
 }
 
@@ -73,7 +89,7 @@ export async function summarizeBranchDrift(
   const lines = [
     "## Managed branch drift (read-only)",
     "",
-    "| Public repository | State | dev ahead | dev behind |",
+    "| Public repository | State | Development ahead | Development behind |",
     "| --- | --- | ---: | ---: |",
   ];
   let nonPublic = 0;
@@ -91,7 +107,7 @@ export async function summarizeBranchDrift(
       }
       isPublic = metadata.private === false;
       const result: Result =
-        metadata.default_branch === "main"
+        metadata.default_branch === branchNameForRole("stable")
           ? await inspectBranchDrift(reader, repository)
           : { state: "invalid" };
       if (["invalid", "moving", "unavailable"].includes(result.state)) incomplete += 1;
@@ -112,7 +128,7 @@ export async function summarizeBranchDrift(
     "",
     `Non-public or unconfirmed repositories (details withheld): ${nonPublic}.`,
     `Incomplete observations: ${incomplete}.`,
-    "An absent dev is valid. Divergence is informational, never transfer authorization.",
+    "An absent development branch is valid. Divergence is informational, never transfer authorization.",
     "Counts describe commit ancestry, not patch equivalence. No code, status or ref is written."
   );
   return { lines, incomplete };

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { managedRepositoryRulesets } from "../scripts/apply-repository-settings.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import {
   bootstrapIntegrationId,
   createCompensatedDevBranch,
@@ -14,7 +16,18 @@ const sha = "a".repeat(40);
 const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
   rulesets: Array<Record<string, unknown>>;
 };
-const original = policy.rulesets.find((rule) => rule.name === "Protect Dev Branch")!;
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+const {
+  branch_role: _branchRole,
+  ...original
+} = managedRepositoryRulesets(
+  policy,
+  repository,
+  "fongap-labs/action-worker",
+  false,
+  { [repository]: ["pr"] }
+).find((rule) => rule.branch_role === "development")!;
 
 function fixture(failWrite = false, reorderRules = false, target = repository) {
   const prefix = `repos/${target}`;
@@ -24,8 +37,8 @@ function fixture(failWrite = false, reorderRules = false, target = repository) {
   let dev = "";
   const reader = {
     async get(path: string): Promise<unknown> {
-      if (path === `${prefix}/branches/main`) return { commit: { sha } };
-      if (path === `${prefix}/branches/dev`) {
+      if (path === `${prefix}/branches/${stableBranch}`) return { commit: { sha } };
+      if (path === `${prefix}/branches/${developmentBranch}`) {
         if (!dev) throw new CliError("HTTP 404");
         return { commit: { sha: dev } };
       }
@@ -67,7 +80,7 @@ function fixture(failWrite = false, reorderRules = false, target = repository) {
   const createRef = async (method: "POST" | "PUT" | "DELETE", path: string, body?: unknown) => {
     assert.equal(method, "POST");
     assert.equal(path, `${prefix}/git/refs`);
-    assert.deepEqual(body, { ref: "refs/heads/dev", sha });
+    assert.deepEqual(body, { ref: `refs/heads/${developmentBranch}`, sha });
     assert.deepEqual(rules.get(12)?.bypass_actors, []);
     assert.deepEqual(rules.get(12)?.rules, [
       { type: "deletion" },
@@ -143,15 +156,15 @@ test("compensated private dev creation writes only the exact approved ref", asyn
   const reader = {
     async get(path: string): Promise<unknown> {
       if (path === prefix) {
-        return { full_name: repository, private: isPrivate, default_branch: "main" };
+        return { full_name: repository, private: isPrivate, default_branch: stableBranch };
       }
       if (path.includes("/rulesets?")) {
         throw new GithubHttpError(403, undefined, {
           kind: isLimited ? "plan-restriction" : "permission",
         });
       }
-      if (path === `${prefix}/branches/main`) return { commit: { sha } };
-      if (path === `${prefix}/branches/dev`) {
+      if (path === `${prefix}/branches/${stableBranch}`) return { commit: { sha } };
+      if (path === `${prefix}/branches/${developmentBranch}`) {
         if (!dev) throw new GithubHttpError(404);
         return { commit: { sha: dev } };
       }
@@ -162,7 +175,7 @@ test("compensated private dev creation writes only the exact approved ref", asyn
   const create = async (method: string, path: string, body?: unknown) => {
     assert.equal(method, "POST");
     assert.equal(path, `${prefix}/git/refs`);
-    assert.deepEqual(body, { ref: "refs/heads/dev", sha });
+    assert.deepEqual(body, { ref: `refs/heads/${developmentBranch}`, sha });
     writes++;
     dev = sha;
     return {};

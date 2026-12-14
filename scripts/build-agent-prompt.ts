@@ -53,10 +53,7 @@ export async function composeAgentPrompt(
           throw new CliError("Target AGENTS.md must be a regular file.", 65);
         }
         const local = await readFile(legacyPath, "utf8");
-        const compact =
-          Array.from(local).length <= 300 &&
-          local.startsWith("# 智能体指南\n") &&
-          local.includes("AGENT_CONTEXT.md");
+        const compact = local.startsWith("# 智能体指南\n") && local.includes("AGENT_CONTEXT.md");
         projectRules =
           repositoryAgentRules(local) ??
           (compact
@@ -70,7 +67,7 @@ export async function composeAgentPrompt(
       "No target AGENT_CONTEXT.md or legacy AGENTS.md found. Inspect local product contracts without assuming exceptions.";
     parts.push(
       "--- Governance Entry (AGENTS.md) ---",
-      renderAgentGuide(centralPolicy, target.repository, projectRules, target.policy).trimEnd(),
+      renderAgentGuide(centralPolicy, target.repository, projectRules).trimEnd(),
       "",
       "--- Central Governance Policy ---",
       centralAgentRules(centralPolicy),

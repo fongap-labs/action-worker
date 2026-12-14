@@ -2,7 +2,6 @@ name: 自动 · 工具发布
 
 on:
   push:
-    branches: [main]
     paths:
       - ".github/workflows/release-tool.yml"
       - "scripts/sync-tool-release.ts"
@@ -20,6 +19,7 @@ concurrency:
 jobs:
   sync:
     name: Sync verified tool release (${{ matrix.tool }})
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     environment:
       name: governance-policy
       deployment: false

@@ -7,10 +7,13 @@ import {
   resolveBetaPushCandidates,
 } from "../scripts/beta-push-dispatch.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const repository = "fongap-labs/example";
 const controlRepository = "fongap-labs/action-worker";
+const stableBranch = branchNameForRole("stable");
+const betaBranch = branchNameForRole("beta");
 const sha = "a".repeat(40);
 const product = "alpha";
 const key = repository + "/" + product;
@@ -30,9 +33,9 @@ function fixture(files: string[], target: unknown = binding, repoPrivate = false
     [`repos/${repository}`]: {
       full_name: repository,
       private: repoPrivate,
-      default_branch: "main",
+      default_branch: stableBranch,
     },
-    [`repos/${repository}/commits/dev`]: {
+    [`repos/${repository}/commits/${betaBranch}`]: {
       sha,
       files: files.map((filename) => ({ filename })),
     },
@@ -53,14 +56,14 @@ function fixture(files: string[], target: unknown = binding, repoPrivate = false
         return routes[file];
       },
     },
-    repositoryPolicy: { [repository]: ["pr", "deploy", "dev"] },
+    repositoryPolicy: { [repository]: ["pr", "deploy"] },
     betaPolicy: { schema_version: 1, targets: { [key]: target } },
     controlRepository,
     onlyRepository: "",
   };
 }
 
-test("Beta push discovery is scoped to current dev, exact product grants and changed paths", async () => {
+test("Beta push discovery is scoped to current beta head, exact product grants and changed paths", async () => {
   assert.deepEqual(await resolveBetaPushCandidates(fixture(["projects/alpha/code.ts"])), [
     { repository, product, sha, credential_environment: "beta-alpha-ops" },
   ]);

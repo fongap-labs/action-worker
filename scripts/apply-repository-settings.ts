@@ -1,6 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { formalTagProtection, readBetaReleasePolicy } from "./beta-release-authorization.ts";
-import { devMergeQueueRule, isDevEnabled, mergeQueueRule } from "./branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  branchRoles,
+  devMergeQueueRule,
+  isDevEnabled,
+  mergeQueueRule,
+  type BranchRole,
+} from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { devRulesetSnapshot } from "./create-protected-dev.ts";
 import { isClosedDevProtection } from "./dev-bootstrap-authorization.ts";
@@ -30,6 +37,7 @@ type RulesetPayload = {
   bypass_actors: unknown[];
   conditions: Record<string, unknown>;
   rules: unknown[];
+  branch_role?: BranchRole;
 };
 
 /** GitHub Free organizations may reject native auto-merge on private repositories.
@@ -82,23 +90,40 @@ export function rulesetPayloads(value: unknown): RulesetPayload[] {
       throw new CliError(`ruleset policy contains duplicate name: ${item.name}`, 2);
     }
     names.add(item.name);
+    const branchRole = branchRoles.find((role) => item.branch_role === role);
+    if (item.branch_role !== undefined && !branchRole) {
+      throw new CliError("ruleset policy contains an unknown branch role", 2);
+    }
+    const conditions = branchRole
+      ? {
+          ...item.conditions,
+          ref_name: {
+            exclude: [],
+            include: [`refs/heads/${branchNameForRole(branchRole, value)}`],
+          },
+        }
+      : item.conditions;
     return {
       name: item.name,
       target: item.target,
       enforcement: item.enforcement,
       bypass_actors: item.bypass_actors,
-      conditions: item.conditions,
+      conditions,
       rules: item.rules,
+      ...(branchRole ? { branch_role: branchRole } : {}),
     };
   });
 }
 
 function withBranchMergeGate(
   template: RulesetPayload,
-  branch: "main" | "dev" | "next",
+  branch: BranchRole,
   integrationId?: number
 ): RulesetPayload {
-  const context = gateContextsForBranch(loadGateContract(), branch).merge_validation;
+  const context = gateContextsForBranch(
+    loadGateContract(),
+    branchNameForRole(branch)
+  ).merge_validation;
   return {
     ...template,
     rules: template.rules.map((rule) => {
@@ -137,11 +162,16 @@ export function rulesetsForRepository(
     throw new CliError("Trusted control repository is required for ruleset scoping.", 2);
   }
   return rulesets.map((ruleset) =>
-    ruleset.name === "Protect Main Branch"
-      ? withBranchMergeGate(ruleset, "main", repository === controlRepository ? 15368 : undefined)
-      : ruleset.name === "Protect Next Branch"
-        ? withBranchMergeGate(ruleset, "next", repository === controlRepository ? 15368 : undefined)
-        : ruleset
+    ruleset.branch_role
+      ? withBranchMergeGate(
+          ruleset,
+          ruleset.branch_role,
+          repository === controlRepository &&
+            (ruleset.branch_role === "stable" || ruleset.branch_role === "beta")
+            ? 15368
+            : undefined
+        )
+      : ruleset
   );
 }
 
@@ -153,7 +183,7 @@ export function managedRepositoryRulesets(
   repositoryPolicy: unknown = JSON.parse(readRepositoryPolicyText()) as unknown
 ): RulesetPayload[] {
   const rulesets = rulesetPayloads(policy);
-  const closed = rulesets.find((rule) => rule.name === "Protect Dev Branch");
+  const closed = rulesets.find((rule) => rule.branch_role === "development");
   if (!closed || !isClosedDevProtection(closed)) {
     throw new CliError("Default dev protection must remain closed.", 65);
   }
@@ -161,7 +191,9 @@ export function managedRepositoryRulesets(
     throw new CliError("Invalid branch policy.", 65);
   }
   const names = new Set(rulesets.map((rule) => rule.name));
-  const refs = new Set(["refs/heads/main", "refs/heads/dev", "refs/heads/next"]);
+  const refs = new Set(
+    branchRoles.map((role) => `refs/heads/${branchNameForRole(role, policy)}`)
+  );
   for (const reserved of policy.reserved_branch_rulesets) {
     if (
       !isJsonRecord(reserved) ||
@@ -184,28 +216,27 @@ export function managedRepositoryRulesets(
   }
   const queue = devMergeQueueRule(policy, repository, repositoryPolicy);
   // The control plane stays outside the queue until its own queue CI is proven.
-  const branchQueue = (name: string) =>
+  const branchQueue = (role: BranchRole | undefined) =>
     repository === controlRepository
       ? undefined
-      : name === "Protect Main Branch"
-        ? mergeQueueRule(policy, repository, "main", repositoryPolicy)
-        : name === "Protect Next Branch"
-          ? mergeQueueRule(policy, repository, "next", repositoryPolicy)
-          : undefined;
+      : role === "stable" || role === "beta"
+        ? mergeQueueRule(policy, repository, branchNameForRole(role, policy), repositoryPolicy)
+        : undefined;
   const scoped = rulesetsForRepository(rulesets, repository, controlRepository).map((rule) => {
-    const queued = branchQueue(rule.name);
+    const queued = branchQueue(rule.branch_role);
     return queued ? { ...rule, rules: [...rule.rules, queued] } : rule;
   });
   if (!isDevEnabled(policy, repository, repositoryPolicy)) return scoped;
   if (!isDevReady) return scoped;
-  const main = rulesets.find((rule) => rule.name === "Protect Main Branch");
-  if (!main) throw new CliError("Missing main template.", 65);
-  const active = withBranchMergeGate(main, "dev");
+  const stable = rulesets.find((rule) => rule.branch_role === "stable");
+  if (!stable) throw new CliError("Missing stable branch template.", 65);
+  const active = withBranchMergeGate(stable, "development");
   return scoped.map((rule) =>
-    rule.name === closed.name
+    rule.branch_role === "development"
       ? {
           ...active,
           name: rule.name,
+          branch_role: "development",
           conditions: rule.conditions,
           rules: [{ type: "creation" }, ...active.rules, ...(queue ? [queue] : [])],
         }
@@ -224,19 +255,21 @@ export async function isDevEnrollmentReady(
   if (!isJsonRecord(metadata) || metadata.full_name !== repository) {
     throw new CliError("Development enrollment repository identity is invalid.", 75);
   }
-  if (metadata.private !== false || metadata.default_branch !== "main") return false;
-  const branch = await getGithubJsonIfExists(`${prefix}/branches/dev`, (path) => reader.get(path));
+  const stableBranch = branchNameForRole("stable");
+  const developmentBranch = branchNameForRole("development");
+  if (metadata.private !== false || metadata.default_branch !== stableBranch) return false;
+  const branch = await getGithubJsonIfExists(`${prefix}/branches/${developmentBranch}`, (path) => reader.get(path));
   if (branch === undefined) return false;
   const sha = isJsonRecord(branch) ? getJsonString(branch.commit, "sha") : "";
   if (!/^[0-9a-f]{40}$/.test(sha)) {
     throw new CliError("Development enrollment branch identity is invalid.", 75);
   }
-  if ((await findActiveIncidents(reader, repository, "dev")).length > 0) return false;
+  if ((await findActiveIncidents(reader, repository, developmentBranch)).length > 0) return false;
   const statuses = await reader.get(`${prefix}/commits/${sha}/status`);
   if (!(await hasVerifiedDevWriteGuard(reader, repository, sha, statuses, controlRepository))) {
     return false;
   }
-  const current = await reader.get(`${prefix}/branches/dev`);
+  const current = await reader.get(`${prefix}/branches/${developmentBranch}`);
   return isJsonRecord(current) && getJsonString(current.commit, "sha") === sha;
 }
 
@@ -257,6 +290,11 @@ function rulesetSnapshot(value: unknown): RulesetPayload {
       },
     ],
   })[0]!;
+}
+
+function apiRulesetPayload(value: RulesetPayload): Omit<RulesetPayload, "branch_role"> {
+  const { branch_role: _branchRole, ...payload } = value;
+  return payload;
 }
 
 async function ghJson(
@@ -342,10 +380,11 @@ export async function applyRulesets(
   for (const desired of rulesets) {
     // GitHub may reorder the rules array on every PUT. Compare the complete canonical snapshot.
     const expected = rulesetSnapshot(desired);
-    const opensDev = desired.name === "Protect Dev Branch" && !isClosedDevProtection(desired);
+    const apiPayload = apiRulesetPayload(desired);
+    const opensDev = desired.branch_role === "development" && !isClosedDevProtection(desired);
     let id = existingByName.get(desired.name);
     if (id === undefined) {
-      const created = await request("POST", `repos/${repository}/rulesets`, token, desired);
+      const created = await request("POST", `repos/${repository}/rulesets`, token, apiPayload);
       if (
         !isJsonRecord(created) ||
         typeof created.id !== "number" ||
@@ -365,7 +404,7 @@ export async function applyRulesets(
         continue;
       }
 
-      await request("PUT", `repos/${repository}/rulesets/${id}`, token, desired);
+      await request("PUT", `repos/${repository}/rulesets/${id}`, token, apiPayload);
       console.log(`repository ruleset updated: ${repository} / ${desired.name}`);
     }
 
@@ -378,13 +417,19 @@ export async function applyRulesets(
     if (opensDev) hasDevChanged = true;
   }
   const reserved = rulesets.find((rule) => rule.name === "Protect Reserved Branches");
-  const dev = rulesets.find((rule) => rule.name === "Protect Dev Branch");
-  const next = rulesets.find((rule) => rule.name === "Protect Next Branch");
+  const development = rulesets.find((rule) => rule.branch_role === "development");
+  const beta = rulesets.find((rule) => rule.branch_role === "beta");
   const closedTemplate = reserved ?? closedDevTemplate;
   if (closedTemplate) {
     const obsolete =
-      !reserved && dev && next
-        ? [{ name: "Protect Reserved Branches", refs: ["refs/heads/dev", "refs/heads/next"] }]
+      !reserved && development && beta
+        ? [{
+            name: "Protect Reserved Branches",
+            refs: [
+              `refs/heads/${branchNameForRole("development")}`,
+              `refs/heads/${branchNameForRole("beta")}`,
+            ],
+          }]
         : [];
     for (const old of obsolete) {
       const id = existingByName.get(old.name);
@@ -415,7 +460,7 @@ export async function applyRulesets(
         throw new CliError("Obsolete ruleset deletion could not be verified.", 75);
       }
       console.log(`repository obsolete ruleset removed: ${repository} / ${old.name}`);
-      if (dev && next) hasDevChanged = true;
+      if (development && beta) hasDevChanged = true;
     }
   }
   return { hasDevChanged, protectionApplied: true };
@@ -476,7 +521,7 @@ async function main(): Promise<void> {
   }
 
   const closedDevTemplate = rulesetPayloads(rulesetPolicy).find(
-    (rule) => rule.name === "Protect Dev Branch"
+    (rule) => rule.branch_role === "development"
   );
   if (!closedDevTemplate || !isClosedDevProtection(closedDevTemplate)) {
     throw new CliError("Default dev protection must remain closed.", 65);
@@ -488,8 +533,8 @@ async function main(): Promise<void> {
   }
 
   validateRepositoryCapability(repository, repositoryPolicy, "pr");
-  const dev = rulesets.find((rule) => rule.name === "Protect Dev Branch");
-  if (dev && !isClosedDevProtection(dev)) {
+  const development = rulesets.find((rule) => rule.branch_role === "development");
+  if (development && !isClosedDevProtection(development)) {
     const reader = statusAwareReader(
       process.env.GITHUB_API_URL ?? "https://api.github.com",
       token,
@@ -533,7 +578,10 @@ async function main(): Promise<void> {
     }
   }
 
-  if (response.private === false && response.default_branch === "main") {
+  if (
+    response.private === false &&
+    response.default_branch === branchNameForRole("stable", rulesetPolicy)
+  ) {
     const formalTags = formalTagProtection(
       readBetaReleasePolicy(),
       repository,

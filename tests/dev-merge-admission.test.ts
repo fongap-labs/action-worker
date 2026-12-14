@@ -9,6 +9,8 @@ import { verifyRecordedDevWrite } from "../scripts/dev-write-guard.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { verifyRecoveryGatePublisher } from "../scripts/recover-dev-write.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { gateContextsForRole, loadGateContract } from "../scripts/governance-gate-contract.ts";
 
 const repository = "fongap-labs/example";
 const control = "fongap-labs/action-worker";
@@ -27,6 +29,8 @@ const fingerprint = prTitleFingerprint(title);
 const runUrl = `https://github.com/${control}/actions/runs/51`;
 const ciUrl = `https://github.com/${control}/actions/runs/52`;
 const prefix = `repos/${repository}`;
+const stableBranch = branchNameForRole("stable");
+const betaBranch = branchNameForRole("beta");
 
 function fixture() {
   const pull = {
@@ -259,55 +263,33 @@ test("recorded development write requires signed receipt and a trusted dev paren
   await assert.rejects(verify(), /lacks trusted Dev Write Guard/);
 });
 
-test("Beta release and deploy share current dev proof but not channel permissions", async () => {
+test("Beta release and deploy share current beta CI proof without development write receipts", async () => {
   const f = fixture();
-  f.entries.set(`${prefix}/pulls/7`, f.closed);
-  f.entries.set(prefix, { full_name: repository, private: false, default_branch: "main" });
-  f.entries.set(`${prefix}/commits/dev`, { sha: writeSha });
-  const guard = (sha: string, createdAt: string) => ({
-    context: "Dev Write Guard",
+  f.entries.set(prefix, { full_name: repository, private: false, default_branch: stableBranch });
+  f.entries.set(`${prefix}/commits/${betaBranch}`, { sha: writeSha });
+  const ciContext = gateContextsForRole(loadGateContract(), "beta").ci_evidence;
+  const betaCi = {
+    context: ciContext,
     state: "success",
-    description: `init-v1=${sha}`,
-    target_url: `https://github.com/${control}/actions/runs/53`,
-    created_at: createdAt,
-  });
-  f.entries.set(
-    `${prefix}/commits/${scope.baseSha}/status`,
-    attestFixtureStatuses(
-      { statuses: [guard(scope.baseSha, "2026-11-25T09:00:00Z")] },
-      repository,
-      scope.baseSha
-    )
-  );
+    description: "Beta CI completed",
+    target_url: `https://github.com/${control}/actions/runs/54`,
+    created_at: "2026-11-25T10:04:00Z",
+  };
   f.entries.set(
     `${prefix}/commits/${writeSha}/status`,
-    attestFixtureStatuses(
-      {
-        statuses: [
-          guard(writeSha, "2026-11-25T10:04:00Z"),
-          {
-            context: "Dev Merge Receipt",
-            state: "success",
-            description: `merge-v1=${scope.mergeSha}`,
-            target_url: runUrl,
-            created_at: "2026-11-25T10:02:01Z",
-          },
-        ],
-      },
-      repository,
-      writeSha
-    )
+    attestFixtureStatuses({ statuses: [betaCi] }, repository, writeSha)
   );
-  const governance = f.entries.get(`repos/${control}/actions/runs/51`) as Record<string, unknown>;
-  f.entries.set(`repos/${control}/actions/runs/51`, {
-    ...governance,
-    updated_at: "2026-11-25T10:03:00Z",
-  });
-  f.entries.set(`repos/${control}/actions/runs/53`, {
-    ...governance,
-    id: 53,
-    path: ".github/workflows/intake.yml",
-    run_started_at: "2026-11-25T08:59:00Z",
+  f.entries.set(`repos/${control}/actions/runs/54`, {
+    id: 54,
+    repository: { full_name: control },
+    path: ".github/workflows/central-ci-dispatch.yml",
+    head_branch: stableBranch,
+    event: "repository_dispatch",
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 1,
+    head_sha: "f".repeat(40),
+    run_started_at: "2026-11-25T10:03:00Z",
     updated_at: "2026-11-25T10:05:00Z",
   });
   const list = `${prefix}/rulesets?includes_parents=false&per_page=100`;
@@ -320,19 +302,19 @@ test("Beta release and deploy share current dev proof but not channel permission
     rules: ["creation", "update", "deletion"].map((type) => ({ type })),
   };
   const policy = { schema_version: 1, mode: "automatic" };
-  const grants = { [repository]: ["pr", "dev", "release-source", "release-target"] };
+  const grants = { [repository]: ["pr", "release-source", "release-target", "deploy"] };
   const release = () =>
     verifyBetaReleaseSource(f.reader, repository, writeSha, control, policy, grants);
   const deploy = () => verifyBetaDeploySource(f.reader, repository, writeSha, control, grants);
-  assert.equal(await deploy(), 7);
+  await deploy();
   f.entries.set(list, []);
   await assert.rejects(release(), /formal tag protection/);
   f.entries.set(list, [{ id: 12, name: "Protect Formal Tags" }]);
   f.entries.set(detail, rule);
-  assert.equal(await release(), 7);
+  await release();
   f.entries.set(detail, { ...rule, bypass_actors: [] });
   await assert.rejects(release(), /formal tag protection/);
-  assert.equal(await deploy(), 7);
+  await deploy();
   f.entries.set(detail, rule);
 
   await assert.rejects(
@@ -342,17 +324,17 @@ test("Beta release and deploy share current dev proof but not channel permission
       writeSha,
       control,
       async () => {
-        f.entries.set(`${prefix}/commits/dev`, { sha: scope.baseSha });
+        f.entries.set(`${prefix}/commits/${betaBranch}`, { sha: scope.baseSha });
       },
       false,
       grants
     ),
-    /current dev HEAD/
+    /no longer the current/
   );
-  await assert.rejects(deploy(), /current dev HEAD/);
-  await assert.rejects(release(), /current dev HEAD/);
-  f.entries.set(`${prefix}/commits/dev`, { sha: writeSha });
-  f.entries.set(prefix, { full_name: repository, private: true, default_branch: "main" });
+  await assert.rejects(deploy(), /no longer the current/);
+  await assert.rejects(release(), /no longer the current/);
+  f.entries.set(`${prefix}/commits/${betaBranch}`, { sha: writeSha });
+  f.entries.set(prefix, { full_name: repository, private: true, default_branch: stableBranch });
   await assert.rejects(deploy(), /public managed repository/);
   const privatePull = {
     ...f.closed,
@@ -360,11 +342,11 @@ test("Beta release and deploy share current dev proof but not channel permission
   };
   f.entries.set(`${prefix}/pulls/7`, privatePull);
   f.entries.set(`${prefix}/commits/${writeSha}/pulls?per_page=100`, [privatePull]);
-  assert.equal(await release(), 7);
+  await release();
 
   const target = "fongap-labs/release-vault";
   const routedGrants = {
-    [repository]: ["pr", "dev", "release-source"],
+    [repository]: ["pr", "release-source"],
     [target]: ["pr", "release-source", "release-target"],
   };
   const routedRelease = () =>
@@ -375,12 +357,12 @@ test("Beta release and deploy share current dev proof but not channel permission
   ]);
   const targetDetail = `repos/${target}/rulesets/12?includes_parents=false`;
   f.entries.set(targetDetail, rule);
-  assert.equal(await routedRelease(), 7);
+  await routedRelease();
   f.entries.set(targetDetail, { ...rule, bypass_actors: [] });
   await assert.rejects(routedRelease(), /formal tag protection/);
   f.entries.set(targetDetail, rule);
   f.entries.set(`${prefix}/commits/${writeSha}/status`, { statuses: [] });
-  await assert.rejects(routedRelease(), /lacks trusted Dev Write Guard/);
+  await assert.rejects(routedRelease(), /lacks verified central CI evidence/);
 });
 
 test("recovery accepts only the reviewed operational failure after successful governance", async () => {

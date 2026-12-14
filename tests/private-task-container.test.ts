@@ -25,8 +25,9 @@ const settings = (root: string): PrivateTaskContainerSettings => ({
 });
 
 test("private task container has an immutable image and explicit nonprivileged isolation arguments", () => {
+  const mountSettings = settings("/tmp/secure-pilot");
   const args = privateTaskDockerArguments({
-    ...settings("/tmp/secure-pilot"),
+    ...mountSettings,
     promptFile: "/tmp/agent-prompt.md",
   });
   const joined = args.join(" ");
@@ -46,9 +47,13 @@ test("private task container has an immutable image and explicit nonprivileged i
   assert.ok(args.includes("1001:1001"));
   assert.ok(args.includes(image));
   assert.ok(
-    args.includes("type=bind,source=/tmp/secure-pilot/source,target=/task-source,readonly")
+    args.includes(
+      `type=bind,source=${mountSettings.sourceDirectory},target=/task-source,readonly`
+    )
   );
-  assert.ok(args.includes("type=bind,source=/tmp/secure-pilot/state,target=/task-state"));
+  assert.ok(
+    args.includes(`type=bind,source=${mountSettings.stateDirectory},target=/task-state`)
+  );
   assert.ok(
     args.includes("type=bind,source=/tmp/agent-prompt.md,target=/agent-prompt.md,readonly")
   );

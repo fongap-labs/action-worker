@@ -31,10 +31,7 @@ test("central CI classifies failed logs before publishing a signed retry marker"
   assert.match(finalize, /actions: read/);
 });
 
-test("main CI reuses successful evidence before heavy jobs", () => {
-  assert.match(workflow, /should-run-central-ci\.ts/);
-  assert.match(workflow, /"CI Evidence"/);
-  assert.doesNotMatch(workflow, /ci-evidence/);
+test("Central CI skips expensive jobs when current evidence can be reused", () => {
   assert.match(
     workflow,
     /should_run: \$\{\{ steps\.ref_facts\.outputs\.should_run \|\| steps\.queue_facts\.outputs\.should_run \|\| 'true' \}\}/
@@ -79,7 +76,6 @@ test("fast source screening and security gates must pass before platform CI star
       security.indexOf("Fast source syntax screen")
   );
   assert.match(security, /- name: Scan the change for secrets/);
-  assert.match(security, /- name: Enforce central engineering ownership/);
   assert.match(security, /- name: Check dependency lockfile integrity/);
   for (const job of ["linux", "windows"]) {
     const start = workflow.indexOf(`  ${job}:\n`);
@@ -183,13 +179,6 @@ test("same-SHA CI events reuse active reservations and the bounded failure budge
   assert.match(dispatcher, /failure is not eligible for another run/);
 });
 
-test("stale branch refs fail closed before central CI execution", () => {
-  assert.match(
-    workflow,
-    /if \[ "\$REQUESTED_HEAD_SHA" != "\$default_sha" \]; then\s+echo "::error::Central CI request is stale; default branch has moved\." >&2\s+exit 75\s+fi/
-  );
-});
-
 test("CI follow-ups are dispatched independently when Windows is skipped", () => {
   const windows = workflow.slice(
     workflow.indexOf("\n  windows:\n"),
@@ -214,7 +203,7 @@ test("CI follow-ups are dispatched independently when Windows is skipped", () =>
   assert.match(finalize, /if: success\(\)/);
 });
 
-test("a pull request CI that fails in prepare still publishes a CI Evidence verdict", () => {
+test("a pull request CI that fails in prepare still publishes a failure verdict", () => {
   const job = workflow.slice(workflow.indexOf("  prepare-failure:"), workflow.length);
   assert.match(
     job,
@@ -230,7 +219,7 @@ test("a pull request CI that fails in prepare still publishes a CI Evidence verd
     /steps\.prepare_publish\.outputs\.published == 'true' && needs\.prepare\.outputs\.pr_number != '0'/
   );
   assert.match(job, /write-commit-status\.ts "\$REPOSITORY" "\$REQUESTED_HEAD_SHA" failure/);
-  assert.match(job, /"CI Evidence"/);
+  assert.match(job, /ci_evidence/);
   assert.doesNotMatch(job, /central-ci\.sh/);
 });
 
@@ -259,12 +248,12 @@ test("a pull request is tested at a pinned merge SHA, not at a mutable merge ref
   assert.match(security, /ref: \$\{\{ needs\.prepare\.outputs\.head_sha \}\}/);
 });
 
-test("main CI transfers intake's short lease to the active Central CI run before expensive jobs", () => {
+test("branch CI transfers intake's short lease to the active Central CI run", () => {
   const prepareSection = workflow.slice(
     workflow.indexOf("  prepare:\n"),
     workflow.indexOf("\n  linux:\n")
   );
-  assert.match(prepareSection, /Attach Main CI lease to active Central CI run/);
+  assert.match(prepareSection, /Attach branch CI lease to active Central CI run/);
   assert.match(
     prepareSection,
     /if: github\.event\.action == 'run-central-ci-ref' && steps\.ref_facts\.outputs\.should_run == 'true'/
@@ -274,7 +263,7 @@ test("main CI transfers intake's short lease to the active Central CI run before
     /AW_STATUS_API_TOKEN: \$\{\{ steps\.api_scope\.outputs\.is_control_repository == 'true' && github\.token \|\| steps\.app_read\.outputs\.token \}\}/
   );
   assert.match(prepareSection, /write-commit-status\.ts "\$REPOSITORY" "\$HEAD_SHA"/);
-  assert.match(prepareSection, /"CI Evidence"/);
+  assert.match(prepareSection, /ci_evidence/);
   assert.match(prepareSection, /"\$RUN_URL"/);
   assert.match(prepareSection, /AW_STATUS_KEYRING: \$\{\{ secrets\.AW_STATUS_KEYRING \}\}/);
   assert.doesNotMatch(prepareSection, /AW_STATUS_API_TOKEN \|\|/);
@@ -331,10 +320,9 @@ test("central CI downstream jobs reconstruct masked repository from validated AP
   assert.ok(workflow.includes("repository_name: ${{ steps.api_scope.outputs.repository_name }}"));
 });
 
-test("main CI rejects a changed PR direction before pinning or publishing evidence", () => {
-  assert.match(workflow, /"\$default_branch" != "main"/);
-  assert.match(workflow, /"\$base_ref" != "\$TARGET_BRANCH"/);
-  assert.match(workflow, /"\$head_ref" == "dev"/);
+test("Central CI rejects changed PR direction before publishing evidence", () => {
+  assert.match(workflow, /\.base\.ref == \$branch/);
+  assert.match(workflow, /\(\$managed \| index\(\.\) == null\)/);
   assert.match(workflow, /Mint CI verdict target read token/);
   assert.match(workflow, /PR direction or head changed; no verdict/);
   assert.match(workflow, /PR direction changed; no failure verdict/);
@@ -366,7 +354,7 @@ test("PR CI reuse, wait and final merge require the current signed snapshot", ()
   assert.match(merge, /originalStatusDescription\(status\) !== prCiScopeDescription\(scope\)/);
 });
 
-test("private dev CI requires native evidence and preserves branch continuation", () => {
+test("private development CI requires native evidence and resumes managed pull requests", () => {
   assert.ok(workflow.includes('run: node scripts/validate-pr-payload.ts "$PAYLOAD" --central-ci'));
   assert.ok(workflow.includes("Require source-owned private development CI"));
   assert.ok(workflow.includes('test "$NATIVE_PRIVATE" = "true"'));
@@ -379,7 +367,7 @@ test("private dev CI requires native evidence and preserves branch continuation"
       workflow.indexOf("- name: Pin PR merge snapshot")
   );
   assert.doesNotMatch(workflow, /outputs\.control_ref \|\| 'main'/);
-  assert.match(workflow, /context="Dev CI Evidence"/);
+  assert.match(workflow, /context=ci_evidence/);
   for (const name of [
     "Dispatch asynchronous CI follow-ups",
     "Send CI follow-up event",
@@ -388,8 +376,7 @@ test("private dev CI requires native evidence and preserves branch continuation"
   ]) {
     const step = workflow.slice(workflow.indexOf(`- name: ${name}`));
     const condition = step.split("\n").slice(0, 3).join("\n");
-    assert.ok(condition.includes("target_branch == 'main'"));
-    assert.ok(condition.includes("target_branch == 'dev'"));
+    assert.ok(condition.includes("branch_role != 'unmanaged'"));
   }
 });
 

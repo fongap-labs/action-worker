@@ -8,6 +8,7 @@ import { sleep } from "./lib/promise-delay-runtime.ts";
 import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain, readJson } from "./runtime-command.ts";
 import { hasValidStatusAttestation } from "./status-attestation.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 
 function policyNumber(value: Record<string, unknown>, key: string, fallback: number): number {
   return typeof value[key] === "number" ? value[key] : fallback;
@@ -32,7 +33,7 @@ export async function assertCurrentPullHead(
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Promise<void> {
   const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
   if (!isJsonRecord(pull) || !isJsonRecord(pull.head)) {
@@ -43,7 +44,8 @@ export async function assertCurrentPullHead(
     getJsonString(pull, "state") !== "open" ||
     currentHead !== headSha ||
     !isGovernedPullDirection(pull, targetBranch) ||
-    (targetBranch === "dev" && getJsonString(pull.head.repo, "full_name") !== repository)
+    (branchRoleOf(targetBranch) !== "stable" &&
+      getJsonString(pull.head.repo, "full_name") !== repository)
   ) {
     throw new CliError(
       `::error::Abandoning obsolete CI wait for ${repository}#${prNumber}: ` +
@@ -94,15 +96,17 @@ export async function waitForCentralStatus(
   pollSeconds: number,
   timeoutMinutes: number,
   prNumber?: number,
-  targetBranch = "main",
+  targetBranch = branchNameForRole("stable"),
   isSnapshotOnly = false
 ): Promise<void> {
   const branchContext = gateContextsForBranch(loadGateContract(), targetBranch).ci_evidence;
-  if (targetBranch !== "main" && (!Number.isSafeInteger(prNumber) || (prNumber ?? 0) < 1)) {
+  if (branchRoleOf(targetBranch) !== "stable" && (!Number.isSafeInteger(prNumber) || (prNumber ?? 0) < 1)) {
     throw new CliError("Branch CI wait requires an explicit PR number.", 65);
   }
   const context =
-    targetBranch === "main" ? getJsonString(ci, "status_context") || branchContext : branchContext;
+    branchRoleOf(targetBranch) === "stable"
+      ? getJsonString(ci, "status_context") || branchContext
+      : branchContext;
   const deadline = Date.now() + timeoutMinutes * 60_000;
 
   // Back off to at most one request per minute while honoring the full
@@ -121,7 +125,7 @@ export async function waitForCentralStatus(
 
     if (
       !status ||
-      (targetBranch !== "main" &&
+      (branchRoleOf(targetBranch) !== "stable" &&
         !hasValidStatusAttestation(status, { repository, sha: headSha, context })) ||
       getJsonString(status, "state") === "pending"
     ) {
@@ -213,7 +217,13 @@ async function main(): Promise<void> {
     );
   }
 
-  const [repository = "", headSha = "", policyPath = "", prNumber = "", targetBranch = "main"] =
+  const [
+    repository = "",
+    headSha = "",
+    policyPath = "",
+    prNumber = "",
+    targetBranch = branchNameForRole("stable"),
+  ] =
     args;
   if (!/^[1-9][0-9]*$/.test(prNumber)) {
     throw new CliError("::error::Invalid CI pull request number.", 65);

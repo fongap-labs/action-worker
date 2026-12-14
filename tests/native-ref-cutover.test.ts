@@ -48,9 +48,9 @@ test("private ref success is the only way to attest an enrolled main commit", ()
   assert.match(publish.run, /"\$LINUX_RESULT" != "skipped"/);
   assert.match(publish.run, /"\$SECURITY_RESULT" != "skipped"/);
   assert.match(publish.run, /"\$WINDOWS_RESULT" != "skipped"/);
-  assert.match(publish.run, /description="Private main CI isolation contract violated"/);
-  assert.match(publish.run, /description="Native private main CI evidence failed"/);
-  assert.match(publish.run, /description="Native private main CI evidence verified"/);
+  assert.match(publish.run, /description="Private branch CI isolation contract violated"/);
+  assert.match(publish.run, /description="Native private branch CI evidence failed"/);
+  assert.match(publish.run, /description="Native private branch CI evidence verified"/);
 });
 
 test("private main and PR isolation never start legacy public source runners", () => {
