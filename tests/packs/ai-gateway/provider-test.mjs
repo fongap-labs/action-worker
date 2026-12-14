@@ -1,7 +1,7 @@
 
 import { targetRoot as root } from '#kit/target.mjs';
-import { EVIDENCE_LEVELS, SUPPORT_FALSE, SUPPORT_NULL, SUPPORT_TRUE, aggregateCatalogCapabilities, checkRuntimeAgainstCatalog, diffCatalogs, formatActionSummary, formatChangesMarkdown, formatJsonReport, hasProtocolDowngrade, isEvidence, isProtocol, isSupportTriState, isSurfaceFor, loadCatalogFile, normalizeCapabilityEntry, normalizeCatalog, normalizeRuntimeView, summarizeBySeverity, validateCapabilityEntry, validateCatalog } from '#target/scripts/provider-discovery/index.js';
-import { DISCOVERY_LIMITS, enforceMaxModelCount, isDangerousHost, isSafeDiscoveryTarget, isSafeDiscoveryUrl, readBoundedResponseText, redirectTargetIsSafe } from '#target/scripts/provider-discovery/ssrf-guard.js';
+import { EVIDENCE_LEVELS, SUPPORT_FALSE, SUPPORT_NULL, SUPPORT_TRUE, aggregateCatalogCapabilities, checkRuntimeAgainstCatalog, diffCatalogs, formatActionSummary, formatChangesMarkdown, formatJsonReport, hasProtocolDowngrade, isEvidence, isProtocol, isSupportTriState, isSurfaceFor, loadCatalogFile, normalizeCapabilityEntry, normalizeCatalog, normalizeRuntimeView, summarizeBySeverity, validateCapabilityEntry, validateCatalog } from '#target/scripts/provider-discovery/index.ts';
+import { DISCOVERY_LIMITS, enforceMaxModelCount, isDangerousHost, isSafeDiscoveryTarget, isSafeDiscoveryUrl, readBoundedResponseText, redirectTargetIsSafe } from '#target/scripts/provider-discovery/ssrf-guard.ts';
 import { loadGatewayConfig } from '#target/src/config/nodes.ts';
 import { getProviderAdapter, providerWire, streamUsageEnabled } from '#target/src/providers/registry.ts';
 import assert from 'node:assert/strict';
@@ -154,7 +154,7 @@ try {
 
   test('A successful /models observation does NOT imply Responses support', () => {
     const discoveryRoot = path.join(root, 'scripts', 'provider-discovery');
-    const files = fs.readdirSync(discoveryRoot).filter((f) => f.endsWith('.js'));
+    const files = fs.readdirSync(discoveryRoot).filter((f) => f.endsWith('.ts'));
     const forbiddenEndpoints = ['/v1/chat/completions', '/v1/responses', '/v1/messages', 'POST ', 'speed test', 'active probe', 'health probe'];
     for (const f of files) {
       if (f === 'README.md') continue;
@@ -171,7 +171,7 @@ try {
 
   test('Discovery module never imports src/runtime, src/scheduler, src/transport, src/request, src/reliability, src/stream', () => {
     const discoveryRoot = path.join(root, 'scripts', 'provider-discovery');
-    const files = fs.readdirSync(discoveryRoot).filter((f) => f.endsWith('.js'));
+    const files = fs.readdirSync(discoveryRoot).filter((f) => f.endsWith('.ts'));
     for (const f of files) {
       const text = fs.readFileSync(path.join(discoveryRoot, f), 'utf8');
       for (const forbidden of [
@@ -649,7 +649,7 @@ try {
 
   test('Discovery does not synthesize or create Runtime Nodes', () => {
     const discoveryRoot = path.join(root, 'scripts', 'provider-discovery');
-    for (const f of fs.readdirSync(discoveryRoot).filter((f) => f.endsWith('.js'))) {
+    for (const f of fs.readdirSync(discoveryRoot).filter((f) => f.endsWith('.ts'))) {
       const text = fs.readFileSync(path.join(discoveryRoot, f), 'utf8');
       assert.ok(!text.includes('buildRuntimeNode'), `${f} contains buildRuntimeNode reference`);
       assert.ok(!text.includes('writeRuntimeNode'), `${f} contains writeRuntimeNode reference`);

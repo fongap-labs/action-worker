@@ -1,5 +1,5 @@
 import { assert, test } from '#kit/harness.mjs';
-import { requestIdFromHeaders } from '#target/rust/request-id.js';
+import { requestIdFromHeaders } from '#target/rust/request-id.ts';
 
 const MAX_REQUEST_ID_LENGTH = 128;
 
