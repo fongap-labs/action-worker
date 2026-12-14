@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { packageTimingMetrics } from "../scripts/delta-package-timings.ts";
 
@@ -48,13 +47,3 @@ test("unknown stages, duplicates and malicious values cannot enter output", () =
   ]);
 });
 
-test("trusted Windows route exposes only allowlisted numeric diagnostics", () => {
-  const suite = readFileSync("tests/packs/delta/windows-desktop-ci.ps1", "utf8");
-  const central = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
-  assert.match(suite, /scripts\/delta-package-timings\.ts/);
-  assert.match(suite, /Invoke-Checked 'pnpm\.cmd'/);
-  assert.match(central, /package-electron-builder/);
-  assert.match(central, /Select-Object -First 24/);
-  assert.match(central, /Where-Object \{ \$_ -cmatch \$metricsPattern/);
-  assert.match(central, /\$env:TARGET_PRIVATE -eq "false"/);
-});

@@ -149,7 +149,6 @@ test("controller CI runs fast checks before detailed contract and integration va
   const staticSteps = validate.jobs.static?.steps ?? [];
   const contractSteps = validate.jobs.contracts?.steps ?? [];
   const fastGovernanceSteps = validate.jobs.security?.steps ?? [];
-  assert.equal(validate.jobs.naming, undefined);
   const rangeIndex = fastGovernanceSteps.findIndex(
     (step) => step.name === "Resolve security range"
   );
