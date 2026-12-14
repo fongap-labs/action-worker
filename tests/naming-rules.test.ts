@@ -164,3 +164,33 @@ test("Delta imported naming checks use the same pinned upstream baseline at all 
     /validateConfigNamesWithEngine\(\s*comparisonBase,\s*head,\s*trusted \? trustedChangeSetPath : undefined\s*\)/
   );
 });
+
+test("JavaScript-to-TypeScript extension-only renames preserve established script filenames", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aw-naming-extension-rename-"));
+  const validator = resolve("scripts/validate-naming-rules.ts");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.name", "CI Test");
+    git("config", "user.email", "ci-test");
+    await mkdir(join(root, "scripts"));
+    const oldPath = "scripts/check-inference-conversion-execution.mjs";
+    const newPath = "scripts/check-inference-conversion-execution.ts";
+    await writeFile(join(root, oldPath), "export function convertRoute() { return 1; }\\n");
+    git("add", ".");
+    git("commit", "-qm", "add established JavaScript script");
+    const base = git("rev-parse", "HEAD");
+    git("mv", oldPath, newPath);
+    git("commit", "-qm", "change script extension");
+    const head = git("rev-parse", "HEAD");
+
+    const result = spawnSync(process.execPath, [validator, base, head], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

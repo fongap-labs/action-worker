@@ -101,6 +101,27 @@ def kebab_pattern(max_segments: int) -> str:
 MAX_FILENAME_SEGMENTS = 3
 
 
+def extension_only_source_renames(root: Path, base: str, head: str) -> set[Path]:
+    proc = subprocess.run(
+        ["git", "diff", "--name-status", "--find-renames", base, head],
+        cwd=root,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    renames: set[Path] = set()
+    for line in proc.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3 or not fields[0].startswith("R"):
+            continue
+        old_path, new_path = Path(fields[1]), Path(fields[2])
+        if old_path.suffix.lower() not in {".js", ".mjs"} or new_path.suffix.lower() != ".ts":
+            continue
+        if old_path.with_suffix("") == new_path.with_suffix(""):
+            renames.add(new_path)
+    return renames
+
+
 def check_file_name(errors: list[str], path: Path, max_segments: int) -> None:
     suffix = path.suffix.lower()
     stem = path.stem
@@ -414,8 +435,9 @@ def main() -> int:
         changed_paths(root, sys.argv[1], sys.argv[2], "ACR", shared_paths=shared_acr)
     )
 
+    extension_renames = extension_only_source_renames(root, sys.argv[1], sys.argv[2])
     for path in files:
-        if path in introduced:
+        if path in introduced and path not in extension_renames:
             check_file_name(errors, path, MAX_FILENAME_SEGMENTS)
         errors.extend(added_violations(root, path, sys.argv[1], path in introduced))
 
