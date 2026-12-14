@@ -4,8 +4,10 @@ import { validateMainWriteProvenance } from "./main-write-guard.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
 import { branchNameForRole } from "./branch-publication-policy.ts";
+import { gateContextsForRole, loadGateContract } from "./governance-gate-contract.ts";
 
-const contexts = ["PR Governance", "validate-merge"] as const;
+const stableContexts = gateContextsForRole(loadGateContract(), "stable");
+const contexts = [stableContexts.pr_governance, stableContexts.merge_validation] as const;
 
 type StatusPublisher = typeof postGithubCommitStatus;
 

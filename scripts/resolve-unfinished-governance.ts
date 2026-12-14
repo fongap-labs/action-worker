@@ -9,6 +9,7 @@ import {
 import {
   type GateContract,
   gateContextsForBranch,
+  gateContextsForRole,
   loadGateContract,
 } from "./governance-gate-contract.ts";
 import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
@@ -17,6 +18,7 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 
 const description = "Action Worker PR governance did not complete for this head";
+const defaultPrGovernanceContext = gateContextsForRole(loadGateContract(), "stable").pr_governance;
 
 // The newest status for the requested governance context, read from its combined status.
 export function unfinishedGateContexts(contract: GateContract, branch: string): readonly string[] {
@@ -29,7 +31,7 @@ export function latestGovernanceStatus(
   combined: unknown,
   repository: string,
   sha: string,
-  context = "PR Governance"
+  context = defaultPrGovernanceContext
 ): { state: string; target: string } | null {
   const statuses = getJsonArray(combined, "statuses")
     .filter((item) => isJsonRecord(item) && getJsonString(item, "context") === context)
@@ -84,7 +86,7 @@ async function main(): Promise<void> {
   const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, controlToken);
   if (!isGovernedPullDirection(pull, branch)) {
     console.log(
-      `Skipping unfinished PR governance: ${repository}#${prNumber} does not target main from a feature branch.`
+      `Skipping unfinished PR governance: ${repository}#${prNumber} does not target the managed branch from a feature branch.`
     );
     return;
   }
