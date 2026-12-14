@@ -1,0 +1,361 @@
+{
+  "dispatch": [
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta"
+      },
+      "ok": true,
+      "result": {
+        "agent_domain": "coding",
+        "operation": "task",
+        "target_branch": "main"
+      }
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta",
+        "agent_domain": "coding",
+        "operation": "task",
+        "target_branch": "dev"
+      },
+      "ok": true,
+      "result": {
+        "agent_domain": "coding",
+        "operation": "task",
+        "target_branch": "dev"
+      }
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta",
+        "operation": "release"
+      },
+      "ok": true,
+      "result": {
+        "agent_domain": "coding",
+        "operation": "release",
+        "target_branch": "main"
+      }
+    },
+    {
+      "input": {
+        "schema_version": "2",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta"
+      },
+      "ok": false,
+      "message": "::error::Unsupported schema_version=2; only version 1 is supported.",
+      "exitCode": 65
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "bad id",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta"
+      },
+      "ok": false,
+      "message": "::error::request_id has an invalid format.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "bad/project",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta"
+      },
+      "ok": false,
+      "message": "::error::project has an invalid format.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "short",
+        "repository": "fongap-labs/delta"
+      },
+      "ok": false,
+      "message": "::error::bootstrap_ref must be a full 40-character commit SHA.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "badformat"
+      },
+      "ok": false,
+      "message": "::error::repository must use owner/name format.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta",
+        "agent_domain": "Bad_Domain"
+      },
+      "ok": false,
+      "message": "::error::agent_domain must be lower-kebab-case.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta",
+        "operation": "unknown"
+      },
+      "ok": false,
+      "message": "::error::Unknown operation: unknown.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta",
+        "target_branch": "next"
+      },
+      "ok": false,
+      "message": "::error::Task target_branch must be main or dev.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta",
+        "extra": "x"
+      },
+      "ok": false,
+      "message": "::error::Unsupported fields: extra.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "a": 1
+      },
+      "ok": false,
+      "message": "::error::Missing required fields: schema_version, request_id, project, bootstrap_ref, repository.",
+      "exitCode": 64
+    },
+    {
+      "input": {},
+      "ok": false,
+      "message": "::error::Missing required fields: schema_version, request_id, project, bootstrap_ref, repository.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": 5,
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta"
+      },
+      "ok": false,
+      "message": "::error::Fields must be strings: request_id.",
+      "exitCode": 64
+    },
+    {
+      "input": {
+        "schema_version": "1",
+        "request_id": "req-1",
+        "project": "delta",
+        "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository": "fongap-labs/delta",
+        "agent_domain": 5
+      },
+      "ok": true,
+      "result": {
+        "agent_domain": "coding",
+        "operation": "task",
+        "target_branch": "main"
+      }
+    }
+  ],
+  "concurrency": [
+    {
+      "repository": "fongap-labs/delta",
+      "project": "delta",
+      "branch": "main",
+      "result": "9c71846a2dbfbd755727835f6bd8cb42"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "project": "delta",
+      "branch": "dev",
+      "result": "8fc788b6c194f6fcdfa0566a34dfa0fd"
+    },
+    {
+      "repository": "fongap-labs/DELTA",
+      "project": "delta",
+      "branch": "main",
+      "result": "9c71846a2dbfbd755727835f6bd8cb42"
+    }
+  ],
+  "modes": [
+    {
+      "policy": {
+        "schema_version": 1,
+        "deploy_only": ["fongap-labs/delta/protected-app"]
+      },
+      "repository": "fongap-labs/delta",
+      "project": "app",
+      "ok": true
+    },
+    {
+      "policy": {
+        "schema_version": 1,
+        "deploy_only": ["fongap-labs/delta/protected-app"]
+      },
+      "repository": "fongap-labs/delta",
+      "project": "protected-app",
+      "ok": false,
+      "message": "::error::This product uses the protected deployment pipeline; generic Task Dispatch is disabled.",
+      "exitCode": 77
+    },
+    {
+      "policy": {
+        "schema_version": 1
+      },
+      "repository": "fongap-labs/delta",
+      "project": "app",
+      "ok": false,
+      "message": "::error::Task execution modes policy is invalid.",
+      "exitCode": 65
+    },
+    {
+      "policy": {
+        "schema_version": 1,
+        "deploy_only": ["owner/repo/proj", "owner/repo/proj"]
+      },
+      "repository": "fongap-labs/delta",
+      "project": "app",
+      "ok": false,
+      "message": "::error::Task execution modes policy is invalid.",
+      "exitCode": 65
+    },
+    {
+      "policy": {
+        "schema_version": 1,
+        "deploy_only": ["bad"]
+      },
+      "repository": "fongap-labs/delta",
+      "project": "app",
+      "ok": false,
+      "message": "::error::Task execution modes policy is invalid.",
+      "exitCode": 65
+    },
+    {
+      "policy": {
+        "schema_version": 1,
+        "deploy_only": ["fongap-labs/delta/protected-app"]
+      },
+      "repository": "badformat",
+      "project": "app",
+      "ok": true
+    }
+  ],
+  "capabilities": [
+    {
+      "repository": "fongap-labs/delta",
+      "policy": {
+        "fongap-labs/delta": ["task", "pr"],
+        "fongap-labs/app-source": ["deploy"]
+      },
+      "capability": "task",
+      "ok": true
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "policy": {
+        "fongap-labs/delta": ["task", "pr"],
+        "fongap-labs/app-source": ["deploy"]
+      },
+      "capability": "deploy",
+      "ok": false,
+      "message": "::error::Repository is not allowed for deploy.",
+      "exitCode": 77
+    },
+    {
+      "repository": "fongap-labs/app-source",
+      "policy": {
+        "fongap-labs/delta": ["task", "pr"],
+        "fongap-labs/app-source": ["deploy"]
+      },
+      "capability": "deploy",
+      "ok": true
+    },
+    {
+      "repository": "fongap-labs/nope",
+      "policy": {
+        "fongap-labs/delta": ["task", "pr"],
+        "fongap-labs/app-source": ["deploy"]
+      },
+      "capability": "task",
+      "ok": false,
+      "message": "::error::Repository is not allowed for task.",
+      "exitCode": 77
+    },
+    {
+      "repository": "badformat",
+      "policy": {
+        "fongap-labs/delta": ["task", "pr"],
+        "fongap-labs/app-source": ["deploy"]
+      },
+      "capability": "task",
+      "ok": false,
+      "message": "::error::Invalid repository. Enter it as owner/name.",
+      "exitCode": 64
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "policy": {},
+      "capability": "task",
+      "ok": false,
+      "message": "::error::AW_REPOSITORY_POLICY must be a non-empty repository policy JSON object.",
+      "exitCode": 65
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "policy": {
+        "fongap-labs/delta": ["bogus"]
+      },
+      "capability": "task",
+      "ok": false,
+      "message": "::error::Invalid capabilities for repository in AW_REPOSITORY_POLICY: fongap-labs/delta.",
+      "exitCode": 65
+    }
+  ]
+}
