@@ -193,7 +193,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           if [ -d runtime-control ]; then
-            node runtime-control/scripts/validate-change-record.ts "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/runtime-control/policies"
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/runtime-control/policies"
           else
             "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies"
           fi
@@ -308,7 +308,8 @@ jobs:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
           AW_CONTEXT_CHANGE_SET: ${{ runner.temp }}/action-worker-change-set.json
-        run: node scripts/validate-security.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies/security.json"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies/security.json"
 
   static:
     needs: [change-governance, security]
