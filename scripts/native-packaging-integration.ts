@@ -848,7 +848,7 @@ async function buildIntegration(): Promise<void> {
     else throw new CliError(`Unsupported packaging integration runner: ${process.platform}.`, 69);
     process.stdout.write("Real native packaging integration checks passed for this runner.\n");
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   }
 }
 
