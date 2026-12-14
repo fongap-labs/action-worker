@@ -396,7 +396,7 @@ export async function readContextArgument(
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  if (args.length !== 7) {
+  if (args.length !== 6) {
     throw new CliError(
       "Usage: resolve-pr-plan.ts <context-json> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>",
       64
