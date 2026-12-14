@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 完成 AI Gateway 中央功能测试中的部署和配置脚本 TypeScript 路径同步。
+
 - 修复: 补齐 AI Gateway 中央测试包的私有中心工具路径和 TypeScript 测试入口契约。
 
 - 修复: 中央 AI Gateway 测试包同步最终 Rust/WASM 与 TypeScript 架构，更新工具路径并移除依赖已退役模块的测试。
