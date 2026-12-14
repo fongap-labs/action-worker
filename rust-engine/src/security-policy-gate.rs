@@ -1,0 +1,422 @@
+//! Pure Rust implementation of the central security gate.
+//!
+//! The TypeScript scripts remain recorded in the parity corpus; production
+//! call sites are switched to this engine through the `validate-security`
+//! command.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use regex::Regex;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedPattern {
+    pub name: String,
+    pub pattern: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretAllowance {
+    pub path: String,
+    pub pattern: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedWorkflow {
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SecurityPolicy {
+    pub path_allow: Vec<String>,
+    pub forbidden_path: Vec<String>,
+    pub secret_patterns: Vec<NamedPattern>,
+    pub privacy_patterns: Vec<NamedPattern>,
+    pub secret_allowlist: Vec<SecretAllowance>,
+    pub workflow_forbidden: Vec<NamedPattern>,
+    pub approved_workflows: Vec<ApprovedWorkflow>,
+    pub require_pinned_actions: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SecurityViolation {
+    pub rule: String,
+    pub path: String,
+    pub line: Option<usize>,
+}
+
+fn string_array(value: Option<&Value>, label: &str) -> Result<Vec<String>, String> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Err(format!("::error::Invalid security policy field: {label}."));
+    };
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| format!("::error::Invalid security policy field: {label}."))
+        })
+        .collect()
+}
+
+fn named_patterns(value: Option<&Value>, label: &str) -> Result<Vec<NamedPattern>, String> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Err(format!("::error::Invalid security policy field: {label}."));
+    };
+    items
+        .iter()
+        .map(|item| {
+            let fields = item
+                .as_object()
+                .ok_or_else(|| format!("::error::Invalid security policy entry: {label}."))?;
+            let name = fields.get("name").and_then(Value::as_str).ok_or_else(|| {
+                format!("::error::Invalid security policy entry: {label}.")
+            })?;
+            let pattern = fields.get("pattern").and_then(Value::as_str).ok_or_else(|| {
+                format!("::error::Invalid security policy entry: {label}.")
+            })?;
+            Ok(NamedPattern {
+                name: name.to_string(),
+                pattern: pattern.to_string(),
+            })
+        })
+        .collect()
+}
+
+const HEX64: &str = "^[0-9a-f]{64}$";
+
+pub fn load_policy(path: &Path) -> Result<SecurityPolicy, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|_| "::error::Invalid security policy.".to_string())?;
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|_| "::error::Invalid security policy.".to_string())?;
+    if value.get("schema_version").and_then(Value::as_i64) != Some(3)
+        || !value
+            .get("require_pinned_actions")
+            .and_then(Value::as_bool)
+            .is_some()
+    {
+        return Err("::error::Invalid security policy.".to_string());
+    }
+    let privacy = named_patterns(value.get("privacy_patterns"), "privacy_patterns")?;
+    if privacy.is_empty() {
+        return Err("::error::Privacy gate requires non-empty privacy_patterns.".to_string());
+    }
+    let secret = named_patterns(value.get("secret_patterns"), "secret_patterns")?;
+    let allowlist_hex = Regex::new(HEX64).expect("hex regex");
+
+    let mut secret_allowlist = Vec::new();
+    if let Some(items) = value.get("secret_allowlist") {
+        let items = items
+            .as_array()
+            .ok_or("::error::Invalid security policy field: secret_allowlist.".to_string())?;
+        for item in items {
+            let fields = item.as_object().ok_or(
+                "::error::Invalid security policy entry: secret_allowlist.".to_string(),
+            )?;
+            let path = fields.get("path").and_then(Value::as_str).unwrap_or("");
+            let pattern = fields.get("pattern").and_then(Value::as_str).unwrap_or("");
+            let reason = fields.get("reason").and_then(Value::as_str).unwrap_or("");
+            if path.is_empty() || pattern.is_empty() || reason.trim().is_empty() {
+                return Err("::error::Invalid security policy entry: secret_allowlist.".to_string());
+            }
+            secret_allowlist.push(SecretAllowance {
+                path: path.to_string(),
+                pattern: pattern.to_string(),
+                reason: reason.to_string(),
+            });
+        }
+    }
+
+    let mut approved_workflows = Vec::new();
+    if let Some(items) = value.get("approved_workflows") {
+        let items = items
+            .as_array()
+            .ok_or("::error::Invalid security policy field: approved_workflows.".to_string())?;
+        for item in items {
+            let fields = item.as_object().ok_or(
+                "::error::Invalid security policy entry: approved_workflows.".to_string(),
+            )?;
+            let path = fields.get("path").and_then(Value::as_str).unwrap_or("");
+            let sha = fields.get("sha256").and_then(Value::as_str).unwrap_or("");
+            if !path.starts_with(".github/workflows/")
+                || !(path.ends_with(".yml") || path.ends_with(".yaml"))
+                || !allowlist_hex.is_match(sha)
+            {
+                return Err("::error::Invalid security policy entry: approved_workflows.".to_string());
+            }
+            approved_workflows.push(ApprovedWorkflow {
+                path: path.to_string(),
+                sha256: sha.to_string(),
+            });
+        }
+    }
+
+    Ok(SecurityPolicy {
+        path_allow: string_array(value.get("path_allow_patterns"), "path_allow_patterns")?,
+        forbidden_path: string_array(
+            value.get("forbidden_path_patterns"),
+            "forbidden_path_patterns",
+        )?,
+        secret_patterns: secret,
+        privacy_patterns: privacy,
+        secret_allowlist,
+        workflow_forbidden: named_patterns(
+            value.get("workflow_forbidden_patterns"),
+            "workflow_forbidden_patterns",
+        )?,
+        approved_workflows,
+        require_pinned_actions: value
+            .get("require_pinned_actions")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+fn compile(pattern: &str, is_multiline: bool) -> Result<Regex, String> {
+    let source = if is_multiline {
+        format!("(?m){pattern}")
+    } else {
+        pattern.to_string()
+    };
+    Regex::new(&source).map_err(|_| "::error::Invalid regular expression in security policy.".to_string())
+}
+
+pub fn workflow_content_hash(content: &str) -> String {
+    let normalized = content.replace("\r\n", "\n");
+    let digest = Sha256::digest(normalized.as_bytes());
+    format!("{digest:x}")
+}
+
+fn is_workflow_path(path: &str) -> bool {
+    if !path.starts_with(".github/") {
+        return false;
+    }
+    let rest = &path[8..];
+    if let Some(name) = rest.strip_prefix("workflows/") {
+        return name.ends_with(".yml") || name.ends_with(".yaml");
+    }
+    if let Some(name) = rest.strip_prefix("actions/") {
+        return name.split('/').count() >= 2 && name.ends_with("action.yml")
+            || name.ends_with("action.yaml");
+    }
+    false
+}
+
+fn scan_pinned_actions(path: &str, content: &str) -> Vec<SecurityViolation> {
+    let mut violations = Vec::new();
+    let line_pattern = Regex::new(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)(?:\s+#.*)?$").expect("line regex");
+    let sha_pattern = Regex::new(r"(?i)^[0-9a-f]{40}$").expect("sha regex");
+    for (index, line) in content.lines().enumerate() {
+        let Some(captures) = line_pattern.captures(line) else {
+            continue;
+        };
+        let value = captures.get(1).map(|m| m.as_str()).unwrap_or("");
+        if value.is_empty() || value.starts_with("./") || value.starts_with("docker://") {
+            continue;
+        }
+        let reference = value.rsplit_once('@').map(|(_, ref_)| ref_).unwrap_or("");
+        if !sha_pattern.is_match(reference) {
+            violations.push(SecurityViolation {
+                rule: "unpinned-action".to_string(),
+                path: path.to_string(),
+                line: Some(index + 1),
+            });
+        }
+    }
+    violations
+}
+
+fn is_allowed_match(path: &str, text: &str, allowances: &[(Regex, Regex)]) -> bool {
+    allowances.iter().any(|(path_regex, pattern_regex)| {
+        if !path_regex.is_match(path) {
+            return false;
+        }
+        pattern_regex
+            .find(text)
+            .map(|found| found.start() == 0 && found.end() == text.len())
+            .unwrap_or(false)
+    })
+}
+
+fn git_text(root: &Path, args: &[&str], path: Option<&str>) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command.args(args).current_dir(root);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let output = command.output().map_err(|_| "git command failed.".to_string())?;
+    if !output.status.success() {
+        return Err("git command failed.".to_string());
+    }
+    String::from_utf8(output.stdout).map_err(|_| "git output is not UTF-8.".to_string())
+}
+
+fn scan_added_lines(
+    diff: &str,
+    secret: &[(String, Regex)],
+    privacy: &[(String, Regex)],
+    allowances: &[(Regex, Regex)],
+) -> Vec<SecurityViolation> {
+    let mut violations = Vec::new();
+    let mut path = String::new();
+    let mut line_number = 0usize;
+    let hunk = Regex::new(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@").expect("hunk regex");
+    for line in diff.lines() {
+        if let Some(name) = line.strip_prefix("+++ b/") {
+            path = name.to_string();
+            continue;
+        }
+        if let Some(captures) = hunk.captures(line) {
+            line_number = captures[1].parse().unwrap_or(0);
+            continue;
+        }
+        if let Some(added) = line.strip_prefix('+') {
+            for (name, regex) in secret {
+                for found in regex.find_iter(added) {
+                    if !is_allowed_match(&path, found.as_str(), allowances) {
+                        violations.push(SecurityViolation {
+                            rule: name.clone(),
+                            path: if path.is_empty() {
+                                "unknown".to_string()
+                            } else {
+                                path.clone()
+                            },
+                            line: Some(line_number),
+                        });
+                    }
+                }
+            }
+            for (name, regex) in privacy {
+                for _ in regex.find_iter(added) {
+                    violations.push(SecurityViolation {
+                        rule: name.clone(),
+                        path: if path.is_empty() {
+                            "unknown".to_string()
+                        } else {
+                            path.clone()
+                        },
+                        line: Some(line_number),
+                    });
+                }
+            }
+            line_number += 1;
+            continue;
+        }
+        if !line.starts_with('-') {
+            line_number += 1;
+        }
+    }
+    violations
+}
+
+/// Mirrors `collectSecurityViolations` from `validate-security.ts`.
+pub fn collect_security_violations(
+    root: &Path,
+    base: &str,
+    head: &str,
+    policy_path: &Path,
+    shared_paths: Option<&[String]>,
+) -> Result<Vec<SecurityViolation>, String> {
+    let sha = Regex::new(r"(?i)^[0-9a-f]{40}$").expect("sha regex");
+    if !sha.is_match(base) || !sha.is_match(head) {
+        return Err("::error::Security scan requires full base and head commit SHAs.".to_string());
+    }
+    let policy = load_policy(policy_path)?;
+    let allow: Vec<Regex> = policy
+        .path_allow
+        .iter()
+        .map(|pattern| compile(pattern, false))
+        .collect::<Result<_, _>>()?;
+    let forbidden: Vec<Regex> = policy
+        .forbidden_path
+        .iter()
+        .map(|pattern| compile(pattern, false))
+        .collect::<Result<_, _>>()?;
+    let secret: Vec<(String, Regex)> = policy
+        .secret_patterns
+        .iter()
+        .map(|item| Ok((item.name.clone(), compile(&item.pattern, false)?)))
+        .collect::<Result<_, String>>()?;
+    let privacy: Vec<(String, Regex)> = policy
+        .privacy_patterns
+        .iter()
+        .map(|item| Ok((format!("privacy-{}", item.name), compile(&item.pattern, false)?)))
+        .collect::<Result<_, String>>()?;
+    let allowances: Vec<(Regex, Regex)> = policy
+        .secret_allowlist
+        .iter()
+        .map(|item| Ok((compile(&item.path, false)?, compile(&item.pattern, false)?)))
+        .collect::<Result<_, String>>()?;
+    let workflow_patterns: Vec<(String, Regex)> = policy
+        .workflow_forbidden
+        .iter()
+        .map(|item| Ok((item.name.clone(), compile(&item.pattern, true)?)))
+        .collect::<Result<_, String>>()?;
+
+    let changed: Vec<String> = match shared_paths {
+        Some(paths) => paths.to_vec(),
+        None => git_text(
+            root,
+            &["diff", "--name-only", "--diff-filter=ACMR", base, head, "--"],
+            None,
+        )?
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect(),
+    };
+
+    let mut violations = Vec::new();
+    for path in &changed {
+        let allowed_path = allow.iter().any(|regex| regex.is_match(path));
+        if !allowed_path && forbidden.iter().any(|regex| regex.is_match(path)) {
+            violations.push(SecurityViolation {
+                rule: "sensitive-path".to_string(),
+                path: path.clone(),
+                line: None,
+            });
+        }
+        if is_workflow_path(path) {
+            let content = git_text(root, &["show", &format!("{head}:{path}")], None)?;
+            let hash = workflow_content_hash(&content);
+            let is_approved = policy
+                .approved_workflows
+                .iter()
+                .any(|item| item.path == *path && item.sha256 == hash);
+            if !is_approved {
+                for (name, regex) in &workflow_patterns {
+                    if regex.is_match(&content) {
+                        violations.push(SecurityViolation {
+                            rule: name.clone(),
+                            path: path.clone(),
+                            line: None,
+                        });
+                    }
+                }
+            }
+            if policy.require_pinned_actions {
+                violations.extend(scan_pinned_actions(path, &content));
+            }
+        }
+    }
+
+    let diff = git_text(
+        root,
+        &["diff", "--unified=0", "--no-color", "--no-ext-diff", base, head, "--"],
+        None,
+    )?;
+    violations.extend(scan_added_lines(&diff, &secret, &privacy, &allowances));
+
+    let mut unique: BTreeSet<SecurityViolation> = BTreeSet::new();
+    for violation in violations {
+        unique.insert(violation);
+    }
+    Ok(unique.into_iter().collect())
+}

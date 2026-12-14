@@ -11,6 +11,7 @@ use aw_engine::{
         change_record_json, validate_agent_guide_change, validate_change, validate_commit_gate,
         validate_pr_body_gate,
     },
+    security_gate::collect_security_violations,
     ci_context::{detect_context, resolve_central_ci_plan},
     ci_contract_compatibility::{scan, ReadJson},
     ci_event_normalizer::{normalize_ci_event, output_lines},
@@ -25,7 +26,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -565,6 +566,55 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
     }
     println!("{output}");
     Ok(())
+}
+
+fn security_command(args: &[String]) -> Result<(), String> {
+    if args.len() != 4 {
+        return Err(
+            "Usage: aw-engine validate-security <base> <head> <root> <policy>".to_string(),
+        );
+    }
+    let base = &args[0];
+    let head = &args[1];
+    let root = std::path::Path::new(&args[2]);
+    let policy = std::path::Path::new(&args[3]);
+    let shared = match std::env::var("AW_CONTEXT_CHANGE_SET") {
+        Ok(path) if !path.is_empty() => {
+            let raw = read_to_string(&path)
+                .map_err(|_| "Unable to read shared change set.".to_string())?;
+            let value: Value =
+                serde_json::from_str(&raw).map_err(|_| "Shared change set is invalid.".to_string())?;
+            value
+                .get("acmr_paths")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|path| is_safe_relative_path(path))
+                        .map(str::to_string)
+                        .collect::<Vec<String>>()
+                })
+                .ok_or("Shared change set requires acmr_paths.".to_string())?
+        }
+        _ => Vec::new(),
+    };
+    let paths = if shared.is_empty() { None } else { Some(shared.as_slice()) };
+    let violations = collect_security_violations(root, base, head, policy, paths)?;
+    if violations.is_empty() {
+        println!("Security gate passed.");
+        return Ok(());
+    }
+    let mut kinds = BTreeSet::new();
+    for violation in &violations {
+        kinds.insert(violation.rule.as_str());
+    }
+    let mut sorted: Vec<&str> = kinds.into_iter().collect();
+    sorted.sort_unstable();
+    let findings = sorted.join(", ");
+    eprintln!("::error::Security gate violation [{findings}]: {} finding(s); details suppressed.", violations.len());
+    eprintln!("::error::Security gate failed with {} violation(s).", violations.len());
+    Err("Security gate failed.".to_string())
 }
 
 fn utc_today() -> Result<String, String> {
@@ -1264,6 +1314,21 @@ fn run() -> ExitCode {
         }
         [command, rest @ ..] if command == "validate-change-record" => {
             match change_record_command(rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, base, head, root, policy] if command == "validate-security" => {
+            let args = [
+                base.clone(),
+                head.clone(),
+                root.clone(),
+                policy.clone(),
+            ];
+            match security_command(&args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");

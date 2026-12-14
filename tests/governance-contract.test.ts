@@ -575,7 +575,7 @@ test("PR workflow uses TypeScript controls and preserves ordering", async () => 
     "publish-pr-review.ts",
     "wait-ci-evidence.ts",
     "validate-ci-evidence.ts",
-    "validate-security.ts",
+    'aw-engine" validate-security',
     'AI_REVIEW_STATE: ""',
     "Resolve governance ownership",
     "check-status-owner.ts",
@@ -1265,7 +1265,7 @@ test("central CI deploy dispatch is source-owned and adapter-routed", async () =
     (await text(".github/workflows/ci-follow-up.yml"));
   requireText(workflow, [
     "Central CI / Security",
-    "validate-security.ts",
+    'aw-engine" validate-security',
     "SECURITY_RESULT",
     "node scripts/ci-required-jobs.ts",
     "run-ci-follow-up",
@@ -1387,7 +1387,7 @@ test("self CI requires deterministic security checks", async () => {
   const workflow = await text(".github/workflows/validate-ci.yml");
   requireText(workflow, [
     "Security checks",
-    "validate-security.ts",
+    'aw-engine" validate-security',
     "FAST_GOVERNANCE_RESULT",
     "validate-naming-rules.ts",
     "actionlint",
