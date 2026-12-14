@@ -9,6 +9,7 @@ import {
   requiredGateContexts,
   workflowTrustRoles,
 } from "../scripts/governance-gate-contract.ts";
+import { branchNameForRole, branchRoles } from "../scripts/branch-publication-policy.ts";
 
 function fixture(): Record<string, unknown> {
   return JSON.parse(
@@ -21,7 +22,7 @@ test("gate identities and trusted publishers are declared in one versioned polic
   assert.equal(contract.schema_version, 1);
   assert.deepEqual(
     requiredGateContexts(contract),
-    gateRoles.map((role) => contract.status_contexts[role])
+    gateRoles.map((role) => contract.branch_status_contexts.stable[role])
   );
   assert.equal(new Set(requiredGateContexts(contract)).size, gateRoles.length);
   for (const role of workflowTrustRoles) {
@@ -34,16 +35,19 @@ test("gate identities and trusted publishers are declared in one versioned polic
 
 test("gate policy fails closed on missing roles and duplicate contexts", () => {
   const absent = fixture();
-  delete (absent.status_contexts as Record<string, unknown>).ci_evidence;
+  delete (
+    (absent.branch_status_contexts as Record<string, Record<string, unknown>>).stable ?? {}
+  ).ci_evidence;
   assert.throws(() => parseGateContract(absent), /missing or unsupported keys/);
 
   const duplicate = fixture();
-  const contexts = duplicate.status_contexts as Record<string, string>;
+  const contexts = (duplicate.branch_status_contexts as Record<string, Record<string, string>>)
+    .stable!;
   contexts.merge_validation = contexts.pr_governance!;
   assert.throws(() => parseGateContract(duplicate), /must be unique/);
 
   const unknown = fixture();
-  (unknown.status_contexts as Record<string, string>).unknown = "Unexpected";
+  (unknown.branch_status_contexts as Record<string, unknown>).unknown = {};
   assert.throws(() => parseGateContract(unknown), /missing or unsupported keys/);
 });
 
@@ -63,33 +67,38 @@ test("untrusted publisher paths and empty workflow trust sets are rejected", () 
   assert.throws(() => parseGateContract(duplicate), /untrusted or duplicate/);
 });
 
-test("branch gate identities are disjoint and legacy callers remain main-only", () => {
+test("branch gate identities are resolved from centralized roles", () => {
   const contract = loadGateContract();
   assert.deepEqual(requiredGateContexts(contract), [
     "PR Governance",
     "CI Evidence",
     "validate-merge",
   ]);
-  assert.deepEqual(requiredGateContexts(contract, "dev"), [
-    "Dev PR Governance",
-    "Dev CI Evidence",
-    "validate-merge-dev",
-  ]);
-  assert.deepEqual(requiredGateContexts(contract, "next"), [
-    "Next PR Governance",
-    "Next CI Evidence",
-    "validate-merge-next",
-  ]);
   assert.equal(
-    new Set(["main", "dev", "next"].flatMap((branch) => requiredGateContexts(contract, branch)))
-      .size,
-    9
+    new Set(
+      branchRoles.flatMap((role) =>
+        requiredGateContexts(contract, branchNameForRole(role))
+      )
+    ).size,
+    gateRoles.length * branchRoles.length
   );
+  for (const role of branchRoles) {
+    assert.deepEqual(
+      requiredGateContexts(contract, branchNameForRole(role)),
+      Object.values(contract.branch_status_contexts[role])
+    );
+  }
   assert.throws(() => gateContextsForBranch(contract, "other"), /Invalid gate target branch/);
   const collision = fixture();
-  (collision.dev_status_contexts as Record<string, string>).merge_validation = "VALIDATE-MERGE";
+  const collisionContexts = (
+    collision.branch_status_contexts as Record<string, Record<string, string>>
+  );
+  collisionContexts.development!.merge_validation =
+    collisionContexts.stable!.merge_validation!;
   assert.throws(() => parseGateContract(collision), /must be unique/);
   const missing = fixture();
-  delete (missing.dev_status_contexts as Record<string, unknown>).ci_evidence;
+  delete (
+    missing.branch_status_contexts as Record<string, Record<string, unknown>>
+  ).development!.ci_evidence;
   assert.throws(() => parseGateContract(missing), /missing or unsupported keys/);
 });

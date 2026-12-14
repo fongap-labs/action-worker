@@ -2,11 +2,24 @@ use aw_engine::ci_event_normalizer::normalize_ci_event;
 use serde_json::{json, Value};
 
 fn contract() -> Value {
-    json!({
-        "status_contexts": { "merge_validation": "validate-merge" },
-        "dev_status_contexts": { "merge_validation": "validate-merge-dev" },
-        "next_status_contexts": { "merge_validation": "validate-merge-next" }
-    })
+    serde_json::from_str(include_str!("../../policies/gate-contract.json")).expect("gate policy")
+}
+
+fn branch_contexts() -> Vec<(String, String)> {
+    let roles: Value = serde_json::from_str(include_str!("../../policies/rulesets.json"))
+        .expect("branch policy");
+    let contract = contract();
+    ["stable", "development", "beta"]
+        .into_iter()
+        .filter_map(|role| {
+            Some((
+                roles["branch_roles"][role].as_str()?.to_string(),
+                contract["branch_status_contexts"][role]["merge_validation"]
+                    .as_str()?
+                    .to_string(),
+            ))
+        })
+        .collect()
 }
 
 fn repository() -> &'static str {
@@ -33,14 +46,10 @@ fn pull_request(branch: &str) -> Value {
 
 #[test]
 fn pull_requests_use_the_branch_gate_context() {
-    for (branch, context) in [
-        ("main", "validate-merge"),
-        ("dev", "validate-merge-dev"),
-        ("next", "validate-merge-next"),
-    ] {
+    for (branch, context) in branch_contexts() {
         let event = normalize_ci_event(
             "pull_request",
-            &pull_request(branch),
+            &pull_request(&branch),
             repository(),
             "refs/pull/7/merge",
             "c".repeat(40).as_str(),
@@ -70,7 +79,7 @@ fn invalid_events_are_rejected() {
     assert!(invalid.is_err());
     let wrong_repo = normalize_ci_event(
         "pull_request",
-        &pull_request("main"),
+        &pull_request(&branch_contexts()[0].0),
         "other/repository",
         "refs/pull/7/merge",
         &run,

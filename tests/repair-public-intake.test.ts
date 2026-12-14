@@ -2,18 +2,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parsePublicRepairIntake } from "../scripts/repair-public-intake.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const timestamp = "2026-11-22T00:00:00.000Z";
+const stableBranch = branchNameForRole("stable");
 const root = "a".repeat(64);
 const head = "b".repeat(40);
 
 function trustedEnv(): NodeJS.ProcessEnv {
   return {
     GITHUB_REPOSITORY: "fongap-labs/action-worker",
-    GITHUB_REF: "refs/heads/main",
+    GITHUB_REF: `refs/heads/${stableBranch}`,
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_WORKFLOW_REF:
-      "fongap-labs/action-worker/.github/workflows/repair-public-intake.yml@refs/heads/main",
+      `fongap-labs/action-worker/.github/workflows/repair-public-intake.yml@refs/heads/${stableBranch}`,
     AW_REPAIR_ISSUE_NUMBER: "17",
     AW_REPAIR_FAILURE_RUN_ID: "42",
     AW_REPAIR_FAILURE_HEAD_SHA: head,
@@ -47,7 +49,7 @@ test("admission pilot rejects other events, repos, branches and workflow callers
   for (const [key, value] of cases) {
     const env = trustedEnv();
     env[key] = value;
-    assert.throws(() => parsePublicRepairIntake(env, timestamp), /trusted control-main workflow/);
+    assert.throws(() => parsePublicRepairIntake(env, timestamp), /trusted stable-branch workflow/);
   }
 });
 

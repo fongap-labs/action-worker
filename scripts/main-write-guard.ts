@@ -23,6 +23,7 @@ import {
   statusAwareReader,
 } from "./github-api.ts";
 import { assertNoOpenMainWriteIncidents } from "./main-write-incidents.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import {
   managedBranchWriteContext,
   resolveManagedBranchMerge,
@@ -144,7 +145,7 @@ export async function hasVerifiedMainWriteGuard(
 ): Promise<boolean> {
   const controlRepository = getControlRepository();
   const selfRunId = currentControlRunId();
-  const context = managedBranchWriteContext("main");
+  const context = managedBranchWriteContext(branchNameForRole("stable"));
   const statuses = getJsonArray(value, "statuses")
     .filter(isJsonRecord)
     .filter((item) => getJsonString(item, "context") === context)
@@ -271,9 +272,11 @@ export async function validateMainWriteProvenance(
   const repositoryValue =
     auditSnapshot?.repositoryValue ?? (await reader.get(`repos/${repository}`));
   const defaultBranch = getJsonString(repositoryValue, "default_branch");
-  if (defaultBranch !== "main") {
+  const stableBranch = branchNameForRole("stable");
+  const developmentBranch = branchNameForRole("development");
+  if (defaultBranch !== stableBranch) {
     throw new CliError(
-      `::error::Managed repository default branch must be main: ${repository}.`,
+      `::error::Managed repository default branch must use the stable role (${stableBranch}): ${repository}.`,
       65
     );
   }
@@ -307,17 +310,17 @@ export async function validateMainWriteProvenance(
     pr_number: prNumber,
     pr_head_sha: prHeadSha,
     managed_source: managedSource,
-  } = await resolveManagedBranchMerge(reader, repository, "main", mainSha, commit);
+  } = await resolveManagedBranchMerge(reader, repository, stableBranch, mainSha, commit);
 
   if (managedSource) {
-    if (managedSource !== "dev" || !isCentralStatusRequired) {
+    if (managedSource !== developmentBranch || !isCentralStatusRequired) {
       throw new CliError("Invalid protected main transfer source.", 65);
     }
     try {
       await verifyRecordedTransferWrite(
         reader,
         repository,
-        "main",
+        stableBranch,
         mainSha,
         prNumber,
         prHeadSha,
@@ -417,7 +420,7 @@ async function publishStatus(
   description: string
 ): Promise<void> {
   const runUrl = process.env.MAIN_WRITE_RUN_URL ?? "";
-  const context = managedBranchWriteContext("main");
+  const context = managedBranchWriteContext(branchNameForRole("stable"));
   const signedDescription = signedStatusDescription({
     repository: request.repository,
     sha: request.head_sha,

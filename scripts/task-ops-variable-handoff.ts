@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const owner = "fongap-labs/internal-vault";
@@ -28,7 +29,7 @@ async function main(): Promise<void> {
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_REPOSITORY !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main"
+    !isStableWorkflowRef()
   ) {
     throw new CliError("Task ops Variable handoff requires approved main-branch Actions.", 77);
   }

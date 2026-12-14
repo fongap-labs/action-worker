@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { appendFileSync } from "node:fs";
 import type { JsonReader } from "./ci-evidence.ts";
 import { GithubReader, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
@@ -292,7 +293,7 @@ async function main(): Promise<void> {
   const token = process.env.AW_INVENTORY_TOKEN ?? "";
   if (
     control !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     process.env.GITHUB_EVENT_NAME !== "schedule" ||
     !token
   ) {

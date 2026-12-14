@@ -3,7 +3,7 @@ import {
   parseBetaDeployTargets,
   readBetaDeployPolicy,
 } from "./beta-deploy-authorization.ts";
-import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
+import { branchNameForRole, isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { requireToken } from "./control-token.ts";
 import { deleteTemporaryDevGuard } from "./create-protected-dev.ts";
@@ -69,7 +69,7 @@ export async function completedDevMergePublisher(
     run.id !== runId ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
     run.path !== ".github/workflows/handle-pr-dispatch.yml" ||
-    run.head_branch !== "main" ||
+    run.head_branch !== branchNameForRole("stable") ||
     run.event !== "repository_dispatch" ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
@@ -121,8 +121,8 @@ export async function requiresDevBootstrapAudit(
   ) {
     return false;
   }
-  const main = await reader.get(`repos/${repository}/branches/main`);
-  return isJsonRecord(main) && getJsonString(main.commit, "sha") === sha;
+  const stable = await reader.get(`repos/${repository}/branches/${branchNameForRole("stable")}`);
+  return isJsonRecord(stable) && getJsonString(stable.commit, "sha") === sha;
 }
 
 async function main(): Promise<void> {
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
     ? await completedDevMergePublisher(reader, controlRepository, Number(trigger))
     : "";
   const rulesetPolicy = readBranchPolicy();
-  const context = managedBranchWriteContext("dev");
+  const context = managedBranchWriteContext(branchNameForRole("development"));
   const betaTargets = parseBetaDeployTargets(readBetaDeployPolicy());
   const wakeRepositories = new Set<string>();
   let isBootstrapRequired = false;
@@ -165,7 +165,8 @@ async function main(): Promise<void> {
     if (!isJsonRecord(repo) || repo.full_name !== repository) {
       throw new CliError("Development audit repository identity is invalid.", 65);
     }
-    const branch = await getGithubJsonIfExists(`repos/${repository}/branches/dev`, (path) =>
+    const developmentBranch = branchNameForRole("development");
+    const branch = await getGithubJsonIfExists(`repos/${repository}/branches/${developmentBranch}`, (path) =>
       reader.get(path)
     );
     if (branch === undefined) continue;
@@ -181,7 +182,7 @@ async function main(): Promise<void> {
     let description: string;
     let state: "success" | "failure" | "pending";
     try {
-      await assertNoOpenManagedWriteIncidents(reader, repository, "dev", issueToken);
+      await assertNoOpenManagedWriteIncidents(reader, repository, developmentBranch, issueToken);
       if (await hasVerifiedDevWriteGuard(reader, repository, sha, statuses, controlRepository)) {
         if (canWakeBeta) wakeRepositories.add(repository);
         continue;
@@ -254,7 +255,7 @@ async function main(): Promise<void> {
         state = "failure";
         if (
           !error.message.startsWith("::error::Unresolved dev write incident(s)") &&
-          (await shouldCreateIncident(reader, repository, sha, "dev"))
+          (await shouldCreateIncident(reader, repository, sha, developmentBranch))
         ) {
           await runGithubCli(
             [
@@ -263,7 +264,7 @@ async function main(): Promise<void> {
               "POST",
               `repos/${repository}/issues`,
               "-f",
-              `title=${incidentTitle(sha, "dev")}`,
+              `title=${incidentTitle(sha, developmentBranch)}`,
               "-f",
               `body=Dev Write Audit rejected ${repository}@${sha}. Review the immutable merge evidence.\n\nRun: ${runUrl}`,
             ],

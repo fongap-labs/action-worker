@@ -2,6 +2,8 @@ import { verifyStagedTransferProof } from "./branch-transfer-staging.ts";
 import { hasVerifiedControlStatus, type JsonReader, trustedControlRunId } from "./ci-evidence.ts";
 import { type PrCiScope, prCiScopeDescription } from "./ci-scope-receipt.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import type { ManagedBranch } from "./managed-branch-provenance.ts";
 import { isManagedTransferDirection, isStagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
@@ -16,14 +18,17 @@ export const transferWorkflowPath = ".github/workflows/authorize-branch-transfer
 export class TransferWritePendingError extends CliError {}
 
 export function transferGateContext(branch: string): string {
-  if (branch === "main") return "validate-merge";
-  if (branch === "dev") return "validate-merge-dev";
+  const role = branchRoleOf(branch);
+  if (role === "stable" || role === "development") {
+    return gateContextsForBranch(loadGateContract(), branch).merge_validation;
+  }
   throw new CliError("Invalid transfer target branch.", 65);
 }
 
 export function transferReceiptContext(branch: string): string {
-  if (branch === "main") return "Main Transfer Receipt";
-  if (branch === "dev") return "Dev Transfer Receipt";
+  const role = branchRoleOf(branch);
+  if (role === "stable") return "Main Transfer Receipt";
+  if (role === "development") return "Dev Transfer Receipt";
   throw new CliError("Invalid transfer target branch.", 65);
 }
 
@@ -97,7 +102,7 @@ export async function verifyRecordedTransferWrite(
     getJsonNumber(run, "id") !== runId ||
     getJsonNumber(run, "run_attempt") !== 1 ||
     getJsonString(run, "path") !== transferWorkflowPath ||
-    getJsonString(run, "head_branch") !== "main" ||
+    getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
     getJsonString(run, "event") !== "workflow_dispatch" ||
     getJsonString(run.actor, "type") !== "User" ||
     getJsonNumber(run.actor, "id") < 1 ||

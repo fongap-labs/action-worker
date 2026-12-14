@@ -1,13 +1,16 @@
-import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
-import type { JsonReader } from "./ci-evidence.ts";
-import { assertTrustedDevWrite, verifyRecordedDevWrite } from "./dev-write-guard.ts";
+import {
+  branchNameForRole,
+  branchRoleOf,
+} from "./branch-publication-policy.ts";
+import { hasVerifiedControlStatus, type JsonReader } from "./ci-evidence.ts";
+import { gateContextsForRole, loadGateContract } from "./governance-gate-contract.ts";
 import { getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 
-/** Shared immutable dev source proof. Channel-specific authorization remains with each caller. */
+/** Shared immutable Beta source proof. Channel-specific authorization remains with each caller. */
 export async function verifyCurrentBetaSource(
   reader: JsonReader,
   repository: string,
@@ -15,9 +18,9 @@ export async function verifyCurrentBetaSource(
   controlRepository: string,
   checkChannel?: () => Promise<void>,
   isPrivateAllowed = false,
-  repositoryPolicy?: unknown,
-  branch: "dev" | "next" = "dev"
-): Promise<number> {
+  _repositoryPolicy?: unknown,
+  branch = branchNameForRole("beta")
+): Promise<void> {
   if (
     !repositoryPattern.test(repository) ||
     !repositoryPattern.test(controlRepository) ||
@@ -26,15 +29,15 @@ export async function verifyCurrentBetaSource(
   ) {
     throw new CliError("Invalid Beta source identity.", 65);
   }
-  if (!isDevEnabled(readBranchPolicy(), repository, repositoryPolicy)) {
-    throw new CliError("Beta source is disabled by central development policy.", 77);
+  if (branchRoleOf(branch) !== "beta") {
+    throw new CliError("Beta source must use the managed beta branch.", 77);
   }
   const source = await reader.get(`repos/${repository}`);
   if (
     !isJsonRecord(source) ||
     (source.private !== false && !(isPrivateAllowed && source.private === true)) ||
     source.full_name !== repository ||
-    source.default_branch !== "main"
+    source.default_branch !== branchNameForRole("stable")
   ) {
     throw new CliError(
       isPrivateAllowed
@@ -51,8 +54,16 @@ export async function verifyCurrentBetaSource(
   };
   await assertCurrent();
   await checkChannel?.();
-  await assertTrustedDevWrite(reader, repository, sha, controlRepository);
-  const proof = await verifyRecordedDevWrite(reader, repository, sha, controlRepository);
+  const statuses = await reader.get(`repos/${repository}/commits/${sha}/status`);
+  const context = gateContextsForRole(loadGateContract(), "beta").ci_evidence;
+  if (
+    !(await hasVerifiedControlStatus(reader, statuses, context, {
+      controlRepository,
+      targetRepository: repository,
+      targetSha: sha,
+    }))
+  ) {
+    throw new CliError("Beta branch lacks verified central CI evidence.", 75);
+  }
   await assertCurrent();
-  return proof.scope.prNumber;
 }

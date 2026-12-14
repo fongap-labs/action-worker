@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { parseOwnershipPolicy } from "../scripts/central-engineering-gate.ts";
 import {
   deltaCleanRootSha,
   deltaCleanRootTreeSha,
@@ -9,7 +8,6 @@ import {
   verifyDeltaCleanRootCheckout,
   verifyDeltaCleanRootCommit,
 } from "../scripts/delta-clean-root.ts";
-import { checkGithubEngineeringOwnership } from "../scripts/engineering-gate-api.ts";
 import type { GithubReader } from "../scripts/github-api.ts";
 import { validateMainWriteProvenance } from "../scripts/main-write-guard.ts";
 
@@ -36,43 +34,6 @@ test("the clean Delta root is pinned to its exact repository, SHA, tree and zero
   }
   assert.throws(() => verifyDeltaCleanRootCommit("fongap-labs/mcp-hub", deltaCleanRootSha, root));
   assert.throws(() => verifyDeltaCleanRootCommit(repository, "a".repeat(40), root));
-});
-
-test("central engineering gate accepts only the exact public initial root", async () => {
-  const policy = parseOwnershipPolicy(
-    JSON.parse(readFileSync("policies/engineering-ownership.json", "utf8")) as unknown
-  );
-  const requests: string[] = [];
-  await checkGithubEngineeringOwnership(
-    repository,
-    deltaCleanRootSha,
-    deltaCleanRootSha,
-    policy,
-    async (path) => {
-      requests.push(path);
-      return root;
-    },
-    (path) => readFileSync(path, "utf8"),
-    async () => {
-      throw new Error("No unbounded diff is needed for the exact root");
-    },
-    true
-  );
-  assert.deepEqual(requests, ["repos/" + repository + "/git/commits/" + deltaCleanRootSha]);
-
-  await assert.rejects(
-    checkGithubEngineeringOwnership(
-      repository,
-      deltaCleanRootSha,
-      deltaCleanRootSha,
-      policy,
-      async () => root,
-      (path) => readFileSync(path, "utf8"),
-      async () => [],
-      false
-    ),
-    /no approved verified-root baseline/
-  );
 });
 
 test("root provenance is recorded as bootstrap, not a fictitious merged PR", async () => {

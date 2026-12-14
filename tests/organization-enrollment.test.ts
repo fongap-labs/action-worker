@@ -3,12 +3,14 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
-  addOnboardingChangelog,
   formatOnboardingPolicy,
   type InstalledRepo,
   planOnboarding,
   safeOnboardingOnly,
 } from "../scripts/enroll-organization-repositories.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
 
 const policy = {
   schema_version: 1,
@@ -25,7 +27,7 @@ function repo(name: string, overrides: Partial<InstalledRepo> = {}): InstalledRe
   return {
     full_name: `fongap-labs/${name}`,
     owner: { login: "fongap-labs" },
-    default_branch: "main",
+    default_branch: stableBranch,
     created_at: "2026-11-08T00:00:00Z",
     archived: false,
     ...overrides,
@@ -96,17 +98,9 @@ test("untrusted inventory and unexpected privilege changes fail closed", () => {
   assert.equal(safeOnboardingOnly(policy, candidate, []), false);
 });
 
-test("auto-enrollment creates a formatter-compliant policy and a scoped Chinese changelog entry", () => {
+test("auto-enrollment serializes the authorized repository policy", () => {
   const next = planOnboarding(policy, [repo("new-service")]);
-  const formatted = formatOnboardingPolicy(next);
-  assert.deepEqual(JSON.parse(formatted), next);
-  assert.match(formatted, /"fongap-labs\/new-service": \["pr"\]/);
-  const base = "# 更新日志\n\n## [Unreleased]\n\n- 维护: 已有内容。\n";
-  const updated = addOnboardingChangelog(base, ["fongap-labs/new-service"]);
-  assert.ok(updated.includes("- 维护: 自动将 fongap-labs/new-service 纳入中央 PR 治理"));
-  assert.ok(updated.includes("- 维护: 已有内容。"));
-  assert.throws(() => addOnboardingChangelog(updated, ["fongap-labs/new-service"]));
-  assert.throws(() => addOnboardingChangelog(base, []));
+  assert.deepEqual(JSON.parse(formatOnboardingPolicy(next)), next);
 });
 
 test("organization enrollment only resumes from successful in-repository onboarding PR CI", async () => {
@@ -124,7 +118,8 @@ test("organization enrollment only resumes from successful in-repository onboard
   assert.ok(onboardingBranch, "the controlled onboarding branch must be declared");
   assert.deepEqual(workflow.on.workflow_run?.branches, [onboardingBranch]);
   assert.deepEqual(workflow.on.workflow_run?.types, ["completed"]);
-  assert.deepEqual(workflow.on.push?.branches, ["main"]);
+  assert.equal(workflow.on.push?.branches, undefined);
+  assert.match(workflow.jobs.onboard?.if ?? "", /github\.ref_name == github\.event\.repository\.default_branch/);
   assert.ok(workflow.on.schedule?.length, "scheduled inventory reconciliation remains enabled");
 
   const condition = workflow.jobs.onboard?.if ?? "";
@@ -141,18 +136,18 @@ test("automatic enrollment uses one versioned policy and the existing hard merge
   const workflow = await readFile(".github/workflows/enroll-organization-repositories.yml", "utf8");
   const script = await readFile("scripts/enroll-organization-repositories.ts", "utf8");
   assert.match(workflow, /environment:\s*\n\s*name: admin-ops\s*\n\s*deployment: false/);
-  assert.match(workflow, /ref: main/);
+  assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(workflow, /permission-contents: read/);
   assert.match(workflow, /permission-pull-requests: write/);
   assert.match(workflow, /permission-contents: write/);
   assert.doesNotMatch(workflow, /continue-on-error: true/);
   assert.match(
     workflow,
-    /- name: Mint repository policy Environment token\s+if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'[\s\S]*?repositories: action-worker\s+permission-environments: write/
+    /- name: Mint repository policy Environment token\s+if: github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch[\s\S]*?repositories: action-worker\s+permission-environments: write/
   );
   assert.match(
     workflow,
-    /- name: Synchronize repository policy Environment variable\s+if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/
+    /- name: Synchronize repository policy Environment variable\s+if: github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch/
   );
   assert.match(workflow, /for environment_name in admin-ops governance-policy; do/);
   assert.match(workflow, /\/environments\/\$environment_name\/variables\/AW_REPOSITORY_POLICY/);
@@ -165,8 +160,7 @@ test("automatic enrollment uses one versioned policy and the existing hard merge
   assert.match(script, /check.conclusion === "success"/);
   assert.match(script, /check.app\?\.id === 15368/);
   assert.match(script, /merge_method: "squash"/);
-  assert.match(script, /files.length !== 2/);
-  assert.match(script, /actualChangelog.content !== expectedChangelog/);
-  assert.match(script, /formatOnboardingPolicy\(next\)/);
+  assert.match(script, /files.length !== 1/);
+  assert.doesNotMatch(script, /CHANGELOG/);
   assert.doesNotMatch(script, /AW_ADMIN_TOKEN|bypass_actors|main\.write/);
 });

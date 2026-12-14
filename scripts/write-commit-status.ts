@@ -1,6 +1,12 @@
 import { mergeGroupCiScopeDescription, prCiScopeDescription } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
-import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { branchNameForRole, branchRoles } from "./branch-publication-policy.ts";
+import {
+  gateContextsForBranch,
+  gateContextsForRole,
+  gateRoles,
+  loadGateContract,
+} from "./governance-gate-contract.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { signedStatusDescription } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
@@ -13,18 +19,15 @@ export function resolveCiSuccessDescription(
   env: NodeJS.ProcessEnv
 ): string {
   const contract = loadGateContract();
-  const main = contract.status_contexts.ci_evidence;
-  const dev = contract.dev_status_contexts.ci_evidence;
-  const next = contract.next_status_contexts.ci_evidence;
+  const stableContexts = gateContextsForRole(contract, "stable");
+  const ciContexts = branchRoles.map(
+    (role) => gateContextsForRole(contract, role).ci_evidence
+  );
   const number = env.AW_CI_SCOPE_PR_NUMBER;
   const queueRef = env.AW_CI_SCOPE_MERGE_GROUP_REF ?? "";
   // A queue commit's merge gate is bound to the same queue scope as its CI Evidence.
-  const gates = [
-    contract.status_contexts,
-    contract.dev_status_contexts,
-    contract.next_status_contexts,
-  ].map((item) => item.merge_validation);
-  if (![main, dev, next].includes(context) && !(queueRef && gates.includes(context))) {
+  const gates = branchRoles.map((role) => gateContextsForRole(contract, role).merge_validation);
+  if (!ciContexts.includes(context) && !(queueRef && gates.includes(context))) {
     return description;
   }
   if (queueRef) {
@@ -45,7 +48,10 @@ export function resolveCiSuccessDescription(
     });
   }
   if (number === undefined || number === "0") {
-    if (context !== main || (env.AW_CI_SCOPE_BRANCH && env.AW_CI_SCOPE_BRANCH !== "main")) {
+    if (
+      context !== stableContexts.ci_evidence ||
+      (env.AW_CI_SCOPE_BRANCH && env.AW_CI_SCOPE_BRANCH !== branchNameForRole("stable"))
+    ) {
       throw new CliError("Dev CI success requires an explicit PR snapshot scope.", 65);
     }
     return description;
@@ -84,11 +90,21 @@ async function main(): Promise<void> {
     throw new CliError("Invalid commit status subject or state.", 64);
   }
   const state = rawState as "pending" | "success" | "failure" | "error";
+  const contract = loadGateContract();
+  const targetBranch =
+    process.env.AW_CI_SCOPE_BRANCH ?? process.env.TARGET_BRANCH ?? branchNameForRole("stable");
+  const targetContexts = gateContextsForBranch(contract, targetBranch);
+  const requestedRole = gateRoles.find(
+    (role) =>
+      context === role ||
+      branchRoles.some((branchRole) => gateContextsForRole(contract, branchRole)[role] === context)
+  );
+  const resolvedContext = requestedRole ? targetContexts[requestedRole] : context;
   const apiToken = requireToken("status");
   const failureFingerprint = process.env.AW_CI_FAILURE_FINGERPRINT ?? "";
   let statusDescription =
     state === "failure" &&
-    context === "CI Evidence" &&
+    resolvedContext === targetContexts.ci_evidence &&
     /^[RN](?:\d{1,5})?:[0-9a-f]{62}$/.test(failureFingerprint)
       ? failureFingerprint
       : description;
@@ -96,7 +112,7 @@ async function main(): Promise<void> {
     statusDescription = resolveCiSuccessDescription(
       repository,
       sha,
-      context,
+      resolvedContext,
       statusDescription,
       process.env
     );
@@ -105,7 +121,7 @@ async function main(): Promise<void> {
     repository,
     sha,
     state,
-    context,
+    context: resolvedContext,
     description: statusDescription,
     targetUrl,
   });
@@ -114,7 +130,7 @@ async function main(): Promise<void> {
     sha,
     token: apiToken,
     state,
-    context,
+    context: resolvedContext,
     description: signedDescription,
     targetUrl,
   });

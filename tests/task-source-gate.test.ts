@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { GithubReader } from "../scripts/github-api.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { validateTaskSource } from "../scripts/validate-task-source.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
 const repository = "fongap-labs/delta";
@@ -119,9 +120,10 @@ async function exitCodeOf(promise: Promise<unknown>): Promise<number | undefined
 test("task source gate accepts the default HEAD with verified evidence and a trusted main write", async () => {
   const { reader } = world();
   const check = await validateTaskSource(reader, repository, headSha, fast);
-  assert.equal(check.default_branch, "main");
-  assert.equal(check.target_branch, "main");
-  if (check.target_branch !== "main") assert.fail("Expected main proof");
+  const stableBranch = branchNameForRole("stable");
+  assert.equal(check.default_branch, stableBranch);
+  assert.equal(check.target_branch, stableBranch);
+  if (!("main_write" in check)) assert.fail("Expected stable write proof");
   assert.equal(check.main_write.pr_number, 7);
   await validateTaskSource(reader, repository, headSha.toUpperCase(), fast);
 });

@@ -1,7 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { readBranchPolicy, resolveOrdinaryDevelopmentBranch } from "./branch-publication-policy.ts";
+import { branchRoleOf, readBranchPolicy, resolveOrdinaryDevelopmentBranch } from "./branch-publication-policy.ts";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
 import {
   parseRepositoryPolicy,
@@ -105,13 +105,15 @@ async function main(): Promise<void> {
       repository,
       readBranchPolicy()
     );
-    if (target.branch === "dev") {
+    const role = branchRoleOf(target.branch);
+    if (!role) throw new CliError("Task publication target has no managed branch role.", 75);
+    if (role === "development") {
       const metadata = await reader.get("repos/" + repository);
       if (!isJsonRecord(metadata) || metadata.private !== false) {
         throw new CliError("Private development publication is not yet admitted.", 77);
       }
     }
-    console.log(JSON.stringify(target));
+    console.log(JSON.stringify({ ...target, role }));
     return;
   }
   const runnerTemp = process.env.RUNNER_TEMP ?? "";
@@ -194,7 +196,7 @@ async function main(): Promise<void> {
     `dest_dir=${manifest.dest_dir}`,
     `delete_stale=${manifest.delete_stale}`,
     `commit_message=${manifest.commit_message}`,
-    "commit_body=同步已验证的任务输出，保留目标仓库许可声明及变更记录。",
+    "commit_body=同步已验证的任务输出，保留目标仓库许可声明。",
     `payload_dir=${payloadDir}`,
   ]);
   if (process.env.TASK_SOURCE_PRIVATE !== "false") {

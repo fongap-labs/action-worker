@@ -5,8 +5,6 @@ name: 自动 · 仓库设置
 # start this workflow.
 on:
   push:
-    branches:
-      - main
     paths:
       - policies/repository.json
       - policies/repository-access.json
@@ -28,7 +26,6 @@ on:
   workflow_run:
     workflows: ["自动 · 总控调度"]
     types: [completed]
-    branches: [main]
   schedule:
     - cron: "43 * * * *"
 
@@ -42,7 +39,7 @@ concurrency:
 
 jobs:
   apply-control-plane:
-    if: github.event_name != 'workflow_run'
+    if: github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
     name: Apply control-plane settings
     environment:
       name: admin-ops
@@ -55,7 +52,7 @@ jobs:
       - name: Check out control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Resolve central runtime versions
@@ -84,7 +81,7 @@ jobs:
         run: node scripts/audit-beta-readiness.ts deploy
 
   bootstrap-signing:
-    if: github.event_name != 'workflow_run'
+    if: github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
     name: Bootstrap CI evidence signing keys
     environment:
       name: admin-ops
@@ -95,7 +92,7 @@ jobs:
       - name: Check out control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Resolve central runtime versions
@@ -133,9 +130,11 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'main' &&
+      (github.event_name != 'workflow_run' &&
+      (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)) ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     name: Resolve managed repositories
     runs-on: ubuntu-24.04
@@ -146,7 +145,7 @@ jobs:
       - name: Check out control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Resolve central runtime versions
@@ -203,7 +202,7 @@ jobs:
       - name: Check out control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Resolve central runtime versions

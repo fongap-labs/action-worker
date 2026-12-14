@@ -5,6 +5,10 @@ import {
   parseReleaseBuildManifest,
   parseReleaseBuildRequest,
 } from "../scripts/validate-release-build-request.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const betaBranch = branchNameForRole("beta");
 
 const manifest = {
   schema_version: 1,
@@ -127,26 +131,26 @@ test("release build requests bind the explicit source branch to their version", 
     source_repository: "fongap-labs/example",
     source_sha: "a".repeat(40),
     requested_version: "1.2.3-beta.1",
-    source_branch: "dev",
+    source_branch: betaBranch,
   };
   assert.deepEqual(parseReleaseBuildRequest(request), request);
-  for (const source_branch of ["main", "other", undefined]) {
+  for (const source_branch of [stableBranch, "other", undefined]) {
     assert.throws(() => parseReleaseBuildRequest({ ...request, source_branch }));
   }
   assert.throws(() => parseReleaseBuildRequest({ ...request, requested_version: "1.2.3" }));
 });
 
-test("next branch is accepted as a beta release source", () => {
+test("the managed beta branch is accepted as a prerelease source", () => {
   const request = {
     schema_version: "1",
     request_id: "release-build-1",
     source_repository: "fongap-labs/example",
     source_sha: "a".repeat(40),
     requested_version: "1.2.3-beta.1",
-    source_branch: "next",
+    source_branch: betaBranch,
   };
   assert.deepEqual(parseReleaseBuildRequest(request), request);
   assert.throws(() => parseReleaseBuildRequest({ ...request, requested_version: "1.2.3" }));
   assert.throws(() => parseReleaseBuildRequest({ ...request, requested_version: "1.2.3-beta.0" }));
-  assert.throws(() => parseReleaseBuildRequest({ ...request, source_branch: "main" }));
+  assert.throws(() => parseReleaseBuildRequest({ ...request, source_branch: stableBranch }));
 });

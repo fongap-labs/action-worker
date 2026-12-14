@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import {
   decodeGithubContent,
   getGithubJsonIfExists,
@@ -10,6 +12,7 @@ import {
   isManagedBranchRef,
   isStagedTransferDirection,
 } from "./resolve-pr-facts.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
 export type PrCiScope = {
@@ -31,7 +34,7 @@ export function prCiScopeDescription(scope: PrCiScope): string {
     !repositoryPattern.test(scope.repository) ||
     !Number.isSafeInteger(scope.prNumber) ||
     scope.prNumber < 1 ||
-    !["main", "dev", "next"].includes(scope.targetBranch) ||
+    branchRoleOf(scope.targetBranch) === undefined ||
     ![scope.baseSha, scope.headSha, scope.mergeSha].every((sha) => shaPattern.test(sha))
   ) {
     throw new CliError("Invalid PR CI snapshot scope.", 65);
@@ -53,7 +56,7 @@ export function prCiScopeDescription(scope: PrCiScope): string {
 }
 
 export function devGovernanceReceipt(scope: PrCiScope, titleFingerprint: string): string {
-  if (scope.targetBranch !== "dev" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
+  if (branchRoleOf(scope.targetBranch) !== "development" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
     throw new CliError("Invalid dev governance receipt scope.", 65);
   }
   const digest = createHash("sha256")
@@ -63,7 +66,7 @@ export function devGovernanceReceipt(scope: PrCiScope, titleFingerprint: string)
 }
 
 export function nextGovernanceReceipt(scope: PrCiScope, titleFingerprint: string): string {
-  if (scope.targetBranch !== "next" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
+  if (branchRoleOf(scope.targetBranch) !== "beta" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
     throw new CliError("Invalid next governance receipt scope.", 65);
   }
   const digest = createHash("sha256")
@@ -78,11 +81,11 @@ export async function readCurrentPrCiScope(
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Promise<PrCiScope | undefined> {
   return readPrSnapshot(reader, repository, prNumber, headSha, (pull) => {
     if (!isGovernedPullDirection(pull, targetBranch)) return false;
-    if (targetBranch === "main") return true;
+    if (branchRoleOf(targetBranch) === "stable") return true;
     return isJsonRecord(pull.head) && getJsonString(pull.head.repo, "full_name") === repository;
   });
 }
@@ -102,14 +105,52 @@ export type MergeGroupCiScope = {
   headSha: string;
 };
 
-export const mergeGroupHeadRefPattern =
-  /^refs\/heads\/gh-readonly-queue\/(main|dev|next)\/pr-[1-9][0-9]*-[0-9a-f]{40}$/;
+export type ManagedQueueHead = Readonly<{
+  target_branch: string;
+  pr_number: number;
+  head_ref: string;
+}>;
+
+/** Queue-ref policy lives in Rust; the CLI is the production parser for JavaScript callers. */
+export function parseManagedQueueHead(headRef: string): ManagedQueueHead | undefined {
+  const binary =
+    process.env.AW_ENGINE_BIN ??
+    join(
+      process.cwd(),
+      "rust-engine",
+      "target",
+      "debug",
+      `aw-engine${process.platform === "win32" ? ".exe" : ""}`
+    );
+  const result = spawnSync(binary, ["parse-queue-head", headRef], { encoding: "utf8" });
+  if (result.error || result.status !== 0) {
+    throw new CliError("Rust queue-ref parser is unavailable or failed.", 75);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    throw new CliError("Rust queue-ref parser returned invalid JSON.", 65);
+  }
+  if (parsed === null) return undefined;
+  if (
+    !isJsonRecord(parsed) ||
+    typeof parsed.target_branch !== "string" ||
+    !Number.isSafeInteger(parsed.pr_number) ||
+    Number(parsed.pr_number) < 1 ||
+    parsed.head_ref !== headRef ||
+    branchRoleOf(parsed.target_branch) === undefined
+  ) {
+    throw new CliError("Rust queue-ref parser returned an invalid identity.", 65);
+  }
+  return parsed as ManagedQueueHead;
+}
 
 // Binds queue evidence to the exact combined commit; PR snapshot evidence never matches it.
 export function mergeGroupCiScopeDescription(scope: MergeGroupCiScope): string {
   if (
     !repositoryPattern.test(scope.repository) ||
-    mergeGroupHeadRefPattern.exec(scope.headRef)?.[1] !== scope.targetBranch ||
+    parseManagedQueueHead(scope.headRef)?.target_branch !== scope.targetBranch ||
     !shaPattern.test(scope.baseSha) ||
     !shaPattern.test(scope.headSha) ||
     scope.baseSha === scope.headSha
@@ -148,21 +189,19 @@ export function mergeGroupRunIdentity(repository: string, run: unknown) {
     return undefined;
   }
   const headBranch = getJsonString(run, "head_branch").replace(/^refs\/heads\//, "");
-  const match = /^gh-readonly-queue\/(main|dev|next)\/pr-([1-9][0-9]*)-[a-f0-9]{7,64}$/.exec(
-    headBranch
-  );
-  const prNumber = Number(match?.[2]);
+  const parsedQueueHead = parseManagedQueueHead(`refs/heads/${headBranch}`);
+  const prNumber = parsedQueueHead?.pr_number ?? 0;
   const headSha = getJsonString(run, "head_sha");
   const headRef = `refs/heads/${headBranch}`;
   if (
-    !match ||
+    !parsedQueueHead ||
     !Number.isSafeInteger(prNumber) ||
     !shaPattern.test(headSha) ||
     (run.path !== mergeGroupWorkflowPath && run.path !== `${mergeGroupWorkflowPath}@${headRef}`)
   ) {
     return undefined;
   }
-  const targetBranch = match[1] as "main" | "dev" | "next";
+  const targetBranch = parsedQueueHead.target_branch;
   return { targetBranch, prNumber, headRef, headSha };
 }
 

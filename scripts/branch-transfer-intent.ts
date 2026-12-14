@@ -16,6 +16,7 @@ import { isApprovedPrivateCiBootstrap } from "./private-ci-evidence.ts";
 import { verifyPrivateDocsTransfer } from "./private-docs-transfer.ts";
 import { isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -23,7 +24,7 @@ const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export type TransferIntent = {
   repository: string;
   prNumber: number;
-  targetBranch: "main" | "dev";
+  targetBranch: string;
   baseSha: string;
   sourceSha: string;
   treeSha: string;
@@ -42,8 +43,11 @@ export type TransferPlan =
   | { kind: "direct"; scope: PrCiScope; title: string }
   | { kind: "staged" | "noop"; intent: TransferIntent; title: string };
 
-export function sourceBranchOf(target: "main" | "dev"): "main" | "dev" {
-  return target === "main" ? "dev" : "main";
+export function sourceBranchOf(target: string): string {
+  const role = branchRoleOf(target);
+  if (role === "stable") return branchNameForRole("development");
+  if (role === "development") return branchNameForRole("stable");
+  throw new CliError("Invalid managed transfer target branch.", 65);
 }
 
 export function validateTransferIntent(value: unknown): TransferIntent {
@@ -51,12 +55,14 @@ export function validateTransferIntent(value: unknown): TransferIntent {
   const isWorkflowBootstrap = mode === "merge-group-bootstrap-tree";
   const promotionPath = getJsonString(value, "promotionPath");
   const promotionBlobSha = getJsonString(value, "promotionBlobSha");
+  const targetBranch = isJsonRecord(value) ? getJsonString(value, "targetBranch") : "";
+  const targetRole = branchRoleOf(targetBranch);
   if (
     !isJsonRecord(value) ||
     !repositoryPattern.test(getJsonString(value, "repository")) ||
     !Number.isSafeInteger(value.prNumber) ||
     getJsonNumber(value, "prNumber") < 1 ||
-    (value.targetBranch !== "main" && value.targetBranch !== "dev") ||
+    (targetRole !== "stable" && targetRole !== "development") ||
     (mode !== "source-tree" &&
       mode !== "merge-tree" &&
       mode !== "private-docs-tree" &&
@@ -76,7 +82,7 @@ export function validateTransferIntent(value: unknown): TransferIntent {
   return {
     repository: getJsonString(value, "repository"),
     prNumber: getJsonNumber(value, "prNumber"),
-    targetBranch: value.targetBranch,
+    targetBranch,
     baseSha: getJsonString(value, "baseSha"),
     sourceSha: getJsonString(value, "sourceSha"),
     treeSha: getJsonString(value, "treeSha"),
@@ -209,7 +215,7 @@ export async function readTransferPlan(
   if (
     !isJsonRecord(repo) ||
     typeof repo.private !== "boolean" ||
-    repo.default_branch !== "main" ||
+    repo.default_branch !== branchNameForRole("stable") ||
     repo.full_name !== repository
   ) {
     throw new CliError(
@@ -230,7 +236,8 @@ export async function readTransferPlan(
     throw new CliError("Original managed transfer PR is no longer admissible.", 75);
   }
   const targetBranch = getJsonString(pull.base, "ref");
-  if (targetBranch !== "main" && targetBranch !== "dev") {
+  const targetRole = branchRoleOf(targetBranch);
+  if (targetRole !== "stable" && targetRole !== "development") {
     throw new CliError("Invalid managed target branch.", 75);
   }
   const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
@@ -269,7 +276,7 @@ export async function readTransferPlan(
     if (
       promotionPath !== mergeGroupBootstrapPath ||
       repo.private !== false ||
-      targetBranch !== "main"
+      targetRole !== "stable"
     ) {
       throw new CliError("Selected workflow promotion is not permitted for this transfer.", 77);
     }
@@ -302,7 +309,7 @@ export async function readTransferPlan(
     if (repo.delete_branch_on_merge) {
       throw new CliError("Disable automatic head deletion before private managed transfer.", 75);
     }
-    if (targetBranch !== "main") {
+    if (targetRole !== "stable") {
       throw new CliError("Private governance transfer must target main.", 75);
     }
     if (
@@ -451,7 +458,7 @@ export async function verifyIntentObjects(
       );
     }
   } else if (value.mode === "private-docs-tree") {
-    if (value.targetBranch !== "main" || sourceTree !== value.treeSha) {
+    if (branchRoleOf(value.targetBranch) !== "stable" || sourceTree !== value.treeSha) {
       throw new CliError("Private governance transfer must use the exact source tree.", 75);
     }
     await verifyPrivateDocsTransfer(
@@ -462,7 +469,7 @@ export async function verifyIntentObjects(
       value.basisSha
     );
   } else if (value.mode === "merge-group-bootstrap-tree") {
-    if (value.targetBranch !== "main" || value.basisSha !== value.sourceSha) {
+    if (branchRoleOf(value.targetBranch) !== "stable" || value.basisSha !== value.sourceSha) {
       throw new CliError("Workflow bootstrap must bind a dev source to the main target.", 75);
     }
     const derived = await deriveMergeGroupBootstrapTree(

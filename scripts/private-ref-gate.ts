@@ -6,24 +6,26 @@ import {
 } from "./private-ci-wait.ts";
 import { fetchAndVerifyPrivateRef, type PrivateRefIdentity } from "./private-ref-evidence.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 const shardPattern = /^[a-z][a-z0-9-]{0,31}$/;
 
 export function parsePrivateRefArgs(args: readonly string[]): PrivateRefIdentity {
-  if (args.length !== 5) {
+  if (args.length !== 6) {
     throw new CliError(
-      "Usage: private-ref-gate.ts <owner/repo> <before-sha> <head-sha> <linux-shards-json> <has-windows>",
+      "Usage: private-ref-gate.ts <owner/repo> <before-sha> <head-sha> <linux-shards-json> <has-windows> <branch-name>",
       64
     );
   }
-  const [repository = "", beforeSha = "", headSha = "", shardsRaw = "", windows = ""] = args;
+  const [repository = "", beforeSha = "", headSha = "", shardsRaw = "", windows = "", branchName = ""] = args;
   if (
     !repositoryPattern.test(repository) ||
     !shaPattern.test(beforeSha) ||
     !shaPattern.test(headSha) ||
     beforeSha === headSha ||
+    !branchRoleOf(branchName) ||
     (windows !== "true" && windows !== "false")
   ) {
     throw new CliError("Invalid private main CI identity.", 64);
@@ -47,6 +49,7 @@ export function parsePrivateRefArgs(args: readonly string[]): PrivateRefIdentity
     repository,
     headSha,
     beforeSha,
+    branchName,
     linuxShards: raw as string[],
     hasWindows: windows === "true",
   };
@@ -54,7 +57,7 @@ export function parsePrivateRefArgs(args: readonly string[]): PrivateRefIdentity
 
 async function main(): Promise<void> {
   const token = process.env.AW_NATIVE_PRIVATE_CI_READ_TOKEN ?? "";
-  if (!token) throw new CliError("Private main CI requires a scoped read token.", 77);
+  if (!token) throw new CliError("Private branch CI requires a scoped read token.", 77);
   const request = parsePrivateRefArgs(process.argv.slice(2));
   const reader = cacheImmutablePrivateEvidence(
     new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token)

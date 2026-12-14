@@ -15,16 +15,13 @@ Action Worker 保存三类文档：
 | [治理总览](00_GOVERNANCE_OVERVIEW.md) | 治理文档总览与按任务导航 |
 | [共用治理](01_SHARED_GOVERNANCE.md) | 共用治理边界与 Fongap Labs 各仓库之间的权威关系 |
 | [仓库治理](02_REPOSITORY_GOVERNANCE.md) | 仓库设置、合并策略与 GitHub 平台能力边界 |
-| [命名规范](03_NAMING_CONVENTIONS.md) | 共用命名规则，以及 Action Worker 自身的附加约束 |
 | [变更日志规范](04_CHANGELOG_CONVENTIONS.md) | PR、CHANGELOG 与 Release 的统一变更分类 |
 | [接入指南](05_INTEGRATION_GUIDE.md) | 受管仓库接入中央治理的标准规范 |
 | [发布部署指南](06_RELEASE_DEPLOY_GUIDE.md) | 发布与部署的手动操作、排查与多产品布局 |
 | [主分支写入保护](07_MAIN_WRITE_GUARD.md) | main 分支的来源证明、直接写入隔离与下游信任要求 |
 | [执行合同](EXECUTION_CONTRACT.md) | 公开仓库与私有仓库统一的执行边界 |
 | [运行器策略](RUNNER_POLICY.md) | Runner Profile、后端解析、信任域与 self-hosted 边界 |
-| [测试包](TEST_PACKS.md) | 中央持有的测试包、共用测试套件与清单棘轮（只增不减的测试基线） |
-| [治理变更清单](GOVERNANCE_CHANGE_CHECKLIST.md) | 修改共用治理时必须同步完成的清单 |
-| [组织治理重构台账](ORGANIZATION_GOVERNANCE_LEDGER.md) | 全组织治理重构的阶段、证据、阻塞与未完成验收 |
+| [测试包](TEST_PACKS.md) | 中央持有的可复用测试套件与执行方式 |
 | [统一术语](TERMINOLOGY.md) | 核心概念与配置类型词的统一术语 |
 | [开发指南](DEVELOPMENT_GUIDE.md) | 通用开发、验证、PR 与合并规则 |
 

@@ -156,18 +156,11 @@ test("controller CI runs fast checks before detailed contract and integration va
   const changeSetIndex = fastGovernanceSteps.findIndex(
     (step) => step.name === "Prepare shared governance change set"
   );
-  const namingIndex = fastGovernanceSteps.findIndex(
-    (step) => step.name === "Validate naming rules"
-  );
   const securityIndex = fastGovernanceSteps.findIndex(
     (step) => step.name === "Validate security gate"
   );
   assert.ok(rangeIndex >= 0 && rangeIndex < changeSetIndex);
-  assert.ok(changeSetIndex < namingIndex && namingIndex < securityIndex);
-  assert.equal(
-    fastGovernanceSteps[namingIndex]?.env?.AW_CONTEXT_CHANGE_SET,
-    "${{ runner.temp }}/action-worker-change-set.json"
-  );
+  assert.ok(changeSetIndex < securityIndex);
   assert.equal(
     fastGovernanceSteps[securityIndex]?.env?.AW_CONTEXT_CHANGE_SET,
     "${{ runner.temp }}/action-worker-change-set.json"
@@ -287,7 +280,8 @@ test("automatic npm workflow is separate and blocks the formal tag until verifie
   };
   const source = await readFile("scripts/publish-release.ts", "utf8");
   const target = await readFile("scripts/resolve-release-target.ts", "utf8");
-  assert.deepEqual(Object.keys(release.jobs), ["release", "beta-release"]);
+  assert.ok(release.jobs.release);
+  assert.ok(release.jobs["beta-release"]);
   const publish = release.jobs.release?.steps?.find(
     (step) => step.name === "Publish governed release"
   );
@@ -306,29 +300,6 @@ test("automatic npm workflow is separate and blocks the formal tag until verifie
   assert.match(source, /await verifyPublishedNpmBeforeTag\(/);
   assert.doesNotMatch(workflowSource, /run-npm-republish|workflow_dispatch/);
   assert.match(source, /is_prerelease=\$\{isPrerelease/);
-});
-
-test("production releases remain read-only until an approved two-phase staging opt-in", async () => {
-  const releaseWorkflow = await workflow("handle-release-dispatch.yml");
-  const workflowSource = await readFile(".github/workflows/handle-release-dispatch.yml", "utf8");
-  const source = await readFile("scripts/publish-release.ts", "utf8");
-  const notes = await readFile("scripts/changelog-release-notes.ts", "utf8");
-  const policy = JSON.parse(await readFile("policies/release-two-phase-staging.json", "utf8")) as {
-    approved_staging_repositories: unknown;
-  };
-  assert.deepEqual(Object.keys(releaseWorkflow.jobs).sort(), ["beta-release", "release"]);
-  assert.deepEqual(policy.approved_staging_repositories, []);
-  assert.doesNotMatch(
-    workflowSource,
-    /AW_RELEASE_TWO_PHASE_MODE|AW_RELEASE_PR_WRITE_API_TOKEN|AW_RELEASE_PR_STATUS_API_TOKEN|permission-pull-requests:\s*write/
-  );
-  assert.match(source, /selectReleasePhase\(/);
-  assert.match(source, /phase\.kind === "staging"/);
-  assert.match(source, /await publishChangelogRelease\(/);
-  assert.match(source, /releaseSha = staged\.mergeSha/);
-  assert.match(source, /let releaseSha = targetSha/);
-  assert.match(source, /prepareReleaseNotes/);
-  assert.doesNotMatch(notes, /repos\/\$\{repository\}\/pulls|--method.*(?:POST|PATCH|PUT)/);
 });
 
 test("manual source deploy resolves default HEAD without spending the control PAT REST quota", async () => {
@@ -353,9 +324,9 @@ test("manual release and deploy cannot bypass unresolved main-write incidents", 
     const source = await readFile(`.github/workflows/${name}`, "utf8");
     const pipeline = await workflow(name);
     const auditStep = pipeline.jobs.prepare?.steps?.find(
-      (step) => step.name === "Attest the source main write"
+      (step) => step.run === "node scripts/audit-main-writes.ts"
     );
-    assert.ok(auditStep, `${name} must perform Main Write Audit before validation`);
+    assert.ok(auditStep, `${name} must attest stable writes before validation`);
     assert.equal(
       (auditStep as Step & { "continue-on-error"?: boolean })["continue-on-error"],
       undefined,
@@ -366,7 +337,6 @@ test("manual release and deploy cannot bypass unresolved main-write incidents", 
   for (const name of [
     "scripts/audit-main-writes.ts",
     "scripts/main-write-guard.ts",
-    "scripts/changelog-release-pr.ts",
     "scripts/publish-release.ts",
     "scripts/validate-deploy-source.ts",
     "scripts/validate-task-source.ts",

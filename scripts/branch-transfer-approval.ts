@@ -3,6 +3,7 @@ import {
   mergeGroupBootstrapRequestMarker,
 } from "./branch-transfer-protocol.ts";
 import { branchAuthorizationWorkflow } from "./dev-bootstrap-authorization.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -10,6 +11,8 @@ type Reader = { get(path: string): Promise<unknown> };
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const loginPattern = /^[A-Za-z0-9-]{1,39}$/;
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 /** Explicit manual dispatch by the same current human-account administrator on both repositories. */
 export async function assertManualBranchAuthorization(
@@ -38,7 +41,7 @@ export async function assertManualBranchAuthorization(
     getJsonNumber(run, "run_attempt") !== attempt ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
     getJsonString(run, "event") !== "workflow_dispatch" ||
-    getJsonString(run, "head_branch") !== "main" ||
+    getJsonString(run, "head_branch") !== stableBranch ||
     getJsonString(run, "path") !== expectedWorkflow ||
     getJsonString(run, "status") !== "in_progress"
   ) {
@@ -214,7 +217,7 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     getJsonNumber(dispatchRun, "run_attempt") !== dispatchRunAttempt ||
     getJsonString(dispatchRun.repository, "full_name") !== controlRepository ||
     getJsonString(dispatchRun, "event") !== "repository_dispatch" ||
-    getJsonString(dispatchRun, "head_branch") !== "main" ||
+    getJsonString(dispatchRun, "head_branch") !== stableBranch ||
     getJsonString(dispatchRun, "path") !== ".github/workflows/handle-pr-dispatch.yml" ||
     getJsonString(dispatchRun, "status") !== "completed" ||
     getJsonString(dispatchRun, "conclusion") !== "success" ||
@@ -241,7 +244,7 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     getJsonNumber(authorizationRun, "run_attempt") !== authorizationRunAttempt ||
     getJsonString(authorizationRun.repository, "full_name") !== controlRepository ||
     getJsonString(authorizationRun, "event") !== "workflow_dispatch" ||
-    getJsonString(authorizationRun, "head_branch") !== "main" ||
+    getJsonString(authorizationRun, "head_branch") !== stableBranch ||
     getJsonString(authorizationRun, "path") !== branchAuthorizationWorkflow ||
     getJsonString(authorizationRun, "status") !== "in_progress" ||
     (!trustedAuthorizationActor && !trustedAutomationActor)
@@ -274,9 +277,9 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     getJsonNumber(pull, "number") !== prNumber ||
     getJsonString(pull, "state") !== "open" ||
     pull.draft !== false ||
-    getJsonString(head, "ref") !== "dev" ||
+    getJsonString(head, "ref") !== developmentBranch ||
     getJsonString(head, "sha") !== sourceSha ||
-    getJsonString(base, "ref") !== "main" ||
+    getJsonString(base, "ref") !== stableBranch ||
     getJsonString(headRepository, "full_name") !== repository ||
     getJsonString(baseRepository, "full_name") !== repository ||
     !Number.isSafeInteger(targetRepositoryId) ||
@@ -311,9 +314,9 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     const sourceBaseRepository = isJsonRecord(sourceBase.repo) ? sourceBase.repo : {};
     return (
       getJsonNumber(candidate, "number") === prNumber &&
-      getJsonString(sourceHead, "ref") === "dev" &&
+      getJsonString(sourceHead, "ref") === developmentBranch &&
       getJsonString(sourceHead, "sha") === sourceSha &&
-      getJsonString(sourceBase, "ref") === "main" &&
+      getJsonString(sourceBase, "ref") === stableBranch &&
       getJsonNumber(sourceHeadRepository, "id") === targetRepositoryId &&
       getJsonNumber(sourceBaseRepository, "id") === targetRepositoryId
     );
@@ -325,7 +328,7 @@ export async function assertAutomaticBootstrapTransferAuthorization(
     getJsonString(sourceRun.repository, "full_name") !== repository ||
     getJsonString(sourceRun, "event") !== "pull_request_target" ||
     getJsonString(sourceRun, "path") !== ".github/workflows/notify-action-worker.yml" ||
-    getJsonString(sourceRun, "head_branch") !== "dev" ||
+    getJsonString(sourceRun, "head_branch") !== developmentBranch ||
     getJsonString(sourceRun, "head_sha") !== sourceSha ||
     getJsonString(sourceRun, "status") !== "completed" ||
     getJsonString(sourceRun, "conclusion") !== "success" ||

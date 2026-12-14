@@ -145,20 +145,16 @@ test("Linux fallback accepts only a safe Windows job from the trusted manifest",
   }
 });
 
-test("Delta bridge bootstrap gate matches only the approved bridge plus changelog", () => {
+test("Delta bridge bootstrap detection does not require a changelog update", () => {
+  assert.equal(isDeltaBridgeBootstrapChange([".github/workflows/notify-action-worker.yml"]), true);
   assert.equal(
-    isDeltaBridgeBootstrapChange([".github/workflows/notify-action-worker.yml", "CHANGELOG.md"]),
-    true
-  );
-  assert.equal(
-    isDeltaBridgeBootstrapChange(["CHANGELOG.md", ".github/workflows/notify-action-worker.yml"]),
-    true
+    isDeltaBridgeBootstrapChange([".github/workflows/notify-action-worker.yml", "README.md"]),
+    false
   );
   for (const paths of [
     [],
     ["CHANGELOG.md"],
     ["src/index.ts", "CHANGELOG.md"],
-    [".github/workflows/notify-action-worker.yml", "CHANGELOG.md", "src/main.ts"],
     ["CHANGELOG.md", "CHANGELOG.md"],
   ]) {
     assert.equal(isDeltaBridgeBootstrapChange(paths), false);

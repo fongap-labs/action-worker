@@ -32,6 +32,7 @@ jobs:
     outputs:
       wake_dev: ${{ steps.route.outputs.wake_dev }}
       wake_next: ${{ steps.route.outputs.wake_next }}
+      target_branch: ${{ steps.route.outputs.target_branch }}
       head_sha: ${{ steps.route.outputs.head_sha }}
       managed_head: ${{ steps.route.outputs.managed_head }}
       bootstrap_transfer: ${{ steps.route.outputs.bootstrap_transfer }}
@@ -121,6 +122,7 @@ jobs:
           TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           HEAD_SHA: ${{ steps.route.outputs.head_sha }}
+          TARGET_BRANCH: ${{ steps.route.outputs.target_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -128,8 +130,9 @@ jobs:
             --arg repository "$TARGET_REPOSITORY" \
             --arg head_sha "$HEAD_SHA" \
             --arg request_id "next-pr-${PR_NUMBER}-${HEAD_SHA:0:8}-${GITHUB_RUN_ID}" \
+            --arg target_branch "$TARGET_BRANCH" \
             --argjson pr_number "$PR_NUMBER" \
-            '{event_type:"run-pr-governance",client_payload:{schema_version:"1",request_id:$request_id,repository:$repository,pr_number:$pr_number,head_sha:$head_sha,target_branch:"next"}}' |
+            '{event_type:"run-pr-governance",client_payload:{schema_version:"1",request_id:$request_id,repository:$repository,pr_number:$pr_number,head_sha:$head_sha,target_branch:$target_branch}}' |
             gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
 
   bootstrap-transfer:
@@ -147,6 +150,7 @@ jobs:
           PR_NUMBER: ${{ needs.route-legacy.outputs.pr_number }}
           SOURCE_SHA: ${{ needs.route-legacy.outputs.head_sha }}
           REQUEST_ID: ${{ needs.route-legacy.outputs.request_id }}
+          CONTROL_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -160,10 +164,11 @@ jobs:
             --arg repository "$TARGET_REPOSITORY" \
             --arg source_sha "$SOURCE_SHA" \
             --arg pr_number "$PR_NUMBER" \
+            --arg ref "$CONTROL_BRANCH" \
             --arg request_id "$REQUEST_ID" \
             --arg dispatch_run_id "$GITHUB_RUN_ID" \
             --arg dispatch_run_attempt "$GITHUB_RUN_ATTEMPT" \
-            '{ref:"main",inputs:{authorization_mode:"automatic-bootstrap-transfer",operation:"transfer",repository:$repository,source_sha:$source_sha,pr_number:$pr_number,confirm:"true",promotion_path:".github/workflows/notify-action-worker.yml",dispatch_request_id:$request_id,dispatch_run_id:$dispatch_run_id,dispatch_run_attempt:$dispatch_run_attempt}}' |
+            '{ref:$ref,inputs:{authorization_mode:"automatic-bootstrap-transfer",operation:"transfer",repository:$repository,source_sha:$source_sha,pr_number:$pr_number,confirm:"true",promotion_path:".github/workflows/notify-action-worker.yml",dispatch_request_id:$request_id,dispatch_run_id:$dispatch_run_id,dispatch_run_attempt:$dispatch_run_attempt}}' |
             gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/authorize-branch-transfer.yml/dispatches" --input -
   govern:
     environment:
@@ -176,9 +181,10 @@ jobs:
     timeout-minutes: 180
     outputs:
       target_branch: ${{ steps.payload.outputs.target_branch }}
-      approved: ${{ steps.payload.outputs.target_branch == 'main' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
+      target_role: ${{ steps.payload.outputs.target_role }}
+      approved: ${{ steps.payload.outputs.target_role == 'stable' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
       dev_approved: ${{ steps.dev_admission.outputs.admitted == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
-      next_approved: ${{ steps.payload.outputs.target_branch == 'next' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.next_scope.outputs.receipt != '' && steps.cancellation.outputs.cancelled != 'true' }}
+      next_approved: ${{ steps.payload.outputs.target_role == 'beta' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.next_scope.outputs.receipt != '' && steps.cancellation.outputs.cancelled != 'true' }}
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
       AW_AI_AGENT_CONFIG: ${{ vars.AW_AI_AGENT_CONFIG }}
@@ -211,6 +217,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Resolve branch role policy
+        id: branch_policy
+        run: node scripts/resolve-branch-policy.ts
 
       - name: Install runtime dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -257,7 +267,7 @@ jobs:
         run: node scripts/resolve-pr-facts.ts fetch
 
       - name: Verify immutable development request
-        if: steps.payload.outputs.target_branch == 'dev'
+        if: steps.payload.outputs.target_role == 'development'
         env:
           REQUESTED_HEAD: ${{ github.event.client_payload.head_sha }}
           RESOLVED_HEAD: ${{ steps.facts.outputs.head_sha }}
@@ -295,7 +305,7 @@ jobs:
 
       - name: Check deploy configuration gaps
         id: deploy_gap
-        if: ${{ always() && steps.payload.outputs.target_branch == 'main' }}
+        if: ${{ always() && steps.payload.outputs.target_role == 'stable' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
@@ -352,7 +362,7 @@ jobs:
         run: node scripts/pr-merge-preflight.ts "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" "$BASE_SHA"
 
       - name: Mint PR branch refresh token
-        if: steps.payload.outputs.target_branch == 'main' && steps.merge_preflight.outputs.needs_refresh == 'true'
+        if: steps.payload.outputs.target_role == 'stable' && steps.merge_preflight.outputs.needs_refresh == 'true'
         id: refresh_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -364,7 +374,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Refresh behind branch before expensive CI
-        if: steps.payload.outputs.target_branch == 'main' && steps.merge_preflight.outputs.needs_refresh == 'true'
+        if: steps.payload.outputs.target_role == 'stable' && steps.merge_preflight.outputs.needs_refresh == 'true'
         env:
           GH_TOKEN: ${{ steps.refresh_app.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -397,21 +407,11 @@ jobs:
         env:
           AW_SHARED_CHANGE_SET: /tmp/shared-change-set.json
           PR_TITLE: ${{ steps.resolved.outputs.title }}
-          PR_BODY_PATH: ${{ steps.resolved.outputs.body_path }}
-          AW_REQUIRE_PR_BODY: "true"
           AW_VALIDATED_REPOSITORY: ${{ steps.payload.outputs.repository }}
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
-
-      - name: Validate engineering language
-        env:
-          AW_SHARED_CHANGE_SET: /tmp/shared-change-set.json
-          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
-          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
-        run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-engineering-language "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target"
 
       - name: Detect project and change
         id: context
@@ -419,14 +419,15 @@ jobs:
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           CHANGE_RECORD_JSON: ${{ steps.change.outputs.json }}
-        run: node scripts/detect-pr-context.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" false false
 
       - name: Resolve base plan
         id: base_plan
         # The preceding detection step wrote the complete context to a job-local
         # file. Passing 20k+ file paths through env/argv exceeds Linux ARG_MAX.
         # Deterministic gates alone authorize auto-merge; advisory AI review is opt-in.
-        run: node scripts/resolve-pr-plan.ts @pr-context-file inherit off inherit auto auto "$GITHUB_WORKSPACE/policies"
+        run: node scripts/resolve-pr-plan.ts @pr-context-file off inherit auto auto "$GITHUB_WORKSPACE/policies"
 
       - name: Enforce main write CI contract
         if: steps.base_plan.outputs.ci_required != 'true'
@@ -434,15 +435,6 @@ jobs:
         run: |
           echo "::error::A managed PR must run verified central CI before merge. The CI plan cannot emit a no-CI success in the Main Write Guard trust chain." >&2
           exit 1
-
-      - name: Validate naming rules
-        if: steps.base_plan.outputs.naming_required == 'true'
-        env:
-          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
-          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
-          AW_CONTEXT_CHANGE_SET: /tmp/pr-context.json
-        working-directory: target
-        run: node "$GITHUB_WORKSPACE/scripts/validate-naming-rules.ts" "$BASE_SHA" "$HEAD_SHA"
 
       - name: Validate security gate
         env:
@@ -540,7 +532,7 @@ jobs:
 
       - name: Verify current dev governance scope
         id: dev_scope
-        if: steps.payload.outputs.target_branch == 'dev' && steps.ci_dispatch.outputs.deferred != 'true'
+        if: steps.payload.outputs.target_role == 'development' && steps.ci_dispatch.outputs.deferred != 'true'
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.app_read.outputs.token }}
@@ -554,7 +546,7 @@ jobs:
 
       - name: Verify current next governance scope
         id: next_scope
-        if: steps.payload.outputs.target_branch == 'next' && steps.ci_dispatch.outputs.deferred != 'true'
+        if: steps.payload.outputs.target_role == 'beta' && steps.ci_dispatch.outputs.deferred != 'true'
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.app_read.outputs.token }}
@@ -621,7 +613,7 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          GOVERNANCE_CONTEXT: ${{ steps.payload.outputs.target_branch == 'dev' && 'Dev PR Governance' || steps.payload.outputs.target_branch == 'next' && 'Next PR Governance' || 'PR Governance' }}
+          GOVERNANCE_CONTEXT: ${{ steps.payload.outputs.target_role == 'development' && steps.branch_policy.outputs.DEVELOPMENT_PR_GOVERNANCE || steps.payload.outputs.target_role == 'beta' && steps.branch_policy.outputs.BETA_PR_GOVERNANCE || steps.branch_policy.outputs.STABLE_PR_GOVERNANCE }}
         run: node scripts/check-status-owner.ts "$REPOSITORY" "$HEAD_SHA" "$RUN_URL" "$GOVERNANCE_CONTEXT"
 
       # Records a cancelled run. The context is only readable in a step condition, so the final
@@ -671,7 +663,7 @@ jobs:
 
       - name: Verify dev merge admission without write access
         id: dev_admission
-        if: steps.payload.outputs.target_branch == 'dev' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' && !cancelled()
+        if: steps.payload.outputs.target_role == 'development' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' && !cancelled()
         env:
           AW_CONTROL_TOKEN: ${{ steps.final_read_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.final_read_app.outputs.token }}
@@ -693,8 +685,8 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          STATE: ${{ steps.cancellation.outputs.cancelled != 'true' && steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_branch != 'dev' || steps.dev_admission.outputs.admitted == 'true') && (steps.payload.outputs.target_branch != 'next' || steps.next_scope.outputs.receipt != '') && 'success' || 'failure' }}
-          DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Action Worker merge gate was cancelled' || steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_branch != 'dev' || steps.dev_admission.outputs.admitted == 'true') && (steps.payload.outputs.target_branch != 'next' || steps.next_scope.outputs.receipt != '') && 'Action Worker merge gate passed' || steps.trust.outputs.trusted == 'false' && 'Awaiting maintainer approval of the current head commit' || steps.payload.outputs.target_branch == 'dev' && 'Action Worker development merge admission failed' || steps.payload.outputs.target_branch == 'next' && 'Action Worker next merge admission failed' || 'Action Worker merge gate failed' }}
+          STATE: ${{ steps.cancellation.outputs.cancelled != 'true' && steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_role != 'development' || steps.dev_admission.outputs.admitted == 'true') && (steps.payload.outputs.target_role != 'beta' || steps.next_scope.outputs.receipt != '') && 'success' || 'failure' }}
+          DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Action Worker merge gate was cancelled' || steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_role != 'development' || steps.dev_admission.outputs.admitted == 'true') && (steps.payload.outputs.target_role != 'beta' || steps.next_scope.outputs.receipt != '') && 'Action Worker merge gate passed' || steps.trust.outputs.trusted == 'false' && 'Awaiting maintainer approval of the current head commit' || steps.payload.outputs.target_role == 'development' && 'Action Worker development merge admission failed' || steps.payload.outputs.target_role == 'beta' && 'Action Worker next merge admission failed' || 'Action Worker merge gate failed' }}
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           AW_DEV_GOVERNANCE_RECEIPT: ${{ steps.dev_scope.outputs.receipt }}
@@ -713,7 +705,7 @@ jobs:
       # runs in an independent non-blocking job, never inside PR Governance.
 
       - name: Publish PR review
-        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_branch == 'main' }}
+        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_role == 'stable' }}
         id: issue_app
         continue-on-error: true
         uses: ./.github/actions/mint-app-token
@@ -726,7 +718,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Publish PR review
-        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_branch == 'main' }}
+        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_role == 'stable' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.issue_app.outputs.token }}
@@ -820,7 +812,7 @@ jobs:
           permission-issues: read
 
       - name: Fetch exact pull request identity
-        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
+        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
         id: facts
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
@@ -831,7 +823,7 @@ jobs:
         run: node scripts/resolve-pr-facts.ts fetch
 
       - name: Mint queue status token
-        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
+        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
         id: queue_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -842,7 +834,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint scoped intake wake token
-        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
+        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
         id: wake_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -864,7 +856,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Automatically merge CI-green PR
-        if: needs.govern.outputs.target_branch == 'main' || needs.govern.outputs.target_branch == 'next'
+        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
         env:
           AW_MERGE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_MERGE_WRITE_TOKEN: ${{ steps.merge_app.outputs.token }}
@@ -887,7 +879,7 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     needs: govern
-    if: ${{ !cancelled() && needs.govern.result == 'success' && needs.govern.outputs.dev_approved == 'true' && github.event.client_payload.target_branch == 'dev' }}
+    if: ${{ !cancelled() && needs.govern.result == 'success' && needs.govern.outputs.dev_approved == 'true' && needs.govern.outputs.target_role == 'development' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
     # Covers the 30-minute queue validation window of the dev merge executor.
@@ -961,11 +953,11 @@ jobs:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
-          AW_CI_TARGET_BRANCH: dev
+          AW_CI_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
         run: node scripts/resolve-pr-facts.ts fetch
 
       - name: Verify protected dev execution boundary
-        if: github.event.client_payload.target_branch == 'dev'
+        if: steps.payload.outputs.target_role == 'development'
         id: dev_execution
         env:
           AW_PROTECTION_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
@@ -1117,9 +1109,9 @@ jobs:
           REPOSITORY: ${{ github.event.client_payload.repository }}
           PR_NUMBER: ${{ github.event.client_payload.pr_number }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          AW_PR_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch || 'main' }}
+          AW_PR_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch || github.event.repository.default_branch }}
           AW_EXPECTED_PR_HEAD: ${{ github.event.client_payload.head_sha }}
-          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || 'main' }}
+          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || github.event.repository.default_branch }}
         run: |
           if [[ "$AW_PR_TARGET_BRANCH" != "$REQUESTED_BRANCH" ]]; then exit 0; fi
           node scripts/resolve-unfinished-governance.ts "$REPOSITORY" "$PR_NUMBER" "$RUN_URL"

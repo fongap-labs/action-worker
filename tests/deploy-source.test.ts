@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { requireVerifiedCiEvidence } from "../scripts/ci-evidence.ts";
 import {
   assertBetaDeployIngress,
@@ -101,13 +102,13 @@ test("a deploy request may name a product, an environment and a trigger, and not
   }
 });
 
-test("Beta deploy requests bind dev, beta and the authorized ingress", () => {
+test("Beta deploy requests bind the beta branch and authorized ingress", () => {
   const request = {
     schema_version: "1",
     request_id: "deploy-beta-1",
     source_repository: "fongap-labs/example",
     source_sha: sha,
-    source_branch: "dev",
+    source_branch: branchNameForRole("beta"),
     environment: "beta",
     trigger: "manual",
   };

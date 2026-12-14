@@ -12,7 +12,6 @@ import {
   sealTaskPublication,
   verifyPublicationKeyPair,
 } from "../scripts/task-publication-envelope.ts";
-import { taskConcurrencyGroup } from "../scripts/validate-dispatch-payload.ts";
 import { validateManifest } from "../scripts/validate-task-publication.ts";
 
 const identity = {
@@ -288,43 +287,6 @@ test("publication destination rejects Git metadata and unsafe path segments", ()
   }
 });
 
-test("task request is loaded from GitHub event file without printing the payload", async () => {
-  const root = await mkdtemp(join(tmpdir(), "aw-event-input-test-"));
-  try {
-    const eventPath = join(root, "event.json");
-    const outputPath = join(root, "outputs");
-    await writeFile(
-      eventPath,
-      JSON.stringify({
-        action: "run-task",
-        client_payload: {
-          schema_version: "1",
-          request_id: "private-request",
-          project: "sensitive-project",
-          bootstrap_ref: identity.bootstrap_ref,
-          repository: identity.repository,
-        },
-      })
-    );
-    const stdout = execFileSync(process.execPath, ["scripts/validate-dispatch-payload.ts"], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GITHUB_EVENT_PATH: eventPath,
-        GITHUB_OUTPUT: outputPath,
-        AW_REPOSITORY_POLICY: JSON.stringify({ [identity.repository]: ["task"] }),
-      },
-    });
-    assert.equal(stdout, "");
-    const outputs = await readFile(outputPath, "utf8");
-    assert.match(outputs, /project=sensitive-project/);
-    assert.match(outputs, /repository=fongap-labs\/private-source/);
-    assert.match(outputs, /task_group=[0-9a-f]{32}/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("task publication CLI seals in executor and opens on a separate clean publisher", async () => {
   const root = await mkdtemp(join(tmpdir(), "aw-publication-cli-test-"));
   try {
@@ -401,23 +363,13 @@ test("private task publication masks target metadata before policy authorization
   assert.match(source, /manifest\.target_repository, manifest\.dest_dir, manifest\.commit_message/);
 });
 
-test("private task concurrency uses a stable opaque project key", () => {
-  const group = taskConcurrencyGroup("fongap-labs/private-source", "project-1");
-  assert.match(group, /^[0-9a-f]{32}$/);
-  assert.equal(group, taskConcurrencyGroup("Fongap-Labs/private-source", "project-1"));
-  assert.notEqual(group, taskConcurrencyGroup("fongap-labs/private-source", "project-2"));
-  assert.notEqual(group, taskConcurrencyGroup("fongap-labs/different-source", "project-1"));
-});
-
-test("task publication preserves licenses, records changes, and uses CI-only governance", async () => {
+test("task publication preserves licenses and uses CI-only governance", async () => {
   const source = await readFile(".github/workflows/handle-task-dispatch.yml", "utf8");
   const publisher = source.split("  publish:")[1] ?? "";
   assert.match(publisher, /license_snapshot=/);
   assert.ok(publisher.includes("-iname '*.license'"));
   assert.ok(publisher.includes('cp -an "$license_snapshot"/. "$target_dir"/'));
-  assert.ok(publisher.includes('git -C "$WORK_DIR/target" add -- CHANGELOG.md'));
-  assert.ok(publisher.includes("changelog_entry="));
-  assert.ok(publisher.includes("process.env.GITHUB_RUN_ID"));
+  assert.doesNotMatch(publisher, /changelog|CHANGELOG/);
   assert.doesNotMatch(publisher, /Awaiting maintainer approval of the current head commit/);
   assert.doesNotMatch(publisher, /review_count=/);
   assert.match(publisher, /failed the \$merge_context check/);

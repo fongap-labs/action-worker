@@ -11,6 +11,7 @@ import {
 } from "./github-api.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { CliError, handleError, isMain, parseJson, runText } from "./runtime-command.ts";
 
 type Decision = {
@@ -101,7 +102,7 @@ export function mergedDevReceipt(
       getJsonString(base.repo, "full_name") !== repository ||
       getJsonString(head, "ref") !== branch ||
       getJsonString(head, "sha") !== headSha ||
-      getJsonString(base, "ref") !== "dev" ||
+      getJsonString(base, "ref") !== branchNameForRole("development") ||
       !getJsonString(item, "merged_at")
     ) {
       continue;
@@ -121,7 +122,7 @@ async function hasMergedDevReceipt(
   const owner = repository.split("/")[0];
   const head = encodeURIComponent(`${owner}:${branch}`);
   const pulls = await reader.get(
-    `repos/${repository}/pulls?state=closed&base=dev&head=${head}&per_page=100`
+    `repos/${repository}/pulls?state=closed&base=${encodeURIComponent(branchNameForRole("development"))}&head=${head}&per_page=100`
   );
   const mergeSha = mergedDevReceipt(pulls, repository, branch, headSha);
   if (!mergeSha) return false;
@@ -132,7 +133,7 @@ async function hasMergedDevReceipt(
       "merge-base",
       "--is-ancestor",
       mergeSha,
-      "refs/heads/dev",
+      `refs/heads/${branchNameForRole("development")}`,
     ]);
     return true;
   } catch {
@@ -249,8 +250,8 @@ async function main(): Promise<void> {
 
       const branches = getJsonArray(await reader.get(`repos/${repository}/branches?per_page=100`));
       const openRefs = await openPullRefs(reader, repository);
-      const hasDev = branches.some(
-        (item) => isJsonRecord(item) && getJsonString(item, "name") === "dev"
+      const hasDevelopment = branches.some(
+        (item) => isJsonRecord(item) && getJsonString(item, "name") === branchNameForRole("development")
       );
       const candidates = branches
         .filter(isJsonRecord)
@@ -277,7 +278,7 @@ async function main(): Promise<void> {
         const hasDevReceipt =
           !isExplicitlySuperseded &&
           !isSubsumed &&
-          hasDev &&
+          hasDevelopment &&
           (await hasMergedDevReceipt(reader, repository, mirrorPath, branch, headSha));
         if (!isExplicitlySuperseded && !isSubsumed && !hasDevReceipt) {
           decisions.push({

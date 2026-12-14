@@ -14,11 +14,9 @@ on:
         required: false
         type: string
       source_branch:
-        description: 源分支（main 正式部署；dev Beta 部署，定时授权由中央策略控制）
+        description: 源分支（留空使用正式分支；Beta 分支部署由中央策略控制）
         required: false
-        type: choice
-        default: main
-        options: [main, dev]
+        type: string
       product:
         description: 产品目录名（多产品仓库位于 projects/<产品>/ 下，必填；单产品仓库清单在 .github/ 根下，留空）
         required: false
@@ -64,6 +62,7 @@ jobs:
       source_repository: ${{ steps.source.outputs.source_repository }}
       source_sha: ${{ steps.source.outputs.source_sha }}
       source_branch: ${{ steps.source.outputs.source_branch }}
+      source_role: ${{ steps.source.outputs.source_role }}
       is_private: ${{ steps.source_visibility.outputs.is_private }}
       runner_labels_json: ${{ steps.source.outputs.runner_labels_json }}
       environment: ${{ steps.source.outputs.environment }}
@@ -80,12 +79,12 @@ jobs:
       - name: Checkout control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       # GitHub reruns keep the original workflow SHA. Do not reuse the old
       # policy from that SHA when deploying a newly approved source revision.
-      # All downstream jobs pin the SAME trusted current-main control commit.
+      # All downstream jobs pin the same trusted stable control commit.
       - name: Pin current trusted deployment control
         id: control_revision
         shell: bash
@@ -116,16 +115,23 @@ jobs:
         if: github.event_name == 'repository_dispatch'
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          STABLE_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          request="$(jq -ce 'select(
-            (((.source_branch // "main") == "main") and ((.environment // "") != "beta")) or
-            (.source_branch == "dev" and .environment == "beta" and
-              (.trigger == "schedule" or .trigger == "push"))
-          )' <<< "$PAYLOAD")"
+          request="$(jq -ce '.' <<< "$PAYLOAD")"
+          source_branch="$(jq -r --arg stable "$STABLE_BRANCH" '.source_branch // $stable' <<< "$request")"
+          [[ -n "$source_branch" ]] || exit 64
+          role_file="$RUNNER_TEMP/dispatch-source-role"
+          GITHUB_OUTPUT="$role_file" node scripts/resolve-branch-policy.ts --role "$source_branch"
+          source_role="$(awk -F= '$1 == "TARGET_ROLE" { role=$2 } END { print role }' "$role_file")"
+          [[ "$source_role" == stable || "$source_role" == beta ]] || {
+            echo "::error::Deploy source must use the stable or beta branch." >&2
+            exit 65
+          }
           echo "request_json=$request" >> "$GITHUB_OUTPUT"
-          echo "source_branch=$(jq -r '.source_branch // "main"' <<< "$request")" >> "$GITHUB_OUTPUT"
+          echo "source_branch=$source_branch" >> "$GITHUB_OUTPUT"
+          echo "source_role=$source_role" >> "$GITHUB_OUTPUT"
 
       - name: Resolve deploy source API scope
         id: api_scope
@@ -170,10 +176,11 @@ jobs:
         id: manual_request
         if: github.event_name == 'workflow_dispatch'
         env:
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           AW_DEPLOY_SOURCE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
           SOURCE_REPOSITORY: ${{ inputs.source_repository }}
           SOURCE_SHA: ${{ inputs.source_sha }}
-          SOURCE_BRANCH: ${{ inputs.source_branch || 'main' }}
+          SOURCE_BRANCH: ${{ inputs.source_branch || github.event.repository.default_branch }}
           SOURCE_PRODUCT: ${{ inputs.product }}
           SOURCE_ENVIRONMENT: ${{ inputs.environment }}
         shell: bash
@@ -181,14 +188,16 @@ jobs:
           set -Eeuo pipefail
           # Names the offending input and the allowed repositories instead of exiting silently.
           node scripts/repository-policy.ts validate "$SOURCE_REPOSITORY" deploy
-          [[ "$SOURCE_BRANCH" == main || "$SOURCE_BRANCH" == dev ]] || exit 64
-          if [[ "$SOURCE_BRANCH" == dev ]]; then
-            [[ "$SOURCE_ENVIRONMENT" == beta && "$GITHUB_REF" == refs/heads/main ]] || exit 77
+          role_file="$RUNNER_TEMP/manual-source-role"
+          GITHUB_OUTPUT="$role_file" node scripts/resolve-branch-policy.ts --role "$SOURCE_BRANCH"
+          SOURCE_ROLE="$(awk -F= '$1 == "TARGET_ROLE" { role=$2 } END { print role }' "$role_file")"
+          [[ "$SOURCE_ROLE" == stable || "$SOURCE_ROLE" == beta ]] || exit 64
+          if [[ "$SOURCE_ROLE" == beta ]]; then
+            [[ "$SOURCE_ENVIRONMENT" == beta && "$GITHUB_REF_NAME" == "$GITHUB_DEFAULT_BRANCH" ]] || exit 77
           else
             [[ "$SOURCE_ENVIRONMENT" != beta ]] || exit 77
           fi
-          source_ref="HEAD"
-          if [[ "$SOURCE_BRANCH" == dev ]]; then source_ref="refs/heads/dev"; fi
+          source_ref="refs/heads/$SOURCE_BRANCH"
           if [ -z "$SOURCE_SHA" ]; then
             # Git transport avoids consuming the shared personal PAT REST quota. The existing
             # short-lived repository-scoped App read credential supports private source repositories too.
@@ -215,6 +224,7 @@ jobs:
             echo "source_repository=$SOURCE_REPOSITORY"
             echo "source_sha=$SOURCE_SHA"
             echo "source_branch=$SOURCE_BRANCH"
+            echo "source_role=$SOURCE_ROLE"
           } >> "$GITHUB_OUTPUT"
           request="$(
             jq -cn \
@@ -238,7 +248,7 @@ jobs:
           echo "request_json=$request" >> "$GITHUB_OUTPUT"
 
       - name: Mint deploy source CI status token
-        if: steps.manual_request.outputs.source_branch != 'dev' && steps.dispatch_request.outputs.source_branch != 'dev'
+        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
         id: ci_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -249,7 +259,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint central CI dispatch token
-        if: steps.manual_request.outputs.source_branch != 'dev' && steps.dispatch_request.outputs.source_branch != 'dev'
+        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
         id: ci_dispatch_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -259,13 +269,13 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
 
-      # Intake may not have reached this source yet, so every deploy asks for central CI and
-      # attests the main write on its own source now; both are no-ops when already done. An
-      # automatic deploy can name a newer main than the commit whose CI started it (see
+      # Intake may not have reached this source yet, so each stable deploy asks for central CI and
+      # attests the stable write on its own source now; both are no-ops when already done. An
+      # automatic deploy can name a newer stable head than the commit whose CI started it (see
       # scripts/dispatch-central-deploy.ts). The validation stays the authority and reports an
       # untrusted write.
       - name: Request central CI for the source
-        if: steps.manual_request.outputs.source_branch != 'dev' && steps.dispatch_request.outputs.source_branch != 'dev'
+        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
         env:
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.ci_status_app.outputs.token }}
@@ -276,14 +286,14 @@ jobs:
         run: node scripts/intake-main-ci.ts
 
       - name: Resolve source audit API scope
-        if: steps.manual_request.outputs.source_branch != 'dev' && steps.dispatch_request.outputs.source_branch != 'dev'
+        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
         id: audit_scope
         env:
           TARGET_REPOSITORY: ${{ steps.manual_request.outputs.source_repository || github.event.client_payload.source_repository }}
         run: node scripts/resolve-github-api-scope.ts pr
 
       - name: Mint source audit status token
-        if: steps.manual_request.outputs.source_branch != 'dev' && steps.dispatch_request.outputs.source_branch != 'dev'
+        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
         id: audit_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -294,7 +304,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint source audit issue token
-        if: steps.manual_request.outputs.source_branch != 'dev' && steps.dispatch_request.outputs.source_branch != 'dev'
+        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
         id: audit_issue_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -304,8 +314,8 @@ jobs:
           repositories: ${{ steps.audit_scope.outputs.repository_name }}
           permission-issues: write
 
-      - name: Attest the source main write
-        if: steps.manual_request.outputs.source_branch != 'dev' && steps.dispatch_request.outputs.source_branch != 'dev'
+      - name: Attest the source stable write
+        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.audit_status_app.outputs.token }}
@@ -503,13 +513,16 @@ jobs:
         working-directory: control
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
-      - name: Recheck dev HEAD after Environment approval
-        if: needs.prepare.outputs.source_branch == 'dev'
+      - name: Recheck Beta HEAD after Environment approval
+        if: needs.prepare.outputs.source_role == 'beta'
         shell: bash
+        env:
+          SOURCE_BRANCH: ${{ needs.prepare.outputs.source_branch }}
         run: |
           set -Eeuo pipefail
           [[ "$DEPLOY_ENVIRONMENT" == beta && "$DEPLOY_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 77
-          live="$(git ls-remote --exit-code "https://github.com/$DEPLOY_SOURCE_REPOSITORY.git" refs/heads/dev | awk '$2 == "refs/heads/dev" {print $1}')"
+          ref="refs/heads/$SOURCE_BRANCH"
+          live="$(git ls-remote --exit-code "https://github.com/$DEPLOY_SOURCE_REPOSITORY.git" "$ref" | awk -v ref="$ref" '$2 == ref {print $1}')"
           [[ "$live" == "$DEPLOY_SOURCE_SHA" ]] || { echo "::error::Beta source HEAD changed." >&2; exit 75; }
 
       - name: Reject an Environment Cloudflare Secret override
@@ -685,7 +698,7 @@ jobs:
     # read-only audit after the actual Cloudflare deployment already completed.
     name: Record approved production deploy after protected ops publish
     needs: [prepare, deploy]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.prepare.result == 'success' && needs.deploy.result == 'success' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.credential_environment != needs.prepare.outputs.environment }}
+    if: ${{ !cancelled() && github.ref_name == github.event.repository.default_branch && needs.prepare.result == 'success' && needs.deploy.result == 'success' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.credential_environment != needs.prepare.outputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -709,6 +722,7 @@ jobs:
       - name: Record success-only production Deployment using scoped GitHub token
         shell: bash
         env:
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
           SOURCE_REPOSITORY: ${{ needs.prepare.outputs.source_repository }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
@@ -716,7 +730,7 @@ jobs:
           TARGET_ENVIRONMENT: ${{ needs.prepare.outputs.environment }}
         run: |
           set -Eeuo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main && "$TARGET_ENVIRONMENT" == production ]] || exit 77
+          [[ "$GITHUB_REF" == "refs/heads/$GITHUB_DEFAULT_BRANCH" && "$TARGET_ENVIRONMENT" == production ]] || exit 77
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 77
           # The publication has already passed source gates and completed in
           # the protected ops Job. This records evidence; it deploys nothing.

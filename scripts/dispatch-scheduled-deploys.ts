@@ -7,7 +7,11 @@ import {
   verifyBetaDeploySource,
 } from "./beta-deploy-authorization.ts";
 import { dispatchBetaPushDeploys } from "./beta-push-dispatch.ts";
-import { assertMainPublicationBranch } from "./branch-publication-policy.ts";
+import {
+  assertMainPublicationBranch,
+  branchNameForRole,
+  branchRoleOf,
+} from "./branch-publication-policy.ts";
 import { hasVerifiedCiEvidence, type JsonReader, latestCiStatus } from "./ci-evidence.ts";
 import { requireStatusToken } from "./control-token.ts";
 import { latestCronSlot, minuteFloor, parseCronSchedule, slotKey } from "./cron-schedule.ts";
@@ -50,7 +54,7 @@ export type ScheduledDeployTarget = {
   // The product directory name, or the empty string for the root layout.
   product: string;
   environment: string;
-  source_branch?: "dev";
+  source_branch?: string;
   // The cron expressions of the environment's schedule.
   schedule: readonly string[];
 };
@@ -156,7 +160,7 @@ export async function scheduledDeployTargets(
           repository,
           product: product.name,
           environment: environment.environment,
-          ...(betaTargets ? { source_branch: "dev" as const } : {}),
+          ...(betaTargets ? { source_branch: branchNameForRole("beta") } : {}),
           schedule: [...environment.schedule],
         });
       }
@@ -217,25 +221,26 @@ export async function resolveScheduledDeploys(
       !isJsonRecord(metadata) ||
       metadata.private !== false ||
       metadata.full_name !== repository ||
-      metadata.default_branch !== "main"
+      metadata.default_branch !== branchNameForRole("stable")
     ) {
       continue;
     }
-    const dev = await getGithubJsonIfExists(`repos/${repository}/commits/dev`, (path) =>
+    const betaBranch = branchNameForRole("beta");
+    const beta = await getGithubJsonIfExists(`repos/${repository}/commits/${betaBranch}`, (path) =>
       reader.get(path)
     );
-    if (dev === undefined) continue;
-    const devSha = getJsonString(dev, "sha");
-    if (!shaPattern.test(devSha)) throw new CliError("Beta deploy source HEAD is invalid.", 65);
+    if (beta === undefined) continue;
+    const betaSha = getJsonString(beta, "sha");
+    if (!shaPattern.test(betaSha)) throw new CliError("Beta deploy source HEAD is invalid.", 65);
     for (const target of await scheduledDeployTargets(
       reader,
       repository,
-      devSha,
+      betaSha,
       controlRepository,
       betaTargets
     )) {
       const slot = latestScheduledSlot(target.schedule, now, lookbackMinutes);
-      if (slot) deploys.push({ ...target, head_sha: devSha, slot: slotKey(slot), slot_time: slot });
+      if (slot) deploys.push({ ...target, head_sha: betaSha, slot: slotKey(slot), slot_time: slot });
     }
   }
   return deploys.sort(
@@ -313,7 +318,9 @@ export function scheduledDeployRequestBody(deploy: ScheduledDeploy, eventType: s
       request_id: `deploy-schedule-${identity}`,
       source_repository: deploy.repository,
       source_sha: deploy.head_sha,
-      ...(deploy.source_branch === "dev" ? { source_branch: "dev" } : {}),
+      ...(branchRoleOf(deploy.source_branch ?? "") === "beta"
+        ? { source_branch: deploy.source_branch }
+        : {}),
       product: deploy.product,
       environment: deploy.environment,
       trigger: "schedule",
@@ -440,13 +447,13 @@ async function main(): Promise<void> {
       continue;
     }
     let verdict: { passed: boolean; reason: string };
-    if (deploy.source_branch === "dev") {
+    if (branchRoleOf(deploy.source_branch ?? "") === "beta") {
       try {
         await verifyBetaDeploySource(reader, deploy.repository, deploy.head_sha, controlRepository);
-        verdict = { passed: true, reason: "Dev CI and write evidence verified" };
+        verdict = { passed: true, reason: "Beta branch CI evidence verified" };
       } catch (error) {
         if (!(error instanceof CliError)) throw error;
-        verdict = { passed: false, reason: "Dev source proof is not verified" };
+        verdict = { passed: false, reason: "Beta source proof is not verified" };
       }
     } else {
       verdict = await mainCiVerdict(reader, deploy.repository, deploy.head_sha, controlRepository);
@@ -458,7 +465,7 @@ async function main(): Promise<void> {
       });
       continue;
     }
-    if (deploy.source_branch === "dev") {
+    if (branchRoleOf(deploy.source_branch ?? "") === "beta") {
       // Beta schedules submit a deployment request, not an approval. Existing reviewers stay.
       const grant = resolveBetaDeployTarget(betaPolicy, deploy.repository, deploy.product);
       await assertExistingCredentialEnvironment(

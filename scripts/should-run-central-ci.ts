@@ -15,6 +15,7 @@ import { requireStatusToken } from "./control-token.ts";
 import { getJsonArray, getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { hasValidStatusAttestation, originalStatusDescription } from "./status-attestation.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 /**
  * A completed, successful control-plane intake has already reserved and dispatched
@@ -51,7 +52,7 @@ export async function isTrustedIntakeCiHandoff(
     !isJsonRecord(run) ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
     getJsonString(run, "path") !== ".github/workflows/intake.yml" ||
-    getJsonString(run, "head_branch") !== "main" ||
+    getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
     getJsonString(run, "head_sha") !== controlHeadSha ||
     getJsonString(run, "status") !== "completed" ||
     getJsonString(run, "conclusion") !== "success"
@@ -107,7 +108,7 @@ export async function waitForSignedIntakeCompletion(
       !isJsonRecord(run) ||
       getJsonString(run.repository, "full_name") !== controlRepository ||
       getJsonString(run, "path") !== ".github/workflows/intake.yml" ||
-      getJsonString(run, "head_branch") !== "main" ||
+      getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
       getJsonString(run, "head_sha") !== controlHeadSha
     ) {
       return false;

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  hasProtectedMainGate,
+  hasProtectedStableGate,
   readProtectedPolling,
-  requiredMainCheck,
+  requiredStableCheck,
   summarizeCoverage,
 } from "../scripts/security-coverage-audit.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const policy = {
   organization: "test-org",
@@ -89,21 +90,23 @@ test("controller is self-checked and protected polling is not overstated as full
   assert.equal(result.privacy_enforcement_verified, false);
 });
 
-test("required main check comes from the central ruleset policy", async () => {
+test("required stable check comes from the central ruleset policy", async () => {
   const value = JSON.parse(
     await import("node:fs/promises").then((fs) => fs.readFile("policies/rulesets.json", "utf8"))
   ) as unknown;
-  const context = requiredMainCheck(value);
+  const context = requiredStableCheck(value);
   assert.equal(context, "validate-merge");
 });
 
-test("a polling fallback accepts only an active strict main ruleset with no bypass", async () => {
+test("a polling fallback accepts only an active strict stable ruleset with no bypass", async () => {
   const rule = {
     id: 123,
     target: "branch",
     enforcement: "active",
     bypass_actors: [],
-    conditions: { ref_name: { include: ["refs/heads/main"], exclude: [] } },
+    conditions: {
+      ref_name: { include: [`refs/heads/${branchNameForRole("stable")}`], exclude: [] },
+    },
     rules: [
       {
         type: "required_status_checks",
@@ -114,9 +117,9 @@ test("a polling fallback accepts only an active strict main ruleset with no bypa
       },
     ],
   };
-  assert.equal(hasProtectedMainGate(rule, "validate-merge"), true);
-  assert.equal(hasProtectedMainGate({ ...rule, bypass_actors: [{}] }, "validate-merge"), false);
-  assert.equal(hasProtectedMainGate({ ...rule, enforcement: "disabled" }, "validate-merge"), false);
+  assert.equal(hasProtectedStableGate(rule, "validate-merge"), true);
+  assert.equal(hasProtectedStableGate({ ...rule, bypass_actors: [{}] }, "validate-merge"), false);
+  assert.equal(hasProtectedStableGate({ ...rule, enforcement: "disabled" }, "validate-merge"), false);
   const reader = {
     get: async (path: string): Promise<unknown> =>
       path.includes("/rulesets/123") ? rule : [{ id: 123 }],

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { branchNameForRole, isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { readFileSync } from "node:fs";
 import { parseRepositoryPolicy } from "./repository-policy.ts";
 import { isMain } from "./runtime-command.ts";
@@ -25,27 +25,9 @@ const repoPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const controlRepo = "fongap-labs/action-worker";
 const policyPath = "policies/repository-access.json";
 const branchName = "automation/organization-onboarding";
-const changelogPath = "CHANGELOG.md";
 
 export function formatOnboardingPolicy(policy: AccessPolicy): string {
-  return execFileSync("node_modules/.bin/biome", ["format", "--stdin-file-path", policyPath], {
-    encoding: "utf8",
-    input: `${JSON.stringify(policy, null, 2)}\n`,
-  });
-}
-
-export function addOnboardingChangelog(base: string, names: readonly string[]): string {
-  const heading = "# 更新日志\n\n## [Unreleased]\n\n";
-  if (!base.startsWith(heading) || names.length === 0) {
-    throw new Error("Invalid onboarding changelog or empty repository additions.");
-  }
-  const entries = names.map(
-    (name) => `- 维护: 自动将 ${name} 纳入中央 PR 治理，未授予任务、发布或部署权限。`
-  );
-  if (entries.some((entry) => base.includes(entry))) {
-    throw new Error("Repository onboarding entry already exists in the changelog.");
-  }
-  return `${heading}${entries.join("\n\n")}\n\n${base.slice(heading.length)}`;
+  return `${JSON.stringify(policy, null, 2)}\n`;
 }
 
 function asPolicy(value: unknown): AccessPolicy {
@@ -100,11 +82,11 @@ export function planOnboarding(value: unknown, installed: readonly InstalledRepo
       repo.archived ||
       repo.disabled ||
       repo.fork ||
-      repo.default_branch !== "main"
+      repo.default_branch !== branchNameForRole("stable")
     ) {
       continue;
     }
-    // Default onboarding applies to existing and newly installed active main-branch repositories.
+    // Default onboarding applies to active repositories on the configured stable branch.
     // The legacy creation-date field is retained for policy compatibility, not as a gate.
     grants[repo.full_name] = ["pr"];
   }
@@ -220,7 +202,7 @@ async function mergeExisting(
     !/^[0-9a-f]{40}$/.test(currentSha) ||
     head?.ref !== branchName ||
     headRepo?.full_name !== controlRepo ||
-    target?.ref !== "main"
+    target?.ref !== branchNameForRole("stable")
   ) {
     throw new Error("Untrusted auto-enrollment PR metadata.");
   }
@@ -243,28 +225,17 @@ async function mergeExisting(
   }>;
   if (
     !Array.isArray(files) ||
-    files.length !== 2 ||
+    files.length !== 1 ||
     files
       .map((file) => file.filename)
       .sort()
-      .join(",") !== [changelogPath, policyPath].sort().join(",")
+      .join(",") !== policyPath
   ) {
-    throw new Error("Automatic enrollment PR may change only policy and CHANGELOG.md.");
+    throw new Error("Automatic enrollment PR may change only the repository access policy.");
   }
   const candidate = await readFile(readToken, currentSha);
   if (!safeOnboardingOnly(base, candidate.value, inventory)) {
     throw new Error("Automatic enrollment PR does not contain only permitted basic PR grants.");
-  }
-  const additions = Object.keys(candidate.value.grants).filter(
-    (name) => !Object.hasOwn(base.grants, name)
-  );
-  const expectedChangelog = addOnboardingChangelog(
-    (await readRepositoryText(readToken, "main", changelogPath)).content,
-    additions
-  );
-  const actualChangelog = await readRepositoryText(readToken, currentSha, changelogPath);
-  if (actualChangelog.content !== expectedChangelog) {
-    throw new Error("Automatic enrollment PR has unexpected changelog changes.");
   }
   const checks = (await github(
     readToken,
@@ -307,12 +278,12 @@ async function main(): Promise<void> {
   const readToken = process.env.GITHUB_TOKEN ?? "";
   if (
     process.env.GITHUB_REPOSITORY !== controlRepo ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     !inventoryToken ||
     !writeToken ||
     !readToken
   ) {
-    throw new Error("Only trusted Action Worker main may reconcile the organization.");
+    throw new Error("Only trusted Action Worker stable workflow may reconcile the organization.");
   }
   const base = asPolicy(JSON.parse(readFileSync(policyPath, "utf8")) as unknown);
   const inventory = await installationRepos(inventoryToken);
@@ -336,11 +307,12 @@ async function main(): Promise<void> {
     return;
   }
 
-  const mainHead = (await github(readToken, `repos/${controlRepo}/git/ref/heads/main`)) as {
+  const stableBranch = branchNameForRole("stable");
+  const mainHead = (await github(readToken, `repos/${controlRepo}/git/ref/heads/${stableBranch}`)) as {
     object?: { sha?: string };
   };
   if (!/^[0-9a-f]{40}$/.test(mainHead.object?.sha ?? "")) {
-    throw new Error("Cannot resolve trusted control main SHA.");
+    throw new Error("Cannot resolve trusted control stable SHA.");
   }
   // A closed PR may leave the bot-owned branch behind. Delete only that exact branch
   // after confirming there are no open enrollment PRs; never force-update a branch.
@@ -360,7 +332,6 @@ async function main(): Promise<void> {
   if (JSON.stringify(current.value) !== JSON.stringify(base)) {
     throw new Error("Control policy changed since checkout; refusing stale enrollment.");
   }
-  const changelog = await readRepositoryText(readToken, mainHead.object!.sha!, changelogPath);
   const content = formatOnboardingPolicy(next);
   await github(writeToken, `repos/${controlRepo}/contents/${policyPath}`, "PUT", {
     message:
@@ -369,19 +340,12 @@ async function main(): Promise<void> {
     sha: current.sha,
     content: Buffer.from(content, "utf8").toString("base64"),
   });
-  const updatedChangelog = addOnboardingChangelog(changelog.content, additions);
-  await github(writeToken, `repos/${controlRepo}/contents/${changelogPath}`, "PUT", {
-    message: "chore(changelog): record automatic repository enrollment\n\n记录新增仓库纳管变更。",
-    branch: branchName,
-    sha: changelog.sha,
-    content: Buffer.from(updatedChangelog, "utf8").toString("base64"),
-  });
   const pr = (await github(writeToken, `repos/${controlRepo}/pulls`, "POST", {
     title: "chore(governance): auto-enroll new organization repositories",
     head: branchName,
-    base: "main",
+    base: stableBranch,
     body: [
-      "GitHub App inventory discovered these new main-branch repositories:",
+      "GitHub App inventory discovered these repositories on the configured stable branch:",
       ...additions.map((name) => `- \`${name}\`: \`pr\` only`),
       "",
       "No task, release, deploy, secrets or bypass permissions are granted.",

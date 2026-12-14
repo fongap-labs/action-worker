@@ -6,6 +6,7 @@ import {
   isSafeRelativePath as safeRelativePath,
 } from "./lib/manifest-input-validation.ts";
 import { CliError } from "./runtime-command.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 
 export type DependencyRepairAdapter = "uv-lock" | "npm-lock" | "pnpm-lock";
 
@@ -261,8 +262,7 @@ function pullFacts(
     headSha !== request.head_sha ||
     !shaPattern.test(baseSha) ||
     !headRef ||
-    headRef === "main" ||
-    headRef === "dev" ||
+    branchRoleOf(headRef) !== undefined ||
     !actor ||
     headRepo !== request.repository
   ) {
@@ -325,9 +325,8 @@ export function selectDependencyRepair(
 ): DependencyRepairRule | null {
   const matches = manifest.repairs.filter(
     (repair) =>
-      (repair.adapter === "uv-lock" || (facts.base_ref === "main" && facts.is_public === true)) &&
-      facts.head_ref !== "main" &&
-      facts.head_ref !== "dev" &&
+      (repair.adapter === "uv-lock" || (branchRoleOf(facts.base_ref ?? "") === "stable" && facts.is_public === true)) &&
+      branchRoleOf(facts.head_ref) === undefined &&
       repair.trusted_actor === facts.actor &&
       facts.head_ref.startsWith(repair.head_prefix) &&
       repair.trigger_paths.some((path) => facts.changed_paths.includes(path))

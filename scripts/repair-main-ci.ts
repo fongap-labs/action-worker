@@ -13,6 +13,7 @@ import { verifiedRepairCiDigest } from "./repair-ledger-ci.ts";
 import type { RepairLedgerDocument } from "./repair-ledger-store.ts";
 import { CliError } from "./runtime-command.ts";
 import { originalStatusDescription } from "./status-attestation.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 const SHA = /^[a-f0-9]{40}$/;
 const contract = loadGateContract();
@@ -59,7 +60,7 @@ async function hasVerifiedLocalMainCi(
       getJsonNumber(run, "id") !== runId ||
       getJsonString(run.repository, "full_name") !== controlRepository ||
       getJsonString(run, "path") !== ".github/workflows/intake.yml" ||
-      getJsonString(run, "head_branch") !== "main" ||
+      getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
       getJsonString(run, "head_sha") !== mainSha ||
       getJsonString(run, "status") !== "completed" ||
       getJsonString(run, "conclusion") !== "success" ||
@@ -104,7 +105,7 @@ export async function verifiedRepairPostMergeDigest(
       pr.merged !== true ||
       !getJsonString(pr, "merged_at") ||
       getJsonString(pr.head, "sha") !== entry.head_sha ||
-      getJsonString(pr.base, "ref") !== "main" ||
+      getJsonString(pr.base, "ref") !== branchNameForRole("stable") ||
       !SHA.test(mergeSha)
     ) {
       throw new CliError("Repair PR must be merged from the recorded HEAD into main.", 75);
@@ -117,11 +118,11 @@ export async function verifiedRepairPostMergeDigest(
   const repositoryInfo = await reader.get(["repos", repository].join("/"));
   if (
     getJsonString(repositoryInfo, "full_name").toLowerCase() !== repository.toLowerCase() ||
-    getJsonString(repositoryInfo, "default_branch") !== "main"
+    getJsonString(repositoryInfo, "default_branch") !== branchNameForRole("stable")
   ) {
     throw new CliError("Repair target main branch is untrusted or has changed.", 75);
   }
-  const branchPath = ["repos", repository, "branches/main"].join("/");
+  const branchPath = `repos/${repository}/branches/${branchNameForRole("stable")}`;
   const readBranchHead = async () => {
     const branch = await reader.get(branchPath);
     const sha = isJsonRecord(branch) ? getJsonString(branch.commit, "sha") : "";
@@ -136,7 +137,10 @@ export async function verifiedRepairPostMergeDigest(
   const mainStatuses = await reader.get(
     ["repos", repository, "commits", mainSha, "status"].join("/")
   );
-  const ciStatus = latestCiStatus(mainStatuses, contract.status_contexts.ci_evidence);
+  const ciStatus = latestCiStatus(
+    mainStatuses,
+    contract.branch_status_contexts.stable.ci_evidence
+  );
   let mainCiProof: string | null = null;
   if (ciStatus) {
     const valid = await hasVerifiedCiEvidence(reader, mainStatuses, {

@@ -27,12 +27,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Require private manual main release at exact SHA
+      - name: Require private manual stable release at exact SHA
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
           IS_PRIVATE: ${{ github.event.repository.private }}
           REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EVENT_SHA: ${{ github.sha }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           ACTION_WORKER_SHA: ${{ inputs.action_worker_sha }}
@@ -41,14 +42,14 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$EVENT" == "workflow_dispatch" && "$IS_PRIVATE" == "true" ]] || exit 77
-          [[ "$REF" == "refs/heads/main" ]] || exit 77
+          [[ -n "$DEFAULT_BRANCH" && "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 77
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 65
           [[ "$ACTION_WORKER_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 65
           [[ "$SOURCE_SHA" == "$EVENT_SHA" ]] || exit 75
           [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 65
           [[ "$PRODUCT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$PRODUCT" != *..* ]] || exit 65
 
-      - name: Checkout exact private main source
+      - name: Checkout exact private stable source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha }}

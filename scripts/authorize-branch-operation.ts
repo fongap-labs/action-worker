@@ -1,4 +1,10 @@
-import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  branchRoleOf,
+  isStableWorkflowRef,
+  isDevEnabled,
+  readBranchPolicy,
+} from "./branch-publication-policy.ts";
 import {
   assertAutomaticBootstrapTransferAuthorization,
   assertManualBranchAuthorization,
@@ -32,8 +38,11 @@ function isTransferCandidate(pull: unknown, repository: string): boolean {
   const base = isJsonRecord(pull.base) ? pull.base : {};
   const source = getJsonString(head, "ref");
   const target = getJsonString(base, "ref");
+  const sourceRole = branchRoleOf(source);
+  const targetRole = branchRoleOf(target);
   return (
-    ((source === "dev" && target === "main") || (source === "main" && target === "dev")) &&
+    ((sourceRole === "development" && targetRole === "stable") ||
+      (sourceRole === "stable" && targetRole === "development")) &&
     getJsonString(head.repo, "full_name") === repository &&
     getJsonString(base.repo, "full_name") === repository
   );
@@ -64,8 +73,8 @@ export async function resolveTransferPrNumber(
   const owner = repository.split("/")[0];
   const candidates = new Set<number>();
   for (const [source, target] of [
-    ["dev", "main"],
-    ["main", "dev"],
+    [branchNameForRole("development"), branchNameForRole("stable")],
+    [branchNameForRole("stable"), branchNameForRole("development")],
   ]) {
     const query = new URLSearchParams({
       state: "open",
@@ -119,7 +128,7 @@ export async function resolveBranchSourceSha(
   }
   const initialize = isDevBootstrap(operation);
   const path = initialize
-    ? `repos/${repository}/branches/main`
+    ? `repos/${repository}/branches/${branchNameForRole("stable")}`
     : `repos/${repository}/pulls/${prNumber}`;
   const value = await reader.get(path);
   const sha = isJsonRecord(value)
@@ -158,7 +167,7 @@ async function main(): Promise<void> {
     : authorizationMode === "manual" && process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
   if (
     controlRepository !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     !allowedEvent ||
     (automaticBootstrap &&
       (operation !== "transfer" || promotionPath !== mergeGroupBootstrapPath)) ||
@@ -227,6 +236,7 @@ async function main(): Promise<void> {
       ? await resolveBranchSourceSha(reader, operation, repository, prNumber, requestedSha)
       : requestedSha;
   if (isDevBootstrap(operation)) {
+    const branch = branchNameForRole("development");
     const adopt = operation === "adopt-dev";
     const identity = bootstrapApprovalComment(repository, sha, runId, attempt);
     const protection = await verifyBootstrapSource(
@@ -289,8 +299,8 @@ async function main(): Promise<void> {
       "## Development initialization completed",
       "",
       adopt
-        ? `Verified existing ${repository}@dev at ${sha}; no ref or protection changed.`
-        : `Created and verified ${repository}@dev at ${sha}; protection mode: ${protection}.`,
+        ? `Verified existing ${repository}@${branch} at ${sha}; no ref or protection changed.`
+        : `Created and verified ${repository}@${branch} at ${sha}; protection mode: ${protection}.`,
       "Dev merge enrollment remains subject to the existing Dev Write Guard and central policy.",
     ]);
     return;

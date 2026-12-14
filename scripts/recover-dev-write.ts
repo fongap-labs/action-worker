@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
+import { branchNameForRole, isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   ciEvidenceWorkflowPaths,
   hasVerifiedCiEvidence,
@@ -110,7 +110,7 @@ async function verifyIncidentApproval(
   if (
     !isJsonRecord(issue) ||
     getJsonNumber(issue, "number") !== issueNumber ||
-    getJsonString(issue, "title") !== incidentTitle(sha, "dev") ||
+    getJsonString(issue, "title") !== incidentTitle(sha, branchNameForRole("development")) ||
     !getJsonString(issue, "body").includes(repository + "@" + sha) ||
     !getJsonString(issue, "body").includes("/runs/" + auditRunId)
   ) {
@@ -158,7 +158,7 @@ async function verifyBaselineIncidentApproval(
     !isJsonRecord(issue) ||
     getJsonNumber(issue, "number") !== issueNumber ||
     getJsonString(issue, "state") !== "closed" ||
-    getJsonString(issue, "title") !== incidentTitle(sha, "dev") ||
+    getJsonString(issue, "title") !== incidentTitle(sha, branchNameForRole("development")) ||
     !getJsonString(issue, "body").includes(repository + "@" + sha) ||
     !getJsonString(issue, "body").includes("/runs/" + auditRunId)
   ) {
@@ -206,7 +206,7 @@ async function verifyGovernanceFix(
     getJsonNumber(pull, "number") !== prNumber ||
     pull.state !== "closed" ||
     pull.merged !== true ||
-    getJsonString(base, "ref") !== "main" ||
+    getJsonString(base, "ref") !== branchNameForRole("stable") ||
     getJsonString(head.repo, "full_name") !== controlRepository ||
     !Number.isFinite(mergedAt) ||
     !isJsonRecord(run) ||
@@ -276,7 +276,7 @@ export async function verifyRecoveryGatePublisher(
     getJsonString(run.repository, "full_name") !== controlRepository ||
     getJsonString(run, "path") !== ".github/workflows/handle-pr-dispatch.yml" ||
     !prGateWorkflowPaths.includes(getJsonString(run, "path")) ||
-    getJsonString(run, "head_branch") !== "main" ||
+    getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
     getJsonString(run, "event") !== "repository_dispatch" ||
     getJsonString(run, "status") !== "completed" ||
     getJsonString(run, "conclusion") !== (isMergeExecution ? "success" : "failure") ||
@@ -437,7 +437,7 @@ async function verifyBaselineGateRun(
     getJsonNumber(run, "run_attempt") !== attempt ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
     getJsonString(run, "path") !== ".github/workflows/handle-pr-dispatch.yml" ||
-    getJsonString(run, "head_branch") !== "main" ||
+    getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
     getJsonString(run, "head_sha") !== getJsonString(recovery, "gate_head_sha") ||
     getJsonString(run, "event") !== "repository_dispatch" ||
     getJsonString(run, "status") !== "completed" ||
@@ -552,7 +552,7 @@ async function verifyReviewedBaseline(
   const writeSha = getJsonString(recovery, "write_sha");
   const headSha = getJsonString(recovery, "head_sha");
   const prNumber = getJsonNumber(recovery, "pr_number");
-  const branch = await reader.get(`repos/${repository}/branches/dev`);
+  const branch = await reader.get(`repos/${repository}/branches/${branchNameForRole("development")}`);
   const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
   const base = isJsonRecord(pull) && isJsonRecord(pull.base) ? pull.base : undefined;
   const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : undefined;
@@ -565,7 +565,7 @@ async function verifyReviewedBaseline(
     !base ||
     !head ||
     getJsonNumber(pull, "number") !== prNumber ||
-    getJsonString(base, "ref") !== "dev" ||
+    getJsonString(base, "ref") !== branchNameForRole("development") ||
     getJsonString(base, "sha") !== writeSha ||
     getJsonString(base.repo, "full_name") !== repository ||
     getJsonString(head, "ref") !== getJsonString(recovery, "head_ref") ||
@@ -586,7 +586,7 @@ async function verifyReviewedBaseline(
     {
       repository,
       prNumber,
-      targetBranch: "dev",
+      targetBranch: branchNameForRole("development"),
       baseSha: writeSha,
       headSha,
       mergeSha: getJsonString(recovery, "merge_sha"),
@@ -653,12 +653,12 @@ async function recoverApprovedBridge(
   }
   const prefix = `repos/${repository}`;
   const repo = await reader.get(prefix);
-  const branch = await reader.get(`${prefix}/branches/dev`);
+  const branch = await reader.get(`${prefix}/branches/${branchNameForRole("development")}`);
   const writeSha = isJsonRecord(branch) ? getJsonString(branch.commit, "sha") : "";
   if (
     !isJsonRecord(repo) ||
     repo.private !== true ||
-    repo.default_branch !== "main" ||
+    repo.default_branch !== branchNameForRole("stable") ||
     repo.full_name !== repository ||
     !shaPattern.test(writeSha)
   ) {
@@ -680,7 +680,7 @@ async function recoverApprovedBridge(
     audit.id !== auditRunId ||
     getJsonString(audit.repository, "full_name") !== controlRepository ||
     audit.path !== ".github/workflows/intake.yml" ||
-    audit.head_branch !== "main" ||
+    audit.head_branch !== branchNameForRole("stable") ||
     audit.run_attempt !== 1 ||
     audit.status !== "completed" ||
     audit.conclusion !== "success"
@@ -701,7 +701,7 @@ async function recoverApprovedBridge(
   if (!shaPattern.test(baseSha)) throw new CliError("Bridge recovery parent is invalid.", 75);
   await assertTrustedDevWrite(reader, repository, baseSha, controlRepository);
   await verifyApprovedBridgeWrite(reader, repository, baseSha, writeSha);
-  const current = await reader.get(`${prefix}/branches/dev`);
+  const current = await reader.get(`${prefix}/branches/${branchNameForRole("development")}`);
   if (!isJsonRecord(current) || getJsonString(current.commit, "sha") !== writeSha) {
     throw new CliError("Development branch changed during bridge recovery.", 75);
   }
@@ -745,7 +745,7 @@ async function main(): Promise<void> {
     getJsonNumber(currentRun, "id") !== runId ||
     getJsonString(currentRun.repository, "full_name") !== controlRepository ||
     getJsonString(currentRun, "path") !== recoveryWorkflow ||
-    getJsonString(currentRun, "head_branch") !== "main" ||
+    getJsonString(currentRun, "head_branch") !== branchNameForRole("stable") ||
     getJsonString(currentRun, "event") !== "workflow_dispatch" ||
     getJsonString(currentRun, "status") !== "in_progress" ||
     getJsonNumber(currentRun, "run_attempt") !== 1
@@ -795,9 +795,9 @@ async function main(): Promise<void> {
 
   await verifyIncidentApproval(reader, recovery);
   await verifyGovernanceFix(reader, recovery, controlRepository);
-  await assertNoOpenManagedWriteIncidents(reader, repository, "dev");
+  await assertNoOpenManagedWriteIncidents(reader, repository, branchNameForRole("development"));
 
-  const branch = await reader.get(`repos/${repository}/branches/dev`);
+  const branch = await reader.get(`repos/${repository}/branches/${branchNameForRole("development")}`);
   if (!isJsonRecord(branch) || getJsonString(branch.commit, "sha") !== writeSha) {
     throw new CliError("The approved dev recovery target is no longer the current branch tip.", 75);
   }
@@ -813,7 +813,7 @@ async function main(): Promise<void> {
     getJsonNumber(pull, "number") !== prNumber ||
     pull.state !== "closed" ||
     pull.merged !== true ||
-    getJsonString(base, "ref") !== "dev" ||
+    getJsonString(base, "ref") !== branchNameForRole("development") ||
     getJsonString(base.repo, "full_name") !== repository ||
     getJsonString(head.repo, "full_name") !== repository ||
     getJsonString(head, "sha") !== headSha ||
@@ -826,7 +826,7 @@ async function main(): Promise<void> {
   const scope: PrCiScope = {
     repository,
     prNumber,
-    targetBranch: "dev",
+    targetBranch: branchNameForRole("development"),
     baseSha,
     headSha,
     mergeSha,

@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { resolveDevSettings } from "../scripts/resolve-dev-settings.ts";
-import { engineeringLineViolation } from "../scripts/validate-engineering-language.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
-
+import { resolveDevSettings } from "../scripts/resolve-dev-settings.ts";
 const control = "fongap-labs/action-worker";
 const alpha = "fongap-labs/alpha";
 const beta = "fongap-labs/beta";
@@ -70,7 +68,7 @@ test("settings continuation selects current signed guards from the completed aud
 test("audit continuation reuses settings workflow and never expands repository permissions", () => {
   const workflow = readFileSync(".github/workflows/apply-repository-settings.yml", "utf8");
   assert.match(workflow, /workflows: \["自动 · 总控调度"\]/);
-  assert.match(workflow, /branches: \[main\]/);
+  assert.match(workflow, /github\.ref_name == github\.event\.repository\.default_branch/);
   assert.match(workflow, /scripts\/resolve-dev-settings\.ts/);
   assert.match(workflow, /steps\.dev_settings\.outputs\.repositories/);
   assert.match(workflow, /permission-statuses: read/);
@@ -78,25 +76,6 @@ test("audit continuation reuses settings workflow and never expands repository p
     workflow,
     /permission-contents: write[^\n]*\n[^\n]*permission-statuses: write/
   );
-});
-
-test("workflow selectors allow English names and reject non-English names", () => {
-  const path = ".github/workflows/apply-repository-settings.yml";
-  const intake = parse(readFileSync(".github/workflows/intake.yml", "utf8"));
-  const settings = parse(readFileSync(path, "utf8"));
-  assert.deepEqual(settings.on.workflow_run.workflows, [intake.name]);
-  const reference = `workflows: ["${intake.name}"]`;
-  assert.equal(engineeringLineViolation(path, reference), null);
-  assert.equal(
-    engineeringLineViolation(".github/workflows/other.yml", 'workflows: ["Private source CI"]'),
-    null
-  );
-  assert.notEqual(
-    engineeringLineViolation(".github/workflows/other.yml", 'workflows: ["自动 · PR 分发"]'),
-    null
-  );
-  assert.notEqual(engineeringLineViolation(path, `${reference} # ${intake.name}`), null);
-  assert.notEqual(engineeringLineViolation(path, `run: echo "${intake.name}"`), null);
 });
 
 test("changed dev protection wakes the existing intake, while unchanged settings do not", () => {
@@ -113,7 +92,11 @@ test("changed dev protection wakes the existing intake, while unchanged settings
   assert.equal(mint.with["permission-contents"], "write");
   assert.match(wake.run, /event_type:"run-intake"/);
   const intake = parse(readFileSync(".github/workflows/intake.yml", "utf8"));
-  assert.equal(intake.jobs["pull-requests"].if, "github.event_name != 'workflow_run'");
+  assert.match(intake.jobs["pull-requests"].if, /github\.event_name != 'workflow_run'/);
+  assert.match(
+    intake.jobs["pull-requests"].if,
+    /github\.ref_name == github\.event\.repository\.default_branch/
+  );
 });
 
 test("the controller uses the same single settings writer as every managed repository", () => {

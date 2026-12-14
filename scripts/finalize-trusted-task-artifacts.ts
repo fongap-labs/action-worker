@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
   artifactKey,
@@ -18,7 +19,7 @@ export type TaskFinalizationOptions = {
   repository: string;
   project: string;
   bootstrapRef: string;
-  targetBranch?: "main" | "dev";
+  targetBranch?: string;
   requestId: string;
   runId: string;
   runAttempt: string;
@@ -44,7 +45,8 @@ export async function finalizeTrustedTaskArtifacts(
   if (options.encryptedStatePath === null && options.encryptedLogPath === null) {
     throw new CliError("Trusted finalization received no encrypted task result.", 77);
   }
-  const targetBranch = taskStateBranch(options.targetBranch ?? "main");
+  const targetBranch = options.targetBranch ?? branchNameForRole("stable");
+  taskStateBranch(targetBranch);
   const trustedEnv: Environment = {
     AW_TASK_TARGET_BRANCH: targetBranch,
     TASK_SOURCE_REPOSITORY: options.repository,
@@ -132,7 +134,7 @@ async function main(): Promise<void> {
       repository: process.env.TASK_SOURCE_REPOSITORY ?? "",
       project: process.env.PROJECT ?? "",
       bootstrapRef: process.env.BOOTSTRAP_REF ?? "",
-      targetBranch: taskStateBranch(process.env.AW_TASK_TARGET_BRANCH ?? "main"),
+      targetBranch: process.env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable"),
       requestId: process.env.REQUEST_ID ?? "",
       runId: process.env.GITHUB_RUN_ID ?? "",
       runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? "",

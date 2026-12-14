@@ -20,6 +20,7 @@ import {
 } from "./github-api.ts";
 import { isManagedTransferDirection, isStagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 import {
   latestAttestedStatus,
   originalStatusDescription,
@@ -180,7 +181,7 @@ export async function cleanupMergedStagedTransferRef(
     !Number.isSafeInteger(prNumber) ||
     prNumber < 1 ||
     !shaPattern.test(headSha) ||
-    !["main", "dev"].includes(targetBranch) ||
+    (branchRoleOf(targetBranch) !== "stable" && branchRoleOf(targetBranch) !== "development") ||
     !Number.isSafeInteger(originalPrNumber) ||
     originalPrNumber < 1 ||
     originalPrNumber === prNumber ||

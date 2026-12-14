@@ -219,7 +219,9 @@ test("Gateway deploy resolves original center auth keys without _REPOSITORY alia
   }
 });
 
-test("staged individual Secrets are private and never include unselected slots", async () => {
+test("staged individual Secrets are private and never include unselected slots", {
+  skip: process.platform === "win32",
+}, async () => {
   const root = await mkdtemp(join(tmpdir(), "deploy-stage-"));
   try {
     const plan = {
@@ -487,7 +489,7 @@ test("AI Gateway deployment combines protected ops Variables with repository Clo
   );
 });
 
-test("source-script retries pin current main policy once for all protected jobs", async () => {
+test("source-script retries pin current default-branch policy once for all protected jobs", async () => {
   const source = await readFile(".github/workflows/deploy-source-script.yml", "utf8");
   const workflow = parse(source) as {
     jobs: Record<
@@ -508,7 +510,7 @@ test("source-script retries pin current main policy once for all protected jobs"
   const deploy = workflow.jobs.deploy;
   assert.ok(prepare && variableJob && deploy);
   const first = prepare.steps?.find((step) => step.name === "Checkout control plane");
-  assert.equal(first?.with?.ref, "main");
+  assert.equal(first?.with?.ref, "${{ github.event.repository.default_branch }}");
   const revision = prepare.steps?.find((step) => step.id === "control_revision");
   assert.match(revision?.run ?? "", /git rev-parse HEAD/);
   assert.equal(prepare.outputs?.control_sha, "${{ steps.control_revision.outputs.sha }}");

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import {
   isCurrentFollowUpTarget,
   matchesFollowUpEvidence,
@@ -17,13 +18,15 @@ const request = { repository, head_sha: sha, pr_number: 40, ci_run_id: runId };
 
 test("CI follow-ups require a complete revision-bound dispatch payload", () => {
   assert.deepEqual(parseFollowUpRequest(request), request);
-  assert.deepEqual(parseFollowUpRequest({ ...request, target_branch: "dev" }), {
+  const developmentBranch = branchNameForRole("development");
+  const betaBranch = branchNameForRole("beta");
+  assert.deepEqual(parseFollowUpRequest({ ...request, target_branch: developmentBranch }), {
     ...request,
-    target_branch: "dev",
+    target_branch: developmentBranch,
   });
-  assert.deepEqual(parseFollowUpRequest({ ...request, target_branch: "next" }), {
+  assert.deepEqual(parseFollowUpRequest({ ...request, target_branch: betaBranch }), {
     ...request,
-    target_branch: "next",
+    target_branch: betaBranch,
   });
   assert.deepEqual(parseFollowUpRequest({ ...request, pr_number: 0 }), {
     ...request,
@@ -36,8 +39,8 @@ test("CI follow-ups require a complete revision-bound dispatch payload", () => {
     { ...request, repository: "other" },
     { ...request, unexpected: "value" },
     { ...request, target_branch: "other" },
-    { ...request, target_branch: "dev", pr_number: 0 },
-    { ...request, target_branch: "next", pr_number: 0 },
+    { ...request, target_branch: developmentBranch, pr_number: 0 },
+    { ...request, target_branch: betaBranch, pr_number: 0 },
   ]) {
     assert.throws(() => parseFollowUpRequest(invalid));
   }
@@ -113,10 +116,12 @@ test("superseded main commits and stale PRs are not current follow-up targets", 
   assert.equal(isCurrentFollowUpTarget(mainRequest, { sha }), true);
   assert.equal(isCurrentFollowUpTarget(mainRequest, { sha: "b".repeat(40) }), false);
   assert.equal(isCurrentFollowUpTarget(mainRequest, {}), false);
-  const pull = { state: "open", base: { ref: "main" }, head: { sha, ref: "fix/example" } };
+  const stableBranch = branchNameForRole("stable");
+  const developmentBranch = branchNameForRole("development");
+  const pull = { state: "open", base: { ref: stableBranch }, head: { sha, ref: "fix/example" } };
   assert.equal(isCurrentFollowUpTarget(request, pull), true);
-  assert.equal(isCurrentFollowUpTarget(request, { ...pull, base: { ref: "dev" } }), false);
-  assert.equal(isCurrentFollowUpTarget(request, { ...pull, head: { sha, ref: "dev" } }), false);
+  assert.equal(isCurrentFollowUpTarget(request, { ...pull, base: { ref: developmentBranch } }), false);
+  assert.equal(isCurrentFollowUpTarget(request, { ...pull, head: { sha, ref: developmentBranch } }), false);
   assert.equal(isCurrentFollowUpTarget(request, { state: "closed", head: { sha } }), false);
   assert.equal(
     isCurrentFollowUpTarget(request, { state: "open", head: { sha: "b".repeat(40) } }),
@@ -137,25 +142,27 @@ test("only current CI follow-ups can dispatch scans, audit main or deploy", asyn
     const step = steps.find((item) => item.name === name);
     assert.ok(step, `Missing ${name} step`);
     assert.match(step.if ?? "", /steps\.verified\.outputs\.current == 'true'/);
-    assert.match(step.if ?? "", /steps\.verified\.outputs\.target_branch == 'main'/);
+    assert.match(step.if ?? "", /steps\.verified\.outputs\.target_role == 'stable'/);
   }
 });
 
 test("dev follow-up requires its own signed evidence and ordinary same-repo PR", () => {
-  const devRequest = { ...request, target_branch: "dev" as const };
+  const developmentBranch = branchNameForRole("development");
+  const stableBranch = branchNameForRole("stable");
+  const devRequest = { ...request, target_branch: developmentBranch };
   const pull = {
     state: "open",
-    base: { ref: "dev", repo: { full_name: repository, private: false } },
+    base: { ref: developmentBranch, repo: { full_name: repository, private: false } },
     head: { sha, ref: "fix/example", repo: { full_name: repository } },
   };
   assert.equal(isCurrentFollowUpTarget(devRequest, pull), true);
   assert.equal(isCurrentFollowUpTarget(request, pull), false);
   assert.equal(
-    isCurrentFollowUpTarget(devRequest, { ...pull, base: { ...pull.base, ref: "main" } }),
+    isCurrentFollowUpTarget(devRequest, { ...pull, base: { ...pull.base, ref: stableBranch } }),
     false
   );
   assert.equal(
-    isCurrentFollowUpTarget(devRequest, { ...pull, head: { ...pull.head, ref: "main" } }),
+    isCurrentFollowUpTarget(devRequest, { ...pull, head: { ...pull.head, ref: stableBranch } }),
     false
   );
   assert.equal(
@@ -207,16 +214,18 @@ test("dev follow-up requires its own signed evidence and ordinary same-repo PR",
 });
 
 test("next follow-up requires its own signed evidence and public same-repo PR", () => {
-  const nextRequest = { ...request, target_branch: "next" as const };
+  const betaBranch = branchNameForRole("beta");
+  const stableBranch = branchNameForRole("stable");
+  const nextRequest = { ...request, target_branch: betaBranch };
   const pull = {
     state: "open",
-    base: { ref: "next", repo: { full_name: repository, private: false } },
+    base: { ref: betaBranch, repo: { full_name: repository, private: false } },
     head: { sha, ref: "fix/example", repo: { full_name: repository } },
   };
   assert.equal(isCurrentFollowUpTarget(nextRequest, pull), true);
   assert.equal(isCurrentFollowUpTarget(request, pull), false);
   assert.equal(
-    isCurrentFollowUpTarget(nextRequest, { ...pull, base: { ...pull.base, ref: "main" } }),
+    isCurrentFollowUpTarget(nextRequest, { ...pull, base: { ...pull.base, ref: stableBranch } }),
     false
   );
   assert.equal(

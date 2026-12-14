@@ -15,11 +15,14 @@ import {
 } from "./managed-branch-provenance.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { CliError } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
 
 export const devMergeReceiptContext = "Dev Merge Receipt";
 export class DevWritePendingError extends CliError {}
-const context = managedBranchWriteContext("dev");
+const developmentBranch = branchNameForRole("development");
+const stableBranch = branchNameForRole("stable");
+const context = managedBranchWriteContext(developmentBranch);
 const shaPattern = /^[0-9a-f]{40}$/;
 const auditWorkflows = [".github/workflows/intake.yml", ".github/workflows/recover-dev-write.yml"];
 
@@ -55,7 +58,7 @@ export async function assertTrustedDevWrite(
   sha: string,
   controlRepository: string
 ): Promise<void> {
-  await assertNoOpenManagedWriteIncidents(reader, repository, "dev");
+  await assertNoOpenManagedWriteIncidents(reader, repository, developmentBranch);
   const statuses = await reader.get(`repos/${repository}/commits/${sha}/status`);
   if (!(await hasVerifiedDevWriteGuard(reader, repository, sha, statuses, controlRepository))) {
     throw new CliError("Development base lacks trusted Dev Write Guard.", 75);
@@ -72,16 +75,16 @@ export async function verifyRecordedDevWrite(
 ): Promise<{ scope: PrCiScope; description: string }> {
   const prefix = `repos/${repository}`;
   const commit = await reader.get(`${prefix}/commits/${sha}`);
-  const origin = await resolveManagedBranchMerge(reader, repository, "dev", sha, commit);
+  const origin = await resolveManagedBranchMerge(reader, repository, developmentBranch, sha, commit);
   if (origin.managed_source) {
-    if (origin.managed_source !== "main") {
+    if (origin.managed_source !== stableBranch) {
       throw new CliError("Invalid protected development transfer source.", 65);
     }
     try {
       const scope = await verifyRecordedTransferWrite(
         reader,
         repository,
-        "dev",
+        developmentBranch,
         sha,
         origin.pr_number,
         origin.pr_head_sha,
@@ -124,7 +127,7 @@ export async function verifyRecordedDevWrite(
     getJsonString(run.repository, "full_name") === controlRepository &&
     run.id === runId &&
     prGateWorkflowPaths.includes(getJsonString(run, "path")) &&
-    run.head_branch === "main" &&
+    run.head_branch === stableBranch &&
     ["queued", "in_progress", "waiting", "pending"].includes(getJsonString(run, "status"))
   ) {
     throw new DevWritePendingError("Development merge publisher has not finished.", 75);
@@ -149,7 +152,7 @@ export async function verifyRecordedDevWrite(
   const scope: PrCiScope = {
     repository,
     prNumber: origin.pr_number,
-    targetBranch: "dev",
+    targetBranch: developmentBranch,
     baseSha: parent,
     headSha: origin.pr_head_sha,
     mergeSha: match[1],

@@ -23,7 +23,9 @@ test("CI provenance uses trusted policy without expanding failure authority", ()
 test("CI evidence implementation does not embed gate names or workflow filenames", () => {
   const source = readFileSync("scripts/ci-evidence.ts", "utf8");
   const contract = loadGateContract();
-  for (const context of Object.values(contract.status_contexts)) {
+  for (const context of Object.values(contract.branch_status_contexts).flatMap((role) =>
+    Object.values(role)
+  )) {
     assert.equal(source.includes(`"${context}"`), false);
   }
   for (const paths of Object.values(contract.trusted_workflows)) {

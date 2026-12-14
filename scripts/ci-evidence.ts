@@ -12,6 +12,7 @@ import {
   type JsonRecord,
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { branchNameForRole, branchRoleOf, branchRoles } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
@@ -46,9 +47,12 @@ export function controlRepositoryOf(): string {
 
 // Workflow provenance is configured by a trusted, versioned policy, never a target PR.
 const gateContract = loadGateContract();
-const ciEvidenceContext = gateContract.status_contexts.ci_evidence;
-const devCiEvidenceContext = gateContract.dev_status_contexts.ci_evidence;
-const nextCiEvidenceContext = gateContract.next_status_contexts.ci_evidence;
+const stableCiEvidenceContext = gateContract.branch_status_contexts.stable.ci_evidence;
+const ciEvidenceContexts = branchRoles.map(
+  (role) => gateContract.branch_status_contexts[role].ci_evidence
+);
+const developmentCiEvidenceContext = gateContract.branch_status_contexts.development.ci_evidence;
+const managedBranches = branchRoles.map((role) => branchNameForRole(role));
 export const ciEvidenceWorkflowPaths = gateContract.trusted_workflows.ci_evidence;
 export const ciFailureWorkflowPaths = gateContract.trusted_workflows.ci_failure;
 export const prGateWorkflowPaths = gateContract.trusted_workflows.pr_governance;
@@ -90,7 +94,7 @@ export function completedPrRunReader(reader: JsonReader, controlRepository: stri
         getJsonString(run.repository, "full_name") === controlRepository &&
         getJsonNumber(run, "id") === Number(path.slice(prefix.length)) &&
         prGateWorkflowPaths.includes(getJsonString(run, "path")) &&
-        getJsonString(run, "head_branch") === "main" &&
+        getJsonString(run, "head_branch") === branchNameForRole("stable") &&
         getJsonString(run, "status") === "completed" &&
         getJsonString(run, "conclusion") === "success"
       ) {
@@ -250,7 +254,7 @@ export async function hasVerifiedControlStatus(
   }
   // A policy-approved no-CI verdict can pass merge admission, but it proves no CI run occurred.
   if (
-    [ciEvidenceContext, devCiEvidenceContext, nextCiEvidenceContext].includes(context) &&
+    ciEvidenceContexts.includes(context) &&
     (isCiNotRunVerdict(originalStatusDescription(status)) ||
       isHistoricalCiRevalidation(originalStatusDescription(status)))
   ) {
@@ -276,7 +280,7 @@ export async function hasVerifiedControlStatus(
     return false;
   }
   if (
-    [devCiEvidenceContext, nextCiEvidenceContext].includes(context) &&
+    context === developmentCiEvidenceContext &&
     !options.expectedPrScope &&
     !queueScope
   ) {
@@ -286,7 +290,7 @@ export async function hasVerifiedControlStatus(
   if (options.expectedPrScope) {
     const scope = options.expectedPrScope;
     if (
-      !["main", "dev", "next"].includes(scope.targetBranch) ||
+      !branchRoleOf(scope.targetBranch) ||
       context !== gateContextsForBranch(gateContract, scope.targetBranch).ci_evidence ||
       scope.repository.toLowerCase() !== targetRepository.toLowerCase() ||
       scope.headSha !== targetSha ||
@@ -323,7 +327,7 @@ export async function hasVerifiedControlStatus(
       getJsonString(run.repository, "full_name") !== controlRepository ||
       getJsonNumber(run, "id") !== runId ||
       !workflowPaths.includes(getJsonString(run, "path")) ||
-      getJsonString(run, "head_branch") !== "main"
+      getJsonString(run, "head_branch") !== branchNameForRole("stable")
     ) {
       trace("run-mismatch", {
         context,
@@ -365,7 +369,7 @@ export async function hasVerifiedControlStatus(
           getJsonNumber(previous, "run_attempt") !== signedAttempt ||
           getJsonString(previous.repository, "full_name") !== controlRepository ||
           getJsonString(previous, "path") !== getJsonString(run, "path") ||
-          getJsonString(previous, "head_branch") !== "main" ||
+          getJsonString(previous, "head_branch") !== branchNameForRole("stable") ||
           getJsonString(previous, "head_sha") !== getJsonString(run, "head_sha") ||
           getJsonString(previous, "event") !== getJsonString(run, "event") ||
           getJsonString(previous, "status") !== "completed" ||
@@ -401,8 +405,8 @@ export async function hasVerifiedCiEvidence(
   response: unknown,
   options: VerifiedCiEvidenceOptions = {}
 ): Promise<boolean> {
-  const branch = options.expectedPrScope?.targetBranch ?? "main";
-  if (!["main", "dev", "next"].includes(branch)) return false;
+  const branch = options.expectedPrScope?.targetBranch ?? branchNameForRole("stable");
+  if (!managedBranches.includes(branch)) return false;
   const context = gateContextsForBranch(gateContract, branch).ci_evidence;
   return hasVerifiedControlStatus(reader, response, context, options);
 }
@@ -416,7 +420,7 @@ export function isVerifiedCiFailureRun(
   const controlRepository = options.controlRepository ?? defaultControlRepository;
   const targetRepository = options.targetRepository ?? "";
   const targetSha = options.targetSha ?? "";
-  const context = ciEvidenceContext;
+  const context = stableCiEvidenceContext;
   if (
     !isJsonRecord(status) ||
     getJsonString(status, "state") !== "failure" ||
@@ -437,7 +441,7 @@ export function isVerifiedCiFailureRun(
     getJsonString(run.repository, "full_name") === controlRepository &&
     getJsonNumber(run, "id") === runId &&
     ciFailureWorkflowPaths.includes(getJsonString(run, "path")) &&
-    getJsonString(run, "head_branch") === "main" &&
+    getJsonString(run, "head_branch") === branchNameForRole("stable") &&
     getJsonString(run, "event") === "repository_dispatch" &&
     getJsonString(run, "status") === "completed" &&
     getJsonString(run, "conclusion") === "failure" &&
@@ -446,10 +450,10 @@ export function isVerifiedCiFailureRun(
   );
 }
 
-// A queue commit that actually landed on main may reuse its exact signed CI result.
+// A queue commit that landed on the stable branch may reuse its exact signed CI result.
 // Reconstruct the original scope from immutable commit ancestry and the merged PR,
 // rather than relying on a queue ref that GitHub deletes after merging.
-async function mergedMainQueueScope(
+async function mergedStableQueueScope(
   reader: JsonReader,
   repository: string,
   sha: string,
@@ -471,7 +475,7 @@ async function mergedMainQueueScope(
       pull.merge_commit_sha !== sha ||
       !getJsonString(pull, "merged_at") ||
       !isJsonRecord(pull.base) ||
-      pull.base.ref !== "main" ||
+      pull.base.ref !== branchNameForRole("stable") ||
       getJsonString(pull.base.repo, "full_name") !== repository ||
       !Number.isSafeInteger(pull.number) ||
       Number(pull.number) < 1
@@ -480,8 +484,8 @@ async function mergedMainQueueScope(
     }
     const scope = {
       repository,
-      targetBranch: "main",
-      headRef: `refs/heads/gh-readonly-queue/main/pr-${pull.number}-${baseSha}`,
+      targetBranch: branchNameForRole("stable"),
+      headRef: `refs/heads/gh-readonly-queue/${branchNameForRole("stable")}/pr-${pull.number}-${baseSha}`,
       baseSha,
       headSha: sha,
     };
@@ -500,11 +504,13 @@ export async function requireVerifiedCiEvidence(
   const statusAttempts = options.statusAttempts ?? 1;
   const retryDelayMs = options.retryDelayMs ?? 5_000;
   const controlRepository = options.controlRepository ?? defaultControlRepository;
+  const branch = options.expectedPrScope?.targetBranch ?? branchNameForRole("stable");
+  const context = gateContextsForBranch(gateContract, branch).ci_evidence;
   const commit = `${repository}@${sha.slice(0, 12)}`;
 
   for (let attempt = 0; attempt < statusAttempts; attempt += 1) {
     const response = await reader.get(`repos/${repository}/commits/${sha}/status`);
-    const latest = latestCiStatus(response, ciEvidenceContext);
+    const latest = latestCiStatus(response, context);
     const state = getJsonString(latest, "state");
     const runUrl = getJsonString(latest, "target_url");
     if (state === "success") {
@@ -513,7 +519,7 @@ export async function requireVerifiedCiEvidence(
         !options.expectedPrScope &&
         !options.expectedMergeGroupScope &&
         description.startsWith("queue-v1=")
-          ? await mergedMainQueueScope(reader, repository, sha, description)
+          ? await mergedStableQueueScope(reader, repository, sha, description)
           : undefined;
       if (
         await hasVerifiedCiEvidence(reader, response, {
@@ -525,20 +531,20 @@ export async function requireVerifiedCiEvidence(
       )
         return;
       throw new CliError(
-        `::error::${ciEvidenceContext} for ${commit} was not produced by a successful Action Worker CI run (${runUrl}). Open that run to see why, or merge a new commit so central CI runs again.`,
+        `::error::${context} for ${commit} was not produced by a successful Action Worker CI run (${runUrl}). Open that run to see why, or merge a new commit so central CI runs again.`,
         65
       );
     }
     if (state === "failure" || state === "error") {
       throw new CliError(
-        `::error::Source SHA failed ${ciEvidenceContext}: central CI failed for ${commit} (${runUrl}). Open the run to see the failing job, fix it through a pull request, and start this workflow again after the fix is merged and central CI has passed.`,
+        `::error::Source SHA failed ${context}: central CI failed for ${commit} (${runUrl}). Open the run to see the failing job, fix it through a pull request, and start this workflow again after the fix is merged and central CI has passed.`,
         65
       );
     }
     if (attempt + 1 < statusAttempts) await sleep(retryDelayMs);
   }
   throw new CliError(
-    `::error::Source SHA has no successful Action Worker ${ciEvidenceContext} (control=${controlRepository}, commit=${commit}). Central CI has not reported for this commit within the wait: open Actions > Central CI Dispatch to see whether its run is still queued or running, and start this workflow again after it has passed. Intake requests central CI for every managed main automatically, so nothing needs to be started by hand.`,
+    `::error::Source SHA has no successful Action Worker CI Evidence (control=${controlRepository}, commit=${commit}). Central CI has not reported for this commit within the wait: open Actions > Central CI Dispatch to see whether its run is still queued or running, and start this workflow again after it has passed.`,
     65
   );
 }

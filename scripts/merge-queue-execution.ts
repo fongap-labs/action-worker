@@ -6,6 +6,7 @@ import { sleep } from "./lib/promise-delay-runtime.ts";
 import { enqueueManagedPull, readManagedQueueEntry } from "./managed-pr-squash.ts";
 import { listPullQueueRefs, verifyCentralMergeGroupEvidence } from "./merge-group-evidence.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 
@@ -72,7 +73,7 @@ export async function completeQueuedMerge(transport: QueueTransport, attempts = 
   throw new CliError("Merge queue did not complete within the bounded validation window.", 75);
 }
 
-/** Queue transport is shared by ordinary main, dev, next and explicitly authorized transfer PRs.
+/** Queue transport is shared by every managed role and explicitly authorized transfer PRs.
  * Callers must independently revalidate their branch-specific admission before publication. */
 export async function executeVerifiedQueue(
   reader: JsonReader,
@@ -82,8 +83,8 @@ export async function executeVerifiedQueue(
   publish: (sha: string) => Promise<void>
 ) {
   const branch = scope.targetBranch;
-  if (branch !== "main" && branch !== "dev" && branch !== "next") {
-    throw new CliError("Only main, dev and next queue execution is enrolled.", 75);
+  if (!branchRoleOf(branch)) {
+    throw new CliError("Only managed branch roles are enrolled for queue execution.", 75);
   }
   const prefix = `repos/${scope.repository}`;
   const pullPath = `${prefix}/pulls/${scope.prNumber}`;

@@ -4,6 +4,7 @@ import { join, resolve, sep } from "node:path";
 import { deploySecretDirectory, deploySecretPlanPath } from "./resolve-deploy-secret-plan.ts";
 import type { DeploySecretPlanEntry } from "./resolve-secret-scope.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 
 type SecretPlan = {
   schema_version: 1;
@@ -82,8 +83,8 @@ export function buildScopedDeployEnvironment(
     if (base[name] !== undefined) result[name] = base[name];
   }
   const isBeta = base.DEPLOY_ENVIRONMENT === "beta";
-  if (isBeta && base.DEPLOY_SOURCE_BRANCH !== "dev") {
-    throw new CliError("Beta deploy execution requires the dev source branch.", 75);
+  if (isBeta && branchRoleOf(base.DEPLOY_SOURCE_BRANCH ?? "") !== "beta") {
+    throw new CliError("Beta deploy execution requires the managed beta branch.", 75);
   }
   if (!isBeta) {
     for (const [name, value] of Object.entries(publicVariables)) {

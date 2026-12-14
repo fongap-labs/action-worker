@@ -16,6 +16,7 @@ import { requireToken } from "./control-token.ts";
 import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import { assertNoOpenManagedWriteIncidents } from "./main-write-incidents.ts";
 import { resolveManagedBranchMerge } from "./managed-branch-provenance.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
@@ -44,7 +45,7 @@ function assertDevPull(pull: unknown, scope: PrCiScope, isMerged: boolean): void
     pull.number !== scope.prNumber ||
     pull.state !== (isMerged ? "closed" : "open") ||
     pull.merged !== isMerged ||
-    !isGovernedPullDirection(pull, "dev") ||
+    !isGovernedPullDirection(pull, branchNameForRole("development")) ||
     !isJsonRecord(pull.head) ||
     !isJsonRecord(pull.base) ||
     !isJsonRecord(pull.base.repo) ||
@@ -159,7 +160,13 @@ export async function verifyDevMergeAdmission(
   if (trustedControlRunId(runUrl, controlRepository) === null) {
     throw new CliError("Invalid dev governance run identity.", 65);
   }
-  const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "dev");
+  const scope = await readCurrentPrCiScope(
+    reader,
+    repository,
+    prNumber,
+    headSha,
+    branchNameForRole("development")
+  );
   if (!scope || scope.baseSha !== baseSha) {
     throw new CliError("Dev merge snapshot changed.", 75);
   }
@@ -169,7 +176,13 @@ export async function verifyDevMergeAdmission(
   const title = titleFingerprint(pull);
   const statuses = await readDevGateStatuses(reader, scope, title, runUrl, devAdmissionGates);
   await requireDevCi(reader, statuses, scope, controlRepository);
-  const current = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "dev");
+  const current = await readCurrentPrCiScope(
+    reader,
+    repository,
+    prNumber,
+    headSha,
+    branchNameForRole("development")
+  );
   if (!current || prCiScopeDescription(current) !== prCiScopeDescription(scope)) {
     throw new CliError("Dev merge snapshot changed.", 75);
   }
@@ -188,7 +201,7 @@ export async function verifyDevSquashCommit(
   writeSha: string
 ): Promise<unknown> {
   prCiScopeDescription(scope);
-  if (scope.targetBranch !== "dev" || !shaPattern.test(writeSha)) {
+  if (scope.targetBranch !== branchNameForRole("development") || !shaPattern.test(writeSha)) {
     throw new CliError("Invalid dev write identity.", 65);
   }
   const prefix = `repos/${scope.repository}`;
@@ -216,7 +229,7 @@ export async function verifyDevSquashCommit(
   const origin = await resolveManagedBranchMerge(
     reader,
     scope.repository,
-    "dev",
+    branchNameForRole("development"),
     writeSha,
     fullCommit
   );
@@ -280,7 +293,11 @@ export async function verifyDevSquashWrite(
       throw new CliError("Dev write requires completed successful governance.", 75);
     }
   }
-  await assertNoOpenManagedWriteIncidents(reader, scope.repository, "dev");
+  await assertNoOpenManagedWriteIncidents(
+    reader,
+    scope.repository,
+    branchNameForRole("development")
+  );
 }
 
 async function main(): Promise<void> {

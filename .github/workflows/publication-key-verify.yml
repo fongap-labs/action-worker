@@ -3,7 +3,6 @@ name: 自动 · 发布密钥预检
 # Secret checks run only on the trusted main branch, never on PR-controlled code.
 on:
   push:
-    branches: [main]
     paths:
       - .github/workflows/publication-key-verify.yml
       - scripts/verify-publication-key-pair.ts
@@ -22,7 +21,7 @@ concurrency:
 jobs:
   unprotected-scope:
     name: Reject unprotected publication private key
-    if: github.ref == 'refs/heads/main'
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -39,7 +38,7 @@ jobs:
   protected-pair:
     name: Verify protected RSA publication key pair
     needs: unprotected-scope
-    if: github.ref == 'refs/heads/main'
+    if: github.ref_name == github.event.repository.default_branch
     environment:
       name: admin-ops
       deployment: false
@@ -69,7 +68,7 @@ jobs:
   publication-app:
     name: Verify scoped publication App write permission
     needs: protected-pair
-    if: github.ref == 'refs/heads/main'
+    if: github.ref_name == github.event.repository.default_branch
     environment:
       name: admin-ops
       deployment: false
@@ -155,7 +154,7 @@ jobs:
   smoke-seal:
     name: Seal artifact on untrusted runner
     needs: unprotected-scope
-    if: github.ref == 'refs/heads/main'
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -206,7 +205,7 @@ jobs:
   smoke-open:
     name: Decrypt artifact on protected clean runner
     needs: [protected-pair, smoke-seal]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref_name == github.event.repository.default_branch
     environment:
       name: admin-ops
       deployment: false
@@ -292,6 +291,12 @@ jobs:
           target="$TARGET_OWNER/external-vault"
           node scripts/repository-policy.ts validate "$target" release-target > /dev/null
           node scripts/repository-policy.ts validate "$target" pr > /dev/null
+          stable_branch="$(jq -er '.branch_roles.stable' policies/rulesets.json)"
+          target_default="$(gh api "repos/$target" --jq '.default_branch')"
+          if [[ "$target_default" != "$stable_branch" ]]; then
+            echo "::error::Canary target default branch does not match the central stable role." >&2
+            exit 77
+          fi
           root="$RUNNER_TEMP/publication-smoke/opened"
           test "$(jq -r .target_repository "$root/manifest.json")" = "$target"
           test "$(jq -r .dest_dir "$root/manifest.json")" = "output/acceptance-smoke"
@@ -314,7 +319,7 @@ jobs:
           git -C "$work/target" add -A -- output/acceptance-smoke
           git -C "$work/target" commit -m "chore: verify sealed publication canary"
           git -C "$work/target" push origin "HEAD:refs/heads/$branch"
-          pr_url="$(gh pr create --repo "$target" --base main --head "$branch" \
+          pr_url="$(gh pr create --repo "$target" --base "$stable_branch" --head "$branch" \
             --title "chore: verify sealed publication canary" \
             --body "Synthetic encrypted cross-runner canary only. No private project code executed. Must pass central CI Evidence, PR Governance, and validate-merge.")"
           pr_number="$(basename "$pr_url")"

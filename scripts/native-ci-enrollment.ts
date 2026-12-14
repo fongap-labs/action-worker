@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isJsonRecord } from "./github-api.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -10,11 +11,12 @@ export function resolveNativeCiPilot(
   privateFlag: string,
   eventAction: string,
   prNumber: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): boolean {
+  const role = branchRoleOf(targetBranch);
   if (
-    !["main", "dev", "next"].includes(targetBranch) ||
-    (targetBranch === "next" && privateFlag !== "false") ||
+    !role ||
+    (role === "beta" && privateFlag !== "false") ||
     !repositoryPattern.test(repository) ||
     (privateFlag !== "true" && privateFlag !== "false") ||
     !/^(?:[1-9][0-9]*|0)$/.test(prNumber)
@@ -33,16 +35,16 @@ export function resolveNativeCiPilot(
     throw new CliError("Invalid native private CI pilot policy.", 65);
   }
   return (
-    targetBranch !== "next" &&
+    role !== "beta" &&
     privateFlag === "true" &&
     eventAction === "run-central-ci" &&
     /^[1-9][0-9]*$/.test(prNumber) &&
-    (targetBranch === "dev" || rawPolicy.repositories.includes(repository))
+    (role === "development" || rawPolicy.repositories.includes(repository))
   );
 }
 
 async function main(): Promise<void> {
-  const [repository = "", privateFlag = "", eventAction = "", prNumber = "", branch = "main"] =
+  const [repository = "", privateFlag = "", eventAction = "", prNumber = "", branch = branchNameForRole("stable")] =
     process.argv.slice(2);
   const raw: unknown = JSON.parse(readFileSync("policies/private-ci-pilots.json", "utf8"));
   const enabled = resolveNativeCiPilot(raw, repository, privateFlag, eventAction, prNumber, branch);

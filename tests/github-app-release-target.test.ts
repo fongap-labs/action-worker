@@ -4,6 +4,10 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import { scopedReleaseRepositories } from "../scripts/resolve-release-repositories.ts";
 import { releaseTargetFromArtifact } from "../scripts/resolve-release-target.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const betaBranch = branchNameForRole("beta");
+const developmentBranch = branchNameForRole("development");
 
 const sha = "a".repeat(40);
 const assetHash = "b".repeat(64);
@@ -169,7 +173,7 @@ test("a dev build provenance cannot be admitted to the existing formal publicati
       releaseTargetFromArtifact(
         request,
         manifest,
-        { ...provenance, source_branch: "dev" },
+        { ...provenance, source_branch: developmentBranch },
         policy,
         "fongap-labs/action-worker"
       ),
@@ -177,15 +181,19 @@ test("a dev build provenance cannot be admitted to the existing formal publicati
   );
 });
 
-test("Beta target accepts scoped targets with explicit dev provenance and reserved artifacts", () => {
-  const beta = { ...request, source_branch: "dev", artifact_name: "dev-beta-release" };
+test("Beta target accepts scoped targets with explicit beta provenance and reserved artifacts", () => {
+  const beta = {
+    ...request,
+    source_branch: betaBranch,
+    artifact_name: `${betaBranch}-beta-release`,
+  };
   const target = {
     ...manifest,
     target_repository: request.source_repository,
     version: "1.2.3-beta.1",
     prerelease: true,
   };
-  const source = { ...provenance, source_branch: "dev" };
+  const source = { ...provenance, source_branch: betaBranch };
   const allowed = { ...policy, [request.source_repository]: ["release-source", "release-target"] };
   const resolve = (req: unknown, man: unknown, prov: unknown) =>
     releaseTargetFromArtifact(req, man, prov, allowed, "fongap-labs/action-worker");
@@ -216,14 +224,14 @@ test("both channels share the scoped App writer only after the release gate", as
     jobs: { release: { steps: ReleaseStep[] }; "beta-release": { steps: ReleaseStep[] } };
   };
   for (const [job, branch] of [
-    [workflow.jobs.release, "main"],
-    [workflow.jobs["beta-release"], "dev"],
+    [workflow.jobs.release, "stable"],
+    [workflow.jobs["beta-release"], "beta"],
   ] as const) {
     const gateIndex = job.steps.findIndex((step) => step.id === "release_target");
     const writerIndex = job.steps.findIndex((step) => step.id === "release_write_app");
     assert.ok(gateIndex >= 0 && writerIndex > gateIndex);
     const writer = job.steps[writerIndex];
-    assert.equal(writer?.if, `steps.release_target.outputs.source_branch == '${branch}'`);
+    assert.equal(writer?.if, `steps.release_target.outputs.source_role == '${branch}'`);
     assert.equal(writer?.with?.["client-id"], "${{ vars.AW_APP_CLIENT_ID }}");
     assert.equal(writer?.with?.["private-key"], "${{ secrets.AW_APP_PRIVATE_KEY }}");
     assert.equal(writer?.with?.repositories, "${{ steps.release_target.outputs.repository_name }}");

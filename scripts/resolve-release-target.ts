@@ -7,6 +7,8 @@ import {
 import {
   assertBranchReleaseTag,
   assertMainPublicationBranch,
+  branchNameForRole,
+  branchRoleOf,
 } from "./branch-publication-policy.ts";
 import {
   getGithubJson,
@@ -44,7 +46,9 @@ export function releaseTargetFromArtifact(
   const releaseKey = getJsonString(manifest, "release_key");
   const version = getJsonString(manifest, "version");
   assertBranchReleaseTag(
-    isJsonRecord(request) ? String(request.source_branch ?? "main") : "main",
+    isJsonRecord(request)
+      ? String(request.source_branch ?? branchNameForRole("stable"))
+      : branchNameForRole("stable"),
     releaseKey,
     version,
     manifest.prerelease === true,
@@ -154,7 +158,9 @@ async function main(): Promise<void> {
     const value = await getGithubJson(`repos/${repository}`, readToken);
     assertMainPublicationBranch(getJsonString(value, "default_branch"));
   }
-  const isBeta = request.source_branch === "dev" || request.source_branch === "next";
+  const sourceBranch = String(request.source_branch ?? branchNameForRole("stable"));
+  const sourceRole = branchRoleOf(sourceBranch);
+  const isBeta = sourceRole === "beta";
   if (isBeta) {
     const run = await getGithubJson(`repos/${artifactRepository}/actions/runs/${runId}`, readToken);
     assertBetaProducer(request, run, controlRepository);
@@ -179,7 +185,8 @@ async function main(): Promise<void> {
     );
   }
   await appendLines(process.env.GITHUB_OUTPUT, [
-    `source_branch=${isBeta ? request.source_branch! : "main"}`,
+    `source_branch=${sourceBranch}`,
+    `source_role=${sourceRole ?? "unmanaged"}`,
     `owner=${target.owner}`,
     `repository_name=${target.repository_name}`,
     `target_repository=${target.target_repository}`,

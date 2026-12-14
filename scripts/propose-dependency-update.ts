@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { inspectManifest } from "./audit-dependency-inventory.ts";
-import { readBranchPolicy, resolveOrdinaryDevelopmentBranch } from "./branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  branchRoleOf,
+  isStableWorkflowRef,
+  readBranchPolicy,
+  resolveOrdinaryDevelopmentBranch,
+} from "./branch-publication-policy.ts";
 import { assertManualBranchAuthorization } from "./branch-transfer-approval.ts";
 import { inspectNpmLock } from "./dependency-lock-integrity.ts";
 import {
@@ -34,7 +40,7 @@ type Reader = Pick<GithubReader, "get">;
 type Writer = (path: string, body: unknown) => Promise<unknown>;
 type Files = ReadonlyMap<string, string>;
 type Change = { path: string; mode: "100644"; type: "blob"; content: string };
-type Branch = "main" | "dev";
+type Branch = string;
 type Snapshot = { sha: string; tree: string; files: Map<string, string> };
 type Scope = { repository: string; branch: Branch; isPrivate: boolean };
 
@@ -44,7 +50,7 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
 const title = "chore(dependencies): align central dependency baseline";
 const prefix = "chore/dependency-baseline-";
-const guideFileNames = new Set(["AGENTS.md", "AGENT_CONTEXT.md", "CHANGELOG.md"]);
+const guideFileNames = new Set(["AGENTS.md", "AGENT_CONTEXT.md"]);
 const fileNames = new Set([
   "package.json",
   "package-lock.json",
@@ -53,7 +59,6 @@ const fileNames = new Set([
   "yarn.lock",
   ".node-version",
   ".nvmrc",
-  "CHANGELOG.md",
 ]);
 
 function digest(text: string): string {
@@ -76,7 +81,7 @@ export function discoverProposalTargets(
             repo.private === false &&
             !repo.archived &&
             !repo.disabled &&
-            repo.default_branch === "main" &&
+            repo.default_branch === branchNameForRole("stable") &&
             !exclusions.includes(repo.full_name) &&
             policy[repo.full_name]?.includes("pr")
         )
@@ -115,7 +120,7 @@ export function buildNodeProposal(
   repository: string,
   files: Files,
   today: string,
-  branch: Branch = "main"
+  branch: Branch = branchNameForRole("stable")
 ): Change[] {
   const target = policy.catalog.get("tool:node")?.version;
   if (!target || !/^\d+\.\d+\.\d+$/.test(target)) {
@@ -186,43 +191,19 @@ export function buildNodeProposal(
     }
   }
   if (!changes.length) return [];
-  const changelog = files.get("CHANGELOG.md");
-  const changelogTitle = "# 更新日志";
-  if (!changelog || changelog.split(/\r?\n/, 1)[0] !== changelogTitle) {
-    throw new CliError("Required project change record is unavailable.", 65);
-  }
-  const heading = /^## \[Unreleased\]\r?$/gm;
-  const matches = [...changelog.matchAll(heading)];
-  if (matches.length !== 1) throw new CliError("Project change record heading is ambiguous.", 65);
-  const newline = changelog.includes("\r\n") ? "\r\n" : "\n";
-  const entry = "- 维护: 将项目 Node.js 运行时声明与中央版本基准同步。";
-  const marker = matches[0]?.[0];
-  if (!marker) {
-    throw new CliError("Project change record requires manual review.", 65);
-  }
-  if (!changelog.includes(entry))
-    add(
-      "CHANGELOG.md",
-      changelog.replace(
-        heading,
-        marker.replace(/\r$/, "") + newline + newline + entry + (newline === "\r\n" ? "\r" : "")
-      )
-    );
   return changes.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export function buildAgentGuideProposal(
   centralGuide: string,
   repository: string,
-  files: Files,
-  branchPolicy: unknown
+  files: Files
 ): Change[] | undefined {
   const current = files.get("AGENTS.md");
   const existingContext = files.get("AGENT_CONTEXT.md");
   const parsedRules = current === undefined ? undefined : repositoryAgentRules(current);
   const isCompactGuide =
     current !== undefined &&
-    Array.from(current).length <= 300 &&
     current.startsWith("# 智能体指南\n") &&
     current.includes("AGENT_CONTEXT.md");
   const projectRules =
@@ -231,7 +212,7 @@ export function buildAgentGuideProposal(
     (current !== undefined && !isCompactGuide ? current : undefined);
   if (projectRules === undefined || !projectRules.trim()) return undefined;
 
-  const guide = renderAgentGuide(centralGuide, repository, projectRules, branchPolicy);
+  const guide = renderAgentGuide(centralGuide, repository, projectRules);
   const changes: Change[] = [];
   if (guide !== current) {
     changes.push({ path: "AGENTS.md", mode: "100644", type: "blob", content: guide });
@@ -246,30 +227,6 @@ export function buildAgentGuideProposal(
   }
   if (changes.length === 0) return [];
 
-  const changelog = files.get("CHANGELOG.md");
-  const heading = /^## \[Unreleased\]\r?$/gm;
-  if (
-    changelog?.split(/\r?\n/, 1)[0] !== "# 更新日志" ||
-    [...changelog.matchAll(heading)].length !== 1
-  ) {
-    return undefined;
-  }
-  const newline = changelog.includes("\r\n") ? "\r\n" : "\n";
-  const entry =
-    "- 维护: 同步中央智能体入口与仓库专属上下文（规范摘要 " +
-    digest(JSON.stringify([guide, projectRules])).slice(0, 12) +
-    "）。";
-  if (changelog.includes(entry)) return undefined;
-  changes.push({
-    path: "CHANGELOG.md",
-    mode: "100644",
-    type: "blob",
-    content: changelog.replace(
-      heading,
-      (marker) =>
-        marker.replace(/\r$/, "") + newline + newline + entry + (newline === "\r\n" ? "\r" : "")
-    ),
-  });
   return changes.sort((a, b) => a.path.localeCompare(b.path));
 }
 
@@ -282,7 +239,7 @@ async function assertScope(reader: Reader, repository: string, isPrivate: boolea
     meta.visibility !== (isPrivate ? "private" : "public") ||
     meta.archived !== false ||
     meta.disabled === true ||
-    meta.default_branch !== "main"
+    meta.default_branch !== branchNameForRole("stable")
   ) {
     throw new CliError("Proposal target is no longer eligible.", 77);
   }
@@ -291,7 +248,7 @@ async function assertScope(reader: Reader, repository: string, isPrivate: boolea
 async function readHead(
   reader: Reader,
   repository: string,
-  branch: Branch = "main",
+  branch: Branch = branchNameForRole("stable"),
   isPrivate = false
 ): Promise<{ sha: string; tree: string }> {
   await assertScope(reader, repository, isPrivate);
@@ -358,7 +315,7 @@ async function readSnapshot(
 function proposalIdentity(
   snapshot: Snapshot,
   changes: readonly Change[],
-  branch: Branch = "main"
+  branch: Branch = branchNameForRole("stable")
 ): string {
   return digest(JSON.stringify([branch, snapshot.sha, changes]));
 }
@@ -436,7 +393,7 @@ export async function publishNodeProposal(
   repository: string,
   snapshot: Snapshot,
   changes: readonly Change[],
-  targetBranch: Branch = "main",
+  targetBranch: Branch = branchNameForRole("stable"),
   isPrivate = false,
   kind: "dependency" | "agent-guide" = "dependency"
 ): Promise<number | null> {
@@ -678,29 +635,6 @@ export function buildEngineeringProposal(
         content: serializeJson(lock, lockContent),
       });
     }
-    if (!changes.has("CHANGELOG.md")) {
-      const changelog = snapshot.files.get("CHANGELOG.md");
-      const heading = /^## \[Unreleased\]\r?$/gm;
-      const marker = "- 维护: 同步中央通用工程依赖及包管理器版本。";
-      if (
-        changelog?.split(/\r?\n/, 1)[0] !== "# 更新日志" ||
-        [...changelog.matchAll(heading)].length !== 1
-      ) {
-        throw new CliError("Project change record requires manual review.", 65);
-      }
-      if (!changelog.includes(marker)) {
-        const newline = changelog.includes("\r\n") ? "\r\n" : "\n";
-        changes.set("CHANGELOG.md", {
-          path: "CHANGELOG.md",
-          type: "blob",
-          mode: "100644",
-          content: changelog.replace(
-            heading,
-            "## [Unreleased]" + newline + newline + marker + (newline === "\r\n" ? "\r" : "")
-          ),
-        });
-      }
-    }
   }
   return {
     changes: [...changes.values()].sort((a, b) => a.path.localeCompare(b.path)),
@@ -885,7 +819,7 @@ async function getScopes(
       repo.full_name === control ||
       repo.archived ||
       repo.disabled ||
-      repo.default_branch !== "main" ||
+      repo.default_branch !== branchNameForRole("stable") ||
       exclusions.includes(repo.full_name) ||
       !policy[repo.full_name]?.includes("pr")
     )
@@ -977,7 +911,7 @@ async function main(): Promise<void> {
   const stage = process.argv[2];
   if (
     process.env.GITHUB_REPOSITORY !== control ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
     process.env.GITHUB_RUN_ATTEMPT !== "1"
   ) {
@@ -996,7 +930,6 @@ async function main(): Promise<void> {
     ];
     if (scopes.length > 128) throw new CliError("Agent guide batch exceeds scope limit.", 65);
     const guide = await readFile("AGENTS.md", "utf8");
-    const branchPolicy = readBranchPolicy();
     const counts = {
       current: 0,
       planned: 0,
@@ -1014,12 +947,7 @@ async function main(): Promise<void> {
           scope.isPrivate,
           guideFileNames
         );
-        const changes = buildAgentGuideProposal(
-          guide,
-          scope.repository,
-          snapshot.files,
-          branchPolicy
-        );
+        const changes = buildAgentGuideProposal(guide, scope.repository, snapshot.files);
         if (changes === undefined) {
           counts.manualReview++;
           continue;
@@ -1173,7 +1101,8 @@ async function main(): Promise<void> {
     !repositoryPattern.test(repository) ||
     repository === control ||
     exclusions.includes(repository) ||
-    (branch !== "main" && branch !== "dev")
+    !branch ||
+    (branchRoleOf(branch) !== "stable" && branchRoleOf(branch) !== "development")
   )
     throw new CliError("Dependency proposal target or stage is invalid.", 65);
   validateRepositoryCapability(repository, grants, "pr");

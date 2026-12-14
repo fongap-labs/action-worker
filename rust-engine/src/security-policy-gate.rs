@@ -1,7 +1,6 @@
 //! Pure Rust implementation of the central security gate.
 //!
-//! The TypeScript scripts remain recorded in the parity corpus; production
-//! call sites are switched to this engine through the `validate-security`
+//! Production workflows call this scanner through the `validate-security`
 //! command.
 
 use std::collections::BTreeSet;
@@ -49,6 +48,13 @@ pub struct SecurityViolation {
     pub rule: String,
     pub path: String,
     pub line: Option<usize>,
+}
+
+#[derive(Debug)]
+struct SourceImportBaseline {
+    bootstrap_sha: String,
+    source_sha: String,
+    source_repository: String,
 }
 
 fn string_array(value: Option<&Value>, label: &str) -> Result<Vec<String>, String> {
@@ -258,6 +264,123 @@ fn git_text(root: &Path, args: &[&str], path: Option<&str>) -> Result<String, St
     String::from_utf8(output.stdout).map_err(|_| "git output is not UTF-8.".to_string())
 }
 
+fn source_import_baselines(policy_path: &Path) -> Result<Vec<SourceImportBaseline>, String> {
+    let path = policy_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("source-import-baselines.json");
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("::error::Source import baseline policy is unavailable.".to_string()),
+    };
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|_| "::error::Source import baseline policy is invalid.".to_string())?;
+    if value.get("schema_version").and_then(Value::as_i64) != Some(1) {
+        return Err("::error::Source import baseline policy is invalid.".to_string());
+    }
+    let entries = value
+        .get("baselines")
+        .and_then(Value::as_array)
+        .ok_or("::error::Source import baseline policy is invalid.".to_string())?;
+    let sha = Regex::new(r"^[0-9a-f]{40}$").expect("sha regex");
+    let repository = Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+        .expect("repository regex");
+    let mut seen = BTreeSet::new();
+    entries
+        .iter()
+        .map(|entry| {
+            let fields = entry.as_object().ok_or(
+                "::error::Source import baseline policy contains an invalid record.".to_string(),
+            )?;
+            let bootstrap_sha = fields
+                .get("bootstrap_sha")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let source_sha = fields
+                .get("source_sha")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let source_repository = fields
+                .get("source_repository")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !sha.is_match(bootstrap_sha)
+                || !sha.is_match(source_sha)
+                || !repository.is_match(source_repository)
+                || !seen.insert(bootstrap_sha.to_string())
+            {
+                return Err(
+                    "::error::Source import baseline policy contains an invalid record.".to_string(),
+                );
+            }
+            Ok(SourceImportBaseline {
+                bootstrap_sha: bootstrap_sha.to_string(),
+                source_sha: source_sha.to_string(),
+                source_repository: source_repository.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn ensure_source_commit(root: &Path, baseline: &SourceImportBaseline) -> Result<(), String> {
+    let object_type = || {
+        Command::new("git")
+            .args(["cat-file", "-t", &baseline.source_sha])
+            .current_dir(root)
+            .output()
+    };
+    let mut found = object_type()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .is_some_and(|output| output.trim() == "commit");
+    if !found {
+        let global_config = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let source_url = format!("https://github.com/{}.git", baseline.source_repository);
+        let fetched = Command::new("git")
+            .args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--filter=blob:none",
+                "--depth=1",
+                &source_url,
+                &baseline.source_sha,
+            ])
+            .current_dir(root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", global_config)
+            .output()
+            .map_err(|_| "::error::Pinned source import baseline is unavailable.".to_string())?;
+        if !fetched.status.success() {
+            return Err("::error::Pinned source import baseline is unavailable.".to_string());
+        }
+        found = object_type()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .is_some_and(|output| output.trim() == "commit");
+    }
+    if !found {
+        return Err("::error::Pinned source import baseline is not a Git commit.".to_string());
+    }
+    Ok(())
+}
+
+fn resolve_comparison_base(root: &Path, base: &str, policy_path: &Path) -> Result<String, String> {
+    let baseline = source_import_baselines(policy_path)?
+        .into_iter()
+        .find(|item| item.bootstrap_sha == base);
+    let Some(baseline) = baseline else {
+        return Ok(base.to_string());
+    };
+    ensure_source_commit(root, &baseline)?;
+    Ok(baseline.source_sha)
+}
+
 fn scan_added_lines(
     diff: &str,
     secret: &[(String, Regex)],
@@ -316,7 +439,7 @@ fn scan_added_lines(
     violations
 }
 
-/// Mirrors `collectSecurityViolations` from `validate-security.ts`.
+/// Scans changed paths and added lines against the central security policy.
 pub fn collect_security_violations(
     root: &Path,
     base: &str,
@@ -329,6 +452,7 @@ pub fn collect_security_violations(
         return Err("::error::Security scan requires full base and head commit SHAs.".to_string());
     }
     let policy = load_policy(policy_path)?;
+    let comparison_base = resolve_comparison_base(root, base, policy_path)?;
     let allow: Vec<Regex> = policy
         .path_allow
         .iter()
@@ -360,11 +484,11 @@ pub fn collect_security_violations(
         .map(|item| Ok((item.name.clone(), compile(&item.pattern, true)?)))
         .collect::<Result<_, String>>()?;
 
-    let changed: Vec<String> = match shared_paths {
-        Some(paths) => paths.to_vec(),
-        None => git_text(
+    let changed: Vec<String> = match (shared_paths, comparison_base.as_str() == base) {
+        (Some(paths), true) => paths.to_vec(),
+        _ => git_text(
             root,
-            &["diff", "--name-only", "--diff-filter=ACMR", base, head, "--"],
+            &["diff", "--name-only", "--diff-filter=ACMR", &comparison_base, head, "--"],
             None,
         )?
         .lines()
@@ -409,7 +533,7 @@ pub fn collect_security_violations(
 
     let diff = git_text(
         root,
-        &["diff", "--unified=0", "--no-color", "--no-ext-diff", base, head, "--"],
+        &["diff", "--unified=0", "--no-color", "--no-ext-diff", &comparison_base, head, "--"],
         None,
     )?;
     violations.extend(scan_added_lines(&diff, &secret, &privacy, &allowances));

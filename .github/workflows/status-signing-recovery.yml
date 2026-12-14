@@ -22,7 +22,7 @@ concurrency:
 jobs:
   bootstrap:
     name: Bootstrap missing CI evidence signing keys
-    if: github.ref == 'refs/heads/main'
+    if: github.ref_name == github.event.repository.default_branch
     environment:
       name: admin-ops
       deployment: false

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   authorize:
-    if: github.ref == 'refs/heads/main' && inputs.confirm == true
+    if: github.ref_name == github.event.repository.default_branch && inputs.confirm == true
     name: Approve the fixed recovery
     environment:
       name: admin-ops
@@ -35,7 +35,7 @@ jobs:
           echo "admin-ops approval accepted for the selected fixed recovery."
 
   recover:
-    if: github.ref == 'refs/heads/main' && inputs.confirm == true
+    if: github.ref_name == github.event.repository.default_branch && inputs.confirm == true
     needs: authorize
     name: Recover approved development write
     environment:

@@ -5,6 +5,7 @@ import {
   parseBetaDeployTargets,
   verifyBetaDeploySource,
 } from "./beta-deploy-authorization.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { parseDeployPlan } from "./deploy-manifest.ts";
 import { productPolicyKey } from "./deploy-policy-key.ts";
@@ -76,7 +77,7 @@ export type BetaPushCandidate = {
   credential_environment: string;
 };
 
-/** Coalesce onto current dev HEAD; no historical commits are replayed. */
+/** Coalesce onto current Beta HEAD; no historical commits are replayed. */
 export async function resolveBetaPushCandidates(
   options: Pick<
     BetaPushOptions,
@@ -90,7 +91,7 @@ export async function resolveBetaPushCandidates(
     if (
       repository === controlRepository ||
       (onlyRepository && repository !== onlyRepository) ||
-      !hasBetaPushGrant(grants, repository, repositoryPolicy)
+      !hasBetaPushGrant(grants, repository)
     ) {
       continue;
     }
@@ -99,11 +100,12 @@ export async function resolveBetaPushCandidates(
       !isJsonRecord(repo) ||
       repo.full_name !== repository ||
       repo.private !== false ||
-      repo.default_branch !== "main"
+      repo.default_branch !== branchNameForRole("stable")
     ) {
       continue;
     }
-    const head = await getGithubJsonIfExists(`repos/${repository}/commits/dev`, (path) =>
+    const betaBranch = branchNameForRole("beta");
+    const head = await getGithubJsonIfExists(`repos/${repository}/commits/${betaBranch}`, (path) =>
       reader.get(path)
     );
     if (head === undefined) continue;
@@ -170,7 +172,7 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
               request_id: betaPushIdentity(repository, product, sha),
               source_repository: repository,
               source_sha: sha,
-              source_branch: "dev",
+              source_branch: branchNameForRole("beta"),
               product,
               environment: "beta",
               trigger: "push",

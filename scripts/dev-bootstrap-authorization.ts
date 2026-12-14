@@ -13,6 +13,7 @@ import {
 } from "./github-api.ts";
 import { assertNoOpenManagedWriteIncidents } from "./main-write-incidents.ts";
 import { CliError } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
 
 export const branchAuthorizationWorkflow = ".github/workflows/authorize-branch-transfer.yml";
@@ -52,7 +53,7 @@ export function isClosedDevProtection(value: unknown): boolean {
     !isJsonRecord(value.conditions.ref_name) ||
     !Array.isArray(value.conditions.ref_name.include) ||
     value.conditions.ref_name.include.length !== 1 ||
-    value.conditions.ref_name.include[0] !== "refs/heads/dev" ||
+    value.conditions.ref_name.include[0] !== `refs/heads/${branchNameForRole("development")}` ||
     !Array.isArray(value.conditions.ref_name.exclude) ||
     value.conditions.ref_name.exclude.length !== 0 ||
     !Array.isArray(value.rules)
@@ -90,7 +91,7 @@ export async function readClosedDevProtection(
   if (!Array.isArray(rules) || rules.length >= 100) {
     throw new CliError("Development rulesets unavailable.", 75);
   }
-  const matches = rules.filter((rule) => getJsonString(rule, "name") === "Protect Dev Branch");
+  const matches = rules.filter((rule) => getJsonString(rule, "name") === "Protect Development Branch");
   const rule = matches[0];
   if (!isJsonRecord(rule) || matches.length !== 1 || !Number.isSafeInteger(rule.id)) {
     throw new CliError("Closed development ruleset is missing.", 75);
@@ -110,6 +111,8 @@ export async function verifyBootstrapSource(
   isExistingDevRequired: boolean,
   isCompletedAuthorization = false
 ): Promise<DevProtectionMode> {
+  const stableBranch = branchNameForRole("stable");
+  const developmentBranch = branchNameForRole("development");
   if (!repositoryPattern.test(repository) || !shaPattern.test(sha)) {
     throw new CliError("Development initialization target is invalid.", 65);
   }
@@ -118,13 +121,13 @@ export async function verifyBootstrapSource(
     !isJsonRecord(repo) ||
     repo.full_name !== repository ||
     typeof repo.private !== "boolean" ||
-    repo.default_branch !== "main"
+    repo.default_branch !== stableBranch
   ) {
     throw new CliError("Development initialization requires a verified managed repository.", 75);
   }
   const protection = await readClosedDevProtection(reader, repository, repo.private);
-  const main = await reader.get(`repos/${repository}/branches/main`);
-  const dev = await getGithubJsonIfExists(`repos/${repository}/branches/dev`, (path) =>
+  const main = await reader.get(`repos/${repository}/branches/${stableBranch}`);
+  const dev = await getGithubJsonIfExists(`repos/${repository}/branches/${developmentBranch}`, (path) =>
     reader.get(path)
   );
   const mainSha = isJsonRecord(main) ? getJsonString(main.commit, "sha") : "";
@@ -154,8 +157,8 @@ export async function verifyBootstrapSource(
       throw new CliError("Development initialization branch identity changed.", 75);
     }
   }
-  await assertNoOpenManagedWriteIncidents(reader, repository, "main");
-  await assertNoOpenManagedWriteIncidents(reader, repository, "dev");
+  await assertNoOpenManagedWriteIncidents(reader, repository, stableBranch);
+  await assertNoOpenManagedWriteIncidents(reader, repository, developmentBranch);
   const statuses = await reader.get(`repos/${repository}/commits/${sha}/status`);
   const mainGuard = latestAttestedStatus(statuses, {
     repository,
@@ -176,8 +179,8 @@ export async function verifyBootstrapSource(
     throw new CliError("Development initialization requires a trusted current main SHA.", 75);
   }
   if (isCompletedAuthorization && mainSha !== sha) {
-    const currentMain = await reader.get(`repos/${repository}/branches/main`);
-    const currentDev = await reader.get(`repos/${repository}/branches/dev`);
+    const currentMain = await reader.get(`repos/${repository}/branches/${stableBranch}`);
+    const currentDev = await reader.get(`repos/${repository}/branches/${developmentBranch}`);
     if (
       !isJsonRecord(currentMain) ||
       getJsonString(currentMain.commit, "sha") !== mainSha ||
@@ -218,7 +221,7 @@ export async function verifyAuthorizedDevBootstrap(
       run.id === runId &&
       getJsonString(run.repository, "full_name") === controlRepository &&
       run.path === branchAuthorizationWorkflow &&
-      run.head_branch === "main" &&
+      run.head_branch === branchNameForRole("stable") &&
       run.event === "workflow_dispatch" &&
       run.run_attempt === 1 &&
       run.status === "in_progress"
@@ -258,7 +261,7 @@ export async function verifyAutomaticDevAdoption(
   for (const context of [devBootstrapContext, "Dev Merge Receipt"]) {
     if (latestAttestedStatus(statuses, { repository, sha, context })) return undefined;
   }
-  const main = await reader.get(`repos/${repository}/branches/main`);
+  const main = await reader.get(`repos/${repository}/branches/${branchNameForRole("stable")}`);
   if (!isJsonRecord(main) || getJsonString(main.commit, "sha") !== sha) return undefined;
   const metadata = await reader.get(`repos/${repository}`);
   if (!isJsonRecord(metadata) || metadata.private !== false) return undefined;
@@ -267,7 +270,7 @@ export async function verifyAutomaticDevAdoption(
   ) {
     return undefined;
   }
-  const current = await reader.get(`repos/${repository}/branches/dev`);
+  const current = await reader.get(`repos/${repository}/branches/${branchNameForRole("development")}`);
   if (!isJsonRecord(current) || getJsonString(current.commit, "sha") !== sha) {
     throw new CliError("Development adoption branch identity changed.", 75);
   }

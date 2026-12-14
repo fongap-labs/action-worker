@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { dispatcherRunsOn } from "../scripts/resolve-dispatcher-runs-on.ts";
 import { parseRunnerPolicy } from "../scripts/runner-policy.ts";
-import { workflowContentHash } from "../scripts/validate-security.ts";
 
 const templateFile = "templates/bridge/notify-action-worker.yml";
 
@@ -12,11 +12,14 @@ test("the approved dispatcher hash in the security policy matches the template",
   const policy = JSON.parse(await readFile("policies/security.json", "utf8")) as {
     approved_workflows: Array<{ path: string; sha256: string }>;
   };
+  const hash = createHash("sha256")
+    .update(template.replace(/\r\n/g, "\n"))
+    .digest("hex");
   assert.deepEqual(
     policy.approved_workflows.find(
       (item) => item.path === ".github/workflows/notify-action-worker.yml"
     ),
-    { path: ".github/workflows/notify-action-worker.yml", sha256: workflowContentHash(template) }
+    { path: ".github/workflows/notify-action-worker.yml", sha256: hash }
   );
 });
 
@@ -38,7 +41,8 @@ test("the bridge tells Action Worker about every change it cannot see by itself"
     /pull_request_target:\n\s+types: \[opened, synchronize, reopened, edited, closed\]/
   );
   assert.match(template, /if: github\.event\.action != 'closed'/);
-  assert.match(template, /push:\n\s+branches: \[main\]/);
+  assert.match(template, /  push:\n/);
+  assert.match(template, /\.repository\.default_branch/);
   assert.ok(template.includes("workflow_run:"));
   assert.ok(template.includes('workflows: ["Private source CI"]'));
   assert.ok(template.includes("types: [completed]"));
@@ -56,9 +60,12 @@ test("the bridge tells Action Worker about every change it cannot see by itself"
   for (const event of ["run-pr-governance", "cancel-pr-work", "run-intake"]) {
     assert.match(template, new RegExp(`event_type[":]+\\s*"?${event}"`), event);
   }
+  const pushJob = template.split("  push:\n")[2] ?? "";
+  assert.match(pushJob, /repository\.default_branch/);
+  assert.match(pushJob, /GITHUB_REF_NAME" == "\$default_branch/);
+  assert.match(pushJob, /event_type:"run-central-ci-ref"/);
   assert.match(template, /^permissions: \{\}$/m);
   assert.equal([...template.matchAll(/statuses: write/g)].length, 1);
-  assert.match(template, /dispatch_with_diagnostics '\{"event_type":"run-intake"\}'/);
 });
 
 test("the dispatcher runner comes from central policy and never leaves the control domain", async () => {

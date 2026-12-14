@@ -9,6 +9,7 @@ import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts"
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 export async function verifyDevGovernance(
   reader: JsonReader,
@@ -19,7 +20,13 @@ export async function verifyDevGovernance(
   titleFingerprint: string,
   controlRepository: string
 ): Promise<string> {
-  const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "dev");
+  const scope = await readCurrentPrCiScope(
+    reader,
+    repository,
+    prNumber,
+    headSha,
+    branchNameForRole("development")
+  );
   if (!scope || scope.baseSha !== baseSha) {
     throw new CliError("Dev governance base or merge snapshot changed.", 75);
   }
@@ -50,7 +57,13 @@ export async function verifyDevGovernance(
   ) {
     throw new CliError("Dev governance lacks matching signed CI evidence.", 75);
   }
-  const current = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "dev");
+  const current = await readCurrentPrCiScope(
+    reader,
+    repository,
+    prNumber,
+    headSha,
+    branchNameForRole("development")
+  );
   if (!current || prCiScopeDescription(current) !== prCiScopeDescription(scope)) {
     throw new CliError("Dev governance scope changed during verification.", 75);
   }

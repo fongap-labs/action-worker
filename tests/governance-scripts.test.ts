@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parseAiAgentConfig } from "../scripts/ai-agent-config.ts";
 import { applyTriage } from "../scripts/apply-ai-triage.ts";
@@ -12,8 +9,7 @@ import {
   rulesetsForRepository,
   settingsPayload,
 } from "../scripts/apply-repository-settings.ts";
-import { assertEnglishText } from "../scripts/detect-natural-language.ts";
-import { changeAreaForPath } from "../scripts/detect-pr-context.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { variableEntries } from "../scripts/export-repository-variables.ts";
 import type { GithubReader } from "../scripts/github-api.ts";
 import {
@@ -35,84 +31,12 @@ import {
 } from "../scripts/repository-policy.ts";
 import { shouldResume } from "../scripts/should-resume-ocr.ts";
 import { validateEvidence } from "../scripts/validate-ci-evidence.ts";
-import { taskConcurrencyGroup, validateDispatch } from "../scripts/validate-dispatch-payload.ts";
-import {
-  diffHeaderPath,
-  engineeringLineViolation,
-  scanHtmlComments,
-  validateEngineeringDiff,
-} from "../scripts/validate-engineering-language.ts";
-import { hasLifecycleFilenameViolation } from "../scripts/validate-naming-rules.ts";
 import { validatePayload } from "../scripts/validate-pr-payload.ts";
 import { validateRelease, validateReleaseProvenance } from "../scripts/validate-release-request.ts";
 import { validateReview } from "../scripts/validate-review-result.ts";
 import { attestFixtureResponseForPath, attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
-
-test("task dispatch preserves an explicit managed branch and defaults old requests to main", () => {
-  const request = {
-    schema_version: "1",
-    request_id: "req-branch",
-    project: "ActionWorker",
-    bootstrap_ref: sha,
-    repository: "fongap-labs/example",
-  };
-  assert.equal(validateDispatch(request).target_branch, "main");
-  for (const target_branch of ["main", "dev"]) {
-    assert.equal(validateDispatch({ ...request, target_branch }).target_branch, target_branch);
-  }
-  for (const target_branch of ["", "refs/heads/main", "other", null, 123]) {
-    assert.throws(() => validateDispatch({ ...request, target_branch }), /target_branch/);
-  }
-});
-
-test("dispatch contracts reject unknown or malformed input", () => {
-  validateDispatch({
-    schema_version: "1",
-    request_id: "req-001",
-    project: "ActionWorker",
-    bootstrap_ref: sha,
-    repository: "fongap-labs/internal-vault",
-  });
-  assert.throws(() =>
-    validateDispatch({
-      schema_version: "2",
-      request_id: "req",
-      project: "ActionWorker",
-      bootstrap_ref: sha,
-      repository: "fongap-labs/internal-vault",
-    })
-  );
-  assert.throws(() =>
-    validateDispatch({
-      schema_version: "1",
-      request_id: "req",
-      project: "bad/name",
-      bootstrap_ref: sha,
-      repository: "fongap-labs/internal-vault",
-    })
-  );
-  assert.throws(() =>
-    validateDispatch({
-      schema_version: "1",
-      request_id: "req",
-      project: "ActionWorker",
-      bootstrap_ref: "main",
-      repository: "fongap-labs/internal-vault",
-    })
-  );
-  assert.throws(() =>
-    validateDispatch({
-      schema_version: "1",
-      request_id: "req",
-      project: "ActionWorker",
-      bootstrap_ref: sha,
-      repository: "fongap-labs/internal-vault",
-      command: "unsafe",
-    })
-  );
-});
 
 test("PR task and repository policy remain fail closed", () => {
   validatePayload({
@@ -343,392 +267,6 @@ test("OCR retry diagnostics exclude provider request identifiers", () => {
   assert.doesNotMatch(lines.join("\n"), /request_id=/);
 });
 
-test("change-area detection keeps changelog metadata out of release routing", () => {
-  const workflowPrefixes = [".github/workflows/"];
-  assert.equal(
-    changeAreaForPath("CHANGELOG.md", workflowPrefixes, "CHANGELOG.md"),
-    "documentation"
-  );
-  assert.equal(
-    changeAreaForPath("docs/release.md", workflowPrefixes, "CHANGELOG.md"),
-    "documentation"
-  );
-  assert.equal(
-    changeAreaForPath(".github/workflows/release.yml", workflowPrefixes, "CHANGELOG.md"),
-    "workflow"
-  );
-  assert.equal(
-    changeAreaForPath("scripts/publish-release.ts", workflowPrefixes, "CHANGELOG.md"),
-    "script"
-  );
-  assert.equal(
-    changeAreaForPath("src/request/model-fallback.ts", workflowPrefixes, "CHANGELOG.md"),
-    "source"
-  );
-});
-
-test("engineering language uses English and keeps UI copy in localization resources", () => {
-  assert.doesNotThrow(() => assertEnglishText("PR title summary", "centralize merge policy"));
-  for (const summary of [
-    "Fix false positives in brief change descriptions",
-    "Avoid misclassifying release version metadata",
-  ]) {
-    assert.doesNotThrow(() => assertEnglishText("PR title summary", summary), summary);
-  }
-  assert.throws(() => assertEnglishText("PR title summary", "统一合并门禁"));
-  assert.throws(
-    () => assertEnglishText("PR title summary", "Ce texte décrit la politique du dépôt."),
-    /must use English engineering text/
-  );
-  assert.equal(engineeringLineViolation("CHANGELOG.md", "- 修复: 修复路由。"), null);
-  assert.equal(engineeringLineViolation(".github/workflows/ci.yml", "name: 校验"), null);
-  // Workflow input descriptions are user-facing copy and stay exempt.
-  assert.equal(
-    engineeringLineViolation(".github/workflows/ci.yml", "description: 源仓库（owner/name 形式）"),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation(".github/workflows/ci.yml", "run: echo 校验"),
-    "Workflow engineering text must use English."
-  );
-  assert.equal(
-    engineeringLineViolation(".github/workflows/ci.yml", "- name: Install runtime dependencies"),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation(
-      ".github/workflows/ci.yml",
-      "run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund"
-    ),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation(
-      ".github/workflows/ci.yml",
-      "description: Ce texte décrit la politique de sécurité et les étapes du dépôt."
-    ),
-    "Workflow names and descriptions must use English or Simplified Chinese."
-  );
-  assert.equal(
-    engineeringLineViolation(
-      "scripts/locale.ts",
-      'export const sample = "This English string explains the language detector fixture and its purpose.";'
-    ),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation(
-      "scripts/locale.ts",
-      "export function detectNaturalLanguage(value: string): string | null {"
-    ),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation("src/router.ts", "// 修复路由"),
-    "Engineering identifiers and comments must use English."
-  );
-  // Language classifiers must not reject short, ASCII-only English diagnostics.
-  for (const message of [
-    "Package directories must exist.",
-    "Use a relative entry path.",
-    "Entry is outside App.",
-    "Entry must be a file.",
-    "Portable launch requires real package directories.",
-  ]) {
-    assert.equal(
-      engineeringLineViolation(
-        "scripts/resolve-portable-launch.ts",
-        `throw new CliError("${message}", 65);`
-      ),
-      null
-    );
-  }
-  assert.equal(
-    engineeringLineViolation(
-      "scripts/resolve-portable-launch.ts",
-      'console.error("Package directories must exist.")'
-    ),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation(
-      "scripts/resolve-portable-launch.ts",
-      'throw new CliError("Ce message décrit les paramètres du système.", 65);'
-    ),
-    "Logs, errors, and test descriptions must use English."
-  );
-  assert.equal(
-    engineeringLineViolation("src/router.ts", 'console.error("上游失败")'),
-    "Logs, errors, and test descriptions must use English."
-  );
-  assert.equal(
-    engineeringLineViolation("src/router.ts", 'const label = "中文界面";'),
-    "User-facing copy must come from the zh-CN or en-US localization resources."
-  );
-  assert.equal(
-    engineeringLineViolation("src/view.test.tsx", "expect(text).toMatch(/^任务执行中，\\d+秒$/)"),
-    null
-  );
-  assert.notEqual(
-    engineeringLineViolation(
-      "src/view.test.tsx",
-      "expect(text).toMatch(/^任务执行中$/) // 中文注释"
-    ),
-    null
-  );
-  assert.notEqual(engineeringLineViolation("src/view.tsx", "const pattern = /中文/"), null);
-  assert.equal(
-    engineeringLineViolation("tests/__snapshots__/view.snap", "                开始会话"),
-    null
-  );
-  assert.notEqual(
-    engineeringLineViolation("tests/__snapshots__/view.snap", "    // 中文注释"),
-    null
-  );
-  // CHANGELOG text in an authored string is user-facing data, not a configuration key.
-  assert.equal(
-    engineeringLineViolation(
-      "scripts/manage-work-metrics.ts",
-      "const entry = `- 维护: 更新工作指标数据（${timestamp}）。`;"
-    ),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation(
-      "tests/manage-work-metrics.test.ts",
-      'const existing = "# 更新日志\\n\\n- 维护: 保留已有记录。";'
-    ),
-    null
-  );
-  const chineseConfigKey = String.fromCodePoint(0x4e2d, 0x6587, 0x952e);
-  assert.equal(
-    engineeringLineViolation("src/config.ts", `const config = { "${chineseConfigKey}": "value" };`),
-    "Configuration keys must use English."
-  );
-  assert.equal(
-    engineeringLineViolation("src/config.ts", `const config = { ${chineseConfigKey}: true };`),
-    "Configuration keys must use English."
-  );
-  assert.equal(engineeringLineViolation("docs/README.md", "中文说明"), null);
-  assert.equal(engineeringLineViolation("src/i18n/zh-CN.json", '"title": "中文界面"'), null);
-  assert.equal(
-    engineeringLineViolation("output/adfilter/adfilter.txt", "||ads.中文.example.com^"),
-    null
-  );
-  assert.equal(engineeringLineViolation("data/export.csv", "中文,1"), null);
-  // Vendored minified bundles are exempt; the same text in authored code is not.
-  assert.equal(engineeringLineViolation("assets/js/lib.min.js", 'console.error("上游失败")'), null);
-  assert.equal(engineeringLineViolation("assets/css/lib.min.css", "/* 中文 */"), null);
-  assert.equal(
-    engineeringLineViolation("assets/js/app.js", 'console.error("上游失败")'),
-    "Logs, errors, and test descriptions must use English."
-  );
-  assert.equal(
-    engineeringLineViolation("projects/Steno/src/main.ts", "// 修复路由"),
-    "Engineering identifiers and comments must use English."
-  );
-});
-
-test("engineering language rejects hardcoded HTML copy but permits localized template calls", () => {
-  assert.equal(
-    engineeringLineViolation("layouts/index.html", "<h2>订阅本站</h2>", ""),
-    "User-facing copy must come from the zh-CN or en-US localization resources."
-  );
-  assert.equal(
-    engineeringLineViolation("layouts/page.html", '<p class="note">不含广告与追踪。</p>', ""),
-    "User-facing copy must come from the zh-CN or en-US localization resources."
-  );
-  assert.equal(
-    engineeringLineViolation("layouts/page.html", '<p>{{ t "footer_note" }}</p>', ""),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation("src/components/action.tsx", "<button>Save</button>"),
-    "User-facing copy must come from the zh-CN or en-US localization resources."
-  );
-  assert.equal(
-    engineeringLineViolation("src/components/action.tsx", "<button>Save<span></span></button>"),
-    "User-facing copy must come from the zh-CN or en-US localization resources."
-  );
-  assert.equal(
-    engineeringLineViolation("src/components/action.tsx", "<button> Save<span></span></button>"),
-    "User-facing copy must come from the zh-CN or en-US localization resources."
-  );
-  assert.equal(
-    engineeringLineViolation("src/components/action.tsx", '<button>{t("save")}</button>'),
-    null
-  );
-  assert.equal(
-    engineeringLineViolation(
-      "src/i18n/index.ts",
-      'const message = "Select your preferred language.";'
-    ),
-    "User-facing copy must come from the zh-CN or en-US localization resources."
-  );
-  assert.equal(
-    engineeringLineViolation(
-      "src/i18n/index.ts",
-      "// Ce commentaire décrit les réglages de langue et le chargement du module."
-    ),
-    "Engineering identifiers and comments must use English."
-  );
-  // Template comments stay English.
-  assert.equal(
-    engineeringLineViolation(
-      "layouts/_partials/links.html",
-      "{{/* 合并所有链接数据 */}}",
-      " 合并所有链接数据 "
-    ),
-    "Engineering identifiers and comments must use English."
-  );
-  assert.equal(
-    engineeringLineViolation(
-      "layouts/_partials/foot.html",
-      "<!-- 页脚：版权与导航 -->",
-      " 页脚：版权与导航 "
-    ),
-    "Engineering identifiers and comments must use English."
-  );
-  // Embedded logs stay English.
-  assert.equal(
-    engineeringLineViolation(
-      "layouts/embed.html",
-      '<script>console.error("上游失败")</script>',
-      ""
-    ),
-    "Logs, errors, and test descriptions must use English."
-  );
-});
-
-test("HTML template comments are tracked across lines while template code is exempt", () => {
-  let scan = scanHtmlComments({ inComment: false }, '<section class="card">');
-  assert.deepEqual(scan.state, { inComment: false });
-  assert.equal(scan.commentText, "");
-
-  scan = scanHtmlComments(scan.state, "{{/*");
-  assert.deepEqual(scan.state, { inComment: true, kind: "hugo" });
-
-  scan = scanHtmlComments(scan.state, "  合并所有链接数据：F 与 E 两组");
-  assert.equal(
-    engineeringLineViolation(
-      "layouts/links.html",
-      "  合并所有链接数据：F 与 E 两组",
-      scan.commentText
-    ),
-    "Engineering identifiers and comments must use English."
-  );
-
-  scan = scanHtmlComments(scan.state, "  {{< site-now >}}");
-  assert.equal(
-    engineeringLineViolation("layouts/links.html", "  {{< site-now >}}", scan.commentText),
-    null
-  );
-
-  scan = scanHtmlComments(scan.state, "*/ -}}");
-  assert.deepEqual(scan.state, { inComment: false });
-
-  scan = scanHtmlComments(scan.state, "<!--");
-  assert.deepEqual(scan.state, { inComment: true, kind: "html" });
-
-  scan = scanHtmlComments(scan.state, "  页脚说明");
-  assert.equal(
-    engineeringLineViolation("layouts/foot.html", "  页脚说明", scan.commentText),
-    "Engineering identifiers and comments must use English."
-  );
-
-  scan = scanHtmlComments(scan.state, "-->");
-  assert.deepEqual(scan.state, { inComment: false });
-});
-
-test("engineering language reads quoted diff paths instead of reusing the previous file", async () => {
-  assert.equal(diffHeaderPath("+++ b/src/router.ts"), "src/router.ts");
-  assert.equal(diffHeaderPath("+++ b/docs/two words.md\t"), "docs/two words.md");
-  assert.equal(
-    diffHeaderPath('+++ "b/content/pages/\\350\\201\\224\\347\\263\\273.md"'),
-    "content/pages/联系.md"
-  );
-  assert.equal(diffHeaderPath('+++ "b/a\\"b\\\\c.txt"'), 'a"b\\c.txt');
-  assert.equal(diffHeaderPath("+++ /dev/null"), null);
-  assert.equal(diffHeaderPath("--- a/src/router.ts"), null);
-
-  // CHANGELOG.md sorts before the Chinese-named page; its path must not be reused for that page.
-  const root = await mkdtemp(join(tmpdir(), "engineering-language-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-C", root, "-c", "core.quotePath=true", ...args], { encoding: "utf8" });
-  try {
-    git("init", "-q");
-    git("config", "user.email", "test@example.invalid");
-    git("config", "user.name", "test");
-    await mkdir(join(root, "content"), { recursive: true });
-    await writeFile(join(root, "CHANGELOG.md"), "# Changelog\n");
-    await writeFile(join(root, "content", "联系.md"), "旧内容\n");
-    git("add", "-A");
-    git("commit", "-q", "-m", "base");
-    const base = git("rev-parse", "HEAD").trim();
-    await writeFile(join(root, "CHANGELOG.md"), "# Changelog\n\n- fix: refine pages.\n");
-    await writeFile(join(root, "content", "联系.md"), "新内容\n");
-    git("commit", "-q", "-am", "change");
-    const head = git("rev-parse", "HEAD").trim();
-    const result = await validateEngineeringDiff(base, head, root);
-    assert.deepEqual(result, { files: 2, additions: 3, failures: 0 });
-
-    // CHANGELOG entries are Chinese (CHANGELOG_CONVENTIONS §5), so a Chinese entry passes the
-    // language check; the entry format itself is checked by validate-change-record.
-    await writeFile(join(root, "CHANGELOG.md"), "# Changelog\n\n- 修复: 修复页面。\n");
-    git("commit", "-q", "-am", "chinese changelog");
-    const chinese = await validateEngineeringDiff(base, git("rev-parse", "HEAD").trim(), root);
-    assert.equal(chinese.failures, 0);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("engineering language flags template comments and hardcoded copy in a diff", async () => {
-  const root = await mkdtemp(join(tmpdir(), "engineering-language-html-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
-  try {
-    git("init", "-q");
-    git("config", "user.email", "test@example.invalid");
-    git("config", "user.name", "test");
-    const layouts = join(root, "layouts");
-    await mkdir(layouts, { recursive: true });
-    await writeFile(join(layouts, "index.html"), "<main></main>\n");
-    git("add", "-A");
-    git("commit", "-q", "-m", "base");
-    const base = git("rev-parse", "HEAD").trim();
-    await writeFile(
-      join(layouts, "index.html"),
-      [
-        "<main>",
-        "  {{/*",
-        "  中文注释：跨行模板块",
-        "  */ -}}",
-        "  <h2>订阅本站</h2>",
-        "  <p>新文章更新第一时间送达。</p>",
-        "</main>",
-        "",
-      ].join("\n")
-    );
-    git("commit", "-q", "-am", "change");
-    const result = await validateEngineeringDiff(base, git("rev-parse", "HEAD").trim(), root);
-    // One comment body line and two hardcoded user-facing lines fail.
-    assert.equal(result.failures, 3);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("lifecycle filename rule distinguishes control labels from domain concepts", () => {
-  assert.equal(hasLifecycleFilenameViolation("scripts/release-final.ts"), true);
-  assert.equal(hasLifecycleFilenameViolation(".github/workflows/deploy-temp.yml"), true);
-  assert.equal(
-    hasLifecycleFilenameViolation("projects/SecurePigeon/crates/pigeon-store/src/temp_access.rs"),
-    false
-  );
-  assert.equal(hasLifecycleFilenameViolation("projects/WinCleaner/Build/new-clean-iso.ps1"), true);
-});
-
 test("repository variables are sorted and validated", () => {
   assert.deepEqual(variableEntries({ MULTI: "line1\nline2", EMPTY: "", ALPHA: "one" }), [
     ["ALPHA", "one"],
@@ -747,7 +285,7 @@ test("repository ruleset policy is exact and rejects duplicate managed names", (
     schema_version: 1,
     rulesets: [
       {
-        name: "Protect Main Branch",
+        name: "Protect Stable Branch",
         target: "branch",
         enforcement: "active",
         bypass_actors: [],
@@ -757,7 +295,7 @@ test("repository ruleset policy is exact and rejects duplicate managed names", (
     ],
   });
   assert.equal(rulesets.length, 1);
-  assert.equal(rulesets[0]?.name, "Protect Main Branch");
+  assert.equal(rulesets[0]?.name, "Protect Stable Branch");
   assert.throws(() =>
     rulesetPayloads({
       schema_version: 1,
@@ -768,7 +306,7 @@ test("repository ruleset policy is exact and rejects duplicate managed names", (
 
 test("main branch ruleset requires fongap-bot to publish the merge gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
-  const main = rulesetPayloads(value).find((ruleset) => ruleset.name === "Protect Main Branch");
+  const main = rulesetPayloads(value).find((ruleset) => ruleset.name === "Protect Stable Branch");
   assert.ok(main, "main branch must have a centrally managed ruleset");
   assert.equal(main.enforcement, "active");
   assert.deepEqual(main.bypass_actors, []);
@@ -787,17 +325,20 @@ test("main branch ruleset requires fongap-bot to publish the merge gate", async 
   ]);
 });
 
-test("dev remains locked while next receives an independent signed PR gate", async () => {
+test("development remains locked while beta receives an independent signed PR gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
+  const developmentBranch = branchNameForRole("development", value);
+  const betaBranch = branchNameForRole("beta", value);
   const rulesets = rulesetPayloads(value);
-  const dev = rulesets.find((ruleset) => ruleset.name === "Protect Dev Branch");
+  const dev = rulesets.find((ruleset) => ruleset.name === "Protect Development Branch");
   assert.ok(dev);
   assert.deepEqual(dev, {
-    name: "Protect Dev Branch",
+    name: "Protect Development Branch",
+    branch_role: "development",
     target: "branch",
     enforcement: "active",
     bypass_actors: [],
-    conditions: { ref_name: { exclude: [], include: ["refs/heads/dev"] } },
+    conditions: { ref_name: { exclude: [], include: [`refs/heads/${developmentBranch}`] } },
     rules: [
       { type: "creation" },
       { type: "deletion" },
@@ -816,10 +357,10 @@ test("dev remains locked while next receives an independent signed PR gate", asy
     false,
     repositoryPolicy
   );
-  const next = delta.find((rule) => rule.name === "Protect Next Branch");
+  const next = delta.find((rule) => rule.name === "Protect Beta Branch");
   assert.ok(next);
   const nextRef = next.conditions.ref_name as { include: string[] };
-  assert.equal(nextRef.include[0], "refs/heads/next");
+  assert.equal(nextRef.include[0], `refs/heads/${betaBranch}`);
   const nextRules = next.rules as Array<{
     type: string;
     parameters?: { required_status_checks?: Array<{ context: string; integration_id: number }> };
@@ -838,7 +379,7 @@ test("dev remains locked while next receives an independent signed PR gate", asy
     repositoryPolicy
   );
   assert.deepEqual(
-    scoped.find((rule) => rule.name === "Protect Dev Branch"),
+    scoped.find((rule) => rule.name === "Protect Development Branch"),
     dev
   );
   const disabled = managedRepositoryRulesets(
@@ -849,14 +390,14 @@ test("dev remains locked while next receives an independent signed PR gate", asy
     repositoryPolicy
   );
   assert.equal(
-    disabled.some((rule) => rule.name === "Protect Dev Branch"),
+    disabled.some((rule) => rule.name === "Protect Development Branch"),
     true
   );
   assert.equal(
     disabled.some((rule) => rule.name === "Protect Reserved Branches"),
     false
   );
-  assert.ok(disabled.some((rule) => rule.name === "Protect Next Branch"));
+  assert.ok(disabled.some((rule) => rule.name === "Protect Beta Branch"));
 });
 
 test("control repository keeps its original merge gate without a second approval channel", async () => {
@@ -864,14 +405,14 @@ test("control repository keeps its original merge gate without a second approval
   const rulesets = rulesetPayloads(value);
   assert.deepEqual(
     rulesets.map((ruleset) => ruleset.name),
-    ["Protect Main Branch", "Protect Legacy Branches", "Protect Dev Branch", "Protect Next Branch"]
+    ["Protect Stable Branch", "Protect Legacy Branches", "Protect Development Branch", "Protect Beta Branch"]
   );
   const control = rulesetsForRepository(
     rulesets,
     "fongap-labs/action-worker",
     "fongap-labs/action-worker"
   );
-  const controlMain = control.find((ruleset) => ruleset.name === "Protect Main Branch");
+  const controlMain = control.find((ruleset) => ruleset.name === "Protect Stable Branch");
   assert.ok(controlMain);
   const controlCheck = (
     controlMain.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
@@ -879,7 +420,7 @@ test("control repository keeps its original merge gate without a second approval
   assert.deepEqual(controlCheck?.parameters?.required_status_checks, [
     { context: "validate-merge", integration_id: 15368 },
   ]);
-  const controlNext = control.find((ruleset) => ruleset.name === "Protect Next Branch");
+  const controlNext = control.find((ruleset) => ruleset.name === "Protect Beta Branch");
   assert.ok(controlNext);
   const controlNextCheck = (
     controlNext.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
@@ -897,7 +438,7 @@ test("control repository keeps its original merge gate without a second approval
     "fongap-labs/delta",
     "fongap-labs/action-worker"
   );
-  const businessMain = business.find((ruleset) => ruleset.name === "Protect Main Branch");
+  const businessMain = business.find((ruleset) => ruleset.name === "Protect Stable Branch");
   assert.ok(businessMain);
   const businessStatus = (
     businessMain.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
@@ -1586,19 +1127,6 @@ test("PR review summary rejects unauthorized PRs without independent approval", 
     /WAITING FOR APPROVAL|Review changes|continues automatically after the approval/
   );
   assert.doesNotMatch(body, /next Intake run, usually within an hour/);
-});
-
-test("task concurrency identity isolates dev while preserving existing main groups", () => {
-  const repository = "fongap-labs/example";
-  assert.equal(
-    taskConcurrencyGroup(repository, "Project"),
-    taskConcurrencyGroup(repository, "Project", "main")
-  );
-  assert.notEqual(
-    taskConcurrencyGroup(repository, "Project"),
-    taskConcurrencyGroup(repository, "Project", "dev")
-  );
-  assert.throws(() => taskConcurrencyGroup(repository, "Project", "other"), /target branch/);
 });
 
 test("explicit target branch is admitted only at the central CI request boundary", () => {

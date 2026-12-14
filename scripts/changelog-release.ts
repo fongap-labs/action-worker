@@ -1,9 +1,8 @@
-import { containsHan } from "./contains-han-characters.ts";
 import { CliError } from "./runtime-command.ts";
 
-// CHANGELOG entries and release sections (CHANGELOG_CONVENTIONS §4-§9).
+// CHANGELOG entries and release sections.
 // An entry reads `- <category>[ [<attribute>, ...]]: <summary>`. The category is one of the six
-// Chinese categories in release.json, and the summary is Chinese text.
+// categories in release.json.
 
 export type ChangelogEntry = {
   category: string;
@@ -12,28 +11,6 @@ export type ChangelogEntry = {
 };
 
 const ENTRY_LINE = /^- ([^\s[\]:]+)(?: \[([^\]]+)\])?: (.+)$/;
-
-// Mojibake from a UTF-8 file read as Windows-1252 (for example `â€“` for an en dash), or a
-// replacement character. Such text is not English and not Chinese; the gate must refuse it.
-const MOJIBAKE = /�|â€|â–|Â[ -¿]/;
-
-export function assertFixedChangelogHeadings(
-  content: string,
-  title: string,
-  unreleasedHeading: string
-): void {
-  const lines = content.split(/\r?\n/);
-  if (
-    lines[0] !== title ||
-    lines.filter((line) => line.startsWith("# ")).length !== 1 ||
-    lines.filter((line) => line === unreleasedHeading).length !== 1
-  ) {
-    throw new CliError(
-      `::error::CHANGELOG fixed headings must remain '${title}' and '${unreleasedHeading}'.`,
-      65
-    );
-  }
-}
 
 export function parseEntry(line: string): ChangelogEntry | null {
   const match = ENTRY_LINE.exec(line);
@@ -46,32 +23,6 @@ export function parseEntry(line: string): ChangelogEntry | null {
       .filter(Boolean),
     summary: match[3] ?? "",
   };
-}
-
-export const DEFAULT_CHANGELOG_SUMMARY_MAX_CHARACTERS = 140;
-
-export function assertChineseSummary(
-  summary: string,
-  maxCharacters = DEFAULT_CHANGELOG_SUMMARY_MAX_CHARACTERS
-): void {
-  if (MOJIBAKE.test(summary)) {
-    throw new CliError(
-      `::error::CHANGELOG entry summary contains broken text: ${summary}. Re-type the characters instead of pasting converted text.`,
-      65
-    );
-  }
-  if ([...summary.trim()].length > maxCharacters) {
-    throw new CliError(
-      `::error::CHANGELOG summary must not exceed ${maxCharacters} characters.`,
-      65
-    );
-  }
-  if (!containsHan(summary)) {
-    throw new CliError(
-      `::error::CHANGELOG entry summary must be Chinese text: ${summary}. English identifiers may stay inside the sentence.`,
-      65
-    );
-  }
 }
 
 export function parseEntries(
@@ -224,8 +175,7 @@ export function promoteEntries(content: string, options: ScopedPromoteOptions): 
   );
 }
 
-// Entry lines written in a manifest, each `<category>[ [<attribute>, ...]]: <summary>`, checked the
-// same way as a fragment entry: a permitted category and a Chinese summary.
+// Entry lines written in a manifest, each `<category>[ [<attribute>, ...]]: <summary>`.
 export function entriesFromLines(
   lines: readonly string[],
   categories: readonly string[]
@@ -238,7 +188,6 @@ export function entriesFromLines(
     if (!categories.includes(entry.category)) {
       throw new CliError(`::error::Changelog entry uses unknown category: ${entry.category}.`, 65);
     }
-    assertChineseSummary(entry.summary);
     return entry;
   });
   if (entries.length === 0) {
@@ -354,17 +303,13 @@ export type ScopedReleaseChangeInput = {
 };
 
 // A release that owns its entries adds one version section and changes nothing else. The section
-// must be exactly what promoteEntries writes from the entries it carries, so the summaries are
-// checked as Chinese text and the section cannot carry a second release.
+// must be exactly what promoteEntries writes from the entries it carries.
 export function assertScopedReleaseChange(input: ScopedReleaseChangeInput): ReleaseHeading {
   const heading = addedReleaseHeading(input.baseChangelog, input.headChangelog);
   const entries = entriesOfSection(
     releaseSectionBody(input.headChangelog, heading.releaseUrl),
     input.categories
   );
-  for (const entry of entries) {
-    assertChineseSummary(entry.summary);
-  }
   const expected = promoteEntries(input.baseChangelog, {
     version: heading.version,
     date: heading.date,

@@ -15,6 +15,7 @@ import {
   statusAwareReader,
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import {
@@ -60,7 +61,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length !== 6 && args.length !== 7) {
     throw new CliError(
-      "Usage: dispatch-central-ci.ts <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [main|dev|next]",
+      "Usage: dispatch-central-ci.ts <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch]",
       64
     );
   }
@@ -72,8 +73,10 @@ async function main(): Promise<void> {
     headSha = "",
     runUrl = "",
     policyPath = "",
-    targetBranch = "main",
+    targetBranch = branchNameForRole("stable"),
   ] = args;
+  const targetRole = branchRoleOf(targetBranch);
+  if (!targetRole) throw new CliError("Central CI target is not a managed branch.", 65);
   const branchContext = gateContextsForBranch(loadGateContract(), targetBranch).ci_evidence;
   if (!repositoryPattern.test(repository)) {
     throw new CliError("::error::Invalid central CI repository.", 64);
@@ -98,7 +101,7 @@ async function main(): Promise<void> {
   const policy = await readJson(policyPath);
   const ci = isJsonRecord(policy) && isJsonRecord(policy.ci) ? policy.ci : {};
   const context =
-    targetBranch === "dev" || targetBranch === "next"
+    targetRole !== "stable"
       ? branchContext
       : typeof ci.status_context === "string" && ci.status_context
         ? ci.status_context
@@ -120,10 +123,10 @@ async function main(): Promise<void> {
   );
   const currentStatus = await reader.get(`repos/${repository}/commits/${headSha}/status`);
   const expectedPrScope =
-    targetBranch === "dev" || latestCiStatus(currentStatus, context)?.state === "success"
+    targetRole !== "stable" || latestCiStatus(currentStatus, context)?.state === "success"
       ? await readCurrentPrCiScope(reader, repository, Number(prNumber), headSha, targetBranch)
       : undefined;
-  if (targetBranch === "dev") {
+  if (targetRole === "development") {
     if (!expectedPrScope) {
       throw new CliError("Dev CI dispatch requires a current PR merge snapshot.", 75);
     }
@@ -196,7 +199,7 @@ async function main(): Promise<void> {
     );
   } else {
     const retryDecision =
-      targetBranch === "dev"
+      targetRole === "development"
         ? "stop"
         : await decideCiFailureRetry(currentStatus, reader, controlRepository, repository, headSha);
     if (
@@ -208,8 +211,8 @@ async function main(): Promise<void> {
     }
   }
 
-  if (targetBranch === "dev") {
-    const fresh = await readCurrentPrCiScope(reader, repository, Number(prNumber), headSha, "dev");
+  if (targetRole !== "stable") {
+    const fresh = await readCurrentPrCiScope(reader, repository, Number(prNumber), headSha, targetBranch);
     if (
       !fresh ||
       !expectedPrScope ||
@@ -251,7 +254,7 @@ async function main(): Promise<void> {
       repository,
       pr_number: Number(prNumber),
       head_sha: headSha,
-      ...(targetBranch === "dev" || targetBranch === "next" ? { target_branch: targetBranch } : {}),
+      ...(targetRole !== "stable" ? { target_branch: targetBranch } : {}),
     },
   });
 

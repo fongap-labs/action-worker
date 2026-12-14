@@ -57,7 +57,7 @@ test("private ruleset exclusion requires a real plan restriction, never visibili
 test("ruleset writes are verified by an independent read before reporting success", async () => {
   const repository = "fongap-labs/example";
   const desired = {
-    name: "Protect Dev Branch",
+    name: "Protect Development Branch",
     target: "branch",
     enforcement: "active",
     bypass_actors: [],
@@ -93,8 +93,8 @@ test("ruleset writes are verified by an independent read before reporting succes
 test("ambiguous managed rulesets never permit reconciliation", async () => {
   await assert.rejects(
     applyRulesets("fongap-labs/example", "test-token", false, [], async () => [
-      { id: 42, name: "Protect Main Branch" },
-      { id: 43, name: "Protect Main Branch" },
+      { id: 42, name: "Protect Stable Branch" },
+      { id: 43, name: "Protect Stable Branch" },
     ]),
     /duplicate names/
   );
@@ -102,7 +102,7 @@ test("ambiguous managed rulesets never permit reconciliation", async () => {
 
 test("GitHub rule order alone does not trigger repeated writes or read-back failures", async () => {
   const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
-  const desired = rulesetPayloads(policy).find((rule) => rule.name === "Protect Main Branch")!;
+  const desired = rulesetPayloads(policy).find((rule) => rule.name === "Protect Stable Branch")!;
   const reordered = { ...desired, rules: desired.rules.toReversed() };
   for (const isExisting of [true, false]) {
     const methods: string[] = [];
@@ -172,7 +172,7 @@ test("reserved branch reconciliation never closes or removes the open next rules
     { name: "Protect Reserved Branches", ref: "refs/heads/archive" },
   ];
   const desired = managedRepositoryRulesets(policy, repo, repo, true, repositoryPolicy);
-  const next = desired.find((rule) => rule.name === "Protect Next Branch");
+  const next = desired.find((rule) => rule.name === "Protect Beta Branch");
   assert.ok(next);
   const state = new Map<number, unknown>(
     desired.map((rule, index) => [index + 1, { ...rule, id: index + 1 }])
@@ -196,7 +196,7 @@ test("reserved branch reconciliation never closes or removes the open next rules
   assert.equal(result.protectionApplied, true);
   assert.equal(methods.includes("DELETE"), false);
   const storedNext = [...state.entries()].find(
-    ([, rule]) => (rule as { name: string }).name === "Protect Next Branch"
+    ([, rule]) => (rule as { name: string }).name === "Protect Beta Branch"
   );
   assert.ok(storedNext);
   assert.deepEqual(storedNext[1], { ...next, id: storedNext[0] });

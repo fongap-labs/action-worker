@@ -1,3 +1,4 @@
+import { branchNameForRole, isStableWorkflowRef } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import {
   getGithubJsonIfExists,
@@ -25,7 +26,7 @@ export async function resolveDevSettings(
     run.id !== runId ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
     getJsonString(run, "path") !== ".github/workflows/intake.yml" ||
-    run.head_branch !== "main" ||
+    run.head_branch !== branchNameForRole("stable") ||
     run.status !== "completed" ||
     run.conclusion !== "success"
   ) {
@@ -36,7 +37,7 @@ export async function resolveDevSettings(
   const changed: string[] = [];
   for (const repository of repositories) {
     const prefix = `repos/${repository}`;
-    const branch = await getGithubJsonIfExists(`${prefix}/branches/dev`, (path) =>
+    const branch = await getGithubJsonIfExists(`${prefix}/branches/${branchNameForRole("development")}`, (path) =>
       reader.get(path)
     );
     if (branch === undefined) continue;
@@ -58,8 +59,8 @@ export async function resolveDevSettings(
 async function main(): Promise<void> {
   const token = process.env.AW_CONTROL_TOKEN ?? "";
   const controlRepository = process.env.GITHUB_REPOSITORY ?? "";
-  if (!token || !controlRepository || process.env.GITHUB_REF !== "refs/heads/main") {
-    throw new CliError("Trusted main and scoped read token required.", 77);
+  if (!token || !controlRepository || !isStableWorkflowRef()) {
+    throw new CliError("Trusted stable workflow and scoped read token required.", 77);
   }
   const repositories = await resolveDevSettings(
     statusAwareReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token, token),

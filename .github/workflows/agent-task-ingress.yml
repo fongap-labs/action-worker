@@ -24,7 +24,7 @@ concurrency:
 jobs:
   admit:
     name: Authorize Agent request
-    if: github.repository == 'fongap-labs/action-worker' && github.ref == 'refs/heads/main'
+    if: github.repository == 'fongap-labs/action-worker' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -35,10 +35,10 @@ jobs:
       project: ${{ steps.validate.outputs.project }}
       request_id: ${{ steps.validate.outputs.request_id }}
     steps:
-      - name: Checkout trusted control main
+      - name: Checkout trusted control branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Resolve central runtime versions
         id: runtime
@@ -66,10 +66,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout trusted control main
+      - name: Checkout trusted control branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Resolve central runtime versions
         id: runtime

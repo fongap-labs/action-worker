@@ -91,7 +91,7 @@ test("central deployment uses ops only for authorized credential read and record
   assert.equal(validationStep?.env?.AW_CONTROL_TOKEN, "${{ steps.app_read.outputs.token }}");
   const validatorSource = readFileSync("scripts/validate-deploy-source.ts", "utf8");
   assert.match(validatorSource, /GITHUB_REPOSITORY !== defaultControlRepository/);
-  assert.match(validatorSource, /GITHUB_REF !== "refs\/heads\/main"/);
+  assert.match(validatorSource, /!isStableWorkflowRef\(\)/);
   const verifyAt = prepare.steps?.findIndex(
     (step) => step.name === "Verify credential Environment exists before deploy"
   );
@@ -134,7 +134,7 @@ test("central deployment uses ops only for authorized credential read and record
   // The protected ops deployment already occurred; production audit is not
   // another Environment approval gate.
   assert.equal(record.environment, undefined);
-  assert.match(record.if ?? "", /github\.ref == 'refs\/heads\/main'/);
+  assert.match(record.if ?? "", /github\.ref_name == github\.event\.repository\.default_branch/);
   assert.match(record.if ?? "", /needs\.deploy\.result == 'success'/);
   assert.match(record.if ?? "", /credential_environment != needs\.prepare\.outputs\.environment/);
   assert.deepEqual(record.permissions, { contents: "read", deployments: "write" });

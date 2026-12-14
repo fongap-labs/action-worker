@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { managedRepositoryRulesets } from "../scripts/apply-repository-settings.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { mainWriteGuardWorkflowPaths } from "../scripts/ci-evidence.ts";
 import { bootstrapIntegrationId, temporaryDevGuardName } from "../scripts/create-protected-dev.ts";
 import { recoverInterruptedDevBootstrap } from "../scripts/dev-bootstrap-recovery.ts";
@@ -11,6 +13,8 @@ const control = "fongap-labs/action-worker";
 const sha = "a".repeat(40);
 const prefix = `repos/${repository}`;
 const runPath = `repos/${control}/actions/runs/42`;
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 const listPath = `${prefix}/rulesets?includes_parents=false&per_page=100`;
 const closedPath = `${prefix}/rulesets/12?includes_parents=false`;
 const guardPath = `${prefix}/rulesets/13?includes_parents=false`;
@@ -18,7 +22,13 @@ const now = Date.parse("2026-11-25T12:00:00Z");
 const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
   rulesets: Array<Record<string, unknown>>;
 };
-const closed = policy.rulesets.find((rule) => rule.name === "Protect Dev Branch")!;
+const closed = managedRepositoryRulesets(
+  policy,
+  repository,
+  control,
+  false,
+  { [repository]: ["pr"] }
+).find((rule) => rule.branch_role === "development")!;
 const receipt = {
   context: "Dev Bootstrap Authorization",
   state: "success",
@@ -69,7 +79,7 @@ function fixture() {
       {
         id: 42,
         repository: { full_name: control },
-        head_branch: "main",
+        head_branch: stableBranch,
         path: ".github/workflows/authorize-branch-transfer.yml",
         event: "workflow_dispatch",
         run_attempt: 1,
@@ -95,7 +105,7 @@ function fixture() {
         ],
       },
     ],
-    [prefix, { full_name: repository, private: false, default_branch: "main" }],
+    [prefix, { full_name: repository, private: false, default_branch: stableBranch }],
     [
       listPath,
       [
@@ -105,8 +115,8 @@ function fixture() {
     ],
     [closedPath, closed],
     [guardPath, guard],
-    [`${prefix}/branches/main`, { commit: { sha } }],
-    [`${prefix}/branches/dev`, { commit: { sha } }],
+    [`${prefix}/branches/${stableBranch}`, { commit: { sha } }],
+    [`${prefix}/branches/${developmentBranch}`, { commit: { sha } }],
     [`${prefix}/issues?state=open&per_page=100&page=1`, []],
     [`${prefix}/commits/${sha}/status`, statuses],
     [
@@ -114,7 +124,7 @@ function fixture() {
       {
         id: 41,
         repository: { full_name: control },
-        head_branch: "main",
+        head_branch: stableBranch,
         path: mainWriteGuardWorkflowPaths[0],
         status: "completed",
         conclusion: "success",
@@ -167,7 +177,7 @@ test("unsigned approval, changed guard and failed verification do not grant reco
   assert.equal(await failed.recover(), undefined);
   assert.deepEqual(failed.deletions, []);
   const wrongSha = fixture();
-  wrongSha.responses.set(`${prefix}/branches/dev`, { commit: { sha: "b".repeat(40) } });
+  wrongSha.responses.set(`${prefix}/branches/${developmentBranch}`, { commit: { sha: "b".repeat(40) } });
   await assert.rejects(wrongSha.recover(), /branch identity changed/);
   assert.deepEqual(wrongSha.deletions, []);
 });

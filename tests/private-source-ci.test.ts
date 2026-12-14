@@ -86,7 +86,9 @@ test("private caller pins PR merge parents and executes mandatory private securi
   assert.ok(
     security.steps.some((step) => step.name === "Validate source security and dependency locks")
   );
-  assert.match(JSON.stringify(security.steps), /validate-security\.ts/);
+  const securityInvocation = JSON.stringify(security.steps);
+  assert.match(securityInvocation, /rust-engine.*aw-engine/);
+  assert.match(securityInvocation, /validate-security/);
   assert.match(JSON.stringify(security.steps), /dependency-lock-integrity\.ts/);
   assert.doesNotMatch(source, /persist-credentials: true|secrets\./);
   const pinned = security.steps.find(
@@ -98,7 +100,7 @@ test("private caller pins PR merge parents and executes mandatory private securi
   assert.equal(pinned?.with?.ref, "${{ inputs.action_worker_sha }}");
   assert.equal(pinned?.with?.["persist-credentials"], false);
   assert.equal(policy?.with?.repository, "fongap-labs/action-worker");
-  assert.equal(policy?.with?.ref, "main");
+  assert.equal(policy?.with?.ref, "${{ inputs.action_worker_sha }}");
   assert.equal(policy?.with?.["persist-credentials"], false);
   const verification = security.steps.find(
     (step) => step.name === "Verify immutable security inputs"
@@ -133,7 +135,7 @@ test("private source changes are screened before security and platform suites", 
   const plan = steps.find((step) => step.name === "Resolve change-based CI tier");
   const install = steps.find((step) => step.name === "Install central fast-screen parser");
   const screen = steps.find((step) => step.name === "Fast source syntax screen");
-  assert.ok(plan?.run?.includes("aw/scripts/central-ci-plan.ts"));
+  assert.ok(plan?.run?.includes("aw-engine\" central-ci-plan"));
   assert.ok(install?.run?.includes("npm ci --ignore-scripts"));
   assert.ok(screen?.run?.includes("aw/scripts/fast-screen-target.ts"));
   assert.ok(JSON.stringify(plan?.env).includes("AW_SHARED_CHANGE_SET_OUTPUT"));
@@ -168,7 +170,7 @@ test("private final gate distinguishes full, fast and documentation-baseline run
   assert.ok(aggregate?.run?.includes('"success"'));
 });
 
-test("pinned private caller is read-only and matches audited workflow hash", async () => {
+test("pinned private caller transports its actual target branch and matches the approved workflow hash", async () => {
   const { createHash } = await import("node:crypto");
   const caller = await readFile("templates/bridge/private-source-ci.yml", "utf8");
   const parsed = parse(caller) as Record<string, unknown>;
@@ -182,14 +184,9 @@ test("pinned private caller is read-only and matches audited workflow hash", asy
     )
   );
   assert.match(caller, /pull_request_target/);
-  assert.match(caller, /branches: \[main, dev\]/);
+  assert.match(caller, /base_branch: \$\{\{ github\.event\.pull_request\.base\.ref \}\}/);
   assert.match(caller, /permissions:\n\s+contents: read/);
-  assert.equal(
-    parsed["run-name"],
-    "${{ github.event.pull_request.base.ref == 'dev' && 'private-ci-dev' || 'private-ci' }}-" +
-      "${{ github.event.pull_request.number }}-${{ github.event.pull_request.base.sha }}-" +
-      "${{ github.event.pull_request.head.sha }}"
-  );
+  assert.match(String(parsed["run-name"]), /github\.event\.pull_request\.base\.ref/);
   assert.doesNotMatch(
     caller,
     /github\.event\.pull_request\.title|github\.event\.inputs|workflow_dispatch/

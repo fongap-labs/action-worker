@@ -1,4 +1,5 @@
 import { isJsonRecord } from "./github-api.ts";
+import { branchRoleOf, branchNameForRole } from "./branch-publication-policy.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
@@ -17,15 +18,17 @@ export function validatePayload(
   const keys = Object.keys(value).sort();
   const required = ["pr_number", "repository", "request_id", "schema_version"];
   const allowed = [...required, "head_sha", ...(canAllowDevCi ? ["target_branch"] : [])].sort();
+  const targetBranch = typeof value.target_branch === "string" ? value.target_branch : "";
+  const targetRole = branchRoleOf(targetBranch);
   const isValid =
     required.every((key) => keys.includes(key)) &&
     keys.every((key) => allowed.includes(key)) &&
     value.schema_version === "1" &&
     (value.target_branch === undefined ||
       (canAllowDevCi &&
-        (value.target_branch === "main" ||
-          value.target_branch === "dev" ||
-          (canAllowNextCi && value.target_branch === "next")) &&
+        (targetRole === "stable" ||
+          targetRole === "development" ||
+          (canAllowNextCi && targetRole === "beta")) &&
         typeof value.head_sha === "string")) &&
     typeof value.request_id === "string" &&
     value.request_id.length >= 1 &&
@@ -70,11 +73,13 @@ async function main(): Promise<void> {
     parseJson(repositoryPolicy, "::error::AW_REPOSITORY_POLICY must be valid JSON.", 65),
     "pr"
   );
+  const targetBranch = String(payload.target_branch ?? branchNameForRole("stable"));
+  const targetRole = branchRoleOf(targetBranch);
   await appendLines(process.env.GITHUB_OUTPUT, [
     `repository=${String(payload.repository)}`,
     `pr_number=${String(payload.pr_number)}`,
     `request_id=${String(payload.request_id)}`,
-    ...(canAllowDevCi ? [`target_branch=${String(payload.target_branch ?? "main")}`] : []),
+    ...(canAllowDevCi ? [`target_branch=${targetBranch}`, `target_role=${targetRole ?? "unmanaged"}`] : []),
   ]);
   console.log("PR dispatch payload validated.");
 }

@@ -4,6 +4,7 @@ import { resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import { hasVerifiedMainWriteGuard } from "./main-write-guard.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { inspectSkillProposals, parseSkillAdmissionPolicy } from "./skill-proposal-reconcile.ts";
@@ -179,17 +180,17 @@ async function main(): Promise<void> {
     readToken,
     statusToken
   );
-  // The workflow must check out only a signed target main revision. Never run
+  // The workflow must check out only a signed target stable revision. Never run
   // plugin code from an external contributor's PR branch or mutable remote ref.
-  const main = await reader.get("repos/" + repository + "/commits/main");
+  const main = await reader.get("repos/" + repository + "/commits/" + branchNameForRole("stable"));
   if (!isJsonRecord(main) || getJsonString(main, "sha") !== expectedMain) {
-    throw new CliError("Plugin main changed since verified inspection.", 75);
+    throw new CliError("Plugin stable branch changed since verified inspection.", 75);
   }
   const mainStatus = await reader.get(
     "repos/" + repository + "/commits/" + expectedMain + "/status"
   );
   if (!(await hasVerifiedMainWriteGuard(reader, mainStatus, repository, expectedMain))) {
-    throw new CliError("Plugin source main lacks a verified trusted Main Write Guard.", 75);
+    throw new CliError("Plugin source stable branch lacks a verified trusted Main Write Guard.", 75);
   }
   const inspected = await inspectSkillProposals(reader, target, controlRepository);
   if (

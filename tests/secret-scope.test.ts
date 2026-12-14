@@ -463,7 +463,7 @@ test("AI Gateway operations workflow is protected and never accepts secret value
   const workflow = await readFile(".github/workflows/ai-gateway-ops.yml", "utf8");
   const handler = await readFile("scripts/ai-gateway-ops.ts", "utf8");
   assert.match(workflow, /environment:\s*\n\s*name: ai-gateway-ops\s*\n\s*deployment: false/);
-  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /if: github\.ref_name == github\.event\.repository\.default_branch/);
   assert.match(workflow, /workflow_dispatch:/);
   assert.doesNotMatch(workflow, /repository_dispatch:/);
   assert.match(workflow, /CLOUDFLARE_API_TOKEN_OPS/);

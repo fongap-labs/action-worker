@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { CliError, isMain, runText } from "./runtime-command.ts";
 
 const bridgePath = ".github/workflows/notify-action-worker.yml";
-const changelogPath = "CHANGELOG.md";
 const trustedScriptPath = ".github/scripts/central-ci.sh";
 
 type ApprovalEntry = { path?: unknown; sha256?: unknown };
@@ -22,16 +21,12 @@ export function assertBridgeBootstrap(
   approvalEntries: readonly ApprovalEntry[]
 ): void {
   if (
-    changedPaths.length !== 2 ||
-    new Set(changedPaths).size !== 2 ||
-    !changedPaths.includes(bridgePath) ||
-    !changedPaths.includes(changelogPath) ||
-    addedPaths.filter((path) => path === bridgePath).length !== 1
+    changedPaths.length !== 1 ||
+    changedPaths[0] !== bridgePath ||
+    addedPaths.length !== 1 ||
+    addedPaths[0] !== bridgePath
   ) {
-    throw new CliError(
-      "Trusted bootstrap accepts only a new approved bridge and CHANGELOG.md.",
-      65
-    );
+    throw new CliError("Trusted bootstrap accepts only the new approved bridge.", 65);
   }
   const digest = createHash("sha256").update(template).digest("hex");
   const entries = approvalEntries.filter((entry) => entry.path === bridgePath);

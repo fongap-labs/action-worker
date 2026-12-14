@@ -17,6 +17,5 @@ test("quick local preflight reuses focused existing deterministic checks", () =>
 test("full local preflight does not duplicate or bypass central merge gates", () => {
   assert.deepEqual(preflightSteps("full"), [
     { command: "npm", args: ["run", "check"] },
-    { command: "python3", args: ["tests/test-source-naming.py"] },
   ]);
 });

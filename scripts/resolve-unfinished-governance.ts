@@ -12,6 +12,7 @@ import {
   loadGateContract,
 } from "./governance-gate-contract.ts";
 import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 
@@ -20,7 +21,7 @@ const description = "Action Worker PR governance did not complete for this head"
 // The newest status for the requested governance context, read from its combined status.
 export function unfinishedGateContexts(contract: GateContract, branch: string): readonly string[] {
   const contexts = gateContextsForBranch(contract, branch);
-  return branch === "dev"
+  return branchRoleOf(branch) === "development"
     ? [contexts.pr_governance, contexts.merge_validation]
     : [contexts.pr_governance];
 }
@@ -67,7 +68,7 @@ export function isUnfinished(
 async function main(): Promise<void> {
   const [repository = "", prNumber = "", ownRunUrl = ""] = process.argv.slice(2);
   const controlRepository = process.env.CONTROL_REPOSITORY ?? "";
-  const branch = process.env.AW_PR_TARGET_BRANCH ?? "main";
+  const branch = process.env.AW_PR_TARGET_BRANCH ?? branchNameForRole("stable");
   const contract = loadGateContract();
   const branchContexts = gateContextsForBranch(contract, branch);
   const contexts = unfinishedGateContexts(contract, branch);
@@ -91,7 +92,7 @@ async function main(): Promise<void> {
   if (!/^[0-9a-f]{40}$/.test(head)) {
     throw new CliError(`::error::Pull request ${repository}#${prNumber} has no head commit.`, 65);
   }
-  if (branch === "dev" && head !== process.env.AW_EXPECTED_PR_HEAD) return;
+  if (branchRoleOf(branch) === "development" && head !== process.env.AW_EXPECTED_PR_HEAD) return;
   const combined = await getGithubJson(`repos/${repository}/commits/${head}/status`, statusToken);
   for (const context of contexts) {
     const status = latestGovernanceStatus(combined, repository, head, context);
