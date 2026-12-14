@@ -90,15 +90,27 @@ async function extensionOnlyScriptRenames(
 ): Promise<ReadonlySet<string>> {
   const changes = await runText("git", ["diff", "--name-status", "--find-renames", base, head]);
   const renames = new Set<string>();
+  const removed = new Set<string>();
+  const added = new Set<string>();
   for (const line of changes.split(/\r?\n/)) {
     const [status, oldPath, newPath] = line.split("\t");
-    if (!status?.startsWith("R") || !oldPath || !newPath) continue;
-    const oldExtension = extname(oldPath).toLowerCase();
-    const newExtension = extname(newPath).toLowerCase();
-    if (![".js", ".mjs"].includes(oldExtension) || newExtension !== ".ts") continue;
-    if (oldPath.slice(0, -oldExtension.length) === newPath.slice(0, -newExtension.length)) {
-      renames.add(newPath);
+    if (status?.startsWith("R") && oldPath && newPath) {
+      const oldExtension = extname(oldPath).toLowerCase();
+      const newExtension = extname(newPath).toLowerCase();
+      if (
+        [".js", ".mjs"].includes(oldExtension) &&
+        newExtension === ".ts" &&
+        oldPath.slice(0, -oldExtension.length) === newPath.slice(0, -newExtension.length)
+      ) renames.add(newPath);
+    } else if (status === "D" && oldPath && [".js", ".mjs"].includes(extname(oldPath).toLowerCase())) {
+      removed.add(oldPath);
+    } else if (status === "A" && oldPath && extname(oldPath).toLowerCase() === ".ts") {
+      added.add(oldPath);
     }
+  }
+  for (const oldPath of removed) {
+    const newPath = oldPath.replace(/\.(?:js|mjs)$/i, ".ts");
+    if (added.has(newPath)) renames.add(newPath);
   }
   return renames;
 }
