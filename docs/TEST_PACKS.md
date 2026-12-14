@@ -6,7 +6,7 @@
 
 每个测试包在 `pack.json` 中声明目标仓库、运行时和测试入口。JavaScript 测试使用 `tests/kit/` 的 harness 与隔离工具；Python 测试通过目标根目录访问被测源码。中央 CI 固定目标提交和测试包提交，并在没有源码凭据的隔离环境中运行目标代码。
 
-本地可以运行仓库自带的 `npm test` 与 `node tests/run-pack.mjs <pack> <target-root> [unit|gate|all]`。发布与合并依据构建、测试、安全扫描和签名 CI 结果，不依据测试包数量或清单长度。
+本地可以运行仓库自带的 `npm test` 与 `node tests/run-pack.ts <pack> <target-root> [unit|gate|all]`。发布与合并依据构建、测试、安全扫描和签名 CI 结果，不依据测试包数量或清单长度。
 
 ## 选择测试位置
 

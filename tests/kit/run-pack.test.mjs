@@ -8,7 +8,7 @@ import {
   selectNodePackSuites,
   validatePackManifest,
   validatePackTier,
-} from "../run-pack.mjs";
+} from "../run-pack.ts";
 
 test("planPack splits gate suites from unit suites and rejects unknown gate entries", () => {
   const files = ["a-test.mjs", "b-test.mjs", "c-test.mjs"];
