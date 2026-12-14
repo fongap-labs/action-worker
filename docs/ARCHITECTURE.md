@@ -196,8 +196,6 @@ if repository == ai-gateway
 
 ## 6. 测试
 
-`policies/checks.json` 与 `policies/tests.json` 描述通用的验证类别。
-
 项目测试代码与产品代码保留在一起，但重型执行收敛到 Action Worker 的沙箱中。其中，能够从仓库外部运行的测试放在测试包中，其余测试留在产品代码中（见 [TEST_PACKS.md](TEST_PACKS.md)）。所有测试都在 Action Worker 的沙箱中运行。
 
 Action Worker 决定：
