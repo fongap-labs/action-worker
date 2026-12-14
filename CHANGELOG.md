@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 中央工程门禁将 GitHub Compare 的重命名展开为删除与新增路径，让同路径 JavaScript 到 TypeScript 迁移进入所有权配对检查。
+
 - 修复: 中央工程所有权门禁识别同路径 JavaScript 到 TypeScript 扩展名迁移，避免把既有测试脚本误报为新增本地 CI runner。
 
 - 修复: 中央命名门禁将以删除和新增表示的低相似度 JavaScript 到 TypeScript 扩展名迁移配对识别为重命名，TypeScript 与 Python 校验保持一致。
