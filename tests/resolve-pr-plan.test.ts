@@ -326,7 +326,7 @@ test("PR governance does not launch AI review after CI-green merge", async () =>
   assert.ok(governance.includes("run: node scripts/auto-merge-pr.ts"));
   assert.ok(governance.includes("PR_STATUS_CONTEXT: validate-merge"));
   assert.ok(governance.includes("run: node scripts/validate-security.ts"));
-  assert.ok(governance.includes("run: node scripts/validate-change-record.ts"));
+  assert.ok(governance.includes('aw-engine" validate-change-record'));
   assert.ok(governance.includes("node scripts/validate-ci-evidence.ts"));
   assert.ok(governance.includes("Enforce main write CI contract"));
   assert.ok(governance.includes("steps.base_plan.outputs.ci_required != 'true'"));

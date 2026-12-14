@@ -1,0 +1,70 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("git must run");
+    assert!(output.status.success(), "git failed: {args:?}");
+    String::from_utf8(output.stdout).expect("git output must be UTF-8")
+}
+
+#[test]
+fn change_record_command_emits_the_record_json() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock must work")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("aw-change-record-cli-{unique}"));
+    fs::create_dir_all(&root).expect("temp dir must be created");
+    let policies = root.join("policies");
+    fs::create_dir_all(&policies).expect("policies dir must be created");
+    fs::write(policies.join("release.json"), include_str!("../../policies/release.json")).expect("release policy");
+    fs::write(
+        policies.join("attribution.json"),
+        include_str!("../../policies/attribution.json"),
+    )
+    .expect("attribution policy");
+
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.name", "Test Author"]);
+    git(&root, &["config", "user.email", "author@localhost"]);
+    let base_changelog = "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n";
+    fs::write(root.join("CHANGELOG.md"), base_changelog).expect("changelog");
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "base\n\n基线提交。"]);
+    let base = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+
+    fs::write(
+        root.join("CHANGELOG.md"),
+        base_changelog.replace("- 修复: 既有条目。", "- 修复: 既有条目。\n- 新增: 原生运行时。"),
+    )
+    .expect("changelog");
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "feat(engine): add native runtime\n\n实现原生运行时。"]);
+    let head = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
+        .args([
+            "validate-change-record",
+            "feat(engine): add native runtime",
+            &base,
+            &head,
+            root.to_str().expect("UTF-8 root"),
+            policies.to_str().expect("UTF-8 policies"),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("engine binary must run");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout).expect("stdout must be UTF-8");
+    assert!(stdout.contains("\"type\":\"feat\""), "stdout: {stdout}");
+    assert!(stdout.contains("\"changelog_required\":true"), "stdout: {stdout}");
+    assert!(stdout.contains("\"changelog_changed\":true"), "stdout: {stdout}");
+
+    fs::remove_dir_all(&root).expect("temp dir must be removed");
+}

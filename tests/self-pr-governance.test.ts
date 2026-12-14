@@ -20,7 +20,7 @@ test("controller PR governance reuses shared validators and blocks merge on fail
     /ref: \$\{\{ inputs\.dev_head_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/
   );
   assert.match(job, /Validate PR change record\n\s+if: github\.event_name == 'pull_request'/);
-  assert.match(job, /node scripts\/validate-change-record\.ts/);
+  assert.match(job, /aw-engine" validate-change-record/);
   assert.ok(job.includes("PR_BODY: ${{ github.event.pull_request.body"));
   assert.ok(job.includes("AW_REQUIRE_PR_BODY: ${{ github.event_name =="));
   assert.match(job, /node scripts\/validate-engineering-language\.ts/);
