@@ -48,7 +48,8 @@
       "**/*.yml",
       "**/*.yaml",
       "scripts/resolve-runtime-versions.mjs",
-      "tests/kit/**/*.mjs"
+      "tests/kit/**/*.mjs",
+      "!rust-engine/target"
     ],
     "ignoreUnknown": true
   }

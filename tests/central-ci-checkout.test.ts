@@ -94,10 +94,9 @@ test("controller dev dependency drift gate runs trusted main policy before candi
     BASE_SHA: "${{ inputs.dev_base_sha }}",
     MERGE_SHA: "${{ inputs.dev_merge_sha }}",
   });
-  assert.match(gate.run ?? "", /npm ci --ignore-scripts/);
   assert.match(
     gate.run ?? "",
-    /node scripts\/validate-dependency-drift\.ts local "\$GITHUB_REPOSITORY" dev "\$BASE_SHA" "\$MERGE_SHA" "\$GITHUB_WORKSPACE"/
+    /aw-engine" validate-dependency-drift local "\$GITHUB_REPOSITORY" dev "\$BASE_SHA" "\$MERGE_SHA" "\$GITHUB_WORKSPACE"/
   );
   assert.equal(cleanup.if, checkout.if);
   assert.equal(cleanup.run, "rm -rf runtime-control");

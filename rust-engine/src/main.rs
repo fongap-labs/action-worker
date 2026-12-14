@@ -1,8 +1,9 @@
+use base64::Engine;
 use std::collections::BTreeSet;
 use std::fs::{read_to_string, write, OpenOptions};
 use std::io::Write;
 use std::process::{Command, ExitCode};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aw_engine::{
     artifact_manifest::{artifact_manifest, verify_artifact},
@@ -10,13 +11,17 @@ use aw_engine::{
     ci_contract_compatibility::{scan, ReadJson},
     ci_event_normalizer::{normalize_ci_event, output_lines},
     config_naming_validator::{external_policy, should_scan, validate_config_text},
+    dependency_gate::{
+        compare_dependency_trees, dependency_gate_failure_message, parse_dependency_policy,
+        Blob, DependencyPolicy, GateErrorKind, Tree,
+    },
     is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
     runtime_version_resolver::resolve_runtime_versions,
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -446,6 +451,427 @@ fn validate_config_naming_command(
     Ok(true)
 }
 
+fn utc_today() -> Result<String, String> {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("System clock is unavailable: {error}"))?
+        .as_secs() as i64;
+    let days = seconds.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year += 1;
+    }
+    Ok(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn load_dependency_policy(root: Option<&str>) -> Result<DependencyPolicy, String> {
+    let path = std::env::var("AW_DEPENDENCY_POLICY").unwrap_or_else(|_| "policies/dependency-versions.json".to_string());
+    let path = match root {
+        Some(root) if std::path::Path::new(&path).is_relative() => std::path::Path::new(root).join(&path),
+        _ => std::path::PathBuf::from(path),
+    };
+    let raw = read_to_string(&path).map_err(|_| "Dependency policy is unavailable.".to_string())?;
+    let value: Value = serde_json::from_str(&raw).map_err(|_| "Dependency policy is invalid.".to_string())?;
+    parse_dependency_policy(&value, "fongap-labs")
+}
+
+fn is_full_sha_lower(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn git_raw(root: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|_| "Unable to run git.".to_string())?;
+    if !output.status.success() {
+        return Err("git command failed.".to_string());
+    }
+    Ok(output.stdout)
+}
+
+fn local_tree(root: &str, sha: &str) -> Result<Tree, String> {
+    let raw = git_raw(root, &["ls-tree", "-r", "-z", sha])?;
+    let text = String::from_utf8(raw).map_err(|_| "Git output is not UTF-8.".to_string())?;
+    let mut tree = Tree::new();
+    for record in text.split('\0') {
+        if record.is_empty() {
+            continue;
+        }
+        let (meta, path) = record
+            .split_once('\t')
+            .ok_or("Invalid Git dependency tree entry.".to_string())?;
+        if path.is_empty() {
+            return Err("Invalid Git dependency tree entry.".to_string());
+        }
+        let mut fields = meta.split_whitespace();
+        let mode = fields.next().unwrap_or("");
+        let kind = fields.next().unwrap_or("");
+        let blob_sha = fields.next().unwrap_or("");
+        if fields.next().is_some() || !aw_engine::dependency_gate::is_manifest(path) {
+            continue;
+        }
+        if kind != "blob" || !matches!(mode, "100644" | "100755") || !is_full_sha_lower(blob_sha) {
+            return Err("Dependency manifest is not a regular Git blob.".to_string());
+        }
+        tree.insert(
+            path.to_string(),
+            Blob {
+                sha: blob_sha.to_string(),
+                size: None,
+            },
+        );
+    }
+    Ok(tree)
+}
+
+fn local_blob(root: &str, blob: &Blob) -> Result<String, String> {
+    if let Some(size) = blob.size {
+        if size > 262_144 {
+            return Err("Dependency manifest exceeds the scan bound.".to_string());
+        }
+    }
+    let raw = git_raw(root, &["cat-file", "blob", &blob.sha])?;
+    if raw.len() > 262_144 {
+        return Err("Dependency manifest exceeds the scan bound.".to_string());
+    }
+    String::from_utf8(raw).map_err(|_| "Dependency manifest is not UTF-8.".to_string())
+}
+
+#[derive(Debug)]
+struct ApiFailure {
+    status: u16,
+    kind: &'static str,
+}
+
+struct DependencyReader {
+    token: String,
+    api_url: String,
+}
+
+impl DependencyReader {
+    fn new() -> Result<Self, GateErrorKind> {
+        let token = std::env::var("AW_DEPENDENCY_GATE_READ_TOKEN").unwrap_or_default();
+        if token.is_empty() {
+            return Err(GateErrorKind::Authorization);
+        }
+        Ok(Self {
+            token,
+            api_url: std::env::var("GITHUB_API_URL").unwrap_or_else(|_| "https://api.github.com".to_string()),
+        })
+    }
+
+    fn get(&self, path: &str, is_optional: bool) -> Result<Option<Value>, ApiFailure> {
+        let url = format!("{}/{path}", self.api_url.trim_end_matches('/'));
+        let output = Command::new("curl")
+            .args([
+                "-sS",
+                "-w",
+                "\n%{http_code}",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-H",
+                &format!("Authorization: Bearer {}", self.token),
+                "-H",
+                "X-GitHub-Api-Version: 2022-11-28",
+                "-H",
+                "User-Agent: fongap-labs-dependency-gate",
+                &url,
+            ])
+            .output()
+            .map_err(|_| ApiFailure { status: 0, kind: "http" })?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let (body, status) = text
+            .rsplit_once('\n')
+            .ok_or(ApiFailure { status: 0, kind: "http" })?;
+        let status: u16 = status.trim().parse().map_err(|_| ApiFailure { status: 0, kind: "http" })?;
+        if status == 404 && is_optional {
+            return Ok(None);
+        }
+        if !(200..300).contains(&status) {
+            let kind = if status == 429 {
+                "secondary-rate-limit"
+            } else if status == 403 {
+                "permission"
+            } else {
+                "http"
+            };
+            return Err(ApiFailure { status, kind });
+        }
+        let value: Value = serde_json::from_str(body).map_err(|_| ApiFailure { status, kind: "http" })?;
+        Ok(Some(value))
+    }
+}
+
+fn json_string(value: Option<&Value>, key: &str) -> String {
+    value
+        .and_then(Value::as_object)
+        .and_then(|fields| fields.get(key))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn is_reserved_source_ref(reference: &str) -> bool {
+    matches!(reference, "main" | "dev" | "next" | "aw-transfer" | "gh-readonly-queue")
+        || reference.starts_with("aw-transfer/")
+        || reference.starts_with("gh-readonly-queue/")
+}
+
+fn governed_direction(pull: &Value, branch: &str) -> bool {
+    let base = pull.as_object().and_then(|fields| fields.get("base"));
+    let head = pull.as_object().and_then(|fields| fields.get("head"));
+    let base_ref = json_string(base, "ref");
+    let head_ref = json_string(head, "ref");
+    !base_ref.is_empty()
+        && base_ref == branch
+        && !head_ref.is_empty()
+        && !is_reserved_source_ref(&head_ref)
+}
+
+fn read_pr_scope(
+    reader: &DependencyReader,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    branch: &str,
+) -> Result<Option<(String, String)>, GateErrorKind> {
+    let path = format!("repos/{repository}/pulls/{pr_number}");
+    let pull = reader
+        .get(&path, false)
+        .map_err(|failure| GateErrorKind::Api { status: failure.status, kind: failure.kind })?
+        .ok_or(GateErrorKind::Incomplete)?;
+    let state = pull.as_object().and_then(|fields| fields.get("state")).and_then(Value::as_str).unwrap_or("");
+    let head = pull.as_object().and_then(|fields| fields.get("head"));
+    let base = pull.as_object().and_then(|fields| fields.get("base"));
+    let base_repo = base
+        .and_then(|value| value.get("repo"))
+        .map(|repo| json_string(Some(repo), "full_name"))
+        .unwrap_or_default();
+    let head_repo = head
+        .and_then(|value| value.get("repo"))
+        .map(|repo| json_string(Some(repo), "full_name"))
+        .unwrap_or_default();
+    if state != "open"
+        || !governed_direction(&pull, branch)
+        || json_string(head, "sha") != head_sha
+        || base_repo != repository
+        || (branch != "main" && head_repo != repository)
+    {
+        return Err(GateErrorKind::Incomplete);
+    }
+    let branch_path = format!("repos/{repository}/branches/{branch}");
+    let branch_value = reader
+        .get(&branch_path, false)
+        .map_err(|failure| GateErrorKind::Api { status: failure.status, kind: failure.kind })?
+        .ok_or(GateErrorKind::Incomplete)?;
+    let base_sha = branch_value
+        .as_object()
+        .and_then(|fields| fields.get("commit"))
+        .map(|commit| json_string(Some(commit), "sha"))
+        .unwrap_or_default();
+    if !is_full_sha_lower(&base_sha) {
+        return Ok(None);
+    }
+    let merge_ref_path = format!("repos/{repository}/git/ref/pull/{pr_number}/merge");
+    let merge_ref = reader
+        .get(&merge_ref_path, true)
+        .map_err(|failure| GateErrorKind::Api { status: failure.status, kind: failure.kind })?;
+    let merge_sha = merge_ref
+        .as_ref()
+        .and_then(|value| value.as_object())
+        .and_then(|fields| fields.get("object"))
+        .map(|object| json_string(Some(object), "sha"))
+        .unwrap_or_default();
+    if !is_full_sha_lower(&merge_sha) {
+        return Ok(None);
+    }
+    let commit_path = format!("repos/{repository}/git/commits/{merge_sha}");
+    let merge = reader
+        .get(&commit_path, true)
+        .map_err(|failure| GateErrorKind::Api { status: failure.status, kind: failure.kind })?;
+    let Some(merge) = merge else { return Ok(None) };
+    let parents = merge
+        .as_object()
+        .and_then(|fields| fields.get("parents"))
+        .and_then(Value::as_array);
+    let valid = json_string(Some(&merge), "sha") == merge_sha
+        && parents.map(Vec::len) == Some(2)
+        && parents
+            .and_then(|items| items.first())
+            .map(|parent| json_string(Some(parent), "sha"))
+            == Some(base_sha.clone())
+        && parents
+            .and_then(|items| items.get(1))
+            .map(|parent| json_string(Some(parent), "sha"))
+            == Some(head_sha.to_string());
+    if !valid {
+        return Ok(None);
+    }
+    Ok(Some((base_sha, merge_sha)))
+}
+
+fn api_tree(reader: &DependencyReader, repository: &str, sha: &str) -> Result<Tree, GateErrorKind> {
+    let commit = reader
+        .get(&format!("repos/{repository}/git/commits/{sha}"), false)
+        .map_err(|failure| GateErrorKind::Api { status: failure.status, kind: failure.kind })?
+        .ok_or(GateErrorKind::Incomplete)?;
+    let tree_sha = commit
+        .as_object()
+        .and_then(|fields| fields.get("tree"))
+        .map(|tree| json_string(Some(tree), "sha"))
+        .unwrap_or_default();
+    if !is_full_sha_lower(&tree_sha) {
+        return Err(GateErrorKind::Incomplete);
+    }
+    let tree = reader
+        .get(&format!("repos/{repository}/git/trees/{tree_sha}?recursive=1"), false)
+        .map_err(|failure| GateErrorKind::Api { status: failure.status, kind: failure.kind })?
+        .ok_or(GateErrorKind::Incomplete)?;
+    if tree.as_object().and_then(|fields| fields.get("truncated")).and_then(Value::as_bool) != Some(false) {
+        return Err(GateErrorKind::Incomplete);
+    }
+    let mut result = Tree::new();
+    for entry in tree
+        .as_object()
+        .and_then(|fields| fields.get("tree"))
+        .and_then(Value::as_array)
+        .ok_or(GateErrorKind::Incomplete)?
+    {
+        let path = json_string(Some(entry), "path");
+        if path.is_empty() || !aw_engine::dependency_gate::is_manifest(&path) {
+            continue;
+        }
+        let mode = json_string(Some(entry), "mode");
+        let sha = json_string(Some(entry), "sha");
+        let size = entry
+            .as_object()
+            .and_then(|fields| fields.get("size"))
+            .and_then(Value::as_u64)
+            .ok_or(GateErrorKind::Invalid)?;
+        if result.contains_key(&path)
+            || json_string(Some(entry), "type") != "blob"
+            || !matches!(mode.as_str(), "100644" | "100755")
+            || !is_full_sha_lower(&sha)
+        {
+            return Err(GateErrorKind::Invalid);
+        }
+        result.insert(path, Blob { sha, size: Some(size) });
+    }
+    Ok(result)
+}
+
+fn api_blob(reader: &DependencyReader, repository: &str, blob: &Blob) -> Result<String, GateErrorKind> {
+    let size = blob.size.ok_or(GateErrorKind::Invalid)?;
+    if size > 262_144 {
+        return Err(GateErrorKind::Invalid);
+    }
+    let value = reader
+        .get(&format!("repos/{repository}/git/blobs/{}", blob.sha), false)
+        .map_err(|failure| GateErrorKind::Api { status: failure.status, kind: failure.kind })?
+        .ok_or(GateErrorKind::Incomplete)?;
+    let encoded = value
+        .as_object()
+        .and_then(|fields| fields.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect::<String>();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.as_bytes())
+        .map_err(|_| GateErrorKind::Invalid)?;
+    if bytes.len() as u64 != size {
+        return Err(GateErrorKind::Invalid);
+    }
+    String::from_utf8(bytes).map_err(|_| GateErrorKind::Invalid)
+}
+
+fn dependency_drift_command(args: &[String]) -> Result<(), GateErrorKind> {
+    let mode = &args[0];
+    let repository = &args[1];
+    let branch = &args[2];
+    let base = &args[3];
+    let head = &args[4];
+    let root = args.get(5).map(String::as_str).unwrap_or(".");
+    let (owner, name) = repository.split_once('/').unwrap_or(("", ""));
+    if owner != "fongap-labs"
+        || name.is_empty()
+        || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+        || !matches!(branch.as_str(), "main" | "dev" | "next")
+        || !is_full_sha_lower(head)
+        || !matches!(mode.as_str(), "local" | "pull")
+    {
+        return Err(GateErrorKind::Invalid);
+    }
+    let policy = load_dependency_policy(if mode == "local" { Some(root) } else { None })
+        .map_err(|_| GateErrorKind::Invalid)?;
+    let today = utc_today().map_err(|_| GateErrorKind::Other)?;
+
+    let (changed, introduced) = if mode == "local" {
+        if !is_full_sha_lower(base) || root.is_empty() {
+            return Err(GateErrorKind::Invalid);
+        }
+        compare_dependency_trees(
+            &policy,
+            repository,
+            branch,
+            &local_tree(root, base).map_err(|_| GateErrorKind::Invalid)?,
+            &local_tree(root, head).map_err(|_| GateErrorKind::Invalid)?,
+            |blob| local_blob(root, blob),
+            &today,
+        )
+        .map_err(|_| GateErrorKind::Invalid)?
+    } else {
+        let reader = DependencyReader::new()?;
+        let pr_number: u64 = base.parse().map_err(|_| GateErrorKind::Authorization)?;
+        if pr_number == 0 {
+            return Err(GateErrorKind::Authorization);
+        }
+        let scope = read_pr_scope(&reader, repository, pr_number, head, branch)?
+            .ok_or(GateErrorKind::Incomplete)?;
+        let result = {
+            let before = api_tree(&reader, repository, &scope.0)?;
+            let after = api_tree(&reader, repository, &scope.1)?;
+            compare_dependency_trees(
+                &policy,
+                repository,
+                branch,
+                &before,
+                &after,
+                |blob| api_blob(&reader, repository, blob).map_err(|_| "blob read failed".to_string()),
+                &today,
+            )
+            .map_err(|_| GateErrorKind::Invalid)?
+        };
+        let current = read_pr_scope(&reader, repository, pr_number, head, branch)?
+            .ok_or(GateErrorKind::Incomplete)?;
+        if current != scope {
+            return Err(GateErrorKind::Incomplete);
+        }
+        result
+    };
+
+    println!("{{\"mode\":\"{}\",\"changed\":{changed},\"introduced\":{introduced}}}", json_escape(&policy.mode));
+    if policy.mode == "ratchet" && introduced > 0 {
+        eprintln!("{}", dependency_gate_failure_message(GateErrorKind::Drift));
+        return Err(GateErrorKind::Drift);
+    }
+    Ok(())
+}
+
 fn runtime_versions(
     policy_path: &str,
     should_write_output: bool,
@@ -717,6 +1143,28 @@ fn run() -> ExitCode {
                 Err(error) => {
                     eprintln!("{error}");
                     ExitCode::from(64)
+                }
+            }
+        }
+        [command, mode, repository, branch, base, head] if command == "validate-dependency-drift" => {
+            let args = [mode.clone(), repository.clone(), branch.clone(), base.clone(), head.clone(), ".".to_string()];
+            match dependency_drift_command(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(kind) => {
+                    eprintln!("{}", dependency_gate_failure_message(kind));
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, mode, repository, branch, base, head, root]
+            if command == "validate-dependency-drift" =>
+        {
+            let args = [mode.clone(), repository.clone(), branch.clone(), base.clone(), head.clone(), root.clone()];
+            match dependency_drift_command(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(kind) => {
+                    eprintln!("{}", dependency_gate_failure_message(kind));
+                    ExitCode::from(1)
                 }
             }
         }

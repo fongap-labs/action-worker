@@ -17,6 +17,8 @@ pub mod ci_contract_compatibility;
 pub mod ci_event_normalizer;
 #[path = "config-naming-validator.rs"]
 pub mod config_naming_validator;
+#[path = "dependency-drift-gate.rs"]
+pub mod dependency_gate;
 #[path = "runtime-version-resolver.rs"]
 pub mod runtime_version_resolver;
 
