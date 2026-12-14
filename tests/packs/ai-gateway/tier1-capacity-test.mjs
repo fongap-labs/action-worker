@@ -23,7 +23,7 @@ import {
 } from '#target/src/reliability/tier1-state.ts';
 import { __resetSharedTier1CooldownsForTests, hydrateSharedTier1Cooldowns, shareLongTier1Cooldowns } from '#target/src/reliability/tier1-shared-cooldowns.ts';
 import { __resetTier1AffinityForTests, resolveTier1SessionId } from '#target/src/scheduler/tier1-affinity.ts';
-import { buildWranglerConfig, loadRuntimeConfig, preflight, validateGatewayRuntime } from '#target/scripts/github-deployment-config.mjs';
+import { buildWranglerConfig, loadRuntimeConfig, preflight, validateGatewayRuntime } from '#target/scripts/github-deployment-config.ts';
 import { pickTier1Candidate } from '#target/src/scheduler/tier1-scheduler.ts';
 
 const ACCESS_KEY = 'tier1-capacity-key';
