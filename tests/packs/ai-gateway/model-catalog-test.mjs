@@ -620,7 +620,7 @@ try {
   assert.equal(MODEL_STATUS_HISTORICAL_WINDOW_MS, 7 * DAY);
   assert.equal(storeHistoricalWindow, MODEL_STATUS_HISTORICAL_WINDOW_MS);
 
-  const recent = await queryRecentModelEvidence(env, MODEL_STATUS_RECENT_WINDOW_MS, nowMs);
+  const recent = await queryRecentModelEvidence(env, undefined, nowMs);
   assert.ok(recent.has('recent-23h'));
   assert.ok(!recent.has('recent-expired-25h'));
   assert.ok(!recent.has('historical-6d'));
