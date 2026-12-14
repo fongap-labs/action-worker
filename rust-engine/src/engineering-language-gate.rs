@@ -8,6 +8,8 @@
 
 use std::collections::BTreeSet;
 
+use serde_json::Value;
+
 use crate::change_record_validator::contains_han;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -582,6 +584,139 @@ pub fn documentation_language_violations(path: &str, content: &str) -> Vec<Strin
 }
 
 /// Mirrors `diffHeaderPath`.
+/// Mirrors `markdownLinkViolations`.
+pub fn markdown_link_violations(
+    source_path: &str,
+    content: &str,
+    tracked: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut text = String::new();
+    let mut is_in_fence = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            is_in_fence = !is_in_fence;
+            continue;
+        }
+        if !is_in_fence {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let mut clean = String::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("<!--") {
+        clean.push_str(&rest[..start]);
+        rest = &rest[start + 4..];
+        if let Some(end) = rest.find("-->") {
+            rest = &rest[end + 3..];
+        } else {
+            break;
+        }
+    }
+    clean.push_str(rest);
+    let clean = clean;
+
+    let mut targets = Vec::new();
+    let bytes = clean.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'[' {
+            if let Some(close) = clean[index..].find(']') {
+                let label_end = index + close;
+                if label_end + 1 < bytes.len() && bytes[label_end + 1] == b'(' {
+                    if let Some(open_paren_end) = clean[label_end + 2..].find(')') {
+                        let target = clean[label_end + 2..label_end + 2 + open_paren_end].trim();
+                        let target = target
+                            .strip_prefix('<')
+                            .and_then(|value| value.strip_suffix('>'))
+                            .unwrap_or(target.split_whitespace().next().unwrap_or(target));
+                        if !target.is_empty() {
+                            targets.push(target.to_string());
+                        }
+                        index = label_end + 2 + open_paren_end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        if bytes[index] == b'`' {
+            if let Some(end) = clean[index + 1..].find('`') {
+                index = index + 1 + end + 1;
+                continue;
+            }
+        }
+        index += 1;
+    }
+
+    let base = source_path.rsplit_once('/').map(|(prefix, _)| prefix).unwrap_or("");
+    let mut failures = Vec::new();
+    for target in targets {
+        if target.starts_with("http://")
+            || target.starts_with("https://")
+            || target.starts_with("mailto:")
+            || target.starts_with('#')
+        {
+            continue;
+        }
+        let relative = if target.starts_with('/') {
+            target.trim_start_matches('/').to_string()
+        } else if base.is_empty() {
+            target.clone()
+        } else {
+            format!("{base}/{target}")
+        };
+        let mut normalized: Vec<&str> = Vec::new();
+        for part in relative.split('/') {
+            if part == ".." {
+                normalized.pop();
+            } else if !part.is_empty() && part != "." {
+                normalized.push(part);
+            }
+        }
+        let resolved = normalized.join("/");
+        if !tracked.contains(&resolved) {
+            failures.push(format!(
+                "{source_path}: broken relative Markdown link: {target}."
+            ));
+        }
+    }
+    failures
+}
+
+/// Mirrors `validateLocalizationValues`.
+pub fn validate_localization_values(
+    path: &str,
+    content: &str,
+    route: &LocaleRoute,
+) -> Vec<String> {
+    let values: Vec<String> = match serde_json::from_str::<Value>(content) {
+        Ok(Value::Object(fields)) => fields
+            .values()
+            .filter_map(|value| value.as_str().map(str::to_string))
+            .collect(),
+        _ => {
+            return vec![format!(
+                "Localization resource is invalid or uses an unsupported format: {path}."
+            )]
+        }
+    };
+    let expected = if route.locale == "zh-CN" { "cmn" } else { "eng" };
+    let mut failures = Vec::new();
+    for (index, value) in values.iter().enumerate() {
+        if let Some(lang) = detect_language(value) {
+            if lang != expected {
+                failures.push(format!(
+                    "Localization string {} must use {}; detected {lang}.",
+                    index + 1,
+                    route.locale
+                ));
+            }
+        }
+    }
+    failures
+}
+
 fn unquote_git_path(quoted: &str) -> String {
     let inner = &quoted[1..quoted.len() - 1];
     let mut bytes: Vec<u8> = Vec::new();
