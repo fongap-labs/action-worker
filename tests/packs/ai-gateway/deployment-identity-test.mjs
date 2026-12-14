@@ -12,7 +12,7 @@ import {
   guardedRollbackTarget,
   parseActiveDeployment,
   recordPublishedDeployment,
-} from '#target/scripts/deployment-recovery.mjs';
+} from '#target/scripts/deployment-recovery.ts';
 import { resolveBuildSha } from '#target/src/observability/diagnostic-endpoints.ts';
 
 const assertPublicReadinessRequests = (requests) => {

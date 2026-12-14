@@ -3,6 +3,18 @@
 
 ## [Unreleased]
 
+- 修复: 保持配置预检负向测试聚焦 provider 凭据缺失，而不被中心密钥前置校验遮蔽。
+
+- 修复: 使用满足最小长度要求的虚构中心密钥验证 Gateway 部署预检。
+
+- 修复: 补齐 AI Gateway 部署预检测试密钥，并更新最后的部署恢复 TypeScript 路径断言。
+
+- 修复: 同步 AI Gateway 中央部署契约断言到 TypeScript 脚本路径，并为私有中心密钥预检提供有效测试夹具。
+
+- 修复: 完成 AI Gateway 中央功能测试中的部署和配置脚本 TypeScript 路径同步。
+
+- 修复: 补齐 AI Gateway 中央测试包的私有中心工具路径和 TypeScript 测试入口契约。
+
 - 修复: 中央 AI Gateway 测试包同步最终 Rust/WASM 与 TypeScript 架构，更新工具路径并移除依赖已退役模块的测试。
 
 - 修复: ai-gateway 中央测试包同时兼容迁移前后的目标修订；`#target` 导入在精确文件缺失时按同路径另一源码扩展名解析。

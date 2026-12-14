@@ -1,7 +1,7 @@
 
 import { targetRoot as root } from '#kit/target.mjs';
 import { buildDeploymentSummary, buildRuntimeFromEnv, buildWranglerConfig, collectSecretsFromEnv, collectVarsFromEnv, loadRuntimeConfig, normalizeNodeConfigJsonText, normalizeRuntimeConfig, preflight, validateGatewayRuntime, withStaleNodeSecretsRemoved } from '#target/scripts/github-deployment-config.ts';
-import { MANAGED_SECRET_PATTERN, MANAGED_VAR_PATTERN, MAX_SHARD_NUMBER, assertNodesArray, assertSecretsObject, buildPlan } from '#target/scripts/node-config-shards.mjs';
+import { MANAGED_SECRET_PATTERN, MANAGED_VAR_PATTERN, MAX_SHARD_NUMBER, assertNodesArray, assertSecretsObject, buildPlan } from '#target/scripts/node-config-shards.ts';
 import { getModelsConfigDiagnostics } from '#target/src/config/models.ts';
 import { SECRET_SHARD_PATTERN, TIER_SHARD_PATTERN, collectShards, loadExecutionConfig, loadGatewayConfig } from '#target/src/config/nodes.ts';
 import { getPoliciesConfigDiagnostics, loadPoliciesConfig } from '#target/src/config/policies.ts';
@@ -759,9 +759,9 @@ try {
       secrets: {
         AIG_ACCESS_KEY_AIR: 'gateway-key',
         AIG_TIER1_CREDENTIALS_01: { 'node-a': 'upstream-key' },
-        AIG_INFERENCE_AUTH_KEY: 'test-inference-auth-key-0123456789',
-        AIG_PERCEPTION_AUTH_KEY: 'test-perception-auth-key-0123456789',
-        AIG_GENERATION_AUTH_KEY: 'test-generation-auth-key-0123456789',
+        AIG_GENERATION_AUTH_KEY: 'generation-test-key-0123456789abcdef',
+        AIG_INFERENCE_AUTH_KEY: 'inference-test-key-0123456789abcdef',
+        AIG_PERCEPTION_AUTH_KEY: 'perception-test-key-0123456789abcdef',
       },
     };
   }
@@ -778,16 +778,13 @@ try {
     /credentials belong in secrets/,
   );
   assert.throws(
-    () =>
-      normalizeRuntimeConfig({
-        vars: fixture().vars,
-        secrets: {
-          AIG_ACCESS_KEY_AIR: 'x',
-          AIG_INFERENCE_AUTH_KEY: 'test-inference-auth-key-0123456789',
-          AIG_PERCEPTION_AUTH_KEY: 'test-perception-auth-key-0123456789',
-          AIG_GENERATION_AUTH_KEY: 'test-generation-auth-key-0123456789',
-        },
-      }),
+    () => normalizeRuntimeConfig({ vars: fixture().vars,
+          secrets: {
+            AIG_ACCESS_KEY_AIR: 'x',
+            AIG_INFERENCE_AUTH_KEY: fixture().secrets.AIG_INFERENCE_AUTH_KEY,
+            AIG_PERCEPTION_AUTH_KEY: fixture().secrets.AIG_PERCEPTION_AUTH_KEY,
+            AIG_GENERATION_AUTH_KEY: fixture().secrets.AIG_GENERATION_AUTH_KEY,
+          } }),
     /TIER\[12\]_CREDENTIALS|TIER[12]_CREDENTIALS/,
   );
   assert.throws(
@@ -839,9 +836,9 @@ try {
       AIG_ACCESS_MODELS_AIR: 'code-pro',
       AIG_DIAGNOSTICS_GROUPS: 'AIR',
       AIG_TIER1_CREDENTIALS_01: JSON.stringify({ 'node-a': 'upstream-key' }),
-      AIG_INFERENCE_AUTH_KEY: 'test-inference-auth-key-0123456789',
-      AIG_PERCEPTION_AUTH_KEY: 'test-perception-auth-key-0123456789',
-      AIG_GENERATION_AUTH_KEY: 'test-generation-auth-key-0123456789',
+      AIG_GENERATION_AUTH_KEY: 'generation-test-key-0123456789abcdef',
+      AIG_INFERENCE_AUTH_KEY: 'inference-test-key-0123456789abcdef',
+      AIG_PERCEPTION_AUTH_KEY: 'perception-test-key-0123456789abcdef',
     };
   }
 

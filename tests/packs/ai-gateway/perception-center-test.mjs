@@ -12,7 +12,7 @@ import {
 import {
   __resetTier1StateForTests,
 } from "#target/src/reliability/tier1-state.ts";
-import { buildPrivateCenterConfig, verifyPrivateCenterSecretNames } from "#target/scripts/private-center-config.mjs";
+import { buildPrivateCenterConfig, verifyPrivateCenterSecretNames } from "#target/scripts/private-center-config.ts";
 
 const ACCESS_KEY = "perception-test-access-key";
 const PERCEPTION_KEY = "perception-center-private-auth-key-0123456789";
