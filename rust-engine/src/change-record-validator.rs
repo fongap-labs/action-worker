@@ -1,7 +1,6 @@
 //! Pure Rust implementation of the change-record validators.
 //!
-//! The TypeScript `scripts/validate-change-record.ts` remains the authority
-//! until production call sites are switched to this engine. The recorded
+//! Production call sites are switched to this engine. The recorded TypeScript
 //! corpus proves this module emits the same verdicts and messages.
 
 pub fn contains_han(text: &str) -> bool {

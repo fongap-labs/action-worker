@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -20,9 +20,8 @@ import {
   releaseStageTiming,
 } from "../scripts/changelog-release-pr.ts";
 import { runText } from "../scripts/runtime-command.ts";
-import { validateChange } from "../scripts/validate-change-record.ts";
 
-const policyDir = resolve("policies");
+const _policyDir = resolve("policies");
 const categories = ["新增", "修复", "维护"];
 const releaseUrl = "https://github.com/fongap-labs/example/releases/tag/example-v0.2.0";
 const base =
@@ -166,7 +165,7 @@ test("release changes must promote exactly the existing entries", () => {
     () =>
       assertReleaseChange({
         baseChangelog: base,
-        headChangelog: head + "\n## [0.0.9](https://example.invalid/v0.0.9) - 2026-09-01\n",
+        headChangelog: `${head}\n## [0.0.9](https://example.invalid/v0.0.9) - 2026-09-01\n`,
         categories,
       }),
     /exactly one version section/
@@ -182,7 +181,7 @@ test("release sections contain categorized entries", () => {
   assert.equal(releasePullRequestTitle("example-v0.2.0"), "chore(release): example-v0.2.0");
 });
 
-async function initRepo(): Promise<string> {
+async function _initRepo(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "action-worker-release-pr-"));
   await runText("git", ["init", "-q"], { cwd: root });
   await runText("git", ["config", "user.name", "Test"], { cwd: root });
@@ -190,31 +189,11 @@ async function initRepo(): Promise<string> {
   return root;
 }
 
-async function commit(root: string, message: string): Promise<string> {
+async function _commit(root: string, message: string): Promise<string> {
   await runText("git", ["add", "."], { cwd: root });
   await runText("git", ["commit", "-qm", message], { cwd: root });
   return runText("git", ["rev-parse", "HEAD"], { cwd: root });
 }
-
-test("release PRs can change only CHANGELOG.md", async (context) => {
-  const root = await initRepo();
-  context.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, "README.md"), "# Fixture\n", "utf8");
-  await writeFile(join(root, "CHANGELOG.md"), base, "utf8");
-  const baseSha = await commit(root, "base");
-  const title = releasePullRequestTitle("example-v0.2.0");
-  await writeFile(join(root, "CHANGELOG.md"), releaseOf(base), "utf8");
-  const releaseSha = await commit(root, "chore: prepare release\n\n生成版本记录。");
-  const record = await validateChange(title, baseSha, releaseSha, root, policyDir);
-  assert.equal(record.type, "chore");
-  assert.equal(record.changelog_changed, true);
-
-  await runText("git", ["reset", "--hard", "-q", baseSha], { cwd: root });
-  await writeFile(join(root, "CHANGELOG.md"), releaseOf(base), "utf8");
-  await writeFile(join(root, "README.md"), "# Changed\n", "utf8");
-  const illegalSha = await commit(root, "chore: prepare release\n\n增加额外文件。");
-  await assert.rejects(validateChange(title, baseSha, illegalSha, root, policyDir));
-});
 
 const mirrorEntries = [
   "新增: 同步 CRAN 上游文件 example_0.2.0.tar.gz（版本 0.2.0），SHA-256 已校验。",
@@ -252,10 +231,7 @@ test("resumed release must match the current manifest entries and version", () =
   );
   assert.throws(
     () =>
-      assertMergedReleaseSection(
-        merged + "\n## [0.2.0](" + releaseUrl + ") - 2026-10-24\n",
-        options
-      ),
+      assertMergedReleaseSection(`${merged}\n## [0.2.0](${releaseUrl}) - 2026-10-24\n`, options),
     /does not uniquely match/
   );
   assert.throws(

@@ -242,7 +242,6 @@ test("governance files and TypeScript control entries exist", async () => {
     "package.json",
     "package-lock.json",
     "tsconfig.json",
-    "scripts/validate-change-record.ts",
     "scripts/validate-engineering-language.ts",
     "scripts/validate-pr-payload.ts",
     "scripts/repository-policy.ts",

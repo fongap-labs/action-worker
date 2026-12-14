@@ -153,7 +153,7 @@ change_type = feat / fix / docs / style / refactor / perf /
 attributes  = breaking / security / migration
 ```
 
-`validate-change-record.ts` 根据 PR 标题与 CHANGELOG 构建并校验该记录。
+Rust 治理引擎的 `validate-change-record` 命令根据 PR 标题与 CHANGELOG 构建并校验该记录。
 
 `detect-pr-context.ts` 随后基于以下证据构建技术上下文：
 

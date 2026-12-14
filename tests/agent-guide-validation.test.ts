@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { commonAgentRules } from "../scripts/generate-agent-guide.ts";
 
 test("downstream agent-guide validation reads the complete central policy", async () => {
-  const validator = await readFile("scripts/validate-change-record.ts", "utf8");
+  const validator = await readFile("rust-engine/src/change-record-gate.rs", "utf8");
   const policy = await readFile("docs/AGENT_POLICY.md", "utf8");
-  assert.match(validator, /new URL\("\.\.\/docs\/AGENT_POLICY\.md", import\.meta\.url\)/);
-  assert.doesNotMatch(validator, /new URL\("\.\.\/AGENTS\.md", import\.meta\.url\)/);
+  assert.match(validator, /docs\/AGENT_POLICY\.md/);
+  assert.doesNotMatch(validator, /docs\/AGENTS\.md/);
   assert.ok(commonAgentRules(policy).length > 0);
 });

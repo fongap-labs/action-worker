@@ -1,4 +1,127 @@
 {
+  "attributions": [
+    {
+      "label": "clean",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Human Author",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。",
+      "authorized": false,
+      "ok": null
+    },
+    {
+      "label": "ai-author",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Claude",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。",
+      "authorized": false,
+      "error": "::error::Commit hygiene check failed: commit 0dd2d18 author or committer names an AI agent or model: Claude. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "ai-email",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Human",
+        "email": "codex@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。",
+      "authorized": false,
+      "error": "::error::Commit hygiene check failed: commit b198c93 author or committer names an AI agent or model: codex. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "ai-trailer",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Human",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。\n\nCo-authored-by: Copilot",
+      "authorized": false,
+      "error": "::error::Commit hygiene check failed: commit 730fb95 trailer Co-authored-by names an AI agent or model: Copilot. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "human-trailer",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Human",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。\n\nCo-authored-by: Jane Doe",
+      "authorized": false,
+      "ok": null
+    },
+    {
+      "label": "generated-with",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Human",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。\n\nGenerated with Codex",
+      "authorized": false,
+      "error": "::error::Commit hygiene check failed: commit a142b0b has an attribution line: Generated with Codex. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "allowed-in-title",
+      "title": "feat: add Claude support",
+      "author": {
+        "name": "Human",
+        "email": "human@localhost"
+      },
+      "message": "feat: add Claude support\n\n新增 Claude 支持。",
+      "authorized": false,
+      "ok": null
+    },
+    {
+      "label": "title-attribution-line",
+      "title": "Generated with Codex: add support",
+      "author": {
+        "name": "Human",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。",
+      "authorized": false,
+      "error": "::error::Commit hygiene check failed: PR title is an attribution line: Generated with Codex: add support. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "identity-only-prose",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Human",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n使用 Cursor 编辑器。",
+      "authorized": false,
+      "ok": null
+    },
+    {
+      "label": "identity-only-author",
+      "title": "chore: clarify setup",
+      "author": {
+        "name": "Cursor",
+        "email": "human@localhost"
+      },
+      "message": "chore: clarify setup\n\n澄清设置。",
+      "authorized": false,
+      "error": "::error::Commit hygiene check failed: commit 262b863 author or committer names an AI agent or model: Cursor. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "english-body",
+      "title": "fix: reject invalid token",
+      "author": {
+        "name": "Human",
+        "email": "human@localhost"
+      },
+      "message": "fix: reject invalid token\n\nenglish only",
+      "authorized": true,
+      "error": "::error::Commit hygiene check failed: commit 140aa50 body must contain Chinese text. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    }
+  ],
   "helpers": {
     "entries": [
       {
@@ -126,7 +249,7 @@
       "noBaseChangelog": false,
       "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
       "commits": ["docs(engine): update guide\n\n更新文档。"],
-      "error": "::error::Commit hygiene check failed: commit 159cedf: Commit title must use feat/fix/chore and an English summary.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+      "error": "::error::Commit hygiene check failed: commit 9994b3c: Commit title must use feat/fix/chore and an English summary.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
     },
     {
       "label": "english-only-commit-body",
@@ -135,7 +258,7 @@
       "noBaseChangelog": false,
       "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
       "commits": ["feat(engine): add native runtime\n\nenglish only"],
-      "error": "::error::Commit hygiene check failed: commit 22dfa5e: Commit requires a blank line and a Chinese explanatory body.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+      "error": "::error::Commit hygiene check failed: commit c8e37ba: Commit requires a blank line and a Chinese explanatory body.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
     },
     {
       "label": "ai-agent-attribution",
@@ -144,7 +267,7 @@
       "noBaseChangelog": false,
       "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
       "commits": ["feat(engine): add native runtime\n\n实现原生运行时。\n\nCo-authored-by: Claude"],
-      "error": "::error::Commit hygiene check failed: commit b5beaf8 trailer Co-authored-by names an AI agent or model: Claude. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+      "error": "::error::Commit hygiene check failed: commit 2851653 trailer Co-authored-by names an AI agent or model: Claude. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
     },
     {
       "label": "breaking-with-attribute",
@@ -223,7 +346,7 @@
       "noBaseChangelog": false,
       "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
       "commits": ["feat(engine): add native runtime\n实现原生运行时。"],
-      "error": "::error::Commit hygiene check failed: commit a7aaadd: Commit requires a blank line and a Chinese explanatory body.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+      "error": "::error::Commit hygiene check failed: commit 0c50ae9: Commit requires a blank line and a Chinese explanatory body.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
     }
   ],
   "commit_messages": [
