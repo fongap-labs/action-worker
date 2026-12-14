@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   parseDistributionPolicy,
   selectArtifact,
+  selectEngineBinary,
   verifyDigest,
 } from "../scripts/fetch-engine-artifact.ts";
 
@@ -60,6 +61,15 @@ test("artifact selection requires exactly one trusted name", () => {
       ),
     /missing or ambiguous/
   );
+});
+
+test("engine binary selection accepts the Windows executable suffix", () => {
+  assert.equal(selectEngineBinary(["manifest.json", "aw-engine"], "aw-engine"), "aw-engine");
+  assert.equal(
+    selectEngineBinary(["manifest.json", "aw-engine.exe"], "aw-engine"),
+    "aw-engine.exe"
+  );
+  assert.equal(selectEngineBinary(["manifest.json"], "aw-engine"), undefined);
 });
 
 test("digest verification rejects tampered binaries, wrong versions and malformed manifests", () => {
