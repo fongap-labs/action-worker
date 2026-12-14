@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 同步 AI Gateway 中央部署契约断言到 TypeScript 脚本路径，并为私有中心密钥预检提供有效测试夹具。
+
 - 修复: 完成 AI Gateway 中央功能测试中的部署和配置脚本 TypeScript 路径同步。
 
 - 修复: 补齐 AI Gateway 中央测试包的私有中心工具路径和 TypeScript 测试入口契约。
