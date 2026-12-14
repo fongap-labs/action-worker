@@ -103,7 +103,7 @@ test('deployment validation remains project-owned while orchestration is central
   const pkg = JSON.parse(readFileSync(targetPath('package.json')));
   assert.match(pkg.scripts['validate:deploy'], /npm run typecheck/);
   assert.match(pkg.scripts['validate:deploy'], /npm run check:links/);
-  assert.match(pkg.scripts['check:deploy'], /cloudflare-wrangler\.mjs deploy --dry-run/);
+  assert.match(pkg.scripts['check:deploy'], /cloudflare-wrangler\.ts deploy --dry-run/);
 });
 
 test('recovery records an untagged Gateway via Cloudflare when the public route would return 401', () => {
