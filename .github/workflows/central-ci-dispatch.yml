@@ -975,6 +975,16 @@ jobs:
           repositories: ${{ steps.status_scope.outputs.repository_name }}
           permission-contents: read
 
+      - name: Install pinned Rust toolchain for diagnostics
+        if: always() && needs.prepare.outputs.target_branch == 'main'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build Rust governance engine for diagnostics
+        if: always() && needs.prepare.outputs.target_branch == 'main'
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Classify failed CI evidence
         if: >-
           always() && needs.prepare.outputs.target_branch == 'main' &&
@@ -988,7 +998,8 @@ jobs:
           CI_FAILURE_SOURCE_SHA: ${{ needs.prepare.outputs.head_sha }}
           CI_FAILURE_WORKFLOW_PATH: .github/workflows/central-ci-dispatch.yml
           CI_FAILURE_REPAIR_OPERATION: central_ci_retry
-        run: node scripts/diagnose-ci-failure.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" diagnose-ci-failure
 
       - name: Publish target status
         id: ci_publish

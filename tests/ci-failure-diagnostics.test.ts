@@ -181,7 +181,7 @@ test("the existing merge gate remains mandatory and diagnostics run only after a
   const workflow = await readFile(".github/workflows/validate-ci.yml", "utf8");
   assert.match(workflow, /- name: Aggregate merge gate/);
   assert.match(workflow, /- name: Classify failed steps\n\s+if: failure\(\)/);
-  assert.match(workflow, /run: node scripts\/diagnose-ci-failure\.ts/);
+  assert.match(workflow, /aw-engine" diagnose-ci-failure/);
   assert.match(workflow, /actions: read/);
   assert.doesNotMatch(workflow, /continue-on-error: true/);
 });
