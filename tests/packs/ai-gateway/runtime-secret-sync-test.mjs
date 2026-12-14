@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { targetPath } from '#kit/target.mjs';
+import { targetScript } from './target-scripts.mjs';
 
 const { synchronizeRuntimeSecrets } = await import(
-  pathToFileURL(targetPath('scripts/sync-runtime-secrets.ts')).href
+  pathToFileURL(targetScript('sync-runtime-secrets')).href
 );
 
 const workers = ['ai-gateway', 'ai-inference-center', 'ai-perception-center', 'ai-generation-center'];

@@ -55,6 +55,9 @@ const deployEnv = (extra) => ({
   AIG_TIER1_NODES_01: JSON.stringify([{ id: 'n1', provider: 'mock', base_url: 'https://n1.example.com/v1', models: { m: 'up' } }]),
   AIG_TIER1_CREDENTIALS_01: JSON.stringify({ n1: 'upstream-key' }),
   AIG_AFFINITY_KV_ID: 'kv-id',
+  AIG_INFERENCE_AUTH_KEY: 'test-inference-auth-key-0123456789',
+  AIG_PERCEPTION_AUTH_KEY: 'test-perception-auth-key-0123456789',
+  AIG_GENERATION_AUTH_KEY: 'test-generation-auth-key-0123456789',
   ...extra,
 });
 test('deployment preflight does not require a dedicated health secret', () => {

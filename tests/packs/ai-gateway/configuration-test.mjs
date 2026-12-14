@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { targetScript } from './target-scripts.mjs';
 
 try {
 
@@ -460,9 +460,7 @@ try {
 
 try {
 
-  const here = path.dirname(fileURLToPath(import.meta.url));
-
-  const cli = path.join(root, 'scripts', 'config-cli.mjs');
+  const cli = targetScript('config-cli');
   const cfg = (p) => path.join(root, 'config', p);
   function writeJSON(file, obj) {
     fs.writeFileSync(file, JSON.stringify(obj, null, 2));
@@ -761,6 +759,9 @@ try {
       secrets: {
         AIG_ACCESS_KEY_AIR: 'gateway-key',
         AIG_TIER1_CREDENTIALS_01: { 'node-a': 'upstream-key' },
+        AIG_INFERENCE_AUTH_KEY: 'test-inference-auth-key-0123456789',
+        AIG_PERCEPTION_AUTH_KEY: 'test-perception-auth-key-0123456789',
+        AIG_GENERATION_AUTH_KEY: 'test-generation-auth-key-0123456789',
       },
     };
   }
@@ -777,7 +778,16 @@ try {
     /credentials belong in secrets/,
   );
   assert.throws(
-    () => normalizeRuntimeConfig({ vars: fixture().vars, secrets: { AIG_ACCESS_KEY_AIR: 'x' } }),
+    () =>
+      normalizeRuntimeConfig({
+        vars: fixture().vars,
+        secrets: {
+          AIG_ACCESS_KEY_AIR: 'x',
+          AIG_INFERENCE_AUTH_KEY: 'test-inference-auth-key-0123456789',
+          AIG_PERCEPTION_AUTH_KEY: 'test-perception-auth-key-0123456789',
+          AIG_GENERATION_AUTH_KEY: 'test-generation-auth-key-0123456789',
+        },
+      }),
     /TIER\[12\]_CREDENTIALS|TIER[12]_CREDENTIALS/,
   );
   assert.throws(
@@ -829,6 +839,9 @@ try {
       AIG_ACCESS_MODELS_AIR: 'code-pro',
       AIG_DIAGNOSTICS_GROUPS: 'AIR',
       AIG_TIER1_CREDENTIALS_01: JSON.stringify({ 'node-a': 'upstream-key' }),
+      AIG_INFERENCE_AUTH_KEY: 'test-inference-auth-key-0123456789',
+      AIG_PERCEPTION_AUTH_KEY: 'test-perception-auth-key-0123456789',
+      AIG_GENERATION_AUTH_KEY: 'test-generation-auth-key-0123456789',
     };
   }
 
