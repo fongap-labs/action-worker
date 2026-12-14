@@ -110,14 +110,26 @@ def extension_only_source_renames(root: Path, base: str, head: str) -> set[Path]
         stdout=subprocess.PIPE,
     )
     renames: set[Path] = set()
+    removed: set[Path] = set()
+    added: set[Path] = set()
     for line in proc.stdout.splitlines():
-        fields = line.split("\t")
-        if len(fields) != 3 or not fields[0].startswith("R"):
-            continue
-        old_path, new_path = Path(fields[1]), Path(fields[2])
-        if old_path.suffix.lower() not in {".js", ".mjs"} or new_path.suffix.lower() != ".ts":
-            continue
-        if old_path.with_suffix("") == new_path.with_suffix(""):
+        fields = line.split("\\t")
+        if len(fields) == 3 and fields[0].startswith("R"):
+            old_path, new_path = Path(fields[1]), Path(fields[2])
+            if old_path.suffix.lower() in {".js", ".mjs"} and new_path.suffix.lower() == ".ts":
+                if old_path.with_suffix("") == new_path.with_suffix(""):
+                    renames.add(new_path)
+        elif len(fields) == 2 and fields[0] == "D":
+            old_path = Path(fields[1])
+            if old_path.suffix.lower() in {".js", ".mjs"}:
+                removed.add(old_path)
+        elif len(fields) == 2 and fields[0] == "A":
+            new_path = Path(fields[1])
+            if new_path.suffix.lower() == ".ts":
+                added.add(new_path)
+    for old_path in removed:
+        new_path = old_path.with_suffix(".ts")
+        if new_path in added:
             renames.add(new_path)
     return renames
 
