@@ -1,0 +1,259 @@
+{
+  "policy": {
+    "schema_version": 1,
+    "profiles": {
+      "control-standard": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "control",
+        "labels": ["ubuntu-24.04"],
+        "fallback_profiles": []
+      },
+      "control-self-hosted": {
+        "enabled": false,
+        "backend": "self-hosted",
+        "trust_domain": "control",
+        "labels": ["self-hosted", "linux", "aw-control"],
+        "fallback_profiles": ["control-standard"]
+      },
+      "linux-standard": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["ubuntu-24.04"],
+        "fallback_profiles": []
+      },
+      "windows-build": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["windows-latest"],
+        "fallback_profiles": []
+      },
+      "windows-chromium-build": {
+        "enabled": false,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["aw-chromium-build"],
+        "fallback_profiles": []
+      },
+      "trusted-deploy": {
+        "enabled": false,
+        "backend": "self-hosted",
+        "trust_domain": "privileged",
+        "labels": [],
+        "fallback_profiles": []
+      },
+      "production-deploy": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "privileged",
+        "labels": ["ubuntu-24.04"],
+        "fallback_profiles": []
+      },
+      "macos-build": {
+        "enabled": true,
+        "backend": "github-hosted",
+        "trust_domain": "sandbox",
+        "labels": ["macos-15"],
+        "fallback_profiles": []
+      }
+    }
+  },
+  "resolves": [
+    {
+      "name": "control-standard",
+      "ok": {
+        "name": "control-standard",
+        "profile": {
+          "enabled": true,
+          "backend": "github-hosted",
+          "trust_domain": "control",
+          "labels": ["ubuntu-24.04"],
+          "fallback_profiles": []
+        }
+      }
+    },
+    {
+      "name": "control-self-hosted",
+      "ok": {
+        "name": "control-standard",
+        "profile": {
+          "enabled": true,
+          "backend": "github-hosted",
+          "trust_domain": "control",
+          "labels": ["ubuntu-24.04"],
+          "fallback_profiles": []
+        }
+      }
+    },
+    {
+      "name": "linux-standard",
+      "ok": {
+        "name": "linux-standard",
+        "profile": {
+          "enabled": true,
+          "backend": "github-hosted",
+          "trust_domain": "sandbox",
+          "labels": ["ubuntu-24.04"],
+          "fallback_profiles": []
+        }
+      }
+    },
+    {
+      "name": "windows-build",
+      "ok": {
+        "name": "windows-build",
+        "profile": {
+          "enabled": true,
+          "backend": "github-hosted",
+          "trust_domain": "sandbox",
+          "labels": ["windows-latest"],
+          "fallback_profiles": []
+        }
+      }
+    },
+    {
+      "name": "trusted-deploy",
+      "error": "Runner profile has no enabled backend: trusted-deploy."
+    },
+    {
+      "name": "production-deploy",
+      "ok": {
+        "name": "production-deploy",
+        "profile": {
+          "enabled": true,
+          "backend": "github-hosted",
+          "trust_domain": "privileged",
+          "labels": ["ubuntu-24.04"],
+          "fallback_profiles": []
+        }
+      }
+    },
+    {
+      "name": "macos-build",
+      "ok": {
+        "name": "macos-build",
+        "profile": {
+          "enabled": true,
+          "backend": "github-hosted",
+          "trust_domain": "sandbox",
+          "labels": ["macos-15"],
+          "fallback_profiles": []
+        }
+      }
+    },
+    {
+      "name": "missing-profile",
+      "error": "Runner profile is not configured: missing-profile."
+    },
+    {
+      "name": "Invalid_Name",
+      "error": "Runner profile name is invalid: Invalid_Name."
+    }
+  ],
+  "invalid": [
+    {
+      "label": "empty-profiles",
+      "value": {
+        "schema_version": 1,
+        "profiles": {}
+      },
+      "error": "Runner Policy is invalid."
+    },
+    {
+      "label": "duplicate-labels",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "x-one": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["a", "a"],
+            "fallback_profiles": []
+          }
+        }
+      },
+      "error": "Runner profile labels: x-one must be a unique runner label array."
+    },
+    {
+      "label": "cross-domain-fallback",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "x-one": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["a"],
+            "fallback_profiles": ["x-two"]
+          },
+          "x-two": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "control",
+            "labels": ["b"],
+            "fallback_profiles": []
+          }
+        }
+      },
+      "error": "Runner fallback cannot cross trust domains: x-one -> x-two."
+    },
+    {
+      "label": "fallback-cycle",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "x-one": {
+            "enabled": false,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["a"],
+            "fallback_profiles": ["x-two"]
+          },
+          "x-two": {
+            "enabled": false,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["b"],
+            "fallback_profiles": ["x-one"]
+          }
+        }
+      },
+      "error": "Runner fallback cycle detected at profile: x-one."
+    },
+    {
+      "label": "missing-fallback",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "x-one": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": ["a"],
+            "fallback_profiles": ["x-none"]
+          }
+        }
+      },
+      "error": "Runner fallback profile does not exist: x-one -> x-none."
+    },
+    {
+      "label": "enabled-no-labels",
+      "value": {
+        "schema_version": 1,
+        "profiles": {
+          "x-one": {
+            "enabled": true,
+            "backend": "github-hosted",
+            "trust_domain": "sandbox",
+            "labels": [],
+            "fallback_profiles": []
+          }
+        }
+      },
+      "error": "Enabled runner profile has no labels: x-one."
+    }
+  ]
+}
