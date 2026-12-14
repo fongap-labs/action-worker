@@ -5,19 +5,23 @@ import {
   reconcileMisattributedMainStatuses,
 } from "../scripts/main-status-reconcile.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
+import { gateContextsForRole, loadGateContract } from "../scripts/governance-gate-contract.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const repository = "fongap-labs/ai-gateway";
 const controlRepository = "fongap-labs/action-worker";
 const mainSha = "a".repeat(40);
 const mergedHeadSha = "b".repeat(40);
 const runId = 43883134424;
+const stableBranch = branchNameForRole("stable");
+const stableContexts = gateContextsForRole(loadGateContract(), "stable");
 const badRunUrl = `https://github.com/${controlRepository}/actions/runs/${runId}`;
 const repairRunUrl = `https://github.com/${controlRepository}/actions/runs/999888`;
 
 function failingGateStatuses() {
   return attestFixtureStatuses(
     {
-      statuses: ["PR Governance", "validate-merge"].map((context) => ({
+      statuses: [stableContexts.pr_governance, stableContexts.merge_validation].map((context) => ({
         context,
         state: "failure",
         created_at: "2026-11-16T14:11:45Z",
@@ -34,7 +38,7 @@ function reversePr() {
   return {
     state: "closed",
     merged_at: null,
-    head: { ref: "main", sha: mainSha },
+    head: { ref: stableBranch, sha: mainSha },
     base: { ref: "fix/visual" },
     created_at: "2026-11-16T14:11:11Z",
     closed_at: "2026-11-16T14:11:54Z",
@@ -47,7 +51,7 @@ test("verified merged main is recovered only from a closed reverse PR and a fail
     async get(path: string): Promise<unknown> {
       paths.push(path);
       if (path === `repos/${repository}/commits/${mainSha}/status`) return failingGateStatuses();
-      if (path === `repos/${repository}/pulls?state=all&head=fongap-labs%3Amain&per_page=100`)
+      if (path === `repos/${repository}/pulls?state=all&head=${encodeURIComponent(`fongap-labs:${stableBranch}`)}&per_page=100`)
         return [reversePr()];
       if (path === `repos/${controlRepository}/actions/runs/${runId}`)
         return {
@@ -74,12 +78,12 @@ test("verified merged main is recovered only from a closed reverse PR and a fail
       published.push(request);
     }
   );
-  assert.deepEqual(repaired, ["PR Governance", "validate-merge"]);
+  assert.deepEqual(repaired, [stableContexts.pr_governance, stableContexts.merge_validation]);
   assert.deepEqual(
     published.map(({ context, state }) => ({ context, state })),
     [
-      { context: "PR Governance", state: "success" },
-      { context: "validate-merge", state: "success" },
+      { context: stableContexts.pr_governance, state: "success" },
+      { context: stableContexts.merge_validation, state: "success" },
     ]
   );
   assert.ok(published.every((item) => item.description.includes("N/A on main")));
@@ -128,7 +132,7 @@ test("never recovers an original PR head, unsigned failure, or unrelated reverse
       return {
         statuses: [
           {
-            context: "PR Governance",
+            context: stableContexts.pr_governance,
             state: "failure",
             description: "unsigned",
             target_url: badRunUrl,

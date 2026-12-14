@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { loadGateContract } from "../scripts/governance-gate-contract.ts";
+import { gateContextsForRole, loadGateContract } from "../scripts/governance-gate-contract.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import {
   isUnfinished,
   latestGovernanceStatus,
@@ -14,24 +15,27 @@ const control = "fongap-labs/action-worker";
 const repository = "fongap/example";
 const sha = "a".repeat(40);
 const ownRun = "https://github.com/fongap-labs/action-worker/actions/runs/40331028617";
+const gateContract = loadGateContract();
+const stableContexts = gateContextsForRole(gateContract, "stable");
+const developmentContexts = gateContextsForRole(gateContract, "development");
 
 test("the newest PR Governance status decides, and other contexts are ignored", () => {
   const combined = {
     statuses: [
       {
-        context: "CI Evidence",
+        context: stableContexts.ci_evidence,
         state: "success",
         created_at: "2026-10-26T13:40:00Z",
         target_url: "x",
       },
       {
-        context: "PR Governance",
+        context: stableContexts.pr_governance,
         state: "success",
         created_at: "2026-10-26T13:10:00Z",
         target_url: "a",
       },
       {
-        context: "PR Governance",
+        context: stableContexts.pr_governance,
         state: "pending",
         created_at: "2026-10-26T13:29:28Z",
         target_url: "b",
@@ -39,24 +43,23 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
     ],
   };
   assert.deepEqual(
-    latestGovernanceStatus(attestFixtureStatuses(combined, repository, sha), repository, sha),
+    latestGovernanceStatus(attestFixtureStatuses(combined, repository, sha), repository, sha, stableContexts.pr_governance),
     { state: "pending", target: "b" }
   );
-  assert.equal(latestGovernanceStatus({ statuses: [] }, repository, sha), null);
+  assert.equal(latestGovernanceStatus({ statuses: [] }, repository, sha, stableContexts.pr_governance), null);
 });
 
 test("dev cleanup also fails an unfinished final merge-validation status", () => {
-  const contract = loadGateContract();
-  assert.deepEqual(unfinishedGateContexts(contract, "dev"), [
-    "Dev PR Governance",
-    "validate-merge-dev",
+  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("development")), [
+    developmentContexts.pr_governance,
+    developmentContexts.merge_validation,
   ]);
-  assert.deepEqual(unfinishedGateContexts(contract, "main"), ["PR Governance"]);
+  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("stable")), [stableContexts.pr_governance]);
   const pending = attestFixtureStatuses(
     {
       statuses: [
         {
-          context: "validate-merge-dev",
+          context: developmentContexts.merge_validation,
           state: "pending",
           created_at: "2026-10-26T13:29:28Z",
           target_url: ownRun,
@@ -66,7 +69,7 @@ test("dev cleanup also fails an unfinished final merge-validation status", () =>
     repository,
     sha
   );
-  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, "validate-merge-dev"), {
+  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, developmentContexts.merge_validation), {
     state: "pending",
     target: ownRun,
   });
