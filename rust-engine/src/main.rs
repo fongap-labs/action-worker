@@ -11,6 +11,7 @@ use aw_engine::{
         change_record_json, validate_agent_guide_change, validate_change, validate_commit_gate,
         validate_pr_body_gate,
     },
+    engineering_gate::validate_engineering_diff,
     security_gate::collect_security_violations,
     ci_context::{detect_context, resolve_central_ci_plan},
     ci_contract_compatibility::{scan, ReadJson},
@@ -26,7 +27,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -565,6 +566,67 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
         }
     }
     println!("{output}");
+    Ok(())
+}
+
+fn engineering_command(args: &[String]) -> Result<(), String> {
+    if args.len() != 3 {
+        return Err(
+            "Usage: aw-engine validate-engineering-language <base> <head> <root>".to_string(),
+        );
+    }
+    let base = &args[0];
+    let head = &args[1];
+    let root = std::path::Path::new(&args[2]);
+    let policy = std::path::Path::new("policies/security.json");
+    let shared = match std::env::var("AW_SHARED_CHANGE_SET") {
+        Ok(path) if !path.is_empty() => {
+            let raw = read_to_string(&path)
+                .map_err(|_| "Unable to read shared change set.".to_string())?;
+            let value: Value =
+                serde_json::from_str(&raw).map_err(|_| "Shared change set is invalid.".to_string())?;
+            value
+                .get("changed_files")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|path| is_safe_relative_path(path))
+                        .map(str::to_string)
+                        .collect::<Vec<String>>()
+                })
+                .ok_or("Shared change set requires changed_files.".to_string())?
+        }
+        _ => Vec::new(),
+    };
+    let paths = if shared.is_empty() { None } else { Some(shared.as_slice()) };
+    let (files, additions, failures, messages) =
+        validate_engineering_diff(base, head, root, policy, paths)?;
+    let summary = [
+        "## Engineering language".to_string(),
+        String::new(),
+        format!("- Changed files: {files}"),
+        format!("- Added lines: {additions}"),
+        format!("- Violations: {failures}"),
+    ]
+    .join("\n");
+    if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
+        if !path.is_empty() {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .map_err(|_| "Unable to open step summary.".to_string())?;
+            writeln!(file, "{summary}").map_err(|_| "Unable to write step summary.".to_string())?;
+        }
+    }
+    for message in &messages {
+        eprintln!("{message}");
+    }
+    if failures > 0 {
+        return Err(format!("Engineering language gate failed with {failures} violation(s)."));
+    }
     Ok(())
 }
 
@@ -1314,6 +1376,16 @@ fn run() -> ExitCode {
         }
         [command, rest @ ..] if command == "validate-change-record" => {
             match change_record_command(rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, base, head, root] if command == "validate-engineering-language" => {
+            let args = [base.clone(), head.clone(), root.clone()];
+            match engineering_command(&args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");

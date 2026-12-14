@@ -21,7 +21,7 @@ test("controller PR governance reuses shared validators and blocks merge on fail
   assert.match(job, /aw-engine" validate-change-record/);
   assert.ok(job.includes("PR_BODY: ${{ github.event.pull_request.body"));
   assert.ok(job.includes("AW_REQUIRE_PR_BODY: ${{ github.event_name =="));
-  assert.match(job, /node scripts\/validate-engineering-language\.ts/);
+  assert.match(job, /aw-engine" validate-engineering-language/);
   const dispatchWorkflow = await readFile(".github/workflows/handle-pr-dispatch.yml", "utf8");
   assert.ok(dispatchWorkflow.includes("INITIAL_BODY_PATH: ${{ steps.facts.outputs.body_path }}"));
   assert.ok(dispatchWorkflow.includes("PR_BODY_PATH: ${{ steps.resolved.outputs.body_path }}"));

@@ -410,7 +410,8 @@ jobs:
           AW_SHARED_CHANGE_SET: /tmp/shared-change-set.json
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
-        run: node scripts/validate-engineering-language.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-engineering-language "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target"
 
       - name: Detect project and change
         id: context

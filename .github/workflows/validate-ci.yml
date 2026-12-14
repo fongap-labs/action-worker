@@ -207,9 +207,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           if [ -d runtime-control ]; then
-            node runtime-control/scripts/validate-engineering-language.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-engineering-language "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
           else
-            node scripts/validate-engineering-language.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-engineering-language "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
           fi
 
       - name: Remove trusted CI policy checkout
