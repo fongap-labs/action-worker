@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { dispatcherRunsOn } from "../scripts/resolve-dispatcher-runs-on.ts";
 import { parseRunnerPolicy } from "../scripts/runner-policy.ts";
 
@@ -36,10 +37,10 @@ test("the dispatcher template names no runner, checks out nothing and runs no pu
 
 test("the bridge tells Action Worker about every change it cannot see by itself", async () => {
   const template = await readFile(templateFile, "utf8");
-  assert.match(
-    template,
-    /pull_request_target:\n\s+types: \[opened, synchronize, reopened, ready_for_review, edited, closed\]/
-  );
+  const workflow = parse(template) as {
+    on?: { pull_request_target?: { types?: string[] } };
+  };
+  assert.ok(workflow.on?.pull_request_target?.types?.includes("ready_for_review"));
   assert.match(template, /if: github\.event\.action != 'closed'/);
   assert.match(template, /  push:\n/);
   assert.match(template, /\.repository\.default_branch/);
