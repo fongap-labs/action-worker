@@ -1,0 +1,249 @@
+{
+  "helpers": {
+    "entries": [
+      {
+        "line": "- 修复: 修正边界判定。",
+        "ok": {
+          "category": "修复",
+          "attributes": [],
+          "summary": "修正边界判定。"
+        }
+      },
+      {
+        "line": "- 维护 [breaking]: 调整命令入口。",
+        "ok": {
+          "category": "维护",
+          "attributes": ["breaking"],
+          "summary": "调整命令入口。"
+        }
+      },
+      {
+        "line": "- 维护 [security, migration]: 收紧凭据边界。",
+        "ok": {
+          "category": "维护",
+          "attributes": ["security", "migration"],
+          "summary": "收紧凭据边界。"
+        }
+      },
+      {
+        "line": "- English: bad summary",
+        "ok": {
+          "category": "English",
+          "attributes": [],
+          "summary": "bad summary"
+        }
+      },
+      {
+        "line": "not an entry",
+        "ok": null
+      },
+      {
+        "line": "- 新增: 说明。",
+        "ok": {
+          "category": "新增",
+          "attributes": [],
+          "summary": "说明。"
+        }
+      }
+    ],
+    "summaries": [
+      {
+        "summary": "修正边界判定。",
+        "ok": null
+      },
+      {
+        "summary": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "error": "::error::CHANGELOG summary must not exceed 140 characters."
+      },
+      {
+        "summary": "English only",
+        "error": "::error::CHANGELOG entry summary must be Chinese text: English only. English identifiers may stay inside the sentence."
+      },
+      {
+        "summary": "损坏 â€“ 文本",
+        "error": "::error::CHANGELOG entry summary contains broken text: 损坏 â€“ 文本. Re-type the characters instead of pasting converted text."
+      }
+    ],
+    "headings": [
+      {
+        "content": "# 更新日志\n\n## [Unreleased]\n",
+        "ok": null
+      },
+      {
+        "content": "# Wrong\n\n## [Unreleased]\n",
+        "error": "::error::CHANGELOG fixed headings must remain '# 更新日志' and '## [Unreleased]'."
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "label": "feat-with-matching-entry",
+      "title": "feat(engine): add native runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时支持。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["feat(engine): add native runtime\n\n实现原生运行时。"],
+      "ok": {
+        "schema_version": "1",
+        "type": "feat",
+        "scope": "engine",
+        "attributes": [],
+        "summary": "add native runtime",
+        "changelog_required": true,
+        "changelog_changed": true
+      }
+    },
+    {
+      "label": "fix-without-changelog",
+      "title": "fix(ci): correct boundary",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["fix(ci): correct boundary\n\n修正边界判定。"],
+      "error": "::error::Change type fix must update CHANGELOG.md [Unreleased]."
+    },
+    {
+      "label": "chore-with-matching-entry",
+      "title": "chore(ci): switch gate",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 维护: 切换门禁。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["chore(ci): switch gate\n\n切换门禁。"],
+      "ok": {
+        "schema_version": "1",
+        "type": "chore",
+        "scope": "ci",
+        "attributes": [],
+        "summary": "switch gate",
+        "changelog_required": true,
+        "changelog_changed": true
+      }
+    },
+    {
+      "label": "unsupported-title-type",
+      "title": "docs(engine): update guide",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["docs(engine): update guide\n\n更新文档。"],
+      "error": "::error::Commit hygiene check failed: commit 159cedf: Commit title must use feat/fix/chore and an English summary.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "english-only-commit-body",
+      "title": "feat(engine): add native runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["feat(engine): add native runtime\n\nenglish only"],
+      "error": "::error::Commit hygiene check failed: commit 22dfa5e: Commit requires a blank line and a Chinese explanatory body.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "ai-agent-attribution",
+      "title": "feat(engine): add native runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["feat(engine): add native runtime\n\n实现原生运行时。\n\nCo-authored-by: Claude"],
+      "error": "::error::Commit hygiene check failed: commit b5beaf8 trailer Co-authored-by names an AI agent or model: Claude. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    },
+    {
+      "label": "breaking-with-attribute",
+      "title": "feat(engine)!: replace runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增 [breaking]: 替换运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["feat(engine)!: replace runtime\n\n替换运行时。"],
+      "ok": {
+        "schema_version": "1",
+        "type": "feat",
+        "scope": "engine",
+        "attributes": ["breaking"],
+        "summary": "replace runtime",
+        "changelog_required": true,
+        "changelog_changed": true
+      }
+    },
+    {
+      "label": "breaking-without-attribute",
+      "title": "feat(engine)!: replace runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 替换运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["feat(engine)!: replace runtime\n\n替换运行时。"],
+      "error": "::error::A breaking CHANGELOG entry must carry breaking."
+    },
+    {
+      "label": "wrong-category-for-type",
+      "title": "fix(ci): correct boundary",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 维护: 无关条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["fix(ci): correct boundary\n\n修正边界判定。"],
+      "error": "::error::CHANGELOG.md must add an entry matching PR type 'fix'."
+    },
+    {
+      "label": "published-section-edited",
+      "title": "feat(engine): add native runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已篡改。\n",
+      "commits": ["feat(engine): add native runtime\n\n实现原生运行时。"],
+      "error": "::error::A normal PR must not modify released CHANGELOG sections."
+    },
+    {
+      "label": "release-pr",
+      "title": "chore(release): example-v0.2.0",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 修正超时。\n\n## [0.1.0](https://github.com/fongap-labs/example/releases/tag/example-v0.1.0) - 2026-10-01\n\n### 修复\n\n- 旧条目。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n## [0.2.0](https://github.com/fongap-labs/example/releases/tag/example-v0.2.0) - 2026-10-23\n\n### 修复\n\n- 修正超时。\n\n## [0.1.0](https://github.com/fongap-labs/example/releases/tag/example-v0.1.0) - 2026-10-01\n\n### 修复\n\n- 旧条目。\n",
+      "commits": ["chore: prepare release\n\n生成版本记录。"],
+      "ok": {
+        "schema_version": "1",
+        "type": "chore",
+        "scope": "release",
+        "attributes": [],
+        "summary": "example-v0.2.0",
+        "changelog_required": false,
+        "changelog_changed": true
+      }
+    },
+    {
+      "label": "added-changelog",
+      "title": "feat(engine): add native runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": true,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["feat(engine): add native runtime\n\n实现原生运行时。"],
+      "error": "::error::A normal PR must not modify released CHANGELOG sections."
+    },
+    {
+      "label": "missing-blank-line",
+      "title": "feat(engine): add native runtime",
+      "baseChangelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "noBaseChangelog": false,
+      "changelog": "# 更新日志\n\n## [Unreleased]\n\n- 修复: 既有条目。\n- 新增: 原生运行时。\n\n## [1.0.0]\n\n- 已发布。\n",
+      "commits": ["feat(engine): add native runtime\n实现原生运行时。"],
+      "error": "::error::Commit hygiene check failed: commit a7aaadd: Commit requires a blank line and a Chinese explanatory body.. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
+    }
+  ],
+  "commit_messages": [
+    {
+      "message": "fix(ci): correct boundary\n\n修正边界判定。",
+      "ok": null
+    },
+    {
+      "message": "feat(engine): add native runtime\n\nenglish only",
+      "error": "Commit requires a blank line and a Chinese explanatory body."
+    }
+  ],
+  "pr_bodies": [
+    {
+      "body": "## 说明\n\n实现变更。",
+      "ok": null
+    },
+    {
+      "body": "English only",
+      "error": "::error::PR description must be written in Chinese. non-Chinese explanatory lines: 1."
+    }
+  ]
+}

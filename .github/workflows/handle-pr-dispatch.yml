@@ -402,7 +402,8 @@ jobs:
           AW_VALIDATED_REPOSITORY: ${{ steps.payload.outputs.repository }}
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
-        run: node scripts/validate-change-record.ts "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
 
       - name: Validate engineering language
         env:

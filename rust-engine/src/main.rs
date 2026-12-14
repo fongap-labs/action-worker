@@ -7,6 +7,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aw_engine::{
     artifact_manifest::{artifact_manifest, verify_artifact},
+    change_record_gate::{
+        change_record_json, validate_agent_guide_change, validate_change, validate_commit_gate,
+        validate_pr_body_gate,
+    },
     ci_context::{detect_context, resolve_central_ci_plan},
     ci_contract_compatibility::{scan, ReadJson},
     ci_event_normalizer::{normalize_ci_event, output_lines},
@@ -21,7 +25,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -449,6 +453,118 @@ fn validate_config_naming_command(
     }
     println!("Configuration naming conventions passed ({scanned} changed config files).");
     Ok(true)
+}
+
+fn should_use_trusted_change_set(base: &str) -> bool {
+    let Ok(raw) = read_to_string("policies/source-import-baselines.json") else {
+        return true;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+        return true;
+    };
+    let is_baseline = value
+        .get("baselines")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items.iter().any(|item| {
+                item.get("bootstrap_sha").and_then(Value::as_str) == Some(base)
+            })
+        })
+        .unwrap_or(false);
+    !is_baseline
+}
+
+fn change_record_command(args: &[String]) -> Result<(), String> {
+    if args.len() == 2 && args[0] == "--commit-message" {
+        let message = read_to_string(&args[1])
+            .map_err(|_| "Unable to read commit message.".to_string())?;
+        validate_commit_gate(&message)?;
+        println!("Commit message preflight passed.");
+        return Ok(());
+    }
+    let is_authorized_transfer = args.len() == 6 && args[5] == "--authorized-transfer";
+    if args.len() != 5 && !is_authorized_transfer {
+        return Err(
+            "Usage: aw-engine validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer]"
+                .to_string(),
+        );
+    }
+    let title = &args[0];
+    let base = &args[1];
+    let head = &args[2];
+    let root = std::path::Path::new(&args[3]);
+    let policy_dir = std::path::Path::new(&args[4]);
+
+    if std::env::var("AW_REQUIRE_PR_BODY").as_deref() == Ok("true") {
+        let body = match std::env::var("PR_BODY_PATH") {
+            Ok(path) if !path.is_empty() => read_to_string(path)
+                .map_err(|_| "Unable to read PR body.".to_string())?,
+            _ => std::env::var("PR_BODY").unwrap_or_default(),
+        };
+        validate_pr_body_gate(&body)?;
+    }
+
+    let shared_paths = match std::env::var("AW_SHARED_CHANGE_SET") {
+        Ok(path) if !path.is_empty() && should_use_trusted_change_set(base) => {
+            let raw = read_to_string(&path)
+                .map_err(|_| "Unable to read shared change set.".to_string())?;
+            let value: Value =
+                serde_json::from_str(&raw).map_err(|_| "Shared change set is invalid.".to_string())?;
+            value
+                .get("acmrd_paths")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|path| is_safe_relative_path(path))
+                        .map(str::to_string)
+                        .collect::<Vec<String>>()
+                })
+                .ok_or("Shared change set requires acmrd_paths.".to_string())?
+        }
+        _ => Vec::new(),
+    };
+    let shared = if shared_paths.is_empty() {
+        None
+    } else {
+        Some(shared_paths.as_slice())
+    };
+
+    let record = validate_change(
+        title,
+        base,
+        head,
+        root,
+        policy_dir,
+        is_authorized_transfer,
+        shared,
+    )?;
+
+    if let Ok(repository) = std::env::var("AW_VALIDATED_REPOSITORY") {
+        if repository != "fongap-labs/action-worker" {
+            let central = read_to_string("docs/AGENT_POLICY.md")
+                .map_err(|_| "Central agent policy is unavailable.".to_string())?;
+            validate_agent_guide_change(&repository, base, head, root, &central)?;
+        }
+    }
+
+    let output = change_record_json(&record);
+    if std::env::var_os("GITHUB_OUTPUT").is_some() {
+        write("/tmp/change-record.json", format!("{output}\n"))
+            .map_err(|_| "Unable to write change record output.".to_string())?;
+        let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
+        if !path.is_empty() {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .map_err(|_| "Unable to open GitHub output.".to_string())?;
+            writeln!(file, "json={output}").map_err(|_| "Unable to write GitHub output.".to_string())?;
+        }
+    }
+    println!("{output}");
+    Ok(())
 }
 
 fn utc_today() -> Result<String, String> {
@@ -1143,6 +1259,15 @@ fn run() -> ExitCode {
                 Err(error) => {
                     eprintln!("{error}");
                     ExitCode::from(64)
+                }
+            }
+        }
+        [command, rest @ ..] if command == "validate-change-record" => {
+            match change_record_command(rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
                 }
             }
         }
