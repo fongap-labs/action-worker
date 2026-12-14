@@ -4,7 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parseOwnershipPolicy } from "../scripts/central-engineering-gate.ts";
+import {
+  inspectEngineeringOwnership,
+  parseOwnershipPolicy,
+} from "../scripts/central-engineering-gate.ts";
 import {
   checkGithubEngineeringOwnership,
   engineeringOwnershipDiffBase,
@@ -40,16 +43,21 @@ const compare = (files: unknown[]) => ({
 });
 const templatePath = "templates/bridge/dispatch-central-ci.yml";
 
-test("comparison parser rejects incomplete inventories and treats renamed tests as additions", () => {
+test("comparison parser rejects incomplete inventories and exposes renames as deletions plus additions", () => {
   assert.deepEqual(
     parseCompareFiles(
       compare([
-        { filename: "tests/old.test.ts", status: "renamed" },
+        {
+          filename: "tests/old.test.ts",
+          previous_filename: "tests/legacy.test.ts",
+          status: "renamed",
+        },
         { filename: "src/index.ts", status: "modified" },
         { filename: "src/deleted.ts", status: "removed" },
       ])
     ),
     [
+      { status: "D", path: "tests/legacy.test.ts" },
       { status: "A", path: "tests/old.test.ts" },
       { status: "M", path: "src/index.ts" },
       { status: "D", path: "src/deleted.ts" },
@@ -63,7 +71,54 @@ test("comparison parser rejects incomplete inventories and treats renamed tests 
     () => parseCompareFiles({ files: [{ status: "unknown", filename: "a" }] }),
     /unsupported/
   );
+  assert.throws(
+    () => parseCompareFiles({ files: [{ filename: "a.ts", status: "renamed" }] }),
+    /previous path/
+  );
   assert.throws(() => parseCompareFiles({}), /file inventory/);
+});
+
+test("API comparison view keeps extension migrations allowed and new runners or tests blocked", () => {
+  const read = () => "";
+  const migration = parseCompareFiles(
+    compare([
+      {
+        filename: "scripts/check-gateway.ts",
+        previous_filename: "scripts/check-gateway.mjs",
+        status: "renamed",
+        sha: "c".repeat(40),
+      },
+    ])
+  );
+  assert.deepEqual(
+    inspectEngineeringOwnership(policy, "fongap-labs/ai-gateway", migration, read, read),
+    []
+  );
+  const addedRunner = parseCompareFiles(
+    compare([{ filename: "scripts/build-new.ts", status: "added", sha: "d".repeat(40) }])
+  );
+  assert.deepEqual(
+    inspectEngineeringOwnership(policy, "fongap-labs/ai-gateway", addedRunner, read, read).map(
+      (finding) => finding.code
+    ),
+    ["new-local-ci-runner"]
+  );
+  const renamedTest = parseCompareFiles(
+    compare([
+      {
+        filename: "tests/new.test.ts",
+        previous_filename: "tests/old.test.ts",
+        status: "renamed",
+        sha: "e".repeat(40),
+      },
+    ])
+  );
+  assert.deepEqual(
+    inspectEngineeringOwnership(policy, "fongap-labs/ai-gateway", renamedTest, read, read).map(
+      (finding) => finding.code
+    ),
+    ["new-local-test"]
+  );
 });
 
 test("compare revision identity accepts GitHub REST commits but rejects incomplete snapshots", async () => {
