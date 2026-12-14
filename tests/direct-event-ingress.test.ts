@@ -11,6 +11,9 @@ import {
   verifyGithubSignature,
 } from "../scripts/direct-event-ingress.ts";
 
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+const stableBranch = branchNameForRole("stable");
+
 const secret = "a-webhook-secret-used-only-by-tests";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const testPrivateKey = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
@@ -128,10 +131,10 @@ function makePayload(fields: Record<string, unknown> = {}): Record<string, unkno
     installation: { id: 101 },
     repository: {
       full_name: "fongap-labs/example",
-      default_branch: "main",
+      default_branch: stableBranch,
       owner: { login: "fongap-labs" },
     },
-    ref: "refs/heads/main",
+    ref: `refs/heads/${stableBranch}`,
     before: "a".repeat(40),
     after: "b".repeat(40),
     deleted: false,
@@ -144,7 +147,7 @@ function makePullRequestPayload(fields: Record<string, unknown> = {}): Record<st
     installation: { id: 101 },
     repository: {
       full_name: "fongap-labs/example",
-      default_branch: "main",
+      default_branch: stableBranch,
       owner: { login: "fongap-labs" },
     },
     action: "opened",

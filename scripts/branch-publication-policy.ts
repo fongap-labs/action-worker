@@ -262,10 +262,10 @@ export function assertBranchDeployEnvironment(branch: string, environment: strin
   );
 }
 
-/** Existing privileged paths are main-only until dev execution and credentials are authorized. */
-export function assertMainPublicationBranch(branch: string): void {
+/** Privileged publication paths accept only the centrally configured stable branch. */
+export function assertStablePublicationBranch(branch: string): void {
   if (branchRoleOf(branch) !== "stable") {
-    throw new CliError("Publication requires the managed main branch; dev is not enabled.", 75);
+    throw new CliError("Publication requires the stable branch.", 75);
   }
 }
 

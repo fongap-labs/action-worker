@@ -11,6 +11,10 @@ import {
   requiresProposalAuthorization,
 } from "../scripts/propose-dependency-update.ts";
 
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+
 const repo = "fongap-labs/example";
 const date = "2026-11-27";
 const policy = parseDependencyPolicy(
@@ -33,7 +37,7 @@ test("batch targets include only active public repositories with existing PR gra
     full_name: repo,
     private: false,
     archived: false,
-    default_branch: "main",
+    default_branch: stableBranch,
   };
   const result = discoverProposalTargets(
     [
@@ -130,7 +134,7 @@ test("an existing open proposal is reused rather than writing a duplicate branch
   const result = await publishNodeProposal(
     {
       async get(path) {
-        assert.match(path, /pulls\?state=open&base=main/);
+        assert.ok(path.includes(`pulls?state=open&base=${stableBranch}`));
         return [
           { number: 42, head: { repo: { full_name: repo }, ref: "chore/dependency-baseline-abc" } },
         ];
@@ -162,7 +166,7 @@ test("a closed exact proposal is not recreated, and unverifiable history blocks 
           if (path.includes("state=open")) return [];
           const query = new URL("https://api.github.com/" + path).searchParams;
           assert.equal(query.get("state"), "closed");
-          assert.equal(query.get("base"), "dev");
+          assert.equal(query.get("base"), developmentBranch);
           const head = query.get("head") ?? "";
           assert.match(head, /^fongap-labs:chore\/dependency-baseline-dev-[a-f0-9]{24}$/);
           return [
@@ -173,7 +177,7 @@ test("a closed exact proposal is not recreated, and unverifiable history blocks 
                 repo: { full_name: repo },
                 ref: isValid ? head.split(":")[1] : "unrelated",
               },
-              base: { ref: "dev" },
+              base: { ref: developmentBranch },
             },
           ];
         },
@@ -182,7 +186,7 @@ test("a closed exact proposal is not recreated, and unverifiable history blocks 
       repo,
       snapshot,
       changes,
-      "dev"
+      developmentBranch
     );
     if (isValid) assert.equal(await result, null);
     else await assert.rejects(result, /Closed proposal identity is invalid/);
@@ -210,7 +214,7 @@ test("engineering proposal resolves only catalogued dev dependencies", () => {
       ["CHANGELOG.md", record],
     ]),
   };
-  const publicResult = buildEngineeringProposal(policy, repo, "dev", snapshot, date, true);
+  const publicResult = buildEngineeringProposal(policy, repo, developmentBranch, snapshot, date, true);
   const manifestResult = JSON.parse(
     publicResult.changes.find((item) => item.path === "package.json")?.content ?? ""
   );
@@ -220,7 +224,7 @@ test("engineering proposal resolves only catalogued dev dependencies", () => {
     policy.catalog.get("npm:typescript")?.version
   );
   assert.equal(manifestResult.devDependencies.vite, "7.0.0");
-  const privateResult = buildEngineeringProposal(policy, repo, "main", snapshot, date, false);
+  const privateResult = buildEngineeringProposal(policy, repo, stableBranch, snapshot, date, false);
   assert.equal(privateResult.lockPath, null);
   const privateManifest = JSON.parse(
     privateResult.changes.find((item) => item.path === "package.json")?.content ?? ""
@@ -256,7 +260,7 @@ test("known compatibility declarations require review after expiry rather than a
       ["CHANGELOG.md", record],
     ]),
   };
-  for (const branch of ["main", "dev"] as const) {
+  for (const branch of [stableBranch, developmentBranch] as const) {
     for (const day of [date, "2027-01-01"]) {
       const result = buildEngineeringProposal(
         policy,

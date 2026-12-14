@@ -6,6 +6,9 @@ import { validateTaskSource } from "../scripts/validate-task-source.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+
 const repository = "fongap-labs/delta";
 const headSha = "a".repeat(40);
 const prHeadSha = "b".repeat(40);
@@ -18,7 +21,7 @@ function run(path = ".github/workflows/central-ci-dispatch.yml", conclusion = "s
     id,
     repository: { full_name: "fongap-labs/action-worker" },
     path,
-    head_branch: "main",
+    head_branch: stableBranch,
     status: "completed",
     conclusion,
     run_started_at: "2026-10-02T13:10:00Z",
@@ -46,8 +49,8 @@ function gateStatus(context: string, runId: number) {
 
 function world() {
   const paths = new Map<string, unknown>([
-    [`repos/${repository}`, { default_branch: "main" }],
-    [`repos/${repository}/commits/main`, { sha: headSha }],
+    [`repos/${repository}`, { default_branch: stableBranch }],
+    [`repos/${repository}/commits/${stableBranch}`, { sha: headSha }],
     [`repos/${repository}/commits/${headSha}`, { sha: headSha }],
     [`repos/${repository}/issues?state=open&per_page=100&page=1`, []],
     [
@@ -57,7 +60,7 @@ function world() {
           number: 7,
           merged_at: "2026-10-02T13:00:00Z",
           merge_commit_sha: headSha,
-          base: { ref: "main" },
+          base: { ref: stableBranch },
         },
       ],
     ],
@@ -67,7 +70,7 @@ function world() {
         number: 7,
         merged_at: "2026-10-02T13:00:00Z",
         merge_commit_sha: headSha,
-        base: { ref: "main" },
+        base: { ref: stableBranch },
         head: { sha: prHeadSha },
       },
     ],
@@ -120,7 +123,6 @@ async function exitCodeOf(promise: Promise<unknown>): Promise<number | undefined
 test("task source gate accepts the default HEAD with verified evidence and a trusted main write", async () => {
   const { reader } = world();
   const check = await validateTaskSource(reader, repository, headSha, fast);
-  const stableBranch = branchNameForRole("stable");
   assert.equal(check.default_branch, stableBranch);
   assert.equal(check.target_branch, stableBranch);
   if (!("main_write" in check)) assert.fail("Expected stable write proof");
@@ -130,33 +132,33 @@ test("task source gate accepts the default HEAD with verified evidence and a tru
 
 test("coding tasks cannot execute a main snapshot when dev exists", async () => {
   const { paths, reader, requested } = world();
-  for (const name of ["main", "dev"]) {
+  for (const name of [stableBranch, developmentBranch]) {
     paths.set(`repos/${repository}/branches/${name}`, {
       name,
       commit: { sha: headSha, commit: { tree: { sha: headSha } } },
     });
   }
   assert.equal(
-    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, "main", true)),
+    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, stableBranch, true)),
     77
   );
   assert.deepEqual(requested, [
     `repos/${repository}`,
-    `repos/${repository}/branches/main`,
-    `repos/${repository}/branches/dev`,
+    `repos/${repository}/branches/${stableBranch}`,
+    `repos/${repository}/branches/${developmentBranch}`,
   ]);
 });
 
 test("dev coding task requires its own trusted write proof and public source", async () => {
   const { paths, reader } = world();
-  paths.set(`repos/${repository}`, { default_branch: "main", private: false });
-  for (const name of ["main", "dev"]) {
+  paths.set(`repos/${repository}`, { default_branch: stableBranch, private: false });
+  for (const name of [stableBranch, developmentBranch]) {
     paths.set(`repos/${repository}/branches/${name}`, {
       name,
       commit: { sha: headSha, commit: { tree: { sha: headSha } } },
     });
   }
-  paths.set(`repos/${repository}/commits/dev`, { sha: headSha });
+  paths.set(`repos/${repository}/commits/${developmentBranch}`, { sha: headSha });
   paths.set(`repos/${repository}/issues?state=open&per_page=100&page=1`, []);
   paths.set(`repos/${repository}/commits/${headSha}/status`, {
     statuses: [
@@ -173,25 +175,25 @@ test("dev coding task requires its own trusted write proof and public source", a
     "repos/fongap-labs/action-worker/actions/runs/3",
     run(".github/workflows/intake.yml", "success", 3)
   );
-  assert.deepEqual(await validateTaskSource(reader, repository, headSha, fast, "dev", true), {
-    default_branch: "main",
-    target_branch: "dev",
+  assert.deepEqual(await validateTaskSource(reader, repository, headSha, fast, developmentBranch, true), {
+    default_branch: stableBranch,
+    target_branch: developmentBranch,
   });
   paths.set(`repos/${repository}/commits/${headSha}/status`, { statuses: [] });
   assert.equal(
-    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, "dev", true)),
+    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, developmentBranch, true)),
     75
   );
-  paths.set(`repos/${repository}`, { default_branch: "main", private: true });
+  paths.set(`repos/${repository}`, { default_branch: stableBranch, private: true });
   assert.equal(
-    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, "dev", true)),
+    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, developmentBranch, true)),
     77
   );
 });
 
 test("unadmitted task branches fail before source or evidence lookup", async () => {
   const { reader, requested } = world();
-  for (const branch of ["dev", "other", ""]) {
+  for (const branch of [developmentBranch, "other", ""]) {
     assert.equal(
       await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, branch)),
       77
@@ -202,7 +204,7 @@ test("unadmitted task branches fail before source or evidence lookup", async () 
 
 test("a changed default branch cannot silently retarget a main task", async () => {
   const { paths, reader, requested } = world();
-  paths.set(`repos/${repository}`, { default_branch: "dev" });
+  paths.set(`repos/${repository}`, { default_branch: developmentBranch });
   assert.equal(await exitCodeOf(validateTaskSource(reader, repository, headSha, fast)), 65);
   assert.deepEqual(requested, [`repos/${repository}`]);
 });
@@ -210,7 +212,7 @@ test("a changed default branch cannot silently retarget a main task", async () =
 test("task source gate rejects a ref that is not the current default HEAD without side effects", async () => {
   const { reader, requested } = world();
   assert.equal(await exitCodeOf(validateTaskSource(reader, repository, staleSha, fast)), 75);
-  assert.deepEqual(requested, [`repos/${repository}`, `repos/${repository}/commits/main`]);
+  assert.deepEqual(requested, [`repos/${repository}`, `repos/${repository}/commits/${stableBranch}`]);
 });
 
 test("task source gate rejects malformed requests before any API call", async () => {

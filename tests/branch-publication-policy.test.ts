@@ -4,7 +4,7 @@ import {
   assertBranchDeployEnvironment,
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   assertOrdinaryDevelopmentTarget,
   branchNameForRole,
   branchReleaseArtifactName,
@@ -116,9 +116,9 @@ test("production and beta destinations follow the stable and beta roles", () => 
   ] as const) {
     assert.throws(() => assertBranchDeployEnvironment(branch, environment));
   }
-  assert.doesNotThrow(() => assertMainPublicationBranch(stableBranch));
+  assert.doesNotThrow(() => assertStablePublicationBranch(stableBranch));
   for (const branch of [developmentBranch, betaBranch, "topic/example", ""]) {
-    assert.throws(() => assertMainPublicationBranch(branch));
+    assert.throws(() => assertStablePublicationBranch(branch));
   }
 });
 

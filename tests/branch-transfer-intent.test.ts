@@ -16,6 +16,10 @@ import {
 } from "../scripts/branch-transfer-staging.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
 
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+
 const repository = "fongap-labs/product";
 const prefix = `repos/${repository}`;
 const baseSha = "a".repeat(40);
@@ -30,9 +34,9 @@ const stageMerge = "3".repeat(40);
 const runId = 42;
 const runUrl = "https://github.com/fongap-labs/action-worker/actions/runs/42";
 
-function world(target: "main" | "dev" = "main") {
-  const source = target === "main" ? "dev" : "main";
-  const repo = { full_name: repository, private: false, default_branch: "main" };
+function world(target: typeof stableBranch | typeof developmentBranch = stableBranch) {
+  const source = target === stableBranch ? developmentBranch : stableBranch;
+  const repo = { full_name: repository, private: false, default_branch: stableBranch };
   const pull = {
     number: 103,
     state: "open",
@@ -111,7 +115,7 @@ test("private transfer refuses enabled or unknown automatic head deletion", asyn
 });
 
 test("squash divergence can repeat in either direction using an ancestral equal tree", async () => {
-  for (const target of ["main", "dev"] as const) {
+  for (const target of [stableBranch, developmentBranch] as const) {
     const w = world(target);
     const p = await w.plan();
     assert.equal(p.kind, "staged");
@@ -161,7 +165,7 @@ test("an unproved history anchor or changed protected source cannot authorize st
     merge_base_commit: { sha: mergeSha },
   });
   await assert.rejects(w.plan(), /not an ancestor/);
-  w.entries.set(`${prefix}/branches/dev`, { commit: { sha: stageHead } });
+  w.entries.set(`${prefix}/branches/${developmentBranch}`, { commit: { sha: stageHead } });
   await assert.rejects(w.plan(), /refs changed/);
 });
 
@@ -309,7 +313,7 @@ test("merged staged refs are deleted only for the exact signed head without open
       merged_at: "2026-12-08T10:00:00Z",
       merge_commit_sha: stageMerge,
       head: { ref, sha: stageHead, repo: w.repo },
-      base: { ref: "main", sha: baseSha, repo: w.repo },
+      base: { ref: stableBranch, sha: baseSha, repo: w.repo },
     };
     const status = {
       context: transferPreparationContext,
@@ -349,7 +353,7 @@ test("merged staged refs are deleted only for the exact signed head without open
         104,
         stageHead,
         ref,
-        "main",
+        stableBranch,
         103,
         sourceSha,
         runId,
@@ -367,7 +371,7 @@ test("merged staged refs are deleted only for the exact signed head without open
         104,
         stageHead,
         ref,
-        "main",
+        stableBranch,
         105,
         sourceSha,
         runId,
@@ -389,7 +393,7 @@ test("merged staged refs are deleted only for the exact signed head without open
         104,
         stageHead,
         ref,
-        "main",
+        stableBranch,
         103,
         sourceSha,
         runId,
@@ -404,7 +408,7 @@ test("merged staged refs are deleted only for the exact signed head without open
       object: { sha: stageHead },
     });
     w.entries.set(`${prefix}/pulls?state=open&per_page=100&page=1`, [
-      { head: { ref }, base: { ref: "main" } },
+      { head: { ref }, base: { ref: stableBranch } },
     ]);
     assert.equal(
       await cleanupMergedStagedTransferRef(
@@ -413,7 +417,7 @@ test("merged staged refs are deleted only for the exact signed head without open
         104,
         stageHead,
         ref,
-        "main",
+        stableBranch,
         103,
         sourceSha,
         runId,
@@ -432,7 +436,7 @@ test("merged staged refs are deleted only for the exact signed head without open
         104,
         stageHead,
         ref,
-        "main",
+        stableBranch,
         103,
         sourceSha,
         runId,
@@ -449,7 +453,7 @@ test("merged staged refs are deleted only for the exact signed head without open
         104,
         stageHead,
         ref,
-        "main",
+        stableBranch,
         103,
         sourceSha,
         runId,

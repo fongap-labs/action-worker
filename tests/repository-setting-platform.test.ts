@@ -11,6 +11,10 @@ import {
 } from "../scripts/apply-repository-settings.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+const developmentBranch = branchNameForRole("development");
+const betaBranch = branchNameForRole("beta");
+
 test("private GitHub Free repository may not support the native auto-merge toggle", () => {
   assert.equal(settingMatchesPlatform("allow_auto_merge", true, false, true), true);
   assert.equal(settingMatchesPlatform("allow_auto_merge", true, true, true), true);
@@ -61,7 +65,7 @@ test("ruleset writes are verified by an independent read before reporting succes
     target: "branch",
     enforcement: "active",
     bypass_actors: [],
-    conditions: { ref_name: { include: ["refs/heads/dev"], exclude: [] } },
+    conditions: { ref_name: { include: [`refs/heads/${developmentBranch}`], exclude: [] } },
     rules: [{ type: "creation" }],
   };
   for (const isExisting of [true, false]) {
@@ -142,7 +146,7 @@ test("GitHub rule order alone does not trigger repeated writes or read-back fail
       ...reordered,
       bypass_actors: [{ actor_id: 5609149, actor_type: "Integration", bypass_mode: "always" }],
     },
-    { ...reordered, conditions: { ref_name: { include: ["refs/heads/dev"], exclude: [] } } },
+    { ...reordered, conditions: { ref_name: { include: [`refs/heads/${developmentBranch}`], exclude: [] } } },
     { ...reordered, enforcement: "disabled" },
   ]) {
     await assert.rejects(
@@ -206,7 +210,7 @@ test("reserved branch reconciliation never closes or removes the open next rules
       managedRepositoryRulesets(
         {
           ...policy,
-          reserved_branch_rulesets: [{ name: "Reserve Next", ref: "refs/heads/next" }],
+          reserved_branch_rulesets: [{ name: "Reserve Next", ref: `refs/heads/${betaBranch}` }],
         },
         repo,
         repo,

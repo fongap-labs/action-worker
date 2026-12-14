@@ -8,6 +8,9 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import { approvedTaskOpsAccountId } from "../scripts/task-ops-variable-handoff.ts";
 
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+const stableBranch = branchNameForRole("stable");
+
 const sourceRepository = "fongap-labs/internal-vault";
 const project = "EngineSuite";
 const id = "0123456789abcdef0123456789abcdef";
@@ -45,7 +48,7 @@ test("the one-way ops handoff keeps Account ID out of logs and cannot overwrite 
     const env = {
       GITHUB_ACTIONS: "true",
       GITHUB_REPOSITORY: "fongap-labs/action-worker",
-      GITHUB_REF: "refs/heads/main",
+      GITHUB_REF: `refs/heads/${stableBranch}`,
       TASK_SOURCE_REPOSITORY: sourceRepository,
       PROJECT: project,
       GITHUB_OUTPUT: join(root, "ops-output"),
