@@ -1,7 +1,7 @@
 
 import { createMockD1 } from '#kit/mock-d1-database.mjs';
 import { targetRoot as root } from '#kit/target.mjs';
-import { collectDiscoveryNodes, diffModelSnapshots, formatDiscoveryMarkdown, scanDiscoveryNode } from '#target/scripts/provider-discovery/index.ts';
+import { collectDiscoveryNodes, diffModelSnapshots, formatDiscoveryMarkdown, scanDiscoveryNode } from '#target/scripts/provider-discovery/provider-discovery-index.ts';
 import { getModelsConfigDiagnostics, loadModelsConfig } from '#target/src/config/models.ts';
 import { getPolicy, loadPoliciesConfig } from '#target/src/config/policies.ts';
 import { collectKnownModels, isWildcardNode, loadModelRegistry, modelRegistryEntry, servesModel } from '#target/src/config/registry.ts';

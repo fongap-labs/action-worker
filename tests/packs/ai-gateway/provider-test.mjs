@@ -1,7 +1,7 @@
 
 import { targetRoot as root } from '#kit/target.mjs';
-import { EVIDENCE_LEVELS, SUPPORT_FALSE, SUPPORT_NULL, SUPPORT_TRUE, aggregateCatalogCapabilities, checkRuntimeAgainstCatalog, diffCatalogs, formatActionSummary, formatChangesMarkdown, formatJsonReport, hasProtocolDowngrade, isEvidence, isProtocol, isSupportTriState, isSurfaceFor, loadCatalogFile, normalizeCapabilityEntry, normalizeCatalog, normalizeRuntimeView, summarizeBySeverity, validateCapabilityEntry, validateCatalog } from '#target/scripts/provider-discovery/index.ts';
-import { DISCOVERY_LIMITS, enforceMaxModelCount, isDangerousHost, isSafeDiscoveryTarget, isSafeDiscoveryUrl, readBoundedResponseText, redirectTargetIsSafe } from '#target/scripts/provider-discovery/ssrf-guard.ts';
+import { EVIDENCE_LEVELS, SUPPORT_FALSE, SUPPORT_NULL, SUPPORT_TRUE, aggregateCatalogCapabilities, checkRuntimeAgainstCatalog, diffCatalogs, formatActionSummary, formatChangesMarkdown, formatJsonReport, hasProtocolDowngrade, isEvidence, isProtocol, isSupportTriState, isSurfaceFor, loadCatalogFile, normalizeCapabilityEntry, normalizeCatalog, normalizeRuntimeView, summarizeBySeverity, validateCapabilityEntry, validateCatalog } from '#target/scripts/provider-discovery/provider-discovery-index.ts';
+import { DISCOVERY_LIMITS, enforceMaxModelCount, isDangerousHost, isSafeDiscoveryTarget, isSafeDiscoveryUrl, readBoundedResponseText, redirectTargetIsSafe } from '#target/scripts/provider-discovery/provider-ssrf-guard.ts';
 import { loadGatewayConfig } from '#target/src/config/nodes.ts';
 import { getProviderAdapter, providerWire, streamUsageEnabled } from '#target/src/providers/registry.ts';
 import assert from 'node:assert/strict';
