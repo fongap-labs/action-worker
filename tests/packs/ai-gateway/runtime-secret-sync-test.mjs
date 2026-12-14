@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { targetPath } from '#kit/target.mjs';
 
 const { synchronizeRuntimeSecrets } = await import(
-  pathToFileURL(targetPath('scripts/sync-runtime-secrets.mjs')).href
+  pathToFileURL(targetPath('scripts/sync-runtime-secrets.ts')).href
 );
 
 const workers = ['ai-gateway', 'ai-inference-center', 'ai-perception-center', 'ai-generation-center'];
