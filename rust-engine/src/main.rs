@@ -33,12 +33,16 @@ use aw_engine::{
     },
     branch_role, is_active_branch, is_full_sha, is_safe_relative_path, parse_change_set,
     parse_queue_head,
+    pr_plan::{
+        load_policies, parse_ai_agent_config_or_default, read_context_argument, resolve_plan,
+        PlanOptions,
+    },
     pre_push_security::{check_push_ref_updates, parse_push_ref_updates},
     runtime_version_resolver::resolve_runtime_versions,
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -1541,6 +1545,68 @@ fn privacy_push_preflight(root: &str, policy: &str, remote: &str) -> Result<(), 
     Ok(())
 }
 
+fn resolve_pr_plan_command(
+    context_argument: &str,
+    review_mode: &str,
+    effort: &str,
+    model: &str,
+    agent: &str,
+    policy_dir: &str,
+) -> Result<(), String> {
+    let (ai_agents, warning) = parse_ai_agent_config_or_default(
+        &std::env::var("AW_AI_AGENT_CONFIG").unwrap_or_default(),
+    );
+    if let Some(warning) = warning {
+        eprintln!("{warning}");
+    }
+    let policies = load_policies(policy_dir, ai_agents)?;
+    let context_text = read_context_argument(context_argument, |path| {
+        read_to_string(path).map_err(|error| format!("Unable to read PR context: {error}"))
+    })?;
+    let context: Value = serde_json::from_str(&context_text)
+        .map_err(|_| "::error::Invalid PR context format.".to_string())?;
+    let plan = resolve_plan(
+        &context,
+        &policies,
+        &PlanOptions {
+            review_mode: review_mode.to_string(),
+            effort_override: effort.to_string(),
+            model_override: model.to_string(),
+            agent_override: agent.to_string(),
+        },
+    )?;
+    let output = serde_json::to_string(&plan)
+        .map_err(|error| format!("Unable to serialize PR plan: {error}"))?;
+
+    let output_path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
+    if !output_path.is_empty() {
+        let base_path = std::env::temp_dir().join("pr-plan.base.json");
+        write(&base_path, format!("{output}\n"))
+            .map_err(|error| format!("Unable to write base plan: {error}"))?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&output_path)
+            .map_err(|error| format!("Unable to open GitHub output: {error}"))?;
+        let flag = |key: &str| plan.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let text = |key: &str| plan.get(key).and_then(Value::as_str).unwrap_or("");
+        let number = |key: &str| plan.get(key).and_then(Value::as_i64).unwrap_or(0);
+        writeln!(
+            file,
+            "ci_required={}\nreview_required={}\ntriage_required={}\ntriage_model={}\ntriage_timeout={}",
+            flag("ci_required"),
+            flag("review_required"),
+            flag("triage_required"),
+            text("triage_model"),
+            number("triage_timeout")
+        )
+        .map_err(|error| format!("Unable to write GitHub output: {error}"))?;
+    }
+
+    println!("{output}");
+    Ok(())
+}
+
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -1718,6 +1784,19 @@ fn run() -> ExitCode {
         }
         [command, event_path, contract_path] if command == "normalize-ci-event" => {
             match normalize_event(event_path, contract_path) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(65)
+                }
+            }
+        }
+        [command, context, review_mode, effort, model, agent, policy_dir]
+            if command == "resolve-pr-plan" =>
+        {
+            match resolve_pr_plan_command(
+                context, review_mode, effort, model, agent, policy_dir,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");

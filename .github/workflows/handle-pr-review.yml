@@ -194,7 +194,8 @@ jobs:
 
       - name: Resolve base plan
         id: base_plan
-        run: node scripts/resolve-pr-plan.ts @pr-context-file inherit inherit auto auto "$GITHUB_WORKSPACE/policies"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-pr-plan @pr-context-file inherit inherit auto auto "$GITHUB_WORKSPACE/policies"
 
       - name: Collect CI evidence
         if: steps.base_plan.outputs.ci_required == 'true' && steps.base_plan.outputs.review_required == 'true'
