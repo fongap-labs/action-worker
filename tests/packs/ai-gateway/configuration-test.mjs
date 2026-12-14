@@ -829,6 +829,9 @@ try {
       AIG_ACCESS_MODELS_AIR: 'code-pro',
       AIG_DIAGNOSTICS_GROUPS: 'AIR',
       AIG_TIER1_CREDENTIALS_01: JSON.stringify({ 'node-a': 'upstream-key' }),
+      AIG_GENERATION_AUTH_KEY: 'generation-test-key',
+      AIG_INFERENCE_AUTH_KEY: 'inference-test-key',
+      AIG_PERCEPTION_AUTH_KEY: 'perception-test-key',
     };
   }
 
