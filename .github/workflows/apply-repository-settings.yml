@@ -4,6 +4,7 @@ name: 自动 · 仓库设置
 # repository settings. Both apply the same policy to every managed repository, so nobody has to
 # start this workflow.
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
