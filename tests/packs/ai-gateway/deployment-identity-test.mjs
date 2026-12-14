@@ -11,7 +11,7 @@ import {
   guardedRollbackTarget,
   parseActiveDeployment,
   recordPublishedDeployment,
-} from '#target/scripts/deployment-recovery.mjs';
+} from '#target/scripts/deployment-recovery.ts';
 import { resolveBuildSha } from '#target/src/observability/diagnostic-endpoints.ts';
 
 const assertPublicReadinessRequests = (requests) => {
@@ -137,7 +137,7 @@ test('recovery records an untagged Gateway via Cloudflare when the public route 
     const result = spawnSync(process.execPath, [
       '--import',
       `data:text/javascript,${encodeURIComponent(mockFetch)}`,
-      targetPath('scripts/deployment-recovery.mjs'),
+      targetPath('scripts/deployment-recovery.ts'),
       'snapshot',
       ledger,
     ], {
