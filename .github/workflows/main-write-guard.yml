@@ -85,4 +85,16 @@ jobs:
           MAIN_WRITE_EVENT: push
           MAIN_WRITE_REQUEST_ID: push:${{ github.run_id }}
           MAIN_WRITE_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node scripts/main-write-guard.ts
+        run: |
+          # Exit 75 means verification is pending (for example, the merged PR's own
+          # validate-merge is still running). The signed Main Write Guard status records
+          # pending, and the 15-minute Intake re-audit completes it. A pending guard is
+          # not a failed run, so do not paint this commit red.
+          set +e
+          node scripts/main-write-guard.ts
+          code=$?
+          if [ "$code" -eq 75 ]; then
+            echo "Main write verification is pending; Intake will re-attest shortly."
+            exit 0
+          fi
+          exit "$code"

@@ -228,28 +228,47 @@ async function requireCentralPrEvidence(
   }
 }
 
+// A merged PR head can carry more than one validate-merge run: the push-triggered
+// run is skipped, the pull_request run passes, and a re-run may still be in
+// progress when main is updated. The gate passed if ANY run on this immutable head
+// succeeded. A still-running run is pending, never an untrusted write: the merge
+// can legitimately land before its own self-CI finishes.
 async function requireLocalMergeCheck(
   reader: GithubReader,
   repository: string,
   prHeadSha: string
 ): Promise<void> {
-  const checks = getJsonArray(
-    await reader.get(
-      `repos/${repository}/commits/${prHeadSha}/check-runs?filter=latest&per_page=100`
-    ),
-    "check_runs"
-  );
-  const mergeGatePassed = checks.some(
-    (item) =>
-      isJsonRecord(item) &&
-      getJsonString(item, "name") === "validate-merge" &&
-      getJsonString(item, "status") === "completed" &&
-      getJsonString(item, "conclusion") === "success" &&
-      appSlug(item) === "github-actions"
-  );
-  if (!mergeGatePassed) {
-    throw new CliError("::error::PR head has no successful local validate-merge check.", 65);
+  const checks: JsonRecord[] = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const response = await reader.get(
+      `repos/${repository}/commits/${prHeadSha}/check-runs?per_page=100&page=${page}`
+    );
+    const pageChecks = getJsonArray(response, "check_runs").filter(isJsonRecord);
+    checks.push(...pageChecks);
+    if (pageChecks.length < 100) break;
+    if (page === 10) {
+      throw new CliError("::error::PR head check-run search exceeded supported pagination.", 65);
+    }
   }
+  const mergeGates = checks.filter(
+    (item) => getJsonString(item, "name") === "validate-merge" && appSlug(item) === "github-actions"
+  );
+  const mergeGatePassed = mergeGates.some(
+    (item) =>
+      getJsonString(item, "status") === "completed" &&
+      getJsonString(item, "conclusion") === "success"
+  );
+  if (mergeGatePassed) return;
+  const mergeGateRunning = mergeGates.some(
+    (item) => getJsonString(item, "status") !== "completed" && getJsonString(item, "status") !== ""
+  );
+  if (mergeGateRunning) {
+    throw new MainWriteVerificationPendingError(
+      "::error::PR head has no successful local validate-merge check yet: validate-merge is still running.",
+      75
+    );
+  }
+  throw new CliError("::error::PR head has no successful local validate-merge check.", 65);
 }
 
 /** Immutable audit snapshot captured from one main-branch read; no CI/status evidence. */
@@ -416,7 +435,7 @@ function requestFromEnvironment(): MainWriteRequest {
 async function publishStatus(
   request: MainWriteRequest,
   token: string,
-  state: "success" | "failure",
+  state: "success" | "failure" | "pending",
   description: string
 ): Promise<void> {
   const runUrl = process.env.MAIN_WRITE_RUN_URL ?? "";
@@ -506,7 +525,16 @@ async function main(): Promise<void> {
     ]);
   } catch (error) {
     try {
-      await publishStatus(request, statusToken, "failure", "Untrusted main write");
+      if (error instanceof MainWriteVerificationPendingError) {
+        await publishStatus(
+          request,
+          statusToken,
+          "pending",
+          "Main write verification is still running"
+        );
+      } else {
+        await publishStatus(request, statusToken, "failure", "Untrusted main write");
+      }
     } catch {
       // Preserve the provenance validation error as authoritative.
     }

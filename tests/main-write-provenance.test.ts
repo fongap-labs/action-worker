@@ -28,7 +28,17 @@ const goodPr = {
 function fixture(
   subject: string,
   associated: unknown[],
-  hintedPr: unknown = goodPr
+  hintedPr: unknown = goodPr,
+  checkRunPages: unknown[][] = [
+    [
+      {
+        name: "validate-merge",
+        status: "completed",
+        conclusion: "success",
+        app: { slug: "github-actions" },
+      },
+    ],
+  ]
 ): { reader: GithubReader; requests: string[] } {
   const requests: string[] = [];
   const reader = {
@@ -42,17 +52,9 @@ function fixture(
         return associated;
       }
       if (path === `repos/${repository}/pulls/44`) return hintedPr;
-      if (path === `repos/${repository}/commits/${headSha}/check-runs?filter=latest&per_page=100`) {
-        return {
-          check_runs: [
-            {
-              name: "validate-merge",
-              status: "completed",
-              conclusion: "success",
-              app: { slug: "github-actions" },
-            },
-          ],
-        };
+      const page = /\/check-runs\?per_page=100&page=(\d+)$/.exec(path);
+      if (page && path.startsWith(`repos/${repository}/commits/${headSha}/`)) {
+        return { check_runs: checkRunPages[Number(page[1]) - 1] ?? [] };
       }
       throw new Error(`Unexpected API path: ${path}`);
     },
@@ -106,7 +108,7 @@ test("complete exact commit association avoids redundant PR detail GET", async (
   assert.equal(result.pr_head_sha, headSha);
   assert.equal(requests.filter((path) => path.endsWith("/pulls/44")).length, 0);
   assert.equal(
-    requests.filter((path) => path.endsWith("/check-runs?filter=latest&per_page=100")).length,
+    requests.filter((path) => path.includes("/check-runs?per_page=100&page=")).length,
     1,
     "the independent local validate-merge check is never omitted"
   );
@@ -167,6 +169,101 @@ test("ongoing control runs remain untrusted without creating permanent incident 
   }
 });
 
+test("local merge check accepts an earlier success when newer runs are skipped or running", async () => {
+  const { reader } = fixture("fix: normal merge", [goodPr], goodPr, [
+    [
+      {
+        name: "validate-merge",
+        status: "completed",
+        conclusion: "success",
+        app: { slug: "github-actions" },
+      },
+      {
+        name: "validate-merge",
+        status: "completed",
+        conclusion: "skipped",
+        app: { slug: "github-actions" },
+      },
+      {
+        name: "validate-merge",
+        status: "in_progress",
+        conclusion: null,
+        app: { slug: "github-actions" },
+      },
+    ],
+  ]);
+  const result = await validateMainWriteProvenance(reader, repository, mainSha, false);
+  assert.equal(result.pr_number, 44);
+});
+
+test("a still-running local validate-merge stays pending instead of an untrusted write", async () => {
+  const { reader } = fixture("fix: normal merge", [goodPr], goodPr, [
+    [
+      {
+        name: "validate-merge",
+        status: "completed",
+        conclusion: "skipped",
+        app: { slug: "github-actions" },
+      },
+      {
+        name: "validate-merge",
+        status: "in_progress",
+        conclusion: null,
+        app: { slug: "github-actions" },
+      },
+    ],
+  ]);
+  await assert.rejects(
+    validateMainWriteProvenance(reader, repository, mainSha, false),
+    (error: unknown) => error instanceof MainWriteVerificationPendingError
+  );
+});
+
+test("completed local validate-merge runs without a success still fail closed", async () => {
+  const { reader } = fixture("fix: normal merge", [goodPr], goodPr, [
+    [
+      {
+        name: "validate-merge",
+        status: "completed",
+        conclusion: "skipped",
+        app: { slug: "github-actions" },
+      },
+      {
+        name: "validate-merge",
+        status: "completed",
+        conclusion: "failure",
+        app: { slug: "github-actions" },
+      },
+    ],
+  ]);
+  await assert.rejects(
+    validateMainWriteProvenance(reader, repository, mainSha, false),
+    /no successful local validate-merge check/
+  );
+});
+
+test("local merge check paginates the whole head check-run history", async () => {
+  const filler = Array.from({ length: 100 }, (_, index) => ({
+    name: `unrelated-${index}`,
+    status: "completed",
+    conclusion: "success",
+    app: { slug: "github-actions" },
+  }));
+  const { reader } = fixture("fix: normal merge", [goodPr], goodPr, [
+    filler,
+    [
+      {
+        name: "validate-merge",
+        status: "completed",
+        conclusion: "success",
+        app: { slug: "github-actions" },
+      },
+    ],
+  ]);
+  const result = await validateMainWriteProvenance(reader, repository, mainSha, false);
+  assert.equal(result.pr_number, 44);
+});
+
 test("main write audit uses one pinned HEAD snapshot without duplicate repository and commit reads", async () => {
   const requests: string[] = [];
   const reader = {
@@ -180,7 +277,7 @@ test("main write audit uses one pinned HEAD snapshot without duplicate repositor
         return [goodPr];
       }
       if (path === `repos/${repository}/pulls/44`) return goodPr;
-      if (path === `repos/${repository}/commits/${headSha}/check-runs?filter=latest&per_page=100`) {
+      if (path === `repos/${repository}/commits/${headSha}/check-runs?per_page=100&page=1`) {
         return {
           check_runs: [
             {
