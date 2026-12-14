@@ -15,6 +15,9 @@ const mergedHeadSha = "b".repeat(40);
 const runId = 43883134424;
 const stableBranch = branchNameForRole("stable");
 const stableContexts = gateContextsForRole(loadGateContract(), "stable");
+const stablePullPath = `repos/${repository}/pulls?state=all&head=${encodeURIComponent(
+  `${repository.split("/")[0]}:${stableBranch}`
+)}&per_page=100`;
 const badRunUrl = `https://github.com/${controlRepository}/actions/runs/${runId}`;
 const repairRunUrl = `https://github.com/${controlRepository}/actions/runs/999888`;
 
@@ -51,7 +54,7 @@ test("verified merged main is recovered only from a closed reverse PR and a fail
     async get(path: string): Promise<unknown> {
       paths.push(path);
       if (path === `repos/${repository}/commits/${mainSha}/status`) return failingGateStatuses();
-      if (path === `repos/${repository}/pulls?state=all&head=${encodeURIComponent(`fongap-labs:${stableBranch}`)}&per_page=100`)
+      if (path === stablePullPath)
         return [reversePr()];
       if (path === `repos/${controlRepository}/actions/runs/${runId}`)
         return {
@@ -86,7 +89,7 @@ test("verified merged main is recovered only from a closed reverse PR and a fail
       { context: stableContexts.merge_validation, state: "success" },
     ]
   );
-  assert.ok(published.every((item) => item.description.includes("N/A on main")));
+  assert.ok(published.every((item) => item.description.includes(`N/A on ${stableBranch}`)));
   assert.equal(paths.filter((path) => path.endsWith(`actions/runs/${runId}`)).length, 1);
 });
 

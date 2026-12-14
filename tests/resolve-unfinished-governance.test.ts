@@ -43,7 +43,12 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
     ],
   };
   assert.deepEqual(
-    latestGovernanceStatus(attestFixtureStatuses(combined, repository, sha), repository, sha, stableContexts.pr_governance),
+    latestGovernanceStatus(
+      attestFixtureStatuses(combined, repository, sha),
+      repository,
+      sha,
+      stableContexts.pr_governance
+    ),
     { state: "pending", target: "b" }
   );
   assert.equal(latestGovernanceStatus({ statuses: [] }, repository, sha, stableContexts.pr_governance), null);
@@ -54,7 +59,9 @@ test("dev cleanup also fails an unfinished final merge-validation status", () =>
     developmentContexts.pr_governance,
     developmentContexts.merge_validation,
   ]);
-  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("stable")), [stableContexts.pr_governance]);
+  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("stable")), [
+    stableContexts.pr_governance,
+  ]);
   const pending = attestFixtureStatuses(
     {
       statuses: [
