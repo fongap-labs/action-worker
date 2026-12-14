@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 主分支写入审计在合并竞态中把仍在运行的本地 `validate-merge` 视为 pending 而非不可信写入；完整检查历史中任一成功结果即可通过，pending 不再创建事故单或挂红叉。
+
 - 修复: 部署、发布、合并队列与分支转移工作流在调用 Rust 队列解析器前构建固定版本引擎，消除引擎缺失导致的退出码 75。
 
 - 维护: 测试包运行器迁移到 TypeScript 入口 `tests/run-pack.ts`，`tests/run-pack.mjs` 保留为兼容转发。
