@@ -575,7 +575,8 @@ jobs:
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
-        run: node scripts/validate-dependency-drift.ts pull "$REPOSITORY" "$TARGET_BRANCH" "$PR_NUMBER" "$HEAD_SHA"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift pull "$REPOSITORY" "$TARGET_BRANCH" "$PR_NUMBER" "$HEAD_SHA"
 
       - name: Mark deterministic gate passed
         id: gate

@@ -1,0 +1,881 @@
+{
+  "manifests": [
+    {
+      "path": "package.json",
+      "content": "{\"dependencies\":{\"react\":\"^19.0.0\",\"zod\":\"3.24.1\"},\"devDependencies\":{\"typescript\":\"7.0.2\",\"@biomejs/biome\":\"2.6.9\"},\"peerDependencies\":{\"vite\":\"^6.0.0\"},\"optionalDependencies\":{\"electron\":\"30.0.0\"},\"engines\":{\"node\":\"26.13.1\",\"npm\":\"11.0.0\"},\"packageManager\":\"pnpm@11.28.5+sha512.abc\"}",
+      "ok": {
+        "declarations": [
+          {
+            "key": "npm:react",
+            "version": "^19.0.0"
+          },
+          {
+            "key": "npm:zod",
+            "version": "3.24.1"
+          },
+          {
+            "key": "npm:typescript",
+            "version": "7.0.2"
+          },
+          {
+            "key": "npm:@biomejs/biome",
+            "version": "2.6.9"
+          },
+          {
+            "key": "npm:vite",
+            "version": "^6.0.0"
+          },
+          {
+            "key": "npm:electron",
+            "version": "30.0.0"
+          },
+          {
+            "key": "tool:node",
+            "version": "26.13.1"
+          },
+          {
+            "key": "tool:npm",
+            "version": "11.0.0"
+          },
+          {
+            "key": "tool:pnpm",
+            "version": "11.28.5"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "projects/Demo/package.json",
+      "content": "{\"private\":false,\"dependencies\":{\"react\":\"19.0.0\"},\"engines\":{\"node\":\"20.11.0\"},\"publishConfig\":{\"access\":\"public\"}}",
+      "ok": {
+        "declarations": [
+          {
+            "key": "npm:react",
+            "version": "19.0.0"
+          },
+          {
+            "key": "runtime:node",
+            "version": "20.11.0"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "pnpm-workspace.yaml",
+      "content": "packages:\n  - 'packages/*'\ncatalog:\n  typescript: 7.0.2\n  react: ^19.0.0\ncatalogs:\n  tools:\n    pnpm: 11.28.5\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "npm:typescript",
+            "version": "7.0.2"
+          },
+          {
+            "key": "npm:react",
+            "version": "^19.0.0"
+          },
+          {
+            "key": "npm:pnpm",
+            "version": "11.28.5"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "Cargo.toml",
+      "content": "[package]\nname=\"demo\"\nrust-version=\"1.100.1\"\n\n[dependencies]\nserde=\"1\"\n\n[dev-dependencies]\ntokio=\"1\"\n\n[workspace.dependencies]\nserde_json=\"1\"\n\n[target.\"cfg(unix)\".dependencies]\nlibc=\"0.2\"\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "cargo:serde",
+            "version": "1"
+          },
+          {
+            "key": "cargo:tokio",
+            "version": "1"
+          },
+          {
+            "key": "cargo:serde_json",
+            "version": "1"
+          },
+          {
+            "key": "tool:rust",
+            "version": "1.100.1"
+          },
+          {
+            "key": "cargo:libc",
+            "version": "0.2"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "pyproject.toml",
+      "content": "[project]\nrequires-python=\">=3.12\"\ndependencies=[\"ruff>=0.8\", \"requests[security]~=2.31\"]\n\n[project.optional-dependencies]\ndev=[\"pytest>=8\"]\n\n[dependency-groups]\ntest=[\"coverage>=7\"]\n\n[tool.poetry.dependencies]\nflask=\"^3.0\"\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "tool:python",
+            "version": ">=3.12"
+          },
+          {
+            "key": "python:ruff",
+            "version": ">=0.8"
+          },
+          {
+            "key": "python:requests",
+            "version": "~=2.31"
+          },
+          {
+            "key": "python:pytest",
+            "version": ">=8"
+          },
+          {
+            "key": "python:coverage",
+            "version": ">=7"
+          },
+          {
+            "key": "python:flask",
+            "version": "^3.0"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "requirements.txt",
+      "content": "# comment\nruff==0.8.1\nrequests[security]>=2.31\nflask~=3.0\npytest\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "python:ruff",
+            "version": "==0.8.1"
+          },
+          {
+            "key": "python:requests",
+            "version": ">=2.31"
+          },
+          {
+            "key": "python:flask",
+            "version": "~=3.0"
+          }
+        ],
+        "unsupported": 1
+      }
+    },
+    {
+      "path": "requirements-dev.in",
+      "content": "pytest>=8\ncoverage==7.4.0\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "python:pytest",
+            "version": ">=8"
+          },
+          {
+            "key": "python:coverage",
+            "version": "==7.4.0"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": ".node-version",
+      "content": "26.13.1\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "tool:node",
+            "version": "26.13.1"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": ".nvmrc",
+      "content": "v20.11.0\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "tool:node",
+            "version": "20.11.0"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": ".python-version",
+      "content": "3.12.3\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "tool:python",
+            "version": "3.12.3"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "rust-toolchain",
+      "content": "1.100.1\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "tool:rust",
+            "version": "1.100.1"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "content": "[toolchain]\nchannel=\"1.100.1\"\n",
+      "ok": {
+        "declarations": [
+          {
+            "key": "tool:rust",
+            "version": "1.100.1"
+          }
+        ],
+        "unsupported": 0
+      }
+    },
+    {
+      "path": "package.json",
+      "content": "not json",
+      "error": "Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+  ],
+  "evaluations": [
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:node",
+      "version": "26.13.1",
+      "status": "matching"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:node",
+      "version": "20.11.0",
+      "status": "different"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:python",
+      "version": "3.12",
+      "status": "matching"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:python",
+      "version": "3.12.3",
+      "status": "matching"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "npm:typescript",
+      "version": "7.0.2",
+      "status": "matching"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "npm:typescript",
+      "version": "^7.0.2",
+      "status": "range-review"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "main",
+      "key": "npm:typescript",
+      "version": "^6.0.3",
+      "status": "excepted"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "main",
+      "key": "npm:typescript",
+      "version": "^5.0.0",
+      "status": "range-review"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "dev",
+      "key": "npm:typescript",
+      "version": "^6.0.3",
+      "status": "excepted"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "runtime:node",
+      "version": "20.0.0",
+      "status": "observe"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "npm:react",
+      "version": "19.0.0",
+      "status": "observe"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "npm:react",
+      "version": "npm:react@19.0.0",
+      "status": "observe"
+    }
+  ],
+  "trees": [
+    {
+      "label": "real-policy",
+      "policy": "real",
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "today": "2026-12-14",
+      "before": {
+        "package.json": {
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 35
+        }
+      },
+      "after": {
+        "package.json": {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "size": 35
+        }
+      },
+      "blobs": {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "{\"dependencies\":{\"react\":\"19.0.0\"}}",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "{\"dependencies\":{\"react\":\"19.1.0\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "real-policy",
+      "policy": "real",
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "today": "2026-12-14",
+      "before": {
+        "package.json": {
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 35
+        }
+      },
+      "after": {
+        "package.json": {
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 35
+        },
+        "Cargo.toml": {
+          "sha": "cccccccccccccccccccccccccccccccccccccccc",
+          "size": 25
+        }
+      },
+      "blobs": {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "{\"dependencies\":{\"react\":\"19.0.0\"}}",
+        "cccccccccccccccccccccccccccccccccccccccc": "[dependencies]\nserde=\"1\"\n"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "unchanged",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {},
+      "blobs": {
+        "{\"engines\":{\"node\":\"22.0.0\"}}": "{\"engines\":{\"node\":\"22.0.0\"}}"
+      },
+      "ok": {
+        "changed": 0,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "improvement",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"22.0.0\"}}",
+          "size": 29
+        }
+      },
+      "after": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"26.13.1\"}}",
+          "size": 30
+        }
+      },
+      "blobs": {
+        "{\"engines\":{\"node\":\"22.0.0\"}}": "{\"engines\":{\"node\":\"22.0.0\"}}",
+        "{\"engines\":{\"node\":\"26.13.1\"}}": "{\"engines\":{\"node\":\"26.13.1\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "regression",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"26.13.1\"}}",
+          "size": 30
+        }
+      },
+      "after": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"22.0.0\"}}",
+          "size": 29
+        }
+      },
+      "blobs": {
+        "{\"engines\":{\"node\":\"26.13.1\"}}": "{\"engines\":{\"node\":\"26.13.1\"}}",
+        "{\"engines\":{\"node\":\"22.0.0\"}}": "{\"engines\":{\"node\":\"22.0.0\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "moved-path",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"22.0.0\"}}",
+          "size": 29
+        }
+      },
+      "after": {
+        "apps/new/package.json": {
+          "sha": "{\"engines\":{\"node\":\"22.0.0\"}}",
+          "size": 29
+        }
+      },
+      "blobs": {
+        "{\"engines\":{\"node\":\"22.0.0\"}}": "{\"engines\":{\"node\":\"22.0.0\"}}"
+      },
+      "ok": {
+        "changed": 2,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "dev-exception",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "dev",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"22.0.0\"}}",
+          "size": 29
+        }
+      },
+      "blobs": {
+        "{\"engines\":{\"node\":\"22.0.0\"}}": "{\"engines\":{\"node\":\"22.0.0\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "next-branch",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "next",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"22.0.0\"}}",
+          "size": 29
+        }
+      },
+      "blobs": {
+        "{\"engines\":{\"node\":\"22.0.0\"}}": "{\"engines\":{\"node\":\"22.0.0\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "duplicate-drift",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"typescript\":\"6.0.3\"}}",
+          "size": 42
+        }
+      },
+      "after": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"typescript\":\"6.0.3\"},\"dependencies\":{\"typescript\":\"6.0.3\"}}",
+          "size": 80
+        }
+      },
+      "blobs": {
+        "{\"devDependencies\":{\"typescript\":\"6.0.3\"}}": "{\"devDependencies\":{\"typescript\":\"6.0.3\"}}",
+        "{\"devDependencies\":{\"typescript\":\"6.0.3\"},\"dependencies\":{\"typescript\":\"6.0.3\"}}": "{\"devDependencies\":{\"typescript\":\"6.0.3\"},\"dependencies\":{\"typescript\":\"6.0.3\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "engineering-range",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"typescript\":\"^7.0.2\"}}",
+          "size": 43
+        }
+      },
+      "blobs": {
+        "{\"devDependencies\":{\"typescript\":\"^7.0.2\"}}": "{\"devDependencies\":{\"typescript\":\"^7.0.2\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "observe-only",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"dependencies\":{\"react\":\"19.0.0\"}}",
+          "size": 35
+        }
+      },
+      "blobs": {
+        "{\"dependencies\":{\"react\":\"19.0.0\"}}": "{\"dependencies\":{\"react\":\"19.0.0\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "published-runtime",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "packages/library/package.json": {
+          "sha": "{\"private\":false,\"engines\":{\"node\":\">=20\"}}",
+          "size": 43
+        }
+      },
+      "blobs": {
+        "{\"private\":false,\"engines\":{\"node\":\">=20\"}}": "{\"private\":false,\"engines\":{\"node\":\">=20\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "root-runtime",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"private\":false,\"engines\":{\"node\":\">=20\"}}",
+          "size": 43
+        }
+      },
+      "blobs": {
+        "{\"private\":false,\"engines\":{\"node\":\">=20\"}}": "{\"private\":false,\"engines\":{\"node\":\">=20\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "nvmrc-drift",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "packages/.nvmrc": {
+          "sha": "24",
+          "size": 2
+        }
+      },
+      "blobs": {
+        "24": "24"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "nvmrc-pinned",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "packages/.nvmrc": {
+          "sha": "26.13.1",
+          "size": 7
+        }
+      },
+      "blobs": {
+        "26.13.1": "26.13.1"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "nvmrc-lts-new",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "packages/.nvmrc": {
+          "sha": "lts/*",
+          "size": 5
+        }
+      },
+      "blobs": {
+        "lts/*": "lts/*"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "nvmrc-lts-fixed",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {
+        "packages/.nvmrc": {
+          "sha": "lts/*",
+          "size": 5
+        }
+      },
+      "after": {
+        "packages/.nvmrc": {
+          "sha": "26.13.1",
+          "size": 7
+        }
+      },
+      "blobs": {
+        "lts/*": "lts/*",
+        "26.13.1": "26.13.1"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "runtime-latest",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"engines\":{\"node\":\"latest\"}}",
+          "size": 29
+        }
+      },
+      "blobs": {
+        "{\"engines\":{\"node\":\"latest\"}}": "{\"engines\":{\"node\":\"latest\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "alias-pinned",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}",
+          "size": 65
+        }
+      },
+      "blobs": {
+        "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 0
+      }
+    },
+    {
+      "label": "alias-regression",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}",
+          "size": 65
+        }
+      },
+      "after": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@6.0.3\"}}",
+          "size": 65
+        }
+      },
+      "blobs": {
+        "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}",
+        "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@6.0.3\"}}": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@6.0.3\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "alias-range",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}",
+          "size": 65
+        }
+      },
+      "after": {
+        "package.json": {
+          "sha": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@^7.0.2\"}}",
+          "size": 66
+        }
+      },
+      "blobs": {
+        "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@7.0.2\"}}",
+        "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@^7.0.2\"}}": "{\"devDependencies\":{\"@typescript/native\":\"npm:typescript@^7.0.2\"}}"
+      },
+      "ok": {
+        "changed": 1,
+        "introduced": 1
+      }
+    },
+    {
+      "label": "invalid-manifest",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{invalid",
+          "size": 8
+        }
+      },
+      "blobs": {
+        "{invalid": "{invalid"
+      },
+      "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "label": "reuse-identical",
+      "policy": "test",
+      "repository": "fongap-labs/example",
+      "branch": "main",
+      "today": "2026-11-27",
+      "before": {},
+      "after": {
+        "package.json": {
+          "sha": "{\"private\":false,\"engines\":{\"node\":\">=20\"}}",
+          "size": 43
+        },
+        "packages/library/package.json": {
+          "sha": "{\"private\":false,\"engines\":{\"node\":\">=20\"}}",
+          "size": 43
+        }
+      },
+      "blobs": {
+        "{\"private\":false,\"engines\":{\"node\":\">=20\"}}": "{\"private\":false,\"engines\":{\"node\":\">=20\"}}"
+      },
+      "ok": {
+        "changed": 2,
+        "introduced": 1
+      }
+    }
+  ]
+}

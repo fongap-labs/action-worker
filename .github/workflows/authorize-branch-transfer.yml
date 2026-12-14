@@ -377,7 +377,8 @@ jobs:
           TARGET_BRANCH: ${{ needs.authorize.outputs.target_branch }}
           BASE_SHA: ${{ needs.authorize.outputs.base_sha }}
           MERGE_SHA: ${{ needs.authorize.outputs.merge_sha }}
-        run: node scripts/validate-dependency-drift.ts local "$REPOSITORY" "$TARGET_BRANCH" "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE/target"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift local "$REPOSITORY" "$TARGET_BRANCH" "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE/target"
 
   transfer-linux:
     name: Transfer CI / Linux (${{ matrix.shard }})
