@@ -393,6 +393,18 @@ export function parseCompareFiles(response: unknown): ChangedFile[] {
     if (entry.sha !== undefined && (typeof entry.sha !== "string" || !SHA.test(entry.sha))) {
       throw new CliError("GitHub comparison contains an invalid file blob SHA.", 65);
     }
+    if (entry.status === "renamed") {
+      if (typeof entry.previous_filename !== "string") {
+        throw new CliError("GitHub comparison rename is missing its previous filename.", 65);
+      }
+      mapped.push({ status: "D", path: entry.previous_filename });
+      mapped.push({
+        status: "A",
+        path: entry.filename,
+        ...(entry.sha === undefined ? {} : { sha: entry.sha as string }),
+      });
+      continue;
+    }
     mapped.push({
       status,
       path: entry.filename,
