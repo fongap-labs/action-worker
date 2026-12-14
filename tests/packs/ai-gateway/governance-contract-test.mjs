@@ -268,7 +268,7 @@ try {
   );
   assert.deepEqual(declaredDeploySecrets, [...mandatory, ...providerShards].sort());
   assert.deepEqual(requiredDeploySecrets, mandatory);
-  assert.ok(deployScript.indexOf('sync_runtime_secrets preflight') < deployScript.indexOf('deployment-recovery.mjs snapshot'));
+  assert.ok(deployScript.indexOf('sync_runtime_secrets preflight') < deployScript.indexOf('deployment-recovery.ts snapshot'));
   assert.ok(deployScript.indexOf('sync_runtime_secrets reconcile') < deployScript.indexOf('persistent-deployment.mjs verify-secrets'));
   assert.match(deployScript, /persistent-deployment\.mjs preflight/);
   assert.match(deployScript, /persistent-deployment\.mjs prepare/);

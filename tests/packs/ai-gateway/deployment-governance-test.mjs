@@ -195,7 +195,7 @@ try {
 
 try {
 
-  const scanner = path.join(root, 'scripts', 'secret-scan.mjs');
+  const scanner = path.join(root, 'scripts', 'secret-scan.ts');
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gateway-secret-scan-'));
 
   try {
