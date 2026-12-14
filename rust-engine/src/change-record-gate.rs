@@ -1,7 +1,7 @@
 //! Orchestration for the central change-record gate.
 //!
 //! Pure validators live in `change_record_validator.rs`; this module ports the
-//! TypeScript `validate-change-record.ts` CLI around them, including attribution
+//! TypeScript change-record CLI around them, recorded as a parity corpus, including attribution
 //! checks, CHANGELOG policy, release PR promotion and downstream agent guides.
 
 use std::collections::BTreeSet;
@@ -306,7 +306,7 @@ fn trailer_violations(message: &str, keys: &[String], terms: &[String]) -> Vec<S
     found
 }
 
-fn assert_attribution_free(
+pub fn assert_attribution_free(
     title: &str,
     base: &str,
     head: &str,
@@ -709,7 +709,7 @@ fn allowed_categories(policy: &ReleasePolicy, change_type: &str) -> Vec<String> 
         .unwrap_or_default()
 }
 
-/// Mirrors `validateChange` from `validate-change-record.ts`.
+/// Mirrors the recorded TypeScript `validateChange` implementation.
 pub fn validate_change(
     title: &str,
     base: &str,

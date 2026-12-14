@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use aw_engine::change_record_gate::{
-    change_record_json, validate_change, validate_commit_gate, validate_pr_body_gate,
+    assert_attribution_free, change_record_json, validate_change, validate_commit_gate,
+    validate_pr_body_gate,
 };
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -69,6 +70,68 @@ fn change_record_gate_matches_recorded_typescript_outputs() {
             "ok:".to_string()
         };
         assert_eq!(result(validate_pr_body_gate(body), |_| String::new()), expected, "body: {body}");
+    }
+
+    for case in corpus["attributions"].as_array().expect("attributions") {
+        let label = case["label"].as_str().expect("label");
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock must work")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("aw-attr-{label}-{unique}"));
+        fs::create_dir_all(&root).expect("temp dir must be created");
+        let policies = root.join("policies");
+        fs::create_dir_all(&policies).expect("policies dir must be created");
+        fs::write(
+            policies.join("attribution.json"),
+            include_str!("../../policies/attribution.json"),
+        )
+        .expect("attribution policy");
+        git(&root, &["init", "-q"]);
+        git(&root, &["config", "user.name", "Human"]);
+        git(&root, &["config", "user.email", "human@localhost"]);
+        fs::write(root.join("README.md"), "base\n").expect("readme");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "base\n\n基线提交。"]);
+        let base = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+        fs::write(root.join("README.md"), "head\n").expect("readme");
+        git(&root, &["add", "."]);
+        let author = case["author"].as_object().expect("author");
+        let name = author["name"].as_str().expect("name");
+        let email = author["email"].as_str().expect("email");
+        git(
+            &root,
+            &[
+                "-c",
+                &format!("user.name={name}"),
+                "-c",
+                &format!("user.email={email}"),
+                "commit",
+                "-qm",
+                case["message"].as_str().expect("message"),
+            ],
+        );
+        let head = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+        let policy = aw_engine::change_record_gate::load_attribution_policy(&policies.join("attribution.json"))
+            .expect("attribution policy");
+        let actual = result(
+            assert_attribution_free(
+                case["title"].as_str().expect("title"),
+                &base,
+                &head,
+                &root,
+                &policy,
+                case["authorized"].as_bool().unwrap_or(false),
+            ),
+            |_| String::new(),
+        );
+        let expected = if let Some(error) = case.get("error").and_then(Value::as_str) {
+            format!("error:{}", normalize_shas(error))
+        } else {
+            "ok:".to_string()
+        };
+        assert_eq!(actual, expected, "attribution: {label}");
+        fs::remove_dir_all(&root).expect("temp dir must be removed");
     }
 
     for case in corpus["scenarios"].as_array().expect("scenarios") {

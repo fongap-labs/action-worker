@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { test } from "node:test";
-import { validateChange } from "../scripts/validate-change-record.ts";
 
 test("controller PR governance reuses shared validators and blocks merge on failure", async () => {
   const workflow = await readFile(".github/workflows/validate-ci.yml", "utf8");
@@ -33,22 +31,6 @@ test("controller PR governance reuses shared validators and blocks merge on fail
   assert.match(workflow, /if \[ "\$CHANGE_GOVERNANCE_RESULT" != "success" \]/);
   assert.match(workflow, /--arg title "\$PR_TITLE"/);
   assert.match(workflow, /\.title == \$title/);
-});
-
-test("shared PR validator rejects non-English and invalid controller titles", async () => {
-  const root = process.cwd();
-  const cases: Array<[string, RegExp]> = [
-    ["chore: \u7edf\u4e00 API \u7b49\u5f85", /PR title summary must use English/],
-    ["fix: retry \u{1f527}", /PR title summary must use English ASCII/],
-    ["docs: update docs", /Unsupported change type/],
-    ["missing conventional prefix", /PR title must use type/],
-  ];
-  for (const [title, reason] of cases) {
-    await assert.rejects(
-      validateChange(title, "HEAD", "HEAD", root, join(root, "policies")),
-      reason
-    );
-  }
 });
 
 test("controller required merge check and write gate reject managed-branch transfers", async () => {

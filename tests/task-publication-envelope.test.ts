@@ -12,7 +12,6 @@ import {
   sealTaskPublication,
   verifyPublicationKeyPair,
 } from "../scripts/task-publication-envelope.ts";
-import { validatePullRequestBody } from "../scripts/validate-change-record.ts";
 import { taskConcurrencyGroup } from "../scripts/validate-dispatch-payload.ts";
 import { validateManifest } from "../scripts/validate-task-publication.ts";
 
@@ -253,7 +252,6 @@ test("task publication PR descriptions use Chinese without revealing private sou
       "由公开仓库 fongap-labs/public-source 的 public-project 项目自动发布任务输出"
     )
   );
-  assert.doesNotThrow(() => validatePullRequestBody(publicDescription));
 
   const privateDescription = taskPublicationPrDescription({
     ...environment,
@@ -263,7 +261,6 @@ test("task publication PR descriptions use Chinese without revealing private sou
   });
   assert.ok(privateDescription.includes("由已批准的私有源自动发布任务输出"));
   assert.doesNotMatch(privateDescription, /private-project|private-source/);
-  assert.doesNotThrow(() => validatePullRequestBody(privateDescription));
 });
 
 test("publication destination rejects Git metadata and unsafe path segments", () => {

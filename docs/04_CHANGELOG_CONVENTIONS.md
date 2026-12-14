@@ -180,4 +180,4 @@ changelog.d/fix-runner.md
          → 中央门禁 → 版本小节 → 产物校验 → 正式发布
 ```
 
-`commitlint` 校验提交标题格式；`scripts/validate-change-record.ts` 对普通 PR 强制校验英文标题、空行及中文正文，并保留身份与署名检查。`policies/release.json` 与该脚本是变更记录的机器权威。不接受旧类型别名。
+`commitlint` 校验提交标题格式；Rust 引擎的 `validate-change-record` 命令对普通 PR 强制校验英文标题、空行及中文正文，并保留身份与署名检查。`policies/release.json` 与该命令是变更记录的机器权威。不接受旧类型别名。
