@@ -7,8 +7,8 @@ import {
   calculateBackoff,
   waitForCentralStatus,
 } from "../scripts/wait-ci-evidence.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 

@@ -14,8 +14,8 @@ import {
 import { queueValidationAttempts } from "../scripts/merge-queue-execution.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 const betaBranch = branchNameForRole("beta");
@@ -35,7 +35,8 @@ const otherSha = "e".repeat(40);
 const tree = "f".repeat(40);
 const headRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-${approved.headSha}`;
 const prefix = `repos/${repository}`;
-const matchingPath = `${prefix}/git/matching-refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-`;
+const matchingPath =
+  `${prefix}/git/matching-refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-`;
 const refPath = `${prefix}/git/ref/${headRef.slice("refs/".length)}`;
 const statusPath = `${prefix}/commits/${queueSha}/status`;
 const queueScope = {

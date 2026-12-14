@@ -289,7 +289,9 @@ test("repository ruleset policy is exact and rejects duplicate managed names", (
         target: "branch",
         enforcement: "active",
         bypass_actors: [],
-        conditions: { ref_name: { include: [`refs/heads/${branchNameForRole("stable", value)}`], exclude: [] } },
+        conditions: {
+          ref_name: { include: [`refs/heads/${branchNameForRole("stable")}`], exclude: [] },
+        },
         rules: [{ type: "deletion" }],
       },
     ],

@@ -175,18 +175,25 @@ test("dev coding task requires its own trusted write proof and public source", a
     "repos/fongap-labs/action-worker/actions/runs/3",
     run(".github/workflows/intake.yml", "success", 3)
   );
-  assert.deepEqual(await validateTaskSource(reader, repository, headSha, fast, developmentBranch, true), {
-    default_branch: stableBranch,
-    target_branch: developmentBranch,
-  });
+  assert.deepEqual(
+    await validateTaskSource(reader, repository, headSha, fast, developmentBranch, true),
+    {
+      default_branch: stableBranch,
+      target_branch: developmentBranch,
+    }
+  );
   paths.set(`repos/${repository}/commits/${headSha}/status`, { statuses: [] });
   assert.equal(
-    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, developmentBranch, true)),
+    await exitCodeOf(
+      validateTaskSource(reader, repository, headSha, fast, developmentBranch, true)
+    ),
     75
   );
   paths.set(`repos/${repository}`, { default_branch: stableBranch, private: true });
   assert.equal(
-    await exitCodeOf(validateTaskSource(reader, repository, headSha, fast, developmentBranch, true)),
+    await exitCodeOf(
+      validateTaskSource(reader, repository, headSha, fast, developmentBranch, true)
+    ),
     77
   );
 });
@@ -212,7 +219,10 @@ test("a changed default branch cannot silently retarget a main task", async () =
 test("task source gate rejects a ref that is not the current default HEAD without side effects", async () => {
   const { reader, requested } = world();
   assert.equal(await exitCodeOf(validateTaskSource(reader, repository, staleSha, fast)), 75);
-  assert.deepEqual(requested, [`repos/${repository}`, `repos/${repository}/commits/${stableBranch}`]);
+  assert.deepEqual(requested, [
+    `repos/${repository}`,
+    `repos/${repository}/commits/${stableBranch}`,
+  ]);
 });
 
 test("task source gate rejects malformed requests before any API call", async () => {

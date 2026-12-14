@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import { approvedTaskOpsAccountId } from "../scripts/task-ops-variable-handoff.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 
 const sourceRepository = "fongap-labs/internal-vault";

@@ -12,8 +12,8 @@ import {
 import { nextGovernanceReceipt, prCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 const betaBranch = branchNameForRole("beta");
@@ -728,7 +728,15 @@ test("final Next merge admission requires the exact signed next snapshot", async
   const invalid = nextStatuses();
   invalid.statuses[1] = nextStatus("Next CI Evidence", ciUrl, "wrong snapshot");
   await assert.rejects(
-    assertCurrentMergeCiScope(reader, invalid, repository, number, headSha, nextBaseSha, betaBranch),
+    assertCurrentMergeCiScope(
+      reader,
+      invalid,
+      repository,
+      number,
+      headSha,
+      nextBaseSha,
+      betaBranch
+    ),
     /CI snapshot scope changed/
   );
 });

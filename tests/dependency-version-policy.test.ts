@@ -5,8 +5,8 @@ import {
   evaluateDeclaration,
   parseDependencyPolicy,
 } from "../scripts/dependency-version-policy.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 
@@ -88,14 +88,24 @@ test("central version catalog validates and enforces the ratchet mode", () => {
     );
   }
   assert.equal(
-    evaluateDeclaration(policy, "fongap-labs/plugins", stableBranch, "npm:typescript", "^6.0.3", date),
+    evaluateDeclaration(
+      policy,
+      "fongap-labs/plugins",
+      stableBranch,
+      "npm:typescript",
+      "^6.0.3",
+      date
+    ),
     "range-review"
   );
 });
 
 test("exact declarations and minor series are compared without claiming range compatibility", () => {
   const policy = parseDependencyPolicy(source, "example");
-  assert.equal(evaluateDeclaration(policy, repo, stableBranch, "tool:node", "24.22.3", date), "matching");
+  assert.equal(
+    evaluateDeclaration(policy, repo, stableBranch, "tool:node", "24.22.3", date),
+    "matching"
+  );
   assert.equal(
     evaluateDeclaration(policy, repo, stableBranch, "tool:python", "3.12.1", date),
     "matching"
@@ -104,13 +114,22 @@ test("exact declarations and minor series are compared without claiming range co
     evaluateDeclaration(policy, repo, stableBranch, "tool:node", ">=24", date),
     "range-review"
   );
-  assert.equal(evaluateDeclaration(policy, repo, stableBranch, "npm:react", "19.0.0", date), "observe");
-  assert.equal(evaluateDeclaration(policy, repo, stableBranch, "npm:other", "1.0.0", date), "observe");
+  assert.equal(
+    evaluateDeclaration(policy, repo, stableBranch, "npm:react", "19.0.0", date),
+    "observe"
+  );
+  assert.equal(
+    evaluateDeclaration(policy, repo, stableBranch, "npm:other", "1.0.0", date),
+    "observe"
+  );
 });
 
 test("exceptions are exact, branch scoped and expire without automatic extension", () => {
   const policy = parseDependencyPolicy(source, "example");
-  assert.equal(evaluateDeclaration(policy, repo, developmentBranch, "tool:node", "26.13.1", date), "excepted");
+  assert.equal(
+    evaluateDeclaration(policy, repo, developmentBranch, "tool:node", "26.13.1", date),
+    "excepted"
+  );
   assert.equal(
     evaluateDeclaration(policy, repo, stableBranch, "tool:node", "26.13.1", date),
     "different"
@@ -123,7 +142,10 @@ test("exceptions are exact, branch scoped and expire without automatic extension
     evaluateDeclaration(policy, "example/other", developmentBranch, "tool:node", "26.13.1", date),
     "different"
   );
-  assert.equal(evaluateDeclaration(policy, repo, developmentBranch, "tool:node", "26.13.2", date), "different");
+  assert.equal(
+    evaluateDeclaration(policy, repo, developmentBranch, "tool:node", "26.13.2", date),
+    "different"
+  );
 });
 
 test("policy rejects wildcard, duplicate, foreign, malformed and unscoped exceptions", () => {

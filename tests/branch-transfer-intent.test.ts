@@ -15,8 +15,8 @@ import {
   verifyStagedTransferProof,
 } from "../scripts/branch-transfer-staging.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 

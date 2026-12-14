@@ -10,8 +10,8 @@ import {
   publishNodeProposal,
   requiresProposalAuthorization,
 } from "../scripts/propose-dependency-update.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 
@@ -214,7 +214,14 @@ test("engineering proposal resolves only catalogued dev dependencies", () => {
       ["CHANGELOG.md", record],
     ]),
   };
-  const publicResult = buildEngineeringProposal(policy, repo, developmentBranch, snapshot, date, true);
+  const publicResult = buildEngineeringProposal(
+    policy,
+    repo,
+    developmentBranch,
+    snapshot,
+    date,
+    true
+  );
   const manifestResult = JSON.parse(
     publicResult.changes.find((item) => item.path === "package.json")?.content ?? ""
   );

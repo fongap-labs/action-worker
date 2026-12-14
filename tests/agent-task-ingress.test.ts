@@ -7,8 +7,8 @@ import {
   validateAgentRequest,
 } from "../scripts/agent-task-ingress.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 
@@ -170,7 +170,9 @@ test("task target SHA must be obtained from the active development branch, never
   });
   await assert.rejects(
     resolveTrustedTaskSource("fongap-labs/delta", "read-only", async (token, path) =>
-      path.endsWith("/delta") ? { default_branch: stableBranch, private: true } : devFetch(token, path)
+      path.endsWith("/delta")
+        ? { default_branch: stableBranch, private: true }
+        : devFetch(token, path)
     ),
     /Private dev task execution/
   );

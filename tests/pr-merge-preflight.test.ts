@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { classifyPrMergeability } from "../scripts/pr-merge-preflight.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 
@@ -111,7 +111,14 @@ test("dev preflight never automatically refreshes a task branch", () => {
   const base = { sha: baseSha, ref: developmentBranch, repo: { full_name: repository } };
   const head = { sha: headSha, ref: "feat/example", repo: { full_name: repository } };
   assert.equal(
-    classifyPrMergeability(pull({ base, head }), repository, prNumber, headSha, baseSha, developmentBranch),
+    classifyPrMergeability(
+      pull({ base, head }),
+      repository,
+      prNumber,
+      headSha,
+      baseSha,
+      developmentBranch
+    ),
     "ready"
   );
   assert.throws(

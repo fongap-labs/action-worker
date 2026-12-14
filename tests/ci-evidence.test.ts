@@ -29,8 +29,8 @@ import { hasValidStatusAttestation } from "../scripts/status-attestation.ts";
 import { waitForCentralStatus } from "../scripts/wait-ci-evidence.ts";
 import { resolveCiSuccessDescription } from "../scripts/write-commit-status.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 
@@ -883,7 +883,13 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
       assert.equal(mergeGroupRunIdentity(targetRepository, changed), undefined);
     }
     for (const changed of [
-      { ...group, baseRef: targetBranch === developmentBranch ? `refs/heads/${stableBranch}` : `refs/heads/${developmentBranch}` },
+      {
+        ...group,
+        baseRef:
+          targetBranch === developmentBranch
+            ? `refs/heads/${stableBranch}`
+            : `refs/heads/${developmentBranch}`,
+      },
       { ...group, baseSha: "f".repeat(40) },
       { ...group, headRef: group.headRef.replace("/pr-7-", "/pr-8-") },
       { ...group, headSha: approved.headSha },
@@ -909,7 +915,9 @@ test("signed write guard identities cannot be reused across branches at the same
   assert.equal(managedBranchWriteContext(developmentBranch), "Dev Write Guard");
   for (const branch of [stableBranch, developmentBranch] as const) {
     const context = managedBranchWriteContext(branch);
-    const other = managedBranchWriteContext(branch === stableBranch ? developmentBranch : stableBranch);
+    const other = managedBranchWriteContext(
+      branch === stableBranch ? developmentBranch : stableBranch
+    );
     const status = attestFixtureStatuses(
       { context, state: "success", target_url: evidenceRunUrl },
       targetRepository,

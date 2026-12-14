@@ -10,8 +10,8 @@ import {
   retryPendingDeliveries,
   verifyGithubSignature,
 } from "../scripts/direct-event-ingress.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const stableBranch = branchNameForRole("stable");
 
 const secret = "a-webhook-secret-used-only-by-tests";

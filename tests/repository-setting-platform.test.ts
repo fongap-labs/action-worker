@@ -10,8 +10,8 @@ import {
   settingsPayload,
 } from "../scripts/apply-repository-settings.ts";
 import { CliError } from "../scripts/runtime-command.ts";
-
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
 const developmentBranch = branchNameForRole("development");
 const betaBranch = branchNameForRole("beta");
 
@@ -146,7 +146,10 @@ test("GitHub rule order alone does not trigger repeated writes or read-back fail
       ...reordered,
       bypass_actors: [{ actor_id: 5609149, actor_type: "Integration", bypass_mode: "always" }],
     },
-    { ...reordered, conditions: { ref_name: { include: [`refs/heads/${developmentBranch}`], exclude: [] } } },
+    {
+      ...reordered,
+      conditions: { ref_name: { include: [`refs/heads/${developmentBranch}`], exclude: [] } },
+    },
     { ...reordered, enforcement: "disabled" },
   ]) {
     await assert.rejects(
