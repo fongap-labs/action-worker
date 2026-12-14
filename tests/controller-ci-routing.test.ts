@@ -54,5 +54,5 @@ test("final merge gate accepts only full success or deliberate fast-tier skips",
   assert.ok(aggregate?.run?.includes('false) heavy_expected="skipped"'));
   assert.ok(aggregate?.run?.includes('"$STATIC_RESULT" != "$heavy_expected"'));
   assert.ok(aggregate?.run?.includes('"$FAST_GOVERNANCE_RESULT" != "success"'));
-  assert.deepEqual(jobs["automatic-squash-merge"]?.needs, ["validate-merge"]);
+  assert.deepEqual(jobs["automatic-squash-merge"]?.needs, ["change-governance", "validate-merge"]);
 });

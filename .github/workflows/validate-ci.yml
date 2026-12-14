@@ -836,7 +836,7 @@ jobs:
   # manual merges when every CI gate has passed.
   automatic-squash-merge:
     name: Automatic squash merge after CI
-    needs: [validate-merge]
+    needs: [change-governance, validate-merge]
     # Direct PR runs lack reusable inputs; require this workflow's own PR merge ref.
     if: ${{ !inputs.dev_merge_sha && github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.workflow_ref, format('{0}/.github/workflows/validate-ci.yml@refs/pull/', github.repository)) }}
     runs-on: ubuntu-24.04
@@ -850,16 +850,6 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-
-      - name: Resolve branch roles from central policy
-        id: branch_policy
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          roles="$(jq -ce '.branch_roles | select(.stable | type == "string") | select(.development | type == "string") | select(.beta | type == "string")' policies/rulesets.json)"
-          stable_branch="$(jq -er '.stable' <<< "$roles")"
-          managed_branches="$(jq -c '[.stable, .development, .beta]' <<< "$roles")"
-          printf 'stable_branch=%s\nmanaged_branches=%s\n' "$stable_branch" "$managed_branches" >> "$GITHUB_OUTPUT"
 
       - name: Mint narrowly scoped merge token
         id: merge_app
@@ -876,8 +866,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.merge_app.outputs.token }}
           REPOSITORY: ${{ github.repository }}
-          STABLE_BRANCH: ${{ steps.branch_policy.outputs.stable_branch }}
-          MANAGED_BRANCHES: ${{ steps.branch_policy.outputs.managed_branches }}
+          STABLE_BRANCH: ${{ needs.change-governance.outputs.stable_branch }}
+          MANAGED_BRANCHES: ${{ needs.change-governance.outputs.managed_branches }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
