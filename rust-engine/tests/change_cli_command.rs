@@ -52,6 +52,7 @@ fn change_record_command_emits_the_record_json() {
             root.to_str().expect("UTF-8 root"),
             policies.to_str().expect("UTF-8 policies"),
         ])
+        .env_remove("GITHUB_OUTPUT")
         .current_dir(&root)
         .output()
         .expect("engine binary must run");
@@ -105,6 +106,7 @@ fn maintenance_changes_do_not_require_a_changelog() {
                 root.to_str().expect("UTF-8 root"),
                 policies.to_str().expect("UTF-8 policies"),
             ])
+            .env_remove("GITHUB_OUTPUT")
             .current_dir(&root)
             .output()
             .expect("engine binary must run");
