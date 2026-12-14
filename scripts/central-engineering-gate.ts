@@ -407,7 +407,11 @@ export function inspectEngineeringOwnership(
       }
     }
     if (migratedScriptPaths.has(path)) {
-      if (/^(?:\.github\/scripts\/central-ci(?:-[^/]+)?|scripts\/central-ci(?:-[^/]+)?)\.ts$/i.test(path)) {
+      if (
+        /^(?:\.github\/scripts\/central-ci(?:-[^/]+)?|scripts\/central-ci(?:-[^/]+)?)\.ts$/i.test(
+          path
+        )
+      ) {
         findings.push({ code: "project-owned-ci-control-modified", path });
       }
       continue; // A verified same-path extension migration is not a new local runner or test.
