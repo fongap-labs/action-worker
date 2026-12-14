@@ -14,6 +14,10 @@ use aw_engine::{
     ci_diagnostics_gate::{
         ci_failure_fingerprint, markdown_failure_summary, summarize_failures, WorkflowJobFact,
     },
+    dispatch_payload_gate::{
+        assert_task_execution_allowed, task_concurrency_group, validate_dispatch,
+        validate_repository_capability,
+    },
     downstream_compat_gate::{compatibility_regressions, profiles_from_manifest, Consumer},
     runner_policy_gate::parse_runner_policy,
     engineering_gate::validate_engineering_diff,
@@ -32,7 +36,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-downstream-compatibility <base> | diagnose-ci-failure | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-downstream-compatibility <base> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -687,6 +691,88 @@ fn collect_public_consumers(owner: &str) -> Result<Vec<Consumer>, String> {
         }
     }
     Ok(consumers)
+}
+
+fn validate_dispatch_payload_command(args: &[String]) -> Result<(), String> {
+    if args.len() > 1 {
+        return Err("Usage: aw-engine validate-dispatch-payload [client-payload-json]".to_string());
+    }
+    let value = if args.len() == 1 {
+        serde_json::from_str(&args[0])
+            .map_err(|_| "::error::client_payload is not valid JSON.".to_string())?
+    } else {
+        let event_path = std::env::var("GITHUB_EVENT_PATH")
+            .map_err(|_| "::error::A GitHub event file or one client_payload JSON is required.".to_string())?;
+        let event_text = read_to_string(&event_path)
+            .map_err(|_| "::error::GitHub event is not valid JSON.".to_string())?;
+        let event: Value = serde_json::from_str(&event_text)
+            .map_err(|_| "::error::GitHub event is not valid JSON.".to_string())?;
+        if !event.is_object() {
+            return Err("::error::GitHub event must be a JSON object.".to_string());
+        }
+        event
+            .get("client_payload")
+            .cloned()
+            .ok_or_else(|| "::error::client_payload must be a JSON object.".to_string())?
+    };
+    let fields = validate_dispatch(&value).map_err(|error| error.message)?;
+    if fields.target_branch == "dev"
+        && (fields.agent_domain != "coding" || fields.operation != "task")
+    {
+        return Err("::error::Dev execution only admits isolated coding tasks.".to_string());
+    }
+    let repository = value
+        .get("repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let project = value.get("project").and_then(Value::as_str).unwrap_or("");
+
+    let policy_text = std::env::var("AW_REPOSITORY_POLICY").unwrap_or_default();
+    if policy_text.trim().is_empty() {
+        return Err("::error::AW_REPOSITORY_POLICY is required in GitHub Actions.".to_string());
+    }
+    let policy: Value = serde_json::from_str(&policy_text)
+        .map_err(|_| "::error::AW_REPOSITORY_POLICY must be valid JSON.".to_string())?;
+    validate_repository_capability(repository, &policy, "task")
+        .map_err(|error| error.message)?;
+
+    let modes_text = read_to_string("policies/task-execution-modes.json")
+        .map_err(|_| "::error::Task execution modes policy must be valid JSON.".to_string())?;
+    let modes: Value = serde_json::from_str(&modes_text)
+        .map_err(|_| "::error::Task execution modes policy must be valid JSON.".to_string())?;
+    assert_task_execution_allowed(&modes, repository, project).map_err(|error| error.message)?;
+
+    let task_group = task_concurrency_group(repository, project, &fields.target_branch)
+        .map_err(|error| error.message)?;
+    let schema_version = value
+        .get("schema_version")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let request_id = value.get("request_id").and_then(Value::as_str).unwrap_or("");
+    let bootstrap_ref = value.get("bootstrap_ref").and_then(Value::as_str).unwrap_or("");
+    let output_path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
+    if output_path.is_empty() {
+        return Err("GITHUB_OUTPUT is required.".to_string());
+    }
+    let mut output = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(output_path)
+        .map_err(|_| "Unable to open GitHub output file.".to_string())?;
+    for line in [
+        format!("schema_version={schema_version}"),
+        format!("task_group={task_group}"),
+        format!("request_id={request_id}"),
+        format!("project={project}"),
+        format!("bootstrap_ref={bootstrap_ref}"),
+        format!("repository={repository}"),
+        format!("agent_domain={}", fields.agent_domain),
+        format!("operation={}", fields.operation),
+        format!("target_branch={}", fields.target_branch),
+    ] {
+        writeln!(output, "{line}").map_err(|_| "Unable to write GitHub output.".to_string())?;
+    }
+    Ok(())
 }
 
 fn diagnose_ci_failure_command() -> Result<(), String> {
@@ -1674,6 +1760,15 @@ fn run() -> ExitCode {
         }
         [command, rest @ ..] if command == "validate-change-record" => {
             match change_record_command(rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, args @ ..] if command == "validate-dispatch-payload" => {
+            match validate_dispatch_payload_command(args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");

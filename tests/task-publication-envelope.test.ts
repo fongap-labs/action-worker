@@ -200,7 +200,7 @@ test("task execution has no GitHub App writer and publication runs on a fresh pr
   assert.equal(opener?.env?.REQUEST_ID, "${{ github.event.client_payload.request_id }}");
   // The public control-plane run must not expose private task identity in step metadata.
   assert.doesNotMatch(source, /toJSON\(github\.event\.client_payload\)/);
-  assert.match(source, /run: node scripts\/validate-dispatch-payload\.ts\n/);
+  assert.match(source, /aw-engine" validate-dispatch-payload/);
   assert.match(source, /Shield and export verified task identity/);
   assert.equal(source.match(/Mask task identifiers in public logs/g)?.length, 2);
   // The legacy validate/execute/publisher masks remain, and each new private

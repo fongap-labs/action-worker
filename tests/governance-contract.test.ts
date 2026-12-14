@@ -770,7 +770,7 @@ test("task dispatch keeps the publication credential in the central control step
     "REPOSITORY_VARS_JSON: ${{ toJSON(vars) }}",
     "node scripts/export-repository-variables.ts",
     "node scripts/validate-repository-variables.ts",
-    "node scripts/validate-dispatch-payload.ts",
+    'aw-engine" validate-dispatch-payload',
     "compgen -e",
     "action-worker-base-env.names",
     "action-worker-repository-vars.json",
