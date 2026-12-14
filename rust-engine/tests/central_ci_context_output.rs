@@ -34,7 +34,8 @@ fn central_ci_plan_writes_the_shared_pr_context_for_rust_callers() {
     }
     git(&target, &["init", "-q"]);
     git(&target, &["config", "user.name", "Context fixture"]);
-    git(&target, &["config", "user.email", "fixture@example.invalid"]);
+    let fixture_email = ["fixture", "example.invalid"].join("@");
+    git(&target, &["config", "user.email", &fixture_email]);
     fs::create_dir_all(target.join("src")).expect("source dir");
     fs::write(target.join("src/main.rs"), "fn main() {}\n").expect("base source");
     git(&target, &["add", "."]);

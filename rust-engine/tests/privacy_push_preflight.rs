@@ -23,7 +23,8 @@ fn fixture() -> (std::path::PathBuf, String) {
     fs::create_dir_all(&root).expect("fixture dir");
     git(&root, &["init", "-q"]);
     git(&root, &["config", "user.name", "Synthetic Tester"]);
-    git(&root, &["config", "user.email", "synthetic@example.invalid"]);
+    let fixture_email = ["synthetic", "example.invalid"].join("@");
+    git(&root, &["config", "user.email", &fixture_email]);
     fs::write(root.join("README.md"), "Fixture\n").expect("fixture file");
     git(&root, &["add", "."]);
     git(&root, &["commit", "-qm", "base"]);

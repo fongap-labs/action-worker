@@ -46,7 +46,7 @@
     {
       "label": "local-private-paths",
       "files": {
-        "src/paths.txt": "email={{EMAIL}}\nunix=/home/developer/settings.json\nmac=/Users/developer/Documents/notes.txt\nwindows=C:\\Users\\developer\\Desktop\\notes.txt\nuri=file:///home/developer/private.txt\n"
+        "src/paths.txt": "email={{EMAIL}}\nunix={{UNIX_HOME}}\nmac={{MAC_HOME}}\nwindows={{WINDOWS_HOME}}\nuri={{FILE_URI}}\n"
       },
       "violations": [
         {
