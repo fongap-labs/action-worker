@@ -1015,7 +1015,15 @@ jobs:
           if [ "$PR_NUMBER" != "0" ]; then
             [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && -n "$GH_TOKEN" ]] || exit 75
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
-            if ! jq -e --arg head "$HEAD_SHA" --arg branch "$AW_CI_SCOPE_BRANCH" --argjson managed "$MANAGED_BRANCHES" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and ($managed | index(.) == null)) and .head.sha == $head' <<< "$pull" >/dev/null; then
+            scope_status=0
+          printf '%s' "$pull" | node scripts/central-ci-pr-scope.ts "$HEAD_SHA" "$AW_CI_SCOPE_BRANCH" "$MANAGED_BRANCHES" || scope_status=$?
+          if [[ "$scope_status" -eq 1 ]]; then
+            echo "Central CI PR direction or head changed; no verdict for the stale scope."
+            exit 0
+          elif [[ "$scope_status" -ne 0 ]]; then
+            echo "::error::Unable to validate the current PR CI scope." >&2
+            exit 75
+          fi
               echo "Central CI PR direction or head changed; no verdict for the stale scope."
               exit 0
             fi
@@ -1172,7 +1180,16 @@ jobs:
         run: |
           set -Eeuo pipefail
           pull="$(GH_TOKEN="$PR_READ_TOKEN" gh api "repos/$TARGET_REPOSITORY/pulls/$TARGET_PR_NUMBER" 2>/dev/null)" || exit 0
-          jq -e --arg branch "$TARGET_BRANCH" --arg head "$TARGET_HEAD_SHA" --argjson managed "$MANAGED_BRANCHES" '.state == "open" and .base.ref == $branch and .head.sha == $head and (.head.ref | type == "string" and length > 0 and ($managed | index(.) == null))' <<< "$pull" >/dev/null || exit 0
+          scope_status=0
+          printf '%s' "$pull" | node scripts/central-ci-pr-scope.ts "$TARGET_HEAD_SHA" "$TARGET_BRANCH" "$MANAGED_BRANCHES" || scope_status=$?
+          if [[ "$scope_status" -ne 0 ]]; then
+            if [[ "$scope_status" -eq 1 ]]; then
+              echo "PR direction or head changed; skipping stale CI failure continuation."
+            else
+              echo "::error::Unable to validate the current PR CI scope." >&2
+            fi
+            exit 0
+          fi
           payload="$(jq -cn \
             --arg repository "$TARGET_REPOSITORY" \
             --arg head_sha "$TARGET_HEAD_SHA" \
@@ -1295,9 +1312,14 @@ jobs:
             current_head="$(gh api "repos/$REPOSITORY/commits/$encoded_branch" --jq '.sha')"
           elif [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
-            if ! jq -e --arg branch "$TARGET_BRANCH" --argjson managed "$MANAGED_BRANCHES" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and ($managed | index(.) == null))' <<< "$pull" >/dev/null; then
+            scope_status=0
+            printf '%s' "$pull" | node scripts/central-ci-pr-scope.ts "$REQUESTED_HEAD_SHA" "$TARGET_BRANCH" "$MANAGED_BRANCHES" || scope_status=$?
+            if [[ "$scope_status" -eq 1 ]]; then
               echo "Central CI PR direction changed; no failure verdict for the stale scope."
               exit 0
+            elif [[ "$scope_status" -ne 0 ]]; then
+              echo "::error::Unable to validate the current PR CI scope." >&2
+              exit 75
             fi
             current_head="$(jq -r '.head.sha' <<< "$pull")"
           else
