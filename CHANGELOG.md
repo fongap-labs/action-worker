@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 将低相似度的 `.js`/`.mjs` 到 `.ts` 同路径迁移配对为重命名，确保 TypeScript 与 Python 命名门禁一致。
+
 - 修复: 中央命名门禁将 JavaScript 到 TypeScript 的纯扩展名迁移识别为重命名，避免旧脚本名触发新文件规则。
 
 - 维护: 登记 delta PR #212 的 dev 合并写入恢复：以队列合并快照、成功治理运行与固定状态回执核对 `bd1d1845`，并在人工批准后由受保护工作流补发 `Dev Write Guard`。
