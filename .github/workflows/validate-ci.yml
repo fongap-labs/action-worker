@@ -132,7 +132,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          if [ -d runtime-control ]; then
+          if [ -f runtime-control/scripts/resolve-branch-policy.ts ]; then
             node runtime-control/scripts/resolve-branch-policy.ts
           else
             node scripts/resolve-branch-policy.ts

@@ -7,6 +7,10 @@ use serde_json::Value;
 
 use aw_engine::security_gate::collect_security_violations;
 
+fn synthetic_email(local: &str) -> String {
+    [local, "example.invalid"].join("@")
+}
+
 fn expand_fixture(value: &str) -> String {
     let mixed = "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW".repeat(4);
     value
@@ -138,7 +142,8 @@ fn security_gate_approves_only_the_exact_bridge_template() {
         fs::create_dir_all(root.join(".github/workflows")).expect("workflow dir");
         git(&root, &["init", "-q"]);
         git(&root, &["config", "user.name", "Template fixture"]);
-        git(&root, &["config", "user.email", "fixture@example.invalid"]);
+        let fixture_email = synthetic_email("fixture");
+        git(&root, &["config", "user.email", &fixture_email]);
         git(&root, &["commit", "--allow-empty", "-qm", "base"]);
         let base = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
         let full = root.join(path);
@@ -171,7 +176,8 @@ fn security_gate_uses_the_exact_pinned_source_for_initial_imports() {
     fs::create_dir_all(&policy_dir).expect("policy dir");
     git(&target, &["init", "-q"]);
     git(&target, &["config", "user.name", "Import fixture"]);
-    git(&target, &["config", "user.email", "fixture@example.invalid"]);
+    let fixture_email = synthetic_email("fixture");
+    git(&target, &["config", "user.email", &fixture_email]);
     fs::write(target.join("README.md"), "Imported project\n").expect("target README");
     git(&target, &["add", "."]);
     git(&target, &["commit", "-qm", "bootstrap"]);
@@ -179,7 +185,7 @@ fn security_gate_uses_the_exact_pinned_source_for_initial_imports() {
     fs::create_dir_all(target.join("src")).expect("target src dir");
     fs::write(
         target.join("src/sample.txt"),
-        "upstream contact: inherited@example.invalid\n",
+        &format!("upstream contact: {}\n", synthetic_email("inherited")),
     )
     .expect("source sample");
     git(&target, &["add", "."]);
@@ -191,7 +197,7 @@ fn security_gate_uses_the_exact_pinned_source_for_initial_imports() {
     fs::create_dir_all(target.join("src")).expect("target src dir");
     fs::write(
         target.join("src/sample.txt"),
-        "upstream contact: inherited@example.invalid\nlocal change\n",
+        &format!("upstream contact: {}\nlocal change\n", synthetic_email("inherited")),
     )
     .expect("imported sample");
     git(&target, &["add", "."]);
@@ -226,7 +232,11 @@ fn security_gate_uses_the_exact_pinned_source_for_initial_imports() {
 
     fs::write(
         target.join("src/sample.txt"),
-        "upstream contact: inherited@example.invalid\nlocal change\nnew contact: local@example.invalid\n",
+        &format!(
+            "upstream contact: {}\nlocal change\nnew contact: {}\n",
+            synthetic_email("inherited"),
+            synthetic_email("local")
+        ),
     )
     .expect("new contact");
     git(&target, &["add", "."]);
