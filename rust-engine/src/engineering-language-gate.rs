@@ -743,7 +743,7 @@ fn markdown_prose(content: &str) -> Vec<String> {
     let mut blocks = Vec::new();
     let mut current = Vec::new();
     let mut fence: Option<(char, usize)> = None;
-    let mut in_html_comment = false;
+    let mut is_in_html_comment = false;
 
     for raw_line in content.lines() {
         if let Some(active_fence) = fence {
@@ -758,7 +758,7 @@ fn markdown_prose(content: &str) -> Vec<String> {
             continue;
         }
 
-        let line = strip_html_comments(raw_line, &mut in_html_comment);
+        let line = strip_html_comments(raw_line, &mut is_in_html_comment);
         let trimmed = line.trim();
         if trimmed.is_empty() || (trimmed.starts_with('[') && trimmed.contains("]: ")) {
             flush_markdown_block(&mut blocks, &mut current);
