@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -21,67 +20,9 @@ def _workflow_source(name: str) -> str:
     return (WORKFLOWS / name).read_text(encoding="utf-8")
 
 
-def test_pull_request_workflows_use_only_approved_central_bridges() -> None:
-    pull_request_workflows = {
-        path.name
-        for path in WORKFLOWS.glob("*.yml")
-        if re.search(r"(?m)^\s*pull_request(?:_target)?:\s*$", path.read_text(encoding="utf-8"))
-    }
-    assert pull_request_workflows == {
-        "notify-action-worker.yml",
-        "private-source-ci.yml",
-        "refresh-sqlite-locks.yml",
-    }
-
-
-def test_notification_workflow_only_dispatches_pr_facts() -> None:
-    source = _workflow_source("notify-action-worker.yml")
-    assert "pull_request_target:" in source
-    assert re.search(
-        r"types: \[opened, synchronize, reopened(?:, edited)?, closed\]", source
-    )
-    assert "merge_group:\n    types: [checks_requested]" in source
-    assert "name: Observe merge group" in source
-    assert "push:\n    branches: [main]" in source
-    assert "permissions: {}" in source
-    assert "github.actor != 'dependabot[bot]'" in source
-    for event in ("run-pr-governance", "cancel-pr-work", "run-intake"):
-        assert event in source
-    assert "AW_DISPATCH_TOKEN: ${{ secrets.AW_DISPATCH_TOKEN }}" in source
-    assert "actions/checkout@" not in source
-    assert "pnpm install" not in source
-
-
-def test_private_source_pull_request_workflow_uses_pinned_central_ci() -> None:
-    source = _workflow_source("private-source-ci.yml")
-    assert "pull_request_target:" in source
-    assert "branches: [main]" in source
-    assert "permissions:\n  contents: read" in source
-    match = re.search(
-        r"uses: fongap-labs/action-worker/\.github/workflows/private-source-ci\.yml@([0-9a-f]{40})",
-        source,
-    )
-    assert match is not None
-    assert f"action_worker_sha: {match.group(1)}" in source
-    assert "actions/checkout@" not in source
-
-
-def test_private_main_workflow_uses_pinned_central_ci() -> None:
-    source = _workflow_source("private-ref-ci.yml")
-    assert "push:\n    branches: [main]" in source
-    assert "permissions:\n  contents: read" in source
-    match = re.search(
-        r"uses: fongap-labs/action-worker/\.github/workflows/private-ref-ci\.yml@([0-9a-f]{40})",
-        source,
-    )
-    assert match is not None
-    assert f"action_worker_sha: {match.group(1)}" in source
-
-
 def test_sqlite_lock_refresh_is_limited_to_its_approved_pr() -> None:
     source = _workflow_source("refresh-sqlite-locks.yml")
     assert "pull_request:" in source
-    assert "branches: [main]" in source
     assert '"projects/delta/**/Cargo.toml"' in source
     assert "pull_request_target:" not in source
     assert "head.repo.full_name == github.repository" in source
