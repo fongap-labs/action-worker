@@ -3,7 +3,7 @@ use serde_json::Value;
 use aw_engine::runner_policy_gate::{parse_runner_policy, resolve_runner_profile};
 
 #[test]
-fn runner_policy_matches_recorded_typescript_outputs() {
+fn runner_policy_handles_valid_invalid_and_fallback_cases() {
     let raw = include_str!("../corpus/runner-policy.json");
     let corpus: Value = serde_json::from_str(raw).expect("corpus must be valid JSON");
     let policy = parse_runner_policy(&corpus["policy"]).expect("policy must parse");

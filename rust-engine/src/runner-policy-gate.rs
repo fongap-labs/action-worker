@@ -1,5 +1,4 @@
-//! Rust implementation of the central runner policy rules used by the
-//! downstream compatibility gate. Parity is proven with a recorded corpus.
+//! Central runner policy rules shared by downstream compatibility checks.
 
 use std::collections::{BTreeMap, BTreeSet};
 

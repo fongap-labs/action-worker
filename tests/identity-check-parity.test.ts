@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-
-const activeBranches = ["main", "dev", "next"];
-const isActiveBranch = (branch: string) => activeBranches.includes(branch);
+import { isManagedBranch } from "../scripts/branch-publication-policy.ts";
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -16,7 +14,7 @@ test("identity checks agree with the Rust shadow corpus", () => {
     if (row === "") continue;
     const [sha = "", branch = "", repository = "", expected = ""] = row.split("\t");
     const actual =
-      `${Number(shaPattern.test(sha))}${Number(isActiveBranch(branch))}` +
+      `${Number(shaPattern.test(sha))}${Number(isManagedBranch(branch))}` +
       `${Number(repositoryPattern.test(repository))}`;
     assert.equal(actual, expected, `unexpected authority result for ${row}`);
   }

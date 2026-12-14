@@ -4,7 +4,7 @@
     {
       "repository": "fongap-labs/internal-vault",
       "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "727aaee6b0dae8cdf3ff69f0f3edf74097ea110ade04170be79d8c742397914d"
+      "sha256": "8a9537c157496292a8913891cbe9f63922747f9dc62867bf522c65e00c24d172"
     }
   ]
 }
