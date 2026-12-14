@@ -15,7 +15,7 @@ try {
 
   const here = path.dirname(fileURLToPath(import.meta.url));
 
-  const cliPath = path.join(root, 'scripts', 'provider-discovery.mjs');
+  const cliPath = path.join(root, 'scripts', 'provider-discovery.ts');
   const samplesDir = path.join(root, 'scripts', 'provider-discovery', 'samples');
 
   let passed = 0;
@@ -165,7 +165,7 @@ try {
     }
     const cliText = fs.readFileSync(cliPath, 'utf8');
     for (const needle of forbiddenEndpoints) {
-      assert.ok(!cliText.toLowerCase().includes(needle.toLowerCase()), `provider-discovery.mjs contains forbidden token "${needle}"`);
+      assert.ok(!cliText.toLowerCase().includes(needle.toLowerCase()), `provider-discovery.ts contains forbidden token "${needle}"`);
     }
   });
 
@@ -191,7 +191,7 @@ try {
     }
     const cliText = fs.readFileSync(cliPath, 'utf8');
     for (const forbidden of ['../runtime/', '../scheduler/', '../transport/', '../request/', '../reliability/', '../stream/', '../conversion/']) {
-      assert.ok(!cliText.includes(forbidden), `provider-discovery.mjs imports runtime-coupled path "${forbidden}"`);
+      assert.ok(!cliText.includes(forbidden), `provider-discovery.ts imports runtime-coupled path "${forbidden}"`);
     }
   });
 
