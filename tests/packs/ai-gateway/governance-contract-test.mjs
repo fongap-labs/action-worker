@@ -10,6 +10,7 @@ import fs, { existsSync, readFileSync } from 'node:fs';
 import path, { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readAttemptOwner } from './source-ownership.mjs';
+import { targetScript } from './target-scripts.mjs';
 
 try {
 
@@ -268,14 +269,17 @@ try {
   );
   assert.deepEqual(declaredDeploySecrets, [...mandatory, ...providerShards].sort());
   assert.deepEqual(requiredDeploySecrets, mandatory);
-  assert.ok(deployScript.indexOf('sync_runtime_secrets preflight') < deployScript.indexOf('deployment-recovery.ts snapshot'));
-  assert.ok(deployScript.indexOf('sync_runtime_secrets reconcile') < deployScript.indexOf('persistent-deployment.ts verify-secrets'));
-  assert.match(deployScript, /persistent-deployment\.ts preflight/);
-  assert.match(deployScript, /persistent-deployment\.ts prepare/);
-  assert.match(deployScript, /cloudflare-wrangler\.ts secret list/);
-  assert.match(deployScript, /persistent-deployment\.ts verify-secrets/);
-  assert.match(deployScript, /cloudflare-wrangler\.ts deploy/);
-  assert.match(deployScript, /persistent-deployment\.ts health-check/);
+  // The target migrates its tooling between .mjs and .ts; ordering is asserted
+  // on the script stem so both revisions of that migration are covered.
+  const at = (pattern) => deployScript.search(pattern);
+  assert.ok(at(/sync_runtime_secrets preflight/) < at(/deployment-recovery\.(?:mjs|ts) snapshot/));
+  assert.ok(at(/sync_runtime_secrets reconcile/) < at(/persistent-deployment\.(?:mjs|ts) verify-secrets/));
+  assert.match(deployScript, /persistent-deployment\.(?:mjs|ts) preflight/);
+  assert.match(deployScript, /persistent-deployment\.(?:mjs|ts) prepare/);
+  assert.match(deployScript, /cloudflare-wrangler\.(?:mjs|ts) secret list/);
+  assert.match(deployScript, /persistent-deployment\.(?:mjs|ts) verify-secrets/);
+  assert.match(deployScript, /cloudflare-wrangler\.(?:mjs|ts) deploy/);
+  assert.match(deployScript, /persistent-deployment\.(?:mjs|ts) health-check/);
   assert.doesNotMatch(deployScript, /--secrets-file|gateway-secrets\.json/);
   assert.doesNotMatch(deployScript, /AW_DISPATCH_TOKEN|AW_CONTROL_TOKEN|AW_ADMIN_TOKEN/);
   ok(`source-owned deploy script verifies remote Cloudflare Secrets while preserving ${RUNTIME_VAR_NAMES.length} centrally configured runtime variables`);
@@ -1174,7 +1178,7 @@ try {
 
   const router = read('src/request/router.ts');
   const diagnostics = read('src/observability/diagnostic-endpoints.ts');
-  const deploy = read('scripts/github-deployment-config.ts');
+  const deploy = readFileSync(targetScript('github-deployment-config'), 'utf8');
   const toolingReadme = read('scripts/README.md');
   const product = read('docs/governance/product-policy.md');
 

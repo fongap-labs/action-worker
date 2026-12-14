@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { targetScript } from './target-scripts.mjs';
 
 try {
 
@@ -460,9 +460,7 @@ try {
 
 try {
 
-  const here = path.dirname(fileURLToPath(import.meta.url));
-
-  const cli = path.join(root, 'scripts', 'config-cli.ts');
+  const cli = targetScript('config-cli');
   const cfg = (p) => path.join(root, 'config', p);
   function writeJSON(file, obj) {
     fs.writeFileSync(file, JSON.stringify(obj, null, 2));

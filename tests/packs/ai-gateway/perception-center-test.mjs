@@ -285,9 +285,9 @@ test("one source deployment prepares all three private centers before Gateway pu
   assert.match(deploy, /for center in ai-inference-center ai-perception-center ai-generation-center/);
   const firstCenterPublish = deploy.indexOf('action-worker:center:$center:$DEPLOY_SOURCE_SHA');
   const gatewayPublish = deploy.indexOf('action-worker:deploy:$DEPLOY_SOURCE_SHA');
-  const firstInventoryCheck = deploy.indexOf('private-center-config.ts verify-inventory');
+  const firstInventoryCheck = deploy.search(/private-center-config\.(?:mjs|ts) verify-inventory/);
   assert.ok(firstCenterPublish >= 0 && gatewayPublish > firstCenterPublish);
   assert.ok(firstInventoryCheck > firstCenterPublish && gatewayPublish > firstInventoryCheck);
-  assert.match(deploy, /deployment-recovery\.ts snapshot/);
+  assert.match(deploy, /deployment-recovery\.(?:mjs|ts) snapshot/);
   assert.doesNotMatch(deploy, /--secrets-file|gateway-secrets\.json/);
 });

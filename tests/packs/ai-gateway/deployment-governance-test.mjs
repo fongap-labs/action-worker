@@ -1,5 +1,6 @@
 
 import { targetPath, targetRoot as root } from '#kit/target.mjs';
+import { targetScript } from './target-scripts.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs, { existsSync, readFileSync } from 'node:fs';
@@ -25,13 +26,13 @@ try {
   });
   assert.match(deployScript, /DEPLOY_SOURCE_SHA/);
   assert.match(deployScript, /AIG_IS_DEPLOY_ENABLED/);
-  assert.match(deployScript, /cloudflare-wrangler\.ts deploy/);
-  assert.match(deployScript, /cloudflare-wrangler\.ts rollback/);
-  assert.match(deployScript, /persistent-deployment\.ts preflight/);
-  assert.match(deployScript, /persistent-deployment\.ts verify-secrets/);
+  assert.match(deployScript, /cloudflare-wrangler\.(?:ts|mjs) deploy/);
+  assert.match(deployScript, /cloudflare-wrangler\.(?:ts|mjs) rollback/);
+  assert.match(deployScript, /persistent-deployment\.(?:ts|mjs) preflight/);
+  assert.match(deployScript, /persistent-deployment\.(?:ts|mjs) verify-secrets/);
   assert.match(deployScript, /secret list/);
   assert.doesNotMatch(deployScript, /--secrets-file|gateway-secrets\.json/);
-  assert.match(deployScript, /persistent-deployment\.ts health-check/);
+  assert.match(deployScript, /persistent-deployment\.(?:ts|mjs) health-check/);
   assert.doesNotMatch(deployScript, /AW_DISPATCH_TOKEN|AW_CONTROL_TOKEN|AW_ADMIN_TOKEN/);
   assert.doesNotMatch(deployScript, /wrangler@\d+\.\d+\.\d+/);
 
@@ -68,7 +69,7 @@ try {
     assert.match(result.stderr, message);
     assert.doesNotMatch(result.stdout, /Deployment complete|deployment completed/i);
   }
-  assert.match(deploy, /cloudflare-wrangler\.ts deploy/);
+  assert.match(deploy, /cloudflare-wrangler\.(?:ts|mjs) deploy/);
   assert.doesNotMatch(deploy, /AW_DISPATCH_TOKEN|AW_CONTROL_TOKEN|AW_ADMIN_TOKEN/);
   assert.doesNotMatch(deploy, /wrangler@\d+\.\d+\.\d+/);
 
@@ -84,7 +85,7 @@ try {
 
   const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
   const central = fs.readFileSync(path.join(root, '.github', 'scripts', 'central-ci.sh'), 'utf8');
-  const migrationsCheck = fs.readFileSync(path.join(root, 'scripts', 'migrations-check.ts'), 'utf8');
+  const migrationsCheck = fs.readFileSync(targetScript('migrations-check'), 'utf8');
 
   assert.match(workflow, /run-central-ci-ref/, 'main CI must dispatch to Action Worker');
   assert.match(central, /npm run validate:merge/, 'central CI must execute merge validation with full checkout history');
@@ -105,7 +106,7 @@ try {
 
   const here = path.dirname(fileURLToPath(import.meta.url));
 
-  const checkPath = path.join(root, 'scripts', 'migrations-check.ts');
+  const checkPath = targetScript('migrations-check');
 
   const _source = await import(pathToFileURL(checkPath).href).catch(() => null);
 
@@ -195,7 +196,7 @@ try {
 
 try {
 
-  const scanner = path.join(root, 'scripts', 'secret-scan.ts');
+  const scanner = targetScript('secret-scan');
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gateway-secret-scan-'));
 
   try {

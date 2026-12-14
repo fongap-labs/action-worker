@@ -27,8 +27,8 @@ const testName = /(?:^|[-_.])test(?:[-_.]|\.)/i;
 const misplacedScriptTests = walk(scriptsDir)
   .filter((file) => testName.test(path.basename(file)))
   .map((file) => path.relative(root, file))
-  .filter((file) => file !== path.join('scripts', 'test.ts'));
-assert.deepEqual(misplacedScriptTests, [], 'scripts/ must contain tooling, not test files');
+  .filter((file) => file !== path.join('scripts', 'test.mjs') && file !== path.join('scripts', 'test.ts'));
+assert.deepEqual(misplacedScriptTests, [], 'scripts/ must contain tooling, not executable test files');
 
 const misplacedRuntimeTests = walk(srcDir)
   .filter((file) => testName.test(path.basename(file)))
@@ -74,7 +74,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 for (const name of ['test:unit', 'test:gate', 'test:all', 'test:integration', 'test:conversion']) {
   assert.equal(pkg.scripts?.[name], undefined, `package.json must not define ${name}; suites are executed by the central runner`);
 }
-assert.equal(pkg.scripts?.test, 'node scripts/test.ts', 'package.json test must delegate to the central pack runner wrapper');
+assert.match(pkg.scripts?.test ?? '', /^node scripts\/test\.(?:mjs|ts)$/, 'package.json test must delegate to the central pack runner wrapper');
 assert.equal(pkg.scripts?.bench, undefined, 'package.json must not expose an ungoverned bench command');
 assert.equal(pkg.scripts?.['bench:full'], undefined, 'package.json must not expose an ungoverned bench:full command');
 
