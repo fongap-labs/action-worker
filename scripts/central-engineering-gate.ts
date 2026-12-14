@@ -315,11 +315,11 @@ function extensionOnlyScriptRenames(changes: readonly ChangedFile[]): ReadonlySe
   const deletedByStem = new Map<string, number>();
   const addedByStem = new Map<string, number>();
   for (const change of changes) {
-    if (change.status === "D" && /\\.(?:js|mjs)$/i.test(change.path)) {
-      const stem = change.path.replace(/\\.(?:js|mjs)$/i, "");
+    if (change.status === "D" && /\.(?:js|mjs)$/i.test(change.path)) {
+      const stem = change.path.replace(/\.(?:js|mjs)$/i, "");
       deletedByStem.set(stem, (deletedByStem.get(stem) ?? 0) + 1);
-    } else if (change.status === "A" && /\\.ts$/i.test(change.path)) {
-      const stem = change.path.replace(/\\.ts$/i, "");
+    } else if (change.status === "A" && /\.ts$/i.test(change.path)) {
+      const stem = change.path.replace(/\.ts$/i, "");
       addedByStem.set(stem, (addedByStem.get(stem) ?? 0) + 1);
     }
   }
@@ -407,7 +407,7 @@ export function inspectEngineeringOwnership(
       }
     }
     if (migratedScriptPaths.has(path)) {
-      if (/^(?:\\.github\\/scripts\\/central-ci(?:-[^/]+)?|scripts\\/central-ci(?:-[^/]+)?)\\.ts$/i.test(path)) {
+      if (/^(?:\.github\/scripts\/central-ci(?:-[^/]+)?|scripts\/central-ci(?:-[^/]+)?)\.ts$/i.test(path)) {
         findings.push({ code: "project-owned-ci-control-modified", path });
       }
       continue; // A verified same-path extension migration is not a new local runner or test.
