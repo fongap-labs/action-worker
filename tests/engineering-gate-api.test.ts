@@ -44,8 +44,16 @@ test("comparison parser expands renames into deleted and added paths", () => {
   assert.deepEqual(
     parseCompareFiles(
       compare([
-        { filename: "tests/old.test.ts", previous_filename: "tests/legacy.test.ts", status: "renamed" },
-        { filename: "scripts/check-gateway.ts", previous_filename: "scripts/check-gateway.mjs", status: "renamed" },
+        {
+          filename: "tests/old.test.ts",
+          previous_filename: "tests/legacy.test.ts",
+          status: "renamed",
+        },
+        {
+          filename: "scripts/check-gateway.ts",
+          previous_filename: "scripts/check-gateway.mjs",
+          status: "renamed",
+        },
         { filename: "src/index.ts", status: "modified" },
         { filename: "src/deleted.ts", status: "removed" },
       ])
