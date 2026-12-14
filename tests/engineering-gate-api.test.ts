@@ -82,6 +82,36 @@ test("comparison parser expands renames into deleted and added paths", () => {
   assert.throws(() => parseCompareFiles({}), /file inventory/);
 });
 
+test("central ownership permits only same-path script extension migrations", async () => {
+  const renamedScript = {
+    filename: "scripts/check-gateway.ts",
+    previous_filename: "scripts/check-gateway.mjs",
+    status: "renamed",
+  };
+  const get = (files: unknown[]) => async () => compare(files);
+  await assert.doesNotReject(
+    checkGithubEngineeringOwnership(
+      "fongap-labs/ai-gateway",
+      base,
+      head,
+      policy,
+      get([renamedScript]),
+      (path) => readFileSync(path, "utf8")
+    )
+  );
+  await assert.rejects(
+    checkGithubEngineeringOwnership(
+      "fongap-labs/ai-gateway",
+      base,
+      head,
+      policy,
+      get([renamedScript, { filename: "scripts/build-new.ts", status: "added" }]),
+      (path) => readFileSync(path, "utf8")
+    ),
+    /new-local-ci-runner/
+  );
+});
+
 test("compare revision identity accepts GitHub REST commits but rejects incomplete snapshots", async () => {
   const files = [{ filename: "src/index.ts", status: "modified" }];
   const get = (payload: unknown) => async () => payload;
