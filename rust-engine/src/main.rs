@@ -6,7 +6,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aw_engine::{
-    artifact_manifest::{artifact_manifest, verify_artifact},
+    artifact_manifest::artifact_manifest,
     change_record_gate::{
         change_record_json, validate_change,
     },
@@ -31,14 +31,14 @@ use aw_engine::{
         compare_dependency_trees, dependency_gate_failure_message, parse_dependency_policy,
         Blob, DependencyPolicy, GateErrorKind, Tree,
     },
-    branch_role, is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
+    branch_role, is_active_branch, is_full_sha, is_safe_relative_path, parse_change_set,
     parse_queue_head,
     pre_push_security::{check_push_ref_updates, parse_push_ref_updates},
     runtime_version_resolver::resolve_runtime_versions,
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -53,44 +53,6 @@ fn json_escape(value: &str) -> String {
         }
     }
     escaped
-}
-
-fn changed_files(base: &str, head: &str, root: &str) -> Result<(), String> {
-    if !is_full_sha(base) || !is_full_sha(head) {
-        return Err("Change scan requires full commit SHAs.".to_string());
-    }
-    let output = Command::new("git")
-        .args([
-            "diff",
-            "--no-ext-diff",
-            "--no-renames",
-            "--name-status",
-            "-z",
-            base,
-            head,
-            "--",
-        ])
-        .current_dir(root)
-        .output()
-        .map_err(|error| format!("Unable to run git diff: {error}"))?;
-    if !output.status.success() {
-        return Err("git diff failed.".to_string());
-    }
-    let raw =
-        String::from_utf8(output.stdout).map_err(|_| "git output is not UTF-8.".to_string())?;
-    let entries = parse_change_set(&raw);
-    let fields: Vec<String> = entries
-        .iter()
-        .map(|entry| {
-            format!(
-                "{{\"path\":\"{}\",\"status\":\"{}\"}}",
-                json_escape(&entry.path),
-                entry.status
-            )
-        })
-        .collect();
-    println!("{{\"entries\":[{}]}}", fields.join(","));
-    Ok(())
 }
 
 fn prepare_change_set(base: &str, head: &str, root: &str, output_path: &str) -> Result<(), String> {
@@ -1579,24 +1541,6 @@ fn privacy_push_preflight(root: &str, policy: &str, remote: &str) -> Result<(), 
     Ok(())
 }
 
-fn verify_engine_artifact(binary: &str, manifest_path: &str) -> Result<(), String> {
-    let bytes = std::fs::read(binary).map_err(|error| format!("Unable to read binary: {error}"))?;
-    let raw = read_to_string(manifest_path)
-        .map_err(|error| format!("Unable to read manifest: {error}"))?;
-    let manifest: Value = serde_json::from_str(&raw)
-        .map_err(|error| format!("Manifest is not valid JSON: {error}"))?;
-    verify_artifact(&bytes, &manifest, "aw-engine")?;
-    println!(
-        "{{\"verified\":true,\"version\":\"{}\",\"target\":\"{}\"}}",
-        manifest
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-        manifest.get("target").and_then(Value::as_str).unwrap_or("")
-    );
-    Ok(())
-}
-
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -1647,15 +1591,6 @@ fn run() -> ExitCode {
                 None => println!("null"),
             }
             ExitCode::SUCCESS
-        }
-        [command, base, head, root] if command == "changed-files" => {
-            match changed_files(base, head, root) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::from(64)
-                }
-            }
         }
         [command, base, head, root, output] if command == "prepare-change-set" => {
             match prepare_change_set(base, head, root, output) {
@@ -1756,15 +1691,6 @@ fn run() -> ExitCode {
                 }
             }
         }
-        [command, sha, branch, repository] if command == "validate-identity" => {
-            println!(
-                "{{\"is_full_sha\":{},\"is_active_branch\":{},\"is_repository\":{}}}",
-                is_full_sha(sha),
-                is_active_branch(branch),
-                is_repository_name(repository)
-            );
-            ExitCode::SUCCESS
-        }
         [command, root] if command == "resolve-ci-range" => match resolve_ci_range_command(root) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -1790,15 +1716,6 @@ fn run() -> ExitCode {
                 }
             }
         }
-        [command, binary, manifest_path] if command == "verify-artifact" => {
-            match verify_engine_artifact(binary, manifest_path) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::from(65)
-                }
-            }
-        }
         [command, event_path, contract_path] if command == "normalize-ci-event" => {
             match normalize_event(event_path, contract_path) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -1807,13 +1724,6 @@ fn run() -> ExitCode {
                     ExitCode::from(65)
                 }
             }
-        }
-        [command, path] if command == "validate-path" => {
-            println!(
-                "{{\"is_safe_relative_path\":{}}}",
-                is_safe_relative_path(path)
-            );
-            ExitCode::SUCCESS
         }
         _ => {
             eprintln!("{USAGE}");

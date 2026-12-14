@@ -29,7 +29,7 @@ fn change_set_corpus_matches_the_recorded_expectations() {
 }
 
 #[test]
-fn changed_files_reports_the_same_statuses_as_a_real_git_diff() {
+fn prepare_change_set_reports_the_same_statuses_as_a_real_git_diff() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock must work")
@@ -53,20 +53,38 @@ fn changed_files_reports_the_same_statuses_as_a_real_git_diff() {
         git(&root, &["commit", "-qm", "change"]);
         let head = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
 
+        let output_path = root.join("change-set.json");
         let output = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
             .args([
-                "changed-files",
+                "prepare-change-set",
                 &base,
                 &head,
                 root.to_str().expect("UTF-8 path"),
+                output_path.to_str().expect("UTF-8 path"),
             ])
             .output()
             .expect("engine binary must run");
-        assert!(output.status.success(), "changed-files must succeed");
-        let json = String::from_utf8(output.stdout).expect("output must be UTF-8");
-        assert!(json.contains("\"path\":\"added.txt\",\"status\":\"A\""));
-        assert!(json.contains("\"path\":\"deleted.txt\",\"status\":\"D\""));
-        assert!(json.contains("\"path\":\"modified.txt\",\"status\":\"M\""));
+        assert!(output.status.success(), "prepare-change-set must succeed");
+        let change_set: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(&output_path).expect("change set must be written"),
+        )
+        .expect("change set must be JSON");
+        let paths = |key: &str| {
+            change_set[key]
+                .as_array()
+                .expect("path list")
+                .iter()
+                .map(|value| value.as_str().expect("path").to_string())
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            paths("changed_files"),
+            ["added.txt", "deleted.txt", "modified.txt"]
+        );
+        assert_eq!(paths("acmr_paths"), ["added.txt", "modified.txt"]);
+        assert_eq!(paths("acmrt_paths"), ["added.txt", "modified.txt"]);
+        assert_eq!(paths("acr_paths"), ["added.txt"]);
+        assert_eq!(paths("acmrd_paths"), ["added.txt", "deleted.txt", "modified.txt"]);
     }
     let _ = fs::remove_dir_all(&root);
 }
