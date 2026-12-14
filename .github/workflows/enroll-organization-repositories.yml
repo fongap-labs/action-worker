@@ -7,7 +7,7 @@ on:
       - policies/repository-access.json
       - scripts/enroll-organization-repositories.ts
       - scripts/central-ci-enrollment.ts
-      - policies/templates/notify-action-worker.yml
+      - templates/bridge/notify-action-worker.yml
       - rust-engine/**
       - policies/runner.json
       - scripts/validate-release-build-request.ts

@@ -9,7 +9,7 @@ test("quick local preflight reuses focused existing deterministic checks", () =>
     [
       "npm run typecheck",
       "npm run lint",
-      "node --test tests/workflow-environments.test.ts tests/release-build-manifest.test.ts tests/release-build-attestation-isolation.test.ts",
+      "node --test tests/workflow-environments.test.ts tests/release-build-manifest.test.ts tests/release-attestation.test.ts",
     ]
   );
 });
