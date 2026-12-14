@@ -11,6 +11,9 @@ use aw_engine::{
         change_record_json, validate_agent_guide_change, validate_change, validate_commit_gate,
         validate_pr_body_gate,
     },
+    ci_diagnostics_gate::{
+        ci_failure_fingerprint, markdown_failure_summary, summarize_failures, WorkflowJobFact,
+    },
     downstream_compat_gate::{compatibility_regressions, profiles_from_manifest, Consumer},
     runner_policy_gate::parse_runner_policy,
     engineering_gate::validate_engineering_diff,
@@ -29,7 +32,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-downstream-compatibility <base> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-downstream-compatibility <base> | diagnose-ci-failure | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -684,6 +687,149 @@ fn collect_public_consumers(owner: &str) -> Result<Vec<Consumer>, String> {
         }
     }
     Ok(consumers)
+}
+
+fn diagnose_ci_failure_command() -> Result<(), String> {
+    let token = std::env::var("GH_TOKEN").unwrap_or_default();
+    let repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    let run_id = std::env::var("GITHUB_RUN_ID").unwrap_or_default();
+    let summary_path = std::env::var("GITHUB_STEP_SUMMARY").unwrap_or_default();
+    if token.is_empty()
+        || repository.len() < 3
+        || !run_id.bytes().all(|byte| byte.is_ascii_digit())
+        || summary_path.is_empty()
+    {
+        return Err("GitHub Actions read token and run metadata are required.".to_string());
+    }
+
+    let mut jobs = Vec::new();
+    for page in 1..=10 {
+        let path = format!("repos/{repository}/actions/runs/{run_id}/jobs?per_page=100&page={page}");
+        let payload = github_json(&path)?;
+        let items = payload
+            .get("jobs")
+            .and_then(Value::as_array)
+            .ok_or("Invalid GitHub job response.".to_string())?;
+        for item in items {
+            let steps = item
+                .get("steps")
+                .and_then(Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .map(|value| {
+                            (
+                                value.get("name").and_then(Value::as_str).map(str::to_string),
+                                value.get("conclusion").and_then(Value::as_str).map(str::to_string),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            jobs.push(WorkflowJobFact {
+                id: item.get("id").and_then(Value::as_u64),
+                name: item.get("name").and_then(Value::as_str).map(str::to_string),
+                html_url: item.get("html_url").and_then(Value::as_str).map(str::to_string),
+                conclusion: item
+                    .get("conclusion")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                steps,
+            });
+        }
+        if items.len() < 100 {
+            break;
+        }
+        if page == 10 {
+            return Err("Job list exceeded pagination limit.".to_string());
+        }
+    }
+
+    let failed: Vec<(u64, String)> = jobs
+        .iter()
+        .filter(|job| {
+            job.id.is_some()
+                && job.name.as_deref().is_some_and(|name| name != "validate-merge")
+                && job.conclusion.as_deref() == Some("failure")
+        })
+        .take(20)
+        .filter_map(|job| {
+            let id = job.id?;
+            let log = read_job_log(&repository, id, &token)?;
+            Some((id, log))
+        })
+        .collect();
+
+    let findings = summarize_failures(&jobs, &failed);
+    let markdown = markdown_failure_summary(&findings, &repository, &run_id);
+    let mut summary = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&summary_path)
+        .map_err(|_| "Unable to open step summary.".to_string())?;
+    writeln!(summary, "{markdown}").map_err(|_| "Unable to write step summary.".to_string())?;
+
+    if let (Ok(target), Ok(source_sha), Ok(workflow), Ok(operation), Ok(env_path)) = (
+        std::env::var("CI_FAILURE_TARGET_REPOSITORY"),
+        std::env::var("CI_FAILURE_SOURCE_SHA"),
+        std::env::var("CI_FAILURE_WORKFLOW_PATH"),
+        std::env::var("CI_FAILURE_REPAIR_OPERATION"),
+        std::env::var("GITHUB_ENV"),
+    ) {
+        if !target.is_empty()
+            && source_sha.len() == 40
+            && workflow.starts_with(".github/workflows/")
+            && !operation.is_empty()
+            && !env_path.is_empty()
+        {
+            let first = findings.first().ok_or("No failure findings.".to_string())?;
+            let marker = ci_failure_fingerprint(
+                &target,
+                &workflow,
+                &first.job,
+                &first.step,
+                &first.kind,
+                &source_sha,
+                &operation,
+            );
+            let mut env = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(env_path)
+                .map_err(|_| "Unable to open GitHub environment file.".to_string())?;
+            writeln!(env, "AW_CI_FAILURE_FINGERPRINT={marker}")
+                .map_err(|_| "Unable to write fingerprint.".to_string())?;
+        }
+    }
+
+    println!(
+        "CI triage completed: {} failed step(s); merge gate remains unchanged.",
+        findings.len()
+    );
+    Ok(())
+}
+
+fn read_job_log(repository: &str, job_id: u64, token: &str) -> Option<String> {
+    let url = format!("https://api.github.com/repos/{repository}/actions/jobs/{job_id}/logs");
+    let output = Command::new("curl")
+        .args([
+            "-sSL",
+            "-H",
+            &format!("Authorization: Bearer {token}"),
+            "-H",
+            "Accept: application/vnd.github+json",
+            &url,
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if text.contains("<Error>") || text.contains("BlobNotFound") {
+        return None;
+    }
+    Some(text)
 }
 
 fn downstream_compatibility_command(args: &[String]) -> Result<(), String> {
@@ -1535,6 +1681,13 @@ fn run() -> ExitCode {
                 }
             }
         }
+        [command] if command == "diagnose-ci-failure" => match diagnose_ci_failure_command() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(1)
+            }
+        },
         [command, base] if command == "validate-downstream-compatibility" => {
             let args = [base.clone()];
             match downstream_compatibility_command(&args) {

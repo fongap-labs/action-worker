@@ -25,7 +25,7 @@ test("central CI classifies failed logs before publishing a signed retry marker"
   assert.match(finalize, /CI_FAILURE_TARGET_REPOSITORY/);
   assert.match(finalize, /CI_FAILURE_SOURCE_SHA/);
   assert.match(finalize, /CI_FAILURE_REPAIR_OPERATION/);
-  assert.match(finalize, /run: node scripts\/diagnose-ci-failure\.ts/);
+  assert.match(finalize, /aw-engine" diagnose-ci-failure/);
   assert.match(finalize, /continue-on-error: true/);
   assert.match(finalize, /Publish target status[\s\S]*?if: always\(\)/);
   assert.match(finalize, /actions: read/);

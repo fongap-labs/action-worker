@@ -1,0 +1,241 @@
+{
+  "classifications": [
+    {
+      "job": "build",
+      "step": "Run tests",
+      "errorText": "AssertionError: expected 1 to equal 2",
+      "result": {
+        "job": "build",
+        "step": "Run tests",
+        "kind": "source_test",
+        "severity": "medium",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Fix the source or test failure and rerun the unchanged merge gate."
+      }
+    },
+    {
+      "job": "build",
+      "step": "Run tests",
+      "errorText": "npm ERR! ERESOLVE unable to resolve dependency tree",
+      "result": {
+        "job": "build",
+        "step": "Run tests",
+        "kind": "dependency",
+        "severity": "medium",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Inspect the dependency and lockfile error; retry only if the log proves a transient fetch failure."
+      }
+    },
+    {
+      "job": "api",
+      "step": "Fetch PR",
+      "errorText": "HTTP 403 Resource not accessible by integration",
+      "result": {
+        "job": "api",
+        "step": "Fetch PR",
+        "kind": "permission",
+        "severity": "high",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Check the installed app scope and requested permission; keep the existing gate enabled."
+      }
+    },
+    {
+      "job": "api",
+      "step": "Fetch PR",
+      "errorText": "HTTP 429 rate limit exceeded",
+      "result": {
+        "job": "api",
+        "step": "Fetch PR",
+        "kind": "api_rate_limit",
+        "severity": "low",
+        "recoverability": "safe_retry",
+        "evidence": "job_log",
+        "recommendation": "Retry within the task budget after the server-provided rate-limit delay."
+      }
+    },
+    {
+      "job": "network",
+      "step": "Checkout",
+      "errorText": "ECONNRESET connection reset by peer",
+      "result": {
+        "job": "network",
+        "step": "Checkout",
+        "kind": "transient_network",
+        "severity": "low",
+        "recoverability": "safe_retry",
+        "evidence": "job_log",
+        "recommendation": "Retry the idempotent operation with bounded backoff; stop when its budget is exhausted."
+      }
+    },
+    {
+      "job": "build",
+      "step": "Security scan",
+      "errorText": "secret scanning found a credential",
+      "result": {
+        "job": "build",
+        "step": "Security scan",
+        "kind": "security_gate",
+        "severity": "high",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Review the security evidence and trusted source; never bypass the gate."
+      }
+    },
+    {
+      "job": "gate",
+      "step": "Secret scan",
+      "errorText": "attestation verification failed",
+      "result": {
+        "job": "gate",
+        "step": "Secret scan",
+        "kind": "security_gate",
+        "severity": "high",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Review the security evidence and trusted source; never bypass the gate."
+      }
+    },
+    {
+      "job": "controller",
+      "step": "Dispatch",
+      "errorText": "missing required token AW_DISPATCH_TOKEN",
+      "result": {
+        "job": "controller",
+        "step": "Dispatch",
+        "kind": "credential_missing",
+        "severity": "high",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Verify the existing credential name and Environment scope without reading its value."
+      }
+    },
+    {
+      "job": "deploy",
+      "step": "Deploy",
+      "errorText": "runner was lost during job",
+      "result": {
+        "job": "deploy",
+        "step": "Deploy",
+        "kind": "runner",
+        "severity": "low",
+        "recoverability": "safe_retry",
+        "evidence": "job_log",
+        "recommendation": "Confirm the runner was lost or unavailable, then retry the idempotent job once within budget."
+      }
+    },
+    {
+      "job": "build",
+      "step": "Typecheck",
+      "errorText": "error TS1234: something",
+      "result": {
+        "job": "build",
+        "step": "Typecheck",
+        "kind": "source_test",
+        "severity": "medium",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Fix the source or test failure and rerun the unchanged merge gate."
+      }
+    },
+    {
+      "job": "build",
+      "step": "Unknown step",
+      "errorText": "totally unexpected output",
+      "result": {
+        "job": "build",
+        "step": "Unknown step",
+        "kind": "unknown",
+        "severity": "medium",
+        "recoverability": "unknown",
+        "evidence": "job_log",
+        "recommendation": "The log did not match a known cause; inspect it before changing code or retrying."
+      }
+    },
+    {
+      "job": "build",
+      "step": "Lint",
+      "errorText": "",
+      "result": {
+        "job": "build",
+        "step": "Lint",
+        "kind": "source_test",
+        "severity": "medium",
+        "recoverability": "unknown",
+        "evidence": "step_name",
+        "recommendation": "Step names are not root-cause evidence; inspect the failed job log before retrying."
+      }
+    },
+    {
+      "job": "security",
+      "step": "Gate",
+      "errorText": "",
+      "result": {
+        "job": "security",
+        "step": "Gate",
+        "kind": "security_gate",
+        "severity": "high",
+        "recoverability": "unknown",
+        "evidence": "step_name",
+        "recommendation": "Step names are not root-cause evidence; inspect the failed job log before retrying."
+      }
+    },
+    {
+      "job": "api",
+      "step": "Read",
+      "errorText": "",
+      "result": {
+        "job": "api",
+        "step": "Read",
+        "kind": "unknown",
+        "severity": "medium",
+        "recoverability": "unknown",
+        "evidence": "unavailable",
+        "recommendation": "Read the failed job log and classify the root cause before making changes."
+      }
+    },
+    {
+      "job": "misc",
+      "step": "Step",
+      "errorText": "HTTP 502 bad gateway",
+      "result": {
+        "job": "misc",
+        "step": "Step",
+        "kind": "upstream_service",
+        "severity": "low",
+        "recoverability": "safe_retry",
+        "evidence": "job_log",
+        "recommendation": "Retry once the upstream service recovers, respecting Retry-After and the task budget."
+      }
+    },
+    {
+      "job": "task",
+      "step": "Prepare",
+      "errorText": "stale task head sha detected",
+      "result": {
+        "job": "task",
+        "step": "Prepare",
+        "kind": "stale_task",
+        "severity": "medium",
+        "recoverability": "do_not_retry",
+        "evidence": "job_log",
+        "recommendation": "Skip this stale task and evaluate the current source SHA before dispatching work."
+      }
+    }
+  ],
+  "summary": [
+    {
+      "job": "build",
+      "step": "Run tests",
+      "kind": "source_test",
+      "severity": "medium",
+      "recoverability": "do_not_retry",
+      "evidence": "job_log",
+      "recommendation": "Fix the source or test failure and rerun the unchanged merge gate.",
+      "job_url": "https://github.com/fongap-labs/action-worker/actions/runs/42/job/1"
+    }
+  ],
+  "markdown": "### CI failure triage (informational; cannot override the merge gate)\n\n[Open the failed run](https://github.com/fongap-labs/action-worker/actions/runs/42)\n\n| Job | Failed step | Category / severity | Recovery | Evidence | Suggested verification |\n| --- | --- | --- | --- | --- | --- |\n| [build](https://github.com/fongap-labs/action-worker/actions/runs/42/job/1) | Run tests | source_test / medium | do_not_retry | job log | Fix the source or test failure and rerun the unchanged merge gate\\. |\n"
+}

@@ -11,6 +11,8 @@ pub mod artifact_manifest;
 pub mod change_record_validator;
 #[path = "ci-context-planner.rs"]
 pub mod ci_context;
+#[path = "ci-diagnostics-gate.rs"]
+pub mod ci_diagnostics_gate;
 #[path = "ci-contract-compatibility.rs"]
 pub mod ci_contract_compatibility;
 #[path = "ci-event-normalizer.rs"]
