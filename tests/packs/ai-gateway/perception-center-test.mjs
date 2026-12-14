@@ -288,6 +288,6 @@ test("one source deployment prepares all three private centers before Gateway pu
   const firstInventoryCheck = deploy.indexOf('private-center-config.ts verify-inventory');
   assert.ok(firstCenterPublish >= 0 && gatewayPublish > firstCenterPublish);
   assert.ok(firstInventoryCheck > firstCenterPublish && gatewayPublish > firstInventoryCheck);
-  assert.match(deploy, /deployment-recovery\.mjs snapshot/);
+  assert.match(deploy, /deployment-recovery\.ts snapshot/);
   assert.doesNotMatch(deploy, /--secrets-file|gateway-secrets\.json/);
 });
