@@ -1,6 +1,6 @@
 
 import { targetRoot as root } from '#kit/target.mjs';
-import { collectVarsFromEnv } from '#target/scripts/github-deployment-config.mjs';
+import { collectVarsFromEnv } from '#target/scripts/github-deployment-config.ts';
 import { renderHeatmap } from '#target/src/dashboard/heatmap-view.ts';
 import { buildCalendarHeatmap } from '#target/src/dashboard/heatmap.ts';
 import { filterDashboardModelStatus, publicModelStatus, renderModels } from '#target/src/dashboard/model-status-view.ts';
