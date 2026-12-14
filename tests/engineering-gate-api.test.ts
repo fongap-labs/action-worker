@@ -110,6 +110,23 @@ test("central ownership permits only same-path script extension migrations", asy
     ),
     /new-local-ci-runner/
   );
+  await assert.rejects(
+    checkGithubEngineeringOwnership(
+      "fongap-labs/ai-gateway",
+      base,
+      head,
+      policy,
+      get([
+        {
+          filename: "tests/new-feature.test.ts",
+          previous_filename: "tests/old-feature.test.ts",
+          status: "renamed",
+        },
+      ]),
+      (path) => readFileSync(path, "utf8")
+    ),
+    /new-local-test/
+  );
 });
 
 test("compare revision identity accepts GitHub REST commits but rejects incomplete snapshots", async () => {
