@@ -74,7 +74,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 for (const name of ['test:unit', 'test:gate', 'test:all', 'test:integration', 'test:conversion']) {
   assert.equal(pkg.scripts?.[name], undefined, `package.json must not define ${name}; suites are executed by the central runner`);
 }
-assert.equal(pkg.scripts?.test, 'node scripts/test.mjs', 'package.json test must delegate to the central pack runner wrapper');
+assert.equal(pkg.scripts?.test, 'node scripts/test.ts', 'package.json test must delegate to the central pack runner wrapper');
 assert.equal(pkg.scripts?.bench, undefined, 'package.json must not expose an ungoverned bench command');
 assert.equal(pkg.scripts?.['bench:full'], undefined, 'package.json must not expose an ungoverned bench:full command');
 
