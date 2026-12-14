@@ -562,16 +562,233 @@ fn document_translation_suffix(path: &str) -> bool {
     is_locale_tag(parts[parts.len() - 1])
 }
 
-fn markdown_prose(content: &str) -> Vec<String> {
-    content
-        .lines()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("```"))
-        .map(str::to_string)
-        .collect()
+fn markdown_fence_marker(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.trim_start();
+    let marker = trimmed.chars().next()?;
+    if marker != '~' && marker != char::from(96) {
+        return None;
+    }
+    let length = trimmed.chars().take_while(|ch| *ch == marker).count();
+    (length >= 3).then_some((marker, length))
 }
 
-/// Mirrors `documentationLanguageViolations`.
+fn markdown_fence_closes(line: &str, fence: (char, usize)) -> bool {
+    let trimmed = line.trim();
+    let length = trimmed.chars().take_while(|ch| *ch == fence.0).count();
+    length >= fence.1 && trimmed.chars().all(|ch| ch == fence.0)
+}
+
+fn markdown_table_cells(line: &str) -> Option<Vec<String>> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('|') || !trimmed.ends_with('|') {
+        return None;
+    }
+
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut code_delimiter_length = 0;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '\\' && index + 1 < chars.len() {
+            current.push(ch);
+            current.push(chars[index + 1]);
+            index += 2;
+            continue;
+        }
+        if ch == char::from(96) {
+            let mut delimiter_length = 1;
+            while chars.get(index + delimiter_length) == Some(&char::from(96)) {
+                delimiter_length += 1;
+            }
+            if code_delimiter_length == 0 {
+                code_delimiter_length = delimiter_length;
+            } else if delimiter_length == code_delimiter_length {
+                code_delimiter_length = 0;
+            }
+            for _ in 0..delimiter_length {
+                current.push(char::from(96));
+            }
+            index += delimiter_length;
+            continue;
+        }
+        if ch == '|' && code_delimiter_length == 0 {
+            cells.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+        index += 1;
+    }
+    cells.push(current);
+
+    if cells.len() < 4 || !cells.first()?.trim().is_empty() || !cells.last()?.trim().is_empty() {
+        return None;
+    }
+    Some(cells[1..cells.len() - 1].to_vec())
+}
+
+fn markdown_prose_line(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut output = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == char::from(96) {
+            let mut delimiter_length = 1;
+            while chars.get(index + delimiter_length) == Some(&char::from(96)) {
+                delimiter_length += 1;
+            }
+            let mut search = index + delimiter_length;
+            let mut closing = None;
+            while search < chars.len() {
+                if chars[search] == char::from(96) {
+                    let mut run_length = 1;
+                    while chars.get(search + run_length) == Some(&char::from(96)) {
+                        run_length += 1;
+                    }
+                    if run_length == delimiter_length {
+                        closing = Some(search + run_length);
+                        break;
+                    }
+                    search += run_length;
+                } else {
+                    search += 1;
+                }
+            }
+            if let Some(end) = closing {
+                index = end;
+                continue;
+            }
+            for _ in 0..delimiter_length {
+                output.push(char::from(96));
+            }
+            index += delimiter_length;
+            continue;
+        }
+
+        let is_image = ch == '!' && chars.get(index + 1) == Some(&'[');
+        let bracket_index = if is_image { index + 1 } else { index };
+        if chars.get(bracket_index) == Some(&'[') {
+            if let Some(label_end_offset) = chars[bracket_index + 1..].iter().position(|item| *item == ']') {
+                let label_end = bracket_index + 1 + label_end_offset;
+                if chars.get(label_end + 1) == Some(&'(') {
+                    if let Some(destination_end_offset) = chars[label_end + 2..].iter().position(|item| *item == ')') {
+                        let destination_end = label_end + 2 + destination_end_offset;
+                        let label: String = chars[bracket_index + 1..label_end].iter().collect();
+                        output.push_str(&markdown_prose_line(&label));
+                        index = destination_end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if ch == '<' {
+            if let Some(tag_end_offset) = chars[index + 1..].iter().position(|item| *item == '>') {
+                index += 2 + tag_end_offset;
+                continue;
+            }
+        }
+
+        output.push(ch);
+        index += 1;
+    }
+
+    output
+        .chars()
+        .map(|ch| if matches!(ch, '|' | '*' | '_' | '~') { ' ' } else { ch })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn strip_html_comments(line: &str, in_comment: &mut bool) -> String {
+    let mut visible = String::new();
+    let mut remaining = line;
+    loop {
+        if *in_comment {
+            if let Some(end) = remaining.find("-->") {
+                remaining = &remaining[end + 3..];
+                *in_comment = false;
+            } else {
+                return visible;
+            }
+        } else if let Some(start) = remaining.find("<!--") {
+            visible.push_str(&remaining[..start]);
+            remaining = &remaining[start + 4..];
+            *in_comment = true;
+        } else {
+            visible.push_str(remaining);
+            break;
+        }
+    }
+    visible
+}
+
+fn markdown_table_separator(cell: &str) -> bool {
+    let trimmed = cell.trim();
+    let core = trimmed.trim_matches(':');
+    core.chars().count() >= 3 && core.chars().all(|ch| ch == '-')
+}
+
+fn flush_markdown_block(blocks: &mut Vec<String>, current: &mut Vec<String>) {
+    if !current.is_empty() {
+        blocks.push(current.join(" "));
+        current.clear();
+    }
+}
+
+fn markdown_prose(content: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut current = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut is_in_html_comment = false;
+
+    for raw_line in content.lines() {
+        if let Some(active_fence) = fence {
+            if markdown_fence_closes(raw_line, active_fence) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(opening_fence) = markdown_fence_marker(raw_line) {
+            flush_markdown_block(&mut blocks, &mut current);
+            fence = Some(opening_fence);
+            continue;
+        }
+
+        let line = strip_html_comments(raw_line, &mut is_in_html_comment);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || (trimmed.starts_with('[') && trimmed.contains("]: ")) {
+            flush_markdown_block(&mut blocks, &mut current);
+            continue;
+        }
+
+        if let Some(cells) = markdown_table_cells(trimmed) {
+            flush_markdown_block(&mut blocks, &mut current);
+            if !cells.iter().all(|cell| markdown_table_separator(cell)) {
+                for cell in cells {
+                    let prose = markdown_prose_line(&cell);
+                    if !prose.is_empty() {
+                        blocks.push(prose);
+                    }
+                }
+            }
+            continue;
+        }
+
+        let prose = markdown_prose_line(trimmed);
+        if prose.is_empty() {
+            flush_markdown_block(&mut blocks, &mut current);
+        } else {
+            current.push(prose);
+        }
+    }
+    flush_markdown_block(&mut blocks, &mut current);
+    blocks
+}
+
 pub fn documentation_language_violations(path: &str, content: &str) -> Vec<String> {
     let mut failures = BTreeSet::new();
     if !human_document(path) {
