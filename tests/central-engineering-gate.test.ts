@@ -301,6 +301,41 @@ test("private workflow pins reject duplicate, invalid and overlapping ownership"
   );
 });
 
+test("same-path JavaScript to TypeScript migrations are not new local runners or tests", () => {
+  assert.deepEqual(
+    inspect("fongap-labs/ai-gateway", [
+      { status: "D", path: "scripts/check-gateway.mjs" },
+      { status: "A", path: "scripts/check-gateway.ts" },
+      { status: "D", path: "tests/legacy-suite.js" },
+      { status: "A", path: "tests/legacy-suite.ts" },
+    ]),
+    []
+  );
+  assert.deepEqual(
+    inspect("fongap-labs/ai-gateway", [
+      { status: "D", path: "scripts/check-gateway.mjs" },
+      { status: "A", path: "scripts/check-gateway.ts" },
+      { status: "A", path: "scripts/build-new.ts" },
+    ]).map((finding) => finding.path),
+    ["scripts/build-new.ts"]
+  );
+  assert.deepEqual(
+    inspect("fongap-labs/ai-gateway", [
+      { status: "D", path: "scripts/central-ci.mjs" },
+      { status: "A", path: "scripts/central-ci.ts" },
+    ]).map((finding) => finding.code),
+    ["project-owned-ci-control-modified"]
+  );
+  assert.deepEqual(
+    inspect("fongap-labs/ai-gateway", [
+      { status: "D", path: "scripts/check-gateway.js" },
+      { status: "D", path: "scripts/check-gateway.mjs" },
+      { status: "A", path: "scripts/check-gateway.ts" },
+    ]).map((finding) => finding.code),
+    ["new-local-ci-runner"]
+  );
+});
+
 test("adding a separate CI runner is blocked, project-specific configs remain permitted", () => {
   assert.deepEqual(
     inspect("fongap-labs/mcp-hub", [
