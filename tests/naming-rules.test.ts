@@ -177,12 +177,14 @@ test("JavaScript-to-TypeScript extension-only renames preserve established scrip
     await mkdir(join(root, "scripts"));
     const oldPath = "scripts/check-inference-conversion-execution.mjs";
     const newPath = "scripts/check-inference-conversion-execution.ts";
-    await writeFile(join(root, oldPath), "export function convertRoute() { return 1; }\\n");
+    await writeFile(join(root, oldPath), "export const legacy = 1;\\n");
     git("add", ".");
     git("commit", "-qm", "add established JavaScript script");
     const base = git("rev-parse", "HEAD");
     git("mv", oldPath, newPath);
-    git("commit", "-qm", "change script extension");
+    await writeFile(join(root, newPath), "export function convertRoute() { return 1; }\\n");
+    git("add", ".");
+    git("commit", "-qm", "rewrite script during extension migration");
     const head = git("rev-parse", "HEAD");
 
     const result = spawnSync(process.execPath, [validator, base, head], {
