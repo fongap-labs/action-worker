@@ -7,7 +7,7 @@ import {
 import { assertBetaPushReceipt } from "./beta-push-dispatch.ts";
 import {
   assertBranchDeployEnvironment,
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
   isStableWorkflowRef,
@@ -200,7 +200,7 @@ async function main(): Promise<void> {
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const repository = await reader.get(`repos/${request.source_repository}`);
   const defaultBranch = getJsonString(repository, "default_branch");
-  assertMainPublicationBranch(defaultBranch);
+  assertStablePublicationBranch(defaultBranch);
   const branch = request.source_branch ?? branchNameForRole("stable");
   const isBeta = branchRoleOf(branch) === "beta";
   if (request.environment) assertBranchDeployEnvironment(branch, request.environment);

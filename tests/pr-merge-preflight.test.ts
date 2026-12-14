@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { classifyPrMergeability } from "../scripts/pr-merge-preflight.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 const repository = "fongap-labs/action-worker";
 const headSha = "a".repeat(40);
@@ -17,7 +21,7 @@ function pull(overrides: Record<string, unknown> = {}): unknown {
     mergeable: true,
     mergeable_state: "clean",
     head: { sha: headSha, repo: { full_name: repository } },
-    base: { sha: baseSha, ref: "main", repo: { full_name: repository } },
+    base: { sha: baseSha, ref: stableBranch, repo: { full_name: repository } },
     ...overrides,
   };
 }
@@ -45,7 +49,7 @@ test("pre-existing merge conflicts fail before expensive CI", () => {
 });
 
 test("managed branch heads cannot enter ordinary merge or refresh preflight", () => {
-  for (const ref of ["main", "dev"]) {
+  for (const ref of [stableBranch, developmentBranch]) {
     for (const mergeableState of ["clean", "behind"]) {
       assert.throws(
         () =>
@@ -85,7 +89,7 @@ test("only same-repository behind branches are eligible for automatic refresh", 
 test("stale and malformed PR facts fail closed", () => {
   for (const candidate of [
     pull({ head: { sha: "c".repeat(40) } }),
-    pull({ base: { sha: "c".repeat(40), ref: "main" } }),
+    pull({ base: { sha: "c".repeat(40), ref: stableBranch } }),
     pull({ base: { sha: baseSha, ref: "other" } }),
     pull({ state: "closed" }),
     pull({ number: 22 }),
@@ -104,10 +108,17 @@ test("PR Governance checks conflicts before dispatching full CI", () => {
 });
 
 test("dev preflight never automatically refreshes a task branch", () => {
-  const base = { sha: baseSha, ref: "dev", repo: { full_name: repository } };
+  const base = { sha: baseSha, ref: developmentBranch, repo: { full_name: repository } };
   const head = { sha: headSha, ref: "feat/example", repo: { full_name: repository } };
   assert.equal(
-    classifyPrMergeability(pull({ base, head }), repository, prNumber, headSha, baseSha, "dev"),
+    classifyPrMergeability(
+      pull({ base, head }),
+      repository,
+      prNumber,
+      headSha,
+      baseSha,
+      developmentBranch
+    ),
     "ready"
   );
   assert.throws(
@@ -118,7 +129,7 @@ test("dev preflight never automatically refreshes a task branch", () => {
         prNumber,
         headSha,
         baseSha,
-        "dev"
+        developmentBranch
       ),
     /within its own task branch/
   );

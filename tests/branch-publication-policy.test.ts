@@ -4,7 +4,7 @@ import {
   assertBranchDeployEnvironment,
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   assertOrdinaryDevelopmentTarget,
   branchNameForRole,
   branchReleaseArtifactName,
@@ -34,15 +34,33 @@ test("ordinary development selects the live development branch and never falls b
     return dev;
   };
   assert.equal(
-    (await resolveOrdinaryDevelopmentBranch(reader(snapshot(developmentBranch)), repository, policy, grants))
-      .branch,
+    (
+      await resolveOrdinaryDevelopmentBranch(
+        reader(snapshot(developmentBranch)),
+        repository,
+        policy,
+        grants
+      )
+    ).branch,
     developmentBranch
   );
   await assert.doesNotReject(
-    assertOrdinaryDevelopmentTarget(reader(snapshot(developmentBranch)), repository, developmentBranch, policy, grants)
+    assertOrdinaryDevelopmentTarget(
+      reader(snapshot(developmentBranch)),
+      repository,
+      developmentBranch,
+      policy,
+      grants
+    )
   );
   await assert.rejects(
-    assertOrdinaryDevelopmentTarget(reader(snapshot(developmentBranch)), repository, stableBranch, policy, grants),
+    assertOrdinaryDevelopmentTarget(
+      reader(snapshot(developmentBranch)),
+      repository,
+      stableBranch,
+      policy,
+      grants
+    ),
     /Ordinary PR must target/
   );
   await assert.doesNotReject(
@@ -116,9 +134,9 @@ test("production and beta destinations follow the stable and beta roles", () => 
   ] as const) {
     assert.throws(() => assertBranchDeployEnvironment(branch, environment));
   }
-  assert.doesNotThrow(() => assertMainPublicationBranch(stableBranch));
+  assert.doesNotThrow(() => assertStablePublicationBranch(stableBranch));
   for (const branch of [developmentBranch, betaBranch, "topic/example", ""]) {
-    assert.throws(() => assertMainPublicationBranch(branch));
+    assert.throws(() => assertStablePublicationBranch(branch));
   }
 });
 
@@ -131,7 +149,9 @@ test("Beta build artifacts cannot use the formal artifact namespace", () => {
 
 test("actual tag and version must match the verified branch before publication", () => {
   const key = "delta";
-  assert.doesNotThrow(() => assertBranchReleaseTag(stableBranch, key, "1.2.3", false, "delta-v1.2.3"));
+  assert.doesNotThrow(() =>
+    assertBranchReleaseTag(stableBranch, key, "1.2.3", false, "delta-v1.2.3")
+  );
   assert.doesNotThrow(() =>
     assertBranchReleaseTag(betaBranch, key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
   );

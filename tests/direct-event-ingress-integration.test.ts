@@ -13,6 +13,9 @@ import {
   retryPendingDeliveries,
   webhookDeliverySql,
 } from "../scripts/direct-event-ingress.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
 
 const webhookSecret = "test-only-native-sqlite-integration-secret";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -79,10 +82,10 @@ function signedPush(
     installation: { id: 101 },
     repository: {
       full_name: "fongap-labs/workflow-fixture",
-      default_branch: "main",
+      default_branch: stableBranch,
       owner: { login: "fongap-labs" },
     },
-    ref: "refs/heads/main",
+    ref: `refs/heads/${stableBranch}`,
     before,
     after: "b".repeat(40),
     deleted: false,

@@ -11,7 +11,7 @@ import {
 import {
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
 } from "./branch-publication-policy.ts";
@@ -411,7 +411,7 @@ async function main(): Promise<void> {
 
   const sourceRepoJson = await getGithubJson(`repos/${sourceRepository}`, controlToken);
   const defaultBranch = getJsonString(sourceRepoJson, "default_branch");
-  assertMainPublicationBranch(defaultBranch);
+  assertStablePublicationBranch(defaultBranch);
   const publicationBranch = isBeta ? sourceBranch : defaultBranch;
   const defaultCommit = await getGithubJson(
     `repos/${sourceRepository}/commits/${publicationBranch}`,
@@ -608,7 +608,7 @@ async function main(): Promise<void> {
 
     const targetRepoJson = await getGithubJson(`repos/${targetRepository}`, controlToken);
     const targetBranch = getJsonString(targetRepoJson, "default_branch");
-    assertMainPublicationBranch(targetBranch);
+    assertStablePublicationBranch(targetBranch);
     const targetCommit = await getGithubJson(
       `repos/${targetRepository}/commits/${isBeta && targetRepository === sourceRepository ? sourceBranch : targetBranch}`,
       controlToken

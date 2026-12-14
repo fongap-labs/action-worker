@@ -6,7 +6,7 @@ import {
 } from "./beta-release-authorization.ts";
 import {
   assertBranchReleaseTag,
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
 } from "./branch-publication-policy.ts";
@@ -156,7 +156,7 @@ async function main(): Promise<void> {
   );
   for (const repository of new Set([source, target.target_repository])) {
     const value = await getGithubJson(`repos/${repository}`, readToken);
-    assertMainPublicationBranch(getJsonString(value, "default_branch"));
+    assertStablePublicationBranch(getJsonString(value, "default_branch"));
   }
   const sourceBranch = String(request.source_branch ?? branchNameForRole("stable"));
   const sourceRole = branchRoleOf(sourceBranch);

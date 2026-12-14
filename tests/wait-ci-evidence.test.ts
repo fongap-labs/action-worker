@@ -7,6 +7,10 @@ import {
   calculateBackoff,
   waitForCentralStatus,
 } from "../scripts/wait-ci-evidence.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 const original = "a".repeat(40);
 const updated = "b".repeat(40);
@@ -48,7 +52,7 @@ test("advisory CI snapshot never polls for missing evidence", async () => {
         if (path === `repos/${repository}/pulls/7`) {
           return {
             state: "open",
-            base: { ref: "main" },
+            base: { ref: stableBranch },
             head: { sha: original, ref: "fix/example" },
           };
         }
@@ -60,7 +64,7 @@ test("advisory CI snapshot never polls for missing evidence", async () => {
     5,
     120,
     7,
-    "main",
+    stableBranch,
     true
   );
   assert.deepEqual(calls, [
@@ -92,7 +96,7 @@ test("CI polling accepts an open pull request at the expected head", async () =>
         async get(): Promise<unknown> {
           return {
             state: "open",
-            base: { ref: "main" },
+            base: { ref: stableBranch },
             head: { sha: original, ref: "fix/example" },
           };
         },
@@ -195,9 +199,9 @@ test("PR governance and advisory review pass their exact PR number and branch to
 
 test("CI polling rejects retargeted PRs even when the head SHA is unchanged", async () => {
   for (const [base, head] of [
-    ["dev", "fix/example"],
-    ["main", "dev"],
-    ["main", "main"],
+    [developmentBranch, "fix/example"],
+    [stableBranch, developmentBranch],
+    [stableBranch, stableBranch],
   ]) {
     await assert.rejects(
       assertCurrentPullHead(

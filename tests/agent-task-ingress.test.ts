@@ -7,6 +7,10 @@ import {
   validateAgentRequest,
 } from "../scripts/agent-task-ingress.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 const actor = { login: "fongap", id: 26006683, type: "User" };
 const authorization = {
@@ -19,7 +23,7 @@ const authorization = {
 const environment = {
   eventName: "workflow_dispatch",
   repository: "fongap-labs/action-worker",
-  ref: "refs/heads/main",
+  ref: `refs/heads/${stableBranch}`,
   actor: "fongap",
   actorId: "26006683",
   triggeringActor: "fongap",
@@ -135,19 +139,19 @@ test("task target SHA must be obtained from the active development branch, never
   const received: string[] = [];
   const fakeFetch = async (_token: string, path: string) => {
     received.push(path);
-    if (path.endsWith("/branches/dev")) throw new GithubHttpError(404);
-    return path.endsWith("/branches/main")
-      ? { name: "main", commit: { sha, commit: { tree: { sha } } } }
-      : { default_branch: "main" };
+    if (path.endsWith(`/branches/${developmentBranch}`)) throw new GithubHttpError(404);
+    return path.endsWith(`/branches/${stableBranch}`)
+      ? { name: stableBranch, commit: { sha, commit: { tree: { sha } } } }
+      : { default_branch: stableBranch };
   };
   assert.deepEqual(
     await resolveTrustedTaskSource("fongap-labs/ai-gateway", "read-only", fakeFetch),
-    { branch: "main", sha }
+    { branch: stableBranch, sha }
   );
   assert.deepEqual(received, [
     "repos/fongap-labs/ai-gateway",
-    "repos/fongap-labs/ai-gateway/branches/main",
-    "repos/fongap-labs/ai-gateway/branches/dev",
+    `repos/fongap-labs/ai-gateway/branches/${stableBranch}`,
+    `repos/fongap-labs/ai-gateway/branches/${developmentBranch}`,
   ]);
   await assert.rejects(() =>
     resolveTrustedTaskSource("fongap-labs/ai-gateway", "read-only", async () => ({
@@ -155,18 +159,20 @@ test("task target SHA must be obtained from the active development branch, never
     }))
   );
   const devFetch = async (token: string, path: string) =>
-    path.endsWith("/branches/dev")
-      ? { name: "dev", commit: { sha, commit: { tree: { sha } } } }
+    path.endsWith(`/branches/${developmentBranch}`)
+      ? { name: developmentBranch, commit: { sha, commit: { tree: { sha } } } }
       : path.endsWith("/delta")
-        ? { default_branch: "main", private: false }
+        ? { default_branch: stableBranch, private: false }
         : fakeFetch(token, path);
   assert.deepEqual(await resolveTrustedTaskSource("fongap-labs/delta", "read-only", devFetch), {
-    branch: "dev",
+    branch: developmentBranch,
     sha,
   });
   await assert.rejects(
     resolveTrustedTaskSource("fongap-labs/delta", "read-only", async (token, path) =>
-      path.endsWith("/delta") ? { default_branch: "main", private: true } : devFetch(token, path)
+      path.endsWith("/delta")
+        ? { default_branch: stableBranch, private: true }
+        : devFetch(token, path)
     ),
     /Private dev task execution/
   );
@@ -178,7 +184,7 @@ test("task target SHA must be obtained from the active development branch, never
         project: "repair",
         request_id: "agent-1234567-1",
       },
-      { branch: "main", sha: "untrusted" }
+      { branch: stableBranch, sha: "untrusted" }
     )
   );
 });
@@ -192,7 +198,7 @@ test("dispatch payload contains only existing trusted task contract fields", () 
         project: "repair",
         request_id: "agent-1234567-1",
       },
-      { branch: "main", sha }
+      { branch: stableBranch, sha }
     ),
     {
       event_type: "run-task",
@@ -202,7 +208,7 @@ test("dispatch payload contains only existing trusted task contract fields", () 
         project: "repair",
         request_id: "agent-1234567-1",
         bootstrap_ref: sha,
-        target_branch: "main",
+        target_branch: stableBranch,
         agent_domain: "coding",
         operation: "task",
       },

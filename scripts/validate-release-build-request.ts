@@ -2,7 +2,7 @@ import { betaReleaseEnabled, readBetaReleasePolicy } from "./beta-release-author
 import { verifyCurrentBetaSource } from "./beta-source-proof.ts";
 import {
   assertBranchReleaseVersion,
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
   branchReleaseArtifactName,
@@ -446,7 +446,7 @@ async function main(): Promise<void> {
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const repository = await reader.get(`repos/${request.source_repository}`);
   const defaultBranch = getJsonString(repository, "default_branch");
-  assertMainPublicationBranch(defaultBranch);
+  assertStablePublicationBranch(defaultBranch);
   const branch = request.source_branch ?? branchNameForRole("stable");
   const role = branchRoleOf(branch);
   assertBranchReleaseVersion(

@@ -5,6 +5,10 @@ import {
   evaluateDeclaration,
   parseDependencyPolicy,
 } from "../scripts/dependency-version-policy.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 const date = "2026-11-27";
 const repo = "example/project";
@@ -20,7 +24,7 @@ const source = {
   exceptions: [
     {
       repository: repo,
-      branch: "dev",
+      branch: developmentBranch,
       dependency: "tool:node",
       declaration: "26.13.1",
       reason: "Compatibility test",
@@ -40,7 +44,7 @@ test("central version catalog validates and enforces the ratchet mode", () => {
   assert.equal(policy.catalog.get("tool:pnpm")?.version, "11.28.5");
   assert.equal(policy.catalog.get("npm:react")?.version, null);
   assert.equal(policy.catalog.get("npm:typescript")?.version, "7.0.2");
-  for (const branch of ["main", "dev"] as const) {
+  for (const branch of [stableBranch, developmentBranch] as const) {
     assert.equal(
       evaluateDeclaration(policy, "fongap-labs/delta", branch, "npm:typescript", "^6.0.3", date),
       "excepted"
@@ -84,42 +88,64 @@ test("central version catalog validates and enforces the ratchet mode", () => {
     );
   }
   assert.equal(
-    evaluateDeclaration(policy, "fongap-labs/plugins", "main", "npm:typescript", "^6.0.3", date),
+    evaluateDeclaration(
+      policy,
+      "fongap-labs/plugins",
+      stableBranch,
+      "npm:typescript",
+      "^6.0.3",
+      date
+    ),
     "range-review"
   );
 });
 
 test("exact declarations and minor series are compared without claiming range compatibility", () => {
   const policy = parseDependencyPolicy(source, "example");
-  assert.equal(evaluateDeclaration(policy, repo, "main", "tool:node", "24.22.3", date), "matching");
   assert.equal(
-    evaluateDeclaration(policy, repo, "main", "tool:python", "3.12.1", date),
+    evaluateDeclaration(policy, repo, stableBranch, "tool:node", "24.22.3", date),
     "matching"
   );
   assert.equal(
-    evaluateDeclaration(policy, repo, "main", "tool:node", ">=24", date),
+    evaluateDeclaration(policy, repo, stableBranch, "tool:python", "3.12.1", date),
+    "matching"
+  );
+  assert.equal(
+    evaluateDeclaration(policy, repo, stableBranch, "tool:node", ">=24", date),
     "range-review"
   );
-  assert.equal(evaluateDeclaration(policy, repo, "main", "npm:react", "19.0.0", date), "observe");
-  assert.equal(evaluateDeclaration(policy, repo, "main", "npm:other", "1.0.0", date), "observe");
+  assert.equal(
+    evaluateDeclaration(policy, repo, stableBranch, "npm:react", "19.0.0", date),
+    "observe"
+  );
+  assert.equal(
+    evaluateDeclaration(policy, repo, stableBranch, "npm:other", "1.0.0", date),
+    "observe"
+  );
 });
 
 test("exceptions are exact, branch scoped and expire without automatic extension", () => {
   const policy = parseDependencyPolicy(source, "example");
-  assert.equal(evaluateDeclaration(policy, repo, "dev", "tool:node", "26.13.1", date), "excepted");
   assert.equal(
-    evaluateDeclaration(policy, repo, "main", "tool:node", "26.13.1", date),
+    evaluateDeclaration(policy, repo, developmentBranch, "tool:node", "26.13.1", date),
+    "excepted"
+  );
+  assert.equal(
+    evaluateDeclaration(policy, repo, stableBranch, "tool:node", "26.13.1", date),
     "different"
   );
   assert.equal(
-    evaluateDeclaration(policy, repo, "dev", "tool:node", "26.13.1", "2026-11-28"),
+    evaluateDeclaration(policy, repo, developmentBranch, "tool:node", "26.13.1", "2026-11-28"),
     "different"
   );
   assert.equal(
-    evaluateDeclaration(policy, "example/other", "dev", "tool:node", "26.13.1", date),
+    evaluateDeclaration(policy, "example/other", developmentBranch, "tool:node", "26.13.1", date),
     "different"
   );
-  assert.equal(evaluateDeclaration(policy, repo, "dev", "tool:node", "26.13.2", date), "different");
+  assert.equal(
+    evaluateDeclaration(policy, repo, developmentBranch, "tool:node", "26.13.2", date),
+    "different"
+  );
 });
 
 test("policy rejects wildcard, duplicate, foreign, malformed and unscoped exceptions", () => {

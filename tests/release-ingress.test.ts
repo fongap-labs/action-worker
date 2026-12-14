@@ -400,8 +400,8 @@ test("plugins repository refuses automatic release versions and non-manual dispa
 
 test("main release ingress rejects Beta and a changed default branch before reading source", async () => {
   for (const [branch, version, expected] of [
-    ["main", "1.2.3-beta.1", /Release channel mismatch/],
-    ["dev", "1.2.3", /requires the managed main branch/],
+    [branchNameForRole("stable"), "1.2.3-beta.1", /Release channel mismatch/],
+    [branchNameForRole("development"), "1.2.3", /Publication requires the stable branch/],
   ] as const) {
     const reader = rootLayoutReader(manifestJson(), {
       "repos/fongap-labs/example": { default_branch: branch },

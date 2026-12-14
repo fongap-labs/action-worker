@@ -8,7 +8,7 @@ import {
 } from "./beta-deploy-authorization.ts";
 import { dispatchBetaPushDeploys } from "./beta-push-dispatch.ts";
 import {
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
 } from "./branch-publication-policy.ts";
@@ -191,7 +191,7 @@ export async function resolveScheduledDeploys(
   for (const repository of repositories) {
     const metadata = await reader.get(`repos/${repository}`);
     const defaultBranch = getJsonString(metadata, "default_branch");
-    assertMainPublicationBranch(defaultBranch);
+    assertStablePublicationBranch(defaultBranch);
     const commit = await reader.get(`repos/${repository}/commits/${defaultBranch}`);
     const headSha = getJsonString(commit, "sha");
     if (!shaPattern.test(headSha)) {

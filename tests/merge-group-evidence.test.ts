@@ -14,13 +14,18 @@ import {
 import { queueValidationAttempts } from "../scripts/merge-queue-execution.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+const betaBranch = branchNameForRole("beta");
 
 const controlRepository = "fongap-labs/action-worker";
 const repository = "fongap-labs/plugins";
 const approved: PrCiScope = {
   repository,
   prNumber: 638,
-  targetBranch: "dev",
+  targetBranch: developmentBranch,
   baseSha: "a".repeat(40),
   headSha: "c".repeat(40),
   mergeSha: "d".repeat(40),
@@ -28,14 +33,15 @@ const approved: PrCiScope = {
 const queueSha = "b".repeat(40);
 const otherSha = "e".repeat(40);
 const tree = "f".repeat(40);
-const headRef = `refs/heads/gh-readonly-queue/dev/pr-638-${approved.headSha}`;
+const headRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-${approved.headSha}`;
 const prefix = `repos/${repository}`;
-const matchingPath = `${prefix}/git/matching-refs/heads/gh-readonly-queue/dev/pr-638-`;
+const matchingPath =
+  `${prefix}/git/matching-refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-`;
 const refPath = `${prefix}/git/ref/${headRef.slice("refs/".length)}`;
 const statusPath = `${prefix}/commits/${queueSha}/status`;
 const queueScope = {
   repository,
-  targetBranch: "dev",
+  targetBranch: developmentBranch,
   headRef,
   baseSha: approved.baseSha,
   headSha: queueSha,
@@ -44,7 +50,7 @@ const run = {
   id: 42,
   repository: { full_name: controlRepository },
   path: ".github/workflows/central-ci-dispatch.yml",
-  head_branch: "main",
+  head_branch: stableBranch,
   status: "completed",
   conclusion: "success",
   run_started_at: "2026-10-02T13:10:15Z",
@@ -103,7 +109,7 @@ const current = async () => approved;
 
 test("central queue evidence approves only the combined commit still queued for the PR", async () => {
   const expected = {
-    baseRef: "refs/heads/dev",
+    baseRef: `refs/heads/${developmentBranch}`,
     baseSha: approved.baseSha,
     headRef,
     headSha: queueSha,
@@ -117,7 +123,7 @@ test("central queue evidence approves only the combined commit still queued for 
 
 test("central queue evidence rejects PR scope, unsigned, foreign and stale queue proofs", async () => {
   const queueDescription = mergeGroupCiScopeDescription(queueScope);
-  const otherPrRef = `refs/heads/gh-readonly-queue/dev/pr-639-${approved.headSha}`;
+  const otherPrRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-639-${approved.headSha}`;
   for (const overrides of [
     { [statusPath]: evidence(prCiScopeDescription(approved)) },
     { [statusPath]: evidence(queueDescription, { signed: false }) },
@@ -177,8 +183,8 @@ test("queue-scoped Dev CI Evidence counts only when the caller names the verifie
     await verify({
       expectedMergeGroupScope: {
         ...queueScope,
-        targetBranch: "next",
-        headRef: headRef.replace("/dev/", "/next/"),
+        targetBranch: betaBranch,
+        headRef: headRef.replace(`/${developmentBranch}/`, `/${betaBranch}/`),
       },
     }),
     false

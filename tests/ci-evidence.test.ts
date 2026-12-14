@@ -29,6 +29,10 @@ import { hasValidStatusAttestation } from "../scripts/status-attestation.ts";
 import { waitForCentralStatus } from "../scripts/wait-ci-evidence.ts";
 import { resolveCiSuccessDescription } from "../scripts/write-commit-status.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 const controlRepository = "fongap-labs/action-worker";
 const targetRepository = "fongap/example";
@@ -138,7 +142,7 @@ function controlRun(overrides: Record<string, unknown> = {}) {
     id: 42,
     repository: { full_name: controlRepository },
     path: centralRunPath,
-    head_branch: "main",
+    head_branch: stableBranch,
     status: "completed",
     conclusion: "success",
     run_started_at: "2026-10-02T13:10:15Z",
@@ -702,7 +706,7 @@ test("signed PR CI scope binds the target branch and every immutable snapshot fi
   const scope = {
     repository: targetRepository,
     prNumber: 7,
-    targetBranch: "main",
+    targetBranch: stableBranch,
     baseSha: "b".repeat(40),
     headSha: targetSha,
     mergeSha: "c".repeat(40),
@@ -719,7 +723,7 @@ test("signed PR CI scope binds the target branch and every immutable snapshot fi
   for (const expectedPrScope of [
     { ...scope, repository: "other/repo" },
     { ...scope, prNumber: 8 },
-    { ...scope, targetBranch: "dev" },
+    { ...scope, targetBranch: developmentBranch },
     { ...scope, baseSha: "d".repeat(40) },
     { ...scope, headSha: "e".repeat(40) },
     { ...scope, mergeSha: "f".repeat(40) },
@@ -753,7 +757,7 @@ test("live CI scope rejects stale merge parents and unadmitted PR direction", as
   const scope = {
     repository: targetRepository,
     prNumber: 7,
-    targetBranch: "main",
+    targetBranch: stableBranch,
     baseSha: "b".repeat(40),
     headSha: targetSha,
     mergeSha: "c".repeat(40),
@@ -762,11 +766,11 @@ test("live CI scope rejects stale merge parents and unadmitted PR direction", as
   const pull = {
     state: "open",
     head: { ref: "fix/example", sha: scope.headSha },
-    base: { ref: "main", repo: { full_name: targetRepository } },
+    base: { ref: stableBranch, repo: { full_name: targetRepository } },
   };
   const responses = new Map<string, unknown>([
     [`${prefix}/pulls/7`, pull],
-    [`${prefix}/branches/main`, { commit: { sha: scope.baseSha } }],
+    [`${prefix}/branches/${stableBranch}`, { commit: { sha: scope.baseSha } }],
     [`${prefix}/git/ref/pull/7/merge`, { object: { sha: scope.mergeSha } }],
     [
       `${prefix}/git/commits/${scope.mergeSha}`,
@@ -780,9 +784,9 @@ test("live CI scope rejects stale merge parents and unadmitted PR direction", as
     },
   };
   assert.deepEqual(await readCurrentPrCiScope(reader, targetRepository, 7, targetSha), scope);
-  responses.set(`${prefix}/branches/main`, { commit: { sha: "d".repeat(40) } });
+  responses.set(`${prefix}/branches/${stableBranch}`, { commit: { sha: "d".repeat(40) } });
   assert.equal(await readCurrentPrCiScope(reader, targetRepository, 7, targetSha), undefined);
-  responses.set(`${prefix}/pulls/7`, { ...pull, base: { ...pull.base, ref: "dev" } });
+  responses.set(`${prefix}/pulls/7`, { ...pull, base: { ...pull.base, ref: developmentBranch } });
   await assert.rejects(
     readCurrentPrCiScope(reader, targetRepository, 7, targetSha),
     /no longer matches/
@@ -790,7 +794,7 @@ test("live CI scope rejects stale merge parents and unadmitted PR direction", as
 });
 
 test("merge group validation binds the branch, PR, base, ref and tree", async () => {
-  for (const targetBranch of ["main", "dev"]) {
+  for (const targetBranch of [stableBranch, developmentBranch]) {
     const approved = {
       repository: targetRepository,
       prNumber: 7,
@@ -879,7 +883,13 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
       assert.equal(mergeGroupRunIdentity(targetRepository, changed), undefined);
     }
     for (const changed of [
-      { ...group, baseRef: targetBranch === "dev" ? "refs/heads/main" : "refs/heads/dev" },
+      {
+        ...group,
+        baseRef:
+          targetBranch === developmentBranch
+            ? `refs/heads/${stableBranch}`
+            : `refs/heads/${developmentBranch}`,
+      },
       { ...group, baseSha: "f".repeat(40) },
       { ...group, headRef: group.headRef.replace("/pr-7-", "/pr-8-") },
       { ...group, headSha: approved.headSha },
@@ -901,11 +911,13 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
 });
 
 test("signed write guard identities cannot be reused across branches at the same SHA", () => {
-  assert.equal(managedBranchWriteContext("main"), "Main Write Guard");
-  assert.equal(managedBranchWriteContext("dev"), "Dev Write Guard");
-  for (const branch of ["main", "dev"] as const) {
+  assert.equal(managedBranchWriteContext(stableBranch), "Main Write Guard");
+  assert.equal(managedBranchWriteContext(developmentBranch), "Dev Write Guard");
+  for (const branch of [stableBranch, developmentBranch] as const) {
     const context = managedBranchWriteContext(branch);
-    const other = managedBranchWriteContext(branch === "main" ? "dev" : "main");
+    const other = managedBranchWriteContext(
+      branch === stableBranch ? developmentBranch : stableBranch
+    );
     const status = attestFixtureStatuses(
       { context, state: "success", target_url: evidenceRunUrl },
       targetRepository,
@@ -927,7 +939,7 @@ test("a baseline recovery receipt is trusted only from the protected recovery wo
     id: 42,
     repository: { full_name: controlRepository },
     path: ".github/workflows/recover-dev-write.yml",
-    head_branch: "main",
+    head_branch: stableBranch,
     status: "completed",
     conclusion: "success",
     run_attempt: 1,
@@ -1014,12 +1026,12 @@ test("dev CI requires its own signed status and exact PR scope", async () => {
   const main = {
     repository: targetRepository,
     prNumber: 7,
-    targetBranch: "main",
+    targetBranch: stableBranch,
     baseSha: "b".repeat(40),
     headSha: targetSha,
     mergeSha: "c".repeat(40),
   };
-  const dev = { ...main, targetBranch: "dev" };
+  const dev = { ...main, targetBranch: developmentBranch };
   const mainEvidence = evidenceStatus({ description: prCiScopeDescription(main) });
   const devEvidence = evidenceStatus({
     context: "Dev CI Evidence",
@@ -1055,7 +1067,7 @@ test("dev CI requires its own signed status and exact PR scope", async () => {
 test("CI status producer refuses a mismatched branch and an unscoped dev success", () => {
   const env = {
     AW_CI_SCOPE_PR_NUMBER: "7",
-    AW_CI_SCOPE_BRANCH: "dev",
+    AW_CI_SCOPE_BRANCH: developmentBranch,
     AW_CI_SCOPE_BASE_SHA: "b".repeat(40),
     AW_CI_SCOPE_MERGE_SHA: "c".repeat(40),
   };
@@ -1078,15 +1090,15 @@ test("CI status producer refuses a mismatched branch and an unscoped dev success
 });
 
 test("merge group CI evidence binds the queue ref, base and combined commit", () => {
-  const headRef = `refs/heads/gh-readonly-queue/dev/pr-7-${"b".repeat(40)}`;
+  const headRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-7-${"b".repeat(40)}`;
   const env = {
-    AW_CI_SCOPE_BRANCH: "dev",
+    AW_CI_SCOPE_BRANCH: developmentBranch,
     AW_CI_SCOPE_BASE_SHA: "b".repeat(40),
     AW_CI_SCOPE_MERGE_GROUP_REF: headRef,
   };
   const scope = {
     repository: targetRepository,
-    targetBranch: "dev",
+    targetBranch: developmentBranch,
     headRef,
     baseSha: "b".repeat(40),
     headSha: targetSha,
@@ -1105,7 +1117,7 @@ test("merge group CI evidence binds the queue ref, base and combined commit", ()
     prCiScopeDescription({
       repository: targetRepository,
       prNumber: 7,
-      targetBranch: "dev",
+      targetBranch: developmentBranch,
       baseSha: "b".repeat(40),
       headSha: targetSha,
       mergeSha: targetSha,
@@ -1129,7 +1141,7 @@ test("merge group CI evidence binds the queue ref, base and combined commit", ()
     /context does not match/
   );
   for (const invalid of [
-    { ...scope, targetBranch: "main" },
+    { ...scope, targetBranch: stableBranch },
     { ...scope, headRef: "refs/heads/feature/topic" },
     { ...scope, headRef: `refs/heads/gh-readonly-queue/legacy/pr-7-${"b".repeat(40)}` },
     { ...scope, baseSha: targetSha },
@@ -1143,7 +1155,7 @@ test("dev CI wait verifies its own live snapshot and refuses a retargeted PR", a
   const scope = {
     repository: targetRepository,
     prNumber: 7,
-    targetBranch: "dev",
+    targetBranch: developmentBranch,
     baseSha: "b".repeat(40),
     headSha: targetSha,
     mergeSha: "c".repeat(40),
@@ -1152,11 +1164,11 @@ test("dev CI wait verifies its own live snapshot and refuses a retargeted PR", a
   const pull = {
     state: "open",
     head: { ref: "fix/example", sha: targetSha, repo: { full_name: targetRepository } },
-    base: { ref: "dev", repo: { full_name: targetRepository } },
+    base: { ref: developmentBranch, repo: { full_name: targetRepository } },
   };
   const responses = new Map<string, unknown>([
     [`${prefix}/pulls/7`, pull],
-    [`${prefix}/branches/dev`, { commit: { sha: scope.baseSha } }],
+    [`${prefix}/branches/${developmentBranch}`, { commit: { sha: scope.baseSha } }],
     [`${prefix}/git/ref/pull/7/merge`, { object: { sha: scope.mergeSha } }],
     [
       `${prefix}/git/commits/${scope.mergeSha}`,
@@ -1187,18 +1199,18 @@ test("dev CI wait verifies its own live snapshot and refuses a retargeted PR", a
       branch
     );
   assert.deepEqual(
-    await readCurrentPrCiScope(reader, targetRepository, 7, targetSha, "dev"),
+    await readCurrentPrCiScope(reader, targetRepository, 7, targetSha, developmentBranch),
     scope
   );
-  await wait("dev");
-  await assert.rejects(wait("main"), /obsolete CI wait/);
-  responses.set(`${prefix}/pulls/7`, { ...pull, base: { ...pull.base, ref: "main" } });
-  await assert.rejects(wait("dev"), /obsolete CI wait/);
+  await wait(developmentBranch);
+  await assert.rejects(wait(stableBranch), /obsolete CI wait/);
+  responses.set(`${prefix}/pulls/7`, { ...pull, base: { ...pull.base, ref: stableBranch } });
+  await assert.rejects(wait(developmentBranch), /obsolete CI wait/);
   responses.set(`${prefix}/pulls/7`, {
     ...pull,
     head: { ...pull.head, repo: { full_name: "other/repo" } },
   });
-  await assert.rejects(wait("dev"), /obsolete CI wait/);
+  await assert.rejects(wait(developmentBranch), /obsolete CI wait/);
   await assert.rejects(
     waitForCentralStatus(
       targetRepository,
@@ -1209,7 +1221,7 @@ test("dev CI wait verifies its own live snapshot and refuses a retargeted PR", a
       5,
       1,
       undefined,
-      "dev"
+      developmentBranch
     ),
     /explicit PR number/
   );
@@ -1219,8 +1231,8 @@ test("publication reuses exact merged main queue evidence, not unmerged or misma
   const baseSha = "b".repeat(40);
   const scope = {
     repository: targetRepository,
-    targetBranch: "main",
-    headRef: `refs/heads/gh-readonly-queue/main/pr-7-${baseSha}`,
+    targetBranch: stableBranch,
+    headRef: `refs/heads/gh-readonly-queue/${stableBranch}/pr-7-${baseSha}`,
     baseSha,
     headSha: targetSha,
   };
@@ -1229,7 +1241,7 @@ test("publication reuses exact merged main queue evidence, not unmerged or misma
     number: 7,
     merge_commit_sha: targetSha,
     merged_at: "2026-10-02T13:12:00Z",
-    base: { ref: "main", repo: { full_name: targetRepository } },
+    base: { ref: stableBranch, repo: { full_name: targetRepository } },
   };
   let pulls = [pull];
   const reader = {
@@ -1248,7 +1260,7 @@ test("publication reuses exact merged main queue evidence, not unmerged or misma
     [{ ...pull, merged_at: "" }],
     [{ ...pull, merge_commit_sha: baseSha }],
     [{ ...pull, number: 8 }],
-    [{ ...pull, base: { ...pull.base, ref: "dev" } }],
+    [{ ...pull, base: { ...pull.base, ref: developmentBranch } }],
   ]) {
     pulls = invalid;
     await assert.rejects(

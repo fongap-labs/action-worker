@@ -12,6 +12,11 @@ import {
 import { nextGovernanceReceipt, prCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+const betaBranch = branchNameForRole("beta");
 
 const repository = "fongap-labs/ai-gateway";
 const number = 343;
@@ -24,7 +29,7 @@ const nextBaseSha = "e".repeat(40);
 const nextScope = {
   repository,
   prNumber: number,
-  targetBranch: "next",
+  targetBranch: betaBranch,
   baseSha: nextBaseSha,
   headSha,
   mergeSha: "f".repeat(40),
@@ -46,7 +51,7 @@ function pull() {
     draft: false,
     title: prTitle,
     head: { sha: headSha },
-    base: { sha: baseSha, ref: "main" },
+    base: { sha: baseSha, ref: stableBranch },
   };
 }
 
@@ -93,7 +98,7 @@ function nextPull() {
     head: { sha: headSha, ref: "fix/example", repo: { full_name: repository } },
     base: {
       sha: nextBaseSha,
-      ref: "next",
+      ref: betaBranch,
       repo: { full_name: repository, private: false },
     },
   };
@@ -157,7 +162,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
       nextBaseSha,
       runUrl,
       undefined,
-      "next",
+      betaBranch,
       nextScope
     )
   );
@@ -172,7 +177,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
         nextBaseSha,
         runUrl,
         undefined,
-        "next",
+        betaBranch,
         { ...nextScope, prNumber: number + 1 }
       ),
     /Invalid immutable/
@@ -188,7 +193,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
         nextBaseSha,
         runUrl,
         undefined,
-        "next",
+        betaBranch,
         { ...nextScope, baseSha: "d".repeat(40) }
       ),
     /Invalid immutable/
@@ -204,7 +209,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
         nextBaseSha,
         runUrl,
         undefined,
-        "next",
+        betaBranch,
         nextScope
       ),
     /Next CI Evidence lacks/
@@ -212,12 +217,12 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
 });
 
 test("managed branch transfers cannot reuse signed ordinary merge gates", () => {
-  for (const ref of ["main", "dev"]) {
+  for (const ref of [stableBranch, developmentBranch]) {
     const candidate = {
       ...pull(),
       mergeable_state: "behind",
       head: { sha: headSha, ref, repo: { full_name: repository } },
-      base: { sha: baseSha, ref: "main", repo: { full_name: repository } },
+      base: { sha: baseSha, ref: stableBranch, repo: { full_name: repository } },
     };
     assert.throws(() => verify(candidate, statuses()), /human authorization/);
     assert.equal(mustRefreshBehindBranch(candidate, repository), false);
@@ -300,7 +305,7 @@ test("only a same-repository behind branch may be refreshed after signed CI succ
     ...pull(),
     mergeable_state: "behind",
     head: { sha: headSha, repo: { full_name: repository } },
-    base: { sha: baseSha, ref: "main", repo: { full_name: repository } },
+    base: { sha: baseSha, ref: stableBranch, repo: { full_name: repository } },
   };
   assert.doesNotThrow(() => verify(behind, statuses()));
   assert.equal(mustRefreshBehindBranch(behind, repository), true);
@@ -314,7 +319,7 @@ test("only a same-repository behind branch may be refreshed after signed CI succ
   );
   assert.equal(
     mustRefreshBehindBranch(
-      { ...behind, base: { sha: baseSha, ref: "main", repo: { full_name: "someone/fork" } } },
+      { ...behind, base: { sha: baseSha, ref: stableBranch, repo: { full_name: "someone/fork" } } },
       repository
     ),
     false
@@ -326,7 +331,7 @@ test("a behind PR whose main advanced during CI may only refresh its head", () =
     ...pull(),
     mergeable_state: "behind",
     head: { sha: headSha, repo: { full_name: repository } },
-    base: { sha: "d".repeat(40), ref: "main", repo: { full_name: repository } },
+    base: { sha: "d".repeat(40), ref: stableBranch, repo: { full_name: repository } },
   };
   // Old-base evidence cannot directly merge the new base.
   assert.throws(() => verify(behind, statuses()), /revalidate first/);
@@ -343,7 +348,7 @@ test("a behind PR whose main advanced during CI may only refresh its head", () =
     { ...behind, head: { sha: "c".repeat(40), repo: { full_name: repository } } },
     { ...behind, head: { sha: headSha, repo: { full_name: "someone/fork" } } },
     { ...behind, base: { sha: "d".repeat(40), ref: "other", repo: { full_name: repository } } },
-    { ...behind, base: { sha: baseSha, ref: "main", repo: { full_name: repository } } },
+    { ...behind, base: { sha: baseSha, ref: stableBranch, repo: { full_name: repository } } },
   ]) {
     assert.equal(
       authorizeAdvancedBaseRefresh(bad, statuses(), repository, number, headSha, baseSha, runUrl),
@@ -403,7 +408,7 @@ test("exact approved merged PR is an idempotent success, never an authorization 
   assert.equal(verifyMerge(approved), true);
   // GitHub updates base.sha to the latest main tip after an otherwise valid merge.
   // The original base is still enforced for open PRs, not for completed ones.
-  const advancedBase = { ...approved, base: { sha: "d".repeat(40), ref: "main" } };
+  const advancedBase = { ...approved, base: { sha: "d".repeat(40), ref: stableBranch } };
   assert.equal(verifyMerge(advancedBase), true);
   assert.throws(
     () => verify({ ...pull(), base: advancedBase.base }, statuses()),
@@ -444,7 +449,7 @@ test("concurrent Next merge is accepted only for the exact signed PR snapshot", 
     merge_commit_sha: "c".repeat(40),
     base: {
       sha: "9".repeat(40),
-      ref: "next",
+      ref: betaBranch,
       repo: { full_name: repository, private: false },
     },
   };
@@ -458,11 +463,11 @@ test("concurrent Next merge is accepted only for the exact signed PR snapshot", 
       nextBaseSha,
       runUrl,
       undefined,
-      "next",
+      betaBranch,
       nextScope
     );
   assert.equal(verifyNextMerge(merged), true);
-  assert.equal(verifyNextMerge({ ...merged, base: { ...merged.base, ref: "main" } }), false);
+  assert.equal(verifyNextMerge({ ...merged, base: { ...merged.base, ref: stableBranch } }), false);
   const forged = nextStatuses();
   forged.statuses[0] = nextStatus("Next PR Governance", runUrl, "forged receipt");
   assert.equal(verifyNextMerge(merged, forged), false);
@@ -479,7 +484,7 @@ test("concurrent already-approved merge is accepted after bounded stale PR snaps
     merged: true,
     merged_at: "2026-11-12T03:55:19Z",
     merge_commit_sha: "c".repeat(40),
-    base: { sha: "d".repeat(40), ref: "main" },
+    base: { sha: "d".repeat(40), ref: stableBranch },
   };
   const observed = [pull(), pull(), approved];
   let readCount = 0;
@@ -568,7 +573,7 @@ test("draft and changed or closed PRs never auto-merge", () => {
     { ...pull(), merged: true },
     { ...pull(), number: 344 },
     { ...pull(), head: { sha: "c".repeat(40) } },
-    { ...pull(), base: { sha: "c".repeat(40), ref: "main" } },
+    { ...pull(), base: { sha: "c".repeat(40), ref: stableBranch } },
     { ...pull(), base: { sha: baseSha, ref: "legacy/v0.1.5" } },
   ])
     assert.throws(() => verify(altered, statuses()));
@@ -617,7 +622,7 @@ test("merge readiness rejects malformed repository, SHA and governance run URL",
     assertReadyForAutomaticMerge(r, s, "../outside", number, headSha, baseSha, runUrl)
   );
   assert.throws(() =>
-    assertReadyForAutomaticMerge(r, s, repository, number, "main", baseSha, runUrl)
+    assertReadyForAutomaticMerge(r, s, repository, number, stableBranch, baseSha, runUrl)
   );
   assert.throws(() =>
     assertReadyForAutomaticMerge(
@@ -636,7 +641,7 @@ test("final merge admission requires signed evidence for the live snapshot", asy
   const scope = {
     repository,
     prNumber: number,
-    targetBranch: "main",
+    targetBranch: stableBranch,
     baseSha,
     headSha,
     mergeSha: "c".repeat(40),
@@ -648,7 +653,7 @@ test("final merge admission requires signed evidence for the live snapshot", asy
       {
         ...pull(),
         head: { sha: headSha, ref: "fix/example" },
-        base: { sha: baseSha, ref: "main", repo: { full_name: repository } },
+        base: { sha: baseSha, ref: stableBranch, repo: { full_name: repository } },
       },
     ],
     [`${prefix}/branches/main`, { commit: { sha: baseSha } }],
@@ -672,7 +677,7 @@ test("final merge admission requires signed evidence for the live snapshot", asy
   await assert.doesNotReject(verifyScope(signedEvidence(prCiScopeDescription(scope))));
   for (const description of [
     "Central CI gate verdict",
-    prCiScopeDescription({ ...scope, targetBranch: "dev" }),
+    prCiScopeDescription({ ...scope, targetBranch: developmentBranch }),
     prCiScopeDescription({ ...scope, prNumber: number + 1 }),
     prCiScopeDescription({ ...scope, baseSha: "d".repeat(40) }),
     prCiScopeDescription({ ...scope, mergeSha: "e".repeat(40) }),
@@ -717,13 +722,21 @@ test("final Next merge admission requires the exact signed next snapshot", async
       number,
       headSha,
       nextBaseSha,
-      "next"
+      betaBranch
     )
   );
   const invalid = nextStatuses();
   invalid.statuses[1] = nextStatus("Next CI Evidence", ciUrl, "wrong snapshot");
   await assert.rejects(
-    assertCurrentMergeCiScope(reader, invalid, repository, number, headSha, nextBaseSha, "next"),
+    assertCurrentMergeCiScope(
+      reader,
+      invalid,
+      repository,
+      number,
+      headSha,
+      nextBaseSha,
+      betaBranch
+    ),
     /CI snapshot scope changed/
   );
 });

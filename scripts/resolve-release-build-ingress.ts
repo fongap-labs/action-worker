@@ -1,6 +1,6 @@
 import {
   assertBranchReleaseVersion,
-  assertMainPublicationBranch,
+  assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
 } from "./branch-publication-policy.ts";
@@ -76,7 +76,7 @@ export async function resolveManualReleaseBuild(
   }
   if (onVisibility) onVisibility(sourceRepositoryVisibility(repo));
   const defaultBranch = getJsonString(repo, "default_branch");
-  assertMainPublicationBranch(defaultBranch);
+  assertStablePublicationBranch(defaultBranch);
   const sourceRole = branchRoleOf(sourceBranch);
   if (!sourceRole) {
     throw new CliError("Invalid release source branch.", 64);
@@ -160,13 +160,13 @@ async function main(): Promise<void> {
     );
     enforcePluginsManualVersion(request.source_repository, request.requested_version, eventName);
     const stableBranch = branchNameForRole("stable");
-    assertMainPublicationBranch(request.source_branch ?? stableBranch);
+    assertStablePublicationBranch(request.source_branch ?? stableBranch);
     assertBranchReleaseVersion(stableBranch, request.requested_version, false);
     const token = process.env.AW_CONTROL_TOKEN ?? "";
     if (!token) throw new CliError("AW_CONTROL_TOKEN is required.", 77);
     const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
     const repository = await reader.get(`repos/${request.source_repository}`);
-    assertMainPublicationBranch(getJsonString(repository, "default_branch"));
+    assertStablePublicationBranch(getJsonString(repository, "default_branch"));
     isPrivate = sourceRepositoryVisibility(repository);
   } else if (eventName === "workflow_dispatch") {
     const token = process.env.AW_CONTROL_TOKEN ?? "";
