@@ -11,6 +11,8 @@ use aw_engine::{
         change_record_json, validate_agent_guide_change, validate_change, validate_commit_gate,
         validate_pr_body_gate,
     },
+    downstream_compat_gate::{compatibility_regressions, profiles_from_manifest, Consumer},
+    runner_policy_gate::parse_runner_policy,
     engineering_gate::validate_engineering_diff,
     security_gate::collect_security_violations,
     ci_context::{detect_context, resolve_central_ci_plan},
@@ -27,7 +29,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-downstream-compatibility <base> | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -566,6 +568,156 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
         }
     }
     println!("{output}");
+    Ok(())
+}
+
+fn github_json(path: &str) -> Result<Value, String> {
+    let token = std::env::var("GH_TOKEN")
+        .or_else(|_| std::env::var("AW_CI_COMPAT_READ_TOKEN"))
+        .unwrap_or_default();
+    if token.is_empty() {
+        return Err("Downstream compatibility read token is missing.".to_string());
+    }
+    let url = format!("https://api.github.com/{path}");
+    let output = Command::new("curl")
+        .args([
+            "-fsS",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            &format!("Authorization: Bearer {token}"),
+            "-H",
+            "X-GitHub-Api-Version: 2022-11-28",
+            "-H",
+            "User-Agent: fongap-labs-downstream-compatibility",
+            &url,
+        ])
+        .output()
+        .map_err(|_| "Downstream compatibility read failed.".to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "Downstream compatibility read failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|_| "Downstream compatibility read failed.".to_string())
+}
+
+fn is_manifest_path(path: &str) -> bool {
+    let is_github = path.starts_with(".github/") && path.ends_with("/release.manifest.json");
+    let is_project = path.starts_with("projects/")
+        && path.split('/').nth(1).is_some_and(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+        })
+        && path.ends_with("/deploy.json");
+    is_github || is_project
+}
+
+fn collect_public_consumers(owner: &str) -> Result<Vec<Consumer>, String> {
+    if owner.is_empty()
+        || !owner
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+    {
+        return Err("Organization name is invalid.".to_string());
+    }
+    let mut consumers = Vec::new();
+    for page in 1..=5 {
+        let repos = github_json(&format!(
+            "orgs/{owner}/repos?type=public&per_page=100&page={page}"
+        ))?;
+        let repos = repos
+            .as_array()
+            .ok_or("Repository listing is invalid.".to_string())?;
+        for repo in repos {
+            let full_name = json_string(Some(repo), "full_name");
+            let branch = json_string(Some(repo), "default_branch");
+            if !full_name.starts_with(&format!("{owner}/"))
+                || branch.is_empty()
+                || !branch
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-' | b'/'))
+            {
+                return Err("Repository listing contains invalid repository identity.".to_string());
+            }
+            let tree = github_json(&format!(
+                "repos/{full_name}/git/trees/{branch}?recursive=1"
+            ))?;
+            if tree.get("truncated").and_then(Value::as_bool) != Some(false) {
+                return Err(format!("Cannot inspect complete repository tree: {full_name}"));
+            }
+            for entry in tree.get("tree").and_then(Value::as_array).unwrap_or(&Vec::new()) {
+                let path = json_string(Some(entry), "path");
+                if json_string(Some(entry), "type") != "blob" || !is_manifest_path(&path) {
+                    continue;
+                }
+                let content = github_json(&format!(
+                    "repos/{full_name}/contents/{path}?ref={branch}"
+                ))?;
+                if content.get("encoding").and_then(Value::as_str) != Some("base64") {
+                    return Err(format!("Cannot read downstream manifest: {full_name}/{path}"));
+                }
+                let encoded: String = content
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|ch| !ch.is_whitespace())
+                    .collect();
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(encoded.as_bytes())
+                    .map_err(|_| "Downstream manifest is invalid.".to_string())?;
+                let manifest: Value = serde_json::from_slice(&bytes)
+                    .map_err(|_| "Downstream manifest is invalid.".to_string())?;
+                consumers.extend(profiles_from_manifest(&full_name, &path, &manifest)?);
+            }
+        }
+        if repos.len() < 100 {
+            break;
+        }
+        if page == 5 {
+            return Err("Repository enumeration exceeded 500.".to_string());
+        }
+    }
+    Ok(consumers)
+}
+
+fn downstream_compatibility_command(args: &[String]) -> Result<(), String> {
+    if args.len() != 1 || !is_full_sha(&args[0]) {
+        return Err("Usage: aw-engine validate-downstream-compatibility <baseline-main-sha>".to_string());
+    }
+    let base = &args[0];
+    let baseline_text = git_text(
+        ".",
+        &["show", &format!("{base}:policies/runner.json")],
+    )?;
+    let baseline_value: Value =
+        serde_json::from_str(&baseline_text).map_err(|_| "Baseline runner policy is invalid.".to_string())?;
+    let baseline = parse_runner_policy(&baseline_value)?;
+    let candidate_text = read_to_string("policies/runner.json")
+        .map_err(|_| "Candidate runner policy is unavailable.".to_string())?;
+    let candidate_value: Value =
+        serde_json::from_str(&candidate_text).map_err(|_| "Candidate runner policy is invalid.".to_string())?;
+    let candidate = parse_runner_policy(&candidate_value)?;
+    let consumers = collect_public_consumers("fongap-labs")?;
+    println!(
+        "Checked {} release/deploy declarations from public downstream repositories",
+        consumers.len()
+    );
+    let findings = compatibility_regressions(&consumers, &baseline, &candidate);
+    for finding in &findings {
+        eprintln!("::error::{finding}");
+    }
+    if !findings.is_empty() {
+        return Err(format!(
+            "Downstream runner compatibility regressed in {} locations.",
+            findings.len()
+        ));
+    }
     Ok(())
 }
 
@@ -1376,6 +1528,16 @@ fn run() -> ExitCode {
         }
         [command, rest @ ..] if command == "validate-change-record" => {
             match change_record_command(rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, base] if command == "validate-downstream-compatibility" => {
+            let args = [base.clone()];
+            match downstream_compatibility_command(&args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");
