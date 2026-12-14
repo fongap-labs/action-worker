@@ -1,7 +1,7 @@
 
 import { assert, beforeEach, test } from '#kit/harness.mjs';
 import worker from '#target/src/index.ts';
-import { preflight } from '#target/scripts/github-deployment-config.mjs';
+import { preflight } from '#target/scripts/github-deployment-config.ts';
 import { AGENT_KEY, AIR_KEY, MAX_KEY, makeEnv, resetCaches } from './hardening-fixtures.mjs';
 
 beforeEach(resetCaches);
