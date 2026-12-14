@@ -181,7 +181,7 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
   const repo = { full_name: repository };
   const pull = {
     state: "open",
-    head: { ref: `aw-transfer/${developmentBranch}/103/42", repo },
+    head: { ref: `aw-transfer/${developmentBranch}/103/42`, repo },
     base: { ref: stableBranch, repo },
   };
   assert.equal(isStagedTransferDirection(pull, repository), true);
@@ -191,7 +191,7 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
     "aw-transfer/invalid",
     pull.head.ref,
     "gh-readonly-queue",
-    `gh-readonly-queue/${stableBranch}/pr-7-example",
+    `gh-readonly-queue/${stableBranch}/pr-7-example`,
   ]) {
     const candidate = { ...pull, head: { ...pull.head, ref } };
     assert.equal(hasManagedPullHead(candidate), true);
