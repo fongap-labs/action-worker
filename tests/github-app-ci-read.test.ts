@@ -82,7 +82,7 @@ test("Central CI reads use GITHUB_TOKEN for the control repository and a scoped 
     "${{ secrets.AW_STATUS_KEYRING }}"
   );
   assert.equal(
-    step("Attach Main CI lease to active Central CI run").env?.AW_STATUS_TOKEN,
+    step("Attach branch CI lease to active Central CI run").env?.AW_STATUS_TOKEN,
     undefined
   );
   const publish = parsed.jobs.finalize.steps.find((item) => item.name === "Publish target status");

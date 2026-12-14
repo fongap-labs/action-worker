@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { GithubHttpError } from "../scripts/github-api.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import {
   scanOpenPullRequests,
   shouldResumeDevMerge,
@@ -1247,9 +1248,11 @@ test("a green dev PR wakes only after a newer trusted baseline and live enrollme
   assert.equal(await resume(enrolled), false);
 });
 
-test("intake uses explicit dev grants and preserves main governance", async () => {
+test("intake uses explicit development grants and preserves stable governance", async () => {
   const control = "fongap-labs/action-worker";
   const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
+  const stableBranch = branchNameForRole("stable", policy);
+  const developmentBranch = branchNameForRole("development", policy);
   const aiGateway = "fongap-labs/ai-gateway";
   const example = "fongap-labs/example";
   const cases = [
@@ -1258,13 +1261,13 @@ test("intake uses explicit dev grants and preserves main governance", async () =
       repositoryPolicy: { [control]: ["pr"] },
       devStatus: 404,
       expected: [],
-      blocked: 0,
+      blocked: 2,
     },
     {
       repository: control,
       repositoryPolicy: { [control]: ["pr", "dev"] },
       devStatus: 200,
-      expected: [[control, 1, shaA, "dev"]],
+      expected: [[control, 1, shaA, developmentBranch]],
       blocked: 1,
     },
     {
@@ -1292,12 +1295,12 @@ test("intake uses explicit dev grants and preserves main governance", async () =
       repository: example,
       repositoryPolicy: { [example]: ["pr", "dev"] },
       devStatus: 200,
-      expected: [[example, 1, shaA, "dev"]],
+      expected: [[example, 1, shaA, developmentBranch]],
       blocked: 2,
     },
   ] as const;
   for (const { repository, repositoryPolicy, devStatus, expected, blocked } of cases) {
-    const base = { ref: "dev", sha: shaB, repo: { full_name: repository, private: false } };
+    const base = { ref: developmentBranch, sha: shaB, repo: { full_name: repository, private: false } };
     const head = { ref: "fix/example", sha: shaA, repo: { full_name: repository } };
     const dispatched: unknown[][] = [];
     const result = await scanOpenPullRequests(
@@ -1307,16 +1310,16 @@ test("intake uses explicit dev grants and preserves main governance", async () =
           if (path.includes("/pulls?")) {
             return [
               { number: 1, author_association: "MEMBER", base, head },
-              { number: 2, author_association: "MEMBER", base: { ...base, ref: "main" }, head },
-              { number: 3, author_association: "MEMBER", base, head: { ...head, ref: "main" } },
+              { number: 2, author_association: "MEMBER", base: { ...base, ref: stableBranch }, head },
+              { number: 3, author_association: "MEMBER", base, head: { ...head, ref: stableBranch } },
             ];
           }
-          if (path === `repos/${repository}/branches/main`) {
-            return { name: "main", commit: { sha: shaB, commit: { tree: { sha: shaC } } } };
+          if (path === `repos/${repository}/branches/${stableBranch}`) {
+            return { name: stableBranch, commit: { sha: shaB, commit: { tree: { sha: shaC } } } };
           }
-          if (path === `repos/${repository}/branches/dev`) {
+          if (path === `repos/${repository}/branches/${developmentBranch}`) {
             if (devStatus !== 200) throw new GithubHttpError(devStatus);
-            return { name: "dev", commit: { sha: shaB, commit: { tree: { sha: shaC } } } };
+            return { name: developmentBranch, commit: { sha: shaB, commit: { tree: { sha: shaC } } } };
           }
           assert.equal(path, `repos/${repository}/commits/${shaA}/status`);
           return { statuses: [] };

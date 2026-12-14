@@ -40,14 +40,13 @@ test("npm cache does not replace any contract verification or install", () => {
     contract,
     /run: AW_REPOSITORY_POLICY="\$\(jq -ce '\.grants' policies\/repository-access\.json\)" npm test/
   );
-  assert.match(contract, /run: python3 tests\/test-source-naming\.py/);
   assert.doesNotMatch(contract, /cache-hit/);
   const aggregate = workflow.slice(workflow.indexOf("  validate-merge:"));
   assert.match(aggregate, /needs:\s+- change-governance/);
   assert.match(aggregate, /\s+- contracts\s+/);
 });
 
-test("public Linux npm caches contain only downloads and require verified main to save", () => {
+test("public Linux npm caches contain only downloads and require verified default branch to save", () => {
   const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
   const linux = sandbox.slice(sandbox.indexOf("  linux:"), sandbox.indexOf("  windows:"));
   assert.match(
@@ -67,6 +66,6 @@ test("public Linux npm caches contain only downloads and require verified main t
     /Save verified public npm download cache[\s\S]*?inputs\.pr_number == '0'[\s\S]*?steps\.public_npm_cache_seed\.outputs\.eligible == 'true'/
   );
   assert.match(linux, /git -C target diff --quiet HEAD -- package-lock\.json/);
-  assert.match(linux, /ls-remote --exit-code .*refs\/heads\/main/);
+  assert.match(linux, /ls-remote --symref --exit-code .* HEAD/);
   assert.doesNotMatch(linux, /restore-keys:/);
 });

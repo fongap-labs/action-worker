@@ -22,6 +22,7 @@ jobs:
       head_sha: ${{ steps.closed.outputs.head_sha }}
       merged: ${{ steps.closed.outputs.merged }}
       target_branch: ${{ steps.closed.outputs.target_branch }}
+      target_role: ${{ steps.branch_role.outputs.TARGET_ROLE }}
 
     steps:
       - name: Checkout control plane
@@ -82,15 +83,17 @@ jobs:
           target_branch="$(jq -r '.base.ref' <<< "$pull")"
           [[ "$merged" == true || "$merged" == false ]] || exit 65
           [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || exit 65
-          case "$target_branch" in
-            main|dev|next) ;;
-            *) target_branch=unsupported ;;
-          esac
           {
             echo "merged=$merged"
             echo "head_sha=$head_sha"
             echo "target_branch=$target_branch"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Resolve target branch role
+        id: branch_role
+        env:
+          TARGET_BRANCH: ${{ steps.closed.outputs.target_branch }}
+        run: node scripts/resolve-branch-policy.ts --role "$TARGET_BRANCH"
 
   # A merged pull request keeps its governance run: the Main Write Guard proves the main write
   # from the PR Governance status on the merged head, so cancelling the run on merge left that
@@ -127,15 +130,15 @@ jobs:
           PR_NUMBER: ${{ needs.validate.outputs.pr_number }}
         run: echo "Cancelled stale PR Review work for $REPOSITORY#$PR_NUMBER."
 
-  # Preserve CI for merged PR heads; main additionally relies on Main Write evidence.
+  # Preserve CI for merged PR heads; stable additionally relies on Main Write evidence.
   central-ci:
     name: Cancel Central CI
     needs: validate
-    if: needs.validate.outputs.merged != 'true' && (needs.validate.outputs.target_branch == 'main' || needs.validate.outputs.target_branch == 'dev' || needs.validate.outputs.target_branch == 'next')
+    if: needs.validate.outputs.merged != 'true' && needs.validate.outputs.target_role != 'unmanaged'
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     concurrency:
-      group: central-ci-${{ needs.validate.outputs.repository }}-${{ needs.validate.outputs.head_sha }}${{ needs.validate.outputs.target_branch == 'dev' && '-dev' || needs.validate.outputs.target_branch == 'next' && '-next' || '' }}
+      group: central-ci-${{ needs.validate.outputs.repository }}-${{ needs.validate.outputs.head_sha }}-${{ needs.validate.outputs.target_branch }}
       cancel-in-progress: true
     steps:
       - env:

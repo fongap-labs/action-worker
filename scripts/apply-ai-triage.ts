@@ -184,7 +184,6 @@ async function main(): Promise<void> {
       await writeFile("/tmp/pr-plan.json", `${json}\n`, "utf8");
       await appendLines(process.env.GITHUB_OUTPUT, [
         `ci_required=${String(output.ci_required)}`,
-        `naming_required=${String(output.naming_required)}`,
         `review_required=${String(output.review_required)}`,
         `review_agent=${asString(output.review_agent)}`,
         `review_model=${asString(output.review_model)}`,

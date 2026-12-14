@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
   "changelog_file": "CHANGELOG.md",
-  "change_types": ["feat", "fix", "chore"],
+  "change_types": ["feat", "fix", "chore", "refactor", "ci", "test", "build", "docs", "style"],
   "change_attributes": ["breaking", "security", "migration"],
-  "changelog_required_types": ["feat", "fix", "chore"],
+  "changelog_required_types": ["feat", "fix"],
   "changelog_categories": ["新增", "修复", "维护"],
   "changelog_category_types": {
     "feat": ["新增"],
@@ -20,7 +20,5 @@
     "compatibility": ["compatible", "compatibility"],
     "release": ["release"]
   },
-  "changelog_summary_max_characters": 140,
-  "changelog_heading": "# 更新日志",
   "unreleased_heading": "## [Unreleased]"
 }

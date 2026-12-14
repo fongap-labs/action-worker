@@ -8,6 +8,11 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
+import {
+  branchNameForRole,
+  branchRoleOf,
+  managedBranchNames,
+} from "./branch-publication-policy.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { isPendingPrivateCiRun, PrivateCiPendingError } from "./private-ci-wait.ts";
 import { CliError } from "./runtime-command.ts";
@@ -23,7 +28,7 @@ export type PrivateCiIdentity = {
   baseSha: string;
   headSha: string;
   headBranch: string;
-  targetBranch?: "main" | "dev";
+  targetBranch?: string;
   linuxShards: readonly string[];
   hasWindows: boolean;
 };
@@ -36,9 +41,7 @@ function fail(): never {
 
 function assertIdentity(identity: PrivateCiIdentity): void {
   if (
-    (identity.targetBranch !== undefined &&
-      identity.targetBranch !== "main" &&
-      identity.targetBranch !== "dev") ||
+    (identity.targetBranch !== undefined && !branchRoleOf(identity.targetBranch)) ||
     !repositoryPattern.test(identity.repository) ||
     !Number.isSafeInteger(identity.prNumber) ||
     identity.prNumber < 1 ||
@@ -55,8 +58,8 @@ function assertIdentity(identity: PrivateCiIdentity): void {
 }
 
 function expectedRunTitle(identity: PrivateCiIdentity): string {
-  const lane = identity.targetBranch === "dev" ? "private-ci-dev" : "private-ci";
-  return `${lane}-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`;
+  const targetBranch = identity.targetBranch ?? branchNameForRole("stable");
+  return `private-ci-${identity.prNumber}-${targetBranch}-${identity.baseSha}-${identity.headSha}`;
 }
 
 function matchingPullRequest(value: unknown, identity: PrivateCiIdentity): boolean {
@@ -151,7 +154,7 @@ export function verifyPrivateCiEvidence(
   identity: PrivateCiIdentity,
   runsResponse: unknown,
   jobsResponse: unknown,
-  defaultBranch = "main"
+  defaultBranch = branchNameForRole("stable")
 ): VerifiedPrivateCi {
   const { runId, runAttempt } = selectSuccessfulPrivateCiRun(identity, runsResponse, defaultBranch);
   if (!isJsonRecord(jobsResponse)) fail();
@@ -271,13 +274,18 @@ export async function isApprovedPrivateCiBootstrap(
     pull.base.repo.private !== true ||
     getJsonString(pull.base.repo, "full_name") !== repository ||
     getJsonString(pull.head.repo, "full_name") !== repository ||
-    getJsonString(pull.base, "ref") !== (isManagedTransfer ? "main" : "dev") ||
+    getJsonString(pull.base, "ref") !==
+      (isManagedTransfer
+        ? branchNameForRole("stable")
+        : branchNameForRole("development")) ||
     getJsonString(pull.base, "sha") !== baseSha ||
     getJsonString(pull.head, "sha") !== headSha ||
     (isManagedTransfer
-      ? getJsonString(pull.head, "ref") !== "dev" || pull.draft !== false
+      ? getJsonString(pull.head, "ref") !== branchNameForRole("development") ||
+        pull.draft !== false
       : !getJsonString(pull.head, "ref") ||
-        /^(?:main|dev|aw-transfer(?:\/.*)?)$/.test(getJsonString(pull.head, "ref"))) ||
+        (managedBranchNames().includes(getJsonString(pull.head, "ref")) ||
+          /^aw-transfer(?:\/.*)?$/.test(getJsonString(pull.head, "ref")))) ||
     !evaluatePrTrust(pull, [], headSha).trusted
   )
     return false;
@@ -317,7 +325,7 @@ export async function isApprovedPrivateCiBootstrap(
     commit.parents.length !== 1 ||
     getJsonString(commit.parents[0], "sha") !== parent ||
     !Array.isArray(comparison.files) ||
-    comparison.files.length !== 2
+    comparison.files.length !== 1
   )
     return false;
   const files = comparison.files;
@@ -327,57 +335,29 @@ export async function isApprovedPrivateCiBootstrap(
         isJsonRecord(file) &&
         file.filename === workflowPath &&
         file.status === (isUpgrade ? "modified" : "added")
-    ) ||
-    !files.some(
-      (file) => isJsonRecord(file) && file.filename === "CHANGELOG.md" && file.status === "modified"
     )
   )
     return false;
-  const [tree, caller, before, after] = await Promise.all([
+  const [tree, caller] = await Promise.all([
     reader.get(`${root}/git/trees/${headSha}?recursive=1`),
     reader.get(`${root}/contents/${workflowPath}?ref=${headSha}`),
-    reader.get(`${root}/contents/CHANGELOG.md?ref=${baseSha}`),
-    reader.get(`${root}/contents/CHANGELOG.md?ref=${headSha}`),
   ]);
   if (!isJsonRecord(tree) || tree.truncated !== false || !Array.isArray(tree.tree)) return false;
-  for (const path of [workflowPath, "CHANGELOG.md"]) {
-    if (
-      !tree.tree.some(
-        (entry) =>
-          isJsonRecord(entry) &&
-          entry.path === path &&
-          entry.type === "blob" &&
-          entry.mode === "100644"
-      )
-    )
-      return false;
-  }
   if (
+    !tree.tree.some(
+      (entry) =>
+        isJsonRecord(entry) &&
+        entry.path === workflowPath &&
+        entry.type === "blob" &&
+        entry.mode === "100644"
+    ) ||
     !isJsonRecord(caller) ||
-    caller.type !== "file" ||
-    !isJsonRecord(before) ||
-    before.type !== "file" ||
-    !isJsonRecord(after) ||
-    after.type !== "file"
+    caller.type !== "file"
   )
     return false;
-  const oldLog = decodeGithubContent(before);
-  const anchor = "## [Unreleased]\n";
-  let entry = isUpgrade
-    ? "- 维护: 升级中央批准的私有源码持续集成调用入口。"
-    : "- 维护: 初始化中央批准的私有源码持续集成调用入口。";
-  const previousEntries = oldLog.split("\n");
-  if (isUpgrade && previousEntries.includes(entry)) {
-    const pin = /private-source-ci\.yml@([a-f0-9]{40})/.exec(template)?.[1];
-    if (!pin) return false;
-    entry = `- 维护: 升级中央批准的私有源码持续集成调用入口至 ${pin}。`;
-  }
   return (
     decodeGithubContent(caller) === template &&
-    (await hasApprovedPrivateCiCaller(reader, repository, headSha)) &&
-    oldLog.split(anchor).length === 2 &&
-    !previousEntries.includes(entry) &&
-    decodeGithubContent(after) === oldLog.replace(anchor, `${anchor}\n${entry}\n`)
+    (await hasApprovedPrivateCiCaller(reader, repository, headSha))
   );
 }
 
@@ -437,7 +417,7 @@ export type NativePrivateCiRequest = {
   baseSha: string;
   headSha: string;
   mergeSha: string;
-  targetBranch?: "main" | "dev";
+  targetBranch?: string;
   linuxShards: readonly string[];
   hasWindows: boolean;
 };
@@ -448,9 +428,7 @@ export async function fetchAndVerifyPrivateCiForPull(
   request: NativePrivateCiRequest
 ): Promise<VerifiedPrivateCi | { bootstrap: true }> {
   if (
-    (request.targetBranch !== undefined &&
-      request.targetBranch !== "main" &&
-      request.targetBranch !== "dev") ||
+    (request.targetBranch !== undefined && !branchRoleOf(request.targetBranch)) ||
     !repositoryPattern.test(request.repository) ||
     !Number.isSafeInteger(request.prNumber) ||
     request.prNumber < 1 ||
@@ -497,7 +475,7 @@ export async function fetchAndVerifyPrivateCiForPull(
   }
   if (
     state === "closed" ||
-    baseRef !== (request.targetBranch ?? "main") ||
+    baseRef !== (request.targetBranch ?? branchNameForRole("stable")) ||
     baseSha !== request.baseSha ||
     headSha !== request.headSha
   ) {
@@ -512,7 +490,7 @@ export async function fetchAndVerifyPrivateCiForPull(
     fail();
   }
   if (
-    request.targetBranch === "dev" &&
+    branchRoleOf(request.targetBranch ?? branchNameForRole("stable")) === "development" &&
     (await isApprovedPrivateCiBootstrap(
       reader,
       repo,

@@ -5,12 +5,12 @@ import { parse } from "yaml";
 
 test("organization configuration scope audit is automatic and bound to protected admin ops", () => {
   const workflow = parse(readFileSync(".github/workflows/audit-config-scope.yml", "utf8")) as {
-    on: { push: { branches: string[]; paths: string[] }; schedule: Array<{ cron: string }> };
+    on: { push: { branches?: string[]; paths: string[] }; schedule: Array<{ cron: string }> };
     permissions: Record<string, string>;
     jobs: Record<string, Record<string, unknown>>;
   };
   assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "schedule", "workflow_dispatch"]);
-  assert.deepEqual(workflow.on.push.branches, ["main"]);
+  assert.equal(workflow.on.push.branches, undefined);
   assert.ok(workflow.on.push.paths.includes("policies/repository-access.json"));
   assert.ok(workflow.on.push.paths.includes("policies/task-secrets.json"));
   assert.ok(workflow.on.push.paths.includes("policies/deploy-secrets.json"));
@@ -21,12 +21,12 @@ test("organization configuration scope audit is automatic and bound to protected
     "discover-proposals",
     "compute-proposals",
     "propose-dependencies",
-    "rust-engine-shadow",
     "private-proposals",
   ]);
 
   const job = workflow.jobs.audit;
   assert.ok(job);
+  assert.match(String(job.if), /github\.ref_name == github\.event\.repository\.default_branch/);
   assert.deepEqual(job.environment, { name: "admin-ops", deployment: false });
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.match(String(job.if), /github.repository == 'fongap-labs\/action-worker'/);
@@ -49,7 +49,6 @@ test("organization configuration scope audit is automatic and bound to protected
     "Audit privacy governance coverage",
     "Audit CI bridge and protected polling coverage",
     "Install trusted inventory parsers",
-    "Audit generated agent guides",
   ]) {
     assert.equal(
       steps.find((step) => step.name === name)?.if,

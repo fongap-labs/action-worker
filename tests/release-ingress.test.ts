@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import {
   enforcePluginsManualVersion,
@@ -413,72 +414,27 @@ test("main release ingress rejects Beta and a changed default branch before read
   }
 });
 
-test("explicit dev Beta ingress selects only dev for public and private sources", async () => {
-  const reader = rootLayoutReader(
-    manifestJson(),
-    {
-      "repos/fongap-labs/example": { default_branch: "main", private: false },
-      "repos/fongap-labs/example/commits/dev": { sha },
+test("development branch cannot publish a stable or Beta release", async () => {
+  const developmentBranch = branchNameForRole("development");
+  const reader = rootLayoutReader(manifestJson(), {
+    "repos/fongap-labs/example": {
+      default_branch: branchNameForRole("stable"),
+      private: false,
     },
-    sha
+  });
+  await assert.rejects(
+    resolveManualReleaseBuild(
+      "fongap-labs/example",
+      "1.2.3-beta.1",
+      policy(),
+      reader,
+      "123",
+      "1",
+      "",
+      undefined,
+      developmentBranch
+    ),
+    /stable or beta branch/
   );
-  const request = await resolveManualReleaseBuild(
-    "fongap-labs/example",
-    "1.2.3-beta.1",
-    policy(),
-    reader,
-    "123",
-    "1",
-    "",
-    undefined,
-    "dev"
-  );
-  assert.equal(request.source_branch, "dev");
-  assert.equal(request.source_sha, sha);
-  assert.ok(!reader.calls.includes("repos/fongap-labs/example/commits/main"));
-  const privateReader = rootLayoutReader(
-    manifestJson(),
-    {
-      "repos/fongap-labs/example": { default_branch: "main", private: true },
-      "repos/fongap-labs/example/commits/dev": { sha },
-    },
-    sha
-  );
-  const privateRequest = await resolveManualReleaseBuild(
-    "fongap-labs/example",
-    "1.2.3-beta.1",
-    policy(),
-    privateReader,
-    "123",
-    "1",
-    "",
-    undefined,
-    "dev"
-  );
-  assert.equal(privateRequest.source_sha, sha);
-  assert.equal(privateRequest.source_branch, "dev");
-  for (const [isPrivate, version] of [
-    [undefined, "1.2.3-beta.1"],
-    [true, ""],
-    [false, ""],
-    [false, "1.2.3"],
-  ] as const) {
-    const denied = rootLayoutReader(manifestJson(), {
-      "repos/fongap-labs/example": { default_branch: "main", private: isPrivate },
-    });
-    await assert.rejects(
-      resolveManualReleaseBuild(
-        "fongap-labs/example",
-        version,
-        policy(),
-        denied,
-        "123",
-        "1",
-        "",
-        undefined,
-        "dev"
-      )
-    );
-    assert.deepEqual(denied.calls, ["repos/fongap-labs/example"]);
-  }
+  assert.deepEqual(reader.calls, ["repos/fongap-labs/example"]);
 });

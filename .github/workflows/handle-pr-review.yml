@@ -189,13 +189,12 @@ jobs:
           BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
           CHANGE_RECORD_JSON: ${{ steps.change.outputs.json }}
-        run: node scripts/detect-pr-context.ts "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" false false
 
       - name: Resolve base plan
         id: base_plan
-        env:
-          CONTEXT_JSON: ${{ steps.context.outputs.json }}
-        run: node scripts/resolve-pr-plan.ts "$CONTEXT_JSON" inherit inherit inherit auto auto "$GITHUB_WORKSPACE/policies"
+        run: node scripts/resolve-pr-plan.ts @pr-context-file inherit inherit auto auto "$GITHUB_WORKSPACE/policies"
 
       - name: Collect CI evidence
         if: steps.base_plan.outputs.ci_required == 'true' && steps.base_plan.outputs.review_required == 'true'

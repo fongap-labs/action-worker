@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { readTransferPlan } from "../scripts/branch-transfer-intent.ts";
 import { assertDevCiDispatchSource } from "../scripts/dispatch-central-ci.ts";
 import {
   fetchAndVerifyPrivateCiEvidence,
@@ -12,6 +11,7 @@ import {
   verifyPrivateCiEvidence,
 } from "../scripts/private-ci-evidence.ts";
 import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const identity: PrivateCiIdentity = {
   repository: "fongap-labs/private-example",
@@ -24,26 +24,28 @@ const identity: PrivateCiIdentity = {
 };
 const runHeadSha = "c".repeat(40);
 const defaultBranchSha = "d".repeat(40);
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 
 function fixture() {
   const run = {
     id: 99,
     run_attempt: 1,
-    name: `private-ci-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`,
+    name: `private-ci-${identity.prNumber}-${stableBranch}-${identity.baseSha}-${identity.headSha}`,
     workflow_id: 418196779,
-    display_title: `private-ci-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`,
-    path: ".github/workflows/private-source-ci.yml@main",
+    display_title: `private-ci-${identity.prNumber}-${stableBranch}-${identity.baseSha}-${identity.headSha}`,
+    path: `.github/workflows/private-source-ci.yml@${stableBranch}`,
     event: "pull_request_target",
     status: "completed",
     conclusion: "success",
     head_sha: runHeadSha,
-    head_branch: "main",
+    head_branch: stableBranch,
     repository: { full_name: identity.repository, id: 42 },
     pull_requests: [
       {
         number: identity.prNumber,
         head: { sha: identity.headSha, ref: identity.headBranch },
-        base: { sha: identity.baseSha, ref: "main" },
+        base: { sha: identity.baseSha, ref: stableBranch },
       },
     ],
   };
@@ -96,8 +98,8 @@ test("private CI verification accepts the exact successful run when GitHub omits
 
 test("private CI verification accepts both supported workflow path formats for the repository default branch", () => {
   for (const path of [
-    ".github/workflows/private-source-ci.yml@refs/heads/main",
-    ".github/workflows/private-source-ci.yml@main",
+    `.github/workflows/private-source-ci.yml@refs/heads/${stableBranch}`,
+    `.github/workflows/private-source-ci.yml@${stableBranch}`,
   ]) {
     const data = fixture();
     data.runs.workflow_runs[0]!.path = path;
@@ -121,14 +123,14 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
       v.runs.workflow_runs[0]!.path = ".github/workflows/untrusted.yml";
     },
     (v) => {
-      v.runs.workflow_runs[0]!.path = ".github/workflows/private-source-ci.yml@dev";
+      v.runs.workflow_runs[0]!.path = `.github/workflows/private-source-ci.yml@${developmentBranch}`;
     },
     (v) => {
       v.runs.workflow_runs[0]!.pull_requests[0]!.head.sha = "d".repeat(40);
     },
     (v) => {
       v.runs.workflow_runs[0]!.display_title =
-        `private-ci-13-${identity.baseSha}-${identity.headSha}`;
+        `private-ci-13-${stableBranch}-${identity.baseSha}-${identity.headSha}`;
     },
     (v) => {
       v.runs.workflow_runs[0]!.run_attempt = 0;
@@ -144,11 +146,11 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
     },
     (v) => {
       v.runs.workflow_runs[0]!.name =
-        `private-ci-${identity.prNumber}-${identity.baseSha}-${"c".repeat(40)}`;
+        `private-ci-${identity.prNumber}-${stableBranch}-${identity.baseSha}-${"c".repeat(40)}`;
     },
     (v) => {
       v.runs.workflow_runs[0]!.display_title =
-        `private-ci-${identity.prNumber}-${"c".repeat(40)}-${identity.headSha}`;
+        `private-ci-${identity.prNumber}-${stableBranch}-${"c".repeat(40)}-${identity.headSha}`;
     },
     (v) => {
       v.runs.workflow_runs[0]!.repository.full_name = "other/repository";
@@ -230,7 +232,7 @@ test("private CI accepts only the exact audited caller from a protected base SHA
   const { runs, jobs } = fixture();
   const callerContent = await readFile("templates/bridge/private-source-ci.yml", "utf8");
   const repositoryPath = `repos/${identity.repository}`;
-  const branchPath = `repos/${identity.repository}/branches/main`;
+  const branchPath = `repos/${identity.repository}/branches/${stableBranch}`;
   const callerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${identity.baseSha}`;
   const defaultCallerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${defaultBranchSha}`;
   const runCallerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${runHeadSha}`;
@@ -243,7 +245,7 @@ test("private CI accepts only the exact audited caller from a protected base SHA
     content: Buffer.from(callerContent).toString("base64"),
   };
   const responses = new Map<string, unknown>([
-    [repositoryPath, { default_branch: "main" }],
+    [repositoryPath, { default_branch: stableBranch }],
     [callerPath, caller],
     [branchPath, { commit: { sha: defaultBranchSha } }],
     [defaultCallerPath, caller],
@@ -336,7 +338,7 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
   const { runs, jobs } = fixture();
   const mergeSha = "d".repeat(40);
   const callerContent = await readFile("templates/bridge/private-source-ci.yml", "utf8");
-  const branchPath = `repos/${identity.repository}/branches/main`;
+  const branchPath = `repos/${identity.repository}/branches/${stableBranch}`;
   const callerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${identity.baseSha}`;
   const defaultCallerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${defaultBranchSha}`;
   const runCallerPath = `repos/${identity.repository}/contents/.github/workflows/private-source-ci.yml?ref=${runHeadSha}`;
@@ -354,14 +356,14 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
   const values = new Map<string, unknown>([
     [
       `repos/${identity.repository}`,
-      { private: true, full_name: identity.repository, default_branch: "main" },
+      { private: true, full_name: identity.repository, default_branch: stableBranch },
     ],
     [
       `repos/${identity.repository}/pulls/${identity.prNumber}`,
       {
         number: identity.prNumber,
         state: "open",
-        base: { ref: "main", sha: identity.baseSha, repo: { full_name: identity.repository } },
+        base: { ref: stableBranch, sha: identity.baseSha, repo: { full_name: identity.repository } },
         head: {
           sha: identity.headSha,
           ref: identity.headBranch,
@@ -425,7 +427,7 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
   };
   const obsolete: Array<() => void> = [
     () => {
-      pull.base.ref = "dev";
+      pull.base.ref = developmentBranch;
     },
     () => {
       pull.state = "closed";
@@ -474,12 +476,12 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
 
 test("private dev run title cannot reuse a main result at identical SHAs", () => {
   const { runs, jobs } = fixture();
-  const dev = { ...identity, targetBranch: "dev" as const };
+  const dev = { ...identity, targetBranch: developmentBranch };
   assert.throws(() => verifyPrivateCiEvidence(dev, runs, jobs));
   const run = runs.workflow_runs[0]!;
-  run.name = `private-ci-dev-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`;
-  run.display_title = `private-ci-dev-${identity.prNumber}-${identity.baseSha}-${identity.headSha}`;
-  run.pull_requests[0]!.base.ref = "dev";
+  run.name = `private-ci-${identity.prNumber}-${developmentBranch}-${identity.baseSha}-${identity.headSha}`;
+  run.display_title = `private-ci-${identity.prNumber}-${developmentBranch}-${identity.baseSha}-${identity.headSha}`;
+  run.pull_requests[0]!.base.ref = developmentBranch;
   assert.deepEqual(verifyPrivateCiEvidence(dev, runs, jobs), { runId: 99, runAttempt: 1 });
   assert.throws(() => verifyPrivateCiEvidence(identity, runs, jobs));
 });
@@ -489,11 +491,6 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   const root = `repos/${repository}`;
   const caller = ".github/workflows/private-source-ci.yml";
   const template = await readFile("templates/bridge/private-source-ci.yml", "utf8");
-  const oldLog = "# 更新日志\n\n## [Unreleased]\n\n";
-  const newLog = oldLog.replace(
-    "## [Unreleased]\n",
-    "## [Unreleased]\n\n- 维护: 初始化中央批准的私有源码持续集成调用入口。\n"
-  );
   const mergeSha = "d".repeat(40);
   const treeSha = "e".repeat(40);
   const file = (path: string, content: string) => ({
@@ -506,7 +503,7 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     number: prNumber,
     state: "open",
     author_association: "OWNER",
-    base: { ref: "dev", sha: baseSha, repo: { private: true, full_name: repository } },
+    base: { ref: developmentBranch, sha: baseSha, repo: { private: true, full_name: repository } },
     head: { ref: "chore/private-ci", sha: headSha, repo: { full_name: repository } },
   };
   const compare = {
@@ -514,10 +511,7 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     ahead_by: 1,
     behind_by: 0,
     merge_base_commit: { sha: baseSha },
-    files: [
-      { filename: caller, status: "added" },
-      { filename: "CHANGELOG.md", status: "modified" },
-    ],
+    files: [{ filename: caller, status: "added" }],
   };
   const values = new Map<string, unknown>([
     [root, { private: true, full_name: repository }],
@@ -535,16 +529,14 @@ test("private dev caller initialization admits only the exact metadata snapshot"
       `${root}/git/trees/${headSha}?recursive=1`,
       {
         truncated: false,
-        tree: [caller, "CHANGELOG.md"].map((path) => ({ path, type: "blob", mode: "100644" })),
+        tree: [{ path: caller, type: "blob", mode: "100644" }],
       },
     ],
     [`${root}/contents/${caller}?ref=${headSha}`, file(caller, template)],
-    [`${root}/contents/CHANGELOG.md?ref=${baseSha}`, file("CHANGELOG.md", oldLog)],
-    [`${root}/contents/CHANGELOG.md?ref=${headSha}`, file("CHANGELOG.md", newLog)],
   ]);
   const reader = { get: async (path: string): Promise<unknown> => values.get(path) };
   const verify = () => isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha);
-  const request = { ...identity, mergeSha, targetBranch: "dev" as const };
+  const request = { ...identity, mergeSha, targetBranch: developmentBranch };
   const dispatch = () => assertDevCiDispatchSource(reader, request);
   assert.equal(await verify(), true);
   const verifyTransfer = () =>
@@ -553,8 +545,8 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   values.set(`${root}/pulls/${prNumber}`, {
     ...pull,
     draft: false,
-    base: { ...pull.base, ref: "main" },
-    head: { ...pull.head, ref: "dev" },
+    base: { ...pull.base, ref: stableBranch },
+    head: { ...pull.head, ref: developmentBranch },
   });
   assert.equal(await verifyTransfer(), true);
   assert.equal(await verify(), false);
@@ -570,10 +562,9 @@ test("private dev caller initialization admits only the exact metadata snapshot"
       { ...compare, files: [...compare.files, { filename: "src/index.ts", status: "modified" }] },
     ],
     [`${root}/contents/${caller}?ref=${headSha}`, file(caller, template + "# modified")],
-    [`${root}/contents/CHANGELOG.md?ref=${headSha}`, file("CHANGELOG.md", newLog + "extra")],
     [`${root}/contents/${caller}?ref=${baseSha}`, file(caller, "unapproved")],
     [`${root}/pulls/${prNumber}`, { ...pull, author_association: "NONE" }],
-    [`${root}/pulls/${prNumber}`, { ...pull, base: { ...pull.base, ref: "main" } }],
+    [`${root}/pulls/${prNumber}`, { ...pull, base: { ...pull.base, ref: stableBranch } }],
   ] as const) {
     const original = values.get(path);
     values.set(path, invalid);
@@ -582,120 +573,6 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     if (original === undefined) values.delete(path);
     else values.set(path, original);
   }
-  const legacyCaller = template
-    .replace(
-      /private-source-ci\.yml@[a-f0-9]{40}/,
-      "private-source-ci.yml@5355b7de15c7b84096a924fc3b41999fdea7e658"
-    )
-    .replace(
-      /action_worker_sha: [a-f0-9]{40}/,
-      "action_worker_sha: 5355b7de15c7b84096a924fc3b41999fdea7e658"
-    );
-  const upgradeLog = oldLog.replace(
-    "## [Unreleased]\n",
-    "## [Unreleased]\n\n- 维护: 升级中央批准的私有源码持续集成调用入口。\n"
-  );
-  const upgradeCompare = {
-    ...compare,
-    files: [
-      { filename: caller, status: "modified" },
-      { filename: "CHANGELOG.md", status: "modified" },
-    ],
-  };
-  values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, legacyCaller));
-  values.set(`${root}/contents/CHANGELOG.md?ref=${headSha}`, file("CHANGELOG.md", upgradeLog));
-  values.set(`${root}/compare/${baseSha}...${headSha}`, upgradeCompare);
-  assert.equal(await verify(), true);
-  assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
-  const pin = /private-source-ci\.yml@([a-f0-9]{40})/.exec(template)?.[1];
-  assert.ok(pin);
-  const repeatedUpgradeLog = upgradeLog.replace(
-    "## [Unreleased]\n",
-    `## [Unreleased]\n\n- 维护: 升级中央批准的私有源码持续集成调用入口至 ${pin}。\n`
-  );
-  values.set(`${root}/contents/CHANGELOG.md?ref=${baseSha}`, file("CHANGELOG.md", upgradeLog));
-  values.set(
-    `${root}/contents/CHANGELOG.md?ref=${headSha}`,
-    file("CHANGELOG.md", repeatedUpgradeLog)
-  );
-  assert.equal(await verify(), true);
-  assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
-  values.set(
-    `${root}/contents/CHANGELOG.md?ref=${headSha}`,
-    file("CHANGELOG.md", repeatedUpgradeLog.replace(pin, "f".repeat(40)))
-  );
-  assert.equal(await verify(), false);
-  values.set(`${root}/contents/CHANGELOG.md?ref=${baseSha}`, file("CHANGELOG.md", oldLog));
-  values.set(`${root}/contents/CHANGELOG.md?ref=${headSha}`, file("CHANGELOG.md", upgradeLog));
-  values.set(
-    `${root}/contents/${caller}?ref=${baseSha}`,
-    file(caller, legacyCaller + "# modified")
-  );
-  assert.equal(await verify(), false);
-  values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, legacyCaller));
-  values.set(`${root}/compare/${baseSha}...${headSha}`, {
-    ...upgradeCompare,
-    files: [...upgradeCompare.files, { filename: "src/index.ts", status: "modified" }],
-  });
-  assert.equal(await verify(), false);
-  const equivalentParent = "9".repeat(40);
-  values.set(`${root}/pulls/${prNumber}`, {
-    ...pull,
-    draft: false,
-    base: { ...pull.base, ref: "main" },
-    head: { ...pull.head, ref: "dev" },
-  });
-  values.set(`${root}/git/commits/${headSha}`, {
-    sha: headSha,
-    tree: { sha: treeSha },
-    parents: [{ sha: equivalentParent }],
-  });
-  values.set(`${root}/git/commits/${equivalentParent}`, {
-    sha: equivalentParent,
-    tree: { sha: "8".repeat(40) },
-  });
-  values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "8".repeat(40) } });
-  values.set(`${root}/compare/${equivalentParent}...${headSha}`, {
-    ...upgradeCompare,
-    merge_base_commit: { sha: equivalentParent },
-  });
-  assert.equal(await verifyTransfer(), true);
-  const transferPull = values.get(`${root}/pulls/${prNumber}`) as typeof pull;
-  values.set(`${root}/pulls/${prNumber}`, {
-    ...transferPull,
-    title: "chore(ci): upgrade approved private source caller",
-    mergeable: false,
-    mergeable_state: "dirty",
-  });
-  values.set(root, {
-    private: true,
-    full_name: repository,
-    default_branch: "main",
-    delete_branch_on_merge: false,
-  });
-  values.set(`${root}/branches/main`, { commit: { sha: baseSha } });
-  values.set(`${root}/branches/dev`, { commit: { sha: headSha } });
-  const plan = await readTransferPlan(reader, repository, prNumber, headSha);
-  assert.deepEqual(plan, {
-    kind: "staged",
-    title: "chore(ci): upgrade approved private source caller",
-    intent: {
-      repository,
-      prNumber,
-      targetBranch: "main",
-      baseSha,
-      sourceSha: headSha,
-      treeSha,
-      basisSha: equivalentParent,
-      mode: "source-tree",
-    },
-  });
-  values.set(`${root}/git/commits/${baseSha}`, { sha: baseSha, tree: { sha: "7".repeat(40) } });
-  assert.equal(await verifyTransfer(), false);
-  await assert.rejects(
-    readTransferPlan(reader, repository, prNumber, headSha),
-    /exact approved snapshot/
-  );
   values.set(`${root}/pulls/${prNumber}`, pull);
   values.set(`${root}/git/commits/${headSha}`, {
     sha: headSha,
@@ -703,7 +580,6 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     parents: [{ sha: baseSha }],
   });
   values.set(`${root}/compare/${baseSha}...${headSha}`, compare);
-  values.set(`${root}/contents/CHANGELOG.md?ref=${headSha}`, file("CHANGELOG.md", newLog));
   values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
 
   values.set(root, { full_name: repository });

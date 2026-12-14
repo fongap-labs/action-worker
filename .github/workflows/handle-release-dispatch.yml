@@ -14,14 +14,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  classify:
+    name: Resolve release source role
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      source_role: ${{ steps.role.outputs.target_role }}
+    steps:
+      - name: Checkout central policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve runtime
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+      - name: Validate release source role
+        id: role
+        env:
+          SOURCE_BRANCH: ${{ github.event.client_payload.source_branch || github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node scripts/resolve-branch-policy.ts --role "$SOURCE_BRANCH"
+          grep -Eq '^TARGET_ROLE=(stable|beta)$' "$GITHUB_OUTPUT" || {
+            echo "::error::Release source must be the stable or beta branch." >&2
+            exit 65
+          }
+
   release:
+    needs: classify
     environment:
       name: governance-policy
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Release Governance
-    if: github.event.client_payload.source_branch != 'dev'
+    if: needs.classify.outputs.source_role == 'stable'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -128,7 +160,7 @@ jobs:
           permission-actions: read
 
       - name: Mint target-only release publication token
-        if: steps.release_target.outputs.source_branch == 'main'
+        if: steps.release_target.outputs.source_role == 'stable'
         id: release_write_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -152,8 +184,9 @@ jobs:
         run: node scripts/publish-release.ts
 
   beta-release:
+    needs: classify
     name: Beta release governance
-    if: github.event.client_payload.source_branch == 'dev' && github.ref == 'refs/heads/main'
+    if: needs.classify.outputs.source_role == 'beta' && github.ref_name == github.event.repository.default_branch
     environment:
       name: admin-ops
       deployment: false
@@ -254,7 +287,7 @@ jobs:
         run: node scripts/resolve-release-target.ts
 
       - name: Mint target-only release publication token
-        if: steps.release_target.outputs.source_branch == 'dev'
+        if: steps.release_target.outputs.source_role == 'beta'
         id: release_write_app
         uses: ./.github/actions/mint-app-token
         with:

@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { sign } from "node:crypto";
 import { encodeGatewayOpsVariables } from "./gateway-ops-variables.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
@@ -204,7 +205,7 @@ async function main(): Promise<void> {
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_REPOSITORY !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     !process.env.GITHUB_OUTPUT ||
     !process.env.AW_APP_CLIENT_ID ||
     !process.env.AW_APP_PRIVATE_KEY

@@ -3,6 +3,7 @@ import { type GithubReader, getJsonArray, getJsonString, isJsonRecord } from "./
 import { validateMainWriteProvenance } from "./main-write-guard.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 const contexts = ["PR Governance", "validate-merge"] as const;
 
@@ -35,7 +36,7 @@ export async function reconcileMisattributedMainStatuses(
   const [owner] = repository.split("/");
   const pulls = getJsonArray(
     await reader.get(
-      `repos/${repository}/pulls?state=all&head=${encodeURIComponent(`${owner}:main`)}&per_page=100`
+      `repos/${repository}/pulls?state=all&head=${encodeURIComponent(`${owner}:${branchNameForRole("stable")}`)}&per_page=100`
     )
   )
     .filter(isJsonRecord)
@@ -45,9 +46,9 @@ export async function reconcileMisattributedMainStatuses(
       return (
         getJsonString(pull, "state") === "closed" &&
         !getJsonString(pull, "merged_at") &&
-        getJsonString(head, "ref") === "main" &&
+        getJsonString(head, "ref") === branchNameForRole("stable") &&
         getJsonString(head, "sha") === mainSha &&
-        getJsonString(base, "ref") !== "main" &&
+        getJsonString(base, "ref") !== branchNameForRole("stable") &&
         getJsonString(base, "ref") !== ""
       );
     });

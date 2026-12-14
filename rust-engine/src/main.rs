@@ -1,15 +1,14 @@
 use base64::Engine;
 use std::collections::BTreeSet;
 use std::fs::{read_to_string, write, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, ExitCode};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use aw_engine::{
     artifact_manifest::{artifact_manifest, verify_artifact},
     change_record_gate::{
-        change_record_json, validate_agent_guide_change, validate_change, validate_commit_gate,
-        validate_pr_body_gate,
+        change_record_json, validate_change,
     },
     ci_diagnostics_gate::{
         ci_failure_fingerprint, markdown_failure_summary, summarize_failures, WorkflowJobFact,
@@ -20,23 +19,22 @@ use aw_engine::{
     },
     downstream_compat_gate::{compatibility_regressions, profiles_from_manifest, Consumer},
     runner_policy_gate::parse_runner_policy,
-    engineering_gate::validate_engineering_diff,
     security_gate::collect_security_violations,
     ci_context::{detect_context, resolve_central_ci_plan},
     ci_contract_compatibility::{scan, ReadJson},
     ci_event_normalizer::{normalize_ci_event, output_lines},
-    config_naming_validator::{external_policy, should_scan, validate_config_text},
     dependency_gate::{
         compare_dependency_trees, dependency_gate_failure_message, parse_dependency_policy,
         Blob, DependencyPolicy, GateErrorKind, Tree,
     },
-    is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
+    branch_role, is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
+    pre_push_security::{check_push_ref_updates, parse_push_ref_updates},
     runtime_version_resolver::resolve_runtime_versions,
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | bench-queue-head <corpus> <iterations> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-config-naming <policy> <base> <head> <root> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-change-record --commit-message <file> | validate-security <base> <head> <root> <policy> | validate-engineering-language <base> <head> <root> | validate-downstream-compatibility <base> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -51,36 +49,6 @@ fn json_escape(value: &str) -> String {
         }
     }
     escaped
-}
-
-fn bench(corpus: &str, iterations: &str) -> Result<(), String> {
-    let text = read_to_string(corpus).map_err(|error| format!("Unable to read corpus: {error}"))?;
-    let refs: Vec<&str> = text
-        .lines()
-        .filter_map(|line| line.split_once('\t').map(|(_, head_ref)| head_ref))
-        .collect();
-    let iterations: usize = iterations
-        .parse()
-        .map_err(|_| "Invalid benchmark iteration count.".to_string())?;
-    if refs.is_empty() || iterations == 0 {
-        return Err("Invalid benchmark input.".to_string());
-    }
-
-    let start = Instant::now();
-    let mut matches = 0usize;
-    for _ in 0..iterations {
-        for head_ref in &refs {
-            if parse_queue_head(head_ref).is_some() {
-                matches += 1;
-            }
-        }
-    }
-    let elapsed_ns = start.elapsed().as_nanos();
-    println!(
-        "{{\"matches\":{matches},\"elapsed_ns\":{elapsed_ns},\"refs\":{},\"iterations\":{iterations}}}",
-        refs.len()
-    );
-    Ok(())
 }
 
 fn changed_files(base: &str, head: &str, root: &str) -> Result<(), String> {
@@ -382,90 +350,6 @@ fn ci_contract_compatibility() -> Result<(), String> {
     Ok(())
 }
 
-/// Returns `Ok(true)` when naming rules pass, `Ok(false)` when violations were
-/// reported, and `Err` when the inputs are invalid.
-fn validate_config_naming_command(
-    policy_path: &str,
-    base: &str,
-    head: &str,
-    root: &str,
-) -> Result<bool, String> {
-    if !is_full_sha(base) || !is_full_sha(head) {
-        return Err("Configuration naming requires full commit SHAs.".to_string());
-    }
-    let raw = read_to_string(policy_path)
-        .map_err(|error| format!("Unable to read naming policy: {error}"))?;
-    let value: Value =
-        serde_json::from_str(&raw).map_err(|error| format!("Naming policy is invalid: {error}"))?;
-    let policy = external_policy(&value)?;
-
-    let paths = match std::env::var("AW_SHARED_CHANGE_SET") {
-        Ok(path) if !path.is_empty() => {
-            let raw = read_to_string(&path)
-                .map_err(|error| format!("Unable to read shared change set: {error}"))?;
-            let value: Value = serde_json::from_str(&raw)
-                .map_err(|error| format!("Shared change set is invalid: {error}"))?;
-            value
-                .get("acmr_paths")
-                .and_then(Value::as_array)
-                .ok_or("Shared change set requires acmr_paths.")?
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|path| is_safe_relative_path(path))
-                .map(str::to_string)
-                .collect::<Vec<String>>()
-        }
-        _ => {
-            let diff = Command::new("git")
-                .args([
-                    "diff",
-                    "--no-ext-diff",
-                    "--name-only",
-                    "--diff-filter=ACMR",
-                    base,
-                    head,
-                    "--",
-                ])
-                .current_dir(root)
-                .output()
-                .map_err(|error| format!("Unable to run git diff: {error}"))?;
-            if !diff.status.success() {
-                return Err("git diff failed.".to_string());
-            }
-            String::from_utf8(diff.stdout)
-                .map_err(|_| "git output is not UTF-8.".to_string())?
-                .lines()
-                .filter(|path| is_safe_relative_path(path))
-                .map(str::to_string)
-                .collect::<Vec<String>>()
-        }
-    };
-
-    let mut errors = BTreeSet::new();
-    let mut scanned = 0usize;
-    for path in paths {
-        if !should_scan(&path) {
-            continue;
-        }
-        scanned += 1;
-        let file = std::path::Path::new(root).join(&path);
-        let Ok(text) = read_to_string(file) else {
-            continue;
-        };
-        for error in validate_config_text(&policy, &path, &text) {
-            errors.insert(error);
-        }
-    }
-    if !errors.is_empty() {
-        for error in &errors {
-            eprintln!("::error::{error}");
-        }
-        return Ok(false);
-    }
-    println!("Configuration naming conventions passed ({scanned} changed config files).");
-    Ok(true)
-}
-
 fn should_use_trusted_change_set(base: &str) -> bool {
     let Ok(raw) = read_to_string("policies/source-import-baselines.json") else {
         return true;
@@ -486,13 +370,6 @@ fn should_use_trusted_change_set(base: &str) -> bool {
 }
 
 fn change_record_command(args: &[String]) -> Result<(), String> {
-    if args.len() == 2 && args[0] == "--commit-message" {
-        let message = read_to_string(&args[1])
-            .map_err(|_| "Unable to read commit message.".to_string())?;
-        validate_commit_gate(&message)?;
-        println!("Commit message preflight passed.");
-        return Ok(());
-    }
     let is_authorized_transfer = args.len() == 6 && args[5] == "--authorized-transfer";
     if args.len() != 5 && !is_authorized_transfer {
         return Err(
@@ -505,15 +382,6 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
     let head = &args[2];
     let root = std::path::Path::new(&args[3]);
     let policy_dir = std::path::Path::new(&args[4]);
-
-    if std::env::var("AW_REQUIRE_PR_BODY").as_deref() == Ok("true") {
-        let body = match std::env::var("PR_BODY_PATH") {
-            Ok(path) if !path.is_empty() => read_to_string(path)
-                .map_err(|_| "Unable to read PR body.".to_string())?,
-            _ => std::env::var("PR_BODY").unwrap_or_default(),
-        };
-        validate_pr_body_gate(&body)?;
-    }
 
     let shared_paths = match std::env::var("AW_SHARED_CHANGE_SET") {
         Ok(path) if !path.is_empty() && should_use_trusted_change_set(base) => {
@@ -551,14 +419,6 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
         is_authorized_transfer,
         shared,
     )?;
-
-    if let Ok(repository) = std::env::var("AW_VALIDATED_REPOSITORY") {
-        if repository != "fongap-labs/action-worker" {
-            let central = read_to_string("docs/AGENT_POLICY.md")
-                .map_err(|_| "Central agent policy is unavailable.".to_string())?;
-            validate_agent_guide_change(&repository, base, head, root, &central)?;
-        }
-    }
 
     let output = change_record_json(&record);
     if std::env::var_os("GITHUB_OUTPUT").is_some() {
@@ -716,7 +576,7 @@ fn validate_dispatch_payload_command(args: &[String]) -> Result<(), String> {
             .ok_or_else(|| "::error::client_payload must be a JSON object.".to_string())?
     };
     let fields = validate_dispatch(&value).map_err(|error| error.message)?;
-    if fields.target_branch == "dev"
+    if branch_role(&fields.target_branch) == Some("development")
         && (fields.agent_domain != "coding" || fields.operation != "task")
     {
         return Err("::error::Dev execution only admits isolated coding tasks.".to_string());
@@ -744,6 +604,8 @@ fn validate_dispatch_payload_command(args: &[String]) -> Result<(), String> {
 
     let task_group = task_concurrency_group(repository, project, &fields.target_branch)
         .map_err(|error| error.message)?;
+    let target_role = branch_role(&fields.target_branch)
+        .ok_or_else(|| "::error::Task target branch role is invalid.".to_string())?;
     let schema_version = value
         .get("schema_version")
         .and_then(Value::as_str)
@@ -769,6 +631,7 @@ fn validate_dispatch_payload_command(args: &[String]) -> Result<(), String> {
         format!("agent_domain={}", fields.agent_domain),
         format!("operation={}", fields.operation),
         format!("target_branch={}", fields.target_branch),
+        format!("target_role={target_role}"),
     ] {
         writeln!(output, "{line}").map_err(|_| "Unable to write GitHub output.".to_string())?;
     }
@@ -949,67 +812,6 @@ fn downstream_compatibility_command(args: &[String]) -> Result<(), String> {
             "Downstream runner compatibility regressed in {} locations.",
             findings.len()
         ));
-    }
-    Ok(())
-}
-
-fn engineering_command(args: &[String]) -> Result<(), String> {
-    if args.len() != 3 {
-        return Err(
-            "Usage: aw-engine validate-engineering-language <base> <head> <root>".to_string(),
-        );
-    }
-    let base = &args[0];
-    let head = &args[1];
-    let root = std::path::Path::new(&args[2]);
-    let policy = std::path::Path::new("policies/security.json");
-    let shared = match std::env::var("AW_SHARED_CHANGE_SET") {
-        Ok(path) if !path.is_empty() => {
-            let raw = read_to_string(&path)
-                .map_err(|_| "Unable to read shared change set.".to_string())?;
-            let value: Value =
-                serde_json::from_str(&raw).map_err(|_| "Shared change set is invalid.".to_string())?;
-            value
-                .get("changed_files")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|path| is_safe_relative_path(path))
-                        .map(str::to_string)
-                        .collect::<Vec<String>>()
-                })
-                .ok_or("Shared change set requires changed_files.".to_string())?
-        }
-        _ => Vec::new(),
-    };
-    let paths = if shared.is_empty() { None } else { Some(shared.as_slice()) };
-    let (files, additions, failures, messages) =
-        validate_engineering_diff(base, head, root, policy, paths)?;
-    let summary = [
-        "## Engineering language".to_string(),
-        String::new(),
-        format!("- Changed files: {files}"),
-        format!("- Added lines: {additions}"),
-        format!("- Violations: {failures}"),
-    ]
-    .join("\n");
-    if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
-        if !path.is_empty() {
-            let mut file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .map_err(|_| "Unable to open step summary.".to_string())?;
-            writeln!(file, "{summary}").map_err(|_| "Unable to write step summary.".to_string())?;
-        }
-    }
-    for message in &messages {
-        eprintln!("{message}");
-    }
-    if failures > 0 {
-        return Err(format!("Engineering language gate failed with {failures} violation(s)."));
     }
     Ok(())
 }
@@ -1237,7 +1039,8 @@ fn json_string(value: Option<&Value>, key: &str) -> String {
 }
 
 fn is_reserved_source_ref(reference: &str) -> bool {
-    matches!(reference, "main" | "dev" | "next" | "aw-transfer" | "gh-readonly-queue")
+    branch_role(reference).is_some()
+        || matches!(reference, "aw-transfer" | "gh-readonly-queue")
         || reference.starts_with("aw-transfer/")
         || reference.starts_with("gh-readonly-queue/")
 }
@@ -1280,7 +1083,7 @@ fn read_pr_scope(
         || !governed_direction(&pull, branch)
         || json_string(head, "sha") != head_sha
         || base_repo != repository
-        || (branch != "main" && head_repo != repository)
+        || (branch_role(branch) != Some("stable") && head_repo != repository)
     {
         return Err(GateErrorKind::Incomplete);
     }
@@ -1422,7 +1225,7 @@ fn dependency_drift_command(args: &[String]) -> Result<(), GateErrorKind> {
     if owner != "fongap-labs"
         || name.is_empty()
         || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-        || !matches!(branch.as_str(), "main" | "dev" | "next")
+        || !is_active_branch(branch)
         || !is_full_sha_lower(head)
         || !matches!(mode.as_str(), "local" | "pull")
     {
@@ -1587,6 +1390,27 @@ fn central_ci_plan(
             .map_err(|error| format!("Unable to write shared change set: {error}"))?;
     }
     let plan = resolve_central_ci_plan(&context, windows == "true", force == "true")?;
+    if let Ok(change_record) = std::env::var("CHANGE_RECORD_JSON") {
+        if !change_record.is_empty() {
+            let record: Value = serde_json::from_str(&change_record)
+                .map_err(|_| "Change record context is invalid.".to_string())?;
+            let mut pr_context = context.clone();
+            pr_context
+                .as_object_mut()
+                .ok_or("Central CI change context is malformed.")?
+                .insert("change_record".to_string(), record);
+            let context_path = std::env::temp_dir().join("pr-context.json");
+            write(
+                &context_path,
+                format!(
+                    "{}\n",
+                    serde_json::to_string(&pr_context)
+                        .map_err(|error| error.to_string())?
+                ),
+            )
+            .map_err(|error| format!("Unable to write PR context: {error}"))?;
+        }
+    }
     let output_path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
     if !output_path.is_empty() {
         let areas = plan
@@ -1662,6 +1486,32 @@ fn central_ci_plan(
     Ok(())
 }
 
+fn privacy_push_preflight(root: &str, policy: &str, remote: &str) -> Result<(), String> {
+    let mut input = String::new();
+    std::io::stdin()
+        .take(65_537)
+        .read_to_string(&mut input)
+        .map_err(|_| "Git push reference input could not be read.".to_string())?;
+    let updates = parse_push_ref_updates(&input)?;
+    let summary = check_push_ref_updates(
+        std::path::Path::new(root),
+        std::path::Path::new(policy),
+        remote,
+        &updates,
+    )?;
+    if !summary.violations.is_empty() {
+        for (rule, count) in &summary.violations {
+            eprintln!("Privacy pre-push blocked: {rule} ({count})");
+        }
+        return Err("Privacy pre-push blocked unsafe commit history.".to_string());
+    }
+    println!(
+        "Privacy pre-push passed ({} new commits checked).",
+        summary.checked_commits
+    );
+    Ok(())
+}
+
 fn verify_engine_artifact(binary: &str, manifest_path: &str) -> Result<(), String> {
     let bytes = std::fs::read(binary).map_err(|error| format!("Unable to read binary: {error}"))?;
     let raw = read_to_string(manifest_path)
@@ -1731,15 +1581,6 @@ fn run() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        [command, corpus, iterations] if command == "bench-queue-head" => {
-            match bench(corpus, iterations) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::from(64)
-                }
-            }
-        }
         [command, base, head, root] if command == "changed-files" => {
             match changed_files(base, head, root) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -1793,16 +1634,6 @@ fn run() -> ExitCode {
                 }
             }
         }
-        [command, base, head, root] if command == "validate-engineering-language" => {
-            let args = [base.clone(), head.clone(), root.clone()];
-            match engineering_command(&args) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::from(1)
-                }
-            }
-        }
         [command, base, head, root, policy] if command == "validate-security" => {
             let args = [
                 base.clone(),
@@ -1811,6 +1642,15 @@ fn run() -> ExitCode {
                 policy.clone(),
             ];
             match security_command(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, root, policy, remote] if command == "privacy-push-preflight" => {
+            match privacy_push_preflight(root, policy, remote) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");
@@ -1837,16 +1677,6 @@ fn run() -> ExitCode {
                 Err(kind) => {
                     eprintln!("{}", dependency_gate_failure_message(kind));
                     ExitCode::from(1)
-                }
-            }
-        }
-        [command, policy, base, head, root] if command == "validate-config-naming" => {
-            match validate_config_naming_command(policy, base, head, root) {
-                Ok(true) => ExitCode::SUCCESS,
-                Ok(false) => ExitCode::from(1),
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::from(65)
                 }
             }
         }

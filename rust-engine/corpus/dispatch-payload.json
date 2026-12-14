@@ -12,7 +12,7 @@
       "result": {
         "agent_domain": "coding",
         "operation": "task",
-        "target_branch": "main"
+        "target_branch": "{{stable}}"
       }
     },
     {
@@ -24,13 +24,13 @@
         "repository": "fongap-labs/delta",
         "agent_domain": "coding",
         "operation": "task",
-        "target_branch": "dev"
+        "target_branch": "{{development}}"
       },
       "ok": true,
       "result": {
         "agent_domain": "coding",
         "operation": "task",
-        "target_branch": "dev"
+        "target_branch": "{{development}}"
       }
     },
     {
@@ -46,7 +46,7 @@
       "result": {
         "agent_domain": "coding",
         "operation": "release",
-        "target_branch": "main"
+        "target_branch": "{{stable}}"
       }
     },
     {
@@ -142,10 +142,10 @@
         "project": "delta",
         "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "repository": "fongap-labs/delta",
-        "target_branch": "next"
+        "target_branch": "{{beta}}"
       },
       "ok": false,
-      "message": "::error::Task target_branch must be main or dev.",
+      "message": "::error::Task target_branch must use the stable or development role.",
       "exitCode": 64
     },
     {
@@ -200,28 +200,8 @@
       "result": {
         "agent_domain": "coding",
         "operation": "task",
-        "target_branch": "main"
+        "target_branch": "{{stable}}"
       }
-    }
-  ],
-  "concurrency": [
-    {
-      "repository": "fongap-labs/delta",
-      "project": "delta",
-      "branch": "main",
-      "result": "9c71846a2dbfbd755727835f6bd8cb42"
-    },
-    {
-      "repository": "fongap-labs/delta",
-      "project": "delta",
-      "branch": "dev",
-      "result": "8fc788b6c194f6fcdfa0566a34dfa0fd"
-    },
-    {
-      "repository": "fongap-labs/DELTA",
-      "project": "delta",
-      "branch": "main",
-      "result": "9c71846a2dbfbd755727835f6bd8cb42"
     }
   ],
   "modes": [

@@ -1,15 +1,16 @@
 import { access, readFile } from "node:fs/promises";
 import { parseTestPackConfig } from "./resolve-test-pack.ts";
 import { CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 export async function prepareTestPack(workerRoot: string, configPath: string): Promise<string> {
   try {
     await access(configPath);
   } catch {
-    return "main";
+    return branchNameForRole("stable");
   }
   const { ref } = parseTestPackConfig(await readFile(configPath, "utf8"));
-  // A pinned pack must be history of the trusted default branch, never a side branch.
+  // A pinned pack must be history of the trusted stable branch, never a side branch.
   try {
     await runCommand("git", ["merge-base", "--is-ancestor", ref, "HEAD"], { cwd: workerRoot });
   } catch {

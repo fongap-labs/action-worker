@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main' && inputs.mode == 'isolation'
+    if: github.ref_name == github.event.repository.default_branch && inputs.mode == 'isolation'
     name: Prepare synthetic input on trusted runner
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -150,7 +150,7 @@ jobs:
 
   windows_source_capacity:
     name: Measure public source initialization capacity
-    if: github.ref == 'refs/heads/main' && inputs.mode == 'windows-source-capacity'
+    if: github.ref_name == github.event.repository.default_branch && inputs.mode == 'windows-source-capacity'
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:

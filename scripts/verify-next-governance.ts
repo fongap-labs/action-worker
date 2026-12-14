@@ -8,6 +8,7 @@ import { requireToken } from "./control-token.ts";
 import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 export async function verifyNextGovernance(
   reader: JsonReader,
@@ -18,7 +19,8 @@ export async function verifyNextGovernance(
   titleFingerprint: string,
   controlRepository: string
 ): Promise<string> {
-  const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "next");
+  const betaBranch = branchNameForRole("beta");
+  const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, betaBranch);
   if (!scope || scope.baseSha !== baseSha) {
     throw new CliError("Next governance base or merge snapshot changed.", 75);
   }
@@ -34,7 +36,7 @@ export async function verifyNextGovernance(
     !isJsonRecord(base.repo) ||
     base.repo.full_name !== repository ||
     base.repo.private !== false ||
-    getJsonString(base, "ref") !== "next" ||
+    getJsonString(base, "ref") !== betaBranch ||
     getJsonString(base, "sha") !== baseSha ||
     getJsonString(head.repo, "full_name") !== repository ||
     getJsonString(head, "sha") !== headSha ||
@@ -53,7 +55,7 @@ export async function verifyNextGovernance(
   ) {
     throw new CliError("Next governance lacks matching signed CI evidence.", 75);
   }
-  const current = await readCurrentPrCiScope(reader, repository, prNumber, headSha, "next");
+  const current = await readCurrentPrCiScope(reader, repository, prNumber, headSha, betaBranch);
   if (!current || prCiScopeDescription(current) !== prCiScopeDescription(scope)) {
     throw new CliError("Next governance scope changed during verification.", 75);
   }

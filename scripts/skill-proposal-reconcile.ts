@@ -14,6 +14,7 @@ import { hasVerifiedMainWriteGuard } from "./main-write-guard.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { latestAttestedStatus } from "./status-attestation.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 const SHA = /^[0-9a-f]{40}$/;
 const REPOSITORY = /^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/;
@@ -177,7 +178,7 @@ export function verifyMergedSkillProposal(
   const match = PROPOSAL_BRANCH.exec(getJsonString(head, "ref"));
   if (
     !match ||
-    getJsonString(base, "ref") !== "main" ||
+    getJsonString(base, "ref") !== branchNameForRole("stable") ||
     getJsonString(head.repo, "full_name") !== target.repository ||
     getJsonString(base.repo, "full_name") !== target.repository ||
     !SHA.test(getJsonString(head, "sha")) ||
@@ -217,8 +218,8 @@ export function verifyMergedSkillProposal(
   if (guard?.state !== "success") {
     throw new CliError("Merged Skill proposal lacks signed Main Write Guard.", 75);
   }
-  if (!Array.isArray(files) || files.length !== 2 || !files.every(isJsonRecord)) {
-    throw new CliError("Skill proposal must change exactly its manifest and CHANGELOG.", 65);
+  if (!Array.isArray(files) || files.length !== 1 || !files.every(isJsonRecord)) {
+    throw new CliError("Skill proposal must change exactly its proposal manifest.", 65);
   }
   const identity = match[1];
   if (!identity) throw new CliError("Skill proposal identity missing.", 65);
@@ -226,15 +227,12 @@ export function verifyMergedSkillProposal(
   const skillName = source.path.split("/")[1];
   if (!skillName) throw new CliError("Skill proposal source name is missing.", 65);
   const manifestPath = target.proposal_prefix + skillName + "-" + identity + ".json";
-  const expected = new Map([
-    ["CHANGELOG.md", "modified"],
-    [manifestPath, "added"],
-  ]);
+  const expected = new Map([[manifestPath, "added"]]);
   if (
     !files.every(
       (file) => expected.get(getJsonString(file, "filename")) === getJsonString(file, "status")
     ) ||
-    new Set(files.map((file) => getJsonString(file, "filename"))).size !== 2
+    new Set(files.map((file) => getJsonString(file, "filename"))).size !== 1
   ) {
     throw new CliError("Skill proposal has unexpected code or file changes.", 65);
   }
@@ -343,7 +341,7 @@ export async function inspectSkillProposals(
       await reader.get(
         "repos/" +
           target.repository +
-          "/pulls?state=all&per_page=100&base=main&head=" +
+          "/pulls?state=all&per_page=100&base=" + encodeURIComponent(branchNameForRole("stable")) + "&head=" +
           encodeURIComponent(owner + ":" + promoteBranch)
       )
     );
@@ -425,9 +423,11 @@ async function main(): Promise<void> {
     }
     const candidate = await inspectSkillProposals(reader, target, controlRepository);
     if (!candidate) continue;
-    const pluginMain = await reader.get("repos/" + target.repository + "/commits/main");
+    const pluginMain = await reader.get(
+      "repos/" + target.repository + "/commits/" + branchNameForRole("stable")
+    );
     if (!isJsonRecord(pluginMain) || !SHA.test(getJsonString(pluginMain, "sha"))) {
-      throw new CliError("Managed plugin main revision is unavailable.", 65);
+      throw new CliError("Managed plugin stable revision is unavailable.", 65);
     }
     const pluginMainSha = getJsonString(pluginMain, "sha");
     const pluginGuard = await reader.get(

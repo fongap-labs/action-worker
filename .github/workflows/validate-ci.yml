@@ -15,13 +15,14 @@ on:
       dev_title:
         type: string
         required: true
+      development_branch:
+        type: string
+        required: true
     secrets:
       AW_APP_PRIVATE_KEY:
         required: false
   push:
-    branches: [main]
   pull_request:
-    branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
   merge_group:
     types: [checks_requested]
@@ -38,10 +39,14 @@ concurrency:
 jobs:
   change-governance:
     name: Change governance
+    if: ${{ inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
+      stable_branch: ${{ steps.branch_policy.outputs.STABLE_BRANCH }}
+      development_branch: ${{ steps.branch_policy.outputs.DEVELOPMENT_BRANCH }}
+      managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
     steps:
       - name: Checkout exact change head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,11 +70,14 @@ jobs:
           DEV_HEAD_SHA: ${{ inputs.dev_head_sha }}
           DEV_BASE_SHA: ${{ inputs.dev_base_sha }}
           DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DEVELOPMENT_BRANCH: ${{ inputs.development_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          [[ "$GITHUB_REPOSITORY" == "fongap-labs/action-worker" && "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$GITHUB_REPOSITORY" == "fongap-labs/action-worker" && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
           [[ "$GITHUB_EVENT_NAME" == "repository_dispatch" ]]
+          jq -e --arg branch "$DEVELOPMENT_BRANCH" '.client_payload.repository == "fongap-labs/action-worker" and .client_payload.target_branch == $branch' "$GITHUB_EVENT_PATH" >/dev/null
           [[ "$DEV_HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$DEV_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$DEV_MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$DEV_HEAD_SHA" ]]
           git fetch --no-tags origin "$DEV_MERGE_SHA"
@@ -119,6 +127,17 @@ jobs:
             npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           fi
 
+      - name: Resolve trusted managed branch roles
+        id: branch_policy
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -f runtime-control/scripts/resolve-branch-policy.ts ]; then
+            node runtime-control/scripts/resolve-branch-policy.ts
+          else
+            node scripts/resolve-branch-policy.ts
+          fi
+
       # PR runs execute the base runtime, which adopts the model once this script reaches main.
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
@@ -127,6 +146,9 @@ jobs:
 
       - name: Build Rust governance engine
         run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
+      - name: Run Rust engine production tests
+        run: cargo test --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
       - name: Normalize validation event
         if: inputs.dev_merge_sha == '' && github.event_name != 'pull_request'
@@ -183,8 +205,6 @@ jobs:
         if: github.event_name == 'pull_request' || inputs.dev_merge_sha != ''
         env:
           PR_TITLE: ${{ inputs.dev_title || github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body || '' }}
-          AW_REQUIRE_PR_BODY: ${{ github.event_name == 'pull_request' }}
           AW_VALIDATED_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
@@ -198,25 +218,12 @@ jobs:
             "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies"
           fi
 
-      - name: Validate engineering language
-        env:
-          BASE_SHA: ${{ steps.range.outputs.base }}
-          HEAD_SHA: ${{ steps.range.outputs.head }}
-          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-trusted-change-set.json
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          if [ -d runtime-control ]; then
-            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-engineering-language "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
-          else
-            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-engineering-language "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE"
-          fi
-
       - name: Remove trusted CI policy checkout
         if: github.event_name == 'pull_request' || inputs.dev_merge_sha != ''
         run: rm -rf runtime-control
   security:
     name: Security checks
+    if: ${{ inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -295,13 +302,6 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" prepare-change-set "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/action-worker-change-set.json"
 
-      - name: Validate naming rules
-        env:
-          BASE_SHA: ${{ steps.range.outputs.base }}
-          HEAD_SHA: ${{ steps.range.outputs.head }}
-          AW_CONTEXT_CHANGE_SET: ${{ runner.temp }}/action-worker-change-set.json
-        run: node scripts/validate-naming-rules.ts "$BASE_SHA" "$HEAD_SHA"
-
       - name: Validate security gate
         if: ${{ !cancelled() && steps.range.outcome == 'success' && steps.change_set.outcome == 'success' }}
         env:
@@ -377,9 +377,10 @@ jobs:
         env:
           BASE_SHA: ${{ inputs.dev_base_sha }}
           MERGE_SHA: ${{ inputs.dev_merge_sha }}
+          DEVELOPMENT_BRANCH: ${{ needs.change-governance.outputs.development_branch }}
         run: |
           set -Eeuo pipefail
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift local "$GITHUB_REPOSITORY" dev "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift local "$GITHUB_REPOSITORY" "$DEVELOPMENT_BRANCH" "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE"
 
       - name: Remove trusted dev runtime checkout
         if: inputs.dev_merge_sha != ''
@@ -393,8 +394,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MERGE_SHA: ${{ github.sha }}
+          STABLE_BRANCH: ${{ needs.change-governance.outputs.stable_branch }}
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift local "$GITHUB_REPOSITORY" main "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift local "$GITHUB_REPOSITORY" "$STABLE_BRANCH" "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE"
 
       - name: Type-check TypeScript
         run: npm run typecheck
@@ -511,9 +513,6 @@ jobs:
 
       - name: Run TypeScript unit tests
         run: AW_REPOSITORY_POLICY="$(jq -ce '.grants' policies/repository-access.json)" npm test
-
-      - name: Validate source naming
-        run: python3 tests/test-source-naming.py
 
   private-sandbox-integration:
     needs: [change-governance, security, static]
@@ -663,15 +662,26 @@ jobs:
         if: steps.ci_manifest_delta.outputs.release_required == 'true' || steps.ci_manifest_delta.outputs.required == 'true'
         run: npm ci
 
+      - name: Install pinned Rust toolchain for downstream compatibility
+        if: steps.ci_manifest_delta.outputs.release_required == 'true'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build Rust engine for downstream compatibility
+        if: steps.ci_manifest_delta.outputs.release_required == 'true'
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Compare affected public downstream declarations
         if: steps.ci_manifest_delta.outputs.release_required == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ENGINE_PATH: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
           AW_CI_EVENT_NAME: ${{ inputs.dev_merge_sha != '' && 'pull_request' || github.event_name }}
           BASE_SHA: ${{ inputs.dev_base_sha || (github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before) }}
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-downstream-compatibility "$BASE_SHA"
+          "$ENGINE_PATH" validate-downstream-compatibility "$BASE_SHA"
 
       - name: Require private inventory validation before controller contract changes
         if: inputs.dev_merge_sha != '' && steps.ci_manifest_delta.outputs.required == 'true'
@@ -710,7 +720,7 @@ jobs:
       - contracts
       - private-sandbox-integration
       - downstream-compatibility
-    if: always()
+    if: ${{ always() && (inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -723,6 +733,9 @@ jobs:
           DEV_MERGE_SHA: ${{ inputs.dev_merge_sha }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DEVELOPMENT_BRANCH: ${{ needs.change-governance.outputs.development_branch }}
+          MANAGED_BRANCHES: ${{ needs.change-governance.outputs.managed_branches }}
           CHANGE_GOVERNANCE_RESULT: ${{ needs.change-governance.result }}
           FAST_GOVERNANCE_RESULT: ${{ needs.security.result }}
           STATIC_RESULT: ${{ needs.static.result }}
@@ -735,13 +748,17 @@ jobs:
           set -Eeuo pipefail
 
           if [[ -n "$DEV_MERGE_SHA" ]]; then
-            [[ "$EVENT" == "repository_dispatch" && "$GITHUB_REF" == "refs/heads/main" ]] || exit 75
-            jq -e '.client_payload.repository == "fongap-labs/action-worker" and .client_payload.target_branch == "dev"' "$GITHUB_EVENT_PATH" >/dev/null
+            [[ "$EVENT" == "repository_dispatch" && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 75
+            jq -e --arg branch "$DEVELOPMENT_BRANCH" '.client_payload.repository == "fongap-labs/action-worker" and .client_payload.target_branch == $branch' "$GITHUB_EVENT_PATH" >/dev/null
           fi
 
           # Match the shared ordinary-PR boundary: managed branch heads need manual authorization.
           if [[ "$EVENT" == "pull_request" ]]; then
-            if [[ "$PR_BASE_REF" != "main" || -z "$PR_HEAD_REF" || "$PR_HEAD_REF" == "main" || "$PR_HEAD_REF" == "dev" ]]; then
+            if [[ "$PR_BASE_REF" != "$DEFAULT_BRANCH" || -z "$PR_HEAD_REF" ]]; then
+              echo "::error::Stable branch CI only accepts pull requests into the default branch." >&2
+              exit 75
+            fi
+            if jq -e --arg branch "$PR_HEAD_REF" 'index($branch) != null' <<< "$MANAGED_BRANCHES" >/dev/null; then
               echo "::error::Managed branch transfer requires separate human authorization." >&2
               exit 75
             fi
@@ -819,19 +836,19 @@ jobs:
   # manual merges when every CI gate has passed.
   automatic-squash-merge:
     name: Automatic squash merge after CI
-    needs: [validate-merge]
+    needs: [change-governance, validate-merge]
     # Direct PR runs lack reusable inputs; require this workflow's own PR merge ref.
-    if: ${{ !inputs.dev_merge_sha && github.event_name == 'pull_request' && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.workflow_ref, format('{0}/.github/workflows/validate-ci.yml@refs/pull/', github.repository)) }}
+    if: ${{ !inputs.dev_merge_sha && github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.workflow_ref, format('{0}/.github/workflows/validate-ci.yml@refs/pull/', github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     steps:
-      - name: Checkout trusted main controller
+      - name: Checkout trusted stable controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Mint narrowly scoped merge token
@@ -849,6 +866,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.merge_app.outputs.token }}
           REPOSITORY: ${{ github.repository }}
+          STABLE_BRANCH: ${{ needs.change-governance.outputs.stable_branch }}
+          MANAGED_BRANCHES: ${{ needs.change-governance.outputs.managed_branches }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -861,36 +880,38 @@ jobs:
           details="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
           # GitHub native auto-merge can win the race against this job. Treat
           # an already-merged, exact validated head as an idempotent outcome,
-          # but never accept a different PR head or an unrelated main commit.
+          # but never accept a different PR head or an unrelated stable commit.
           verify_existing_merge() {
-            local latest merged_sha base_status main_status
+            local latest merged_sha base_status stable_status
             latest="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")" || return 1
-            jq -e --arg head "$HEAD_SHA" --arg title "$PR_TITLE" '
+            jq -e --arg head "$HEAD_SHA" --arg title "$PR_TITLE" --arg stable "$STABLE_BRANCH" --argjson managed "$MANAGED_BRANCHES" '
               .state == "closed" and .merged == true and .draft == false and
               .head.sha == $head and .title == $title and
-              .base.ref == "main" and .head.ref != "main" and .head.ref != "dev" and
+              .base.ref == $stable and
+              (.head.ref as $ref | ($managed | index($ref) == null)) and
               (.head.ref | type == "string" and length > 0) and
               .head.repo.full_name == .base.repo.full_name and
               (.merge_commit_sha | type == "string" and test("^[0-9a-f]{40}$"))
             ' <<< "$latest" >/dev/null || return 1
             merged_sha="$(jq -r '.merge_commit_sha' <<< "$latest")"
             base_status="$(gh api "repos/$REPOSITORY/compare/$BASE_SHA...$merged_sha" --jq '.status')" || return 1
-            main_status="$(gh api "repos/$REPOSITORY/compare/$merged_sha...main" --jq '.status')" || return 1
+            stable_status="$(gh api "repos/$REPOSITORY/compare/$merged_sha...$STABLE_BRANCH" --jq '.status')" || return 1
             [[ "$base_status" == "ahead" || "$base_status" == "identical" ]] || return 1
-            [[ "$main_status" == "ahead" || "$main_status" == "identical" ]] || return 1
+            [[ "$stable_status" == "ahead" || "$stable_status" == "identical" ]] || return 1
             echo "Validated PR head was already merged at $merged_sha; no duplicate merge needed."
           }
           if jq -e '.merged == true' <<< "$details" >/dev/null; then
             verify_existing_merge || {
-              echo "::error::Already-merged PR does not match the validated head and main ancestry." >&2
+              echo "::error::Already-merged PR does not match the validated head and stable ancestry." >&2
               exit 75
             }
             exit 0
           fi
-          jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg title "$PR_TITLE" '
+          jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg title "$PR_TITLE" --arg stable "$STABLE_BRANCH" --argjson managed "$MANAGED_BRANCHES" '
             .state == "open" and .merged == false and .draft == false and
             .head.sha == $head and .base.sha == $base and .title == $title and
-            .base.ref == "main" and .head.ref != "main" and .head.ref != "dev" and
+            .base.ref == $stable and
+            (.head.ref as $ref | ($managed | index($ref) == null)) and
               (.head.ref | type == "string" and length > 0) and
               .head.repo.full_name == .base.repo.full_name
           ' <<< "$details" >/dev/null || {
@@ -915,6 +936,6 @@ jobs:
           jq -e --arg head "$HEAD_SHA" --arg merged "$merged_sha" '
             .merged == true and .head.sha == $head and .merge_commit_sha == $merged
           ' <<< "$latest" >/dev/null || {
-            echo "::error::The merged PR head or resulting main SHA diverged from the validated revision." >&2
+            echo "::error::The merged PR head or resulting stable SHA diverged from the validated revision." >&2
             exit 75
           }

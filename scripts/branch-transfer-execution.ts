@@ -1,6 +1,9 @@
 import { resolveTransferPrNumber } from "./authorize-branch-operation.ts";
 import {
+  branchNameForRole,
+  branchRoleOf,
   devMergeQueueRule,
+  isStableWorkflowRef,
   mergeQueueRule,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
@@ -286,7 +289,7 @@ async function main(): Promise<void> {
   if (
     (stage !== "prepare" && stage !== "execute" && stage !== "cleanup") ||
     controlRepository !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
     process.env.OPERATION !== "transfer" ||
     (stage !== "prepare" && !isConfirmed) ||
@@ -388,7 +391,7 @@ async function main(): Promise<void> {
   if (
     !isJsonRecord(repo) ||
     typeof repo.private !== "boolean" ||
-    repo.default_branch !== "main" ||
+    repo.default_branch !== branchNameForRole("stable") ||
     repo.full_name !== repository ||
     repository === controlRepository
   ) {
@@ -406,8 +409,8 @@ async function main(): Promise<void> {
   }
   const isPrivateBootstrap = repo.private === true;
   const queues = {
-    main: mergeQueueRule(policy, repository, "main"),
-    dev: devMergeQueueRule(policy, repository),
+    stable: mergeQueueRule(policy, repository, branchNameForRole("stable", policy)),
+    development: devMergeQueueRule(policy, repository),
   };
   await requireLiveProtection(reader, repository, controlRepository, isPrivateBootstrap, queues);
   const originalPr = stagingRef ? Number(process.env.TRANSFER_ORIGINAL_PR ?? "") : prNumber;
@@ -452,8 +455,8 @@ async function main(): Promise<void> {
     }
     originalTitle = plan.title;
     const original = plan.kind === "direct" ? plan.scope : plan.intent;
-    const mainSha = original.targetBranch === "main" ? original.baseSha : originalHead;
-    const devSha = original.targetBranch === "dev" ? original.baseSha : originalHead;
+    const mainSha = branchRoleOf(original.targetBranch) === "stable" ? original.baseSha : originalHead;
+    const devSha = branchRoleOf(original.targetBranch) === "development" ? original.baseSha : originalHead;
     await assertTrustedMainWrite(reader, repository, mainSha);
     await assertTrustedDevWrite(reader, repository, devSha, controlRepository);
     if (plan.kind === "noop") {
@@ -531,8 +534,8 @@ async function main(): Promise<void> {
     await reader.get(`repos/${repository}/compare/${scope.baseSha}...${scope.headSha}`)
   );
   if (stage === "execute" && !stagingRef) {
-    const mainSha = scope.targetBranch === "main" ? scope.baseSha : scope.headSha;
-    const devSha = scope.targetBranch === "dev" ? scope.baseSha : scope.headSha;
+    const mainSha = branchRoleOf(scope.targetBranch) === "stable" ? scope.baseSha : scope.headSha;
+    const devSha = branchRoleOf(scope.targetBranch) === "development" ? scope.baseSha : scope.headSha;
     await assertTrustedMainWrite(reader, repository, mainSha);
     await assertTrustedDevWrite(reader, repository, devSha, controlRepository);
   }
@@ -679,10 +682,9 @@ async function main(): Promise<void> {
   const current = await requireCurrent();
   const signedSnapshots = new Set([scope.mergeSha, current.mergeSha]);
   // Native queues are per branch; a target without one keeps the guarded direct squash.
+  const targetRole = branchRoleOf(scope.targetBranch);
   const targetQueue =
-    scope.targetBranch === "main" || scope.targetBranch === "dev"
-      ? queues[scope.targetBranch]
-      : undefined;
+    targetRole === "stable" || targetRole === "development" ? queues[targetRole] : undefined;
   let writeSha = "";
   let hasIssuedReceipt = false;
   try {

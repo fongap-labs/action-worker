@@ -1,12 +1,14 @@
 import { getJsonArray, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 import { isReservedMergeSourceRef, stagedTransferSource } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 
-export type ManagedBranch = "main" | "dev";
+export type ManagedBranch = string;
 
 export function managedBranchLabel(branch: ManagedBranch): "Main" | "Dev" {
-  if (branch === "main") return "Main";
-  if (branch === "dev") return "Dev";
+  const role = branchRoleOf(branch);
+  if (role === "stable") return "Main";
+  if (role === "development") return "Dev";
   throw new CliError("Invalid managed branch.", 65);
 }
 
@@ -49,7 +51,7 @@ export async function resolveManagedBranchMerge(
 ): Promise<{ pr_number: number; pr_head_sha: string; managed_source?: ManagedBranch }> {
   if (
     !repositoryPattern.test(repository) ||
-    (targetBranch !== "main" && targetBranch !== "dev") ||
+    (branchRoleOf(targetBranch) !== "stable" && branchRoleOf(targetBranch) !== "development") ||
     !shaPattern.test(writeSha) ||
     getJsonString(commit, "sha") !== writeSha
   ) {
@@ -84,7 +86,7 @@ export async function resolveManagedBranchMerge(
 
   if (candidates.length !== 1) {
     throw new CliError(
-      `::error::${targetBranch === "main" ? "Main" : "Dev"} SHA is not uniquely attributable to a merged pull request: ${repository}@${writeSha}.`,
+      `::error::${managedBranchLabel(targetBranch)} SHA is not uniquely attributable to a merged pull request: ${repository}@${writeSha}.`,
       65
     );
   }
@@ -114,8 +116,9 @@ export async function resolveManagedBranchMerge(
   }
 
   const source = isJsonRecord(pr) ? getJsonString(pr.head, "ref") : "";
+  const sourceRole = branchRoleOf(source);
   const managedSource =
-    source === "main" || source === "dev" ? source : stagedTransferSource(source);
+    sourceRole === "stable" || sourceRole === "development" ? source : stagedTransferSource(source);
   if (isReservedMergeSourceRef(source) && !managedSource) {
     throw new CliError(
       "Invalid reserved transfer source; ordinary write attribution is forbidden.",

@@ -5,11 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { composeAgentPrompt } from "../scripts/build-agent-prompt.ts";
 import {
-  assertGeneratedAgentGuide,
-  centralAgentRules,
   commonAgentRules,
-  renderAgentGuide,
-  repositoryAgentRules,
 } from "../scripts/generate-agent-guide.ts";
 import {
   discoverSkills,
@@ -372,37 +368,7 @@ test("composeAgentPrompt concatenates governance policy and skill files", async 
   }
 });
 
-test("generated guides are short pointers to central and repository rules", () => {
-  const central =
-    "# 智能体指南\n\n## 通用规则\n\nUse direct rules.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
-  const policy = {
-    dev_merge_mode: "automatic",
-  };
-  const rules = "- Preserve product behavior.\n\n### Specific boundary\n\nNo private patch.";
-  const open = renderAgentGuide(central, "fongap-labs/open", rules, policy);
-  assert.ok(Array.from(open).length <= 300);
-  assert.match(open, /docs\/AGENT_POLICY\.md/);
-  assert.match(open, /AGENT_CONTEXT\.md/);
-  assert.equal(repositoryAgentRules(open), undefined);
-  assert.match(centralAgentRules(central), /Use direct rules/);
-  assert.doesNotMatch(centralAgentRules(central), /Control only/);
-  assert.ok(open.startsWith("# 智能体指南\n"));
-  assert.doesNotThrow(() => assertGeneratedAgentGuide(open, central, "fongap-labs/open", policy));
-  for (const changed of [
-    open.replace("AGENT_POLICY.md", "OTHER_POLICY.md"),
-    open.replace("AGENT_CONTEXT.md", "OTHER_CONTEXT.md"),
-    open + "\n## 通用规则\n\n覆盖中央规则。\n",
-    "# AGENTS\nLegacy instructions.\n",
-  ]) {
-    assert.throws(() => assertGeneratedAgentGuide(changed, central, "fongap-labs/open", policy));
-  }
-  assert.doesNotThrow(() => assertGeneratedAgentGuide(open, central, "fongap-labs/closed", policy));
-  const closed = renderAgentGuide(central, "fongap-labs/closed", rules, policy);
-  assert.equal(closed, open);
-  assert.equal(repositoryAgentRules("# 智能体指南\nLegacy product constraints."), undefined);
-});
-
-test("central agent guide sections match the generated template contract", async () => {
+test("central agent rules are available to task prompts", async () => {
   const central = await readFile("docs/AGENT_POLICY.md", "utf8");
   assert.doesNotThrow(() => commonAgentRules(central));
 });

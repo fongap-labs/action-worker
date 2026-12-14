@@ -2,9 +2,13 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { managedRepositoryRulesets } from "./apply-repository-settings.ts";
 import {
+  branchRoleOf,
+  branchRulesetName,
+  branchNameForRole,
   devMergeQueueRule,
   type MergeQueueRule,
   mergeQueueRule,
+  readBranchPolicy,
 } from "./branch-publication-policy.ts";
 import { type JsonReader, latestCiStatus } from "./ci-evidence.ts";
 import { devGovernanceReceipt, type PrCiScope, prCiScopeDescription } from "./ci-scope-receipt.ts";
@@ -39,11 +43,13 @@ const shaPattern = /^[0-9a-f]{40}$/;
 /** The central ruleset, not an environment flag or a dispatch payload, controls activation. */
 export function protectedMergeRuleset(
   value: unknown,
-  branch: "main" | "dev",
+  branch: string,
   isController = false,
   queue?: MergeQueueRule
 ): boolean {
+  const role = branchRoleOf(branch);
   if (
+    (role !== "stable" && role !== "development") ||
     !isJsonRecord(value) ||
     value.target !== "branch" ||
     value.enforcement !== "active" ||
@@ -66,14 +72,14 @@ export function protectedMergeRuleset(
   if (queue ? queues.length !== 1 || !isDeepStrictEqual(queues[0], queue) : queues.length !== 0) {
     return false;
   }
-  if (branch === "dev" && !rules.some((rule) => rule.type === "creation")) return false;
+  if (role === "development" && !rules.some((rule) => rule.type === "creation")) return false;
   for (const type of ["deletion", "non_fast_forward", "required_linear_history"]) {
     if (!rules.some((rule) => rule.type === type)) return false;
   }
   const pr = rules.find((rule) => rule.type === "pull_request")?.parameters;
   const checks = rules.find((rule) => rule.type === "required_status_checks")?.parameters;
-  const context = branch === "dev" ? "validate-merge-dev" : "validate-merge";
-  const integrationId = branch === "main" && isController ? 15368 : appId;
+  const context = gateContextsForBranch(loadGateContract(), branch).merge_validation;
+  const integrationId = role === "stable" && isController ? 15368 : appId;
   return (
     isJsonRecord(pr) &&
     Array.isArray(pr.allowed_merge_methods) &&
@@ -104,16 +110,16 @@ export function devMergePolicyEnabled(
   );
   return (
     protectedMergeRuleset(
-      rulesets.find((rule) => rule.name === "Protect Dev Branch"),
-      "dev",
+      rulesets.find((rule) => rule.branch_role === "development"),
+      branchNameForRole("development", policy),
       false,
       devMergeQueueRule(policy, repository, repositoryPolicy)
     ) &&
     protectedMergeRuleset(
-      rulesets.find((rule) => rule.name === "Protect Main Branch"),
-      "main",
+      rulesets.find((rule) => rule.branch_role === "stable"),
+      branchNameForRole("stable", policy),
       repository === controlRepository,
-      mergeQueueRule(policy, repository, "main", repositoryPolicy)
+      mergeQueueRule(policy, repository, branchNameForRole("stable", policy), repositoryPolicy)
     )
   );
 }
@@ -123,9 +129,9 @@ export async function requireLiveProtection(
   repository: string,
   controlRepository: string,
   isPrivate = false,
-  queues: { main?: MergeQueueRule; dev?: MergeQueueRule } = {}
+  queues: { stable?: MergeQueueRule; development?: MergeQueueRule } = {}
 ): Promise<void> {
-  if (isPrivate && (queues.main || queues.dev)) {
+  if (isPrivate && (queues.stable || queues.development)) {
     throw new CliError("The merge queue is only available for public repositories.", 75);
   }
   let listing: unknown;
@@ -146,8 +152,10 @@ export async function requireLiveProtection(
     throw error;
   }
   const rulesets = getJsonArray(listing);
-  for (const branch of ["main", "dev"] as const) {
-    const name = branch === "main" ? "Protect Main Branch" : "Protect Dev Branch";
+  const policy = readBranchPolicy();
+  for (const role of ["stable", "development"] as const) {
+    const branch = branchNameForRole(role, policy);
+    const name = branchRulesetName(role, policy);
     const candidates = rulesets.filter((rule) => getJsonString(rule, "name") === name);
     const rule = candidates[0];
     if (!isJsonRecord(rule) || candidates.length !== 1 || !Number.isSafeInteger(rule.id)) {
@@ -156,7 +164,7 @@ export async function requireLiveProtection(
     const detail = await reader.get(
       `repos/${repository}/rulesets/${rule.id}?includes_parents=false`
     );
-    if (!protectedMergeRuleset(detail, branch, repository === controlRepository, queues[branch])) {
+    if (!protectedMergeRuleset(detail, branch, repository === controlRepository, queues[role])) {
       throw new CliError("Live branch protection does not match the reviewed merge boundary.", 75);
     }
   }
@@ -192,7 +200,7 @@ export async function authorizeDevMerge(
   if (
     !isJsonRecord(source) ||
     typeof source.private !== "boolean" ||
-    source.default_branch !== "main" ||
+    source.default_branch !== branchNameForRole("stable", policy) ||
     source.full_name !== repository
   ) {
     throw new CliError("Dev merge requires a managed repository with known visibility.", 75);
@@ -204,8 +212,8 @@ export async function authorizeDevMerge(
     throw new CliError("Private dev merge requires an approved source-owned CI caller.", 75);
   }
   await requireLiveProtection(reader, repository, controlRepository, source.private, {
-    main: mergeQueueRule(policy, repository, "main", repositoryPolicy),
-    dev: devMergeQueueRule(policy, repository, repositoryPolicy),
+    stable: mergeQueueRule(policy, repository, branchNameForRole("stable", policy), repositoryPolicy),
+    development: devMergeQueueRule(policy, repository, repositoryPolicy),
   });
   // The first dev baseline requires its own reviewed authorization. No implicit main trust.
   await assertTrustedDevWrite(reader, repository, baseSha, controlRepository);
@@ -219,7 +227,12 @@ export async function authorizeDevMerge(
     controlRepository
   );
   const statuses = await reader.get(`repos/${repository}/commits/${headSha}/status`);
-  if (latestCiStatus(statuses, "validate-merge")?.state === "success") {
+  if (
+    latestCiStatus(
+      statuses,
+      gateContextsForBranch(loadGateContract(), branchNameForRole("stable", policy)).merge_validation
+    )?.state === "success"
+  ) {
     throw new CliError("Dev merge head also carries a main merge success.", 75);
   }
   return scope;
@@ -265,7 +278,10 @@ async function executeQueuedDevMerge(
 ) {
   const prefix = `repos/${scope.repository}`;
   const pullPath = `${prefix}/pulls/${scope.prNumber}`;
-  const context = gateContextsForBranch(loadGateContract(), "dev").merge_validation;
+  const context = gateContextsForBranch(
+    loadGateContract(),
+    branchNameForRole("development")
+  ).merge_validation;
   const pull = await reader.get(pullPath);
   const title = getJsonString(pull, "title").replace(/[\r\n]/g, " ");
   if (!title) throw new CliError("Queue PR identity is unavailable.", 75);

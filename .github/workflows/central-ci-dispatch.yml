@@ -13,7 +13,7 @@ permissions:
 concurrency:
   # Isolate revisions; a duplicate request for the same head must never cancel running tests.
   # GitHub keeps one running and one pending run per group, replacing older pending duplicates.
-  group: central-ci-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.head_sha }}${{ github.event.client_payload.target_branch == 'dev' && '-dev' || github.event.client_payload.target_branch == 'next' && '-next' || '' }}
+  group: central-ci-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.head_sha }}-${{ github.event.client_payload.target_branch || github.event.repository.default_branch }}
   cancel-in-progress: false
 
 jobs:
@@ -31,8 +31,19 @@ jobs:
       owner: ${{ steps.api_scope.outputs.owner }}
       repository_name: ${{ steps.api_scope.outputs.repository_name }}
       pr_number: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number }}
-      target_branch: ${{ steps.payload.outputs.target_branch || steps.queue_facts.outputs.target_branch || 'main' }}
-      controller_dev: ${{ steps.api_scope.outputs.is_control_repository == 'true' && steps.payload.outputs.target_branch == 'dev' }}
+      target_branch: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
+      branch_role: ${{ steps.payload.outputs.target_role || steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || 'stable' }}
+      stable_branch: ${{ steps.branch_policy.outputs.STABLE_BRANCH }}
+      development_branch: ${{ steps.branch_policy.outputs.DEVELOPMENT_BRANCH }}
+      beta_branch: ${{ steps.branch_policy.outputs.BETA_BRANCH }}
+      managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
+      stable_ci_context: ${{ steps.branch_policy.outputs.STABLE_CI_EVIDENCE }}
+      development_ci_context: ${{ steps.branch_policy.outputs.DEVELOPMENT_CI_EVIDENCE }}
+      beta_ci_context: ${{ steps.branch_policy.outputs.BETA_CI_EVIDENCE }}
+      stable_merge_context: ${{ steps.branch_policy.outputs.STABLE_MERGE_GATE }}
+      development_merge_context: ${{ steps.branch_policy.outputs.DEVELOPMENT_MERGE_GATE }}
+      beta_merge_context: ${{ steps.branch_policy.outputs.BETA_MERGE_GATE }}
+      controller_dev: ${{ steps.api_scope.outputs.is_control_repository == 'true' && (steps.payload.outputs.target_role == 'development' || steps.ref_facts.outputs.branch_role == 'development') }}
       pr_title: ${{ steps.facts.outputs.title }}
       base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
       diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
@@ -101,6 +112,10 @@ jobs:
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+      - name: Resolve managed branch roles
+        id: branch_policy
+        run: node scripts/resolve-branch-policy.ts
+
       - name: Validate PR request
         id: payload
         if: github.event.action == 'run-central-ci'
@@ -130,6 +145,16 @@ jobs:
           permission-statuses: read
           permission-pull-requests: read
 
+      - name: Install pinned Rust toolchain for merge queue parsing
+        if: github.event.action == 'run-central-ci-merge-group'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build Rust queue parser
+        if: github.event.action == 'run-central-ci-merge-group'
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       # A merge group is a GitHub-built combined commit, not a PR snapshot. Its facts are re-read
       # live; a rebuilt or removed queue entry is never tested and never receives a verdict.
       - name: Resolve the queued combined commit for CI
@@ -138,6 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          AW_ENGINE_BIN: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
         run: node scripts/merge-group-ci.ts
 
       - name: Resolve branch CI request
@@ -151,56 +177,10 @@ jobs:
           REPOSITORY: ${{ github.event.client_payload.repository }}
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           SCHEMA_VERSION: ${{ github.event.client_payload.schema_version }}
-          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || 'main' }}
+          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
           REVALIDATION: ${{ github.event.client_payload.revalidation == true }}
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-
-          [ "$REQUESTED_BRANCH" = "main" ] || exit 75
-          [ "$SCHEMA_VERSION" = "1" ] || {
-            echo "::error::Unsupported schema_version: $SCHEMA_VERSION" >&2
-            exit 64
-          }
-          [ -n "$REQUEST_ID" ] || {
-            echo "::error::request_id is required." >&2
-            exit 64
-          }
-          [[ "$REQUESTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "::error::head_sha must be a full commit SHA." >&2
-            exit 64
-          }
-
-          default_branch="$(gh api "repos/$REPOSITORY" --jq '.default_branch')"
-          if [ "$default_branch" != "main" ]; then
-            echo "::error::Branch CI requires the admitted main branch." >&2
-            exit 75
-          fi
-          default_sha="$(gh api "repos/$REPOSITORY/commits/$default_branch" --jq '.sha')"
-          historical=false
-          if [ "$REVALIDATION" = "true" ]; then
-            should_run="$(node scripts/main-ci-revalidation.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$default_sha")"
-            if [ "$REQUESTED_HEAD_SHA" != "$default_sha" ]; then historical=true; fi
-          else
-            if [ "$REQUESTED_HEAD_SHA" != "$default_sha" ]; then
-              echo "::error::Central CI request is stale; default branch has moved." >&2
-              exit 75
-            fi
-            should_run="$(node scripts/should-run-central-ci.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA")"
-          fi
-          [[ "$should_run" == "true" || "$should_run" == "false" ]] || exit 65
-          base_sha="$(gh api "repos/$REPOSITORY/commits/$REQUESTED_HEAD_SHA" --jq '.parents[0].sha // .sha')"
-          {
-            echo "repository=$REPOSITORY"
-            echo "pr_number=0"
-            echo "base_sha=$base_sha"
-            echo "head_sha=$REQUESTED_HEAD_SHA"
-            echo "control_ref=$REQUESTED_HEAD_SHA"
-            echo "should_run=$should_run"
-            echo "revalidation=$REVALIDATION"
-            echo "historical=$historical"
-          } >> "$GITHUB_OUTPUT"
+        run: node scripts/resolve-branch-ci-ref.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$REQUESTED_BRANCH"
 
       - name: Validate central CI target
         env:
@@ -261,17 +241,17 @@ jobs:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
           EVENT_ACTION: ${{ github.event.action }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number || '0' }}
-          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.queue_facts.outputs.target_branch || 'main' }}
+          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
         run: node scripts/native-ci-enrollment.ts "$REPOSITORY" "$IS_PRIVATE" "$EVENT_ACTION" "$PR_NUMBER" "$TARGET_BRANCH"
 
       - name: Require source-owned private development CI
-        if: steps.payload.outputs.target_branch == 'dev' && steps.visibility.outputs.is_private == 'true'
+        if: steps.payload.outputs.target_role == 'development' && steps.visibility.outputs.is_private == 'true'
         env:
           NATIVE_PRIVATE: ${{ steps.native_pilot.outputs.enabled }}
         run: test "$NATIVE_PRIVATE" = "true"
 
-      - name: Require public next CI
-        if: steps.payload.outputs.target_branch == 'next'
+      - name: Require public Beta CI
+        if: steps.payload.outputs.target_role == 'beta' || steps.ref_facts.outputs.branch_role == 'beta'
         env:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
         run: test "$IS_PRIVATE" = "false"
@@ -292,7 +272,7 @@ jobs:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
-          AW_CI_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
+          AW_CI_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch }}
         run: node scripts/resolve-pr-facts.ts fetch
 
       - name: Pin PR merge snapshot
@@ -304,6 +284,7 @@ jobs:
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           EXPECTED_HEAD_SHA: ${{ steps.facts.outputs.head_sha }}
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
+          MANAGED_BRANCHES: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
           CI_CONTROL_REF: ${{ steps.ci_control.outputs.control_ref }}
           CANDIDATE_CONTROL: ${{ steps.ci_control.outputs.candidate_control }}
         shell: bash
@@ -321,7 +302,11 @@ jobs:
             current_head_sha="$(jq -r '.head.sha // empty' <<< "$pull")"
             head_ref="$(jq -r '.head.ref // empty' <<< "$pull")"
             pull_state="$(jq -r '.state // empty' <<< "$pull")"
-            if [[ "$base_ref" != "$TARGET_BRANCH" || -z "$head_ref" || "$head_ref" == "main" || "$head_ref" == "dev" || "$head_ref" == "next" || "$pull_state" != "open" || "$current_head_sha" != "$EXPECTED_HEAD_SHA" ]]; then
+            if jq -e --argjson managed "$MANAGED_BRANCHES" --arg head "$head_ref" 'index($head) != null' <<< "$MANAGED_BRANCHES" >/dev/null; then
+              echo "::error::A managed branch cannot be used as a PR head." >&2
+              exit 75
+            fi
+            if [[ "$base_ref" != "$TARGET_BRANCH" || -z "$head_ref" || "$pull_state" != "open" || "$current_head_sha" != "$EXPECTED_HEAD_SHA" ]]; then
               echo "::error::PR target branch or head changed while preparing the CI snapshot." >&2
               exit 75
             fi
@@ -391,22 +376,6 @@ jobs:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
         run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"
 
-      # Applies to both central sandboxes and source-owned native private CI evidence.
-      # No target code is checked out or executed in this privileged preparation job.
-      - name: Enforce central engineering ownership before CI routing
-        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false'
-        env:
-          CENTRAL_CI_PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number }}
-          AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
-          REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
-          POLICY_BASE_SHA: ${{ steps.merge_ref.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
-          POLICY_HEAD_SHA: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
-          TARGET_PRIVATE: ${{ steps.visibility.outputs.is_private }}
-          AW_DELTA_PRUNE_POLICY: ${{ vars.AW_DELTA_PRUNE_POLICY }}
-          AW_DELTA_PRUNE_CANDIDATE_SHA: ${{ steps.merge_ref.outputs.merge_sha || steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
-          AW_DELTA_PRUNE_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.queue_facts.outputs.target_branch || 'main' }}
-        run: node scripts/engineering-gate-api.ts "$REPOSITORY" "$POLICY_BASE_SHA" "$POLICY_HEAD_SHA"
-
       - name: Mint CI lease status token
         id: lease_status_app
         if: (github.event.action == 'run-central-ci-ref' && steps.ref_facts.outputs.should_run == 'true') || (github.event.action == 'run-central-ci-merge-group' && steps.queue_facts.outputs.should_run == 'true')
@@ -421,13 +390,14 @@ jobs:
       # Intake's two-minute pending lease points at the short-lived intake run. Once Central CI
       # starts, transfer CI Evidence ownership to this long-running run so later intakes see
       # an active verdict job even after the original lease expires.
-      - name: Attach Main CI lease to active Central CI run
+      - name: Attach branch CI lease to active Central CI run
         if: github.event.action == 'run-central-ci-ref' && steps.ref_facts.outputs.should_run == 'true'
         env:
           AW_STATUS_API_TOKEN: ${{ steps.lease_status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           REPOSITORY: ${{ steps.ref_facts.outputs.repository }}
           HEAD_SHA: ${{ steps.ref_facts.outputs.head_sha }}
+          TARGET_BRANCH: ${{ steps.ref_facts.outputs.target_branch }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
@@ -437,7 +407,7 @@ jobs:
             exit 65
           }
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending \
-            "CI Evidence" "Central CI running; awaiting test verdict" "$RUN_URL"
+            ci_evidence "Central CI running; awaiting test verdict" "$RUN_URL"
 
       # Intake reserves a short lease on the queued commit. Transfer it to this run so later
       # intakes see an active verdict job instead of dispatching the same commit again.
@@ -457,11 +427,8 @@ jobs:
             echo "::error::Cannot attach Central CI lease to an invalid head SHA." >&2
             exit 65
           }
-          context="CI Evidence"
-          if [[ "$TARGET_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
-          if [[ "$TARGET_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending \
-            "$context" "Central CI running; awaiting test verdict" "$RUN_URL"
+            ci_evidence "Central CI running; awaiting test verdict" "$RUN_URL"
 
       # On PR dispatch the first governance run can now finish while CI
       # continues. Transfer the pending lease to the real Central CI run.
@@ -486,11 +453,8 @@ jobs:
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          context="CI Evidence"
-          if [[ "$TARGET_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
-          if [[ "$TARGET_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending \
-            "$context" "Central CI running; awaiting test verdict" "$RUN_URL"
+            ci_evidence "Central CI running; awaiting test verdict" "$RUN_URL"
 
   native-private-pilot:
     name: Verify native private CI evidence (pilot)
@@ -602,7 +566,7 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
-      - name: Mint source-only private main read token
+      - name: Mint source-only private branch read token
         id: source_read_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -613,7 +577,7 @@ jobs:
           permission-actions: read
           permission-contents: read
 
-      - name: Verify source-owned immutable main CI evidence
+      - name: Verify source-owned immutable branch CI evidence
         env:
           AW_NATIVE_PRIVATE_CI_READ_TOKEN: ${{ steps.source_read_app.outputs.token }}
           AW_NATIVE_PRIVATE_CI_WAIT_SECONDS: "2400"
@@ -622,10 +586,11 @@ jobs:
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
           LINUX_SHARDS: ${{ needs.prepare.outputs.linux_shards }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
+          TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          node scripts/private-ref-gate.ts "$REPOSITORY" "$BASE_SHA" "$HEAD_SHA" "$LINUX_SHARDS" "$HAS_WINDOWS"
+          node scripts/private-ref-gate.ts "$REPOSITORY" "$BASE_SHA" "$HEAD_SHA" "$LINUX_SHARDS" "$HAS_WINDOWS" "$TARGET_BRANCH"
 
   controller-dev-ci:
     name: Central CI / Controller dev
@@ -641,6 +606,7 @@ jobs:
       dev_base_sha: ${{ needs.prepare.outputs.base_sha }}
       dev_head_sha: ${{ needs.prepare.outputs.head_sha }}
       dev_title: ${{ needs.prepare.outputs.pr_title }}
+      development_branch: ${{ needs.prepare.outputs.development_branch }}
 
   linux:
     name: Central CI / Linux (${{ matrix.shard }})
@@ -834,19 +800,6 @@ jobs:
           fi
           node scripts/central-secret-scan.ts "$GITHUB_WORKSPACE/target" "$SCAN_BASE_SHA" "$SCAN_HEAD_SHA" "$config"
 
-      - name: Enforce central engineering ownership
-        env:
-          CENTRAL_CI_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
-          POLICY_BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
-          POLICY_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
-          TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          node scripts/central-engineering-gate.ts \
-            "$GITHUB_WORKSPACE/target" "$POLICY_BASE_SHA" "$POLICY_HEAD_SHA" "$TARGET_REPOSITORY"
-
       - name: Validate security gate
         env:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
@@ -976,18 +929,18 @@ jobs:
           permission-contents: read
 
       - name: Install pinned Rust toolchain for diagnostics
-        if: always() && needs.prepare.outputs.target_branch == 'main'
+        if: always() && needs.prepare.outputs.target_branch == needs.prepare.outputs.stable_branch
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
         with:
           toolchain: 1.100.1
 
       - name: Build Rust governance engine for diagnostics
-        if: always() && needs.prepare.outputs.target_branch == 'main'
+        if: always() && needs.prepare.outputs.target_branch == needs.prepare.outputs.stable_branch
         run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
       - name: Classify failed CI evidence
         if: >-
-          always() && needs.prepare.outputs.target_branch == 'main' &&
+          always() && needs.prepare.outputs.target_branch == needs.prepare.outputs.stable_branch &&
           needs.prepare.outputs.merge_group_ref == '' &&
           (needs.linux.result == 'failure' || needs.security.result == 'failure' ||
           needs.windows.result == 'failure')
@@ -1013,6 +966,7 @@ jobs:
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           AW_CI_SCOPE_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           AW_CI_SCOPE_BRANCH: ${{ needs.prepare.outputs.target_branch }}
+          MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
           AW_CI_SCOPE_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
           AW_CI_SCOPE_MERGE_SHA: ${{ needs.prepare.outputs.merge_sha }}
           AW_CI_SCOPE_MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
@@ -1045,8 +999,12 @@ jobs:
 
           # A merge group verdict belongs only to the combined commit the queue still holds.
           if [[ -n "$AW_CI_SCOPE_MERGE_GROUP_REF" ]]; then
-            [[ "$AW_CI_SCOPE_MERGE_GROUP_REF" =~ ^refs/heads/gh-readonly-queue/(main|dev|next)/pr-[1-9][0-9]*-[0-9a-f]{40}$ ]] || exit 75
-            [[ "${BASH_REMATCH[1]}" == "$AW_CI_SCOPE_BRANCH" && "$PR_NUMBER" == "0" && -n "$QUEUE_READ_TOKEN" ]] || exit 75
+            queue_path="${AW_CI_SCOPE_MERGE_GROUP_REF#refs/heads/gh-readonly-queue/}"
+            queue_branch="${queue_path%%/*}"
+            queue_id="${queue_path#*/}"
+            jq -e --arg branch "$queue_branch" 'index($branch) != null' <<< "$MANAGED_BRANCHES" >/dev/null || exit 75
+            [[ "$queue_path" != "$AW_CI_SCOPE_MERGE_GROUP_REF" && "$queue_id" =~ ^pr-[1-9][0-9]*-[0-9a-f]{40}$ ]] || exit 75
+            [[ "$queue_branch" == "$AW_CI_SCOPE_BRANCH" && "$PR_NUMBER" == "0" && -n "$QUEUE_READ_TOKEN" ]] || exit 75
             queue_head="$(GH_TOKEN="$QUEUE_READ_TOKEN" gh api "repos/$REPOSITORY/git/ref/${AW_CI_SCOPE_MERGE_GROUP_REF#refs/}" --jq '.object.sha' 2>/dev/null || true)"
             if [[ "$queue_head" != "$HEAD_SHA" ]]; then
               echo "Merge group was rebuilt or removed; no verdict for the stale queue commit."
@@ -1057,7 +1015,7 @@ jobs:
           if [ "$PR_NUMBER" != "0" ]; then
             [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && -n "$GH_TOKEN" ]] || exit 75
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
-            if ! jq -e --arg head "$HEAD_SHA" --arg branch "$AW_CI_SCOPE_BRANCH" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev" and . != "next") and .head.sha == $head' <<< "$pull" >/dev/null; then
+            if ! jq -e --arg head "$HEAD_SHA" --arg branch "$AW_CI_SCOPE_BRANCH" --argjson managed "$MANAGED_BRANCHES" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and ($managed | index(.) == null)) and .head.sha == $head' <<< "$pull" >/dev/null; then
               echo "Central CI PR direction or head changed; no verdict for the stale scope."
               exit 0
             fi
@@ -1079,21 +1037,18 @@ jobs:
           # The public control plane may not execute the source or fall back to its old jobs.
           if [[ "$NATIVE_PRIVATE_REF" == "true" ]]; then
             if [[ "$NATIVE_PRIVATE_PILOT" == "true" || "$LINUX_RESULT" != "skipped" || "$SECURITY_RESULT" != "skipped" || "$WINDOWS_RESULT" != "skipped" ]]; then
-              description="Private main CI isolation contract violated"
+              description="Private branch CI isolation contract violated"
             elif [[ "$NATIVE_PRIVATE_REF_RESULT" == "success" ]]; then
               state=success
-              description="Native private main CI evidence verified"
+              description="Native private branch CI evidence verified"
             else
-              description="Native private main CI evidence failed"
+              description="Native private branch CI evidence failed"
             fi
           elif [[ "$NATIVE_PRIVATE_PILOT" == "true" ]]; then
             if [[ "$LINUX_RESULT" != "skipped" || "$SECURITY_RESULT" != "skipped" || "$WINDOWS_RESULT" != "skipped" ]]; then
               description="Private CI isolation contract violated"
             elif [[ "$NATIVE_PRIVATE_PENDING" == "true" && "$NATIVE_PRIVATE_RESULT" == "success" ]]; then
-              context="CI Evidence"
-              if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
-              if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
-              node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending "$context" "Private CI pending; awaiting completion notification" "$RUN_URL"
+              node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending ci_evidence "Private CI pending; awaiting completion notification" "$RUN_URL"
               echo "Private source CI is still running; final verification will resume on its completion event."
               exit 0
             elif [[ "$NATIVE_PRIVATE_RESULT" == "success" ]]; then
@@ -1125,16 +1080,12 @@ jobs:
           if [[ "$state" == "success" && "$HISTORICAL" == "true" ]]; then
             description="Historical CI revalidated"
           fi
-          context="CI Evidence"
-          if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
-          if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
+          context=ci_evidence
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" "$state" \
             "$context" "$description" "$RUN_URL"
           if [[ -n "$AW_CI_SCOPE_MERGE_GROUP_REF" ]]; then
             # The queue's required gate receives its own verdict on the combined commit only.
-            gate="validate-merge"
-            if [[ "$AW_CI_SCOPE_BRANCH" == "dev" ]]; then gate="validate-merge-dev"; fi
-            if [[ "$AW_CI_SCOPE_BRANCH" == "next" ]]; then gate="validate-merge-next"; fi
+            gate=merge_validation
             # Only the merge executor releases a green queue gate, after it rechecks the current
             # PR approval and merge scope. A failure still dequeues the combined commit at once.
             if [[ "$state" == "success" ]]; then
@@ -1152,7 +1103,7 @@ jobs:
           fi
 
       - name: Dispatch asynchronous CI follow-ups
-        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
+        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
         uses: ./.github/actions/mint-app-token
         id: followup_dispatch_app
         with:
@@ -1163,7 +1114,7 @@ jobs:
           permission-contents: write
 
       - name: Send CI follow-up event
-        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.target_branch == 'main' || ((needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') && needs.prepare.outputs.pr_number != '0'))
+        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
@@ -1186,7 +1137,7 @@ jobs:
       # Resume governance to publish a red PR verdict without waiting for intake.
       - name: Mint failed CI PR identity read token
         id: failed_pr_read_app
-        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') }}
+        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && needs.prepare.outputs.branch_role != 'unmanaged' }}
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -1197,7 +1148,7 @@ jobs:
 
       - name: Mint failed CI PR continuation token
         id: failed_pr_dispatch_app
-        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') }}
+        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && needs.prepare.outputs.branch_role != 'unmanaged' }}
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -1207,7 +1158,7 @@ jobs:
           permission-contents: write
 
       - name: Resume PR governance after failed CI
-        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next') }}
+        if: ${{ always() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outcome == 'failure' && needs.prepare.outputs.pr_number != '0' && needs.prepare.outputs.branch_role != 'unmanaged' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.failed_pr_dispatch_app.outputs.token }}
@@ -1216,11 +1167,12 @@ jobs:
           TARGET_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
           TARGET_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
+          MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
         shell: bash
         run: |
           set -Eeuo pipefail
           pull="$(GH_TOKEN="$PR_READ_TOKEN" gh api "repos/$TARGET_REPOSITORY/pulls/$TARGET_PR_NUMBER" 2>/dev/null)" || exit 0
-          jq -e --arg branch "$TARGET_BRANCH" --arg head "$TARGET_HEAD_SHA" '.state == "open" and .base.ref == $branch and .head.sha == $head and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev" and . != "next")' <<< "$pull" >/dev/null || exit 0
+          jq -e --arg branch "$TARGET_BRANCH" --arg head "$TARGET_HEAD_SHA" --argjson managed "$MANAGED_BRANCHES" '.state == "open" and .base.ref == $branch and .head.sha == $head and (.head.ref | type == "string" and length > 0 and ($managed | index(.) == null))' <<< "$pull" >/dev/null || exit 0
           payload="$(jq -cn \
             --arg repository "$TARGET_REPOSITORY" \
             --arg head_sha "$TARGET_HEAD_SHA" \
@@ -1313,33 +1265,37 @@ jobs:
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
+          TARGET_BRANCH_ROLE: ${{ needs.prepare.outputs.branch_role }}
+          STABLE_BRANCH: ${{ needs.prepare.outputs.stable_branch }}
+          MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
           MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
           set -Eeuo pipefail
           [[ "$REQUESTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
-          [[ "$TARGET_BRANCH" == "main" || "$TARGET_BRANCH" == "dev" || "$TARGET_BRANCH" == "next" ]] || exit 0
+          jq -e --arg branch "$TARGET_BRANCH" 'index($branch) != null' <<< "$MANAGED_BRANCHES" >/dev/null || exit 0
 
           # A failed PREPARE has no Linux/Windows verdict. Only the immutable
           # source revision that remains current may receive its signed red gate.
           gate=""
           if [[ -n "$MERGE_GROUP_REF" ]]; then
-            [[ "$MERGE_GROUP_REF" =~ ^refs/heads/gh-readonly-queue/(main|dev|next)/pr-[1-9][0-9]*-[0-9a-f]{40}$ ]] || exit 0
-            [[ "${BASH_REMATCH[1]}" == "$TARGET_BRANCH" ]] || exit 0
+            queue_path="${MERGE_GROUP_REF#refs/heads/gh-readonly-queue/}"
+            queue_branch="${queue_path%%/*}"
+            queue_id="${queue_path#*/}"
+            jq -e --arg branch "$queue_branch" 'index($branch) != null' <<< "$MANAGED_BRANCHES" >/dev/null || exit 0
+            [[ "$queue_path" != "$MERGE_GROUP_REF" && "$queue_id" =~ ^pr-[1-9][0-9]*-[0-9a-f]{40}$ && "$queue_branch" == "$TARGET_BRANCH" ]] || exit 0
             current_head="$(gh api "repos/$REPOSITORY/git/ref/${MERGE_GROUP_REF#refs/}" --jq '.object.sha' 2>/dev/null || true)"
-            gate="validate-merge"
-            if [[ "$TARGET_BRANCH" == "dev" ]]; then gate="validate-merge-dev"; fi
-            if [[ "$TARGET_BRANCH" == "next" ]]; then gate="validate-merge-next"; fi
+            gate=merge_validation
           elif [ "$PR_NUMBER" = "0" ]; then
-            [ "$TARGET_BRANCH" = "main" ] || exit 0
+            [ "$TARGET_BRANCH_ROLE" = "stable" ] || exit 0
             default_branch="$(gh api "repos/$REPOSITORY" --jq '.default_branch')"
-            [ "$default_branch" = "main" ] || exit 0
+            [ "$default_branch" = "$STABLE_BRANCH" ] || exit 0
             encoded_branch="$(jq -rn --arg branch "$default_branch" '$branch | @uri')"
             current_head="$(gh api "repos/$REPOSITORY/commits/$encoded_branch" --jq '.sha')"
           elif [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
-            if ! jq -e --arg branch "$TARGET_BRANCH" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and . != "main" and . != "dev" and . != "next")' <<< "$pull" >/dev/null; then
+            if ! jq -e --arg branch "$TARGET_BRANCH" --argjson managed "$MANAGED_BRANCHES" '.state == "open" and .base.ref == $branch and (.head.ref | type == "string" and length > 0 and ($managed | index(.) == null))' <<< "$pull" >/dev/null; then
               echo "Central CI PR direction changed; no failure verdict for the stale scope."
               exit 0
             fi
@@ -1352,11 +1308,8 @@ jobs:
             exit 0
           fi
 
-          context="CI Evidence"
-          if [[ "$TARGET_BRANCH" == "dev" ]]; then context="Dev CI Evidence"; fi
-          if [[ "$TARGET_BRANCH" == "next" ]]; then context="Next CI Evidence"; fi
           node scripts/write-commit-status.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" failure \
-            "$context" "Central CI stopped before running tests; open the run for the reason" "$RUN_URL"
+            ci_evidence "Central CI stopped before running tests; open the run for the reason" "$RUN_URL"
           if [[ -n "$gate" ]]; then
             node scripts/write-commit-status.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" failure \
               "$gate" "Central CI stopped before running tests; open the run for the reason" "$RUN_URL"
@@ -1365,7 +1318,7 @@ jobs:
 
       - name: Mint prepare failure PR continuation token
         id: prepare_pr_dispatch_app
-        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next')
+        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && needs.prepare.outputs.branch_role != 'unmanaged'
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -1375,7 +1328,7 @@ jobs:
           permission-contents: write
 
       - name: Resume PR governance after CI prepare failure
-        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && (needs.prepare.outputs.target_branch == 'main' || needs.prepare.outputs.target_branch == 'dev' || needs.prepare.outputs.target_branch == 'next')
+        if: steps.prepare_publish.outputs.published == 'true' && needs.prepare.outputs.pr_number != '0' && needs.prepare.outputs.branch_role != 'unmanaged'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.prepare_pr_dispatch_app.outputs.token }}

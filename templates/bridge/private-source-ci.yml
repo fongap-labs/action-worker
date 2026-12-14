@@ -1,8 +1,7 @@
 name: Private source CI
-run-name: ${{ github.event.pull_request.base.ref == 'dev' && 'private-ci-dev' || 'private-ci' }}-${{ github.event.pull_request.number }}-${{ github.event.pull_request.base.sha }}-${{ github.event.pull_request.head.sha }}
+run-name: private-ci-${{ github.event.pull_request.number }}-${{ github.event.pull_request.base.ref }}-${{ github.event.pull_request.base.sha }}-${{ github.event.pull_request.head.sha }}
 on:
   pull_request_target:
-    branches: [main, dev]
     types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
@@ -17,6 +16,7 @@ jobs:
     name: Private source verification
     uses: fongap-labs/action-worker/.github/workflows/private-source-ci.yml@ed81d15325c5b8bce2a8faed04c54a928e04eb22
     with:
+      base_branch: ${{ github.event.pull_request.base.ref }}
       base_sha: ${{ github.event.pull_request.base.sha }}
       head_sha: ${{ github.event.pull_request.head.sha }}
       action_worker_sha: ed81d15325c5b8bce2a8faed04c54a928e04eb22

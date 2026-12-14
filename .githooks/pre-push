@@ -1,5 +1,13 @@
 #!/bin/sh
-# Install alongside existing commit-msg hook: git config core.hooksPath .githooks
-# This check runs locally; GitHub merge/push policies remain authoritative.
+# Install with: git config core.hooksPath .githooks
+# Compile and run the same Rust scanner used by central CI.
 set -eu
-exec node scripts/privacy-push-preflight.ts "$@"
+root="$(git rev-parse --show-toplevel)"
+policy="$root/policies/security.json"
+if [ -x "$root/rust-engine/target/debug/aw-engine" ]; then
+  exec "$root/rust-engine/target/debug/aw-engine" privacy-push-preflight "$root" "$policy" "${1-}"
+fi
+if [ -x "$root/rust-engine/target/debug/aw-engine.exe" ]; then
+  exec "$root/rust-engine/target/debug/aw-engine.exe" privacy-push-preflight "$root" "$policy" "${1-}"
+fi
+exec cargo run --quiet --manifest-path "$root/rust-engine/Cargo.toml" -- privacy-push-preflight "$root" "$policy" "${1-}"

@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { readBetaDeployPolicy, resolveBetaDeployTarget } from "./beta-deploy-authorization.ts";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
 import { getParameter, resolveParameters } from "./governance-param-resolver.ts";
@@ -244,7 +245,7 @@ async function main(): Promise<void> {
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_REPOSITORY !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main" ||
+    !isStableWorkflowRef() ||
     !process.env.GITHUB_OUTPUT
   ) {
     throw new CliError("Deployment credential route requires approved main-branch Actions.", 77);

@@ -7,18 +7,20 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
+import { branchRoleOf, branchNameForRole } from "./branch-publication-policy.ts";
 import { isPendingPrivateCiRun, PrivateCiPendingError } from "./private-ci-wait.ts";
 import { CliError } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const workflowPath = ".github/workflows/private-ref-ci.yml";
-const jobPrefix = "Private main source verification / ";
+const jobPrefix = "Private branch source verification / ";
 
 export type PrivateRefIdentity = {
   repository: string;
   headSha: string;
   beforeSha: string;
+  branchName: string;
   linuxShards: readonly string[];
   hasWindows: boolean;
 };
@@ -26,12 +28,13 @@ export type PrivateRefIdentity = {
 export type VerifiedPrivateRef = { runId: number; runAttempt: number };
 
 function fail(): never {
-  throw new CliError("Private main CI evidence is missing, stale or incomplete.", 65);
+  throw new CliError("Private branch CI evidence is missing, stale or incomplete.", 65);
 }
 
 function validateIdentity(value: PrivateRefIdentity): void {
   if (
     !repositoryPattern.test(value.repository) ||
+    !branchRoleOf(value.branchName) ||
     !shaPattern.test(value.headSha) ||
     !shaPattern.test(value.beforeSha) ||
     value.headSha === value.beforeSha ||
@@ -59,7 +62,7 @@ function runMatches(run: unknown, identity: PrivateRefIdentity): boolean {
     getJsonString(run, "display_title") === title &&
     getJsonString(run, "path") === workflowPath &&
     getJsonString(run, "event") === "push" &&
-    getJsonString(run, "head_branch") === "main" &&
+    getJsonString(run, "head_branch") === identity.branchName &&
     getJsonString(run, "head_sha") === identity.headSha
   );
 }
@@ -109,11 +112,11 @@ export function verifyPrivateRefEvidence(
     fail();
   }
   const expected = new Set([
-    `${jobPrefix}Verify protected private main and CI plan`,
-    `${jobPrefix}Private main security and dependencies`,
-    ...identity.linuxShards.map((s) => `${jobPrefix}Private main Linux (${s})`),
-    `${jobPrefix}Private main Windows`,
-    `${jobPrefix}Private main CI complete`,
+    `${jobPrefix}Verify protected private branch and CI plan`,
+    `${jobPrefix}Private branch security and dependencies`,
+    ...identity.linuxShards.map((s) => `${jobPrefix}Private branch Linux (${s})`),
+    `${jobPrefix}Private branch Windows`,
+    `${jobPrefix}Private branch CI complete`,
   ]);
   const seen = new Set<string>();
   for (const job of jobs) {
@@ -128,7 +131,7 @@ export function verifyPrivateRefEvidence(
       fail();
     }
     const conclusion = getJsonString(job, "conclusion");
-    if (name === `${jobPrefix}Private main Windows` && !identity.hasWindows) {
+    if (name === `${jobPrefix}Private branch Windows` && !identity.hasWindows) {
       if (conclusion !== "skipped") fail();
     } else if (conclusion !== "success") {
       fail();
@@ -147,7 +150,7 @@ export async function fetchAndVerifyPrivateRef(
   const repo = identity.repository;
   const [repository, branch, commit, caller, policyString] = await Promise.all([
     reader.get(`repos/${repo}`),
-    reader.get(`repos/${repo}/git/ref/heads/main`),
+    reader.get(`repos/${repo}/git/ref/heads/${identity.branchName}`),
     reader.get(`repos/${repo}/git/commits/${identity.headSha}`),
     reader.get(`repos/${repo}/contents/${workflowPath}?ref=${identity.headSha}`),
     readFile("policies/private-ref-callers.json", "utf8"),
@@ -156,7 +159,7 @@ export async function fetchAndVerifyPrivateRef(
     !isJsonRecord(repository) ||
     repository.private !== true ||
     getJsonString(repository, "full_name") !== repo ||
-    getJsonString(repository, "default_branch") !== "main" ||
+    getJsonString(repository, "default_branch") !== branchNameForRole("stable") ||
     !isJsonRecord(branch) ||
     !isJsonRecord(branch.object) ||
     !shaPattern.test(getJsonString(branch.object, "sha")) ||
@@ -166,7 +169,7 @@ export async function fetchAndVerifyPrivateRef(
     fail();
   }
   if (getJsonString(branch.object, "sha") !== identity.headSha) {
-    throw new CliError("Private main CI verification snapshot is no longer current.", 75);
+    throw new CliError("Private branch CI verification snapshot is no longer current.", 75);
   }
   const parents = getJsonArray(commit, "parents");
   if (parents.length !== 1 || getJsonString(parents[0], "sha") !== identity.beforeSha) fail();

@@ -1,4 +1,5 @@
 import { access, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AiAgentConfig,
@@ -66,12 +67,7 @@ type ExecutionPolicy = {
   };
 };
 
-type NamingPolicy = {
-  always: boolean;
-};
-
 export type PlanOptions = {
-  namingMode: string;
   reviewMode: string;
   effortOverride: string;
   modelOverride: string;
@@ -79,7 +75,6 @@ export type PlanOptions = {
 };
 
 export type PlanPolicies = {
-  naming: NamingPolicy;
   checks: ChecksPolicy;
   tests: TestsPolicy;
   review: ReviewPolicy;
@@ -93,7 +88,6 @@ export type PrPlan = {
   checks: string[];
   tests: string[];
   ci_required: boolean;
-  naming_required: boolean;
   review_required: boolean;
   review_agent: ReviewAgent;
   review_model: string;
@@ -266,15 +260,6 @@ export function resolvePlan(
     }
   }
 
-  let isNamingRequired = policies.naming.always;
-  if (options.namingMode === "on") {
-    isNamingRequired = true;
-  } else if (options.namingMode === "off") {
-    isNamingRequired = false;
-  } else if (options.namingMode !== "inherit") {
-    throw new CliError("::error::naming_mode only supports inherit/on/off.", 64);
-  }
-
   if (options.effortOverride !== "inherit") {
     if (!["low", "medium", "high"].includes(options.effortOverride)) {
       throw new CliError("::error::review_effort only supports inherit/low/medium/high.", 64);
@@ -326,7 +311,6 @@ export function resolvePlan(
     checks,
     tests,
     ci_required: isCiRequired,
-    naming_required: isNamingRequired,
     review_required: isReviewRequired,
     review_agent: reviewAgent,
     review_model: reviewModel,
@@ -353,7 +337,6 @@ function expectRecord<T>(value: unknown, label: string): T {
 
 async function loadPolicies(policyDir: string): Promise<PlanPolicies> {
   const paths = {
-    naming: join(policyDir, "naming.json"),
     checks: join(policyDir, "checks.json"),
     tests: join(policyDir, "tests.json"),
     review: join(policyDir, "review.json"),
@@ -368,8 +351,7 @@ async function loadPolicies(policyDir: string): Promise<PlanPolicies> {
     }
   }
 
-  const [naming, checks, tests, review, triage, execution] = await Promise.all([
-    readJson(paths.naming),
+  const [checks, tests, review, triage, execution] = await Promise.all([
     readJson(paths.checks),
     readJson(paths.tests),
     readJson(paths.review),
@@ -377,7 +359,6 @@ async function loadPolicies(policyDir: string): Promise<PlanPolicies> {
     readJson(paths.execution),
   ]);
   return {
-    naming: expectRecord<NamingPolicy>(naming, "naming"),
     checks: expectRecord<ChecksPolicy>(checks, "checks"),
     tests: expectRecord<TestsPolicy>(tests, "tests"),
     review: expectRecord<ReviewPolicy>(review, "review"),
@@ -406,7 +387,7 @@ export async function readContextArgument(
   argument: string,
   loader: (path: string) => Promise<string> = (path) => readFile(path, "utf8")
 ): Promise<string> {
-  if (argument === "@pr-context-file") return loader("/tmp/pr-context.json");
+  if (argument === "@pr-context-file") return loader(join(tmpdir(), "pr-context.json"));
   if (argument.startsWith("@")) {
     throw new CliError("::error::Unsupported PR context input reference.", 65);
   }
@@ -417,24 +398,22 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length !== 7) {
     throw new CliError(
-      "Usage: resolve-pr-plan.ts <context-json> <naming-mode> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>",
+      "Usage: resolve-pr-plan.ts <context-json> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>",
       64
     );
   }
   const [
     contextJson,
-    namingMode,
     reviewMode,
     effortOverride,
     modelOverride,
     agentOverride,
     policyDir,
-  ] = args as [string, string, string, string, string, string, string];
+  ] = args as [string, string, string, string, string, string];
   const contextText = await readContextArgument(contextJson);
   const context = validateContext(parseJson(contextText, "::error::Invalid PR context format."));
   const policies = await loadPolicies(policyDir);
   const plan = resolvePlan(context, policies, {
-    namingMode,
     reviewMode,
     effortOverride,
     modelOverride,
@@ -445,7 +424,6 @@ async function main(): Promise<void> {
     await writeFile("/tmp/pr-plan.base.json", `${output}\n`, "utf8");
     await appendLines(process.env.GITHUB_OUTPUT, [
       `ci_required=${plan.ci_required}`,
-      `naming_required=${plan.naming_required}`,
       `review_required=${plan.review_required}`,
       `triage_required=${plan.triage_required}`,
       `triage_model=${plan.triage_model}`,

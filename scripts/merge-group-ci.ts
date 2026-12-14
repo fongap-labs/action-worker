@@ -1,4 +1,4 @@
-import { mergeGroupHeadRefPattern } from "./ci-scope-receipt.ts";
+import { parseManagedQueueHead } from "./ci-scope-receipt.ts";
 import { getGithubJson, getGithubJsonIfExists, getJsonString, isJsonRecord } from "./github-api.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
@@ -31,7 +31,7 @@ export function parseMergeGroupCiRequest(payload: unknown): MergeGroupCiRequest 
   const headSha = text(payload.head_sha);
   const baseSha = text(payload.merge_group_base_sha);
   const requestId = text(payload.request_id);
-  const targetBranch = mergeGroupHeadRefPattern.exec(headRef)?.[1] ?? "";
+  const targetBranch = parseManagedQueueHead(headRef)?.target_branch ?? "";
   if (
     !repositoryPattern.test(repository) ||
     repository.split("/").some((segment) => segment === "." || segment === "..")

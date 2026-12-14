@@ -159,7 +159,7 @@ export function buildReview(
   const gate = status === "success" ? "PASS" : "FAIL";
   const lines = [
     marker,
-    `## ${gateContract.status_contexts.pr_governance}`,
+    `## ${gateContract.branch_status_contexts.stable.pr_governance}`,
     "",
     `- Gate: **${gate}**`,
   ];

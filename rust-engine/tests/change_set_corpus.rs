@@ -68,5 +68,5 @@ fn changed_files_reports_the_same_statuses_as_a_real_git_diff() {
         assert!(json.contains("\"path\":\"deleted.txt\",\"status\":\"D\""));
         assert!(json.contains("\"path\":\"modified.txt\",\"status\":\"M\""));
     }
-    fs::remove_dir_all(&root).expect("temp dir must be removed");
+    let _ = fs::remove_dir_all(&root);
 }

@@ -24,6 +24,7 @@ import {
 } from "./github-api.ts";
 import { appendLines, CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
 import { inspectLegacyStateArchive } from "./verify-legacy-task-archive.ts";
+import { branchNameForRole, branchRoleOf, type BranchRole } from "./branch-publication-policy.ts";
 
 // Task state is carried between runs in a workflow artifact. The artifact name must identify one
 // (repository, project) pair exactly: replacing unsafe characters with "-" lets "a/b-c" + "d" and
@@ -37,7 +38,7 @@ export type TaskStateManifest = {
   repository: string;
   project: string;
   bootstrap_ref: string;
-  target_branch?: "dev";
+  target_branch?: string;
 };
 
 function requireText(value: string, label: string): void {
@@ -46,20 +47,22 @@ function requireText(value: string, label: string): void {
   }
 }
 
-export function taskStateBranch(branch: string): "main" | "dev" {
-  if (branch === "main" || branch === "dev") return branch;
+export function taskStateBranch(branch: string): BranchRole {
+  const role = branchRoleOf(branch);
+  if (role === "stable" || role === "development") return role;
   throw new CliError("Task state target branch is invalid.", 64);
 }
 
 export function taskStateArtifactName(
   repository: string,
   project: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): string {
   requireText(repository, "repository");
   requireText(project, "project");
   const digest = createHash("sha256").update(`${repository}\0${project}`, "utf8").digest("hex");
-  const prefix = taskStateBranch(targetBranch) === "main" ? "task-state" : "task-state-dev";
+  const role = taskStateBranch(targetBranch);
+  const prefix = role === "stable" ? "task-state" : `task-state-${branchNameForRole("development")}`;
   return `${prefix}-${digest.slice(0, 32)}`;
 }
 
@@ -67,16 +70,16 @@ export function buildTaskStateManifest(
   repository: string,
   project: string,
   bootstrapRef: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): TaskStateManifest {
   requireText(repository, "repository");
   requireText(project, "project");
-  const branch = taskStateBranch(targetBranch);
+  const role = taskStateBranch(targetBranch);
   return {
     repository,
     project,
     bootstrap_ref: bootstrapRef,
-    ...(branch === "dev" ? { target_branch: branch } : {}),
+    ...(role === "development" ? { target_branch: targetBranch } : {}),
   };
 }
 
@@ -85,9 +88,9 @@ export function taskStateManifestMatches(
   raw: string,
   repository: string,
   project: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): boolean {
-  const branch = taskStateBranch(targetBranch);
+  const role = taskStateBranch(targetBranch);
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -98,9 +101,9 @@ export function taskStateManifestMatches(
     isJsonRecord(value) &&
     value.repository === repository &&
     value.project === project &&
-    (branch === "main"
-      ? value.target_branch === undefined || value.target_branch === "main"
-      : value.target_branch === "dev")
+    (role === "stable"
+      ? value.target_branch === undefined || value.target_branch === branchNameForRole("stable")
+      : value.target_branch === branchNameForRole("development"))
   );
 }
 
@@ -109,7 +112,7 @@ export async function writeTaskStateManifest(
   repository: string,
   project: string,
   bootstrapRef: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Promise<void> {
   await mkdir(directory, { recursive: true });
   // A task may control the previous/current state tree. Never follow a
@@ -141,7 +144,7 @@ export async function verifyTaskStateDirectory(
   directory: string,
   repository: string,
   project: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Promise<boolean> {
   taskStateBranch(targetBranch);
   try {
@@ -185,7 +188,7 @@ function sealLabel(
   requireText(project, "project");
   const branch = taskStateBranch(targetBranch);
   const identity = [kind, repository, project];
-  if (branch === "dev") identity.push(branch);
+  if (branch === "development") identity.push(branchNameForRole("development"));
   return Buffer.from(identity.join("\0"), "utf8");
 }
 
@@ -195,7 +198,7 @@ export function sealBytes(
   repository: string,
   project: string,
   plain: Buffer,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Buffer {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -210,7 +213,7 @@ export function openBytes(
   repository: string,
   project: string,
   sealed: Buffer,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Buffer {
   const headerLength = sealMagic.length + 12 + 16;
   if (sealed.length < headerLength || !sealed.subarray(0, sealMagic.length).equals(sealMagic)) {
@@ -249,7 +252,7 @@ export async function sealStateDirectory(
   repository: string,
   project: string,
   outFile: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Promise<void> {
   await withTempDirectory(async (temp) => {
     const archive = join(temp, "state.tar.gz");
@@ -270,7 +273,7 @@ export async function openStateFile(
   project: string,
   directory: string,
   shouldValidateArchive = false,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Promise<void> {
   const plain = openBytes(
     key,
@@ -317,7 +320,7 @@ export async function trustedStateRuns(
     const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
     if (
       getJsonString(run, "path") === taskWorkflowPath &&
-      getJsonString(run, "head_branch") === "main" &&
+      getJsonString(run, "head_branch") === branchNameForRole("stable") &&
       getJsonString(run, "conclusion") === "success"
     ) {
       runIds.push(runId);
@@ -336,19 +339,20 @@ export type RestoreOptions = {
   controlRepository: string;
   download: (runId: number, name: string, destination: string) => Promise<void>;
   shouldValidateArchive?: boolean;
-  targetBranch?: "main" | "dev";
+  targetBranch?: string;
 };
 
 export async function restoreTaskState(options: RestoreOptions): Promise<string> {
   const { stateRoot, repository, project, isPrivate, key, reader, controlRepository } = options;
-  const targetBranch = taskStateBranch(options.targetBranch ?? "main");
+  const targetBranch = options.targetBranch ?? branchNameForRole("stable");
+  const branchRole = taskStateBranch(targetBranch);
   if (isPrivate && key === null) {
     return "No previous task state: a private task source needs AW_ARTIFACT_KEY.";
   }
   const candidate = join(stateRoot, "candidate");
   const opened = join(stateRoot, "opened");
   const names = [taskStateArtifactName(repository, project, targetBranch)];
-  if (!isPrivate && targetBranch === "main") {
+  if (!isPrivate && branchRole === "stable") {
     names.push(legacyTaskStateArtifactName(repository, project));
   }
 
@@ -432,7 +436,8 @@ export function taskLogView(
 
 async function main(): Promise<void> {
   const [command = "", ...args] = process.argv.slice(2);
-  const targetBranch = taskStateBranch(process.env.AW_TASK_TARGET_BRANCH ?? "main");
+  const targetBranch = process.env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable");
+  taskStateBranch(targetBranch);
   switch (command) {
     case "name": {
       const [repository = "", project = ""] = args;

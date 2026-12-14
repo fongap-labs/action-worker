@@ -115,7 +115,7 @@ fn rules() -> Vec<Rule> {
             r"task (?:has )?(?:expired|is stale)|stale (?:task|head|sha)|superseded (?:head|commit|task)|no longer current|outdated head sha"),
         make("source_test", Severity::Medium, Recoverability::DoNotRetry,
             "Fix the source or test failure and rerun the unchanged merge gate.",
-            r"AssertionError|\bnot ok \d|test(?:s)? failed|typecheck failed|typescript error|\berror TS\d+\b|lint failed|biome check failed|central-ci: phase=biome status=failed|engineering identifiers and comments must use English|contract assertion"),
+            r"AssertionError|\bnot ok \d|test(?:s)? failed|typecheck failed|typescript error|\berror TS\d+\b|lint failed|biome lint failed|central-ci: phase=biome status=failed"),
         make("api_rate_limit", Severity::Low, Recoverability::SafeRetry,
             "Retry within the task budget after the server-provided rate-limit delay.",
             r"\bHTTP\s*429\b|rate limit|secondary rate limit|abuse detection|retry-after"),

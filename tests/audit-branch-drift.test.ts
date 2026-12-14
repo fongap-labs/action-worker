@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 import { inspectBranchDrift, summarizeBranchDrift } from "../scripts/audit-branch-drift.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const repository = "fongap-labs/example";
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
 const main = "a".repeat(40);
 const dev = "b".repeat(40);
 const prefix = `repos/${repository}`;
@@ -14,13 +17,13 @@ function readerFor(ahead: number, behind: number, moved = false) {
   const reader = {
     async get(path: string): Promise<unknown> {
       paths.push(path);
-      if (path === `${prefix}/branches/main`) {
-        return { name: "main", commit: { sha: main } };
+      if (path === `${prefix}/branches/${stableBranch}`) {
+        return { name: stableBranch, commit: { sha: main } };
       }
-      if (path === `${prefix}/branches/dev`) {
+      if (path === `${prefix}/branches/${developmentBranch}`) {
         const repeated = paths.filter((item) => item === path).length > 1;
         return {
-          name: "dev",
+          name: developmentBranch,
           commit: { sha: moved && repeated ? "c".repeat(40) : ahead || behind ? dev : main },
         };
       }
@@ -39,8 +42,8 @@ function readerFor(ahead: number, behind: number, moved = false) {
 test("branch comparison pins both SHAs and reports direction without transfer", async () => {
   for (const [ahead, behind, state] of [
     [0, 0, "identical"],
-    [2, 0, "dev-ahead"],
-    [0, 3, "main-ahead"],
+    [2, 0, "development-ahead"],
+    [0, 3, "stable-ahead"],
     [2, 3, "diverged"],
   ] as const) {
     const { reader, paths } = readerFor(ahead, behind);

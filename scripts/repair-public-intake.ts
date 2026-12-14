@@ -3,11 +3,13 @@ import { GithubReader } from "./github-api.ts";
 import { admitRepairFinding, type RepairFinding } from "./repair-finding-admission.ts";
 import { resolveRepairIssue } from "./repair-issue-binding.ts";
 import { createScopedRepairLedgerStore } from "./repair-ledger-store.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { CliError, isMain } from "./runtime-command.ts";
 
 const CONTROL_REPOSITORY = "fongap-labs/action-worker";
-const TRUSTED_WORKFLOW_REF =
-  "fongap-labs/action-worker/.github/workflows/repair-public-intake.yml@refs/heads/main";
+function trustedWorkflowRef(): string {
+  return `${CONTROL_REPOSITORY}/.github/workflows/repair-public-intake.yml@refs/heads/${branchNameForRole("stable")}`;
+}
 const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 const SHA = /^[a-f0-9]{40}$/;
 const FINGERPRINT = /^[a-f0-9]{64}$/;
@@ -28,11 +30,11 @@ export function parsePublicRepairIntake(
 ): PublicRepairIntakeInput {
   if (
     env.GITHUB_REPOSITORY !== CONTROL_REPOSITORY ||
-    env.GITHUB_REF !== "refs/heads/main" ||
+    env.GITHUB_REF !== `refs/heads/${branchNameForRole("stable")}` ||
     env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
-    env.GITHUB_WORKFLOW_REF !== TRUSTED_WORKFLOW_REF
+    env.GITHUB_WORKFLOW_REF !== trustedWorkflowRef()
   ) {
-    throw new CliError("Public repair admission requires its trusted control-main workflow.", 77);
+    throw new CliError("Public repair admission requires its trusted stable-branch workflow.", 77);
   }
   const issue = env.AW_REPAIR_ISSUE_NUMBER ?? "";
   const run = env.AW_REPAIR_FAILURE_RUN_ID ?? "";

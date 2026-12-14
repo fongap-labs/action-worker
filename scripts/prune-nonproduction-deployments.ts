@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import {
   GithubReader,
   getJsonArray,
@@ -52,7 +53,7 @@ async function main(): Promise<void> {
   if (
     !token ||
     process.env.GITHUB_REPOSITORY !== repository ||
-    process.env.GITHUB_REF !== "refs/heads/main"
+    !isStableWorkflowRef()
   ) {
     throw new CliError("Deployment history pruning requires the trusted control main.", 77);
   }

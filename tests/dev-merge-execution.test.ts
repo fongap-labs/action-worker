@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { managedRepositoryRulesets } from "../scripts/apply-repository-settings.ts";
-import { devMergeQueueRule } from "../scripts/branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  devMergeQueueRule,
+} from "../scripts/branch-publication-policy.ts";
 import { isClosedDevProtection } from "../scripts/dev-bootstrap-authorization.ts";
 import {
   authorizeDevMerge,
@@ -15,6 +18,9 @@ import { GithubHttpError } from "../scripts/github-api.ts";
 import { completeQueuedMerge } from "../scripts/merge-queue-execution.ts";
 
 const policy: Record<string, unknown> = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+const betaBranch = branchNameForRole("beta");
 const repositoryPolicy = {
   ...(
     JSON.parse(readFileSync("policies/repository-access.json", "utf8")) as {
@@ -91,8 +97,8 @@ test("development protection requires strict independent status and no bypass", 
   const main = (policy as { rulesets: Array<Record<string, unknown>> }).rulesets[0]!;
   const dev = {
     ...main,
-    name: "Protect Dev Branch",
-    conditions: { ref_name: { exclude: [], include: ["refs/heads/dev"] } },
+    name: "Protect Development Branch",
+    conditions: { ref_name: { exclude: [], include: [`refs/heads/${developmentBranch}`] } },
     rules: [
       { type: "creation" },
       ...(main.rules as Array<Record<string, unknown>>).map((rule) =>
@@ -110,11 +116,17 @@ test("development protection requires strict independent status and no bypass", 
       ),
     ],
   };
-  assert.equal(protectedMergeRuleset(dev, "dev"), true);
-  assert.equal(protectedMergeRuleset(dev, "main"), false);
-  assert.equal(protectedMergeRuleset({ ...dev, bypass_actors: [{ actor_id: 1 }] }, "dev"), false);
+  assert.equal(protectedMergeRuleset(dev, developmentBranch), true);
+  assert.equal(protectedMergeRuleset(dev, stableBranch), false);
   assert.equal(
-    protectedMergeRuleset({ ...dev, rules: [...dev.rules, { type: "update" }] }, "dev"),
+    protectedMergeRuleset({ ...dev, bypass_actors: [{ actor_id: 1 }] }, developmentBranch),
+    false
+  );
+  assert.equal(
+    protectedMergeRuleset(
+      { ...dev, rules: [...dev.rules, { type: "update" }] },
+      developmentBranch
+    ),
     false
   );
 });
@@ -136,8 +148,8 @@ test("automatic dev policy follows explicit repository capabilities", () => {
     );
     assert.equal(
       protectedMergeRuleset(
-        selected.find((rule) => rule.name === "Protect Dev Branch"),
-        "dev",
+        selected.find((rule) => rule.name === "Protect Development Branch"),
+        developmentBranch,
         false,
         devMergeQueueRule(policy, repository, repositoryPolicy)
       ),
@@ -155,7 +167,7 @@ test("automatic dev policy follows explicit repository capabilities", () => {
       repositoryPolicy
     );
     assert.equal(
-      isClosedDevProtection(unready.find((rule) => rule.name === "Protect Dev Branch")),
+      isClosedDevProtection(unready.find((rule) => rule.name === "Protect Development Branch")),
       true
     );
   }
@@ -176,7 +188,7 @@ test("automatic dev policy follows explicit repository capabilities", () => {
     repositoryPolicy
   );
   assert.equal(
-    isClosedDevProtection(ungranted.find((rule) => rule.name === "Protect Dev Branch")),
+    isClosedDevProtection(ungranted.find((rule) => rule.name === "Protect Development Branch")),
     true
   );
   assert.equal(
@@ -190,14 +202,14 @@ test("automatic dev policy follows explicit repository capabilities", () => {
     true,
     repositoryPolicy
   );
-  const main = controller.find((rule) => rule.name === "Protect Main Branch");
-  const next = controller.find((rule) => rule.name === "Protect Next Branch");
-  assert.equal(protectedMergeRuleset(main, "main", true), true);
-  assert.equal(protectedMergeRuleset(main, "main"), false);
+  const main = controller.find((rule) => rule.name === "Protect Stable Branch");
+  const next = controller.find((rule) => rule.name === "Protect Beta Branch");
+  assert.equal(protectedMergeRuleset(main, stableBranch, true), true);
+  assert.equal(protectedMergeRuleset(main, stableBranch), false);
   assert.ok(next);
   assert.deepEqual(next.conditions.ref_name, {
     exclude: [],
-    include: ["refs/heads/next"],
+    include: [`refs/heads/${betaBranch}`],
   });
   assert.equal(next.enforcement, "active");
   const nextRules = next.rules as Array<{ type: string }>;
@@ -228,7 +240,7 @@ test("automatic dev policy follows explicit repository capabilities", () => {
       true,
       repositoryPolicy
     );
-    const selectedNext = selected.find((rule) => rule.name === "Protect Next Branch");
+    const selectedNext = selected.find((rule) => rule.name === "Protect Beta Branch");
     assert.ok(selectedNext);
     const nextCheck = (
       selectedNext.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
@@ -240,7 +252,7 @@ test("automatic dev policy follows explicit repository capabilities", () => {
       },
     ]);
     assert.equal(
-      isClosedDevProtection(selected.find((rule) => rule.name === "Protect Dev Branch")),
+      isClosedDevProtection(selected.find((rule) => rule.name === "Protect Development Branch")),
       true
     );
     assert.equal(
@@ -294,10 +306,10 @@ test("merge queue requires an explicit repository capability and retains native 
     true,
     repositoryPolicy
   );
-  const dev = rules.find((rule) => rule.name === "Protect Dev Branch");
+  const dev = rules.find((rule) => rule.name === "Protect Development Branch");
   assert.ok(queue);
-  assert.equal(protectedMergeRuleset(dev, "dev", false, queue), true);
-  assert.equal(protectedMergeRuleset(dev, "dev"), false);
+  assert.equal(protectedMergeRuleset(dev, developmentBranch, false, queue), true);
+  assert.equal(protectedMergeRuleset(dev, developmentBranch), false);
   // The shared merge-queue capability also enrolls an enabled dev branch.
   assert.ok(devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy));
   assert.equal(

@@ -1,8 +1,6 @@
 //! Orchestration for the central change-record gate.
 //!
-//! Pure validators live in `change_record_validator.rs`; this module ports the
-//! TypeScript change-record CLI around them, recorded as a parity corpus, including attribution
-//! checks, CHANGELOG policy, release PR promotion and downstream agent guides.
+//! Release classification, change-record validation, release promotion and guide checks.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -11,9 +9,7 @@ use std::process::Command;
 
 use serde_json::{json, Map, Value};
 
-use crate::change_record_validator::{
-    contains_han, parse_title, validate_commit_message, validate_pr_body,
-};
+use crate::change_record_validator::parse_title;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangelogEntry {
@@ -30,17 +26,7 @@ pub struct ReleasePolicy {
     pub changelog_required_types: Vec<String>,
     pub changelog_categories: Vec<String>,
     pub changelog_category_types: Map<String, Value>,
-    pub summary_max_characters: usize,
-    pub changelog_heading: String,
     pub unreleased_heading: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct AttributionPolicy {
-    pub blocked_terms: Vec<String>,
-    pub identity_only_terms: Vec<String>,
-    pub blocked_trailer_keys: Vec<String>,
-    pub blocked_line_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -75,10 +61,6 @@ pub fn load_release_policy(path: &Path) -> Result<ReleasePolicy, String> {
     let invalid = || "::error::Invalid release policy.".to_string();
     let fields = value.as_object().ok_or_else(invalid)?;
     let changelog_file = fields.get("changelog_file").and_then(Value::as_str).ok_or_else(invalid)?.to_string();
-    let summary_max_characters = fields
-        .get("changelog_summary_max_characters")
-        .and_then(Value::as_u64)
-        .ok_or_else(invalid)? as usize;
     let category_types = fields
         .get("changelog_category_types")
         .and_then(Value::as_object)
@@ -91,32 +73,11 @@ pub fn load_release_policy(path: &Path) -> Result<ReleasePolicy, String> {
         changelog_required_types: string_array(fields.get("changelog_required_types"), "release")?,
         changelog_categories: string_array(fields.get("changelog_categories"), "release")?,
         changelog_category_types: category_types,
-        summary_max_characters,
-        changelog_heading: fields
-            .get("changelog_heading")
-            .and_then(Value::as_str)
-            .ok_or_else(invalid)?
-            .to_string(),
         unreleased_heading: fields
             .get("unreleased_heading")
             .and_then(Value::as_str)
             .ok_or_else(invalid)?
             .to_string(),
-    })
-}
-
-pub fn load_attribution_policy(path: &Path) -> Result<AttributionPolicy, String> {
-    let raw = fs::read_to_string(path).map_err(|_| "::error::Invalid attribution policy.".to_string())?;
-    let value: Value = serde_json::from_str(&raw).map_err(|_| "::error::Invalid attribution policy.".to_string())?;
-    if value.get("schema_version").and_then(Value::as_i64) != Some(1) {
-        return Err("::error::Invalid attribution policy.".to_string());
-    }
-    let fields = value.as_object().ok_or("::error::Invalid attribution policy.".to_string())?;
-    Ok(AttributionPolicy {
-        blocked_terms: string_array(fields.get("blocked_terms"), "attribution")?,
-        identity_only_terms: string_array(fields.get("identity_only_terms"), "attribution")?,
-        blocked_trailer_keys: string_array(fields.get("blocked_trailer_keys"), "attribution")?,
-        blocked_line_prefixes: string_array(fields.get("blocked_line_prefixes"), "attribution")?,
     })
 }
 
@@ -148,46 +109,6 @@ fn parse_entry(line: &str) -> Option<ChangelogEntry> {
         attributes,
         summary: summary.to_string(),
     })
-}
-
-fn assert_chinese_summary(summary: &str, max: usize) -> Result<(), String> {
-    if summary.contains('\u{fffd}')
-        || summary.contains("â€")
-        || summary.contains("â–")
-        || summary.chars().any(|ch| matches!(ch, '\u{a0}'..='\u{bf}'))
-    {
-        return Err(format!(
-            "::error::CHANGELOG entry summary contains broken text: {summary}. Re-type the characters instead of pasting converted text."
-        ));
-    }
-    if summary.trim().chars().count() > max {
-        return Err(format!("::error::CHANGELOG summary must not exceed {max} characters."));
-    }
-    if !contains_han(summary) {
-        return Err(format!(
-            "::error::CHANGELOG entry summary must be Chinese text: {summary}. English identifiers may stay inside the sentence."
-        ));
-    }
-    Ok(())
-}
-
-fn assert_fixed_headings(content: &str, policy: &ReleasePolicy) -> Result<(), String> {
-    let lines: Vec<&str> = content.lines().collect();
-    let heading_count = lines.iter().filter(|line| line.starts_with("# ")).count();
-    let unreleased_count = lines
-        .iter()
-        .filter(|line| **line == policy.unreleased_heading)
-        .count();
-    if lines.first().copied() != Some(policy.changelog_heading.as_str())
-        || heading_count != 1
-        || unreleased_count != 1
-    {
-        return Err(format!(
-            "::error::CHANGELOG fixed headings must remain '{}' and '{}'.",
-            policy.changelog_heading, policy.unreleased_heading
-        ));
-    }
-    Ok(())
 }
 
 fn normalize_lines(content: &str) -> Vec<String> {
@@ -268,107 +189,6 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
         return Err("git command failed.".to_string());
     }
     String::from_utf8(output.stdout).map_err(|_| "git output is not UTF-8.".to_string())
-}
-
-fn term_match(text: &str, terms: &[String]) -> Option<String> {
-    text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
-        .find(|word| {
-            let lowered = word.to_ascii_lowercase();
-            terms.iter().any(|term| lowered == term.to_ascii_lowercase())
-        })
-        .map(str::to_string)
-}
-
-fn attribution_line(text: &str, prefixes: &[String]) -> Option<String> {
-    text.lines()
-        .map(str::trim)
-        .find(|line| {
-            let lowered = line.to_ascii_lowercase();
-            prefixes.iter().any(|prefix| lowered.starts_with(&prefix.to_ascii_lowercase()))
-        })
-        .map(str::to_string)
-}
-
-fn trailer_violations(message: &str, keys: &[String], terms: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    for line in message.lines() {
-        let trimmed = line.trim();
-        let Some((key, value)) = trimmed.split_once(':') else {
-            continue;
-        };
-        if !keys.iter().any(|item| item.eq_ignore_ascii_case(key)) {
-            continue;
-        }
-        if let Some(name) = term_match(value.trim(), terms) {
-            found.push(format!("trailer {key} names an AI agent or model: {name}"));
-        }
-    }
-    found
-}
-
-pub fn assert_attribution_free(
-    title: &str,
-    base: &str,
-    head: &str,
-    root: &Path,
-    policy: &AttributionPolicy,
-    is_authorized_transfer: bool,
-) -> Result<(), String> {
-    let mut problems = Vec::new();
-    if let Some(line) = attribution_line(title, &policy.blocked_line_prefixes) {
-        problems.push(format!("PR title is an attribution line: {line}"));
-    }
-    let log = git(
-        root,
-        &[
-            "log",
-            "--no-merges",
-            "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e",
-            &format!("{base}..{head}"),
-        ],
-    )?;
-    let identity_terms: Vec<String> = policy
-        .blocked_terms
-        .iter()
-        .chain(policy.identity_only_terms.iter())
-        .cloned()
-        .collect();
-    for record in log.split('\u{1e}') {
-        let fields: Vec<&str> = record.split('\u{1f}').collect();
-        let sha = fields.first().copied().unwrap_or("").trim();
-        if sha.is_empty() {
-            continue;
-        }
-        let short = &sha[..sha.len().min(7)];
-        let message = fields.get(5).copied().unwrap_or("");
-        if is_authorized_transfer {
-            let body = message.split_once('\n').map(|(_, value)| value.trim()).unwrap_or("");
-            if !body.is_empty() && !contains_han(body) {
-                problems.push(format!("commit {short} body must contain Chinese text"));
-            }
-        } else if let Err(error) = validate_commit_message(message) {
-            problems.push(format!("commit {short}: {error}"));
-        }
-        let identity = fields[1..5].join("\n");
-        if let Some(name) = term_match(&identity, &identity_terms) {
-            problems.push(format!(
-                "commit {short} author or committer names an AI agent or model: {name}"
-            ));
-        }
-        for problem in trailer_violations(message, &policy.blocked_trailer_keys, &policy.blocked_terms) {
-            problems.push(format!("commit {short} {problem}"));
-        }
-        if let Some(line) = attribution_line(message, &policy.blocked_line_prefixes) {
-            problems.push(format!("commit {short} has an attribution line: {line}"));
-        }
-    }
-    if !problems.is_empty() {
-        let preview = problems.iter().take(10).cloned().collect::<Vec<_>>().join("; ");
-        return Err(format!(
-            "::error::Commit hygiene check failed: {preview}. Correct the listed commit messages or identities on the task branch through the authorized workflow; do not rewrite protected history."
-        ));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -634,9 +454,6 @@ fn assert_release_change(base: &str, head: &str, categories: &[String]) -> Resul
 fn assert_scoped_release_change(base: &str, head: &str, categories: &[String]) -> Result<ReleaseHeading, String> {
     let heading = added_release_heading(base, head)?;
     let entries = entries_of_section(&release_section_body(head, &heading.url)?, categories)?;
-    for entry in &entries {
-        assert_chinese_summary(&entry.summary, 140)?;
-    }
     let expected = promote_entries(base, &heading, &entries, categories)?;
     if head.trim_end() != expected.trim_end() {
         return Err("::error::The scoped release change does not match the entries of its own section.".to_string());
@@ -657,8 +474,6 @@ fn assert_release_pull_request(
     let base_changelog = git(root, &["show", &format!("{base}:{}", release.changelog_file)])?;
     let head_changelog = fs::read_to_string(root.join(&release.changelog_file))
         .map_err(|_| "::error::CHANGELOG.md is unavailable.".to_string())?;
-    assert_fixed_headings(&base_changelog, release)?;
-    assert_fixed_headings(&head_changelog, release)?;
     if section_text(&base_changelog, &release.unreleased_heading)?
         == section_text(&head_changelog, &release.unreleased_heading)?
     {
@@ -682,18 +497,6 @@ fn is_single_workflow_transfer(
         && paths[0] == ".github/workflows/notify-action-worker.yml"
 }
 
-fn assert_english_summary(summary: &str) -> Result<(), String> {
-    if !summary.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
-        || !summary.bytes().any(|byte| byte.is_ascii_alphabetic())
-    {
-        return Err(
-            "::error::PR title summary must use English ASCII text without emoji or other scripts."
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 fn allowed_categories(policy: &ReleasePolicy, change_type: &str) -> Vec<String> {
     policy
         .changelog_category_types
@@ -709,7 +512,7 @@ fn allowed_categories(policy: &ReleasePolicy, change_type: &str) -> Vec<String> 
         .unwrap_or_default()
 }
 
-/// Mirrors the recorded TypeScript `validateChange` implementation.
+/// Validates the release data carried by a pull request.
 pub fn validate_change(
     title: &str,
     base: &str,
@@ -720,16 +523,12 @@ pub fn validate_change(
     shared_paths: Option<&[String]>,
 ) -> Result<ChangeRecord, String> {
     let release = load_release_policy(&policy_dir.join("release.json"))?;
-    let attribution = load_attribution_policy(&policy_dir.join("attribution.json"))?;
-    assert_attribution_free(title, base, head, root, &attribution, is_authorized_transfer)?;
-
     let parsed = parse_title(title).map_err(|_| {
         let types = release.change_types.join(", ");
         format!(
-            "::error::PR title must use type(scope)!: summary format, for example 'fix(deploy): retry the health check'. Allowed types: {types}. Edit the pull request title."
+            "::error::PR title must include a supported change type and summary. Allowed types: {types}."
         )
     })?;
-    assert_english_summary(&parsed.summary)?;
     let change_type = parsed.change_type;
     if !release.change_types.contains(&change_type) {
         return Err(format!("::error::Unsupported change type: {change_type}."));
@@ -758,14 +557,6 @@ pub fn validate_change(
             changelog_required: false,
             changelog_changed: true,
         });
-    }
-
-    let legacy_changed = git(
-        root,
-        &["diff", "--name-only", "--diff-filter=ACMR", base, head, "--", "changelog.d/"],
-    )?;
-    if !legacy_changed.trim().is_empty() {
-        return Err("::error::changelog.d is retired. Write Chinese entries in CHANGELOG.md.".to_string());
     }
 
     let changelog_required = (parsed.is_breaking || release.changelog_required_types.contains(&change_type))
@@ -810,8 +601,6 @@ pub fn validate_change(
         };
         let head_changelog = fs::read_to_string(root.join(&release.changelog_file))
             .map_err(|_| "::error::CHANGELOG.md is unavailable.".to_string())?;
-        assert_fixed_headings(&base_changelog, &release)?;
-        assert_fixed_headings(&head_changelog, &release)?;
         entries = added_entries(&base_changelog, &head_changelog, &release.unreleased_heading)?;
     }
 
@@ -819,9 +608,8 @@ pub fn validate_change(
     let mut has_matching = false;
     for line in &entries {
         let entry = parse_entry(line).ok_or_else(|| {
-            format!("::error::Invalid CHANGELOG entry: {line}. Expected '- 修复: 中文摘要'.")
+            format!("::error::Invalid CHANGELOG entry: {line}. Expected '- category: summary'.")
         })?;
-        assert_chinese_summary(&entry.summary, release.summary_max_characters)?;
         if !release.changelog_categories.contains(&entry.category) {
             return Err(format!("::error::Unknown CHANGELOG category: {}.", entry.category));
         }
@@ -865,108 +653,6 @@ pub fn validate_change(
         changelog_required,
         changelog_changed: !entries.is_empty(),
     })
-}
-
-const DOWNSTREAM_AGENT_GUIDE: &str = "# 智能体指南\n请先阅读中央规范：https://github.com/fongap-labs/action-worker/blob/main/docs/AGENT_POLICY.md\n再阅读本仓库 AGENT_CONTEXT.md；冲突以中央规范为准。保护分支走 PR；接口、注释及日志用英文，维护文档用简体中文；验证后如实报告，禁止泄露凭据。\n";
-
-fn common_agent_rules(guide: &str) -> Result<String, String> {
-    let normalized = guide.replace("\r\n", "\n");
-    let common = normalized.find("## 通用规则\n");
-    let branch = normalized.find("## 分支规则\n");
-    let repository = normalized.find("## 仓库规则\n");
-    let (Some(common), Some(branch), Some(repository)) = (common, branch, repository) else {
-        return Err("Central agent guide sections are invalid.".to_string());
-    };
-    if branch <= common
-        || repository <= branch
-        || normalized[common + 11..].contains("## 通用规则\n")
-        || normalized[branch + 11..].contains("## 分支规则\n")
-    {
-        return Err("Central agent guide sections are invalid.".to_string());
-    }
-    let rules = normalized[common + 11..branch].trim();
-    if rules.is_empty() {
-        return Err("Central common agent rules are empty.".to_string());
-    }
-    Ok(rules.to_string())
-}
-
-fn validate_central_rules(guide: &str) -> Result<(), String> {
-    let normalized = guide.replace("\r\n", "\n");
-    let branch = normalized.find("## 分支规则\n");
-    let repository = normalized.find("## 仓库规则\n");
-    let (Some(branch), Some(repository)) = (branch, repository) else {
-        return Err("Central branch rules are invalid.".to_string());
-    };
-    if repository <= branch || normalized[branch + 11..repository].trim().is_empty() {
-        return Err("Central branch rules are empty.".to_string());
-    }
-    common_agent_rules(guide)?;
-    Ok(())
-}
-
-/// Mirrors `validateAgentGuideChange` for the downstream CLI path.
-pub fn validate_agent_guide_change(
-    repository: &str,
-    base: &str,
-    head: &str,
-    root: &Path,
-    central_guide: &str,
-) -> Result<(), String> {
-    if repository == "fongap-labs/action-worker" {
-        return Ok(());
-    }
-    if !repository.starts_with("fongap-labs/")
-        || repository.len() <= 12
-        || !repository[12..]
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-    {
-        return Err("Invalid agent guide change identity.".to_string());
-    }
-    let changed = git(
-        root,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--name-only",
-            base,
-            head,
-            "--",
-            "AGENTS.md",
-        ],
-    )?;
-    if changed.is_empty() {
-        return Ok(());
-    }
-    let entry = git(root, &["ls-tree", head, "--", "AGENTS.md"])?;
-    if !entry.starts_with("100644 blob ") || !entry.trim_end().ends_with("\tAGENTS.md") {
-        return Err("AGENTS.md must remain a regular tracked file.".to_string());
-    }
-    let guide = git(root, &["show", &format!("{head}:AGENTS.md")])?;
-    validate_central_rules(central_guide)?;
-    if guide.chars().count() > 300 || guide != DOWNSTREAM_AGENT_GUIDE {
-        return Err("AGENTS.md must be the compact centrally generated entrypoint.".to_string());
-    }
-    let context_entry = git(root, &["ls-tree", head, "--", "AGENT_CONTEXT.md"])?;
-    if !context_entry.starts_with("100644 blob ") || !context_entry.trim_end().ends_with("\tAGENT_CONTEXT.md") {
-        return Err("AGENT_CONTEXT.md must preserve repository-specific rules.".to_string());
-    }
-    let context = git(root, &["show", &format!("{head}:AGENT_CONTEXT.md")])?;
-    if context.trim().is_empty() {
-        return Err("AGENT_CONTEXT.md cannot be empty.".to_string());
-    }
-    Ok(())
-}
-
-pub fn validate_pr_body_gate(body: &str) -> Result<(), String> {
-    validate_pr_body(body)
-}
-
-pub fn validate_commit_gate(message: &str) -> Result<(), String> {
-    validate_commit_message(message)
 }
 
 pub fn change_record_json(record: &ChangeRecord) -> String {

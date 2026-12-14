@@ -1,5 +1,11 @@
 {
   "schema_version": 1,
+  "branch_roles": {
+    "stable": "main",
+    "development": "dev",
+    "beta": "next",
+    "legacy_prefix": "legacy/"
+  },
   "dev_merge_mode": "automatic",
   "merge_queue": {
     "parameters": {
@@ -15,14 +21,15 @@
   "reserved_branch_rulesets": [],
   "rulesets": [
     {
-      "name": "Protect Main Branch",
+      "name": "Protect Stable Branch",
+      "branch_role": "stable",
       "target": "branch",
       "enforcement": "active",
       "bypass_actors": [],
       "conditions": {
         "ref_name": {
           "exclude": [],
-          "include": ["refs/heads/main"]
+          "include": []
         }
       },
       "rules": [
@@ -91,14 +98,15 @@
       ]
     },
     {
-      "name": "Protect Dev Branch",
+      "name": "Protect Development Branch",
+      "branch_role": "development",
       "target": "branch",
       "enforcement": "active",
       "bypass_actors": [],
       "conditions": {
         "ref_name": {
           "exclude": [],
-          "include": ["refs/heads/dev"]
+          "include": []
         }
       },
       "rules": [
@@ -117,14 +125,15 @@
       ]
     },
     {
-      "name": "Protect Next Branch",
+      "name": "Protect Beta Branch",
+      "branch_role": "beta",
       "target": "branch",
       "enforcement": "active",
       "bypass_actors": [],
       "conditions": {
         "ref_name": {
           "exclude": [],
-          "include": ["refs/heads/next"]
+          "include": []
         }
       },
       "rules": [

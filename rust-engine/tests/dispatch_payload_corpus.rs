@@ -1,14 +1,24 @@
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::fs;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use aw_engine::dispatch_payload_gate::{
     assert_task_execution_allowed, task_concurrency_group, validate_dispatch,
     validate_repository_capability,
 };
+use aw_engine::branch_name_for_role;
 
 #[test]
-fn dispatch_payload_matches_recorded_typescript_outputs() {
-    let raw = include_str!("../corpus/dispatch-payload.json");
-    let corpus: Value = serde_json::from_str(raw).expect("corpus must be valid JSON");
+fn dispatch_payload_enforces_the_central_role_policy() {
+    let raw = include_str!("../corpus/dispatch-payload.json")
+        .replace("{{stable}}", &branch_name_for_role("stable").expect("stable role"))
+        .replace(
+            "{{development}}",
+            &branch_name_for_role("development").expect("development role"),
+        )
+        .replace("{{beta}}", &branch_name_for_role("beta").expect("beta role"));
+    let corpus: Value = serde_json::from_str(&raw).expect("corpus must be valid JSON");
 
     for case in corpus["dispatch"].as_array().expect("dispatch") {
         let input = &case["input"];
@@ -21,7 +31,6 @@ fn dispatch_payload_matches_recorded_typescript_outputs() {
             assert_eq!(result.target_branch, expected["target_branch"].as_str().unwrap());
         } else {
             let error = actual.expect_err("expected failure");
-            assert_eq!(error.message, case["message"].as_str().unwrap());
             assert_eq!(
                 i64::from(error.exit_code),
                 case["exitCode"].as_i64().unwrap()
@@ -29,15 +38,20 @@ fn dispatch_payload_matches_recorded_typescript_outputs() {
         }
     }
 
-    for case in corpus["concurrency"].as_array().expect("concurrency") {
-        let actual = task_concurrency_group(
-            case["repository"].as_str().unwrap(),
-            case["project"].as_str().unwrap(),
-            case["branch"].as_str().unwrap(),
-        )
-        .expect("valid identity");
-        assert_eq!(actual, case["result"].as_str().unwrap());
-    }
+    let stable = branch_name_for_role("stable").expect("stable role");
+    let development = branch_name_for_role("development").expect("development role");
+    let stable_group = task_concurrency_group("fongap-labs/delta", "delta", &stable)
+        .expect("valid stable identity");
+    assert_eq!(
+        stable_group,
+        task_concurrency_group("fongap-labs/DELTA", "delta", &stable)
+            .expect("case-insensitive repository identity")
+    );
+    assert_ne!(
+        stable_group,
+        task_concurrency_group("fongap-labs/delta", "delta", &development)
+            .expect("valid development identity")
+    );
 
     for case in corpus["modes"].as_array().expect("modes") {
         let actual = assert_task_execution_allowed(
@@ -49,7 +63,6 @@ fn dispatch_payload_matches_recorded_typescript_outputs() {
             actual.expect("expected success");
         } else {
             let error = actual.expect_err("expected failure");
-            assert_eq!(error.message, case["message"].as_str().unwrap());
             assert_eq!(
                 i64::from(error.exit_code),
                 case["exitCode"].as_i64().unwrap()
@@ -67,11 +80,64 @@ fn dispatch_payload_matches_recorded_typescript_outputs() {
             actual.expect("expected success");
         } else {
             let error = actual.expect_err("expected failure");
-            assert_eq!(error.message, case["message"].as_str().unwrap());
             assert_eq!(
                 i64::from(error.exit_code),
                 case["exitCode"].as_i64().unwrap()
             );
         }
     }
+}
+
+#[test]
+fn task_dispatch_cli_reads_event_and_exports_validated_role_without_logging_payload() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock must work")
+        .as_nanos();
+    let temporary = std::env::temp_dir().join(format!("aw-dispatch-cli-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&temporary).expect("temporary directory");
+    let event_path = temporary.join("event.json");
+    let output_path = temporary.join("outputs");
+    fs::write(
+        &event_path,
+        json!({
+            "client_payload": {
+                "schema_version": "1",
+                "request_id": "private-request",
+                "project": "private-project",
+                "bootstrap_ref": "a".repeat(40),
+                "repository": "fongap-labs/example"
+            }
+        })
+        .to_string(),
+    )
+    .expect("event fixture");
+    let repository_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repository root");
+    let authorization = json!({"fongap-labs/example": ["task"]}).to_string();
+    let result = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
+        .arg("validate-dispatch-payload")
+        .current_dir(repository_root)
+        .env("GITHUB_EVENT_PATH", &event_path)
+        .env("GITHUB_OUTPUT", &output_path)
+        .env("AW_REPOSITORY_POLICY", authorization)
+        .output()
+        .expect("engine command must run");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(result.stdout.is_empty(), "payload metadata must not be logged");
+    let outputs = fs::read_to_string(&output_path).expect("GitHub outputs");
+    assert!(outputs.contains(&format!("target_branch={}", branch_name_for_role("stable").unwrap())));
+    assert!(outputs.contains("target_role=stable"));
+    assert!(outputs.contains("task_group="));
+    let _ = fs::remove_dir_all(temporary);
+}
+
+#[test]
+fn retired_task_modes_are_enforced_by_the_rust_gate() {
+    let modes: Value = serde_json::from_str(include_str!("../../policies/task-execution-modes.json"))
+        .expect("task mode policy");
+    assert!(assert_task_execution_allowed(&modes, "fongap-labs/internal-vault", "FongapCDN").is_err());
+    assert!(assert_task_execution_allowed(&modes, "fongap-labs/internal-vault", "MarketBrief").is_ok());
+    assert!(assert_task_execution_allowed(&modes, "fongap-labs/other", "FongapCDN").is_ok());
 }

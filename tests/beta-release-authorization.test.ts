@@ -9,10 +9,14 @@ import {
   readBetaReleasePolicy,
   verifyBetaReleaseSource,
 } from "../scripts/beta-release-authorization.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const repository = "fongap-labs/example";
 const control = "fongap-labs/action-worker";
-const grants = { [repository]: ["pr", "dev", "release-source", "release-target"] };
+const grants = { [repository]: ["pr", "release-source", "release-target"] };
+const stableBranch = branchNameForRole("stable");
+const betaBranch = branchNameForRole("beta");
+const developmentBranch = branchNameForRole("development");
 
 test("Beta publication uses existing grants; closed policy denies before source reads", async () => {
   assert.equal(betaReleaseEnabled(readBetaReleasePolicy(), repository, grants, control), true);
@@ -20,7 +24,7 @@ test("Beta publication uses existing grants; closed policy denies before source 
   const disabled = "fongap-labs/external-vault";
   const disabledGrants = { [disabled]: ["pr", "release-source", "release-target"] };
   assert.equal(
-    betaReleaseEnabled(readBetaReleasePolicy(), disabled, disabledGrants, control),
+    betaReleaseEnabled(closed, disabled, disabledGrants, control),
     false
   );
   assert.equal(
@@ -49,7 +53,7 @@ test("Beta publication uses existing grants; closed policy denies before source 
 test("Beta producer must be the exact completed central manual build", () => {
   const request = {
     source_repository: repository,
-    source_branch: "dev",
+    source_branch: betaBranch,
     artifact_repository: control,
     artifact_run_id: 123,
     request_id: "release-build-123-1",
@@ -59,14 +63,14 @@ test("Beta producer must be the exact completed central manual build", () => {
     repository: { full_name: control },
     path: ".github/workflows/release-app.yml",
     event: "workflow_dispatch",
-    head_branch: "main",
+    head_branch: stableBranch,
     status: "completed",
     conclusion: "success",
     run_attempt: 1,
   };
   assert.doesNotThrow(() => assertBetaProducer(request, run, control));
   for (const invalid of [
-    { head_branch: "dev" },
+    { head_branch: developmentBranch },
     { run_attempt: 2 },
     { path: ".github/workflows/ci.yml" },
     { event: "repository_dispatch" },
@@ -100,7 +104,7 @@ test("Beta preparation derives candidates from existing grants without enabling 
   assert.equal(betaReleaseEnabled(closed, repository, grants, control), false);
   assert.equal(protectsFormalTags(formalTagProtection(prepare, repository, grants, control)), true);
   assert.equal(formalTagProtection(closed, repository, grants, control), undefined);
-  const sourceOnly = { [repository]: ["pr", "dev", "release-source"] };
+  const sourceOnly = { [repository]: ["pr", "release-source"] };
   assert.equal(betaReleaseEnabled(automatic, repository, sourceOnly, control), false);
   const target = "fongap-labs/release-vault";
   const routed = { ...sourceOnly, [target]: grants[repository] };

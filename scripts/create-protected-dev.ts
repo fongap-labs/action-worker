@@ -8,6 +8,8 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
 type Reader = { get(path: string): Promise<unknown> };
@@ -33,9 +35,10 @@ export function devRulesetSnapshot(value: unknown) {
 /** Use the same reviewed GitHub App identity already trusted by the main status gate. */
 export function bootstrapIntegrationId(): number {
   const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
+  const stableBranch = branchNameForRole("stable", policy);
   const main =
     isJsonRecord(policy) && Array.isArray(policy.rulesets)
-      ? policy.rulesets.find((rule) => getJsonString(rule, "name") === "Protect Main Branch")
+      ? policy.rulesets.find((rule) => isJsonRecord(rule) && rule.branch_role === "stable")
       : undefined;
   const check =
     isJsonRecord(main) && Array.isArray(main.rules)
@@ -45,8 +48,9 @@ export function bootstrapIntegrationId(): number {
     isJsonRecord(check) && isJsonRecord(check.parameters)
       ? check.parameters.required_status_checks
       : undefined;
+  const stableGate = gateContextsForBranch(loadGateContract(), stableBranch).merge_validation;
   const gate = Array.isArray(checks)
-    ? checks.filter((item) => getJsonString(item, "context") === "validate-merge")
+    ? checks.filter((item) => getJsonString(item, "context") === stableGate)
     : [];
   const id = getJsonNumber(gate[0], "integration_id");
   if (gate.length !== 1 || !Number.isSafeInteger(id) || id < 1) {
@@ -72,16 +76,18 @@ export async function createProtectedDevBranch(
     throw new CliError("Invalid protected dev creation request.", 65);
   }
   const prefix = `repos/${repository}`;
+  const stableBranch = branchNameForRole("stable");
+  const developmentBranch = branchNameForRole("development");
   const rulesPath = `${prefix}/rulesets`;
   const listPath = `${rulesPath}?includes_parents=false&per_page=100`;
   const detailPath = (id: number) => `${rulesPath}/${id}?includes_parents=false`;
   const branchPath = (branch: string) => `${prefix}/branches/${branch}`;
   const assertSource = async () => {
-    const main = await reader.get(branchPath("main"));
-    const dev = await getGithubJsonIfExists(branchPath("dev"), (path) => reader.get(path));
-    if (!isJsonRecord(main) || getJsonString(main.commit, "sha") !== sha || dev !== undefined) {
+    const stable = await reader.get(branchPath(stableBranch));
+    const development = await getGithubJsonIfExists(branchPath(developmentBranch), (path) => reader.get(path));
+    if (!isJsonRecord(stable) || getJsonString(stable.commit, "sha") !== sha || development !== undefined) {
       throw new CliError(
-        "Locked main SHA changed or dev already exists; no ref write allowed.",
+        "Locked stable SHA changed or development branch already exists; no ref write allowed.",
         75
       );
     }
@@ -90,7 +96,7 @@ export async function createProtectedDevBranch(
   await assertSource();
   const rules = await reader.get(listPath);
   if (!Array.isArray(rules)) throw new CliError("Managed rulesets unavailable.", 75);
-  const closedRules = rules.filter((rule) => getJsonString(rule, "name") === "Protect Dev Branch");
+  const closedRules = rules.filter((rule) => getJsonString(rule, "name") === "Protect Development Branch");
   const id = getJsonNumber(closedRules[0], "id");
   if (
     closedRules.length !== 1 ||
@@ -158,12 +164,12 @@ export async function createProtectedDevBranch(
       throw new CliError("Scoped creation protection changed; no ref write allowed.", 75);
     }
     await assertSource();
-    await createRef("POST", `${prefix}/git/refs`, { ref: "refs/heads/dev", sha });
+    await createRef("POST", `${prefix}/git/refs`, { ref: `refs/heads/${developmentBranch}`, sha });
   } finally {
     await restoreProtection();
   }
 
-  const dev = await reader.get(branchPath("dev"));
+  const dev = await reader.get(branchPath(developmentBranch));
   if (
     !isJsonRecord(dev) ||
     getJsonString(dev.commit, "sha") !== sha ||
@@ -216,19 +222,21 @@ export async function createCompensatedDevBranch(
     throw new CliError("Invalid compensated dev creation request.", 65);
   }
   const prefix = `repos/${repository}`;
+  const stableBranch = branchNameForRole("stable");
+  const developmentBranch = branchNameForRole("development");
   const assertSnapshot = async (isCreated: boolean) => {
     const repo = await reader.get(prefix);
     if (
       !isJsonRecord(repo) ||
       repo.full_name !== repository ||
       repo.private !== true ||
-      repo.default_branch !== "main" ||
+      repo.default_branch !== stableBranch ||
       (await readClosedDevProtection(reader, repository, true)) !== "compensating"
     ) {
       throw new CliError("Private development protection capability changed.", 75);
     }
-    const main = await reader.get(`${prefix}/branches/main`);
-    const dev = await getGithubJsonIfExists(`${prefix}/branches/dev`, (path) => reader.get(path));
+    const main = await reader.get(`${prefix}/branches/${stableBranch}`);
+    const dev = await getGithubJsonIfExists(`${prefix}/branches/${developmentBranch}`, (path) => reader.get(path));
     if (
       !isJsonRecord(main) ||
       getJsonString(main.commit, "sha") !== sha ||
@@ -240,7 +248,7 @@ export async function createCompensatedDevBranch(
     }
   };
   await assertSnapshot(false);
-  await createRef("POST", `${prefix}/git/refs`, { ref: "refs/heads/dev", sha });
+  await createRef("POST", `${prefix}/git/refs`, { ref: `refs/heads/${developmentBranch}`, sha });
   await assertSnapshot(true);
 }
 

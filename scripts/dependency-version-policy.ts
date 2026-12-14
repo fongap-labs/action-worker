@@ -1,8 +1,9 @@
 import { isJsonRecord } from "./github-api.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
 type DependencyClass = "toolchain" | "engineering" | "framework" | "project";
-type Branch = "main" | "dev" | "next";
+type Branch = string;
 type CatalogEntry = { class: DependencyClass; version: string | null };
 type Exception = {
   repository: string;
@@ -92,7 +93,8 @@ export function parseDependencyPolicy(value: unknown, organization: string): Dep
       typeof item.repository !== "string" ||
       !repositoryPattern.test(item.repository) ||
       !item.repository.startsWith(organization + "/") ||
-      (item.branch !== "main" && item.branch !== "dev" && item.branch !== "next") ||
+      typeof item.branch !== "string" ||
+      branchRoleOf(item.branch) === undefined ||
       typeof item.dependency !== "string" ||
       catalog.get(item.dependency)?.version == null ||
       typeof item.declaration !== "string" ||

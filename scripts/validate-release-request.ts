@@ -1,4 +1,9 @@
-import { assertBranchReleaseVersion } from "./branch-publication-policy.ts";
+import {
+  assertBranchReleaseVersion,
+  branchNameForRole,
+  branchRoleOf,
+  branchRoles,
+} from "./branch-publication-policy.ts";
 import { isJsonRecord } from "./github-api.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, readJson } from "./runtime-command.ts";
@@ -36,7 +41,8 @@ export function validateReleaseProvenance(request: unknown, provenance: unknown)
       ],
       ["source_branch"]
     ) ||
-    (provenance.source_branch ?? "main") !== (request.source_branch ?? "main") ||
+    (provenance.source_branch ?? branchNameForRole("stable")) !==
+      (request.source_branch ?? branchNameForRole("stable")) ||
     provenance.schema_version !== "1" ||
     provenance.source_repository !== request.source_repository ||
     provenance.source_sha !== request.source_sha ||
@@ -68,9 +74,8 @@ export function validateRelease(
       ["source_branch"]
     ) ||
     (request.source_branch !== undefined &&
-      request.source_branch !== "main" &&
-      request.source_branch !== "dev" &&
-      request.source_branch !== "next") ||
+      (typeof request.source_branch !== "string" ||
+        !["stable", "beta"].includes(branchRoleOf(request.source_branch) ?? ""))) ||
     request.schema_version !== "2" ||
     typeof request.request_id !== "string" ||
     !requestPattern.test(request.request_id) ||
@@ -89,11 +94,20 @@ export function validateRelease(
   ) {
     throw new CliError("release dispatch payload is invalid.", 64);
   }
-  const isDev = request.source_branch === "dev";
-  const isNext = request.source_branch === "next";
+  const artifactName = String(request.artifact_name);
+  const branch = request.source_branch ?? branchNameForRole("stable");
+  const role = branchRoleOf(branch);
+  if (role !== "stable" && role !== "beta") {
+    throw new CliError("Release source must be the stable or beta branch.", 65);
+  }
+  const isBeta = role === "beta";
+  const betaPrefix = `${branch}-beta-`;
   if (
-    request.artifact_name.startsWith("dev-beta-") !== isDev ||
-    request.artifact_name.startsWith("next-beta-") !== isNext
+    (isBeta && !artifactName.startsWith(betaPrefix)) ||
+    (!isBeta &&
+      branchRoles
+        .filter((branchRole) => branchRole !== "stable")
+        .some((branchRole) => artifactName.startsWith(`${branchNameForRole(branchRole)}-beta-`)))
   ) {
     throw new CliError("Release artifact namespace does not match the source branch.", 65);
   }
@@ -178,7 +192,7 @@ export function validateRelease(
     }
   }
   assertBranchReleaseVersion(
-    String(request.source_branch ?? "main"),
+    branch,
     manifest.version,
     manifest.prerelease === true
   );

@@ -35,7 +35,7 @@ test("manual signing recovery is a protected entry, not a manual maintenance job
   const bootstrap = workflow.jobs.bootstrap;
   assert.ok(bootstrap);
   assert.deepEqual(bootstrap.environment, { name: "admin-ops", deployment: false });
-  assert.equal(bootstrap.if, "github.ref == 'refs/heads/main'");
+  assert.equal(bootstrap.if, "github.ref_name == github.event.repository.default_branch");
   assert.equal(bootstrap.needs, undefined);
   const confirm = bootstrap.steps.find((step) => step.name === "Require operator confirmation");
   assert.equal(confirm?.if, undefined);

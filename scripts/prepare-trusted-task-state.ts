@@ -13,6 +13,7 @@ import {
 } from "./task-state.ts";
 import { sealTaskTransfer, type TransferIdentity } from "./task-transfer-envelope.ts";
 import { packTaskTransferFiles } from "./task-transfer-files.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 export type StatePreparationOptions = Omit<
   RestoreOptions,
@@ -37,7 +38,8 @@ export async function prepareTrustedTaskState(
   if (options.isPrivate && options.key === null) {
     throw new CliError("Private state recovery requires the existing protected artifact key.", 77);
   }
-  const targetBranch = taskStateBranch(options.targetBranch ?? "main");
+  const targetBranch = options.targetBranch ?? branchNameForRole("stable");
+  taskStateBranch(targetBranch);
   const stateRoot = join(options.workRoot, "task-state");
   await mkdir(join(stateRoot, "previous"), { recursive: true, mode: 0o700 });
   await mkdir(join(stateRoot, "current"), { recursive: true, mode: 0o700 });
@@ -95,7 +97,7 @@ async function main(): Promise<void> {
       repository,
       project,
       bootstrapRef: process.env.BOOTSTRAP_REF ?? "",
-      targetBranch: taskStateBranch(process.env.AW_TASK_TARGET_BRANCH ?? "main"),
+      targetBranch: process.env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable"),
       requestId: process.env.REQUEST_ID ?? "",
       runId: process.env.GITHUB_RUN_ID ?? "",
       runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? "",

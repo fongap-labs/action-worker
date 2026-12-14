@@ -77,8 +77,7 @@ test("Node proposals update npm root metadata without altering resolved dependen
     updatedLock.packages["node_modules/react"],
     JSON.parse(lock).packages["node_modules/react"]
   );
-  const entryPrefix = "- 维护:";
-  assert.ok(output.get("CHANGELOG.md")?.includes(entryPrefix));
+  assert.equal(output.has("CHANGELOG.md"), false);
 });
 
 test("ambiguous lock managers and missing locks do not receive engine metadata edits", () => {
@@ -273,46 +272,34 @@ test("known compatibility declarations require review after expiry rather than a
   }
 });
 
-test("agent guide migration keeps local rules outside the short entrypoint", () => {
+test("agent guide migration keeps project rules in the repository context", () => {
   const central =
     "# 智能体指南\n\n## 通用规则\n\nCurrent rules.\n\n## 分支规则\n\n- Central branch rules.\n\n## 仓库规则\n\nControl.";
-  const branchPolicy = { dev_merge_mode: "automatic" };
   const rules = "- Product boundary.";
   const previous = central.replace("Current rules.", "Old rules.").replace("Control.", rules);
   const files = new Map([
     ["AGENTS.md", previous],
     ["CHANGELOG.md", record],
   ]);
-  const changes = buildAgentGuideProposal(central, repo, files, branchPolicy);
+  const changes = buildAgentGuideProposal(central, repo, files);
   assert.ok(changes);
   assert.deepEqual(
     changes.map((change) => change.path).sort(),
-    ["AGENT_CONTEXT.md", "AGENTS.md", "CHANGELOG.md"].sort()
+    ["AGENT_CONTEXT.md", "AGENTS.md"].sort()
   );
-  const guide = changes.find((change) => change.path === "AGENTS.md")?.content ?? "";
   const context = changes.find((change) => change.path === "AGENT_CONTEXT.md")?.content ?? "";
-  assert.ok(Array.from(guide).length <= 300);
   assert.equal(context, rules);
   for (const change of changes) files.set(change.path, change.content);
-  assert.deepEqual(buildAgentGuideProposal(central, repo, files, branchPolicy), []);
+  assert.deepEqual(buildAgentGuideProposal(central, repo, files), []);
 
   const legacy = new Map([
     ["AGENTS.md", "# AGENTS\nLegacy rules."],
     ["CHANGELOG.md", record],
   ]);
-  const legacyChanges = buildAgentGuideProposal(central, repo, legacy, branchPolicy);
+  const legacyChanges = buildAgentGuideProposal(central, repo, legacy);
   assert.ok(legacyChanges);
   assert.equal(
     legacyChanges.find((change) => change.path === "AGENT_CONTEXT.md")?.content,
     "# AGENTS\nLegacy rules."
   );
-  assert.ok(
-    Array.from(legacyChanges.find((change) => change.path === "AGENTS.md")?.content ?? "").length <=
-      300
-  );
-});
-
-test("root AGENTS.md remains a short entrypoint", () => {
-  const guide = readFileSync("AGENTS.md", "utf8");
-  assert.ok(Array.from(guide).length <= 300);
 });

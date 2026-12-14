@@ -48,9 +48,9 @@ function fixture() {
   const titleEvidence = "title-sha256=" + prTitleFingerprint(title) + " Central CI gate verdict";
   const statuses = {
     statuses: [
-      makeStatus(contract.status_contexts.pr_governance, governanceRunUrl, 201, titleEvidence),
-      makeStatus(contract.status_contexts.ci_evidence, ciRunUrl, 202, "Central CI gate verdict"),
-      makeStatus(contract.status_contexts.merge_validation, governanceRunUrl, 203, titleEvidence),
+      makeStatus(contract.branch_status_contexts.stable.pr_governance, governanceRunUrl, 201, titleEvidence),
+      makeStatus(contract.branch_status_contexts.stable.ci_evidence, ciRunUrl, 202, "Central CI gate verdict"),
+      makeStatus(contract.branch_status_contexts.stable.merge_validation, governanceRunUrl, 203, titleEvidence),
     ],
   };
   const pull = {
@@ -145,9 +145,9 @@ test("repair verifier requires the exact PR head/base and all signed central gat
   assert.equal(proof.ci_run_id, 102);
   assert.equal(proof.governance_run_id, 101);
   assert.deepEqual(proof.required_gate_contexts, [
-    contract.status_contexts.pr_governance,
-    contract.status_contexts.ci_evidence,
-    contract.status_contexts.merge_validation,
+    contract.branch_status_contexts.stable.pr_governance,
+    contract.branch_status_contexts.stable.ci_evidence,
+    contract.branch_status_contexts.stable.merge_validation,
   ]);
   assert.match(proof.evidence_sha256, /^[0-9a-f]{64}$/);
   assert.ok(f.calls.includes("repos/" + controlRepository + "/actions/runs/101"));
@@ -192,7 +192,7 @@ test("draft, closed and title-changed PRs cannot pass the repair CI gate", async
 test("signed success without an actual CI run is not repair evidence", async () => {
   const f = fixture();
   f.statuses.statuses[1] = makeStatus(
-    contract.status_contexts.ci_evidence,
+    contract.branch_status_contexts.stable.ci_evidence,
     ciRunUrl,
     204,
     "CI not run: the governance plan does not require CI"
@@ -226,7 +226,7 @@ test("unsigned or missing required gate statuses fail closed", async () => {
 
   const missingMerge = fixture();
   missingMerge.statuses.statuses = missingMerge.statuses.statuses.filter(
-    (status) => status.context !== contract.status_contexts.merge_validation
+    (status) => status.context !== contract.branch_status_contexts.stable.merge_validation
   );
   await assert.rejects(verify(missingMerge.reader), /lacks a current-head signed success/);
 });

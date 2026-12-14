@@ -7,6 +7,7 @@ import {
 } from "./github-api.ts";
 import { type ManagedBranch, managedBranchLabel } from "./managed-branch-provenance.ts";
 import { CliError } from "./runtime-command.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 
 type Reader = { get(path: string): Promise<unknown> };
 type Issue = Record<string, unknown>;
@@ -25,7 +26,7 @@ const shaPattern = /^[0-9a-f]{40}$/;
 const RESOLVE_COMMENT = "/resolve";
 
 export class IncidentAccessError extends CliError {
-  constructor(repository: string, status: number, branch: ManagedBranch = "main") {
+  constructor(repository: string, status: number, branch: ManagedBranch = branchNameForRole("stable")) {
     super(
       `::error::Cannot inspect ${branch} write incidents in ${repository}: GitHub API HTTP ${status}. Check that AW_CONTROL_TOKEN has access to this repository and Issues: read and write. The ${branch} write audit cannot pass without reading unresolved incidents.`,
       77
@@ -69,7 +70,7 @@ export async function findIncidents(
   reader: Reader,
   repository: string,
   state: "open" | "all",
-  branch: ManagedBranch = "main"
+  branch: ManagedBranch = branchNameForRole("stable")
 ): Promise<Issue[]> {
   const prefix = incidentPrefix(branch).toLowerCase();
   if (!repositoryPattern.test(repository)) {
@@ -106,7 +107,7 @@ export async function findIncidents(
 export async function findActiveIncidents(
   reader: Reader,
   repository: string,
-  branch: ManagedBranch = "main",
+  branch: ManagedBranch = branchNameForRole("stable"),
   onResolved?: (number: number) => Promise<void>
 ): Promise<Issue[]> {
   const openIncidents = await findIncidents(reader, repository, "open", branch);
@@ -169,10 +170,18 @@ export async function assertNoOpenMainWriteIncidents(
   repository: string,
   issueToken?: string
 ): Promise<void> {
-  await assertNoOpenManagedWriteIncidents(reader, repository, "main", issueToken);
+  await assertNoOpenManagedWriteIncidents(
+    reader,
+    repository,
+    branchNameForRole("stable"),
+    issueToken
+  );
 }
 
-export function incidentTitle(sha: string, branch: ManagedBranch = "main"): string {
+export function incidentTitle(
+  sha: string,
+  branch: ManagedBranch = branchNameForRole("stable")
+): string {
   const prefix = incidentPrefix(branch);
   if (!shaPattern.test(sha)) {
     throw new CliError(`::error::Invalid ${branch} write incident SHA.`, 65);
@@ -184,7 +193,7 @@ export async function shouldCreateIncident(
   reader: Reader,
   repository: string,
   sha: string,
-  branch: ManagedBranch = "main"
+  branch: ManagedBranch = branchNameForRole("stable")
 ): Promise<boolean> {
   const title = incidentTitle(sha, branch);
   const incidents = await findIncidents(reader, repository, "all", branch);

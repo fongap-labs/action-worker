@@ -1,5 +1,6 @@
 import { trustedControlRunId } from "./ci-evidence.ts";
-import { mergeGroupHeadRefPattern } from "./ci-scope-receipt.ts";
+import { parseManagedQueueHead } from "./ci-scope-receipt.ts";
+import { branchRoleOf } from "./branch-publication-policy.ts";
 import {
   getGithubJsonIfExists,
   getJsonString,
@@ -15,7 +16,7 @@ type Reader = { get(path: string): Promise<unknown> };
 
 export type MergeQueueEntry = Readonly<{
   repository: string;
-  targetBranch: "main" | "dev" | "next";
+  targetBranch: string;
   prNumber: number;
   headRef: string;
   headSha: string;
@@ -44,7 +45,6 @@ export type MergeQueueResult = {
 export const MERGE_QUEUE_LEASE_MS = 600_000;
 
 const shaPattern = /^[0-9a-f]{40}$/;
-const prNumberPattern = /\/pr-([1-9][0-9]*)-[0-9a-f]{40}$/;
 const activeRunStates = new Set(["queued", "in_progress", "pending", "waiting", "requested"]);
 
 type ControlStatus = { state: string; runId: number; updatedAt: string };
@@ -85,11 +85,13 @@ async function listQueueEntries(reader: Reader, repository: string): Promise<Mer
   for (const item of refs) {
     if (!isJsonRecord(item)) continue;
     const headRef = getJsonString(item, "ref");
-    const targetBranch = mergeGroupHeadRefPattern.exec(headRef)?.[1];
+    const queueHead = parseManagedQueueHead(headRef);
+    const targetBranch = queueHead?.target_branch;
     const headSha = getJsonString(item.object, "sha");
-    const prNumber = Number(prNumberPattern.exec(headRef)?.[1]);
+    const prNumber = queueHead?.pr_number ?? 0;
     if (
-      (targetBranch !== "main" && targetBranch !== "dev" && targetBranch !== "next") ||
+      !targetBranch ||
+      branchRoleOf(targetBranch) === undefined ||
       getJsonString(item.object, "type") !== "commit" ||
       !shaPattern.test(headSha) ||
       !Number.isSafeInteger(prNumber)

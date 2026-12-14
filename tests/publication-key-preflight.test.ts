@@ -105,7 +105,7 @@ test("trusted main preflight checks a single publication App writer in a protect
   assert.ok(publisher);
   assert.deepEqual(publisher.environment, { name: "admin-ops", deployment: false });
   assert.equal(publisher.needs, "protected-pair");
-  assert.equal(publisher.if, "github.ref == 'refs/heads/main'");
+  assert.equal(publisher.if, "github.ref_name == github.event.repository.default_branch");
   assert.equal(workflow.on.workflow_dispatch, undefined);
   assert.equal(workflow.on.pull_request, undefined);
   const mint = publisher.steps.find(
@@ -142,7 +142,7 @@ test("production keys perform a real encrypted artifact round-trip between clean
   assert.equal(sealer.needs, "unprotected-scope");
   assert.deepEqual(opener.environment, { name: "admin-ops", deployment: false });
   assert.deepEqual(opener.needs, ["protected-pair", "smoke-seal"]);
-  assert.equal(opener.if, "github.ref == 'refs/heads/main'");
+  assert.equal(opener.if, "github.ref_name == github.event.repository.default_branch");
   assert.equal(
     sealer.steps.some((step) => step.env?.AW_PUBLICATION_PRIVATE_KEY !== undefined),
     false

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import {
   assertOrdinaryDevelopmentTarget,
+  branchNameForRole,
+  branchRoleOf,
   isDevEnabled,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
@@ -34,6 +36,7 @@ import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { postMergeQueueDispatch, scanMergeQueues } from "./intake-merge-queues.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { findActiveIncidents } from "./main-write-incidents.ts";
+import { managedBranchWriteContext } from "./managed-branch-provenance.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
@@ -55,12 +58,12 @@ type Dispatch = (
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch?: "main" | "dev" | "next"
+  targetBranch?: string
 ) => Promise<void>;
 type Reserve = (
   repository: string,
   headSha: string,
-  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance" | "Next CI Evidence",
+  context: string,
   description: string
 ) => Promise<void>;
 
@@ -101,7 +104,7 @@ async function reserveOrBlock(
   result: IntakeResult,
   repository: string,
   headSha: string,
-  context: "PR Governance" | "Dependency Repair" | "Dev PR Governance" | "Next CI Evidence",
+  context: string,
   description: string
 ): Promise<boolean> {
   if (!reserve) return true;
@@ -149,7 +152,7 @@ function isStaleControlFailure(
     getJsonString(run.repository, "full_name") === controlRepository &&
     workflowPaths.includes(getJsonString(run, "path")) &&
     getJsonString(run, "event") === "repository_dispatch" &&
-    getJsonString(run, "head_branch") === "main" &&
+    getJsonString(run, "head_branch") === branchNameForRole("stable") &&
     getJsonString(run, "status") === "completed" &&
     getJsonString(run, "conclusion") === "failure" &&
     shaPattern.test(headSha) &&
@@ -229,7 +232,7 @@ export async function observeMergeGroups(
       isJsonRecord(base.repo) &&
       base.repo.private === false &&
       base.repo.full_name === repository &&
-      getJsonString(base, "ref") !== "next" &&
+      branchRoleOf(getJsonString(base, "ref")) !== "beta" &&
       !isReservedMergeSourceRef(getJsonString(pull.pull.head, "ref"))
     );
   });
@@ -286,7 +289,7 @@ async function needsDispatch(
   reader: GithubGet,
   controlRepository: string,
   currentTitle: string,
-  targetBranch = "main",
+  targetBranch = branchNameForRole("stable"),
   currentControlSha = ""
 ): Promise<{
   action: "dispatch" | "in-flight" | "processed";
@@ -336,7 +339,7 @@ async function needsDispatch(
 
   // A PR title can change without changing its head SHA. Successful and title-bound failure
   // verdicts carry the exact title fingerprint; stale verdicts must be recomputed.
-  if (governance && currentTitle && targetBranch === "main") {
+  if (governance && currentTitle && branchRoleOf(targetBranch) === "stable") {
     const fingerprintPrefix = /^title-sha256=[0-9a-f]{64} /.exec(governance.description)?.[0];
     const expectedPrefix = "title-sha256=" + prTitleFingerprint(currentTitle) + " ";
     if (
@@ -450,7 +453,7 @@ export async function shouldRetryDependencyPublish(
     !isJsonRecord(run) ||
     run.id !== repair.run_id ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
-    run.head_branch !== "main" ||
+    run.head_branch !== branchNameForRole("stable") ||
     run.event !== "repository_dispatch" ||
     run.path !== ".github/workflows/dependency-repair-dispatch.yml" ||
     run.status !== "completed" ||
@@ -459,7 +462,8 @@ export async function shouldRetryDependencyPublish(
   ) {
     return false;
   }
-  const current = await reader.get(`repos/${controlRepository}/branches/main`);
+  const stableBranch = branchNameForRole("stable");
+  const current = await reader.get(`repos/${controlRepository}/branches/${stableBranch}`);
   const head = isJsonRecord(current) ? getJsonString(current.commit, "sha") : "";
   if (!shaPattern.test(head) || head === run.head_sha) return false;
   const jobs = await reader.get(
@@ -517,7 +521,7 @@ export async function shouldRetryDevOperation(
     !isJsonRecord(run) ||
     run.id !== runId ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
-    run.head_branch !== "main" ||
+    run.head_branch !== branchNameForRole("stable") ||
     run.path !== ".github/workflows/handle-pr-dispatch.yml" ||
     run.status !== "completed" ||
     !shaPattern.test(getJsonString(run, "head_sha"))
@@ -525,7 +529,9 @@ export async function shouldRetryDevOperation(
     return false;
   }
   if (operation === "dispatch" && run.conclusion !== "failure") return false;
-  const current = await reader.get(`repos/${controlRepository}/branches/main`);
+  const current = await reader.get(
+    `repos/${controlRepository}/branches/${branchNameForRole("stable")}`
+  );
   const head = isJsonRecord(current) ? getJsonString(current.commit, "sha") : "";
   if (!shaPattern.test(head) || head === run.head_sha) return false;
   const jobs = await reader.get(
@@ -569,7 +575,7 @@ export async function shouldResumeDevMerge(
   repositoryPolicy?: unknown
 ): Promise<boolean> {
   if (
-    scope.targetBranch !== "dev" ||
+    branchRoleOf(scope.targetBranch) !== "development" ||
     !rulesetPolicy ||
     !devMergePolicyEnabled(rulesetPolicy, scope.repository, controlRepository, repositoryPolicy)
   ) {
@@ -582,7 +588,7 @@ export async function shouldResumeDevMerge(
   const guard = latestAttestedStatus(statuses, {
     repository: scope.repository,
     sha: scope.baseSha,
-    context: "Dev Write Guard",
+    context: managedBranchWriteContext(branchNameForRole("development")),
   });
   const guardAt = Date.parse(getJsonString(guard, "created_at"));
   if (guard?.state !== "success" || !Number.isFinite(guardAt)) return false;
@@ -594,7 +600,7 @@ export async function shouldResumeDevMerge(
       statuses,
       controlRepository
     )) ||
-    (await findActiveIncidents(reader, scope.repository, "dev")).length > 0
+    (await findActiveIncidents(reader, scope.repository, branchNameForRole("development"))).length > 0
   ) {
     return false;
   }
@@ -610,7 +616,7 @@ export async function shouldResumeDevMerge(
   // Wait for repository settings to apply the enrolled policy. The merge executor
   // still performs its own privileged live protection and signed admission checks.
   if (isPrivate) return true; // The merge executor verifies the exact live platform restriction.
-  const rules = await reader.get(`${prefix}/rules/branches/dev`);
+  const rules = await reader.get(`${prefix}/rules/branches/${branchNameForRole("development")}`);
   if (!Array.isArray(rules)) return false;
   const live = rules.filter(isJsonRecord);
   if (live.some((rule) => rule.type === "update")) return false;
@@ -625,7 +631,10 @@ export async function shouldResumeDevMerge(
         rule.parameters.required_status_checks.some(
           (check) =>
             isJsonRecord(check) &&
-            check.context === "validate-merge-dev" &&
+            check.context === gateContextsForBranch(
+              loadGateContract(),
+              branchNameForRole("development")
+            ).merge_validation &&
             check.integration_id === 5609149
         )
     )
@@ -648,9 +657,7 @@ export async function scanOpenPullRequests(
   const repositories = repositoriesForCapability(policyValue, "pr").filter(
     (repository) =>
       (!onlyRepository || repository === onlyRepository) &&
-      (repository !== controlRepository ||
-        (rulesetPolicy !== undefined &&
-          devMergePolicyEnabled(rulesetPolicy, repository, controlRepository, policyValue)))
+      (repository !== controlRepository || rulesetPolicy !== undefined)
   );
   const result: IntakeResult = {
     repositories: repositories.length,
@@ -664,9 +671,17 @@ export async function scanOpenPullRequests(
   };
 
   for (const repository of repositories) {
-    const pulls = (await openPullRequests(reader, repository)).filter(
-      (pull) => repository !== controlRepository || getJsonString(pull.pull.base, "ref") === "dev"
-    );
+    const stableBranch = branchNameForRole("stable");
+    const developmentBranch = branchNameForRole("development");
+    const betaBranch = branchNameForRole("beta");
+    const stableContexts = gateContextsForBranch(loadGateContract(), stableBranch);
+    const developmentContexts = gateContextsForBranch(loadGateContract(), developmentBranch);
+    const betaContexts = gateContextsForBranch(loadGateContract(), betaBranch);
+    const pulls = (await openPullRequests(reader, repository)).filter((pull) => {
+      if (repository !== controlRepository) return true;
+      const role = branchRoleOf(getJsonString(pull.pull.base, "ref"));
+      return role === "development" || role === "beta";
+    });
     result.open_pull_requests += pulls.length;
     for (const pull of pulls) {
       const headRef = getJsonString(pull.pull.head, "ref");
@@ -674,9 +689,8 @@ export async function scanOpenPullRequests(
       const baseRepo = isJsonRecord(pull.pull.base) ? pull.pull.base.repo : undefined;
       const headRepo = isJsonRecord(pull.pull.head) ? pull.pull.head.repo : undefined;
       if (
-        baseRef === "next" &&
+        baseRef === betaBranch &&
         repository !== controlRepository &&
-        isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository, policyValue) &&
         headRef !== "" &&
         !isReservedMergeSourceRef(headRef) &&
         isJsonRecord(baseRepo) &&
@@ -690,14 +704,17 @@ export async function scanOpenPullRequests(
           repository,
           pull.number,
           pull.headSha,
-          "next"
+          betaBranch
         );
         if (!scope) {
           result.blocked_unauthorized += 1;
           continue;
         }
         const response = await reader.get(`repos/${repository}/commits/${pull.headSha}/status`);
-        const context = gateContextsForBranch(loadGateContract(), "next").ci_evidence;
+        const context = gateContextsForBranch(
+          loadGateContract(),
+          branchNameForRole("beta")
+        ).ci_evidence;
         const fact = statusMap(response, controlRepository, repository, pull.headSha).get(context);
         if (
           fact?.state === "success" &&
@@ -746,17 +763,17 @@ export async function scanOpenPullRequests(
             result,
             repository,
             pull.headSha,
-            "Next CI Evidence",
+            betaContexts.ci_evidence,
             "Next PR CI queued by central intake"
           )
         ) {
-          await dispatch(repository, pull.number, pull.headSha, "next");
+          await dispatch(repository, pull.number, pull.headSha, betaBranch);
           result.dispatched += 1;
         }
         continue;
       }
       if (
-        baseRef === "dev" &&
+        baseRef === developmentBranch &&
         isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository, policyValue) &&
         headRef !== "" &&
         !isReservedMergeSourceRef(headRef) &&
@@ -790,13 +807,13 @@ export async function scanOpenPullRequests(
           reader,
           controlRepository,
           getJsonString(pull.pull, "title"),
-          "dev",
+          developmentBranch,
           currentControlSha
         );
         let action = dispatchDecision.action;
-        const governance = statuses.get("Dev PR Governance");
-        const evidence = statuses.get("Dev CI Evidence");
-        const gate = statuses.get("validate-merge-dev");
+        const governance = statuses.get(developmentContexts.pr_governance);
+        const evidence = statuses.get(developmentContexts.ci_evidence);
+        const gate = statuses.get(developmentContexts.merge_validation);
         if (
           action === "processed" &&
           governance?.state === "success" &&
@@ -808,7 +825,7 @@ export async function scanOpenPullRequests(
             repository,
             pull.number,
             pull.headSha,
-            "dev"
+            developmentBranch
           );
           if (scope) {
             const expected = devGovernanceReceipt(
@@ -871,28 +888,28 @@ export async function scanOpenPullRequests(
             result,
             repository,
             pull.headSha,
-            "Dev PR Governance",
+            developmentContexts.pr_governance,
             "Development PR governance queued by central intake"
           )
         ) {
-          await dispatch(repository, pull.number, pull.headSha, "dev");
+          await dispatch(repository, pull.number, pull.headSha, developmentBranch);
           result.dispatched += 1;
         }
         continue;
       }
-      if (isReservedMergeSourceRef(headRef) || (baseRef !== "" && baseRef !== "main")) {
+      if (isReservedMergeSourceRef(headRef) || (baseRef !== "" && baseRef !== stableBranch)) {
         result.blocked_unauthorized += 1;
         console.warn(
           `::warning::PR ${repository}#${pull.number} is outside ordinary main governance; dispatch withheld.`
         );
         continue;
       }
-      if (baseRef === "main") {
+      if (baseRef === stableBranch) {
         try {
           await assertOrdinaryDevelopmentTarget(
             (path) => reader.get(path),
             repository,
-            "main",
+            stableBranch,
             rulesetPolicy ?? readBranchPolicy(),
             policyValue
           );
@@ -915,7 +932,7 @@ export async function scanOpenPullRequests(
         reader,
         controlRepository,
         typeof pull.pull.title === "string" ? pull.pull.title : "",
-        "main",
+        stableBranch,
         currentControlSha
       );
       const governanceAction = dispatchDecision.action;
@@ -926,14 +943,14 @@ export async function scanOpenPullRequests(
       if (
         governanceAction === "processed" &&
         dispatchRepair &&
-        baseRef === "main" &&
+        baseRef === stableBranch &&
         isJsonRecord(baseRepo) &&
         baseRepo.private === false &&
         baseRepo.full_name === repository &&
         getJsonString(headRepo, "full_name") === repository &&
-        statuses.get("PR Governance")?.state === "failure" &&
-        statuses.get("CI Evidence")?.state === "failure" &&
-        statuses.get("validate-merge")?.state === "failure" &&
+          statuses.get(stableContexts.pr_governance)?.state === "failure" &&
+          statuses.get(stableContexts.ci_evidence)?.state === "failure" &&
+          statuses.get(stableContexts.merge_validation)?.state === "failure" &&
         (await needsDependencyRepair(reader, repository, pull.number, pull.headSha)) &&
         (await shouldRetryDependencyPublish(
           statuses.get("Dependency Repair"),
@@ -961,7 +978,11 @@ export async function scanOpenPullRequests(
         // previously rejected automatic merge can leave the branch behind
         // main. Re-dispatch only that exact green, non-draft, same-repository
         // head so the immutable-head merge worker updates it and reruns CI.
-        const isGreen = ["PR Governance", "CI Evidence", "validate-merge"].every(
+        const isGreen = [
+          stableContexts.pr_governance,
+          stableContexts.ci_evidence,
+          stableContexts.merge_validation,
+        ].every(
           (context) => statuses.get(context)?.state === "success"
         );
         if (isGreen && pull.pull.draft === false) {
@@ -976,7 +997,7 @@ export async function scanOpenPullRequests(
             detail.draft === false &&
             detail.mergeable_state === "behind" &&
             head.sha === pull.headSha &&
-            base.ref === "main" &&
+            base.ref === stableBranch &&
             !isReservedMergeSourceRef(getJsonString(head, "ref")) &&
             headRepo.full_name === repository &&
             baseRepo.full_name === repository
@@ -1086,7 +1107,7 @@ async function dispatchEvent(
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch = "main"
+  targetBranch = branchNameForRole("stable")
 ): Promise<void> {
   const safeRepository = repository.replace(/[^A-Za-z0-9_.-]/g, "-");
   const body = {
@@ -1097,7 +1118,7 @@ async function dispatchEvent(
       repository,
       pr_number: prNumber,
       head_sha: headSha,
-      ...(targetBranch !== "main" ? { target_branch: targetBranch } : {}),
+      ...(branchRoleOf(targetBranch) !== "stable" ? { target_branch: targetBranch } : {}),
     },
   };
 
@@ -1151,7 +1172,9 @@ async function main(): Promise<void> {
       await dispatchEvent(
         controlRepository,
         dispatchToken,
-        targetBranch === "next" ? "run-central-ci" : "run-pr-governance",
+        branchRoleOf(targetBranch ?? branchNameForRole("stable")) === "beta"
+          ? "run-central-ci"
+          : "run-pr-governance",
         repository,
         prNumber,
         headSha,

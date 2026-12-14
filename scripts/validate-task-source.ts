@@ -1,4 +1,9 @@
-import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
+import {
+  assertOrdinaryDevelopmentTarget,
+  branchNameForRole,
+  branchRoleOf,
+  readBranchPolicy,
+} from "./branch-publication-policy.ts";
 import {
   centralCiWait,
   defaultControlRepository,
@@ -13,19 +18,19 @@ const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 
 export type TaskSourceCheck =
-  | { default_branch: string; target_branch: "main"; main_write: MainWriteProvenance }
-  | { default_branch: string; target_branch: "dev" };
+  | { default_branch: string; target_branch: string; main_write: MainWriteProvenance }
+  | { default_branch: string; target_branch: string };
 
 /**
- * Main tasks require current CI and trusted main writes. Development tasks require current
- * protected dev provenance and must enter the separate credential-free execution path.
+ * Stable tasks require current CI and trusted stable writes. Development tasks require current
+ * protected development provenance and enter the isolated execution path.
  */
 export async function validateTaskSource(
   reader: GithubReader,
   repository: string,
   bootstrapRef: string,
   evidenceOptions: { statusAttempts?: number; runAttempts?: number; retryDelayMs?: number } = {},
-  targetBranch = "main",
+  targetBranch = branchNameForRole("stable"),
   isOrdinaryDevelopment = false
 ): Promise<TaskSourceCheck> {
   const ref = bootstrapRef.toLowerCase();
@@ -33,15 +38,16 @@ export async function validateTaskSource(
     throw new CliError("::error::Task source request is invalid.", 64);
   }
 
-  if (targetBranch !== "main" && (targetBranch !== "dev" || !isOrdinaryDevelopment)) {
+  const targetRole = branchRoleOf(targetBranch);
+  if (targetRole !== "stable" && (targetRole !== "development" || !isOrdinaryDevelopment)) {
     throw new CliError("::error::Task target branch is not admitted by the current control.", 77);
   }
   const metadata = await reader.get(`repos/${repository}`);
   const defaultBranch = getJsonString(metadata, "default_branch");
-  if (defaultBranch !== "main") {
+  if (defaultBranch !== branchNameForRole("stable")) {
     throw new CliError("::error::Task source default branch does not match the locked target.", 65);
   }
-  if (targetBranch === "dev" && (!isJsonRecord(metadata) || metadata.private !== false)) {
+  if (targetRole === "development" && (!isJsonRecord(metadata) || metadata.private !== false)) {
     throw new CliError("Development task requires public isolated execution.", 77);
   }
   if (isOrdinaryDevelopment) {
@@ -66,7 +72,7 @@ export async function validateTaskSource(
     );
   }
 
-  if (targetBranch === "dev") {
+  if (targetRole === "development") {
     await assertTrustedDevWrite(reader, repository, ref, defaultControlRepository);
     return { default_branch: defaultBranch, target_branch: targetBranch };
   }
@@ -82,7 +88,7 @@ export async function validateTaskSource(
 }
 
 async function main(): Promise<void> {
-  const [repository = "", bootstrapRef = "", targetBranch = "main"] = process.argv.slice(2);
+  const [repository = "", bootstrapRef = "", targetBranch = branchNameForRole("stable")] = process.argv.slice(2);
   if (!repository || !bootstrapRef) {
     throw new CliError(
       "Usage: validate-task-source.ts <repository> <bootstrap_ref> [target_branch]",
@@ -112,8 +118,8 @@ async function main(): Promise<void> {
     "## Task source gate",
     "",
     `- Source: current locked ${check.target_branch} HEAD`,
-    ...(check.target_branch === "dev"
-      ? ["- Dev Write Guard: verified"]
+    ...(branchRoleOf(check.target_branch) === "development"
+      ? ["- Development Write Guard: verified"]
       : ["- CI Evidence: verified Action Worker success", "- Main Write Guard: success"]),
   ]);
 }

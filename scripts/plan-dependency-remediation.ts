@@ -6,7 +6,7 @@ export type LocatedDeclaration = {
   key: string;
   version: string;
 };
-type Branch = "main" | "dev";
+type Branch = string;
 type LockStrategy = "npm-lock" | "pnpm-lock" | "declaration-only" | "manual-review";
 type PlanItem = LocatedDeclaration & {
   target_version: string;

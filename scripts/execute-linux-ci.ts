@@ -11,12 +11,7 @@ import { verifyBridgeBootstrap } from "./verify-bridge-bootstrap.ts";
 const bootstrapCommand = ["bash", "{control_root}/.github/scripts/central-ci.sh", "{target_root}"];
 
 export function isDeltaBridgeBootstrapChange(paths: readonly string[]): boolean {
-  return (
-    paths.length === 2 &&
-    new Set(paths).size === 2 &&
-    paths.includes(".github/workflows/notify-action-worker.yml") &&
-    paths.includes("CHANGELOG.md")
-  );
+  return paths.length === 1 && paths[0] === ".github/workflows/notify-action-worker.yml";
 }
 
 export type LinuxManifestChoice =

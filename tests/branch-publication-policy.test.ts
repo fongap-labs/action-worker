@@ -6,12 +6,17 @@ import {
   assertBranchReleaseVersion,
   assertMainPublicationBranch,
   assertOrdinaryDevelopmentTarget,
+  branchNameForRole,
   branchReleaseArtifactName,
   resolveOrdinaryDevelopmentBranch,
 } from "../scripts/branch-publication-policy.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 
-test("ordinary development selects the live dev branch and never falls back on errors", async () => {
+const stableBranch = branchNameForRole("stable");
+const developmentBranch = branchNameForRole("development");
+const betaBranch = branchNameForRole("beta");
+
+test("ordinary development selects the live development branch and never falls back on errors", async () => {
   const repository = "fongap-labs/example";
   const policy = { dev_merge_mode: "automatic" };
   const grants = {
@@ -23,28 +28,28 @@ test("ordinary development selects the live dev branch and never falls back on e
     commit: { sha: "a".repeat(40), commit: { tree: { sha: "b".repeat(40) } } },
   });
   const reader = (dev: unknown) => async (path: string) => {
-    if (path.endsWith("/main")) return snapshot("main");
-    assert.equal(path, `repos/${repository}/branches/dev`);
+    if (path.endsWith(`/${stableBranch}`)) return snapshot(stableBranch);
+    assert.equal(path, `repos/${repository}/branches/${developmentBranch}`);
     if (dev instanceof Error) throw dev;
     return dev;
   };
   assert.equal(
-    (await resolveOrdinaryDevelopmentBranch(reader(snapshot("dev")), repository, policy, grants))
+    (await resolveOrdinaryDevelopmentBranch(reader(snapshot(developmentBranch)), repository, policy, grants))
       .branch,
-    "dev"
+    developmentBranch
   );
   await assert.doesNotReject(
-    assertOrdinaryDevelopmentTarget(reader(snapshot("dev")), repository, "dev", policy, grants)
+    assertOrdinaryDevelopmentTarget(reader(snapshot(developmentBranch)), repository, developmentBranch, policy, grants)
   );
   await assert.rejects(
-    assertOrdinaryDevelopmentTarget(reader(snapshot("dev")), repository, "main", policy, grants),
-    /Ordinary PR must target dev/
+    assertOrdinaryDevelopmentTarget(reader(snapshot(developmentBranch)), repository, stableBranch, policy, grants),
+    /Ordinary PR must target/
   );
   await assert.doesNotReject(
     assertOrdinaryDevelopmentTarget(
       reader(new GithubHttpError(404)),
       repository,
-      "main",
+      stableBranch,
       policy,
       grants
     )
@@ -58,7 +63,7 @@ test("ordinary development selects the live dev branch and never falls back on e
         grants
       )
     ).branch,
-    "main"
+    stableBranch
   );
   for (const value of [
     new GithubHttpError(403),
@@ -71,81 +76,72 @@ test("ordinary development selects the live dev branch and never falls back on e
     );
   }
   await assert.rejects(
-    resolveOrdinaryDevelopmentBranch(reader(snapshot("dev")), repository, policy, {
+      resolveOrdinaryDevelopmentBranch(reader(snapshot(developmentBranch)), repository, policy, {
       "fongap-labs/example": ["pr"],
     }),
-    /Existing dev is disabled/
+    /Existing development branch is disabled/
   );
 });
 
 test("release version and prerelease identity must match the managed branch", () => {
-  assert.doesNotThrow(() => assertBranchReleaseVersion("main", "v1.2.3", false));
-  assert.doesNotThrow(() => assertBranchReleaseVersion("main", "1.2.3.4", false));
-  assert.doesNotThrow(() => assertBranchReleaseVersion("dev", "1.2.3-beta.1", true));
-  assert.doesNotThrow(() => assertBranchReleaseVersion("next", "1.2.3-beta.1", true));
+  assert.doesNotThrow(() => assertBranchReleaseVersion(stableBranch, "v1.2.3", false));
+  assert.doesNotThrow(() => assertBranchReleaseVersion(stableBranch, "1.2.3.4", false));
+  assert.doesNotThrow(() => assertBranchReleaseVersion(betaBranch, "1.2.3-beta.1", true));
   for (const [branch, version, prerelease] of [
-    ["main", "1.2.3-beta.1", true],
-    ["main", "1.2.3-beta.1", false],
-    ["main", "1.2.3", true],
-    ["dev", "1.2.3", false],
-    ["dev", "1.2.3-beta.1", false],
-    ["dev", "1.2.3-beta.0", true],
-    ["next", "1.2.3-beta.1", false],
-    ["next", "1.2.3-beta.0", true],
-    ["dev", "1.2.3-rc.1", true],
-    ["other", "1.2.3", false],
+    [stableBranch, "1.2.3-beta.1", true],
+    [stableBranch, "1.2.3-beta.1", false],
+    [stableBranch, "1.2.3", true],
+    [developmentBranch, "1.2.3", false],
+    [developmentBranch, "1.2.3-beta.1", false],
+    [developmentBranch, "1.2.3-beta.0", true],
+    [betaBranch, "1.2.3-beta.1", false],
+    [betaBranch, "1.2.3-beta.0", true],
+    [developmentBranch, "1.2.3-rc.1", true],
+    ["topic/example", "1.2.3", false],
   ] as const) {
     assert.throws(() => assertBranchReleaseVersion(branch, version, prerelease));
   }
 });
 
-test("production and beta destinations are disjoint; existing execution remains main-only", () => {
-  assert.doesNotThrow(() => assertBranchDeployEnvironment("main", "production"));
-  assert.doesNotThrow(() => assertBranchDeployEnvironment("dev", "beta"));
-  assert.doesNotThrow(() => assertBranchDeployEnvironment("next", "beta"));
+test("production and beta destinations follow the stable and beta roles", () => {
+  assert.doesNotThrow(() => assertBranchDeployEnvironment(stableBranch, "production"));
+  assert.doesNotThrow(() => assertBranchDeployEnvironment(betaBranch, "beta"));
   for (const [branch, environment] of [
-    ["main", "beta"],
-    ["dev", "production"],
-    ["next", "production"],
-    ["main", "staging"],
+    [stableBranch, "beta"],
+    [developmentBranch, "production"],
+    [betaBranch, "production"],
+    [stableBranch, "staging"],
     ["other", "production"],
-    ["dev", ""],
+    [developmentBranch, ""],
   ] as const) {
     assert.throws(() => assertBranchDeployEnvironment(branch, environment));
   }
-  assert.doesNotThrow(() => assertMainPublicationBranch("main"));
-  for (const branch of ["dev", "master", ""]) {
+  assert.doesNotThrow(() => assertMainPublicationBranch(stableBranch));
+  for (const branch of [developmentBranch, betaBranch, "topic/example", ""]) {
     assert.throws(() => assertMainPublicationBranch(branch));
   }
 });
 
 test("Beta build artifacts cannot use the formal artifact namespace", () => {
-  assert.equal(branchReleaseArtifactName("main", "example"), "example");
-  assert.equal(branchReleaseArtifactName("dev", "example"), "dev-beta-example");
-  assert.equal(branchReleaseArtifactName("next", "example"), "next-beta-example");
-  assert.throws(() => branchReleaseArtifactName("main", "dev-beta-example"));
-  assert.throws(() => branchReleaseArtifactName("main", "next-beta-example"));
-  assert.throws(() => branchReleaseArtifactName("dev", "x".repeat(128)));
+  assert.equal(branchReleaseArtifactName(stableBranch, "example"), "example");
+  assert.equal(branchReleaseArtifactName(betaBranch, "example"), `${betaBranch}-beta-example`);
+  assert.throws(() => branchReleaseArtifactName(stableBranch, `${betaBranch}-beta-example`));
+  assert.throws(() => branchReleaseArtifactName(betaBranch, "x".repeat(128)));
 });
 
 test("actual tag and version must match the verified branch before publication", () => {
   const key = "delta";
-  assert.doesNotThrow(() => assertBranchReleaseTag("main", key, "1.2.3", false, "delta-v1.2.3"));
+  assert.doesNotThrow(() => assertBranchReleaseTag(stableBranch, key, "1.2.3", false, "delta-v1.2.3"));
   assert.doesNotThrow(() =>
-    assertBranchReleaseTag("dev", key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
-  );
-  assert.doesNotThrow(() =>
-    assertBranchReleaseTag("next", key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
+    assertBranchReleaseTag(betaBranch, key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
   );
   for (const [branch, version, prerelease, tag] of [
-    ["main", "1.2.3", false, "delta-v1.2.3-beta.1"],
-    ["dev", "1.2.3-beta.1", true, "delta-v1.2.3"],
-    ["dev", "1.2.3-beta.1", true, "delta-v1.2.3-beta.2"],
-    ["next", "1.2.3-beta.1", true, "delta-v1.2.3"],
-    ["next", "1.2.3-beta.1", true, "delta-v1.2.3-beta.2"],
-    ["main", "1.2.3", false, "other-v1.2.3"],
-    ["main", "1.2.3-beta.1", true, "delta-v1.2.3-beta.1"],
-    ["dev", "1.2.3", false, "delta-v1.2.3"],
+    [stableBranch, "1.2.3", false, "delta-v1.2.3-beta.1"],
+    [betaBranch, "1.2.3-beta.1", true, "delta-v1.2.3"],
+    [betaBranch, "1.2.3-beta.1", true, "delta-v1.2.3-beta.2"],
+    [stableBranch, "1.2.3", false, "other-v1.2.3"],
+    [stableBranch, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1"],
+    [developmentBranch, "1.2.3", false, "delta-v1.2.3"],
   ] as const) {
     assert.throws(() => assertBranchReleaseTag(branch, key, version, prerelease, tag));
   }
@@ -157,21 +153,21 @@ test("next PR admission is independent of dev and requires an existing public br
   const grants = { "fongap-labs/example": ["pr"] };
   const reader = async (path: string) => {
     if (path === `repos/${repository}`) return { full_name: repository, private: false };
-    assert.equal(path, `repos/${repository}/branches/next`);
-    return { name: "next", commit: { sha: "a".repeat(40) } };
+    assert.equal(path, `repos/${repository}/branches/${betaBranch}`);
+    return { name: betaBranch, commit: { sha: "a".repeat(40) } };
   };
   await assert.doesNotReject(
-    assertOrdinaryDevelopmentTarget(reader, repository, "next", policy, grants)
+    assertOrdinaryDevelopmentTarget(reader, repository, betaBranch, policy, grants)
   );
   await assert.rejects(
     assertOrdinaryDevelopmentTarget(
       async (path) =>
         path === `repos/${repository}` ? { full_name: repository, private: true } : undefined,
       repository,
-      "next",
+      betaBranch,
       policy,
       grants
     ),
-    /existing public development branch/
+    /existing public beta branch/
   );
 });

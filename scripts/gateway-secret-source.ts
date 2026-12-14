@@ -1,3 +1,4 @@
+import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
@@ -41,7 +42,7 @@ async function main(): Promise<void> {
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_REPOSITORY !== "fongap-labs/action-worker" ||
-    process.env.GITHUB_REF !== "refs/heads/main"
+    !isStableWorkflowRef()
   ) {
     throw new CliError("Cloudflare Secret source verification requires approved main Actions.", 77);
   }

@@ -86,7 +86,7 @@ test("canary refuses altered trusted SHA and invalid run identity", async () => 
 test("isolation canary workflow uses three separate jobs without secrets or deployment", async () => {
   const workflow = await readFile(".github/workflows/runner-isolation-canary.yml", "utf8");
   assert.match(workflow, /workflow_dispatch:/);
-  assert.match(workflow, /github.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /github.ref_name == github.event.repository.default_branch/);
   for (const job of ["prepare", "execute", "finalize"]) {
     assert.match(workflow, new RegExp(`^  ${job}:`, "m"));
   }

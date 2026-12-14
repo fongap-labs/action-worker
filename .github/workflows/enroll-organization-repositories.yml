@@ -3,7 +3,6 @@ name: 自动 · 组织仓库接入
 # One automatic enrollment path. GitHub native PR Ruleset remains the merge authority.
 on:
   push:
-    branches: [main]
     paths:
       - policies/repository-access.json
       - scripts/enroll-organization-repositories.ts
@@ -35,6 +34,7 @@ jobs:
     name: Discover and safely enroll repositories
     if: >-
       github.repository == 'fongap-labs/action-worker' &&
+      (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch) &&
       (
         github.event_name != 'workflow_run' ||
         (
@@ -52,7 +52,7 @@ jobs:
       - name: Checkout trusted main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Resolve central runtime versions
@@ -89,7 +89,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Audit installed private release/deploy contracts (read only)
-        if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ steps.inventory.outputs.token }}
         run: node scripts/private-downstream-compatibility.ts
@@ -103,7 +103,7 @@ jobs:
 
       # Discover missing bridges without granting cross-repository write access.
       - name: Mint repository policy Environment token
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         id: policy_environment
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -114,7 +114,7 @@ jobs:
           permission-environments: write
 
       - name: Synchronize repository policy Environment variable
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ steps.policy_environment.outputs.token }}
           READ_TOKEN: ${{ steps.inventory.outputs.token }}

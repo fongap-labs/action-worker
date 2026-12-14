@@ -55,8 +55,9 @@ test("long-running central PR CI takes over the signed lease and preserves requi
   const lease = step(steps, "Attach PR CI lease to active Central CI run");
   assert.match(lease.if ?? "", /github\.event\.action == 'run-central-ci'/);
   assert.match(lease.run ?? "", /write-commit-status\.ts/);
-  assert.match(lease.run ?? "", /"CI Evidence"/);
-  assert.match(content, /name: Attach Main CI lease to active Central CI run/);
+  assert.match(lease.run ?? "", /\bci_evidence\b/);
+  assert.match(lease.run ?? "", /write-commit-status\.ts/);
+  assert.match(content, /name: Attach branch CI lease to active Central CI run/);
   for (const job of ["linux", "windows", "security", "finalize"])
     assert.ok(content.includes(`  ${job}:`));
   assert.match(content, /needs\.prepare\.outputs\.should_run != 'false'/);
@@ -99,13 +100,13 @@ test("CI failure and prepare failure reopen a red gate only after status publica
   assert.ok(failureSteps.indexOf(failed) < failureSteps.indexOf(recover));
 });
 
-test("development governance validates but cannot invoke main merge or refresh", () => {
+test("development governance validates but cannot invoke stable merge or refresh", () => {
   const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const steps = workflow(".github/workflows/handle-pr-dispatch.yml").jobs.govern!.steps;
-  assert.match(content, /approved:.*target_branch == 'main'/);
+  assert.match(content, /approved:.*target_role == 'stable'/);
   assert.match(
     step(steps, "Refresh behind branch before expensive CI").if ?? "",
-    /target_branch == 'main'/
+    /target_role == 'stable'/
   );
   assert.match(
     step(steps, "Verify current dev governance scope").run ?? "",
@@ -117,9 +118,9 @@ test("dev merge admission has read-only credentials and is never the automatic m
   const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const steps = workflow(".github/workflows/handle-pr-dispatch.yml").jobs.govern!.steps;
   const check = step(steps, "Verify dev merge admission without write access");
-  assert.match(check.if ?? "", /target_branch == 'dev'/);
+  assert.match(check.if ?? "", /target_role == 'development'/);
   assert.equal(check.run, "node scripts/dev-merge-admission.ts");
-  assert.match(content, /approved:.*target_branch == 'main'/);
+  assert.match(content, /approved:.*target_role == 'stable'/);
   assert.equal(content.split("AW_DEV_GOVERNANCE_RECEIPT:").length - 1, 2);
 });
 

@@ -74,5 +74,5 @@ fn default_range_falls_back_to_the_parent_commit() {
         &[("GITHUB_EVENT_NAME", ""), ("GITHUB_SHA", &head)],
     );
     assert_eq!(text, format!("base={base}\nhead={head}\n"));
-    fs::remove_dir_all(&root).expect("temp dir must be removed");
+    let _ = fs::remove_dir_all(&root);
 }

@@ -73,7 +73,6 @@ const pull = {
 };
 const files = [
   { filename: proposalPath, status: "added" },
-  { filename: "CHANGELOG.md", status: "modified" },
 ];
 
 function signed(
@@ -210,7 +209,7 @@ test("unexpected changed code, fee evidence, revocation or source mutation block
   );
   assert.throws(
     () =>
-      evaluate(pull, signedStatuses(), [{ filename: proposalPath, status: "modified" }, files[1]]),
+      evaluate(pull, signedStatuses(), [{ filename: "src/execution.ts", status: "modified" }]),
     /unexpected code/
   );
   for (const invalid of [

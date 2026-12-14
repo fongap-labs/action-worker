@@ -15,6 +15,7 @@ import {
 import { buildScopedDeployEnvironment } from "../scripts/run-scoped-deploy.ts";
 import { selectBetaDeployCredentialEnvironment } from "../scripts/select-deploy-credential-environment.ts";
 import { assertExistingCredentialEnvironment } from "../scripts/verify-deploy-credential-environment.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const repository = "fongap-labs/delta";
 const target = {
@@ -25,6 +26,7 @@ const target = {
   },
 };
 const policy = { schema_version: 1, targets: { [repository]: target } };
+const betaBranch = branchNameForRole("beta");
 
 test("Beta target is explicitly authorized without fallback to production or another product", () => {
   assert.throws(() => resolveBetaDeployTarget(readBetaDeployPolicy(), repository, ""), /disabled/);
@@ -58,14 +60,14 @@ test("Beta credentials and variables cannot fall back to a formal binding", () =
   const required = new Set(["API_TOKEN", "ACCOUNT_ID"]);
   const plan = betaDeployCredentialPlan(selected, required, new Set(), variables);
   const env = buildScopedDeployEnvironment(
-    { DEPLOY_ENVIRONMENT: "beta", DEPLOY_SOURCE_BRANCH: "dev" },
+    { DEPLOY_ENVIRONMENT: "beta", DEPLOY_SOURCE_BRANCH: betaBranch },
     { schema_version: 1, secrets: plan },
     new Map([["API_TOKEN", "beta-token"]]),
     { ...variables, PRODUCTION_URL: "prod", API_TOKEN: "prod-token" }
   );
   assert.deepEqual(env, {
     DEPLOY_ENVIRONMENT: "beta",
-    DEPLOY_SOURCE_BRANCH: "dev",
+    DEPLOY_SOURCE_BRANCH: betaBranch,
     ACCOUNT_ID: "beta-account",
     API_TOKEN: "beta-token",
   });
@@ -125,7 +127,7 @@ test("Beta Environment must actually exist and have reviewers", async () => {
   await verify([{ type: "required_reviewers", reviewers: [{ id: 1 }] }]);
 });
 
-test("manual Beta dispatch carries its trigger and never starts production audit", () => {
+test("manual Beta dispatch carries its trigger and never starts the stable write audit", () => {
   const workflow = readFileSync(".github/workflows/deploy-source-script.yml", "utf8");
   const manual = workflow
     .split("- name: Resolve manual deploy request")[1]
@@ -134,7 +136,7 @@ test("manual Beta dispatch carries its trigger and never starts production audit
   assert.match(manual ?? "", /trigger: "manual"/);
   assert.match(
     workflow,
-    /- name: Attest the source main write\n\s+if: steps\.manual_request\.outputs\.source_branch != 'dev' && steps\.dispatch_request\.outputs\.source_branch != 'dev'/
+    /- name: Attest the source stable write\n\s+if: steps\.manual_request\.outputs\.source_role != 'beta' && steps\.dispatch_request\.outputs\.source_role != 'beta'/
   );
   const audit = workflow.split("  record_production_deployment:")[1];
   assert.match(audit ?? "", /needs\.prepare\.outputs\.environment == 'production'/);

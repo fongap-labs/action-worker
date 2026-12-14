@@ -62,5 +62,5 @@ fn dependency_drift_command_matches_the_local_mode_contract() {
     let stderr = String::from_utf8(output.stderr).expect("stderr must be UTF-8");
     assert!(stderr.contains("rejected new dependency version drift"), "stderr: {stderr}");
 
-    fs::remove_dir_all(&root).expect("temp dir must be removed");
+    let _ = fs::remove_dir_all(&root);
 }

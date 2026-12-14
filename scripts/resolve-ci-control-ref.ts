@@ -2,6 +2,7 @@ import { getGithubJson, getJsonArray, getJsonString, isJsonRecord } from "./gith
 import { TRUSTED_ASSOCIATIONS } from "./pr-trust.ts";
 import { isGovernedPullDirection, isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -26,7 +27,7 @@ export function resolveCiControlDecision(
   expectedHeadSha: string,
   pull: unknown,
   changedFiles: readonly string[],
-  targetBranch = "main",
+  targetBranch = branchNameForRole("stable"),
   isTransfer = false
 ): ControlDecision {
   if (!repositoryPattern.test(repository)) {
@@ -60,8 +61,8 @@ export function resolveCiControlDecision(
   ) {
     throw new CliError("PR is outside the admitted main CI branch direction.", 75);
   }
-  if (targetBranch !== "main" && headRepo !== repository) {
-    throw new CliError("Dev CI requires a same-repository task branch.", 75);
+  if (branchRoleOf(targetBranch) !== "stable" && headRepo !== repository) {
+    throw new CliError("Managed non-stable CI requires a same-repository task branch.", 75);
   }
   const baseSha = getJsonString(base, "sha");
   if (!shaPattern.test(baseSha)) {
@@ -132,7 +133,7 @@ async function main(): Promise<void> {
     expectedHeadSha,
     pull,
     await changedFiles(repository, prNumber, token),
-    process.env.AW_CI_TARGET_BRANCH ?? "main"
+    process.env.AW_CI_TARGET_BRANCH ?? branchNameForRole("stable")
   );
 
   await appendLines(process.env.GITHUB_OUTPUT, [

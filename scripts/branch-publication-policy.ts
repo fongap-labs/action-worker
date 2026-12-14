@@ -7,6 +7,62 @@ export function readBranchPolicy(): unknown {
   return JSON.parse(readFileSync(new URL("../policies/rulesets.json", import.meta.url), "utf8"));
 }
 
+export const branchRoles = ["stable", "development", "beta"] as const;
+export type BranchRole = (typeof branchRoles)[number];
+
+function branchNames(policy: unknown = readBranchPolicy()): Record<BranchRole, string> {
+  const source =
+    isJsonRecord(policy) && Object.hasOwn(policy, "branch_roles") ? policy : readBranchPolicy();
+  const roles = isJsonRecord(source) && isJsonRecord(source.branch_roles) ? source.branch_roles : {};
+  const names = {
+    stable: getJsonString(roles, "stable"),
+    development: getJsonString(roles, "development"),
+    beta: getJsonString(roles, "beta"),
+  };
+  if (
+    Object.values(names).some((name) => !/^[A-Za-z0-9._-]+$/.test(name)) ||
+    new Set(Object.values(names)).size !== Object.values(names).length
+  ) {
+    throw new CliError("Managed branch role policy is invalid.", 65);
+  }
+  return names;
+}
+
+export function branchNameForRole(role: BranchRole, policy: unknown = readBranchPolicy()): string {
+  return branchNames(policy)[role];
+}
+
+export function branchRoleOf(branch: string, policy: unknown = readBranchPolicy()): BranchRole | undefined {
+  return (Object.entries(branchNames(policy)) as [BranchRole, string][]).find(
+    ([, name]) => name === branch
+  )?.[0];
+}
+
+export function managedBranchNames(policy: unknown = readBranchPolicy()): string[] {
+  return branchRoles.map((role) => branchNameForRole(role, policy));
+}
+
+export function isManagedBranch(branch: string, policy: unknown = readBranchPolicy()): boolean {
+  return branchRoleOf(branch, policy) !== undefined;
+}
+
+export function isStableWorkflowRef(
+  env: { GITHUB_REF?: string } = process.env
+): boolean {
+  return env.GITHUB_REF === `refs/heads/${branchNameForRole("stable")}`;
+}
+
+export function branchRulesetName(
+  role: BranchRole,
+  policy: unknown = readBranchPolicy()
+): string {
+  const rulesets = isJsonRecord(policy) && Array.isArray(policy.rulesets) ? policy.rulesets : [];
+  const rule = rulesets.find((item) => isJsonRecord(item) && item.branch_role === role);
+  const name = isJsonRecord(rule) ? getJsonString(rule, "name") : "";
+  if (!name) throw new CliError(`Missing ${role} branch ruleset policy.`, 65);
+  return name;
+}
+
 function repositoryGrants(value?: unknown): unknown {
   if (value !== undefined) return value;
   return JSON.parse(readRepositoryPolicyText()) as unknown;
@@ -37,7 +93,7 @@ export type MergeQueueRule = { type: "merge_queue"; parameters: Record<string, u
 export function mergeQueueRule(
   policy: unknown,
   repository: string,
-  branch: "main" | "dev" | "next",
+  branch: string,
   authorizationPolicy?: unknown
 ): MergeQueueRule | undefined {
   if (!isJsonRecord(policy) || policy.merge_queue === undefined) return undefined;
@@ -64,12 +120,12 @@ export function mergeQueueRule(
   }
   const has = (capability: "merge-queue" | "dev-merge-queue") =>
     hasRepositoryCapability(repository, grants, capability);
-  if (branch === "dev") {
+  if (branchRoleOf(branch, policy) === "development") {
     return isEnabled && (has("dev-merge-queue") || has("merge-queue"))
       ? { type: "merge_queue", parameters }
       : undefined;
   }
-  // Ordinary main and next PRs, and authorized transfers into main, enter a granted queue.
+  // Stable and beta PRs, and authorized transfers into stable, enter a granted queue.
   return has("merge-queue") ? { type: "merge_queue", parameters } : undefined;
 }
 
@@ -78,7 +134,12 @@ export function devMergeQueueRule(
   repository: string,
   authorizationPolicy?: unknown
 ): MergeQueueRule | undefined {
-  return mergeQueueRule(policy, repository, "dev", authorizationPolicy);
+  return mergeQueueRule(
+    policy,
+    repository,
+    branchNameForRole("development", policy),
+    authorizationPolicy
+  );
 }
 
 export async function resolveOrdinaryDevelopmentBranch(
@@ -86,12 +147,14 @@ export async function resolveOrdinaryDevelopmentBranch(
   repository: string,
   policy: unknown,
   authorizationPolicy?: unknown
-): Promise<{ branch: "main" | "dev"; sha: string; tree: string }> {
+): Promise<{ branch: string; sha: string; tree: string }> {
   const isEnabled = isDevEnabled(policy, repository, authorizationPolicy);
   const prefix = `repos/${repository}/branches/`;
-  const main = await get(`${prefix}main`);
-  const dev = await getGithubJsonIfExists(`${prefix}dev`, get);
-  function snapshot(value: unknown, branch: "main" | "dev") {
+  const stableBranch = branchNameForRole("stable", policy);
+  const developmentBranch = branchNameForRole("development", policy);
+  const stable = await get(`${prefix}${stableBranch}`);
+  const development = await getGithubJsonIfExists(`${prefix}${developmentBranch}`, get);
+  function snapshot(value: unknown, branch: string) {
     if (!isJsonRecord(value) || value.name !== branch || !isJsonRecord(value.commit)) {
       throw new CliError("Managed branch snapshot is unavailable.", 75);
     }
@@ -104,10 +167,10 @@ export async function resolveOrdinaryDevelopmentBranch(
     }
     return { branch, sha, tree: treeSha };
   }
-  const stable = snapshot(main, "main");
-  if (dev === undefined) return stable;
-  if (!isEnabled) throw new CliError("Existing dev is disabled; resolve branch policy first.", 77);
-  return snapshot(dev, "dev");
+  const stableSnapshot = snapshot(stable, stableBranch);
+  if (development === undefined) return stableSnapshot;
+    if (!isEnabled) throw new CliError("Existing development branch is disabled; resolve branch policy first.", 77);
+  return snapshot(development, developmentBranch);
 }
 
 export async function assertOrdinaryDevelopmentTarget(
@@ -117,22 +180,23 @@ export async function assertOrdinaryDevelopmentTarget(
   policy: unknown,
   authorizationPolicy?: unknown
 ): Promise<void> {
-  if (targetBranch === "next") {
+  const role = branchRoleOf(targetBranch, policy);
+  if (role === "beta") {
     const metadata = await get(`repos/${repository}`);
-    const next = await getGithubJsonIfExists(`repos/${repository}/branches/next`, get);
+    const beta = await getGithubJsonIfExists(`repos/${repository}/branches/${targetBranch}`, get);
     if (
       !isJsonRecord(metadata) ||
       metadata.full_name !== repository ||
       metadata.private !== false ||
-      !isJsonRecord(next) ||
-      next.name !== "next" ||
-      !/^[a-f0-9]{40}$/.test(getJsonString(next.commit, "sha"))
+      !isJsonRecord(beta) ||
+      beta.name !== targetBranch ||
+      !/^[a-f0-9]{40}$/.test(getJsonString(beta.commit, "sha"))
     ) {
-      throw new CliError("Next CI requires an existing public development branch.", 75);
+      throw new CliError("Beta CI requires an existing public beta branch.", 75);
     }
     return;
   }
-  if (targetBranch !== "main" && targetBranch !== "dev") {
+  if (role !== "stable" && role !== "development") {
     throw new CliError("Ordinary PR target branch is invalid.", 65);
   }
   const target = await resolveOrdinaryDevelopmentBranch(
@@ -143,7 +207,7 @@ export async function assertOrdinaryDevelopmentTarget(
   );
   if (target.branch !== targetBranch) {
     throw new CliError(
-      `Ordinary PR must target ${target.branch}; main requires authorized dev transfer.`,
+      `Ordinary PR must target ${target.branch}; stable requires an authorized development transfer.`,
       77
     );
   }
@@ -159,11 +223,10 @@ export function assertBranchReleaseVersion(
   isPrerelease: boolean
 ): void {
   const normalized = version.replace(/^v/, "");
-  const isBeta = branch === "dev" || branch === "next";
-  if (branch === "main" && !isPrerelease && stableVersion.test(normalized)) return;
-  if (isBeta && isPrerelease && betaVersion.test(normalized)) return;
+  if (branchRoleOf(branch) === "stable" && !isPrerelease && stableVersion.test(normalized)) return;
+  if (branchRoleOf(branch) === "beta" && isPrerelease && betaVersion.test(normalized)) return;
   throw new CliError(
-    "Release channel mismatch: main requires stable; dev/next requires Beta and prerelease.",
+    "Release channel mismatch: stable publishes formal versions; beta publishes prereleases after a change reaches the beta branch.",
     65
   );
 }
@@ -177,47 +240,48 @@ export function assertBranchReleaseTag(
   tag: string
 ): void {
   assertBranchReleaseVersion(branch, version, isPrerelease);
+  const role = branchRoleOf(branch);
   if (
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(releaseKey) ||
     tag !== `${releaseKey}-v${version}` ||
-    !(branch === "dev" || branch === "next" ? betaVersion : stableVersion).test(version)
+    !(role === "beta" ? betaVersion : stableVersion).test(version)
   ) {
     throw new CliError("Release tag does not match the verified branch and version.", 65);
   }
 }
 
 export function assertBranchDeployEnvironment(branch: string, environment: string): void {
-  const isBeta = branch === "dev" || branch === "next";
-  if ((branch === "main" && environment === "production") || (isBeta && environment === "beta")) {
+  const role = branchRoleOf(branch);
+  const isBeta = role === "beta";
+  if ((role === "stable" && environment === "production") || (isBeta && environment === "beta")) {
     return;
   }
   throw new CliError(
-    "Deploy channel mismatch: main requires production; dev/next requires beta.",
+    "Deploy channel mismatch: stable uses production; the beta branch uses beta.",
     65
   );
 }
 
 /** Existing privileged paths are main-only until dev execution and credentials are authorized. */
 export function assertMainPublicationBranch(branch: string): void {
-  if (branch !== "main") {
+  if (branchRoleOf(branch) !== "stable") {
     throw new CliError("Publication requires the managed main branch; dev is not enabled.", 75);
   }
 }
 
-/** Artifact names are scoped to their channel, with the dev prefix reserved. */
+/** Artifact names are scoped to their managed branch channel. */
 export function branchReleaseArtifactName(branch: string, name: string): string {
+  const role = branchRoleOf(branch);
   if (
     !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ||
-    name.startsWith("dev-beta-") ||
-    name.startsWith("next-beta-")
+    Object.values(branchNames()).some((managed) => name.startsWith(`${managed}-beta-`))
   ) {
     throw new CliError("Release artifact name is invalid or reserved.", 65);
   }
-  const result =
-    branch === "dev" ? `dev-beta-${name}` : branch === "next" ? `next-beta-${name}` : name;
-  if (branch !== "main" && branch !== "dev" && branch !== "next") {
+  if (role !== "stable" && role !== "beta") {
     throw new CliError("Release artifact channel or name length is invalid.", 65);
   }
+  const result = role === "stable" ? name : `${branch}-beta-${name}`;
   if (result.length > 128) {
     throw new CliError("Release artifact channel or name length is invalid.", 65);
   }
