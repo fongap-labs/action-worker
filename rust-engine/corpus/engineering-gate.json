@@ -99,7 +99,9 @@
     {
       "path": "README.zh-CN.md",
       "content": "# {{WORD}}\n",
-      "violations": ["README.zh-CN.md: Maintained documentation must not be duplicated as per-language Markdown files."]
+      "violations": [
+        "README.zh-CN.md: Maintained documentation must not be duplicated as per-language Markdown files."
+      ]
     },
     {
       "path": "CHANGELOG.md",
@@ -114,7 +116,9 @@
     {
       "path": "docs/README.md",
       "content": "# {{TITLE}}\n\nThis is a deliberately long English paragraph with enough words to trigger the documentation language detector.\n",
-      "violations": ["docs/README.md: Human-facing documentation must use Simplified Chinese; detected eng."]
+      "violations": [
+        "docs/README.md: Human-facing documentation must use Simplified Chinese; detected eng."
+      ]
     }
   ],
   "headers": [
