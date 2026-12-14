@@ -40,20 +40,28 @@ const compare = (files: unknown[]) => ({
 });
 const templatePath = "templates/bridge/dispatch-central-ci.yml";
 
-test("comparison parser rejects incomplete inventories and treats renamed tests as additions", () => {
+test("comparison parser expands renames into deleted and added paths", () => {
   assert.deepEqual(
     parseCompareFiles(
       compare([
-        { filename: "tests/old.test.ts", status: "renamed" },
+        { filename: "tests/old.test.ts", previous_filename: "tests/legacy.test.ts", status: "renamed" },
+        { filename: "scripts/check-gateway.ts", previous_filename: "scripts/check-gateway.mjs", status: "renamed" },
         { filename: "src/index.ts", status: "modified" },
         { filename: "src/deleted.ts", status: "removed" },
       ])
     ),
     [
+      { status: "D", path: "tests/legacy.test.ts" },
       { status: "A", path: "tests/old.test.ts" },
+      { status: "D", path: "scripts/check-gateway.mjs" },
+      { status: "A", path: "scripts/check-gateway.ts" },
       { status: "M", path: "src/index.ts" },
       { status: "D", path: "src/deleted.ts" },
     ]
+  );
+  assert.throws(
+    () => parseCompareFiles(compare([{ filename: "scripts/check-gateway.ts", status: "renamed" }])),
+    /missing its previous filename/
   );
   assert.throws(
     () => parseCompareFiles({ files: Array(300).fill({ filename: "x", status: "added" }) }),
