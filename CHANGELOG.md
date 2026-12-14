@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 中央 AI Gateway 测试包同步最终 Rust/WASM 与 TypeScript 架构，更新工具路径并移除依赖已退役模块的测试。
+
 - 修复: 中央工程所有权门禁将 GitHub 比较视图中的重命名展开为删除与新增，使控制面与沙箱对同路径脚本迁移的判定一致。
 
 - 修复: 中央工程所有权门禁识别同路径 JavaScript 到 TypeScript 扩展名迁移，避免把既有测试脚本误报为新增本地 CI runner。
