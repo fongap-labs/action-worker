@@ -616,7 +616,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only --no-renames "$BASE_SHA" "$HEAD_SHA")"
-          if grep -Eq '^(policies/runner\.json|scripts/(validate-release-build-request|runner-policy|deploy-manifest|downstream-compatibility)\.ts|contracts/(release-manifest|deploy-manifest)\.json)$' <<< "$changed"; then
+          if grep -Eq '^(policies/runner\.json|scripts/(validate-release-build-request|runner-policy|deploy-manifest)\.ts|rust-engine/(Cargo\.(toml|lock)|src/(downstream-compat-gate|main|runner-policy-gate)\.rs)|contracts/(release-manifest|deploy-manifest)\.json)$' <<< "$changed"; then
             echo "release_required=true" >> "$GITHUB_OUTPUT"
           else
             echo "release_required=false" >> "$GITHUB_OUTPUT"

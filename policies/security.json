@@ -150,7 +150,7 @@
     },
     {
       "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "8738db3fcb86e9c382aabc87dcba83a6d5ddef3b05c7867cde160ac22c13de12"
+      "sha256": "ed0dcc7309383be16f579e718eb3f4c739fe5d430e25c1d033629671e72dd5bf"
     },
     {
       "path": ".github/workflows/private-source-security.yml",

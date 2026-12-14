@@ -2,7 +2,7 @@ use base64::Engine;
 use std::collections::BTreeSet;
 use std::fs::{read_to_string, write, OpenOptions};
 use std::io::{Read, Write};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aw_engine::{
@@ -17,7 +17,11 @@ use aw_engine::{
         assert_task_execution_allowed, task_concurrency_group, validate_dispatch,
         validate_repository_capability,
     },
-    downstream_compat_gate::{compatibility_regressions, profiles_from_manifest, Consumer},
+    downstream_compat_gate::{
+        collect_private_consumers, compatibility_regressions, decode_manifest_content,
+        is_manifest_path, private_compatibility_failures, profiles_from_manifest,
+        url_encode_component, url_encode_path, Consumer,
+    },
     runner_policy_gate::parse_runner_policy,
     security_gate::collect_security_violations,
     ci_context::{detect_context, resolve_central_ci_plan},
@@ -34,7 +38,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | changed-files <base> <head> <root> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | verify-artifact <binary> <manifest> | validate-identity <sha> <branch> <repository> | validate-path <path>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -422,8 +426,6 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
 
     let output = change_record_json(&record);
     if std::env::var_os("GITHUB_OUTPUT").is_some() {
-        write("/tmp/change-record.json", format!("{output}\n"))
-            .map_err(|_| "Unable to write change record output.".to_string())?;
         let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
         if !path.is_empty() {
             let mut file = OpenOptions::new()
@@ -431,7 +433,19 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
                 .append(true)
                 .open(path)
                 .map_err(|_| "Unable to open GitHub output.".to_string())?;
-            writeln!(file, "json={output}").map_err(|_| "Unable to write GitHub output.".to_string())?;
+            let mut delimiter = format!(
+                "AW_CHANGE_RECORD_{}_{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            );
+            while output.lines().any(|line| line == delimiter) {
+                delimiter.push('_');
+            }
+            writeln!(file, "json<<{delimiter}\n{output}\n{delimiter}")
+                .map_err(|_| "Unable to write GitHub output.".to_string())?;
         }
     }
     println!("{output}");
@@ -445,43 +459,72 @@ fn github_json(path: &str) -> Result<Value, String> {
     if token.is_empty() {
         return Err("Downstream compatibility read token is missing.".to_string());
     }
+    if !token
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    {
+        return Err("Downstream compatibility read token is invalid.".to_string());
+    }
     let url = format!("https://api.github.com/{path}");
-    let output = Command::new("curl")
+    let mut child = Command::new("curl")
         .args([
             "-fsS",
+            "--write-out",
+            "\\n%{http_code}",
+            "--config",
+            "-",
             "-H",
             "Accept: application/vnd.github+json",
-            "-H",
-            &format!("Authorization: Bearer {token}"),
             "-H",
             "X-GitHub-Api-Version: 2022-11-28",
             "-H",
             "User-Agent: fongap-labs-downstream-compatibility",
             &url,
         ])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_remove("GH_TOKEN")
+        .env_remove("AW_CI_COMPAT_READ_TOKEN")
+        .spawn()
         .map_err(|_| "Downstream compatibility read failed.".to_string())?;
-    if !output.status.success() {
-        return Err(format!(
-            "Downstream compatibility read failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Downstream compatibility read failed.".to_string())?;
+    writeln!(stdin, "header = \"Authorization: Bearer {token}\"")
+        .map_err(|_| "Downstream compatibility read failed.".to_string())?;
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .map_err(|_| "Downstream compatibility read failed.".to_string())?;
+    let response = String::from_utf8(output.stdout)
+        .map_err(|_| "GitHub API returned an invalid response.".to_string())?;
+    let (body, status) = response
+        .rsplit_once('\n')
+        .ok_or("GitHub API response status is unavailable.".to_string())?;
+    let status = status
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| "GitHub API response status is invalid.".to_string())?;
+    if status == 0 {
+        return Err("GitHub API transport failed.".to_string());
     }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|_| "Downstream compatibility read failed.".to_string())
-}
-
-fn is_manifest_path(path: &str) -> bool {
-    let is_github = path.starts_with(".github/") && path.ends_with("/release.manifest.json");
-    let is_project = path.starts_with("projects/")
-        && path.split('/').nth(1).is_some_and(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-        })
-        && path.ends_with("/deploy.json");
-    is_github || is_project
+    if !(200..300).contains(&status) {
+        let category = match status {
+            401 => "GitHub API authentication failed (HTTP 401).",
+            403 => "GitHub API denied access (HTTP 403; permission or rate limit).",
+            404 => "GitHub API resource is unavailable or inaccessible (HTTP 404).",
+            429 => "GitHub API rate limit reached (HTTP 429).",
+            500..=599 => "GitHub API service error.",
+            _ => "GitHub API rejected the request.",
+        };
+        return Err(category.to_string());
+    }
+    if !output.status.success() {
+        return Err("GitHub API transport failed after a successful response.".to_string());
+    }
+    serde_json::from_str(body).map_err(|_| "GitHub API returned invalid JSON.".to_string())
 }
 
 fn collect_public_consumers(owner: &str) -> Result<Vec<Consumer>, String> {
@@ -511,10 +554,13 @@ fn collect_public_consumers(owner: &str) -> Result<Vec<Consumer>, String> {
             {
                 return Err("Repository listing contains invalid repository identity.".to_string());
             }
+            let encoded_branch = url_encode_component(&branch);
             let tree = github_json(&format!(
-                "repos/{full_name}/git/trees/{branch}?recursive=1"
+                "repos/{full_name}/git/trees/{encoded_branch}?recursive=1"
             ))?;
-            if tree.get("truncated").and_then(Value::as_bool) != Some(false) {
+            if tree.get("truncated").and_then(Value::as_bool) != Some(false)
+                || !tree.get("tree").is_some_and(Value::is_array)
+            {
                 return Err(format!("Cannot inspect complete repository tree: {full_name}"));
             }
             for entry in tree.get("tree").and_then(Value::as_array).unwrap_or(&Vec::new()) {
@@ -523,21 +569,10 @@ fn collect_public_consumers(owner: &str) -> Result<Vec<Consumer>, String> {
                     continue;
                 }
                 let content = github_json(&format!(
-                    "repos/{full_name}/contents/{path}?ref={branch}"
+                    "repos/{full_name}/contents/{}?ref={encoded_branch}",
+                    url_encode_path(&path)
                 ))?;
-                if content.get("encoding").and_then(Value::as_str) != Some("base64") {
-                    return Err(format!("Cannot read downstream manifest: {full_name}/{path}"));
-                }
-                let encoded: String = content
-                    .get("content")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .chars()
-                    .filter(|ch| !ch.is_whitespace())
-                    .collect();
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(encoded.as_bytes())
-                    .map_err(|_| "Downstream manifest is invalid.".to_string())?;
+                let bytes = decode_manifest_content(&content)?;
                 let manifest: Value = serde_json::from_slice(&bytes)
                     .map_err(|_| "Downstream manifest is invalid.".to_string())?;
                 consumers.extend(profiles_from_manifest(&full_name, &path, &manifest)?);
@@ -551,6 +586,38 @@ fn collect_public_consumers(owner: &str) -> Result<Vec<Consumer>, String> {
         }
     }
     Ok(consumers)
+}
+
+fn private_downstream_compatibility_command(args: &[String]) -> Result<(), String> {
+    if args.len() != 1 {
+        return Err(
+            "Usage: aw-engine validate-private-downstream-compatibility <runner-policy>".to_string(),
+        );
+    }
+    let raw = read_to_string(&args[0])
+        .map_err(|_| "Private runner policy is unavailable.".to_string())?;
+    let policy_value: Value =
+        serde_json::from_str(&raw).map_err(|_| "Private runner policy is invalid.".to_string())?;
+    let policy = parse_runner_policy(&policy_value)?;
+    let (repositories, consumers) = collect_private_consumers(github_json)
+        .map_err(|cause| {
+            format!("Private compatibility inventory failed; repository details withheld. {cause}")
+        })?;
+    println!(
+        "Private compatibility checked: {repositories} repositories, {} declarations; no paths disclosed.",
+        consumers.len()
+    );
+    let failures = private_compatibility_failures(&consumers, &policy);
+    if !failures.is_empty() {
+        for fingerprint in &failures {
+            eprintln!("::error::Private manifest runner contract fingerprint: {fingerprint}");
+        }
+        return Err(format!(
+            "One or more private manifest Runner contracts are invalid ({} anonymous fingerprints).",
+            failures.len()
+        ));
+    }
+    Ok(())
 }
 
 fn validate_dispatch_payload_command(args: &[String]) -> Result<(), String> {
@@ -1627,6 +1694,15 @@ fn run() -> ExitCode {
         [command, base] if command == "validate-downstream-compatibility" => {
             let args = [base.clone()];
             match downstream_compatibility_command(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, args @ ..] if command == "validate-private-downstream-compatibility" => {
+            match private_downstream_compatibility_command(args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");

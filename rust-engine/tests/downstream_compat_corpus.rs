@@ -4,7 +4,7 @@ use aw_engine::downstream_compat_gate::{compatibility_regressions, profiles_from
 use aw_engine::runner_policy_gate::parse_runner_policy;
 
 #[test]
-fn downstream_compat_matches_recorded_typescript_outputs() {
+fn downstream_compatibility_handles_policy_and_manifest_cases() {
     let raw = include_str!("../corpus/downstream-compat.json");
     let corpus: Value = serde_json::from_str(raw).expect("corpus must be valid JSON");
     let baseline = parse_runner_policy(&corpus["baseline"]).expect("baseline must parse");
