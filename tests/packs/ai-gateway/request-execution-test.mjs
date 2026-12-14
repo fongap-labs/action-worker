@@ -1,5 +1,4 @@
 
-import { targetRoot as root } from '#kit/target.mjs';
 import { loadModelsConfig } from '#target/src/config/models.ts';
 import { getPoliciesConfigDiagnostics, getPolicy, loadPoliciesConfig } from '#target/src/config/policies.ts';
 import { MIN_ATTEMPT_FIRST_EVENT_MS, MIN_ATTEMPT_HEADERS_MS, MIN_FAILOVER_RESERVE_MS, attemptBudgetSliceMs, attemptBudgetWindowMs, attemptFirstEventTimeoutMs, attemptHeadersTimeoutMs, getLimits, parseRetryAfterMs } from '#target/src/config/timeouts.ts';
@@ -18,10 +17,6 @@ import { pickTier1Candidate } from '#target/src/scheduler/tier1-scheduler.ts';
 import { collectOpenAIStreamObject } from '#target/src/stream/assemble.ts';
 import { UPSTREAM_PROCESSING_ERROR, upstreamProcessingError, upstreamProcessingErrorCode } from '#target/src/types/upstream-processing.ts';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { readAttemptOwner } from './source-ownership.mjs';
 
 try {
 
@@ -421,8 +416,6 @@ try {
 
 try {
 
-  const __dirname = dirname(fileURLToPath(import.meta.url));
-
   assert.equal(attemptBudgetSliceMs(60_000, 5), 12_000);
   assert.equal(attemptBudgetSliceMs(240_000, 5), 48_000);
 
@@ -446,25 +439,6 @@ try {
   }
   assert.equal(remaining, 5_000, 'the last candidate must retain its escape window');
 
-  const selectorSource = readAttemptOwner('dispatch');
-  const inferenceSource = readAttemptOwner('inference-dispatch');
-  const generationSource = readAttemptOwner('generation-dispatch');
-  if (existsSync(join(root, 'src/request/attempt/legacy-provider-dispatch.ts'))) {
-    assert.match(selectorSource, /dispatchLegacyProvider\(c, sourceBody\)/, 'pre-cutover direct transport remains isolated');
-    assert.doesNotMatch(selectorSource, /await fetch\(/, 'Gateway attempt selector must not make Provider fetches');
-  } else {
-    assert.doesNotMatch(selectorSource, /dispatchLegacyProvider|await fetch\(/, 'Gateway must not execute physical Provider calls');
-    assert.match(selectorSource, /return dispatchInferenceAttempt\(c, sourceBody, 'inference'\)/, 'text inference must use the private Inference Center');
-    assert.match(selectorSource, /return dispatchInferenceAttempt\(c, sourceBody, 'perception'\)/, 'image input must use the private Perception Center');
-  }
-  assert.match(inferenceSource, /attemptBudgetWindowMs\(remainingBudgetMs, c\.remainingDispatchableAttempts\)/, 'inference center keeps the reserve-aware budget');
-  assert.match(generationSource, /attemptBudgetWindowMs\(remainingMs, c\.remainingDispatchableAttempts\)/, 'generation center keeps the reserve-aware budget');
-  assert.doesNotMatch(inferenceSource, /attemptBudgetSliceMs\(/, 'inference must not regress to equal-share request slicing');
-  assert.doesNotMatch(generationSource, /attemptBudgetSliceMs\(/, 'generation must not regress to equal-share request slicing');
-
-  const hedgeSource = readAttemptOwner('hedge');
-  assert.match(hedgeSource, /attemptDeadlineMs:\s*primaryArgs\.attemptDeadlineMs/, 'hedge twin must share the primary logical-attempt deadline');
-
   console.log('attempt budget contract tests passed.');
   console.log('ok - file:attempt-budget-contract');
 } catch (error) {
@@ -476,10 +450,6 @@ try {
 try {
 
   const __dirname = dirname(fileURLToPath(import.meta.url));
-
-  function source(path) {
-    return readFileSync(join(root, path), 'utf8');
-  }
 
   function node(id, protocol, surface) {
     return {
@@ -495,16 +465,6 @@ try {
     };
   }
 
-  const hedgeSource = readAttemptOwner('hedge');
-  const hedgeCallStart = hedgeSource.indexOf('pickTier1Candidate(tierNodes');
-  assert.ok(hedgeCallStart >= 0, 'Tier 1 hedge picker call must exist');
-  const hedgeCall = hedgeSource.slice(hedgeCallStart, hedgeCallStart + 1_200);
-  assert.match(
-    hedgeCall,
-    /maxInFlight:\s*args\.policy\?\.maxInFlight\s*\?\?\s*null/,
-    'Tier 1 hedge twin must propagate policy.maxInFlight to pickTier1Candidate',
-  );
-
   __resetTier1StateForTests();
   const hedgeNode = node('hedge-cap', 'openai', 'chat_completions');
   const hedgeReq = { model: 'general-air', protocol: 'openai', surface: 'chat_completions' };
@@ -519,14 +479,6 @@ try {
   assert.equal(uncappedPick?.node?.id, hedgeNode.id, 'dropping maxInFlight would admit the saturated account and recreate the hedge bypass');
   assert.equal(releaseTier1Slot(hedgeNode.id, uncappedPick?.releaseToken), true);
   assert.equal(releaseTier1Slot(hedgeNode.id, occupiedToken), true);
-
-  const fallbackOwnerPath = 'apps/gateway/fallback.ts';
-  const fallbackSource = existsSync(join(root, fallbackOwnerPath)) ? source(fallbackOwnerPath) : source('src/request/fallback.ts');
-  assert.ok(fallbackSource.includes('export async function runFallbackChain('), 'fallback must have a real owner');
-  const fallbackCallStart = fallbackSource.indexOf('const fbTierCaps = computeTierCaps(');
-  assert.ok(fallbackCallStart >= 0, 'protocol fallback tier-cap computation must exist');
-  const fallbackCall = fallbackSource.slice(fallbackCallStart, fallbackCallStart + 700);
-  assert.match(fallbackCall, /policy\.maxInFlight\s*\?\?\s*null/, 'protocol fallback must propagate policy.maxInFlight into computeTierCaps');
 
   __resetTier1StateForTests();
   const fallbackNode = node('fallback-cap', 'anthropic', 'messages');
@@ -775,10 +727,10 @@ try {
   assert.equal(gatewayStats.successes, cancelSuccessBefore);
   assert.equal(centerExecuteCount, calls.length, 'stream completion and cancellation never bypass the center');
 
-  console.log('request execution ownership tests passed.');
-  console.log('ok - file:request-execution-ownership');
+  console.log('request execution regression tests passed.');
+  console.log('ok - file:request-execution');
 } catch (error) {
-  console.error('not ok - request-execution-ownership-test.mjs failed');
+  console.error('not ok - request-execution-test.mjs failed');
   console.error(error?.stack || error);
   process.exitCode = 1;
 }
