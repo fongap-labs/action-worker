@@ -15,7 +15,6 @@ export function resolveNativeCiPilot(
 ): boolean {
   const role = branchRoleOf(targetBranch);
   if (
-    !role ||
     (role === "beta" && privateFlag !== "false") ||
     !repositoryPattern.test(repository) ||
     (privateFlag !== "true" && privateFlag !== "false") ||
@@ -35,6 +34,7 @@ export function resolveNativeCiPilot(
     throw new CliError("Invalid native private CI pilot policy.", 65);
   }
   return (
+    role !== null &&
     role !== "beta" &&
     privateFlag === "true" &&
     eventAction === "run-central-ci" &&

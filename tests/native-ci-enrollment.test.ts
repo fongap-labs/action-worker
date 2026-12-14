@@ -26,6 +26,20 @@ test("native evidence pilot is explicitly enrolled for private PRs only", () => 
   );
 });
 
+test("unmanaged branch refs remain outside the private CI pilot", () => {
+  assert.equal(
+    resolveNativeCiPilot(
+      policy,
+      "fongap-labs/private-fixture",
+      "true",
+      "run-central-ci-ref",
+      "0",
+      "codex/unmanaged"
+    ),
+    false
+  );
+});
+
 test("empty private CI pilot policy leaves all targets on the standard CI path", () => {
   assert.equal(
     resolveNativeCiPilot(
