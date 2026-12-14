@@ -1,8 +1,8 @@
 //! Deterministic PR execution planning.
 //!
-//! The plan answers three questions for a pull request: whether real CI is
-//! required, which tests are in scope, and whether the advisory AI review is
-//! enabled. It never decides a merge gate on its own and never calls GitHub.
+//! The plan answers two questions for a pull request: whether real CI is
+//! required and whether the advisory AI review is enabled. It never decides a
+//! merge gate on its own and never calls GitHub.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -32,8 +32,6 @@ pub struct AiAgentConfig {
 
 #[derive(Debug, Clone)]
 pub struct PlanPolicies {
-    pub checks: Value,
-    pub tests: Value,
     pub review: Value,
     pub triage: Value,
     pub execution: Value,
@@ -211,22 +209,6 @@ fn required_list(policy: &Value, key: &str, label: &str) -> Result<Vec<String>, 
         .and_then(|value| string_list(value, label))
 }
 
-fn mapped_list(
-    policy: &Value,
-    map_key: &str,
-    key: &str,
-    label: &str,
-) -> Result<Vec<String>, String> {
-    let map = policy
-        .get(map_key)
-        .and_then(Value::as_object)
-        .ok_or_else(|| format!("::error::Invalid {label} policy."))?;
-    match map.get(key) {
-        Some(value) => string_list(value, label),
-        None => Ok(Vec::new()),
-    }
-}
-
 fn optional_text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_string)
 }
@@ -249,8 +231,6 @@ pub fn load_policies(policy_dir: &str, ai_agents: AiAgentConfig) -> Result<PlanP
         serde_json::from_str(&raw).map_err(|_| format!("::error::Invalid {name} policy."))
     };
     Ok(PlanPolicies {
-        checks: load("checks")?,
-        tests: load("tests")?,
         review: load("review")?,
         triage: load("triage")?,
         execution: load("execution")?,
@@ -339,13 +319,6 @@ fn select_agent(context: &Value) -> &'static str {
     "none"
 }
 
-fn unique_sorted(values: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut sorted: Vec<String> = values.into_iter().collect();
-    sorted.sort();
-    sorted.dedup();
-    sorted
-}
-
 fn require_range(value: f64, minimum: i64, maximum: i64, message: &str) -> Result<f64, String> {
     if !value.is_finite()
         || value.fract() != 0.0
@@ -363,71 +336,6 @@ pub fn resolve_plan(
     options: &PlanOptions,
 ) -> Result<Value, String> {
     validate_context(context)?;
-
-    let checks = {
-        let mut names = required_list(&policies.checks, "always", "checks")?;
-        for area in context_list(context, "change_areas")
-            .iter()
-            .filter_map(Value::as_str)
-        {
-            names.extend(mapped_list(
-                &policies.checks,
-                "by_change_area",
-                area,
-                "checks",
-            )?);
-        }
-        for impact in context_list(context, "declared_impacts")
-            .iter()
-            .filter_map(Value::as_str)
-        {
-            names.extend(mapped_list(
-                &policies.checks,
-                "by_impact",
-                impact,
-                "checks",
-            )?);
-        }
-        unique_sorted(names)
-    };
-
-    let trigger_areas = required_list(&policies.tests, "trigger_change_areas", "tests")?;
-    let full_impacts = required_list(&policies.tests, "full_impacts", "tests")?;
-    let should_run_tests = context_list(context, "change_areas")
-        .iter()
-        .filter_map(Value::as_str)
-        .any(|area| trigger_areas.iter().any(|item| item == area))
-        || context_list(context, "declared_impacts")
-            .iter()
-            .filter_map(Value::as_str)
-            .any(|impact| full_impacts.iter().any(|item| item == impact));
-
-    let mut test_names: Vec<String> = Vec::new();
-    if should_run_tests {
-        for project in context_list(context, "project_types")
-            .iter()
-            .filter_map(Value::as_str)
-        {
-            test_names.extend(mapped_list(
-                &policies.tests,
-                "by_project_type",
-                project,
-                "tests",
-            )?);
-        }
-    }
-    for impact in context_list(context, "declared_impacts")
-        .iter()
-        .filter_map(Value::as_str)
-    {
-        test_names.extend(mapped_list(
-            &policies.tests,
-            "impact_tests",
-            impact,
-            "tests",
-        )?);
-    }
-    let tests = unique_sorted(test_names);
 
     let ci = policies
         .execution
@@ -608,8 +516,6 @@ pub fn resolve_plan(
 
     let mut plan = Map::new();
     plan.insert("context".to_string(), context.clone());
-    plan.insert("checks".to_string(), Value::from(checks));
-    plan.insert("tests".to_string(), Value::from(tests));
     plan.insert("ci_required".to_string(), Value::from(ci_required));
     plan.insert("review_required".to_string(), Value::from(review_required));
     plan.insert("review_agent".to_string(), Value::from(review_agent));

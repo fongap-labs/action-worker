@@ -67,8 +67,6 @@ fn plan(change_areas: &[&str], declared_impacts: &[&str], risk: &str) -> Value {
 #[test]
 fn documentation_changes_run_ci_without_ai_review() {
     let plan = plan(&["documentation"], &[], "low");
-    assert_eq!(plan["checks"], json!(["secret-scan"]));
-    assert_eq!(plan["tests"], json!([]));
     assert_eq!(plan["ci_required"], json!(true));
     assert_eq!(plan["review_required"], json!(false));
     assert_eq!(plan["review_agent"], json!("none"));
@@ -120,7 +118,6 @@ fn workflow_changes_route_through_normal_triage() {
         "risk": "medium",
     }));
     let plan = resolve_plan(&context, &load(active_ai_agents()), &defaults()).expect("plan");
-    assert_eq!(plan["checks"], json!(["actionlint", "secret-scan"]));
     assert_eq!(plan["ci_required"], json!(true));
     assert_eq!(plan["review_agent"], json!("workflow"));
     assert_eq!(plan["review_model"], json!("Code-Pro"));
@@ -151,15 +148,6 @@ fn breaking_and_security_routes_preserve_deterministic_depth() {
     assert_eq!(breaking["review_model"], json!("Code-Ultra"));
     assert_eq!(breaking["review_task_timeout"], json!(10));
     assert_eq!(breaking["triage_required"], json!(false));
-    assert_eq!(
-        breaking["tests"],
-        json!([
-            "api-test",
-            "compatibility-test",
-            "integration-test",
-            "node-test"
-        ])
-    );
 
     let security = resolve_plan(
         &context(json!({
@@ -176,7 +164,6 @@ fn breaking_and_security_routes_preserve_deterministic_depth() {
     assert_eq!(security["review_model"], json!("Code-Ultra"));
     assert_eq!(security["review_task_timeout"], json!(10));
     assert_eq!(security["triage_required"], json!(false));
-    assert_eq!(security["checks"], json!(["secret-scan", "shellcheck"]));
 }
 
 #[test]
@@ -281,10 +268,6 @@ fn automatic_governance_disables_advisory_review_but_keeps_deterministic_ci() {
     )
     .expect("plan");
     assert_eq!(off["ci_required"], json!(true));
-    assert!(off["checks"]
-        .as_array()
-        .expect("checks")
-        .contains(&json!("secret-scan")));
     assert_eq!(off["review_required"], json!(false));
     assert_eq!(off["review_agent"], json!("none"));
     assert_eq!(off["review_model"], json!(""));
