@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 使用满足最小长度要求的虚构中心密钥验证 Gateway 部署预检。
+
 - 修复: 补齐 AI Gateway 部署预检测试密钥，并更新最后的部署恢复 TypeScript 路径断言。
 
 - 修复: 同步 AI Gateway 中央部署契约断言到 TypeScript 脚本路径，并为私有中心密钥预检提供有效测试夹具。
