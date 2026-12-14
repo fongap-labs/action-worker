@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 维护: 测试包运行器迁移到 TypeScript 入口 `tests/run-pack.ts`，`tests/run-pack.mjs` 保留为兼容转发。
+
 - 修复: 中央 PR 治理的 `resolve-pr-plan` 参数校验与工作流调用一致（六个参数），恢复所有 PR 的治理执行。
 
 - 维护: 精简中央 CI 治理，并统一分支角色与 Rust 执行入口。
