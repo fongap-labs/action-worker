@@ -84,6 +84,25 @@ function isDocument(name: string): boolean {
   return /^[A-Z0-9]+(?:_[A-Z0-9]+)*\.md$/.test(name);
 }
 
+async function extensionOnlyScriptRenames(
+  base: string,
+  head: string
+): Promise<ReadonlySet<string>> {
+  const changes = await runText("git", ["diff", "--name-status", "--find-renames", base, head]);
+  const renames = new Set<string>();
+  for (const line of changes.split(/\r?\n/)) {
+    const [status, oldPath, newPath] = line.split("\t");
+    if (!status?.startsWith("R") || !oldPath || !newPath) continue;
+    const oldExtension = extname(oldPath).toLowerCase();
+    const newExtension = extname(newPath).toLowerCase();
+    if (![".js", ".mjs"].includes(oldExtension) || newExtension !== ".ts") continue;
+    if (oldPath.slice(0, -oldExtension.length) === newPath.slice(0, -newExtension.length)) {
+      renames.add(newPath);
+    }
+  }
+  return renames;
+}
+
 export function hasLifecycleFilenameViolation(
   path: string,
   bannedTerms: readonly string[] = ["new", "final", "latest", "temp", "tmp"]
@@ -140,6 +159,7 @@ export async function validateNames(
   const introducedPaths = new Set(
     trusted?.acr_paths ?? introducedText?.split(/\r?\n/).filter(Boolean) ?? []
   );
+  const extensionOnlyRenames = await extensionOnlyScriptRenames(comparisonBase, head);
   const files = trusted?.acmr_paths ?? changedText?.split(/\r?\n/).filter(Boolean) ?? [];
   let failures = 0;
   let warnings = 0;
@@ -162,8 +182,10 @@ export async function validateNames(
     const isTypeScriptSource =
       extension === "ts" && (path.startsWith("scripts/") || path.startsWith("tests/"));
     const typescriptStem = isTypeScriptSource ? stem.replace(/\.(?:test|spec)$/, "") : stem;
+    const extensionOnlyRename = extensionOnlyRenames.has(path);
     if (
       introducedPaths.has(path) &&
+      !extensionOnlyRename &&
       (((isWorkflow || isShell) && !isKebab(stem, maxSegments)) ||
         (isTypeScriptSource && !isKebab(typescriptStem, maxSegments)))
     ) {
@@ -172,7 +194,11 @@ export async function validateNames(
       );
       failures += 1;
     }
-    if (introducedPaths.has(path) && hasLifecycleFilenameViolation(path, lifecycleTerms)) {
+    if (
+      introducedPaths.has(path) &&
+      !extensionOnlyRename &&
+      hasLifecycleFilenameViolation(path, lifecycleTerms)
+    ) {
       console.log(
         `::error file=${path}::Engineering control filenames cannot use policy-defined lifecycle labels.`
       );
@@ -184,7 +210,7 @@ export async function validateNames(
       );
       warnings += 1;
     }
-    if (introducedPaths.has(path)) {
+    if (introducedPaths.has(path) && !extensionOnlyRename) {
       const segments = newFileSegments(path);
       if (segments && segments.length < minNewSegments) {
         console.log(
