@@ -23,6 +23,8 @@ pub mod change_record_gate;
 pub mod dependency_gate;
 #[path = "engineering-language-gate.rs"]
 pub mod engineering_gate;
+#[path = "runner-policy-gate.rs"]
+pub mod runner_policy_gate;
 #[path = "security-policy-gate.rs"]
 pub mod security_gate;
 #[path = "runtime-version-resolver.rs"]
