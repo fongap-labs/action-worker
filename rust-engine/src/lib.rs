@@ -102,6 +102,8 @@ pub mod release;
 pub mod product;
 #[path = "follow.rs"]
 pub mod follow;
+#[path = "beta.rs"]
+pub mod beta;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
