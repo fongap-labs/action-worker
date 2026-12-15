@@ -171,6 +171,119 @@ pub fn should_run_central_ci(
     )
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedBranchSnapshot {
+    pub branch: String,
+    pub sha: String,
+    pub tree: String,
+}
+
+fn branch_snapshot(value: &Value, branch: &str) -> PolicyResult<ManagedBranchSnapshot> {
+    let commit = value.get("commit").unwrap_or(&Value::Null);
+    let sha = text(commit, "sha");
+    let tree = commit
+        .get("commit")
+        .and_then(|details| details.get("tree"))
+        .and_then(|tree| tree.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !value.is_object()
+        || text(value, "name") != branch
+        || !commit.is_object()
+        || !is_sha(sha)
+        || !is_sha(tree)
+    {
+        return Err(PolicyError::new(
+            "Managed branch snapshot is invalid.",
+            75,
+        ));
+    }
+    Ok(ManagedBranchSnapshot {
+        branch: branch.to_string(),
+        sha: sha.to_string(),
+        tree: tree.to_string(),
+    })
+}
+
+pub fn resolve_ordinary_development_branch(
+    reader: &dyn GithubRead,
+    repository: &str,
+    branch_policy: &Value,
+    grants: &Value,
+) -> PolicyResult<ManagedBranchSnapshot> {
+    let is_enabled = is_dev_enabled(branch_policy, repository, grants)?;
+    let names = branch_names(branch_policy)?;
+    let stable = read(reader, &format!("repos/{repository}/branches/{}", names.stable))
+        .map_err(|_| PolicyError::new("Managed branch snapshot is unavailable.", 75))?;
+    let development = get_optional(
+        reader,
+        &format!("repos/{repository}/branches/{}", names.development),
+    )?;
+    let stable_snapshot = branch_snapshot(&stable, &names.stable)?;
+    let Some(development) = development else {
+        return Ok(stable_snapshot);
+    };
+    if !is_enabled {
+        return Err(PolicyError::new(
+            "Existing development branch is disabled; resolve branch policy first.",
+            77,
+        ));
+    }
+    branch_snapshot(&development, &names.development)
+}
+
+pub fn assert_ordinary_development_target(
+    reader: &dyn GithubRead,
+    repository: &str,
+    target_branch: &str,
+    branch_policy: &Value,
+    grants: &Value,
+) -> PolicyResult<()> {
+    let names = branch_names(branch_policy)?;
+    let role = names.role_of(target_branch);
+    if role == Some("beta") {
+        let metadata = read(reader, &format!("repos/{repository}"))?;
+        let beta = get_optional(
+            reader,
+            &format!("repos/{repository}/branches/{target_branch}"),
+        )?;
+        let valid = metadata.get("full_name").and_then(Value::as_str) == Some(repository)
+            && metadata.get("private").and_then(Value::as_bool) == Some(false)
+            && beta.as_ref().is_some_and(|beta| {
+                beta.get("name").and_then(Value::as_str) == Some(target_branch)
+                    && beta
+                        .get("commit")
+                        .and_then(|commit| commit.get("sha"))
+                        .and_then(Value::as_str)
+                        .is_some_and(is_sha)
+            });
+        if !valid {
+            return Err(PolicyError::new(
+                "Beta CI requires an existing public beta branch.",
+                75,
+            ));
+        }
+        return Ok(());
+    }
+    if role != Some("stable") && role != Some("development") {
+        return Err(PolicyError::new(
+            "Ordinary PR target branch is invalid.",
+            65,
+        ));
+    }
+    let target = resolve_ordinary_development_branch(reader, repository, branch_policy, grants)?;
+    if target.branch != target_branch {
+        return Err(PolicyError::new(
+            format!(
+                "Ordinary PR must target {}; stable requires an authorized development transfer.",
+                target.branch
+            ),
+            77,
+        ));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_branch_ci_ref_facts(
     reader: &dyn GithubRead,
@@ -445,6 +558,44 @@ mod tests {
         .unwrap();
         assert_eq!(beta.role, "beta");
         assert!(beta.should_run);
+    }
+
+    #[test]
+    fn ordinary_targets_resolve_the_live_development_branch() {
+        let repository = "fongap-labs/example";
+        let stable_sha = "a".repeat(40);
+        let dev_sha = "b".repeat(40);
+        let tree = "c".repeat(40);
+        let stable = json!({"name": "main", "commit": {"sha": stable_sha, "commit": {"tree": {"sha": tree}}}});
+        let development = json!({"name": "dev", "commit": {"sha": dev_sha, "commit": {"tree": {"sha": tree}}}});
+        let policy = branch_policy();
+        let stable_only = FakeReader(BTreeMap::from([(
+            format!("repos/{repository}/branches/main"),
+            stable.clone(),
+        )]));
+        let grants = json!({repository: ["pr"]});
+        assert_eq!(
+            resolve_ordinary_development_branch(&stable_only, repository, &policy, &grants)
+                .unwrap()
+                .branch,
+            "main"
+        );
+        let both = FakeReader(BTreeMap::from([
+            (format!("repos/{repository}/branches/main"), stable),
+            (format!("repos/{repository}/branches/dev"), development),
+        ]));
+        assert_eq!(
+            resolve_ordinary_development_branch(&both, repository, &policy, &json!({repository: ["dev"]}))
+                .unwrap()
+                .branch,
+            "dev"
+        );
+        assert!(resolve_ordinary_development_branch(&both, repository, &policy, &grants).is_err());
+        let beta = FakeReader(BTreeMap::from([
+            (format!("repos/{repository}"), json!({"full_name": repository, "private": true})),
+            (format!("repos/{repository}/branches/next"), json!({"name": "next", "commit": {"sha": stable_sha}})),
+        ]));
+        assert!(assert_ordinary_development_target(&beta, repository, "next", &policy, &grants).is_err());
     }
 
     #[test]
