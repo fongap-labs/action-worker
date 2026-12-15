@@ -114,6 +114,8 @@ pub mod docs_bootstrap;
 pub mod transfer;
 #[path = "transfer-intent.rs"]
 pub mod transfer_intent;
+#[path = "bootstrap.rs"]
+pub mod bootstrap;
 #[path = "main-write.rs"]
 pub mod main_write;
 #[path = "dev-write.rs"]
