@@ -1379,6 +1379,234 @@ pub fn verify_deb(path: &Path, target: &Value, contract: &Value) -> Result<(), S
     run_tool(&["dpkg-deb", "--info", &path_text])
 }
 
+fn find_tool(name: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&paths) {
+        for candidate in [name.to_string(), format!("{name}.exe")] {
+            let path = directory.join(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn android_tool(name: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = find_tool(name) {
+        return Some(path);
+    }
+    let sdk = std::env::var_os("ANDROID_HOME").or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))?;
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let mut candidates = Vec::new();
+    for entry in std::fs::read_dir(std::path::Path::new(&sdk).join("build-tools")).ok()? {
+        let directory = entry.ok()?.path();
+        let candidate = directory.join(format!("{name}{suffix}"));
+        if candidate.is_file() {
+            candidates.push(candidate);
+        }
+    }
+    candidates.sort();
+    candidates.pop()
+}
+
+pub fn verify_android_abis(
+    entries: &ArchiveListing,
+    arch: &str,
+    label: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    let abis: BTreeSet<String> = native_architecture(contract, "android", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    let matcher = regex::Regex::new(r"(?:^|/)lib/([^/]+)/").expect("abi path");
+    let packaged: BTreeSet<String> = entries
+        .iter()
+        .filter(|(_, entry)| entry.0 == "file")
+        .filter_map(|(name, _)| {
+            matcher
+                .captures(name)
+                .and_then(|captures| captures.get(1))
+                .map(|abi| abi.as_str().to_string())
+        })
+        .collect();
+    if !packaged.is_empty() && packaged != abis {
+        return Err(format!(
+            "{label} native libraries do not exactly match the target architectures."
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_apk(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    if !entries.contains_key("AndroidManifest.xml") {
+        return Err("APK is missing AndroidManifest.xml.".to_string());
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    verify_android_abis(entries, arch, "APK", contract)?;
+    if mode != "native" {
+        return Ok(());
+    }
+    let aapt = android_tool("aapt").ok_or_else(|| {
+        "Android aapt is required to verify APK manifests.".to_string()
+    })?;
+    let output = run_tool_output(&[
+        aapt.to_str().unwrap_or("aapt"),
+        "dump",
+        "badging",
+        path.to_str().unwrap_or(""),
+    ])?;
+    let output = String::from_utf8_lossy(&output);
+    if !regex::Regex::new(r"(?m)^package: name='[^']+'")
+        .expect("package line")
+        .is_match(&output)
+    {
+        return Err("APK package manifest is invalid.".to_string());
+    }
+    if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+        let signer = android_tool("apksigner")
+            .ok_or_else(|| "apksigner is required by the signature policy.".to_string())?;
+        run_tool(&[
+            signer.to_str().unwrap_or("apksigner"),
+            "verify",
+            "--verbose",
+            "--print-certs",
+            path.to_str().unwrap_or(""),
+        ])?;
+    }
+    Ok(())
+}
+
+pub fn verify_aab(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    if !entries.contains_key("BundleConfig.pb")
+        || !entries.contains_key("base/manifest/AndroidManifest.xml")
+    {
+        return Err("AAB is missing bundle metadata or a base module manifest.".to_string());
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    verify_android_abis(entries, arch, "AAB", contract)?;
+    if mode != "native" {
+        return Ok(());
+    }
+    let path_text = path.to_str().unwrap_or("");
+    if let Ok(jar) = std::env::var("BUNDLETOOL_JAR") {
+        if !jar.is_empty() {
+            run_tool(&[
+                "java",
+                "-jar",
+                &jar,
+                "validate",
+                &format!("--bundle={path_text}"),
+            ])?;
+            if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+                run_tool(&["jarsigner", "-verify", "-strict", "-certs", path_text])?;
+            }
+            return Ok(());
+        }
+    }
+    let bundletool = find_tool("bundletool")
+        .ok_or_else(|| "bundletool is required to verify AAB bundles.".to_string())?;
+    run_tool(&[
+        bundletool.to_str().unwrap_or("bundletool"),
+        "validate",
+        &format!("--bundle={path_text}"),
+    ])?;
+    if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+        run_tool(&["jarsigner", "-verify", "-strict", "-certs", path_text])?;
+    }
+    Ok(())
+}
+
+pub fn verify_ipa(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    let info_paths: Vec<&String> = entries
+        .iter()
+        .filter(|(name, entry)| {
+            entry.0 == "file"
+                && regex::Regex::new(r"^Payload/[^/]+\.app/Info\.plist$")
+                    .expect("ipa plist")
+                    .is_match(name)
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if info_paths.len() != 1 {
+        return Err("IPA must contain one application Info.plist in Payload.".to_string());
+    }
+    let info_path = info_paths[0];
+    let raw = read_zip_member(path, info_path, MAX_METADATA_BYTES)?;
+    let plist = plist::Value::from_reader(std::io::Cursor::new(raw))
+        .map_err(|_| "IPA Info.plist is invalid.".to_string())?;
+    let dictionary = plist
+        .as_dictionary()
+        .ok_or_else(|| "IPA application metadata is invalid.".to_string())?;
+    if dictionary
+        .get("CFBundlePackageType")
+        .and_then(|value| value.as_string())
+        != Some("APPL")
+    {
+        return Err("IPA application metadata is invalid.".to_string());
+    }
+    let executable = dictionary
+        .get("CFBundleExecutable")
+        .and_then(|value| value.as_string())
+        .unwrap_or("");
+    if executable.is_empty() || executable.contains('/') || executable.contains('\\') {
+        return Err("IPA executable declaration is invalid.".to_string());
+    }
+    let app_root = info_path.rsplit_once('/').map(|(root, _)| root).unwrap_or("");
+    let executable_path = format!("{app_root}/{executable}");
+    if entries.get(&executable_path).map(|entry| entry.0.as_str()) != Some("file") {
+        return Err("IPA application executable is missing.".to_string());
+    }
+    let prefix = read_zip_member(path, &executable_path, MAX_PE_HEADER_BYTES)?;
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    verify_macho(&prefix, arch, "ios", contract)?;
+    if mode == "native" && target.get("signature_required").and_then(Value::as_bool) == Some(true)
+    {
+        if !cfg!(target_os = "macos") {
+            return Err("Code-signature verification requires a macOS runner.".to_string());
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "aw-ipa-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let extracted = directory.join("app");
+        extract_member(path, app_root, &extracted)?;
+        let result = run_tool(&[
+            "codesign",
+            "--verify",
+            "--deep",
+            "--strict",
+            extracted.to_str().unwrap_or(""),
+        ]);
+        let _ = std::fs::remove_dir_all(directory);
+        result?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1720,6 +1948,27 @@ mod tests {
         let wrong = serde_json::json!({"arch": "arm64"});
         assert!(verify_oci(&path, &wrong, &contract).is_err());
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn android_abis_must_match_the_target() {
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"android": {"arm64": "arm64-v8a"}}
+        }}}}}});
+        let entries: ArchiveListing = BTreeMap::from([
+            (
+                "lib/arm64-v8a/libx.so".to_string(),
+                ("file".to_string(), 1, 0o644),
+            ),
+            ("classes.dex".to_string(), ("file".to_string(), 1, 0o644)),
+        ]);
+        assert!(verify_android_abis(&entries, "arm64", "APK", &contract).is_ok());
+        assert!(verify_android_abis(&entries, "x64", "APK", &contract).is_err());
+        let empty: ArchiveListing = BTreeMap::from([(
+            "classes.dex".to_string(),
+            ("file".to_string(), 1, 0o644),
+        )]);
+        assert!(verify_android_abis(&empty, "arm64", "APK", &contract).is_ok());
     }
 
     #[test]
