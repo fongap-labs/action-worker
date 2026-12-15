@@ -3,6 +3,11 @@
 
 ## [Unreleased]
 
+- 新增: AI Gateway 的生产部署作用域加入 `AIG_ACCESS_KEY_{AIR,PRO,MAX,ULTRA,AGENT}`；部署时按同名覆盖 Cloudflare Worker Secrets，`ai-gateway-ops` 成为访问密钥的唯一权威来源。
+- 修复: 开发分支推送不再启动无法发布结论的中央 CI，避免遗留永久 pending 的 `Dev CI Evidence`；Beta 分支头的成功证据恢复为可发布并继续作为发布来源证明。
+
+- 修复: 主分支写入审计在合并竞态中把仍在运行的本地 `validate-merge` 视为 pending 而非不可信写入；完整检查历史中任一成功结果即可通过，pending 不再创建事故单或挂红叉。
+
 - 修复: 部署、发布、合并队列与分支转移工作流在调用 Rust 队列解析器前构建固定版本引擎，消除引擎缺失导致的退出码 75。
 
 - 维护: 测试包运行器迁移到 TypeScript 入口 `tests/run-pack.ts`，`tests/run-pack.mjs` 保留为兼容转发。

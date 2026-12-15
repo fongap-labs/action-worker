@@ -471,7 +471,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap/example/commits/${prHeadSha}/check-runs?filter=latest&per_page=100`,
+      `repos/fongap/example/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
       {
         check_runs: [
           {
@@ -840,7 +840,7 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
       },
     ],
     [
-      `repos/fongap/example/commits/${prHeadSha}/check-runs?filter=latest&per_page=100`,
+      `repos/fongap/example/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
       {
         check_runs: [
           {
