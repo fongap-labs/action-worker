@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 维护: 取消已迁移的 app-source 与 delta-suite 的 dev 授权，恢复合并后自动删除临时分支。
+
 - 修复: 更新 app-source Windows CI 范围测试，分别验证 CI 专属与 WinCleaner 快速路径，并使用真实的双亲合并提交验证范围分类。
 
 - 维护: 将 app-source 和 delta-suite 的私有主干 CI 调用入口纳入中央精确哈希验证。
