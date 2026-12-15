@@ -4,7 +4,7 @@
 //! declares each product in its own directory under `projects/`. The two
 //! layouts never mix.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use base64::Engine;
 use serde_json::Value;

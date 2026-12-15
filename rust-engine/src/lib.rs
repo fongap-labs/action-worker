@@ -150,6 +150,8 @@ pub mod transfer;
 pub mod transfer_intent;
 #[path = "bootstrap.rs"]
 pub mod bootstrap;
+#[path = "transfer-run.rs"]
+pub mod transfer_run;
 #[path = "main-write.rs"]
 pub mod main_write;
 #[path = "dev-write.rs"]

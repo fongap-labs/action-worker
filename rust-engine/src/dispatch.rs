@@ -237,14 +237,12 @@ pub fn run_dispatch_central_ci(
             ),
         });
     }
-    let mut message = if private_wake {
-        format!(
+    if private_wake {
+        println!(
             "Private CI completion wake-up; re-verifying {}#{}.",
             inputs.repository, inputs.pr_number
-        )
-    } else {
-        String::new()
-    };
+        );
+    }
     if has_unresolved_ci_evidence_failure(
         &current_status,
         reader,
@@ -276,7 +274,7 @@ pub fn run_dispatch_central_ci(
         authority,
     )?;
     if stale {
-        message = format!(
+        println!(
             "Previous CI failure used an older control revision; validating with current control: {}@{}",
             inputs.repository, inputs.head_sha
         );
