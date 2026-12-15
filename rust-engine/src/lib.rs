@@ -106,6 +106,8 @@ pub mod follow;
 pub mod beta;
 #[path = "attestations.rs"]
 pub mod attestations;
+#[path = "business.rs"]
+pub mod business;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
