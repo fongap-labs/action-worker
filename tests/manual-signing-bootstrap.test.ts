@@ -6,6 +6,7 @@ import { parse } from "yaml";
 type Step = {
   name?: string;
   id?: string;
+  uses?: string;
   env?: Record<string, string>;
   if?: string;
   with?: Record<string, string>;
@@ -78,6 +79,11 @@ test("manual signing recovery preserves legacy verifiers and refuses bypasses", 
   assert.equal(signing.env?.AW_BOOTSTRAP_READ_TOKEN, "${{ github.token }}");
   assert.equal(signing.env?.AW_DISPATCH_API_TOKEN, "${{ steps.bootstrap_dispatch.outputs.token }}");
   assert.equal(signing["continue-on-error"], undefined);
+  assert.match(
+    find("Fetch trusted engine").uses ?? "",
+    /^\.\/\.github\/actions\/fetch-engine$/
+  );
+  assert.match(source, /aw-engine" bootstrap-status-signing/);
   assert.doesNotMatch(source, /toJSON\s*\(\s*secrets\s*\)|env:\s*\$\{\{\s*secrets\s*\}\}/);
   assert.match(source, /this recovery entry must not rotate an existing keyring/);
 });

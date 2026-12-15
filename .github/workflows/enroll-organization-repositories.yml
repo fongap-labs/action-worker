@@ -9,7 +9,6 @@ on:
       - templates/bridge/notify-action-worker.yml
       - rust-engine/**
       - policies/runner.json
-      - scripts/validate-release-build-request.ts
       - scripts/deploy-manifest.ts
       - .github/workflows/enroll-organization-repositories.yml
   workflow_run:
@@ -62,9 +61,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
-
-      - name: Install deterministic contract dependencies
-        run: npm ci
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine

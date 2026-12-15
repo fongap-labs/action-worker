@@ -43,6 +43,9 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+
       - name: Require operator confirmation
         env:
           RECOVERY_CONFIRMED: ${{ inputs.confirm }}
@@ -86,4 +89,5 @@ jobs:
           AW_STATUS_SIGNING_KEY_ID: k1
           AW_DISPATCH_API_TOKEN: ${{ steps.bootstrap_dispatch.outputs.token }}
           AW_BOOTSTRAP_READ_TOKEN: ${{ github.token }}
-        run: node scripts/bootstrap-status-signing.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" bootstrap-status-signing
