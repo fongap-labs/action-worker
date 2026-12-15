@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { newUnreleasedLines } from "../scripts/changelog-release-notes.ts";
 import {
+  assertReleaseVersionOrder,
   buildReleaseTitle,
   buildTag,
   mirrorSourceIsCurrent,
@@ -38,6 +39,19 @@ test("a mirror source may lag the default branch only while its own pins are unc
 
 test("release tags use the supplied version", () => {
   assert.equal(buildTag("1.2.3"), "v1.2.3");
+});
+
+test("published versions are ordered numerically within each product and route", () => {
+  const releases = [
+    { draft: false, tag_name: "v1.9.99", body: "Product: delta\nRoute: main" },
+    { draft: false, tag_name: "v2.0.0", body: "Product: delta\nRoute: next" },
+    { draft: true, tag_name: "v9.0.0", body: "Product: delta\nRoute: main" },
+  ];
+  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "delta", "main", "1.10.0-beta.100"));
+  assert.throws(() => assertReleaseVersionOrder(releases, "delta", "main", "1.9.99-beta.1"));
+  assert.throws(() => assertReleaseVersionOrder(releases, "delta", "next", "2.0.0"));
+  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "delta", "next", "2.0.1"));
+  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "other", "main", "0.1.0"));
 });
 
 test("release titles are the product name followed by the version", () => {
