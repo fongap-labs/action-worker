@@ -21,27 +21,12 @@ import {
   repositoriesForCapability,
   validateRepositoryCapability,
 } from "../scripts/repository-policy.ts";
-import { validatePayload } from "../scripts/validate-pr-payload.ts";
 import { validateRelease, validateReleaseProvenance } from "../scripts/validate-release-request.ts";
 import { attestFixtureResponseForPath, attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
 
 test("PR task and repository policy remain fail closed", () => {
-  validatePayload({
-    schema_version: "1",
-    request_id: "pr:1",
-    repository: "fongap/example",
-    pr_number: 1,
-  });
-  assert.throws(() =>
-    validatePayload({
-      schema_version: "1",
-      request_id: "pr:1",
-      repository: "fongap/example",
-      pr_number: 0,
-    })
-  );
   const policy = {
     "fongap/example": ["pr", "task"],
     "other/repository": ["pr"],
@@ -824,17 +809,4 @@ test("main write provenance rejects direct pushes and fake status-only trust", a
   await assert.rejects(() => assertTrustedMainWrite(reader, "fongap/example", mainSha, false));
 });
 
-test("explicit target branch is admitted only at the central CI request boundary", () => {
-  const payload = {
-    schema_version: "1",
-    request_id: "pr:1",
-    repository: "fongap/example",
-    pr_number: 1,
-    head_sha: "a".repeat(40),
-    target_branch: "dev",
-  };
-  assert.doesNotThrow(() => validatePayload(payload, true));
-  assert.throws(() => validatePayload(payload));
-  assert.throws(() => validatePayload({ ...payload, target_branch: "other" }, true));
-  assert.throws(() => validatePayload({ ...payload, head_sha: undefined }, true));
-});
+

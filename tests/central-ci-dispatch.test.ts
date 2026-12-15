@@ -327,7 +327,9 @@ test("PR CI reuse and final merge require the current signed snapshot", () => {
 });
 
 test("private development CI requires native evidence and resumes managed pull requests", () => {
-  assert.ok(workflow.includes('run: node scripts/validate-pr-payload.ts "$PAYLOAD" --central-ci'));
+  assert.ok(
+    workflow.includes('aw-engine" validate-pr-payload "$PAYLOAD" --central-ci')
+  );
   assert.ok(workflow.includes("Require source-owned private development CI"));
   assert.ok(workflow.includes('test "$NATIVE_PRIVATE" = "true"'));
   assert.ok(workflow.includes("CI control revision changed before snapshot pinning"));

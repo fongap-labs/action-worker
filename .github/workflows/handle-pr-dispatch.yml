@@ -63,11 +63,15 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+
       - name: Validate legacy PR request
         id: payload
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: node scripts/validate-pr-payload.ts "$PAYLOAD"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD"
 
       - name: Resolve PR API scope
         id: api_scope
@@ -233,7 +237,8 @@ jobs:
         id: payload
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: node scripts/validate-pr-payload.ts "$PAYLOAD" --pr-governance
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD" --pr-governance
 
       - name: Resolve PR API scope
         id: api_scope
@@ -791,11 +796,15 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+
       - name: Validate PR request
         id: payload
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: node scripts/validate-pr-payload.ts "$PAYLOAD" --pr-governance
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD" --pr-governance
 
       - name: Resolve PR API scope
         id: api_scope
@@ -860,9 +869,6 @@ jobs:
           repositories: ${{ steps.api_scope.outputs.repository_name }}
           permission-contents: write
           permission-pull-requests: write
-
-      - name: Fetch trusted engine
-        uses: ./.github/actions/fetch-engine
 
       - name: Automatically merge CI-green PR
         if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
@@ -930,11 +936,15 @@ jobs:
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+
       - name: Validate PR request
         id: payload
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: node scripts/validate-pr-payload.ts "$PAYLOAD" --pr-governance
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD" --pr-governance
 
       - name: Resolve PR API scope
         id: api_scope
@@ -1013,9 +1023,6 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-
-      - name: Fetch trusted engine
-        uses: ./.github/actions/fetch-engine
 
       - name: Execute admitted development merge
         if: steps.dev_execution.outputs.enabled == 'true'

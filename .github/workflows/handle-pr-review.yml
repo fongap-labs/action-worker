@@ -58,7 +58,8 @@ jobs:
         id: payload
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: node scripts/validate-pr-payload.ts "$PAYLOAD"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD"
 
       - name: Resolve PR review API scope
         id: api_scope

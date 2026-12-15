@@ -183,10 +183,6 @@ pub fn run(args: &[String]) -> PolicyResult<()> {
     let client = GithubClient::from_env(&token);
     let current = get_variable(&client, repository)?;
     let next = apply_review_models(&current, &policy)?;
-    check_audit_code_access(
-        &std::env::var("AI_GATEWAY_URL").unwrap_or_default(),
-        &std::env::var("AI_GATEWAY_TOKEN").unwrap_or_default(),
-    )?;
     let normalized = serde_json::from_str::<Value>(&current)
         .map(|value| value.to_string())
         .unwrap_or_default();
@@ -194,6 +190,10 @@ pub fn run(args: &[String]) -> PolicyResult<()> {
         println!("AI Review already uses Audit-Code.");
         return Ok(());
     }
+    check_audit_code_access(
+        &std::env::var("AI_GATEWAY_URL").unwrap_or_default(),
+        &std::env::var("AI_GATEWAY_TOKEN").unwrap_or_default(),
+    )?;
     client
         .request(
             "PATCH",

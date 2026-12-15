@@ -125,7 +125,8 @@ jobs:
         if: github.event.action == 'run-central-ci'
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: node scripts/validate-pr-payload.ts "$PAYLOAD" --central-ci
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD" --central-ci
 
       - name: Resolve central CI API scope
         id: api_scope
