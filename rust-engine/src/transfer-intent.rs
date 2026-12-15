@@ -182,6 +182,59 @@ pub fn intent_from_stage_commit(commit: &Value) -> PolicyResult<TransferIntent> 
     validate_transfer_intent(&value)
 }
 
+pub fn commit_tree(sha: &str, value: &Value) -> PolicyResult<String> {
+    let tree = value
+        .get("tree")
+        .and_then(|tree| tree.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if value.get("sha").and_then(Value::as_str) != Some(sha) || !is_sha(tree) {
+        return Err(PolicyError::new(
+            "Transfer commit tree is not independently verified.",
+            75,
+        ));
+    }
+    Ok(tree.to_string())
+}
+
+pub fn merge_tree(scope: &crate::ci_scope::PrCiScope, value: &Value) -> PolicyResult<String> {
+    let parents = value.get("parents").and_then(Value::as_array);
+    if !value.is_object()
+        || parents.map(Vec::len) != Some(2)
+        || parents
+            .and_then(|items| items.first())
+            .and_then(|parent| parent.get("sha"))
+            .and_then(Value::as_str)
+            != Some(scope.base_sha.as_str())
+        || parents
+            .and_then(|items| items.get(1))
+            .and_then(|parent| parent.get("sha"))
+            .and_then(Value::as_str)
+            != Some(scope.head_sha.as_str())
+    {
+        return Err(PolicyError::new(
+            "Transfer merge tree has unexpected parents.",
+            75,
+        ));
+    }
+    commit_tree(&scope.merge_sha, value)
+}
+
+pub fn is_ancestor_comparison(compare: &Value, ancestor: &str) -> bool {
+    let ahead = compare.get("ahead_by").and_then(Value::as_u64);
+    let status = compare.get("status").and_then(Value::as_str).unwrap_or("");
+    compare.is_object()
+        && compare.get("behind_by").and_then(Value::as_u64) == Some(0)
+        && ahead.is_some()
+        && ((status == "ahead" && ahead.unwrap_or(0) > 0)
+            || (status == "identical" && ahead == Some(0)))
+        && compare
+            .get("merge_base_commit")
+            .and_then(|commit| commit.get("sha"))
+            .and_then(Value::as_str)
+            == Some(ancestor)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +276,61 @@ mod tests {
             intent
         );
         assert!(intent_from_stage_commit(&json!({"message": "other"})).is_err());
+    }
+
+    #[test]
+    fn commit_and_merge_trees_are_independently_verified() {
+        let sha = "a".repeat(40);
+        let tree = "c".repeat(40);
+        assert_eq!(
+            commit_tree(&sha, &json!({"sha": sha, "tree": {"sha": tree}})).unwrap(),
+            tree
+        );
+        assert!(
+            commit_tree(&sha, &json!({"sha": "b".repeat(40), "tree": {"sha": tree}})).is_err()
+        );
+        assert!(commit_tree(&sha, &json!({"sha": sha})).is_err());
+        let scope = crate::ci_scope::PrCiScope {
+            repository: "fongap-labs/action-worker".to_string(),
+            pr_number: 7,
+            target_branch: "main".to_string(),
+            base_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+            merge_sha: sha.clone(),
+        };
+        let merge = json!({
+            "sha": sha,
+            "tree": {"sha": tree},
+            "parents": [{"sha": scope.base_sha}, {"sha": scope.head_sha}]
+        });
+        assert_eq!(merge_tree(&scope, &merge).unwrap(), tree);
+        let wrong = json!({
+            "sha": sha,
+            "tree": {"sha": tree},
+            "parents": [{"sha": scope.head_sha}, {"sha": scope.base_sha}]
+        });
+        assert!(merge_tree(&scope, &wrong).is_err());
+    }
+
+    #[test]
+    fn ancestor_comparisons_require_a_zero_behind_ahead_base() {
+        let ancestor = "a".repeat(40);
+        assert!(is_ancestor_comparison(
+            &json!({"behind_by": 0, "ahead_by": 2, "status": "ahead", "merge_base_commit": {"sha": ancestor}}),
+            &ancestor
+        ));
+        assert!(is_ancestor_comparison(
+            &json!({"behind_by": 0, "ahead_by": 0, "status": "identical", "merge_base_commit": {"sha": ancestor}}),
+            &ancestor
+        ));
+        for invalid in [
+            json!({"behind_by": 1, "ahead_by": 2, "status": "ahead", "merge_base_commit": {"sha": ancestor}}),
+            json!({"behind_by": 0, "ahead_by": 0, "status": "ahead", "merge_base_commit": {"sha": ancestor}}),
+            json!({"behind_by": 0, "ahead_by": 2, "status": "diverged", "merge_base_commit": {"sha": ancestor}}),
+            json!({"behind_by": 0, "ahead_by": 2, "status": "ahead", "merge_base_commit": {"sha": "b".repeat(40)}}),
+        ] {
+            assert!(!is_ancestor_comparison(&invalid, &ancestor), "{invalid}");
+        }
     }
 
     #[test]
