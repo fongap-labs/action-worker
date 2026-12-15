@@ -108,6 +108,8 @@ pub mod incidents;
 pub mod provenance;
 #[path = "clean-root.rs"]
 pub mod clean_root;
+#[path = "docs-bootstrap.rs"]
+pub mod docs_bootstrap;
 #[path = "transfer.rs"]
 pub mod transfer;
 #[path = "transfer-intent.rs"]
