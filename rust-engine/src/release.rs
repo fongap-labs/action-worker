@@ -383,7 +383,7 @@ pub fn parse_release_build_request(
         branch_policy,
         &branch,
         requested_version,
-        role == Some("development") || role == Some("beta"),
+        requested_version.contains("-beta."),
     )?;
     Ok(ReleaseBuildRequest {
         request_id: request_id.to_string(),

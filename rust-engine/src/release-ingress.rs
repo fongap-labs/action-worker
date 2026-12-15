@@ -76,7 +76,7 @@ pub fn resolve_manual_release_build(
         return Err(PolicyError::new("An explicit release version is required.", 64));
     }
     let requested_version = normalize_release_version(requested_version_raw)?;
-    assert_branch_release_version(branch_policy, source_branch, &requested_version, is_beta_source)?;
+    assert_branch_release_version(branch_policy, source_branch, &requested_version, requested_version.contains("-beta."))?;
     let commit = reader
         .get(&format!("repos/{repository}/commits/{source_branch}"))
         .map_err(|error| PolicyError::new(error.message, 65))?;
@@ -128,7 +128,7 @@ pub fn resolve_ingress(
             branch_policy,
             &names.stable,
             &request.requested_version,
-            false,
+            request.requested_version.contains("-beta."),
         )?;
         let repository = reader
             .get(&format!("repos/{}", request.source_repository))

@@ -101,12 +101,14 @@ test("ordinary development selects the live development branch and never falls b
   );
 });
 
-test("release version and prerelease identity must match the managed branch", () => {
+test("release channels are independent of managed branches", () => {
   assert.doesNotThrow(() => assertBranchReleaseVersion(stableBranch, "v1.2.3", false));
-  assert.doesNotThrow(() => assertBranchReleaseVersion(stableBranch, "1.2.3.4", false));
+  assert.doesNotThrow(() => assertBranchReleaseVersion(stableBranch, "1.2.3-beta.1", true));
+  assert.doesNotThrow(() => assertBranchReleaseVersion(betaBranch, "1.2.3", false));
   assert.doesNotThrow(() => assertBranchReleaseVersion(betaBranch, "1.2.3-beta.1", true));
   for (const [branch, version, prerelease] of [
-    [stableBranch, "1.2.3-beta.1", true],
+    [stableBranch, "1.2.3.4", false],
+    [stableBranch, "01.2.3", false],
     [stableBranch, "1.2.3-beta.1", false],
     [stableBranch, "1.2.3", true],
     [developmentBranch, "1.2.3", false],
@@ -155,12 +157,18 @@ test("actual tag and version must match the verified branch before publication",
   assert.doesNotThrow(() =>
     assertBranchReleaseTag(betaBranch, key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
   );
+  assert.doesNotThrow(() =>
+    assertBranchReleaseTag(stableBranch, key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
+  );
+  assert.doesNotThrow(() =>
+    assertBranchReleaseTag(betaBranch, key, "1.2.3", false, "delta-v1.2.3")
+  );
   for (const [branch, version, prerelease, tag] of [
     [stableBranch, "1.2.3", false, "delta-v1.2.3-beta.1"],
     [betaBranch, "1.2.3-beta.1", true, "delta-v1.2.3"],
     [betaBranch, "1.2.3-beta.1", true, "delta-v1.2.3-beta.2"],
     [stableBranch, "1.2.3", false, "other-v1.2.3"],
-    [stableBranch, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1"],
+    [stableBranch, "1.2.3-beta.1", false, "delta-v1.2.3-beta.1"],
     [developmentBranch, "1.2.3", false, "delta-v1.2.3"],
   ] as const) {
     assert.throws(() => assertBranchReleaseTag(branch, key, version, prerelease, tag));
