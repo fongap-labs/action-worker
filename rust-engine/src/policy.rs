@@ -449,6 +449,65 @@ pub fn resolve_repository_owner(repository: &str, owner_value: Option<&str>) -> 
     Ok(owner.to_string())
 }
 
+pub fn assert_stable_publication_branch(
+    branch_policy: &Value,
+    branch: &str,
+) -> PolicyResult<()> {
+    if branch_names(branch_policy)?.role_of(branch) != Some("stable") {
+        return Err(PolicyError::new(
+            "Publication requires the stable branch.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
+/// Artifact names are scoped to their managed branch channel.
+pub fn branch_release_artifact_name(
+    branch_policy: &Value,
+    branch: &str,
+    name: &str,
+) -> PolicyResult<String> {
+    let names = branch_names(branch_policy)?;
+    let role = names.role_of(branch);
+    let valid_name = {
+        let bytes = name.as_bytes();
+        !bytes.is_empty()
+            && bytes[0].is_ascii_alphanumeric()
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if !valid_name
+        || names
+            .all()
+            .iter()
+            .any(|managed| name.starts_with(&format!("{managed}-beta-")))
+    {
+        return Err(PolicyError::new(
+            "Release artifact name is invalid or reserved.",
+            65,
+        ));
+    }
+    let result = match role {
+        Some("stable") => name.to_string(),
+        Some("beta") => format!("{branch}-beta-{name}"),
+        _ => {
+            return Err(PolicyError::new(
+                "Release artifact channel or name length is invalid.",
+                65,
+            ))
+        }
+    };
+    if result.len() > 128 {
+        return Err(PolicyError::new(
+            "Release artifact channel or name length is invalid.",
+            65,
+        ));
+    }
+    Ok(result)
+}
+
 pub fn is_product_name(value: &str) -> bool {
     let bytes = value.as_bytes();
     !bytes.is_empty()
