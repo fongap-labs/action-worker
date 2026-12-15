@@ -1018,6 +1018,30 @@ pub fn publish_transfer_status(
     Ok(())
 }
 
+pub fn is_automatic_bootstrap_transfer_invocation(
+    event_name: &str,
+    dispatch_run_id: u64,
+    dispatch_run_attempt: u64,
+    authorization_run_attempt: u64,
+) -> bool {
+    event_name == "workflow_dispatch"
+        && dispatch_run_id > 0
+        && dispatch_run_attempt == 1
+        && authorization_run_attempt == 1
+}
+
+pub fn is_github_actions_bot(value: &Value) -> bool {
+    value.get("login").and_then(Value::as_str) == Some("github-actions[bot]")
+        && value.get("type").and_then(Value::as_str) == Some("Bot")
+        && value.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0)
+}
+
+pub fn is_same_github_actions_bot(left: &Value, right: &Value) -> bool {
+    is_github_actions_bot(left)
+        && is_github_actions_bot(right)
+        && left.get("id").and_then(Value::as_u64) == right.get("id").and_then(Value::as_u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1193,6 +1217,24 @@ mod tests {
             assert!(parse_transfer_execution_environment("execute", &invalid, "main").is_err(), "{key}");
         }
         assert!(parse_transfer_execution_environment("other", &confirmed, "main").is_err());
+    }
+
+    #[test]
+    fn automatic_bootstrap_requires_one_exact_dispatch() {
+        assert!(is_automatic_bootstrap_transfer_invocation("workflow_dispatch", 1, 1, 1));
+        for (event, run, dispatch_attempt, auth_attempt) in [
+            ("push", 1, 1, 1),
+            ("workflow_dispatch", 0, 1, 1),
+            ("workflow_dispatch", 1, 2, 1),
+            ("workflow_dispatch", 1, 1, 2),
+        ] {
+            assert!(!is_automatic_bootstrap_transfer_invocation(event, run, dispatch_attempt, auth_attempt));
+        }
+        let bot = json!({"login": "github-actions[bot]", "type": "Bot", "id": 7});
+        assert!(is_github_actions_bot(&bot));
+        assert!(is_same_github_actions_bot(&bot, &bot));
+        assert!(!is_same_github_actions_bot(&bot, &json!({"login": "github-actions[bot]", "type": "Bot", "id": 8})));
+        assert!(!is_github_actions_bot(&json!({"login": "dependabot[bot]", "type": "Bot", "id": 7})));
     }
 
     #[test]
