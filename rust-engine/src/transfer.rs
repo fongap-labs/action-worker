@@ -17,6 +17,154 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+fn is_sha(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+pub fn transfer_snapshot_tree(
+    scope: &crate::ci_scope::PrCiScope,
+    commit: &Value,
+) -> PolicyResult<String> {
+    let parents = commit.get("parents").and_then(Value::as_array);
+    let tree = commit
+        .get("tree")
+        .map(|tree| field(tree, "sha"))
+        .unwrap_or("");
+    if commit.get("sha").and_then(Value::as_str) != Some(scope.merge_sha.as_str())
+        || parents.map(Vec::len) != Some(2)
+        || parents
+            .and_then(|items| items.first())
+            .map(|parent| field(parent, "sha"))
+            != Some(scope.base_sha.as_str())
+        || parents
+            .and_then(|items| items.get(1))
+            .map(|parent| field(parent, "sha"))
+            != Some(scope.head_sha.as_str())
+        || !is_sha(tree)
+    {
+        return Err(PolicyError::new(
+            "Transfer snapshot has invalid parents or tree.",
+            75,
+        ));
+    }
+    Ok(tree.to_string())
+}
+
+pub fn require_equivalent_transfer_snapshot(
+    reader: &dyn GithubRead,
+    authorized: &crate::ci_scope::PrCiScope,
+    current: &crate::ci_scope::PrCiScope,
+) -> PolicyResult<()> {
+    if authorized.repository != current.repository
+        || authorized.pr_number != current.pr_number
+        || authorized.target_branch != current.target_branch
+        || authorized.base_sha != current.base_sha
+        || authorized.head_sha != current.head_sha
+    {
+        return Err(PolicyError::new(
+            "Transfer identity changed; a new authorization is required.",
+            75,
+        ));
+    }
+    let prefix = format!("repos/{}/git/commits/", authorized.repository);
+    let read = |sha: &str| {
+        reader
+            .get(&format!("{prefix}{sha}"))
+            .map_err(|error| PolicyError::new(error.message, 75))
+    };
+    let original = transfer_snapshot_tree(authorized, &read(&authorized.merge_sha)?)?;
+    if authorized.merge_sha != current.merge_sha
+        && original != transfer_snapshot_tree(current, &read(&current.merge_sha)?)?
+    {
+        return Err(PolicyError::new(
+            "Transfer tree changed; a new authorization and CI are required.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
+/// Native GitHub status is SHA-scoped, not PR-scoped. Refuse any known competing target PR.
+pub fn require_exclusive_transfer_head(
+    reader: &dyn GithubRead,
+    scope: &crate::ci_scope::PrCiScope,
+) -> PolicyResult<()> {
+    let mut matching: Vec<u64> = Vec::new();
+    for page in 1..=10 {
+        let pulls = reader
+            .get(&format!(
+                "repos/{}/pulls?state=open&base={}&per_page=100&page={page}",
+                scope.repository, scope.target_branch
+            ))
+            .map_err(|_| {
+                PolicyError::new("Transfer head exclusivity cannot be established.", 75)
+            })?;
+        let Some(pulls) = pulls.as_array() else {
+            return Err(PolicyError::new(
+                "Transfer head exclusivity cannot be established.",
+                75,
+            ));
+        };
+        for pull in pulls {
+            let base = pull.get("base").unwrap_or(&Value::Null);
+            let head = pull.get("head").unwrap_or(&Value::Null);
+            let number = pull.get("number").and_then(Value::as_f64).unwrap_or(0.0);
+            if !pull.is_object()
+                || field(pull, "state") != "open"
+                || field(base, "ref") != scope.target_branch
+                || !is_sha(field(head, "sha"))
+                || number < 1.0
+            {
+                return Err(PolicyError::new(
+                    "Transfer head exclusivity cannot be established.",
+                    75,
+                ));
+            }
+            if field(head, "sha") == scope.head_sha {
+                matching.push(number as u64);
+            }
+        }
+        if pulls.len() < 100 {
+            if matching.len() != 1 || matching[0] != scope.pr_number {
+                return Err(PolicyError::new(
+                    "Another target PR shares the transfer head, or the PR is no longer open.",
+                    75,
+                ));
+            }
+            return Ok(());
+        }
+    }
+    Err(PolicyError::new(
+        "Transfer head exclusivity scan exceeded its bound.",
+        75,
+    ))
+}
+
+pub fn assert_transfer_compare(
+    scope: &crate::ci_scope::PrCiScope,
+    compare: &Value,
+) -> PolicyResult<()> {
+    let ahead = compare.get("ahead_by").and_then(Value::as_f64).unwrap_or(0.0);
+    if field(compare, "status") != "ahead"
+        || compare.get("behind_by").and_then(Value::as_f64) != Some(0.0)
+        || ahead < 1.0
+        || compare
+            .get("merge_base_commit")
+            .map(|commit| field(commit, "sha"))
+            .unwrap_or("")
+            != scope.base_sha
+    {
+        return Err(PolicyError::new(
+            "Transfer source must include the current target tip; no protected branch refresh is allowed.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
 pub fn transfer_gate_context(
     branch: &str,
     contract: &GateContract,

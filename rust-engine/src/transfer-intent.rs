@@ -629,7 +629,6 @@ pub fn create_staged_transfer(
     assert_current: &dyn Fn() -> PolicyResult<()>,
     wait: &mut dyn FnMut(u64),
     branch_policy: &Value,
-    authority: &crate::status::StatusAuthority,
     approved_template: &str,
 ) -> PolicyResult<StagedTransfer> {
     let mut staged = intent.clone();
