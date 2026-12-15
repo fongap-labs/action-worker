@@ -167,6 +167,19 @@ fn get_variable(client: &GithubClient, repository: &str) -> PolicyResult<String>
         .ok_or_else(|| PolicyError::new("::error::AI agent variable response is invalid.", 65))
 }
 
+/// Compare the stored variable with the desired value after normalization.
+/// A no-op needs no gateway or write access: the existing routing is already
+/// the pinned policy, so a temporary gateway incident must not turn it red.
+pub fn review_models_are_current(current: &str, next: &str) -> bool {
+    let (Ok(current_value), Ok(next_value)) = (
+        serde_json::from_str::<Value>(current),
+        serde_json::from_str::<Value>(next),
+    ) else {
+        return false;
+    };
+    current_value == next_value
+}
+
 pub fn run(args: &[String]) -> PolicyResult<()> {
     let repository = args.first().map(String::as_str).unwrap_or("");
     let token = std::env::var("GH_TOKEN").unwrap_or_default();
@@ -183,13 +196,12 @@ pub fn run(args: &[String]) -> PolicyResult<()> {
     let client = GithubClient::from_env(&token);
     let current = get_variable(&client, repository)?;
     let next = apply_review_models(&current, &policy)?;
-    let normalized = serde_json::from_str::<Value>(&current)
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    if normalized == next {
+    if review_models_are_current(&current, &next) {
         println!("AI Review already uses Audit-Code.");
         return Ok(());
     }
+    // Only gate a real change on gateway access. Fail closed before replacing
+    // the previous working routing: an unavailable gateway keeps that routing.
     check_audit_code_access(
         &std::env::var("AI_GATEWAY_URL").unwrap_or_default(),
         &std::env::var("AI_GATEWAY_TOKEN").unwrap_or_default(),
@@ -210,10 +222,7 @@ pub fn run(args: &[String]) -> PolicyResult<()> {
             )
         })?;
     let saved = get_variable(&client, repository)?;
-    let normalized_saved = serde_json::from_str::<Value>(&saved)
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    if normalized_saved != next {
+    if !review_models_are_current(&saved, &next) {
         return Err(PolicyError::new(
             "::error::AI Review model variable did not match source policy.",
             65,
@@ -276,6 +285,25 @@ mod tests {
         let config = parse_ai_agent_config(&apply_review_models(&initial, &policy()).unwrap()).unwrap();
         assert_eq!(config.agents["triage"].enabled, false);
         assert_eq!(ai_agent_model(&config, "review", Some("security")).unwrap(), "Audit-Code");
+    }
+
+    #[test]
+    fn current_review_models_need_no_sync_or_gateway_probe() {
+        let current = json!({
+            "agents": {"review": {"enabled": true, "model": "Audit-Code", "routes": {}}},
+            "schema_version": 1
+        })
+        .to_string();
+        let next = apply_review_models(&current, &policy()).unwrap();
+        assert!(review_models_are_current(&current, &next));
+        assert!(!review_models_are_current("{}", &next));
+        assert!(!review_models_are_current("not json", &next));
+        let stale = json!({
+            "schema_version": 1,
+            "agents": {"review": {"enabled": true, "model": "Audit-Pro", "routes": {}}}
+        })
+        .to_string();
+        assert!(!review_models_are_current(&stale, &next));
     }
 
     #[test]
