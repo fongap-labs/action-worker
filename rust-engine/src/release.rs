@@ -721,6 +721,61 @@ pub fn parse_release_build_manifest(
     })
 }
 
+pub fn resolve_release_build_matrix(
+    manifest: &ReleaseBuildManifest,
+    runner_policy: &crate::runner_policy_gate::RunnerPolicy,
+    contract: &Value,
+) -> PolicyResult<Vec<Value>> {
+    let mut matrix = Vec::new();
+    for build in &manifest.builds {
+        let (name, profile) = crate::runner_policy_gate::resolve_runner_profile(
+            runner_policy,
+            &build.runner_profile,
+        )
+        .map_err(|error| PolicyError::new(error, 65))?;
+        if profile.trust_domain != "sandbox" {
+            return Err(PolicyError::new(
+                format!(
+                    "Release build runner profile must use the sandbox trust domain: {}.",
+                    build.runner_profile
+                ),
+                77,
+            ));
+        }
+        let packaging = match &build.packaging {
+            Some(value) => Some(crate::packaging::parse_packaging_target(value, contract)?),
+            None => None,
+        };
+        if let Some(target) = &packaging {
+            crate::packaging::assert_packaging_runner(target, &profile.labels)?;
+        }
+        let mut entry = serde_json::json!({
+            "id": build.id,
+            "runner_profile": name,
+            "runner_labels_json": serde_json::to_string(&profile.labels).unwrap_or_default(),
+            "target": build.target,
+            "setup_rust": build.setup_rust != Some(false),
+            "script": build.script,
+            "attest_asset": build.attest_asset,
+            "acceptance_script": build.acceptance_script.clone().unwrap_or_default(),
+            "build_tools_json": serde_json::to_string(&build.build_tools).unwrap_or_default()
+        });
+        if let Some(target) = &packaging {
+            entry["packaging"] = build.packaging.clone().unwrap_or(Value::Null);
+            let suffix = format!(".{}", target.format);
+            let assets: Vec<&String> = build
+                .assets
+                .iter()
+                .filter(|asset| asset.to_lowercase().ends_with(&suffix))
+                .collect();
+            entry["packaging_assets_json"] =
+                Value::String(serde_json::to_string(&assets).unwrap_or_default());
+        }
+        matrix.push(entry);
+    }
+    Ok(matrix)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,6 +940,65 @@ mod tests {
         let mut empty_license = manifest;
         empty_license["license_expression"] = json!("");
         assert!(parse_release_build_manifest(&empty_license, &contract).is_err());
+    }
+
+    #[test]
+    fn build_matrix_resolves_the_runner_and_rejects_non_sandbox_profiles() {
+        use crate::runner_policy_gate::{RunnerPolicy, RunnerProfile};
+        let contract = json!({});
+        let manifest = json!({
+            "schema_version": 1,
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "Notes",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": ".python-version",
+            "sbom_asset": "",
+            "builds": [{
+                "id": "linux",
+                "runner_profile": "linux-standard",
+                "target": "x86_64-unknown-linux-gnu",
+                "script": "build/main.mjs",
+                "assets": ["app.tar.gz"],
+                "attest_asset": "app.tar.gz"
+            }]
+        });
+        let parsed = parse_release_build_manifest(&manifest, &contract).unwrap();
+        let profile = |trust_domain: &str| RunnerProfile {
+            enabled: true,
+            backend: "github".to_string(),
+            trust_domain: trust_domain.to_string(),
+            labels: vec!["ubuntu-24.04".to_string()],
+            fallback_profiles: Vec::new(),
+        };
+        let policy = RunnerPolicy {
+            schema_version: 1,
+            profiles: std::collections::BTreeMap::from([(
+                "linux-standard".to_string(),
+                profile("sandbox"),
+            )]),
+        };
+        let matrix = resolve_release_build_matrix(&parsed, &policy, &contract).unwrap();
+        assert_eq!(matrix[0]["runner_profile"], "linux-standard");
+        assert_eq!(matrix[0]["runner_labels_json"], "[\"ubuntu-24.04\"]");
+        assert_eq!(matrix[0]["setup_rust"], true);
+        assert_eq!(matrix[0]["attest_asset"], "app.tar.gz");
+        let rejected = RunnerPolicy {
+            schema_version: 1,
+            profiles: std::collections::BTreeMap::from([(
+                "linux-standard".to_string(),
+                profile("target"),
+            )]),
+        };
+        assert_eq!(
+            resolve_release_build_matrix(&parsed, &rejected, &contract)
+                .unwrap_err()
+                .code,
+            77
+        );
     }
 
     #[test]
