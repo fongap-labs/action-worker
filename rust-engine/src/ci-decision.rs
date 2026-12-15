@@ -301,6 +301,7 @@ pub fn should_run_main_ref_ci(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::parse_timestamp;
 
     #[test]
     fn an_active_signed_lease_suppresses_duplicate_ci() {
@@ -492,6 +493,184 @@ mod tests {
         };
         assert!(!decide(".github/workflows/central-ci-dispatch.yml"));
         assert!(decide(".github/workflows/handle-task-dispatch.yml"));
+    }
+
+    fn fixture_authority() -> StatusAuthority {
+        use crate::status::{parse_status_signing_keys, Migration};
+        use base64::Engine;
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &serde_json::json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        StatusAuthority::new(
+            Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            keyring,
+        )
+    }
+
+    fn fixture_signed(authority: &StatusAuthority, state: &str, description: &str, updated_at: &str) -> Value {
+        use crate::status::CommitStatus;
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/1234";
+        let signed = authority
+            .sign(
+                &CommitStatus {
+                    repository: "fongap-labs/delta".to_string(),
+                    sha: "a".repeat(40),
+                    state: state.to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: description.to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        serde_json::json!({
+            "context": "CI Evidence",
+            "state": state,
+            "description": signed,
+            "target_url": target_url,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": updated_at
+        })
+    }
+
+    fn fixture_contract() -> GateContract {
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::from([(
+                "ci_evidence".to_string(),
+                vec![".github/workflows/central-ci-dispatch.yml".to_string()],
+            )]),
+        }
+    }
+
+    fn fixture_policy() -> Value {
+        serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+    }
+
+    struct Fixed(Value);
+
+    impl GithubRead for Fixed {
+        fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn control_run(overrides: Value) -> Value {
+        let mut run = serde_json::json!({
+            "id": 1234,
+            "run_attempt": 1,
+            "repository": {"full_name": "fongap-labs/action-worker"},
+            "path": ".github/workflows/central-ci-dispatch.yml",
+            "event": "repository_dispatch",
+            "head_branch": "main",
+            "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "status": "completed",
+            "conclusion": "failure",
+            "run_started_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        });
+        if let (Some(target), Some(extra)) = (run.as_object_mut(), overrides.as_object()) {
+            for (key, item) in extra {
+                target.insert(key.clone(), item.clone());
+            }
+        }
+        run
+    }
+
+    #[test]
+    fn old_control_revisions_and_cancelled_leases_can_be_recovered() {
+        let authority = fixture_authority();
+        let contract = fixture_contract();
+        let policy = fixture_policy();
+        let controller = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let old = control_run(serde_json::json!({"head_sha": "cccccccccccccccccccccccccccccccccccccccc"}));
+        let failure = serde_json::json!({"statuses": [fixture_signed(&authority, "failure", "Central CI failed", "2026-01-01T00:00:00Z")]});
+        assert!(should_run_main_ref_ci(
+            &failure, &Fixed(old), "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            controller, parse_timestamp("2026-01-01T00:10:00Z").unwrap(), false, &contract, &policy, &authority
+        ).unwrap());
+        let cancelled = control_run(serde_json::json!({"conclusion": "cancelled"}));
+        let expired = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI failed", "2026-01-01T00:00:00Z")]});
+        assert!(should_run_main_ref_ci(
+            &expired, &Fixed(cancelled), "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            controller, parse_timestamp("2026-01-01T00:10:00Z").unwrap(), false, &contract, &policy, &authority
+        ).unwrap());
+    }
+
+    #[test]
+    fn intake_wait_accepts_a_matching_signed_handoff_after_pending_polls() {
+        use std::cell::RefCell;
+        let authority = fixture_authority();
+        let policy = fixture_policy();
+        let status = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI queued by central intake", "2026-01-01T00:00:00Z")]});
+        struct Sequence {
+            responses: RefCell<Vec<Value>>,
+            attempts: RefCell<u32>,
+        }
+        impl GithubRead for Sequence {
+            fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+                let mut attempts = self.attempts.borrow_mut();
+                *attempts += 1;
+                let run = self.responses.borrow()[(*attempts as usize - 1).min(self.responses.borrow().len() - 1)].clone();
+                Ok(run)
+            }
+        }
+        let reader = Sequence {
+            responses: RefCell::new(vec![
+                control_run(serde_json::json!({"path": ".github/workflows/intake.yml", "status": "in_progress", "conclusion": null})),
+                control_run(serde_json::json!({"path": ".github/workflows/intake.yml", "status": "in_progress", "conclusion": null})),
+                control_run(serde_json::json!({"path": ".github/workflows/intake.yml", "status": "completed", "conclusion": "success"})),
+            ]),
+            attempts: RefCell::new(0),
+        };
+        let mut delays = 0;
+        assert!(wait_for_signed_intake_completion(
+            &status, &reader, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| { delays += 1; }, 4
+        ).unwrap());
+        assert_eq!(*reader.attempts.borrow(), 3);
+        assert_eq!(delays, 2);
+
+        let wrong = Fixed(control_run(
+            serde_json::json!({"path": ".github/workflows/handle-task-dispatch.yml"}),
+        ));
+        assert!(!wait_for_signed_intake_completion(
+            &status, &wrong, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+        ).unwrap());
+        let mismatched = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI running; awaiting test verdict", "2026-01-01T00:00:00Z")]});
+        assert!(!wait_for_signed_intake_completion(
+            &mismatched, &wrong, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+        ).unwrap());
+        let unfinished = Fixed(control_run(
+            serde_json::json!({"path": ".github/workflows/intake.yml", "status": "in_progress", "conclusion": null}),
+        ));
+        assert!(!wait_for_signed_intake_completion(
+            &status, &unfinished, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+        ).unwrap());
     }
 
     #[test]
