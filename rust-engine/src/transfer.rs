@@ -676,6 +676,41 @@ pub fn parse_transfer_cleanup_scope(
     })
 }
 
+pub fn lease_push_args(repository: &str, reference: &str, head_sha: &str) -> Vec<String> {
+    let lease_ref = format!("refs/heads/{reference}");
+    vec![
+        "-c".to_string(),
+        "credential.helper=".to_string(),
+        "-c".to_string(),
+        "credential.helper=!gh auth git-credential".to_string(),
+        "push".to_string(),
+        format!("--force-with-lease={lease_ref}:{head_sha}"),
+        format!("https://github.com/{repository}.git"),
+        format!(":{lease_ref}"),
+    ]
+}
+
+pub fn delete_staged_transfer_ref_with_lease(
+    repository: &str,
+    reference: &str,
+    head_sha: &str,
+    token: &str,
+) -> PolicyResult<()> {
+    let output = std::process::Command::new("git")
+        .args(lease_push_args(repository, reference, head_sha))
+        .env("GH_TOKEN", token)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|_| PolicyError::new("Could not safely delete the merged staging ref.", 75))?;
+    if !output.status.success() {
+        return Err(PolicyError::new(
+            "Could not safely delete the merged staging ref.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,6 +814,18 @@ mod tests {
             .unwrap(),
             None,
         )
+    }
+
+    #[test]
+    fn the_staging_ref_is_deleted_only_with_an_exact_lease() {
+        let head = "a".repeat(40);
+        let args = lease_push_args("fongap-labs/action-worker", "aw-transfer/dev/7/42", &head);
+        assert_eq!(
+            args[5],
+            format!("--force-with-lease=refs/heads/aw-transfer/dev/7/42:{head}")
+        );
+        assert_eq!(args[7], ":refs/heads/aw-transfer/dev/7/42");
+        assert!(args[6].ends_with("fongap-labs/action-worker.git"));
     }
 
     #[test]
