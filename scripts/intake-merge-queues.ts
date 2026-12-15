@@ -154,6 +154,9 @@ async function queueAction(
   const gate = statuses.get(contexts.merge_validation);
   // A queue commit is immutable: once its merge gate has a verdict, GitHub acts on it.
   if (gate && gate.state !== "pending") return "processed";
+  // Successful queue CI is already the verdict; the queue executor publishes the merge gate.
+  // Dispatching again here would overwrite the success with a pending reservation and repeat CI.
+  if (statuses.get(contexts.ci_evidence)?.state === "success") return "in-flight";
   const pending = [gate, statuses.get(contexts.ci_evidence)].filter(
     (item): item is ControlStatus => item?.state === "pending"
   );

@@ -101,6 +101,36 @@ test("merge queue intake leaves a queued commit with a merge gate verdict alone"
   assert.equal(result.already_processed, 1);
 });
 
+test("merge queue intake never repeats CI after central queue evidence succeeds", async () => {
+  let dispatched = 0;
+  const result = await scanMergeQueues(
+    { [repository]: ["pr"] },
+    reader({
+      runStatus: "completed",
+      statuses: [
+        {
+          context: "Dev CI Evidence",
+          state: "success",
+          description: "queue-v1=verified",
+          target_url: runUrl,
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    }),
+    async () => {
+      dispatched += 1;
+    },
+    controlRepository,
+    async () => {
+      throw new Error("successful evidence must not reserve another run");
+    },
+    "",
+    Date.parse("2026-01-01T00:00:00Z") + MERGE_QUEUE_LEASE_MS + 1_000
+  );
+  assert.equal(dispatched, 0);
+  assert.equal(result.in_flight, 1);
+});
+
 test("merge queue intake waits while a central run holds the queued commit lease", async () => {
   let dispatched = 0;
   const result = await scanMergeQueues(
