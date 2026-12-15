@@ -349,6 +349,88 @@ pub fn verify_intent_objects(
     Ok(())
 }
 
+pub const TRANSFER_PREPARATION_CONTEXT: &str = "Transfer Preparation";
+
+#[derive(Debug, Clone)]
+pub struct StagedTransferProof {
+    pub intent: TransferIntent,
+    pub created_at: i64,
+    pub statuses: Value,
+}
+
+pub fn verify_staged_transfer_proof(
+    reader: &dyn crate::github::GithubRead,
+    scope: &crate::ci_scope::PrCiScope,
+    reference: &str,
+    run_id: u64,
+    run_url: &str,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+) -> PolicyResult<StagedTransferProof> {
+    let prefix = format!("repos/{}", scope.repository);
+    let read = |path: String| {
+        reader
+            .get(&path)
+            .map_err(|error| PolicyError::new(error.message, 75))
+    };
+    let commit = read(format!("{prefix}/git/commits/{}", scope.head_sha))?;
+    let intent = intent_from_stage_commit(&commit)?;
+    if intent.repository != scope.repository
+        || intent.target_branch != scope.target_branch
+        || intent.base_sha != scope.base_sha
+        || intent.pr_number == scope.pr_number
+        || transfer_stage_ref(&intent, run_id, branch_policy)? != reference
+    {
+        return Err(PolicyError::new(
+            "Staged transfer scope does not match the original intent.",
+            75,
+        ));
+    }
+    verify_stage_commit(&intent, &scope.head_sha, &commit)?;
+    verify_intent_objects(reader, &intent)?;
+    let merge = read(format!("{prefix}/git/commits/{}", scope.merge_sha))?;
+    if merge_tree(scope, &merge)? != intent.tree_sha {
+        return Err(PolicyError::new(
+            "Staged PR merge tree differs from the authorized intent.",
+            75,
+        ));
+    }
+    let statuses = read(format!("{prefix}/commits/{}/status", scope.head_sha))?;
+    let proof = authority.latest_attested(
+        &statuses,
+        &crate::status::Subject {
+            repository: scope.repository.clone(),
+            sha: scope.head_sha.clone(),
+            context: TRANSFER_PREPARATION_CONTEXT.to_string(),
+        },
+        None,
+    );
+    let created_at = proof
+        .as_ref()
+        .and_then(|proof| proof.get("created_at"))
+        .and_then(Value::as_str)
+        .and_then(crate::status::parse_timestamp);
+    let valid = proof.as_ref().is_some_and(|proof| {
+        proof.get("state").and_then(Value::as_str) == Some("success")
+            && crate::status::StatusAuthority::original_status_description(proof)
+                == transfer_intent_description(&intent, branch_policy).unwrap_or_default()
+            && proof.get("target_url").and_then(Value::as_str) == Some(run_url)
+            && crate::status::StatusAuthority::run_attempt(proof) == Some(1)
+            && created_at.is_some()
+    });
+    if !valid {
+        return Err(PolicyError::new(
+            "Missing signed preparation proof from the current authorized transfer.",
+            75,
+        ));
+    }
+    Ok(StagedTransferProof {
+        intent,
+        created_at: created_at.unwrap_or(0),
+        statuses,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,6 +619,46 @@ mod tests {
         ] {
             assert!(verify_stage_commit(&intent, &sha, &invalid).is_err());
         }
+    }
+
+    #[test]
+    fn staged_proof_fails_closed_without_authorized_objects() {
+        struct Empty;
+        impl crate::github::GithubRead for Empty {
+            fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+                Err(crate::github::GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let authority = crate::status::StatusAuthority::new(
+            crate::status::Migration::from_policy(&json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            None,
+        );
+        let scope = crate::ci_scope::PrCiScope {
+            repository: "fongap-labs/action-worker".to_string(),
+            pr_number: 7,
+            target_branch: "main".to_string(),
+            base_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+            merge_sha: "c".repeat(40),
+        };
+        assert!(verify_staged_transfer_proof(
+            &Empty,
+            &scope,
+            "aw-transfer/dev/8/42",
+            42,
+            "https://github.com/fongap-labs/action-worker/actions/runs/42",
+            &policy(),
+            &authority
+        )
+        .is_err());
     }
 
     #[test]
