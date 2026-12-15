@@ -8,6 +8,7 @@ import {
   listPullQueueRefs,
   queueEvidenceVerdictAvailable,
   verifyCentralMergeGroupEvidence,
+  verifyReusablePrCiForQueue,
 } from "./merge-group-evidence.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
 import { branchRoleOf } from "./branch-publication-policy.ts";
@@ -138,7 +139,29 @@ export async function executeVerifiedQueue(
       },
       approve: async (run) => {
         if (run === centralEvidence && !(await queueEvidenceVerdictAvailable(reader, scope))) {
-          return false;
+          const current = await requireCurrent();
+          const reusable = await verifyReusablePrCiForQueue(
+            reader,
+            current,
+            controlRepositoryOf()
+          );
+          if (!reusable) return false;
+          if (!(await entry())) throw new CliError("The queue entry could not be verified.", 75);
+          const latest = await requireCurrent();
+          const verified = await verifyReusablePrCiForQueue(
+            reader,
+            latest,
+            controlRepositoryOf()
+          );
+          if (
+            !verified ||
+            verified.headRef !== reusable.headRef ||
+            verified.headSha !== reusable.headSha
+          ) {
+            return false;
+          }
+          await publish(verified.headSha);
+          return true;
         }
         const current = await requireCurrent();
         const verify = () =>

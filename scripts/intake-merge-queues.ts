@@ -1,5 +1,5 @@
 import { trustedControlRunId } from "./ci-evidence.ts";
-import { parseManagedQueueHead } from "./ci-scope-receipt.ts";
+import { parseManagedQueueHead, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
 import { branchRoleOf } from "./branch-publication-policy.ts";
 import {
   getGithubJsonIfExists,
@@ -8,6 +8,7 @@ import {
   isJsonRecord,
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { verifyReusablePrCiForQueue } from "./merge-group-evidence.ts";
 import { repositoriesForCapability } from "./repository-policy.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
 import { hasValidStatusAttestation } from "./status-attestation.ts";
@@ -138,6 +139,43 @@ function controlStatuses(
   return statuses;
 }
 
+async function queueReusesVerifiedPrCi(
+  reader: Reader,
+  entry: MergeQueueEntry,
+  controlRepository: string
+): Promise<boolean> {
+  const pull = await getGithubJsonIfExists(
+    `repos/${entry.repository}/pulls/${entry.prNumber}`,
+    (path) => reader.get(path)
+  );
+  if (
+    !isJsonRecord(pull) ||
+    pull.state !== "open" ||
+    !isJsonRecord(pull.base) ||
+    !isJsonRecord(pull.head) ||
+    getJsonString(pull.base, "ref") !== entry.targetBranch
+  ) {
+    return false;
+  }
+  const headSha = getJsonString(pull.head, "sha");
+  if (!shaPattern.test(headSha)) return false;
+  let scope: Awaited<ReturnType<typeof readCurrentPrCiScope>>;
+  try {
+    scope = await readCurrentPrCiScope(
+      reader,
+      entry.repository,
+      entry.prNumber,
+      headSha,
+      entry.targetBranch
+    );
+  } catch (error) {
+    if (error instanceof CliError && error.exitCode === 75) return false;
+    throw error;
+  }
+  if (!scope) return false;
+  return Boolean(await verifyReusablePrCiForQueue(reader, scope, controlRepository));
+}
+
 async function queueAction(
   reader: Reader,
   entry: MergeQueueEntry,
@@ -176,6 +214,14 @@ async function queueAction(
     ) {
       return "in-flight";
     }
+  }
+  // The queue candidate has the same Git tree as the verified PR snapshot; the executor publishes
+  // the merge gate directly instead of repeating the full platform CI run.
+  if (
+    !statuses.get(contexts.ci_evidence) &&
+    (await queueReusesVerifiedPrCi(reader, entry, controlRepository))
+  ) {
+    return "in-flight";
   }
   return "dispatch";
 }
