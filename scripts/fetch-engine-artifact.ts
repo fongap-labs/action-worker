@@ -85,8 +85,14 @@ export function verifyDigest(
   }
 }
 
+const MAX_ENGINE_ARCHIVE_BYTES = 128 * 1024 * 1024;
+
 function run(command: string, args: readonly string[]): string {
-  return execFileSync(command, [...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync(command, [...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 8 * 1024 * 1024,
+  });
 }
 
 function main(): void {
@@ -130,7 +136,10 @@ function main(): void {
   }
   mkdirSync(outputDir, { recursive: true });
   const archive = join(outputDir, `${artifact.name}.zip`);
-  const archiveBytes = execFileSync("gh", ["api", artifact.archive_download_url]);
+  const archiveBytes = execFileSync("gh", ["api", artifact.archive_download_url], {
+    maxBuffer: MAX_ENGINE_ARCHIVE_BYTES,
+    timeout: 180_000,
+  });
   if (archiveBytes.length === 0) throw new CliError("Artifact download is empty.", 65);
   writeFileSync(archive, archiveBytes);
   const extracted = join(outputDir, artifact.name);

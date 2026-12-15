@@ -418,7 +418,7 @@ test("legacy dev notifications wake intake without entering main governance", as
   assert.doesNotMatch(wake?.run ?? "", /run-pr-governance|statuses\//);
 });
 
-test("production workflows build the Rust engine before engine-dependent scripts", async () => {
+test("production workflows install a trusted engine before engine-dependent scripts", async () => {
   const engineCallers: Array<[string, string, string]> = [
     ["deploy-source-script.yml", "prepare", "Validate deploy source"],
     ["release-app.yml", "prepare", "Validate release build request"],
@@ -431,12 +431,14 @@ test("production workflows build the Rust engine before engine-dependent scripts
     const steps = parsed.jobs[jobName]?.steps ?? [];
     const caller = steps.findIndex((step) => step.name === stepName);
     assert.ok(caller >= 0, `${workflowName}#${jobName} must keep ${stepName}`);
-    const build = steps.findIndex((step) =>
-      step.run?.includes('cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"')
+    const setup = steps.findIndex(
+      (step) =>
+        step.uses === "./.github/actions/fetch-engine" ||
+        step.run?.includes('cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"')
     );
     assert.ok(
-      build >= 0 && build < caller,
-      `${workflowName}#${jobName} must build the Rust engine before ${stepName}`
+      setup >= 0 && setup < caller,
+      `${workflowName}#${jobName} must install or build the Rust engine before ${stepName}`
     );
   }
 });

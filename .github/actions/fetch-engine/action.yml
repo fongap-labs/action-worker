@@ -1,0 +1,49 @@
+name: Fetch trusted engine
+description: Download, verify and install the pinned aw-engine binary for this runner.
+
+inputs:
+  output:
+    description: Destination path for the executable.
+    required: false
+    default: rust-engine/target/debug/aw-engine
+
+outputs:
+  path:
+    description: Installed executable path.
+    value: ${{ steps.install.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install pinned engine
+      id: install
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ENGINE_OUTPUT: ${{ inputs.output }}
+      run: |
+        set -Eeuo pipefail
+        case "$(uname -s):$(uname -m)" in
+          Linux:x86_64) target="x86_64-unknown-linux-gnu" ;;
+          Linux:aarch64|Linux:arm64) target="aarch64-unknown-linux-gnu" ;;
+          Darwin:arm64) target="aarch64-apple-darwin" ;;
+          Darwin:x86_64) target="x86_64-apple-darwin" ;;
+          MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) target="x86_64-pc-windows-msvc" ;;
+          *)
+            echo "::error::Unsupported runner platform for the trusted engine." >&2
+            exit 65
+            ;;
+        esac
+        binary="$(node scripts/fetch-engine-artifact.ts "$target" "$RUNNER_TEMP/aw-engine" pinned)"
+        output="$ENGINE_OUTPUT"
+        if [[ "$output" != /* ]]; then
+          output="$GITHUB_WORKSPACE/$output"
+        fi
+        if [[ "$target" == "x86_64-pc-windows-msvc" && "$output" != *.exe ]]; then
+          output="${output}.exe"
+        fi
+        mkdir -p "$(dirname "$output")"
+        cp "$binary" "$output"
+        chmod +x "$output"
+        echo "path=$output" >> "$GITHUB_OUTPUT"
+        echo "Installed trusted aw-engine at $output"
