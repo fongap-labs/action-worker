@@ -2,8 +2,11 @@
 
 use serde_json::Value;
 
-use crate::ci_evidence::GateContract;
+use crate::ci_evidence::{GateContract, VerifiedCiEvidenceOptions};
+use crate::github::GithubRead;
 use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::status::StatusAuthority;
+use crate::transfer_intent::{verify_staged_transfer_proof, TRANSFER_PREPARATION_CONTEXT};
 
 pub const TRANSFER_WORKFLOW_PATH: &str = ".github/workflows/authorize-branch-transfer.yml";
 
@@ -114,6 +117,247 @@ pub fn verify_transfer_commit(
         ));
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferWriteError {
+    Pending(String),
+    Fatal(PolicyError),
+}
+
+impl From<PolicyError> for TransferWriteError {
+    fn from(error: PolicyError) -> Self {
+        TransferWriteError::Fatal(error)
+    }
+}
+
+fn pending(message: &str) -> TransferWriteError {
+    TransferWriteError::Pending(message.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn verify_recorded_transfer_write(
+    reader: &dyn GithubRead,
+    repository: &str,
+    target_branch: &str,
+    write_sha: &str,
+    pr_number: u64,
+    head_sha: &str,
+    control_repository: &str,
+    now_ms: i64,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> Result<crate::ci_scope::PrCiScope, TransferWriteError> {
+    let fatal = |message: &str| PolicyError::new(message, 65);
+    let prefix = format!("repos/{repository}");
+    let read = |path: String| {
+        reader
+            .get(&path)
+            .map_err(|error| TransferWriteError::Fatal(PolicyError::new(error.message, 65)))
+    };
+    let pull = read(format!("{prefix}/pulls/{pr_number}"))?;
+    let merged_at = crate::status::parse_timestamp(
+        pull.get("merged_at").and_then(Value::as_str).unwrap_or(""),
+    );
+    let statuses = read(format!("{prefix}/commits/{write_sha}/status"))?;
+    let context = transfer_receipt_context(target_branch, branch_policy)?;
+    let receipt = authority.latest_attested(
+        &statuses,
+        &crate::status::Subject {
+            repository: repository.to_string(),
+            sha: write_sha.to_string(),
+            context: context.clone(),
+        },
+        None,
+    );
+    let description = crate::status::StatusAuthority::original_status_description(
+        receipt.as_ref().unwrap_or(&Value::Null),
+    );
+    let marker = regex::Regex::new(r"^transfer-v1=([0-9a-f]{40})$")
+        .expect("transfer marker")
+        .captures(&description)
+        .and_then(|captures| captures.get(1).map(|item| item.as_str().to_string()));
+    let run_url = receipt
+        .as_ref()
+        .and_then(|receipt| receipt.get("target_url"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let run_id = crate::ci_evidence::trusted_control_run_id(run_url, control_repository);
+    let attempt = crate::status::StatusAuthority::run_attempt(
+        receipt.as_ref().unwrap_or(&Value::Null),
+    );
+    let receipt_success = receipt
+        .as_ref()
+        .and_then(|receipt| receipt.get("state"))
+        .and_then(Value::as_str)
+        == Some("success");
+    if !receipt_success || marker.is_none() || run_id.is_none() || attempt != Some(1) {
+        if merged_at.is_some_and(|merged| merged <= now_ms && now_ms - merged < 300_000) {
+            return Err(pending("Transfer merge receipt is not yet available."));
+        }
+        return Err(TransferWriteError::Fatal(fatal(
+            "Managed transfer lacks a signed merge receipt.",
+        )));
+    }
+    let run_id = run_id.unwrap_or(0);
+    let run = read(format!("repos/{control_repository}/actions/runs/{run_id}"))?;
+    let actor = run.get("actor").unwrap_or(&Value::Null);
+    let triggering = run.get("triggering_actor").unwrap_or(&Value::Null);
+    let stable = crate::policy::branch_names(branch_policy)?.stable;
+    if !run.is_object()
+        || run
+            .get("repository")
+            .and_then(|repository| repository.get("full_name"))
+            .and_then(Value::as_str)
+            != Some(control_repository)
+        || run.get("id").and_then(Value::as_f64) != Some(run_id as f64)
+        || run.get("run_attempt").and_then(Value::as_f64) != Some(1.0)
+        || field(&run, "path") != TRANSFER_WORKFLOW_PATH
+        || field(&run, "head_branch") != stable
+        || field(&run, "event") != "workflow_dispatch"
+        || field(actor, "type") != "User"
+        || actor.get("id").and_then(Value::as_f64).unwrap_or(0.0) < 1.0
+        || actor.get("id").and_then(Value::as_f64) != triggering.get("id").and_then(Value::as_f64)
+    {
+        return Err(TransferWriteError::Fatal(fatal(
+            "Transfer receipt does not identify a fresh manual administrator run.",
+        )));
+    }
+    if ["queued", "in_progress", "waiting", "pending"].contains(&field(&run, "status")) {
+        return Err(pending("Transfer publisher is still running."));
+    }
+    let commit = read(format!("{prefix}/git/commits/{write_sha}"))?;
+    let parent = commit
+        .get("parents")
+        .and_then(Value::as_array)
+        .filter(|parents| parents.len() == 1)
+        .and_then(|parents| parents.first())
+        .and_then(|parent| parent.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let scope = crate::ci_scope::PrCiScope {
+        repository: repository.to_string(),
+        pr_number,
+        target_branch: target_branch.to_string(),
+        base_sha: parent.to_string(),
+        head_sha: head_sha.to_string(),
+        merge_sha: marker.clone().unwrap_or_default(),
+    };
+    let snapshot = read(format!("{prefix}/git/commits/{}", scope.merge_sha))?;
+    verify_transfer_commit(&scope, write_sha, &pull, &commit, &snapshot, branch_policy)?;
+    if crate::pr_preflight::is_staged_transfer_direction(&pull, repository, branch_policy) {
+        let reference = pull
+            .get("head")
+            .and_then(|head| head.get("ref"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let preparation = verify_staged_transfer_proof(
+            reader,
+            &scope,
+            reference,
+            run_id,
+            run_url,
+            branch_policy,
+            authority,
+        )?;
+        let workbook_paths = vec![TRANSFER_WORKFLOW_PATH.to_string()];
+        let options = VerifiedCiEvidenceOptions {
+            control_repository,
+            target_repository: repository,
+            target_sha: head_sha,
+            workflow_paths: &workbook_paths,
+            run_attempts: 1,
+            ..Default::default()
+        };
+        let verified = crate::ci_evidence::has_verified_control_status(
+            reader,
+            &preparation.statuses,
+            TRANSFER_PREPARATION_CONTEXT,
+            &options,
+            contract,
+            branch_policy,
+            authority,
+            &mut |_| {},
+        )?;
+        if merged_at.is_some_and(|merged| preparation.created_at > merged) || !verified {
+            return Err(TransferWriteError::Fatal(fatal(
+                "Staged transfer preparation is not independently verified.",
+            )));
+        }
+    }
+    let receipt_at = crate::status::parse_timestamp(
+        receipt
+            .as_ref()
+            .and_then(|receipt| receipt.get("created_at"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let gate_context = transfer_gate_context(target_branch, contract, branch_policy)?;
+    let gate_statuses = read(format!("{prefix}/commits/{}/status", scope.merge_sha))?;
+    let gate = authority.latest_attested(
+        &gate_statuses,
+        &crate::status::Subject {
+            repository: repository.to_string(),
+            sha: scope.merge_sha.clone(),
+            context: gate_context.clone(),
+        },
+        None,
+    );
+    let gate_at = crate::status::parse_timestamp(
+        gate.as_ref()
+            .and_then(|gate| gate.get("created_at"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let gate_valid = gate.as_ref().is_some_and(|gate| {
+        gate.get("state").and_then(Value::as_str) == Some("success")
+            && crate::status::StatusAuthority::run_attempt(gate) == Some(1)
+            && crate::status::StatusAuthority::original_status_description(gate)
+                == crate::ci_scope::pr_ci_scope_description(&scope, branch_policy)
+                    .unwrap_or_default()
+            && gate.get("target_url").and_then(Value::as_str) == Some(run_url)
+    });
+    if receipt_at.is_none()
+        || merged_at.is_none()
+        || receipt_at.unwrap_or(0) < merged_at.unwrap_or(0)
+        || !gate_valid
+        || gate_at.is_none()
+        || gate_at.unwrap_or(i64::MAX) > merged_at.unwrap_or(0)
+    {
+        return Err(TransferWriteError::Fatal(fatal(
+            "Transfer write lacks the exact pre-merge CI gate.",
+        )));
+    }
+    for (response, status_context, sha) in [
+        (&statuses, context.as_str(), write_sha),
+        (&gate_statuses, gate_context.as_str(), scope.merge_sha.as_str()),
+    ] {
+        let workflow_paths = vec![TRANSFER_WORKFLOW_PATH.to_string()];
+        let options = VerifiedCiEvidenceOptions {
+            control_repository,
+            target_repository: repository,
+            target_sha: sha,
+            workflow_paths: &workflow_paths,
+            run_attempts: 1,
+            ..Default::default()
+        };
+        if !crate::ci_evidence::has_verified_control_status(
+            reader,
+            response,
+            status_context,
+            &options,
+            contract,
+            branch_policy,
+            authority,
+            &mut |_| {},
+        )? {
+            return Err(TransferWriteError::Fatal(fatal(
+                "Transfer gate or receipt publisher is not verified.",
+            )));
+        }
+    }
+    Ok(scope)
 }
 
 #[cfg(test)]
