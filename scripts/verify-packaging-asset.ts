@@ -1,6 +1,5 @@
 import { lstat, mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join } from "node:path";
 import { sha256File } from "./lib/stream-file-hash.ts";
 import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
@@ -26,14 +25,19 @@ export async function verifyPackagingAsset(
     throw new CliError("Release asset extension does not match its packaging target.", 66);
   }
   const names = packaging.product ? resolvePackagingNames(packaging) : {};
-  const python = process.platform === "win32" ? "py" : "python3";
-  const verifier = fileURLToPath(new URL("./verify-packaging-asset.py", import.meta.url));
-  const pythonArgs = process.platform === "win32" ? ["-3"] : [];
+  const binary =
+    process.env.AW_ENGINE_BIN ??
+    join(
+      process.cwd(),
+      "rust-engine",
+      "target",
+      "debug",
+      `aw-engine${process.platform === "win32" ? ".exe" : ""}`
+    );
   const output = await runCommand(
-    python,
+    binary,
     [
-      ...pythonArgs,
-      verifier,
+      "verify-packaging-asset",
       JSON.stringify(packaging),
       JSON.stringify(names),
       path,

@@ -191,7 +191,11 @@ try {
     '--target', 'x86_64-pc-windows-msvc', '--version', $releaseVersion, '--output-dir', $releaseOutput)
   $stage = 'release-privacy'
   Write-Host "Delta Windows CI start stage=$stage"
-  Invoke-Checked 'python.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/artifact-privacy-scan.py'),
+  $privacyEngine = Join-Path $env:CENTRAL_CI_AW_ROOT 'rust-engine/target/debug/aw-engine.exe'
+  if (-not (Test-Path -LiteralPath $privacyEngine -PathType Leaf)) {
+    Invoke-Checked 'cargo.exe' @('build', '--manifest-path', (Join-Path $env:CENTRAL_CI_AW_ROOT 'rust-engine/Cargo.toml'))
+  }
+  Invoke-Checked $privacyEngine @('artifact-privacy-scan',
     $releaseOutput, (Join-Path $env:CENTRAL_CI_AW_ROOT 'policies/security.json'), '--diagnostics')
   $stage = 'release-archive-extraction'
   Write-Host "Delta Windows CI start stage=$stage"

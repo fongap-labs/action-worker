@@ -26,19 +26,16 @@ test("first release artifact upload is blocked behind a trusted privacy scanner"
   const find = (name: string): number => steps.findIndex((s) => s.name === name);
   const accept = find("Run product acceptance (Node)");
   const checkout = find("Checkout trusted release privacy scanner");
-  const python = find("Setup release privacy scanner Python");
+  const rust = find("Install pinned Rust toolchain for the privacy scanner");
+  const engineBuild = find("Build release privacy scanner");
   const scan = find("Enforce build asset privacy before first upload");
   const upload = find("Upload build assets");
-  assert.ok(accept >= 0 && checkout > accept && python > checkout);
-  assert.ok(scan > python && upload > scan);
+  assert.ok(accept >= 0 && checkout > accept && rust > checkout);
+  assert.ok(engineBuild > rust && scan > engineBuild && upload > scan);
   assert.match(steps[checkout]?.uses ?? "", /^actions\/checkout@[a-f0-9]{40}$/);
   assert.equal(steps[checkout]?.with?.ref, "${{ github.sha }}");
   assert.equal(steps[checkout]?.with?.["persist-credentials"], false);
-  assert.equal(
-    steps[python]?.with?.["python-version"],
-    "${{ needs.prepare.outputs.python_version }}"
-  );
-  assert.match(steps[scan]?.run ?? "", /python .*artifact-privacy-scan\.py/);
+  assert.match(steps[scan]?.run ?? "", /aw-engine" artifact-privacy-scan/);
   assert.match(steps[scan]?.run ?? "", /policies\/security\.json/);
   assert.match(steps[scan]?.run ?? "", /RUNNER_TEMP\/release-build/);
   assert.doesNotMatch(steps[scan]?.run ?? "", /continue-on-error|\|\| true/);

@@ -1,0 +1,565 @@
+//! Bounded retry decisions for Central CI failures and reservations.
+
+use serde_json::Value;
+
+use crate::ci_evidence::{
+    is_verified_ci_failure_run, latest_ci_status, trusted_control_run_id, GateContract,
+    VerifiedCiEvidenceOptions,
+};
+use crate::failure::{
+    ci_failure_retry_delay_ms, parse_ci_failure_marker, MAX_CI_FAILURE_ATTEMPTS,
+};
+use crate::github::GithubRead;
+use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::status::{parse_timestamp, StatusAuthority, Subject};
+
+pub const PENDING_LEASE_MS: i64 = 120_000;
+pub const ACTIVE_RUN_STATES: [&str; 5] =
+    ["queued", "in_progress", "pending", "waiting", "requested"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CiFailureRetryDecision {
+    Retry,
+    Wait,
+    Stop,
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn read(reader: &dyn GithubRead, path: &str) -> PolicyResult<Value> {
+    reader
+        .get(path)
+        .map_err(|error| PolicyError::new(error.message, 65))
+}
+
+pub fn decide_ci_failure_retry(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    now_ms: i64,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<CiFailureRetryDecision> {
+    let latest = match latest_ci_status(response, "CI Evidence") {
+        Some(latest)
+            if text(&latest, "state") == "failure"
+                && authority.validate(
+                    &latest,
+                    &Subject {
+                        repository: target_repository.to_string(),
+                        sha: target_sha.to_string(),
+                        context: "CI Evidence".to_string(),
+                    },
+                    None,
+                ) =>
+        {
+            latest
+        }
+        _ => return Ok(CiFailureRetryDecision::Stop),
+    };
+    let marker = match parse_ci_failure_marker(&StatusAuthority::original_status_description(&latest))
+    {
+        Some(marker) if marker.retryable => marker,
+        _ => return Ok(CiFailureRetryDecision::Stop),
+    };
+    let history = read(
+        reader,
+        &format!("repos/{target_repository}/commits/{target_sha}/statuses?per_page=100&page=1"),
+    )?;
+    let history = match history.as_array() {
+        Some(history) if history.len() < 100 => history,
+        _ => return Ok(CiFailureRetryDecision::Stop),
+    };
+    let latest_historical =
+        latest_ci_status(&serde_json::json!({"statuses": history}), "CI Evidence")
+            .unwrap_or(Value::Null);
+    if latest_historical.is_null()
+        || ["description", "target_url", "created_at", "state"].iter().any(|key| {
+            latest_historical.get(*key).and_then(Value::as_str)
+                != latest.get(*key).and_then(Value::as_str)
+        })
+    {
+        return Ok(CiFailureRetryDecision::Wait);
+    }
+    let mut statuses: Vec<&Value> = history
+        .iter()
+        .filter(|status| {
+            text(status, "context") == "CI Evidence"
+                && text(status, "state") == "failure"
+                && authority.validate(
+                    status,
+                    &Subject {
+                        repository: target_repository.to_string(),
+                        sha: target_sha.to_string(),
+                        context: "CI Evidence".to_string(),
+                    },
+                    None,
+                )
+        })
+        .collect();
+    statuses.sort_by(|left, right| text(right, "created_at").cmp(text(left, "created_at")));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut failure_count = 0u32;
+    let workflow_paths = contract
+        .trusted_workflows
+        .get("ci_evidence")
+        .cloned()
+        .unwrap_or_default();
+    for status in statuses {
+        let historical =
+            match parse_ci_failure_marker(&StatusAuthority::original_status_description(status)) {
+                Some(marker) if marker.retryable => marker,
+                _ => continue,
+            };
+        let _ = historical;
+        let run_id = trusted_control_run_id(text(status, "target_url"), control_repository);
+        let attempt = StatusAuthority::run_attempt(status);
+        let (Some(run_id), Some(attempt)) = (run_id, attempt) else {
+            return Ok(CiFailureRetryDecision::Stop);
+        };
+        if !seen.insert(format!("{run_id}:{attempt}")) {
+            continue;
+        }
+        let run = read(
+            reader,
+            &format!("repos/{control_repository}/actions/runs/{run_id}"),
+        )?;
+        if ACTIVE_RUN_STATES.contains(&text(&run, "status")) {
+            return Ok(CiFailureRetryDecision::Wait);
+        }
+        let options = VerifiedCiEvidenceOptions {
+            control_repository,
+            target_repository,
+            target_sha,
+            workflow_paths: &workflow_paths,
+            ..Default::default()
+        };
+        if !is_verified_ci_failure_run(&run, status, &options, contract, branch_policy, authority)
+        {
+            return Ok(CiFailureRetryDecision::Stop);
+        }
+        failure_count += 1;
+        if failure_count >= MAX_CI_FAILURE_ATTEMPTS {
+            return Ok(CiFailureRetryDecision::Stop);
+        }
+    }
+    if failure_count < 1 {
+        return Ok(CiFailureRetryDecision::Stop);
+    }
+    let failed_at = match parse_timestamp(text(&latest, "created_at")) {
+        Some(value) => value,
+        None => return Ok(CiFailureRetryDecision::Stop),
+    };
+    let delay = ci_failure_retry_delay_ms(
+        failure_count as i64,
+        &marker.fingerprint,
+        marker.retry_after_seconds,
+    ) as i64;
+    Ok(if now_ms < failed_at + delay {
+        CiFailureRetryDecision::Wait
+    } else {
+        CiFailureRetryDecision::Retry
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn has_active_ci_evidence_reservation(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    now_ms: i64,
+    context: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let latest = match latest_ci_status(response, context) {
+        Some(latest)
+            if text(&latest, "state") == "pending"
+                && authority.validate(
+                    &latest,
+                    &Subject {
+                        repository: target_repository.to_string(),
+                        sha: target_sha.to_string(),
+                        context: context.to_string(),
+                    },
+                    None,
+                ) =>
+        {
+            latest
+        }
+        _ => return Ok(false),
+    };
+    if let Some(run_id) = trusted_control_run_id(text(&latest, "target_url"), control_repository) {
+        let run = read(
+            reader,
+            &format!("repos/{control_repository}/actions/runs/{run_id}"),
+        )?;
+        let stable = branch_names(branch_policy)?.stable;
+        if run
+            .get("repository")
+            .and_then(|repository| repository.get("full_name"))
+            .and_then(Value::as_str)
+            == Some(control_repository)
+            && text(&run, "head_branch") == stable
+            && [
+                ".github/workflows/central-ci-dispatch.yml",
+                ".github/workflows/handle-pr-dispatch.yml",
+            ]
+            .contains(&text(&run, "path"))
+            && ACTIVE_RUN_STATES.contains(&text(&run, "status"))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(match parse_timestamp(text(&latest, "updated_at")) {
+        Some(updated) => now_ms >= updated && now_ms - updated < PENDING_LEASE_MS,
+        None => false,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn has_stale_ci_evidence_failure(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    current_control_head_sha: &str,
+    context: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let Some(latest) = latest_ci_status(response, context) else {
+        return Ok(false);
+    };
+    let attempt = StatusAuthority::run_attempt(&latest);
+    let is_sha = |value: &str| {
+        value.len() == 40
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    if text(&latest, "state") != "failure"
+        || !authority.validate(
+            &latest,
+            &Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: context.to_string(),
+            },
+            None,
+        )
+        || parse_ci_failure_marker(&StatusAuthority::original_status_description(&latest)).is_some()
+        || !is_sha(current_control_head_sha)
+    {
+        return Ok(false);
+    }
+    let Some(run_id) = trusted_control_run_id(text(&latest, "target_url"), control_repository)
+    else {
+        return Ok(false);
+    };
+    let run_path = format!("repos/{control_repository}/actions/runs/{run_id}");
+    let run = read(reader, &run_path)?;
+    let Some(attempt) = attempt else {
+        return Ok(false);
+    };
+    let current_attempt = run.get("run_attempt").and_then(Value::as_f64).unwrap_or(0.0);
+    if !run.is_object()
+        || text(&run, "status") != "completed"
+        || text(&run, "head_sha") == current_control_head_sha
+    {
+        return Ok(false);
+    }
+    // A skipped rerun must not erase the signed failure from an earlier attempt.
+    let failed_run = if current_attempt > attempt as f64 {
+        read(reader, &format!("{run_path}/attempts/{attempt}"))?
+    } else {
+        run.clone()
+    };
+    let stable = branch_names(branch_policy)?.stable;
+    Ok(failed_run.get("id").and_then(Value::as_f64) == Some(run_id as f64)
+        && failed_run.get("run_attempt").and_then(Value::as_f64) == Some(attempt as f64)
+        && text(&failed_run, "head_sha") == text(&run, "head_sha")
+        && failed_run
+            .get("repository")
+            .and_then(|repository| repository.get("full_name"))
+            .and_then(Value::as_str)
+            == Some(control_repository)
+        && text(&failed_run, "path") == ".github/workflows/central-ci-dispatch.yml"
+        && text(&failed_run, "event") == "repository_dispatch"
+        && text(&failed_run, "head_branch") == stable
+        && text(&failed_run, "status") == "completed"
+        && text(&failed_run, "conclusion") == "failure"
+        && is_sha(text(&run, "head_sha"))
+        && text(&run, "head_sha") != current_control_head_sha)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn has_unresolved_ci_evidence_failure(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    current_control_head_sha: &str,
+    context: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let Some(latest) = latest_ci_status(response, context) else {
+        return Ok(false);
+    };
+    if text(&latest, "state") != "pending"
+        || !authority.validate(
+            &latest,
+            &Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: context.to_string(),
+            },
+            None,
+        )
+    {
+        return Ok(false);
+    }
+    let Some(run_id) = trusted_control_run_id(text(&latest, "target_url"), control_repository)
+    else {
+        return Ok(false);
+    };
+    let run = read(
+        reader,
+        &format!("repos/{control_repository}/actions/runs/{run_id}"),
+    )?;
+    if !run.is_object() {
+        return Ok(false);
+    }
+    let workflow = text(&run, "path");
+    let event = text(&run, "event");
+    let has_started_ci = workflow == ".github/workflows/central-ci-dispatch.yml"
+        && StatusAuthority::original_status_description(&latest)
+            == "Central CI running; awaiting test verdict";
+    let stable = branch_names(branch_policy)?.stable;
+    let head_sha = text(&run, "head_sha");
+    let is_sha = |value: &str| {
+        value.len() == 40
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    if run
+        .get("repository")
+        .and_then(|repository| repository.get("full_name"))
+        .and_then(Value::as_str)
+        != Some(control_repository)
+        || text(&run, "head_branch") != stable
+        || text(&run, "status") != "completed"
+        || (text(&run, "conclusion") != "failure" && !has_started_ci)
+        || (workflow != ".github/workflows/intake.yml" && event != "repository_dispatch")
+        || ![
+            ".github/workflows/central-ci-dispatch.yml",
+            ".github/workflows/handle-pr-dispatch.yml",
+            ".github/workflows/intake.yml",
+        ]
+        .contains(&workflow)
+        || !is_sha(head_sha)
+    {
+        return Ok(false);
+    }
+    if workflow == ".github/workflows/intake.yml" {
+        let jobs = read(
+            reader,
+            &format!("repos/{control_repository}/actions/runs/{run_id}/jobs?per_page=100"),
+        )?;
+        let main_ci = jobs
+            .get("jobs")
+            .and_then(Value::as_array)
+            .and_then(|jobs| {
+                jobs.iter()
+                    .find(|job| text(job, "name") == "Main CI")
+            });
+        if main_ci.map(|job| text(job, "conclusion")) != Some("failure") {
+            return Ok(false);
+        }
+    }
+    Ok(!is_sha(current_control_head_sha) || head_sha == current_control_head_sha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::{parse_status_signing_keys, CommitStatus, Migration};
+    use base64::Engine;
+    use serde_json::json;
+
+    #[test]
+    fn decisions_are_enum_stable() {
+        assert_ne!(CiFailureRetryDecision::Retry, CiFailureRetryDecision::Wait);
+        assert_ne!(CiFailureRetryDecision::Wait, CiFailureRetryDecision::Stop);
+        assert_eq!(PENDING_LEASE_MS, 120_000);
+    }
+
+    struct FakeReader(std::collections::BTreeMap<String, Value>);
+
+    impl GithubRead for FakeReader {
+        fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+            self.0.get(path).cloned().ok_or_else(|| crate::github::GithubError {
+                status: Some(404),
+                message: format!("HTTP 404 {path}"),
+            })
+        }
+    }
+
+    fn authority() -> StatusAuthority {
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        let migration = Migration::from_policy(&json!({
+            "schema_version": 1,
+            "recorded_before": "2020-01-01T00:00:00Z",
+            "fingerprints": []
+        }))
+        .unwrap();
+        StatusAuthority::new(migration, keyring)
+    }
+
+    const TARGET: &str = "fongap-labs/example";
+    const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn pending_status(authority: &StatusAuthority) -> Value {
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/42";
+        let description = authority
+            .sign(
+                &CommitStatus {
+                    repository: TARGET.to_string(),
+                    sha: SHA.to_string(),
+                    state: "pending".to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: "Central CI running".to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        json!({
+            "context": "CI Evidence",
+            "state": "pending",
+            "description": description,
+            "target_url": target_url,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "created_at": "2026-01-01T00:00:00Z"
+        })
+    }
+
+    #[test]
+    fn absent_or_untrusted_failures_are_not_recovered() {
+        let authority = authority();
+        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let reader = FakeReader(std::collections::BTreeMap::new());
+        let empty = json!({"statuses": []});
+        assert!(!has_stale_ci_evidence_failure(
+            &empty,
+            &reader,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            &"d".repeat(40),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+        assert!(!has_unresolved_ci_evidence_failure(
+            &empty,
+            &reader,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            &"d".repeat(40),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+        let unsigned = json!({"statuses": [{"context": "CI Evidence", "state": "pending", "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/42"}]});
+        assert!(!has_unresolved_ci_evidence_failure(
+            &unsigned,
+            &reader,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            &"d".repeat(40),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn an_active_control_run_or_short_lease_holds_the_reservation() {
+        let authority = authority();
+        let status = pending_status(&authority);
+        let response = json!({"statuses": [status]});
+        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let run_path = "repos/fongap-labs/action-worker/actions/runs/42";
+        let reader = FakeReader(std::collections::BTreeMap::from([(
+            run_path.to_string(),
+            json!({
+                "repository": {"full_name": "fongap-labs/action-worker"},
+                "head_branch": "main",
+                "path": ".github/workflows/central-ci-dispatch.yml",
+                "status": "in_progress"
+            }),
+        )]));
+        assert!(has_active_ci_evidence_reservation(
+            &response,
+            &reader,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            0,
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+        let empty = FakeReader(std::collections::BTreeMap::from([(
+            run_path.to_string(),
+            json!({}),
+        )]));
+        assert!(has_active_ci_evidence_reservation(
+            &response,
+            &empty,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            parse_timestamp("2026-01-01T00:00:30Z").unwrap(),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+        assert!(!has_active_ci_evidence_reservation(
+            &response,
+            &empty,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            parse_timestamp("2026-01-01T01:00:00Z").unwrap(),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+    }
+}
