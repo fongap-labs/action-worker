@@ -114,6 +114,8 @@ pub mod cron;
 pub mod deploy_manifest;
 #[path = "package-release.rs"]
 pub mod package_release;
+#[path = "release-version.rs"]
+pub mod release_version;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
