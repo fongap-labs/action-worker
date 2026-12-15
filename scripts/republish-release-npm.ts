@@ -38,11 +38,15 @@ type NpmReleaseAsset = {
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const npmReleaseRepository = "fongap-labs/plugins";
 const tagPattern =
-  /^[a-z0-9]+(?:-[a-z0-9]+)*-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+  /^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const packageNamePattern = /^@fongap-labs\/[a-z0-9][a-z0-9._-]*$/;
 const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const packageVersionPattern =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+function versionFromTag(tag: string): string {
+  return tag.slice(tag.startsWith("v") && /^v[0-9]/.test(tag) ? 1 : tag.lastIndexOf("-v") + 2);
+}
 
 export function validateNpmRepublishRequest(
   repository: string,
@@ -60,7 +64,7 @@ export function validateNpmRepublishRequest(
   if (repository !== npmReleaseRepository) {
     throw new CliError("::error::npm publication is limited to fongap-labs/plugins products.", 66);
   }
-  if (!stableVersionPattern.test(tag.slice(tag.lastIndexOf("-v") + 2))) {
+  if (!stableVersionPattern.test(versionFromTag(tag))) {
     throw new CliError("::error::npm republish requires a stable X.Y.Z release tag.", 66);
   }
   validateRepositoryCapability(repository, policy, "release-target");
@@ -84,7 +88,7 @@ export function validateNpmRelease(
     throw new CliError("::error::npm republish requires the exact published GitHub Release.", 66);
   }
 
-  const version = tag.slice(tag.lastIndexOf("-v") + 2);
+  const version = versionFromTag(tag);
   if (!stableVersionPattern.test(version)) {
     throw new CliError("::error::npm republish requires a stable X.Y.Z Release.", 66);
   }

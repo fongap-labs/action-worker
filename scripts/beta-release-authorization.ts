@@ -70,7 +70,7 @@ export function formalTagProtection(
     name: "Protect Formal Tags",
     target: "tag",
     enforcement: "active",
-    conditions: { ref_name: { include: ["refs/tags/**"], exclude: ["refs/tags/*-v*-beta.*"] } },
+    conditions: { ref_name: { include: ["refs/tags/**"], exclude: ["refs/tags/v*-beta.*", "refs/tags/*-v*-beta.*"] } },
     bypass_actors: [{ actor_type: "Integration", actor_id: 5609149, bypass_mode: "always" }],
     rules: ["creation", "update", "deletion"].map((type) => ({ type })),
   };
@@ -91,7 +91,7 @@ export function protectsFormalTags(value: unknown): boolean {
     !isJsonRecord(value.conditions) ||
     !isJsonRecord(value.conditions.ref_name) ||
     JSON.stringify(value.conditions.ref_name.include) !== '["refs/tags/**"]' ||
-    JSON.stringify(value.conditions.ref_name.exclude) !== '["refs/tags/*-v*-beta.*"]' ||
+    JSON.stringify(value.conditions.ref_name.exclude) !== '["refs/tags/v*-beta.*","refs/tags/*-v*-beta.*"]' ||
     !Array.isArray(value.rules) ||
     !Array.isArray(value.bypass_actors) ||
     value.bypass_actors.length !== 1

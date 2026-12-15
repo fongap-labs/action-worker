@@ -231,6 +231,56 @@ export function assertBranchReleaseVersion(
   );
 }
 
+/** Validate configured route bounds without limiting SemVer numeric field sizes. */
+export function assertReleaseRouteVersion(
+  repository: string,
+  branch: string,
+  version: string,
+  policy: unknown = readBranchPolicy()
+): void {
+  const routes = isJsonRecord(policy) && isJsonRecord(policy.release_routes)
+    ? policy.release_routes[repository] : undefined;
+  if (routes === undefined && repository !== "fongap-labs/delta") {
+    if (isJsonRecord(policy) && isJsonRecord(policy.release_routes) &&
+        branch === branchNames(policy).beta) {
+      throw new CliError("This repository has no configured next release route.", 65);
+    }
+    return;
+  }
+  const invalid = () => new CliError("Release route version bounds are not configured or are invalid.", 65);
+  if (!isJsonRecord(routes)) throw invalid();
+  const names = branchNames(policy);
+  const parse = (value: string): bigint[] => {
+    if (!stableVersion.test(value)) throw invalid();
+    return value.split(".").map((part) => BigInt(part));
+  };
+  const compare = (a: bigint[], b: bigint[]) => {
+    for (let index = 0; index < 3; index += 1) {
+      const left = a[index] ?? 0n;
+      const right = b[index] ?? 0n;
+      if (left !== right) return left < right ? -1 : 1;
+    }
+    return 0;
+  };
+  const bounds = (name: string) => {
+    const range = routes[name];
+    if (!isJsonRecord(range) || Object.keys(range).length !== 2) throw invalid();
+    const min = parse(getJsonString(range, "min_inclusive"));
+    const max = parse(getJsonString(range, "max_exclusive"));
+    if (compare(min, max) >= 0) throw invalid();
+    return { min, max };
+  };
+  const stable = bounds(names.stable);
+  const next = bounds(names.beta);
+  if (compare(stable.max, next.min) > 0 && compare(next.max, stable.min) > 0) throw invalid();
+  const range = branch === names.stable ? stable : branch === names.beta ? next : undefined;
+  if (!range) throw invalid();
+  const current = parse(version.replace(/^v/, "").split("-beta.")[0] ?? "");
+  if (compare(current, range.min) < 0 || compare(current, range.max) >= 0) {
+    throw new CliError("Release version is outside the configured route range.", 65);
+  }
+}
+
 /** Validate the actual Git tag, not just the manifest's claimed version or channel. */
 export function assertBranchReleaseTag(
   branch: string,
@@ -242,7 +292,7 @@ export function assertBranchReleaseTag(
   assertBranchReleaseVersion(branch, version, isPrerelease);
   if (
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(releaseKey) ||
-    tag !== `${releaseKey}-v${version}` ||
+    tag !== `v${version}` ||
     !(isPrerelease ? betaVersion : stableVersion).test(version)
   ) {
     throw new CliError("Release tag does not match the verified branch and version.", 65);

@@ -5,9 +5,9 @@ import { requireStatusToken } from "./control-token.ts";
 import {
   decodeGithubContent,
   type GithubReader,
+  getGithubJsonIfExists,
   getJsonArray,
   getJsonString,
-  githubExists,
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
@@ -33,6 +33,29 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
   return (
     actual.length === expected.length && actual.every((item, index) => item === expected[index])
   );
+}
+
+async function matchingToolRelease(
+  reader: GithubReader,
+  repository: string,
+  tag: string,
+  product: string,
+  sha: string
+): Promise<boolean> {
+  const release = await getGithubJsonIfExists(
+    `repos/${repository}/releases/tags/${tag}`,
+    (path) => reader.get(path)
+  );
+  if (release === undefined) return false;
+  const body = getJsonString(release, "body").split(/\r?\n/);
+  if (
+    !isJsonRecord(release) || release.draft !== false || release.prerelease !== false ||
+    getJsonString(release, "tag_name") !== tag || !body.includes(`Product: ${product}`) ||
+    !body.includes(`Source: https://github.com/${repository}/commit/${sha}`)
+  ) {
+    throw new CliError(`Existing ${repository}@${tag} conflicts with the requested tool or source.`, 65);
+  }
+  return true;
 }
 
 export function parseToolMetadata(value: unknown): ToolMetadata {
@@ -228,7 +251,6 @@ export function mirrorChangelogEntries(upstream: string): string[] {
 type UrlSyncInput = {
   version: string;
   reader: GithubReader;
-  controlToken: string;
   entry: unknown;
   distributionRepository: string;
   metadataPath: string;
@@ -243,7 +265,7 @@ type UrlSyncInput = {
  * repository's metadata; a mismatch fails the job and nothing is published.
  */
 async function syncUrlRelease(input: UrlSyncInput): Promise<void> {
-  const { reader, controlToken, entry, distributionRepository, sourceSha } = input;
+  const { reader, entry, distributionRepository, sourceSha } = input;
   const metadata = parseUrlToolMetadata(
     await repositoryJson(reader, distributionRepository, input.metadataPath, sourceSha)
   );
@@ -251,7 +273,7 @@ async function syncUrlRelease(input: UrlSyncInput): Promise<void> {
   if (version !== input.version) {
     throw new CliError("Requested version differs from the pinned upstream version.", 65);
   }
-  const targetTag = `${metadata.release_key}-v${version}`;
+  const targetTag = `v${version}`;
   const artifactName = `${metadata.release_key}-release`;
   const sourceOutputs = [
     `source_repository=${distributionRepository}`,
@@ -260,7 +282,7 @@ async function syncUrlRelease(input: UrlSyncInput): Promise<void> {
   ];
 
   if (
-    await githubExists(`repos/${distributionRepository}/releases/tags/${targetTag}`, controlToken)
+    await matchingToolRelease(reader, distributionRepository, targetTag, metadata.release_key, sourceSha)
   ) {
     await appendLines(process.env.GITHUB_OUTPUT, ["publish=false", ...sourceOutputs]);
     await appendLines(process.env.GITHUB_STEP_SUMMARY, [
@@ -435,7 +457,6 @@ async function main(): Promise<void> {
     await syncUrlRelease({
       version: requestedVersion,
       reader,
-      controlToken,
       entry,
       distributionRepository,
       metadataPath,
@@ -466,11 +487,11 @@ async function main(): Promise<void> {
   }
   const upstreamTag = getJsonString(release, "tag_name");
   const version = upstreamTag.slice(1);
-  const targetTag = `${metadata.release_key}-v${version}`;
+  const targetTag = `v${version}`;
   const artifactName = `${metadata.release_key}-release`;
 
   if (
-    await githubExists(`repos/${distributionRepository}/releases/tags/${targetTag}`, controlToken)
+    await matchingToolRelease(reader, distributionRepository, targetTag, metadata.release_key, sourceSha)
   ) {
     await appendLines(process.env.GITHUB_OUTPUT, [
       "publish=false",

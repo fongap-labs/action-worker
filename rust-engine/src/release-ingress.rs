@@ -72,11 +72,12 @@ pub fn resolve_manual_release_build(
             65,
         ));
     }
-    if requested_version_raw.is_empty() {
-        return Err(PolicyError::new("An explicit release version is required.", 64));
+    if !requested_version_raw.starts_with('v') {
+        return Err(PolicyError::new("An explicit release version with a v prefix is required.", 64));
     }
     let requested_version = normalize_release_version(requested_version_raw)?;
     assert_branch_release_version(branch_policy, source_branch, &requested_version, requested_version.contains("-beta."))?;
+    crate::policy::assert_release_route_version(branch_policy, repository, source_branch, &requested_version)?;
     let commit = reader
         .get(&format!("repos/{repository}/commits/{source_branch}"))
         .map_err(|error| PolicyError::new(error.message, 65))?;

@@ -11,6 +11,7 @@ import {
 import {
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
+  assertReleaseRouteVersion,
   assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
@@ -184,8 +185,8 @@ function sameNames(actual: readonly string[], expected: readonly string[]): bool
   );
 }
 
-export function buildTag(releaseKey: string, version: string): string {
-  return `${releaseKey}-v${version}`;
+export function buildTag(version: string): string {
+  return `v${version}`;
 }
 
 export function buildReleaseTitle(releaseName: string | undefined, version: string): string {
@@ -567,6 +568,7 @@ async function main(): Promise<void> {
 
     const manifest = asManifest(await readJson(manifestPath));
     assertBranchReleaseVersion(sourceBranch, manifest.version, manifest.prerelease ?? false);
+    assertReleaseRouteVersion(sourceRepository, sourceBranch, manifest.version);
     const actualFiles = await listRootFiles(artifactDir, [
       "release-manifest.json",
       "release-provenance.json",
@@ -599,7 +601,7 @@ async function main(): Promise<void> {
         77
       );
     }
-    tag = buildTag(manifest.release_key, manifest.version);
+    tag = buildTag(manifest.version);
     const name = buildReleaseTitle(manifest.release_name, manifest.version);
     const isPrerelease = manifest.prerelease ?? false;
     assertBranchReleaseTag(sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);
@@ -633,6 +635,7 @@ async function main(): Promise<void> {
     if (existingTag !== undefined || existingRelease !== undefined) {
       assertMatchingPublishedRelease(existingTag, existingRelease, {
         repository: targetRepository,
+        releaseKey: manifest.release_key,
         tag,
         sourceRepository,
         sourceSha,
@@ -706,6 +709,7 @@ async function main(): Promise<void> {
       }));
 
     const provenance = [
+      `Product: ${manifest.release_key}`,
       `Source: https://github.com/${sourceRepository}/commit/${sourceSha}`,
       `Artifact run: https://github.com/${artifactRepository}/actions/runs/${artifactRunId}`,
       ...(ciRunId

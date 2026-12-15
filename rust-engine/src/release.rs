@@ -385,6 +385,7 @@ pub fn parse_release_build_request(
         requested_version,
         requested_version.contains("-beta."),
     )?;
+    crate::policy::assert_release_route_version(branch_policy, source_repository, &branch, requested_version)?;
     Ok(ReleaseBuildRequest {
         request_id: request_id.to_string(),
         source_repository: source_repository.to_string(),

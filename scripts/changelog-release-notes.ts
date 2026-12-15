@@ -87,22 +87,22 @@ function withUnreleasedLines(current: string, entries: readonly string[]): strin
   return [...lines.slice(0, start + 1), "", ...entries, "", ...lines.slice(end)].join("\n");
 }
 
-function versionParts(version: string): number[] {
-  return version.split(".").map((part) => Number(part));
+function versionParts(version: string): bigint[] {
+  return version.split(".").map((part) => BigInt(part));
 }
 
 function olderThan(left: string, right: string): boolean {
   const l = versionParts(left);
   const r = versionParts(right);
   for (let i = 0; i < 3; i += 1) {
-    if ((l[i] ?? 0) !== (r[i] ?? 0)) return (l[i] ?? 0) < (r[i] ?? 0);
+    if ((l[i] ?? 0n) !== (r[i] ?? 0n)) return (l[i] ?? 0n) < (r[i] ?? 0n);
   }
   return false;
 }
 
 async function lastStableTag(options: ReleaseNotesOptions): Promise<string | null> {
-  const prefix = `${options.releaseKey}-v`;
-  const versions: string[] = [];
+  const legacyPrefix = `${options.releaseKey}-v`;
+  const versions: { version: string; tag: string }[] = [];
   for (let page = 1; page <= 3; page += 1) {
     const items = getJsonArray(
       await getGithubJson(
@@ -112,15 +112,21 @@ async function lastStableTag(options: ReleaseNotesOptions): Promise<string | nul
     );
     for (const item of items) {
       const name = getJsonString(item, "name");
-      const version = name.startsWith(prefix) ? name.slice(prefix.length) : "";
+      const legacy = name.startsWith(legacyPrefix);
+      const version = legacy ? name.slice(legacyPrefix.length) : name.startsWith("v") ? name.slice(1) : "";
       if (/^\d+\.\d+\.\d+$/.test(version) && olderThan(version, options.version)) {
-        versions.push(version);
+        if (!legacy) {
+          const release = await getGithubJson(`repos/${options.repository}/releases/tags/${name}`, options.token)
+            .catch((error: unknown) => { if (isGithubMissing(error)) return null; throw error; });
+          if (!getJsonString(release, "body").split(/\r?\n/).includes(`Product: ${options.releaseKey}`)) continue;
+        }
+        versions.push({ version, tag: name });
       }
     }
     if (items.length < 100) break;
   }
-  versions.sort((a, b) => (olderThan(a, b) ? 1 : olderThan(b, a) ? -1 : 0));
-  return versions[0] ? `${prefix}${versions[0]}` : null;
+  versions.sort((a, b) => (olderThan(a.version, b.version) ? 1 : olderThan(b.version, a.version) ? -1 : 0));
+  return versions[0]?.tag ?? null;
 }
 
 export async function prepareReleaseNotes(options: ReleaseNotesOptions): Promise<string> {

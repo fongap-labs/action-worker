@@ -539,6 +539,54 @@ pub fn assert_branch_release_version(
     ))
 }
 
+/// Route bounds are supplied by the organization. An unset route cannot publish.
+pub fn assert_release_route_version(
+    policy: &Value,
+    repository: &str,
+    branch: &str,
+    version: &str,
+) -> PolicyResult<()> {
+    let routes = policy.get("release_routes").and_then(|v| v.get(repository));
+    if routes.is_none() && repository != "fongap-labs/delta" {
+        if policy.get("release_routes").is_some() && branch == branch_names(policy)?.beta {
+            return Err(PolicyError::new("This repository has no configured next release route.", 65));
+        }
+        return Ok(());
+    }
+    let invalid = || PolicyError::new("Release route version bounds are not configured or are invalid.", 65);
+    let routes = routes.and_then(Value::as_object).ok_or_else(invalid)?;
+    let names = branch_names(policy)?;
+    let parse = |value: &str| -> Option<Vec<String>> {
+        let parts: Vec<String> = value.split('.').map(str::to_string).collect();
+        (parts.len() == 3 && parts.iter().all(|p| !p.is_empty()
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && (p.len() == 1 || !p.starts_with('0')))).then_some(parts)
+    };
+    let compare = |a: &[String], b: &[String]| {
+        a.iter().zip(b).map(|(x,y)| x.len().cmp(&y.len()).then_with(|| x.cmp(y)))
+            .find(|order| !order.is_eq()).unwrap_or(std::cmp::Ordering::Equal)
+    };
+    let bounds = |name: &str| -> PolicyResult<(Vec<String>, Vec<String>)> {
+        let range = routes.get(name).and_then(Value::as_object).ok_or_else(invalid)?;
+        if range.len() != 2 { return Err(invalid()); }
+        let min = range.get("min_inclusive").and_then(Value::as_str).and_then(parse).ok_or_else(invalid)?;
+        let max = range.get("max_exclusive").and_then(Value::as_str).and_then(parse).ok_or_else(invalid)?;
+        if !compare(&min, &max).is_lt() { return Err(invalid()); }
+        Ok((min, max))
+    };
+    let (a,b) = bounds(&names.stable)?;
+    let (c,d) = bounds(&names.beta)?;
+    if !compare(&b, &c).is_gt() || !compare(&d, &a).is_gt() {
+        let (min,max) = if branch == names.stable { (&a,&b) }
+            else if branch == names.beta { (&c,&d) } else { return Err(invalid()); };
+        let base = version.strip_prefix('v').unwrap_or(version).split("-beta.").next().unwrap_or("");
+        let current = parse(base).ok_or_else(invalid)?;
+        if !compare(&current,min).is_lt() && compare(&current,max).is_lt() { return Ok(()); }
+        return Err(PolicyError::new("Release version is outside the configured route range.", 65));
+    }
+    Err(invalid())
+}
+
 /// Validate the actual Git tag, not just the manifest's claimed version or channel.
 pub fn assert_branch_release_tag(
     branch_policy: &Value,
@@ -573,7 +621,7 @@ pub fn assert_branch_release_tag(
                 .iter()
                 .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
     };
-    if !key_ok || tag != format!("{release_key}-v{version}") || !channel_ok {
+    if !key_ok || tag != format!("v{version}") || !channel_ok {
         return Err(PolicyError::new(
             "Release tag does not match the verified branch and version.",
             65,
@@ -897,13 +945,31 @@ mod tests {
     #[test]
     fn release_tags_bind_the_branch_key_and_version() {
         let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
-        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "example-v1.2.3").is_ok());
-        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3-beta.1", true, "example-v1.2.3-beta.1").is_ok());
+        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "v1.2.3").is_ok());
+        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3-beta.1", true, "v1.2.3-beta.1").is_ok());
         assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "other-v1.2.3").is_err());
-        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3-beta.1", true, "example-v1.2.3-beta.1").is_ok());
-        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3", false, "example-v1.2.3").is_ok());
+        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3-beta.1", true, "v1.2.3-beta.1").is_ok());
+        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3", false, "v1.2.3").is_ok());
         assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3.4", false, "example-v1.2.3.4").is_err());
         assert!(assert_branch_release_tag(&policy, "main", "Example", "1.2.3", false, "Example-v1.2.3").is_err());
+    }
+
+    #[test]
+    fn release_routes_require_explicit_disjoint_bounds() {
+        let policy = json!({
+            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
+            "release_routes": {"fongap-labs/delta": {
+                "main": {"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"},
+                "next": {"min_inclusive": "2.0.0", "max_exclusive": "3.0.0"}
+            }}
+        });
+        assert!(assert_release_route_version(&policy, "fongap-labs/delta", "main", "1.999999999999999999999.0").is_ok());
+        assert!(assert_release_route_version(&policy, "fongap-labs/delta", "next", "2.0.0-beta.1").is_ok());
+        assert!(assert_release_route_version(&policy, "fongap-labs/delta", "main", "2.0.0").is_err());
+        let mut overlap = policy.clone();
+        overlap["release_routes"]["fongap-labs/delta"]["next"]["min_inclusive"] = json!("1.5.0");
+        assert!(assert_release_route_version(&overlap, "fongap-labs/delta", "main", "1.0.0").is_err());
+        assert!(assert_release_route_version(&json!({}), "fongap-labs/delta", "main", "1.0.0").is_err());
     }
 
     #[test]

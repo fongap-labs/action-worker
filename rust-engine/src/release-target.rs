@@ -44,7 +44,7 @@ pub fn release_target_from_artifact(
         release_key,
         version,
         manifest.get("prerelease").and_then(Value::as_bool) == Some(true),
-        &format!("{release_key}-v{version}"),
+        &format!("v{version}"),
     )?;
     let scope = resolve_github_api_scope(target, control_repository, policy, "release-target")?;
     Ok(ReleaseTarget {

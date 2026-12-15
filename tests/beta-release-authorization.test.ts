@@ -84,7 +84,7 @@ test("formal tag protection permits only the formal App to bypass", () => {
   const rule = {
     target: "tag",
     enforcement: "active",
-    conditions: { ref_name: { include: ["refs/tags/**"], exclude: ["refs/tags/*-v*-beta.*"] } },
+    conditions: { ref_name: { include: ["refs/tags/**"], exclude: ["refs/tags/v*-beta.*", "refs/tags/*-v*-beta.*"] } },
     bypass_actors: [{ actor_type: "Integration", actor_id: 5609149, bypass_mode: "always" }],
     rules: ["creation", "update", "deletion"].map((type) => ({ type })),
   };

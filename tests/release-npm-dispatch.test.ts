@@ -15,7 +15,7 @@ const valid = {
   release_id: "54321",
   release_key: "dsh-delta-code",
   version: "1.2.3",
-  tag: "dsh-delta-code-v1.2.3",
+  tag: "v1.2.3",
   asset_name: "fongap-labs-dsh-delta-code.tgz",
   sha256: "a".repeat(64),
 };
@@ -23,8 +23,8 @@ const valid = {
 test("standalone npm dispatch accepts only a verified stable plugins request", () => {
   assert.deepEqual(validateNpmDispatch(valid), valid);
   for (const invalid of [
-    { version: "1.2.3-beta.1", tag: "dsh-delta-code-v1.2.3-beta.1" },
-    { version: "1.2.3-rc.1", tag: "dsh-delta-code-v1.2.3-rc.1" },
+    { version: "1.2.3-beta.1", tag: "v1.2.3-beta.1" },
+    { version: "1.2.3-rc.1", tag: "v1.2.3-rc.1" },
     { source_repository: "fongap-labs/ai-gateway" },
     { target_repository: "fongap-labs/external-vault" },
     { asset_name: "unexpected.tgz" },
