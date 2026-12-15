@@ -106,6 +106,8 @@ pub mod branch_ci;
 pub mod incidents;
 #[path = "provenance.rs"]
 pub mod provenance;
+#[path = "clean-root.rs"]
+pub mod clean_root;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
