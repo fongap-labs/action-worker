@@ -473,6 +473,10 @@ fn github_json(path: &str) -> Result<Value, String> {
     let token = std::env::var("GH_TOKEN")
         .or_else(|_| std::env::var("AW_CI_COMPAT_READ_TOKEN"))
         .unwrap_or_default();
+    github_json_with_token(path, &token)
+}
+
+fn github_json_with_token(path: &str, token: &str) -> Result<Value, String> {
     if token.is_empty() {
         return Err("Downstream compatibility read token is missing.".to_string());
     }
@@ -3176,14 +3180,15 @@ fn resolve_ci_control_ref_command(args: &[String]) -> Result<(), (u8, String)> {
     if token.is_empty() {
         return Err(usage());
     }
-    let pull = github_json(&format!("repos/{repository}/pulls/{pr_number}"))
+    let pull = github_json_with_token(&format!("repos/{repository}/pulls/{pr_number}"), &token)
         .map_err(|error| (65, error))?;
     let mut files = Vec::new();
     let mut reached_end = false;
     for page in 1..=100 {
-        let response = github_json(&format!(
-            "repos/{repository}/pulls/{pr_number}/files?per_page=100&page={page}"
-        ))
+        let response = github_json_with_token(
+            &format!("repos/{repository}/pulls/{pr_number}/files?per_page=100&page={page}"),
+            &token,
+        )
         .map_err(|error| (65, error))?;
         let rows = response.as_array().ok_or_else(|| {
             (
