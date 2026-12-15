@@ -561,6 +561,14 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     files: [{ filename: caller, status: "modified" }],
   });
   assert.equal(await verify(), true);
+  // The same one-file caller upgrade is also admissible on a non-draft stable PR.
+  values.set(`${root}/pulls/${prNumber}`, {
+    ...pull,
+    draft: false,
+    base: { ...pull.base, ref: stableBranch },
+  });
+  assert.equal(await verify(), true);
+  values.set(`${root}/pulls/${prNumber}`, pull);
   values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
   values.set(`${root}/compare/${baseSha}...${headSha}`, compare);
   for (const [path, invalid] of [

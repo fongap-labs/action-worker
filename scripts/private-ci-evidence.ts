@@ -263,19 +263,22 @@ export async function isApprovedPrivateCiBootstrap(
     pull.base.repo.private !== true ||
     getJsonString(pull.base.repo, "full_name") !== repository ||
     getJsonString(pull.head.repo, "full_name") !== repository ||
-    getJsonString(pull.base, "ref") !==
-      (isManagedTransfer
-        ? branchNameForRole("stable")
-        : branchNameForRole("development")) ||
     getJsonString(pull.base, "sha") !== baseSha ||
     getJsonString(pull.head, "sha") !== headSha ||
-    (isManagedTransfer
-      ? getJsonString(pull.head, "ref") !== branchNameForRole("development") ||
-        pull.draft !== false
-      : !getJsonString(pull.head, "ref") ||
-        (managedBranchNames().includes(getJsonString(pull.head, "ref")) ||
-          /^aw-transfer(?:\/.*)?$/.test(getJsonString(pull.head, "ref")))) ||
     !evaluatePrTrust(pull, [], headSha).trusted
+  )
+    return false;
+  const baseRef = getJsonString(pull.base, "ref");
+  const headRef = getJsonString(pull.head, "ref");
+  const stableBranch = branchNameForRole("stable");
+  const developmentBranch = branchNameForRole("development");
+  if (
+    isManagedTransfer
+      ? baseRef !== stableBranch || headRef !== developmentBranch || pull.draft !== false
+      : (baseRef !== developmentBranch && (baseRef !== stableBranch || pull.draft !== false)) ||
+        !headRef ||
+        managedBranchNames().includes(headRef) ||
+        /^aw-transfer(?:\/.*)?$/.test(headRef)
   )
     return false;
   const commit = await reader.get(`${root}/git/commits/${headSha}`);
@@ -478,8 +481,9 @@ export async function fetchAndVerifyPrivateCiForPull(
   ) {
     fail();
   }
+  const targetRole = branchRoleOf(request.targetBranch ?? branchNameForRole("stable"));
   if (
-    branchRoleOf(request.targetBranch ?? branchNameForRole("stable")) === "development" &&
+    (targetRole === "development" || targetRole === "stable") &&
     (await isApprovedPrivateCiBootstrap(
       reader,
       repo,
