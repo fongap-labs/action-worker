@@ -33,6 +33,7 @@ import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
+const betaBranch = branchNameForRole("beta");
 
 const controlRepository = "fongap-labs/action-worker";
 const targetRepository = "fongap/example";
@@ -1086,6 +1087,21 @@ test("CI status producer refuses a mismatched branch and an unscoped dev success
   assert.equal(
     resolveCiSuccessDescription(targetRepository, targetSha, "CI Evidence", "ok", {}),
     "ok"
+  );
+  // Beta head evidence is the release source proof and stays unscoped; dev head evidence is
+  // never consumed without a PR or merge-group scope.
+  assert.equal(
+    resolveCiSuccessDescription(targetRepository, targetSha, "Next CI Evidence", "ok", {
+      AW_CI_SCOPE_BRANCH: betaBranch,
+    }),
+    "ok"
+  );
+  assert.throws(
+    () =>
+      resolveCiSuccessDescription(targetRepository, targetSha, "Next CI Evidence", "ok", {
+        AW_CI_SCOPE_BRANCH: developmentBranch,
+      }),
+    /requires an explicit PR snapshot/
   );
 });
 
