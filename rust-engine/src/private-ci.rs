@@ -377,6 +377,30 @@ pub fn is_approved_private_ci_bootstrap(
         }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn has_admitted_private_dev_ci(
+    reader: &dyn GithubRead,
+    repository: &str,
+    pr_number: u64,
+    base_sha: &str,
+    head_sha: &str,
+    branch_policy: &Value,
+    security_policy: &Value,
+    template: &str,
+) -> bool {
+    has_approved_private_ci_caller(reader, repository, base_sha, security_policy)
+        || is_approved_private_ci_bootstrap(
+            reader,
+            repository,
+            pr_number,
+            base_sha,
+            head_sha,
+            false,
+            branch_policy,
+            template,
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

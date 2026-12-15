@@ -548,7 +548,8 @@ jobs:
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
-        run: node scripts/verify-dev-governance.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-dev-governance
 
       - name: Verify current next governance scope
         id: next_scope

@@ -16,6 +16,125 @@ use crate::github::GithubRead;
 use crate::policy::{branch_names, pr_title_fingerprint, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
+#[allow(clippy::too_many_arguments)]
+pub fn verify_dev_governance(
+    reader: &dyn GithubRead,
+    inputs: &GovernanceInputs,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    security_policy: &Value,
+    bridge_template: &str,
+    wait: &mut dyn FnMut(u64),
+) -> PolicyResult<String> {
+    let development = branch_names(branch_policy)?.development;
+    let scope = read_current_pr_ci_scope(
+        reader,
+        &inputs.repository,
+        inputs.pr_number,
+        &inputs.head_sha,
+        &development,
+        branch_policy,
+    )?
+    .ok_or_else(|| PolicyError::new("Dev governance base or merge snapshot changed.", 75))?;
+    if scope.base_sha != inputs.base_sha {
+        return Err(PolicyError::new(
+            "Dev governance base or merge snapshot changed.",
+            75,
+        ));
+    }
+    let pull = read(
+        reader,
+        &format!("repos/{}/pulls/{}", inputs.repository, inputs.pr_number),
+    )?;
+    let base = pull.get("base").unwrap_or(&Value::Null);
+    let base_repo = base.get("repo").unwrap_or(&Value::Null);
+    let is_private = base_repo.get("private").and_then(Value::as_bool);
+    if !pull.is_object()
+        || is_private.is_none()
+        || pr_title_fingerprint(&title_of(&pull)) != inputs.title_fingerprint
+    {
+        return Err(PolicyError::new(
+            "Dev governance repository or title changed.",
+            75,
+        ));
+    }
+    if is_private == Some(true)
+        && !crate::private_ci::has_admitted_private_dev_ci(
+            reader,
+            &inputs.repository,
+            inputs.pr_number,
+            &scope.base_sha,
+            &scope.head_sha,
+            branch_policy,
+            security_policy,
+            bridge_template,
+        )
+    {
+        return Err(PolicyError::new(
+            "Private dev governance requires an approved source-owned CI caller.",
+            75,
+        ));
+    }
+    let statuses = read(
+        reader,
+        &format!(
+            "repos/{}/commits/{}/status",
+            inputs.repository, inputs.head_sha
+        ),
+    )?;
+    let workflow_paths = contract
+        .trusted_workflows
+        .get("ci_evidence")
+        .cloned()
+        .unwrap_or_default();
+    let options = VerifiedCiEvidenceOptions {
+        control_repository: &inputs.control_repository,
+        target_repository: &inputs.repository,
+        target_sha: &inputs.head_sha,
+        expected_pr_scope: Some(&scope),
+        expected_merge_group_scope: None,
+        approved_status_fingerprint: None,
+        workflow_paths: &workflow_paths,
+        run_attempts: 12,
+        status_attempts: 1,
+        retry_delay_ms: 5_000,
+        trace: &crate::ci_evidence::NoTrace,
+    };
+    if !has_verified_ci_evidence(
+        reader,
+        &statuses,
+        &options,
+        contract,
+        branch_policy,
+        authority,
+        wait,
+    )? {
+        return Err(PolicyError::new(
+            "Dev governance lacks matching signed CI evidence.",
+            75,
+        ));
+    }
+    let current = read_current_pr_ci_scope(
+        reader,
+        &inputs.repository,
+        inputs.pr_number,
+        &inputs.head_sha,
+        &development,
+        branch_policy,
+    )?
+    .ok_or_else(|| PolicyError::new("Dev governance scope changed during verification.", 75))?;
+    if pr_ci_scope_description(&current, branch_policy)?
+        != pr_ci_scope_description(&scope, branch_policy)?
+    {
+        return Err(PolicyError::new(
+            "Dev governance scope changed during verification.",
+            75,
+        ));
+    }
+    crate::ci_scope::dev_governance_receipt(&scope, &inputs.title_fingerprint, branch_policy)
+}
+
 pub struct GovernanceInputs {
     pub repository: String,
     pub pr_number: u64,
