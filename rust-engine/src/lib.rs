@@ -96,6 +96,8 @@ pub mod task_admission;
 pub mod packaging_tools;
 #[path = "failure.rs"]
 pub mod failure;
+#[path = "failure-budget.rs"]
+pub mod failure_budget;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
