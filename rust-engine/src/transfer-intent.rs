@@ -252,6 +252,27 @@ pub fn is_ancestor_comparison(compare: &Value, ancestor: &str) -> bool {
             == Some(ancestor)
 }
 
+pub fn verify_stage_commit(intent: &TransferIntent, sha: &str, commit: &Value) -> PolicyResult<()> {
+    let tree = commit_tree(sha, commit)?;
+    let parents = commit.get("parents").and_then(Value::as_array);
+    if tree != intent.tree_sha
+        || !commit.is_object()
+        || parents.map(Vec::len) != Some(1)
+        || parents
+            .and_then(|items| items.first())
+            .and_then(|parent| parent.get("sha"))
+            .and_then(Value::as_str)
+            != Some(intent.base_sha.as_str())
+        || text(commit, "message").trim_end() != transfer_stage_message(intent)?
+    {
+        return Err(PolicyError::new(
+            "Staging commit does not match the authorized target parent and tree.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
 pub fn verify_intent_objects(
     reader: &dyn crate::github::GithubRead,
     intent: &TransferIntent,
@@ -494,6 +515,28 @@ mod tests {
             transfer_plan_description(&TransferPlan::Direct(&scope), &policy()).unwrap(),
             crate::ci_scope::pr_ci_scope_description(&scope, &policy()).unwrap()
         );
+    }
+
+    #[test]
+    fn stage_commits_must_match_tree_parent_and_message() {
+        let intent = intent();
+        let sha = "f".repeat(40);
+        let message = transfer_stage_message(&intent).unwrap();
+        let commit = json!({
+            "sha": sha,
+            "tree": {"sha": intent.tree_sha},
+            "parents": [{"sha": intent.base_sha}],
+            "message": message
+        });
+        assert!(verify_stage_commit(&intent, &sha, &commit).is_ok());
+        for invalid in [
+            json!({"sha": sha, "tree": {"sha": intent.tree_sha}, "parents": [], "message": transfer_stage_message(&intent).unwrap()}),
+            json!({"sha": sha, "tree": {"sha": intent.tree_sha}, "parents": [{"sha": "b".repeat(40)}], "message": transfer_stage_message(&intent).unwrap()}),
+            json!({"sha": sha, "tree": {"sha": "e".repeat(40)}, "parents": [{"sha": intent.base_sha}], "message": transfer_stage_message(&intent).unwrap()}),
+            json!({"sha": sha, "tree": {"sha": intent.tree_sha}, "parents": [{"sha": intent.base_sha}], "message": "other"}),
+        ] {
+            assert!(verify_stage_commit(&intent, &sha, &invalid).is_err());
+        }
     }
 
     #[test]
