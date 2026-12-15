@@ -90,6 +90,8 @@ pub mod control_access;
 pub mod branch_drift;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
+#[path = "task-admission.rs"]
+pub mod task_admission;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
