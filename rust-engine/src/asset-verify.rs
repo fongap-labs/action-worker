@@ -251,6 +251,147 @@ pub fn validate_entries(
     Ok(total)
 }
 
+pub type ArchiveListing = BTreeMap<String, (String, u64, u32)>;
+
+pub fn read_zip<R: std::io::Read + std::io::Seek>(
+    reader: R,
+) -> Result<ArchiveListing, String> {
+    let mut archive = zip::ZipArchive::new(reader)
+        .map_err(|_| "ZIP archive is truncated, corrupt, or unreadable.".to_string())?;
+    let mut entries = Vec::new();
+    let mut links = BTreeMap::new();
+    for index in 0..archive.len() {
+        let mut member = archive
+            .by_index(index)
+            .map_err(|_| "ZIP archive is truncated, corrupt, or unreadable.".to_string())?;
+        if member.encrypted() {
+            return Err("Encrypted ZIP entries are not accepted.".to_string());
+        }
+        let name = member
+            .name()
+            .map(|name| name.to_string())
+            .unwrap_or_default();
+        let mode = member.unix_mode().unwrap_or(0);
+        let kind = if member.is_dir() {
+            "directory"
+        } else if member.is_symlink() {
+            "symlink"
+        } else if member.is_file() {
+            "file"
+        } else {
+            "special"
+        };
+        let size = member.size();
+        entries.push(ArchiveEntry {
+            name: name.clone(),
+            kind: kind.to_string(),
+            size,
+            mode,
+        });
+        if kind == "symlink" {
+            if size > 4096 {
+                return Err("ZIP symbolic link target is too large.".to_string());
+            }
+            let mut target = String::new();
+            use std::io::Read;
+            member
+                .read_to_string(&mut target)
+                .map_err(|_| "Required ZIP package metadata is unreadable.".to_string())?;
+            links.insert(safe_member_name(&name)?, (kind.to_string(), target));
+        } else if kind == "file" {
+            if size > 16 * 1024 * 1024 && size > member.compressed_size().max(1) * 1000 {
+                return Err("ZIP compression ratio exceeds the safety limit.".to_string());
+            }
+            // Reading to EOF validates the member CRC.
+            std::io::copy(&mut member, &mut std::io::sink())
+                .map_err(|_| "ZIP CRC verification failed.".to_string())?;
+        }
+    }
+    validate_entries(&entries, &links)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| {
+            safe_member_name(&entry.name)
+                .ok()
+                .map(|name| (name, (entry.kind, entry.size, entry.mode)))
+        })
+        .collect())
+}
+
+pub fn read_tar<R: std::io::Read>(reader: R, archive_size: u64) -> Result<ArchiveListing, String> {
+    let mut archive = tar::Archive::new(reader);
+    let iterator = archive
+        .entries()
+        .map_err(|_| "TAR archive is truncated, corrupt, or unreadable.".to_string())?;
+    let mut entries = Vec::new();
+    let mut links = BTreeMap::new();
+    let mut total: u64 = 0;
+    for entry in iterator {
+        let mut entry = entry
+            .map_err(|_| "TAR archive is truncated, corrupt, or unreadable.".to_string())?;
+        let kind = match entry.header().entry_type() {
+            tar::EntryType::Regular | tar::EntryType::Continuous => "file",
+            tar::EntryType::Directory => "directory",
+            tar::EntryType::Symlink => "symlink",
+            tar::EntryType::Link => "hardlink",
+            _ => "special",
+        };
+        let path = entry
+            .path()
+            .map_err(|_| "TAR archive member path is invalid.".to_string())?
+            .to_string_lossy()
+            .to_string();
+        if kind == "directory" && (path == "." || path == "./") {
+            continue;
+        }
+        let name = if kind == "directory" && !path.ends_with('/') {
+            format!("{path}/")
+        } else {
+            path
+        };
+        let size = entry
+            .header()
+            .size()
+            .map_err(|_| "TAR archive member size is invalid.".to_string())?;
+        let mode = entry.header().mode().unwrap_or(0);
+        entries.push(ArchiveEntry {
+            name: name.clone(),
+            kind: kind.to_string(),
+            size,
+            mode,
+        });
+        if matches!(kind, "symlink" | "hardlink") {
+            let target = entry
+                .link_name()
+                .ok()
+                .flatten()
+                .map(|path| path.to_string_lossy().to_string())
+                .unwrap_or_default();
+            links.insert(safe_member_name(&name)?, (kind.to_string(), target));
+        }
+        if kind == "file" {
+            let copied = std::io::copy(&mut entry, &mut std::io::sink())
+                .map_err(|_| "TAR member is truncated.".to_string())?;
+            if copied != size {
+                return Err("TAR member is truncated.".to_string());
+            }
+            total = total.saturating_add(copied);
+        }
+    }
+    if total > archive_size.max(1).saturating_mul(1000) && total > 16 * 1024 * 1024 {
+        return Err("TAR compression ratio exceeds the safety limit.".to_string());
+    }
+    validate_entries(&entries, &links)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| {
+            safe_member_name(&entry.name)
+                .ok()
+                .map(|name| (name, (entry.kind, entry.size, entry.mode)))
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +461,38 @@ mod tests {
             &BTreeMap::new()
         )
         .is_err());
+    }
+
+    #[test]
+    fn tar_archives_are_listed_and_size_checked() {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "dir/file.txt", &b"hello"[..])
+            .unwrap();
+        let data = builder.into_inner().unwrap();
+        let listing = read_tar(std::io::Cursor::new(data.clone()), data.len() as u64).unwrap();
+        let (kind, size, _) = listing.get("dir/file.txt").unwrap();
+        assert_eq!(kind, "file");
+        assert_eq!(*size, 5);
+    }
+
+    #[test]
+    fn zip_archives_are_listed_and_crc_checked() {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("dir/file.txt", options).unwrap();
+        writer.write_all(b"hello").unwrap();
+        let data = writer.finish().unwrap().into_inner();
+        let listing = read_zip(std::io::Cursor::new(data)).unwrap();
+        let (kind, size, _) = listing.get("dir/file.txt").unwrap();
+        assert_eq!(kind, "file");
+        assert_eq!(*size, 5);
     }
 
     #[test]
