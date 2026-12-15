@@ -1607,6 +1607,38 @@ pub fn verify_ipa(
     Ok(())
 }
 
+pub fn verify_dmg(path: &Path, target: &Value, mode: &str) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).map_err(|_| "DMG image is unreadable.".to_string())?;
+    let size = file
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if size < 512 {
+        return Err("DMG image is truncated.".to_string());
+    }
+    file.seek(SeekFrom::Start(size - 512))
+        .map_err(|_| "DMG image is unreadable.".to_string())?;
+    let mut trailer = [0u8; 4];
+    file.read_exact(&mut trailer)
+        .map_err(|_| "DMG image is unreadable.".to_string())?;
+    if &trailer != b"koly" {
+        return Err("DMG image is missing its UDIF trailer.".to_string());
+    }
+    if mode != "native" {
+        return Ok(());
+    }
+    let path_text = path.to_str().unwrap_or("");
+    if find_tool("hdiutil").is_none() {
+        return Err("hdiutil is required to verify DMG images.".to_string());
+    }
+    run_tool(&["hdiutil", "verify", path_text])?;
+    if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+        run_tool(&["codesign", "--verify", "--deep", "--strict", path_text])?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1969,6 +2001,27 @@ mod tests {
             ("file".to_string(), 1, 0o644),
         )]);
         assert!(verify_android_abis(&empty, "arm64", "APK", &contract).is_ok());
+    }
+
+    #[test]
+    fn dmg_requires_a_udif_trailer() {
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-dmg-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("image.dmg");
+        let mut bytes = vec![0u8; 1024];
+        bytes[1024 - 512..1024 - 508].copy_from_slice(b"koly");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(verify_dmg(&path, &serde_json::json!({}), "structural").is_ok());
+        std::fs::write(&path, vec![0u8; 1024]).unwrap();
+        assert!(verify_dmg(&path, &serde_json::json!({}), "structural").is_err());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
