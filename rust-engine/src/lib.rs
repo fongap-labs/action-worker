@@ -96,6 +96,8 @@ pub mod approval;
 pub mod queue;
 #[path = "dispatch.rs"]
 pub mod dispatch;
+#[path = "release.rs"]
+pub mod release;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]

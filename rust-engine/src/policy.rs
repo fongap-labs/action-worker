@@ -449,6 +449,39 @@ pub fn resolve_repository_owner(repository: &str, owner_value: Option<&str>) -> 
     Ok(owner.to_string())
 }
 
+pub fn assert_branch_release_version(
+    branch_policy: &Value,
+    branch: &str,
+    version: &str,
+    is_prerelease: bool,
+) -> PolicyResult<()> {
+    let names = branch_names(branch_policy)?;
+    let normalized = version.strip_prefix('v').unwrap_or(version);
+    let digits = |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
+    let stable = {
+        let parts: Vec<&str> = normalized.split('.').collect();
+        (3..=4).contains(&parts.len()) && parts.iter().all(|part| digits(part))
+    };
+    let beta = {
+        let (base, prerelease) = normalized.split_once("-beta.").unwrap_or(("", ""));
+        let parts: Vec<&str> = base.split('.').collect();
+        (3..=4).contains(&parts.len())
+            && parts.iter().all(|part| digits(part))
+            && !prerelease.is_empty()
+            && !prerelease.starts_with('0')
+            && digits(prerelease)
+    };
+    if (branch == names.stable && !is_prerelease && stable)
+        || (branch == names.beta && is_prerelease && beta)
+    {
+        return Ok(());
+    }
+    Err(PolicyError::new(
+        "Release channel mismatch: stable publishes formal versions; beta publishes prereleases after a change reaches the beta branch.",
+        65,
+    ))
+}
+
 pub fn scoped_release_repositories(
     policy: &Value,
     control_repository: &str,
