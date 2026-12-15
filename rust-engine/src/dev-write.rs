@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::ci_evidence::{GateContract, VerifiedCiEvidenceOptions};
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyResult};
+use crate::policy::{branch_names, PolicyError, PolicyResult};
 use crate::status::{StatusAuthority, Subject};
 
 pub const DEV_MERGE_RECEIPT_CONTEXT: &str = "Dev Merge Receipt";
@@ -110,6 +110,150 @@ pub fn assert_trusted_dev_write(
             "Development base lacks trusted Dev Write Guard.",
             75,
         ));
+    }
+    Ok(())
+}
+
+pub const DEV_ADMISSION_GATES: [&str; 1] = ["Dev PR Governance"];
+pub const DEV_WRITE_GATES: [&str; 2] = ["Dev PR Governance", "validate-merge-dev"];
+pub const DEV_GATE_STATUS_RETRY_DELAYS_MS: [u64; 4] = [250, 500, 1000, 1500];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateCheckError {
+    Pending(String),
+    Fatal(PolicyError),
+}
+
+impl From<PolicyError> for GateCheckError {
+    fn from(error: PolicyError) -> Self {
+        GateCheckError::Fatal(error)
+    }
+}
+
+fn pending(context: &str) -> GateCheckError {
+    GateCheckError::Pending(format!(
+        "Dev merge gate status is not yet available as a valid signed receipt: {context}."
+    ))
+}
+
+pub fn assert_dev_gates(
+    response: &Value,
+    scope: &crate::ci_scope::PrCiScope,
+    fingerprint: &str,
+    run_url: &str,
+    contexts: &[&str],
+    merged_at: Option<i64>,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> Result<(), GateCheckError> {
+    let expected = crate::ci_scope::dev_governance_receipt(scope, fingerprint, branch_policy)?;
+    for context in contexts {
+        let status = authority.latest_attested(
+            response,
+            &Subject {
+                repository: scope.repository.clone(),
+                sha: scope.head_sha.clone(),
+                context: (*context).to_string(),
+            },
+            None,
+        );
+        let Some(status) = status else {
+            return Err(pending(context));
+        };
+        let created = status
+            .get("created_at")
+            .and_then(Value::as_str)
+            .and_then(crate::status::parse_timestamp);
+        let state = status.get("state").and_then(Value::as_str).unwrap_or("");
+        if state == "pending"
+            || status.get("target_url").and_then(Value::as_str) != Some(run_url)
+            || created.is_none()
+        {
+            return Err(pending(context));
+        }
+        if state != "success"
+            || StatusAuthority::original_status_description(&status) != expected
+            || merged_at.is_some_and(|merged| created.unwrap_or(0) > merged)
+        {
+            return Err(GateCheckError::Fatal(PolicyError::new(
+                format!("Dev merge lacks current signed governance scope: {context}."),
+                75,
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn read_dev_gate_statuses(
+    reader: &dyn GithubRead,
+    scope: &crate::ci_scope::PrCiScope,
+    fingerprint: &str,
+    run_url: &str,
+    contexts: &[&str],
+    merged_at: Option<i64>,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+) -> Result<Value, GateCheckError> {
+    for attempt in 0..=DEV_GATE_STATUS_RETRY_DELAYS_MS.len() {
+        let response = reader
+            .get(&format!(
+                "repos/{}/commits/{}/status",
+                scope.repository, scope.head_sha
+            ))
+            .map_err(|error| GateCheckError::Fatal(PolicyError::new(error.message, 65)))?;
+        match assert_dev_gates(
+            &response, scope, fingerprint, run_url, contexts, merged_at, branch_policy, authority,
+        ) {
+            Ok(()) => return Ok(response),
+            Err(GateCheckError::Pending(_))
+                if attempt < DEV_GATE_STATUS_RETRY_DELAYS_MS.len() =>
+            {
+                println!(
+                    "Dev merge gate status is not visible yet; retrying read ({}/{}).",
+                    attempt + 1,
+                    DEV_GATE_STATUS_RETRY_DELAYS_MS.len()
+                );
+                wait(DEV_GATE_STATUS_RETRY_DELAYS_MS[attempt]);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(GateCheckError::Fatal(PolicyError::new(
+        "Dev merge gate status could not be verified.",
+        75,
+    )))
+}
+
+pub fn require_dev_ci(
+    reader: &dyn GithubRead,
+    response: &Value,
+    scope: &crate::ci_scope::PrCiScope,
+    control_repository: &str,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+) -> PolicyResult<()> {
+    let workflow_paths = contract
+        .trusted_workflows
+        .get("ci_evidence")
+        .cloned()
+        .unwrap_or_default();
+    let options = VerifiedCiEvidenceOptions {
+        control_repository,
+        target_repository: &scope.repository,
+        target_sha: &scope.head_sha,
+        expected_pr_scope: Some(scope),
+        workflow_paths: &workflow_paths,
+        run_attempts: 1,
+        ..Default::default()
+    };
+    if !crate::ci_evidence::has_verified_ci_evidence(
+        reader, response, &options, contract, branch_policy, authority, wait,
+    )? {
+        return Err(PolicyError::new("Dev merge lacks verified CI snapshot.", 75));
     }
     Ok(())
 }
