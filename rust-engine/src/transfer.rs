@@ -828,6 +828,103 @@ pub fn resolve_transfer_pr_number(
     }
 }
 
+pub struct TransferCleanupInputs<'a> {
+    pub repository: &'a str,
+    pub head_sha: &'a str,
+    pub target_branch: &'a str,
+    pub snapshot: &'a str,
+    pub run_url: &'a str,
+    pub staging_ref: &'a str,
+    pub pr_number: u64,
+    pub run_id: u64,
+    pub original_pr: u64,
+    pub original_head: &'a str,
+    pub cleanup_token: &'a str,
+    pub branch_write_token: &'a str,
+    pub run_attempt: &'a str,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_transfer_cleanup(
+    reader: &dyn GithubRead,
+    inputs: &TransferCleanupInputs<'_>,
+    publish: &dyn Fn(&str, &str, &str, &str) -> PolicyResult<()>,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<()> {
+    parse_transfer_cleanup_scope(
+        inputs.run_attempt,
+        inputs.head_sha,
+        inputs.snapshot,
+        inputs.target_branch,
+    )?;
+    revoke_transfer_head_gate(
+        reader,
+        inputs.repository,
+        inputs.head_sha,
+        inputs.target_branch,
+        inputs.snapshot,
+        inputs.run_url,
+        publish,
+        false,
+        &mut |_| {},
+        contract,
+        branch_policy,
+        authority,
+    )?;
+    if inputs.staging_ref.is_empty() {
+        return Ok(());
+    }
+    let cleanup_client = crate::github::GithubClient::from_env(inputs.cleanup_token);
+    let writer = |method: &str, path: &str, body: Option<&Value>| {
+        cleanup_client
+            .request(method, path, body)
+            .map_err(|error| PolicyError::new(error.message, 75))
+    };
+    crate::transfer_intent::close_unused_staged_transfer(
+        reader,
+        &writer,
+        inputs.repository,
+        inputs.pr_number,
+        inputs.head_sha,
+        inputs.staging_ref,
+        inputs.run_id,
+        inputs.run_url,
+        branch_policy,
+        authority,
+    )?;
+    let delete = |repository: &str, reference: &str, head: &str| {
+        delete_staged_transfer_ref_with_lease(
+            repository,
+            reference,
+            head,
+            inputs.branch_write_token,
+        )
+    };
+    let delete_ref = if inputs.branch_write_token.is_empty() {
+        None
+    } else {
+        Some(&delete as &dyn Fn(&str, &str, &str) -> PolicyResult<()>)
+    };
+    crate::transfer_intent::cleanup_merged_staged_transfer_ref(
+        reader,
+        inputs.repository,
+        inputs.pr_number,
+        inputs.head_sha,
+        inputs.staging_ref,
+        inputs.target_branch,
+        inputs.original_pr,
+        inputs.original_head,
+        inputs.run_id,
+        inputs.run_url,
+        delete_ref,
+        branch_policy,
+        authority,
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
