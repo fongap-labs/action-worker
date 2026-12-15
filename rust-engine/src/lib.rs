@@ -90,6 +90,8 @@ pub mod control_access;
 pub mod branch_drift;
 #[path = "repository-settings.rs"]
 pub mod repository_settings;
+#[path = "approval.rs"]
+pub mod approval;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
