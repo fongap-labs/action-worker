@@ -47,7 +47,7 @@ import {
   hasScheduledDispatchForSlot,
   writeScheduledDispatchStatus,
 } from "./scheduled-dispatch-statuses.ts";
-import { assertExistingCredentialEnvironment } from "./verify-deploy-credential-environment.ts";
+import { assertExistingCredentialEnvironment } from "./deploy-credential.ts";
 
 export type ScheduledDeployTarget = {
   repository: string;

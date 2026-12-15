@@ -656,8 +656,10 @@ policies/
 rules/
   architecture / code / release / security / workflow 审查规则
 
+rust-engine/
+  中央执行引擎：确定性策略、门禁、变更规划与安全校验
 scripts/
-  确定性的校验、分发、发布、同步与治理控制
+  尚未迁入 Rust 引擎的 GitHub I/O、运行时编排与引导入口
 
 tests/
   合同、控制流、运行时、发布、部署、CI 与回归测试
@@ -700,6 +702,6 @@ validate-merge
 
 ## 17. Rust 执行引擎
 
-`rust-engine/` 是中央 CI 和任务处理的生产执行引擎。工作流通过统一 CLI 调用它执行变更集规划、CI 事件规范化、变更记录验证、依赖漂移检查、分发载荷准入、下游兼容性和产物校验等确定性逻辑。TypeScript 负责 GitHub API、权限令牌和任务编排；不再以影子运行或固定观察次数作为生产切换条件。
+`rust-engine/` 是中央 CI 和任务处理的生产执行引擎。工作流通过统一 CLI 调用它执行变更集规划、CI 事件规范化、变更记录验证、依赖漂移检查、分发载荷准入、下游兼容性、产物校验、运行时版本计划、分支与仓库访问策略、PR 载荷、私有 CI 登记、OCR 分发以及 npm 锁文件完整性等确定性逻辑。TypeScript 仅保留尚未迁移的 GitHub API、权限令牌和任务编排入口；不再以影子运行或固定观察次数作为生产切换条件。
 
 Rust 工具链由 `rust-engine/rust-toolchain.toml` 固定，构建产物目录不入库。对仍留在 TypeScript 的代码，应以 GitHub I/O 或运行时编排为主；纯规则逻辑迁入 Rust 后，应删除被替代实现和重复验证。

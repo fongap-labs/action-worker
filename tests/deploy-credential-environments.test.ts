@@ -96,9 +96,9 @@ test("central deployment uses ops only for authorized credential read and record
     (step) => step.name === "Verify credential Environment exists before deploy"
   );
   assert.ok(verifyAt !== undefined && verifyAt > validateAt!);
-  assert.equal(
-    prepare.steps?.[verifyAt!]?.run,
-    "node scripts/verify-deploy-credential-environment.ts"
+  assert.match(
+    prepare.steps?.[verifyAt!]?.run ?? "",
+    /aw-engine" verify-deploy-credential-environment/
   );
   assert.deepEqual(prepare.steps?.[verifyAt!]?.env, {
     GH_TOKEN: "${{ steps.app_read.outputs.token }}",

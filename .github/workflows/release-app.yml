@@ -324,6 +324,15 @@ jobs:
           path: aw-release-assembly
           persist-credentials: false
 
+      - name: Setup Rust for central packaging engine
+        if: ${{ matrix.packaging != null }}
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build central packaging engine
+        if: ${{ matrix.packaging != null }}
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/aw-release-assembly/rust-engine/Cargo.toml"
+
       - name: Install ZIP tools
         if: ${{ matrix.packaging.format == 'zip' && runner.os == 'Linux' }}
         run: |
@@ -372,7 +381,8 @@ jobs:
           PACKAGING_TARGET: ${{ toJSON(matrix.packaging) }}
         run: |
           set -Eeuo pipefail
-          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/export-packaging-names.ts" "$PACKAGING_TARGET" >> "$GITHUB_ENV"
+          "$GITHUB_WORKSPACE/aw-release-assembly/rust-engine/target/debug/aw-engine" export-packaging-names \
+            "$PACKAGING_TARGET" "$GITHUB_WORKSPACE/aw-release-assembly/contracts/release-build.json" >> "$GITHUB_ENV"
 
       - name: 验证 Windows ZIP 打包能力
         if: ${{ matrix.packaging.format == 'zip' && runner.os == 'Windows' }}
@@ -833,6 +843,15 @@ jobs:
           test -s "$SBOM_PATH"
           jq -e '.bomFormat == "CycloneDX" and (.specVersion | type == "string")' "$SBOM_PATH" > /dev/null
 
+      - name: Install pinned Rust toolchain for SBOM normalization
+        if: ${{ needs.prepare.outputs.sbom_asset != '' }}
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build Rust governance engine for SBOM normalization
+        if: ${{ needs.prepare.outputs.sbom_asset != '' }}
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       # Normalize only ephemeral GitHub runner home paths in Syft-generated SBOM.
       - name: Normalize runner paths in release SBOM
         if: ${{ needs.prepare.outputs.sbom_asset != '' }}
@@ -840,7 +859,7 @@ jobs:
           SBOM_PATH: ${{ runner.temp }}/release-package/${{ needs.prepare.outputs.sbom_asset }}
         run: |
           set -Eeuo pipefail
-          python3 scripts/normalize-release-sbom.py "$SBOM_PATH"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" normalize-release-sbom "$SBOM_PATH"
 
       # Scan all assembled assets before signing the release manifest or uploading artifacts.
       # The scanner reads bytes offline; this job holds no publishing credentials.

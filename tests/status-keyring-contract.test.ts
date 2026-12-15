@@ -18,6 +18,4 @@ test("live workflows and scripts use only the three-part status keyring name", a
   }
   const signing = await readFile("scripts/status-attestation.ts", "utf8");
   assert.match(signing, /process\.env\.AW_STATUS_KEYRING/);
-  const initializer = await readFile("scripts/bootstrap-status-signing.ts", "utf8");
-  assert.match(initializer, /gh", \["secret", "set", "AW_STATUS_KEYRING"/);
 });

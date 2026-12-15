@@ -54,7 +54,7 @@ test("private managed branch CI accepts only a protected, immutable private push
   ]) {
     assert.ok(serialized.includes(marker), marker);
   }
-  assert.match(serialized, /node aw\/scripts\/private-ci-plan\.ts/);
+  assert.match(serialized, /aw-engine" private-ci-plan/);
 });
 
 test("private managed branch Linux and Windows run pinned source code on caller runners", async () => {
@@ -97,7 +97,7 @@ test("private managed branch security and complete result remain fail-closed", a
   const securityInvocation = JSON.stringify(security.steps);
   assert.match(securityInvocation, /rust-engine.*aw-engine/);
   assert.match(securityInvocation, /validate-security/);
-  assert.match(JSON.stringify(security.steps), /dependency-lock-integrity\.ts/);
+  assert.match(JSON.stringify(security.steps), /dependency-lock-integrity/);
   const policy = security.steps.find(
     (s) => s.name === "Checkout protected current security policy"
   );

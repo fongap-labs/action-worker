@@ -5,8 +5,6 @@ on:
   push:
     paths:
       - policies/repository-access.json
-      - scripts/enroll-organization-repositories.ts
-      - scripts/central-ci-enrollment.ts
       - templates/bridge/notify-action-worker.yml
       - rust-engine/**
       - policies/runner.json
@@ -108,7 +106,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           AW_INVENTORY_TOKEN: ${{ steps.inventory.outputs.token }}
           AW_REPOSITORY_WRITE_TOKEN: ${{ steps.writer.outputs.token }}
-        run: node scripts/enroll-organization-repositories.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" enroll-organization-repositories
 
       # Discover missing bridges without granting cross-repository write access.
       - name: Mint repository policy Environment token
@@ -201,7 +200,8 @@ jobs:
         id: ci_scope
         env:
           AW_INVENTORY_TOKEN: ${{ steps.inventory.outputs.token }}
-        run: node scripts/central-ci-enrollment.ts plan
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-enrollment plan
 
       - name: Mint bridge-only repository write token
         if: steps.ci_scope.outputs.has_targets == 'true'
@@ -222,4 +222,5 @@ jobs:
           AW_INVENTORY_TOKEN: ${{ steps.inventory.outputs.token }}
           AW_CI_WRITE_TOKEN: ${{ steps.ci_writer.outputs.token }}
           AW_CI_TARGETS_JSON: ${{ steps.ci_scope.outputs.targets_json }}
-        run: node scripts/central-ci-enrollment.ts apply
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-enrollment apply

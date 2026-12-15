@@ -4,7 +4,7 @@
 
 ## 现状
 
-- `scripts/resolve-ci-control-ref.ts` 决定中央 CI 脚本从哪个引用读取。`CONTROL_PATHS` 包含四个文件：`.github/execution-manifest.json`、`.github/scripts/central-ci.sh`、`.github/scripts/central-ci.ps1`、`.github/test-pack.json`。如果 PR 没有修改其中任何一个，CI 控制文件来自 **base** 分支；如果修改了其中之一，则使用 PR head，但仅限来自同一仓库且身份为 `OWNER`/`MEMBER`/`COLLABORATOR` 的 PR；其他情况一律拒绝。
+- `scripts/ci-control.ts`（入口由 `aw-engine resolve-ci-control-ref` 执行）决定中央 CI 脚本从哪个引用读取。`CONTROL_PATHS` 包含四个文件：`.github/execution-manifest.json`、`.github/scripts/central-ci.sh`、`.github/scripts/central-ci.ps1`、`.github/test-pack.json`。如果 PR 没有修改其中任何一个，CI 控制文件来自 **base** 分支；如果修改了其中之一，则使用 PR head，但仅限来自同一仓库且身份为 `OWNER`/`MEMBER`/`COLLABORATOR` 的 PR；其他情况一律拒绝。
 - 因此，控制脚本是可信的，但它所运行的内容并不可信：它执行的命令由 PR 自身的文件定义。当前仓库中的示例：`ai-gateway` 运行 `npm run validate:merge` 与 `npm run check:deploy`（在 PR 的 `package.json` 中定义）；`internal-vault` 运行 `python -m ruff check .`（由 PR 的 `ruff.toml` 配置）；`delta-suite` 运行 `ruff check advanced scripts --select ...`（标志固定在脚本中，因此没有问题）；`delta` 与 `app-source` 以固定标志调用 `cargo`（PR 的 `Cargo.toml` 与 lint 属性仍然生效）。
 - 代码在沙箱中运行，不接触中央密钥，因此这不是密钥泄露问题。它是一个**证据完整性**问题：PR 可以削弱自身的检查（把 `validate:merge` 脚本改为 `exit 0`，放宽 `ruff.toml`），却仍然产生 `validate-merge=success`。
 - 测试集中存放在中央测试包（`tests/packs/<repo>`）之后，测试本身的这一问题已经封闭。

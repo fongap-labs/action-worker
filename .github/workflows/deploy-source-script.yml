@@ -131,7 +131,7 @@ jobs:
           source_branch="$(jq -r --arg stable "$STABLE_BRANCH" '.source_branch // $stable' <<< "$request")"
           [[ -n "$source_branch" ]] || exit 64
           role_file="$RUNNER_TEMP/dispatch-source-role"
-          GITHUB_OUTPUT="$role_file" node scripts/resolve-branch-policy.ts --role "$source_branch"
+          GITHUB_OUTPUT="$role_file" "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$source_branch" "$GITHUB_WORKSPACE/policies"
           source_role="$(awk -F= '$1 == "TARGET_ROLE" { role=$2 } END { print role }' "$role_file")"
           [[ "$source_role" == stable || "$source_role" == beta ]] || {
             echo "::error::Deploy source must use the stable or beta branch." >&2
@@ -199,7 +199,7 @@ jobs:
           # Names the offending input and the allowed repositories instead of exiting silently.
           node scripts/repository-policy.ts validate "$SOURCE_REPOSITORY" deploy
           role_file="$RUNNER_TEMP/manual-source-role"
-          GITHUB_OUTPUT="$role_file" node scripts/resolve-branch-policy.ts --role "$SOURCE_BRANCH"
+          GITHUB_OUTPUT="$role_file" "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$SOURCE_BRANCH" "$GITHUB_WORKSPACE/policies"
           SOURCE_ROLE="$(awk -F= '$1 == "TARGET_ROLE" { role=$2 } END { print role }' "$role_file")"
           [[ "$SOURCE_ROLE" == stable || "$SOURCE_ROLE" == beta ]] || exit 64
           if [[ "$SOURCE_ROLE" == beta ]]; then
@@ -351,7 +351,8 @@ jobs:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
           DEPLOY_CREDENTIAL_ENVIRONMENT: ${{ steps.source.outputs.credential_environment }}
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
-        run: node scripts/verify-deploy-credential-environment.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-deploy-credential-environment
 
       - name: Report read-only deployment authorization result
         if: github.event_name == 'workflow_dispatch' && inputs.validation_only

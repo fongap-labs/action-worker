@@ -53,7 +53,7 @@ import { evaluatePrTrust } from "./pr-trust.ts";
 import { takeProtectionReadToken, withProtectionReads } from "./protection-read-scope.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { resolveCiCapabilities } from "./resolve-ci-capabilities.ts";
-import { changedFiles, resolveCiControlDecision } from "./resolve-ci-control-ref.ts";
+import { changedFiles, resolveCiControlDecision } from "./ci-control.ts";
 import { isManagedTransferDirection, isStagedTransferDirection } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain, runText } from "./runtime-command.ts";
 import {

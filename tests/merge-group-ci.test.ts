@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { hasVerifiedCiEvidence } from "../scripts/ci-evidence.ts";
 import { mergeGroupCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
-import { parseMergeGroupCiRequest, verifyLiveMergeGroup } from "../scripts/merge-group-ci.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { resolveCiSuccessDescription } from "../scripts/write-commit-status.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
@@ -16,111 +15,6 @@ const prHeadSha = "c".repeat(40);
 const developmentBranch = branchNameForRole("development");
 const stableBranch = branchNameForRole("stable");
 const headRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-${prHeadSha}`;
-const refPath = `repos/${repository}/git/ref/heads/gh-readonly-queue/${developmentBranch}/pr-638-${prHeadSha}`;
-const commitPath = `repos/${repository}/git/commits/${headSha}`;
-const payload = {
-  schema_version: "1",
-  request_id: "queue-1-42-1",
-  repository,
-  target_branch: developmentBranch,
-  head_ref: headRef,
-  head_sha: headSha,
-  merge_group_base_sha: baseSha,
-};
-
-function reader(responses: Map<string, unknown>) {
-  return {
-    get: async (path: string): Promise<unknown> => {
-      if (!responses.has(path)) throw new CliError(`gh: Not Found (HTTP 404) ${path}`, 1);
-      const value = responses.get(path);
-      return typeof value === "function" ? (value as () => unknown)() : value;
-    },
-  };
-}
-
-function liveQueue(overrides: { ref?: unknown; commit?: unknown } = {}) {
-  return new Map<string, unknown>([
-    [refPath, overrides.ref ?? { ref: headRef, object: { type: "commit", sha: headSha } }],
-    [commitPath, overrides.commit ?? { sha: headSha, parents: [{ sha: baseSha }] }],
-  ]);
-}
-
-test("merge group CI requests bind repository, queue ref, base and combined commit", () => {
-  assert.deepEqual(parseMergeGroupCiRequest(payload), {
-    repository,
-    targetBranch: "dev",
-    headRef,
-    baseSha,
-    headSha,
-    requestId: "queue-1-42-1",
-  });
-  assert.equal(
-    parseMergeGroupCiRequest({
-      ...payload,
-      target_branch: "next",
-      head_ref: `refs/heads/gh-readonly-queue/next/pr-9-${prHeadSha}`,
-    }).targetBranch,
-    "next"
-  );
-  for (const changed of [
-    { ...payload, schema_version: "2" },
-    { ...payload, target_branch: stableBranch },
-    { ...payload, head_ref: "refs/heads/feature/x" },
-    { ...payload, head_ref: `refs/heads/gh-readonly-queue/release/pr-638-${prHeadSha}` },
-    { ...payload, head_sha: baseSha },
-    { ...payload, merge_group_base_sha: "abc" },
-    { ...payload, repository: "fongap-labs/.." },
-    { ...payload, request_id: "" },
-    null,
-  ]) {
-    assert.throws(() => parseMergeGroupCiRequest(changed), CliError);
-  }
-});
-
-test("merge group CI runs only while the queue still points at the combined commit", async () => {
-  const request = parseMergeGroupCiRequest(payload);
-  assert.equal(await verifyLiveMergeGroup(reader(liveQueue()), request), true);
-  // A later entry of a multi-PR queue is built on the previous entry, not on the branch tip.
-  const previousEntry = "d".repeat(40);
-  assert.equal(
-    await verifyLiveMergeGroup(
-      reader(liveQueue({ commit: { sha: headSha, parents: [{ sha: previousEntry }] } })),
-      parseMergeGroupCiRequest({ ...payload, merge_group_base_sha: previousEntry })
-    ),
-    true
-  );
-  const removed = liveQueue();
-  removed.delete(refPath);
-  let reads = 0;
-  const rebuiltDuringRead = () => {
-    reads += 1;
-    return {
-      ref: headRef,
-      object: { type: "commit", sha: reads === 1 ? headSha : "e".repeat(40) },
-    };
-  };
-  for (const responses of [
-    removed,
-    liveQueue({ ref: { ref: headRef, object: { type: "commit", sha: "e".repeat(40) } } }),
-    liveQueue({ ref: { ref: headRef, object: { type: "tag", sha: headSha } } }),
-    liveQueue({ commit: { sha: headSha, parents: [{ sha: "f".repeat(40) }] } }),
-    liveQueue({ commit: { sha: headSha, parents: [] } }),
-    liveQueue({ ref: rebuiltDuringRead }),
-  ]) {
-    assert.equal(await verifyLiveMergeGroup(reader(responses), request), false);
-  }
-  await assert.rejects(
-    verifyLiveMergeGroup(
-      {
-        get: async () => {
-          throw new CliError("gh: Server Error (HTTP 500)", 1);
-        },
-      },
-      request
-    )
-  );
-});
-
 test("merge gate on a queue commit carries the same queue scope as its CI Evidence", () => {
   const env = {
     AW_CI_SCOPE_MERGE_GROUP_REF: headRef,
@@ -216,7 +110,7 @@ test("central CI validates a merge group without release, deploy or PR evidence 
     prepare,
     /id: queue_facts\n\s+if: github\.event\.action == 'run-central-ci-merge-group'/
   );
-  assert.match(prepare, /run: node scripts\/merge-group-ci\.ts/);
+  assert.match(prepare, /aw-engine" merge-group-ci/);
   assert.match(
     prepare,
     /Require a public repository for queued commit CI[\s\S]*?run: test "\$IS_PRIVATE" = "false"/

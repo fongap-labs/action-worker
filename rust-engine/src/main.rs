@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::fs::{read_to_string, write, OpenOptions};
 use std::io::{Read, Write};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aw_engine::{
     artifact_manifest::artifact_manifest,
@@ -37,12 +37,57 @@ use aw_engine::{
         load_policies, parse_ai_agent_config_or_default, read_context_argument, resolve_plan,
         PlanOptions,
     },
+    ai::{
+        completion_has_text, parse_ai_agent_config, request_with_transient_retry,
+        required_pr_ai_models, resolve_completions_endpoint, resolve_models_endpoint,
+        visible_model_ids, CurlProbeClient,
+    },
+    enrollment::{resolve_native_ci_pilot, resolve_native_ref_enrollment},
+    ci_wait::wait_for_central_status,
+    deploy::assert_existing_credential_environment,
+    deploy_gap::run as run_check_deploy_gap,
+    evidence::validate_evidence,
+    execution::plan_from_trusted_control,
+    central_ci::run as run_central_ci_enrollment,
+    dev_settings::resolve_dev_settings,
+    github::{GithubClient, GithubRead},
+    governance::{
+        verify_dev_governance, verify_next_governance, GovernanceInputs, RoutingReader,
+    },
+    ocr_review::run as run_ai_review,
+    onboarding::{run as run_onboarding, CONTROL_REPOSITORY as ONBOARDING_CONTROL},
+    packaging::{normalize_release_sbom, packaging_name_environment},
+    secret_scan::{run_scan, ScanOptions},
+    signing::run as run_bootstrap_signing,
+    status::{StatusAuthority, Subject},
+    task_ops::{approved_task_ops_account_id, VARIABLE_NAME as TASK_OPS_VARIABLE},
+    variables::validate_snapshot,
+    triage::{apply_triage, as_string, js_string, run as run_ai_triage},
+    merge_group::{parse_merge_group_ci_request, verify_live_merge_group},
+    lockfile::check_changed_npm_locks,
+    ocr::{install_ocr, resolve_ocr_distribution, CurlFetcher},
+    pr_preflight::{classify_pr_mergeability, resolve_ci_control_decision, MergePreflightResult},
+    pr_review::publish_review,
+    pr_scope::is_current_central_ci_pr_scope,
+    review::{active_run_owner, backoff_millis, queue_policy, MAX_QUEUE_ATTEMPTS, MAX_POLL_MILLIS},
+    review_models::run as run_apply_review_models,
+    task_keys::resolve_project_transfer_key_plan,
+    policy::{
+        branch_name_for_role, branch_names, effective_repository_grants,
+        intake_read_repository_names, pr_title_fingerprint,
+        repositories_for_capability, required_ci_jobs_passed, resolve_branch_policy_output,
+        resolve_github_api_scope, resolve_repository_owner, scoped_release_repositories,
+        should_run_intake_capability,
+        validate_pr_payload, validate_repository_capability as validate_policy_repository_capability,
+        PolicyError, PolicyResult,
+        REPOSITORY_CAPABILITIES,
+    },
     pre_push_security::{check_push_ref_updates, parse_push_ref_updates},
     runtime_version_resolver::resolve_runtime_versions,
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--role <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | resolve-dev-settings | validate-repository-variables | verify-next-governance | verify-dev-governance | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [main|dev|next] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | normalize-release-sbom <path> | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -1329,15 +1374,34 @@ fn runtime_versions(
         .map_err(|error| format!("Unable to read runtime policy: {error}"))?;
     let policy: Value = serde_json::from_str(&raw)
         .map_err(|error| format!("Runtime policy is invalid: {error}"))?;
-    let package_manager = root.and_then(|root| {
-        let manifest = std::path::Path::new(root).join("package.json");
-        let text = std::fs::read_to_string(manifest).ok()?;
-        let value: Value = serde_json::from_str(&text).ok()?;
-        value
-            .get("packageManager")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    });
+    let package_manager = match root {
+        None => None,
+        Some(root) => {
+            let manifest = std::path::Path::new(root).join("package.json");
+            match std::fs::metadata(&manifest) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => {
+                    return Err("Invalid project runtime declaration.".to_string());
+                }
+                Ok(metadata) if !metadata.is_file() || metadata.len() > 262_144 => {
+                    return Err("Invalid project runtime declaration.".to_string());
+                }
+                Ok(_) => {
+                    let text = std::fs::read_to_string(&manifest)
+                        .map_err(|_| "Invalid project runtime declaration.".to_string())?;
+                    let value: Value = serde_json::from_str(&text)
+                        .map_err(|_| "Invalid project package declaration.".to_string())?;
+                    if !value.is_object() {
+                        return Err("Invalid project package declaration.".to_string());
+                    }
+                    value
+                        .get("packageManager")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }
+            }
+        }
+    };
     let plan = resolve_runtime_versions(&policy, package_manager.as_deref())?;
     if should_write_output {
         let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
@@ -1607,6 +1671,1809 @@ fn resolve_pr_plan_command(
     Ok(())
 }
 
+fn append_github_output(lines: &[String]) -> Result<(), String> {
+    let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
+    if path.is_empty() {
+        return Ok(());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("Unable to open GitHub output: {error}"))?;
+    writeln!(file, "{}", lines.join("\n"))
+        .map_err(|error| format!("Unable to write GitHub output: {error}"))
+}
+
+fn policy_exit(result: PolicyResult<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{}", error.message);
+            ExitCode::from(error.code)
+        }
+    }
+}
+
+fn read_policy_file(path: &str, message: &str) -> PolicyResult<Value> {
+    let raw = read_to_string(path).map_err(|_| PolicyError::new(message, 65))?;
+    serde_json::from_str(&raw).map_err(|_| PolicyError::new(message, 65))
+}
+
+fn repository_grants() -> PolicyResult<(String, Value)> {
+    let repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    let configured_owner = std::env::var("GITHUB_REPOSITORY_OWNER").ok();
+    let owner = resolve_repository_owner(&repository, configured_owner.as_deref())?;
+    let raw = std::env::var("AW_REPOSITORY_POLICY").unwrap_or_default();
+    let versioned = read_policy_file(
+        "policies/repository-access.json",
+        "::error::Repository access policy is invalid JSON.",
+    )?;
+    let is_actions = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
+    let (grants, _) = effective_repository_grants(&raw, &versioned, &owner, is_actions)?;
+    let value = serde_json::to_value(&grants)
+        .map_err(|_| PolicyError::new("::error::Repository access policy is invalid.", 65))?;
+    Ok((repository, value))
+}
+
+fn resolve_branch_policy_command(args: &[String]) -> PolicyResult<()> {
+    let usage = "Usage: aw-engine resolve-branch-policy [--role <branch>] [policy-dir]";
+    let mut role = None;
+    let mut policy_dir = "policies";
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--role" {
+            let branch = args
+                .get(index + 1)
+                .ok_or_else(|| PolicyError::new(usage, 64))?;
+            if role.replace(branch.as_str()).is_some() {
+                return Err(PolicyError::new(usage, 64));
+            }
+            index += 2;
+        } else {
+            if index + 1 != args.len() {
+                return Err(PolicyError::new(usage, 64));
+            }
+            policy_dir = &args[index];
+            index += 1;
+        }
+    }
+    let policy = read_policy_file(
+        &format!("{policy_dir}/rulesets.json"),
+        "Managed branch role policy is unavailable.",
+    )?;
+    let lines = if let Some(role) = role {
+        resolve_branch_policy_output(&policy, &Value::Null, Some(role))?
+    } else {
+        let contract = read_policy_file(
+            &format!("{policy_dir}/gate-contract.json"),
+            "Gate contract is unavailable or malformed.",
+        )?;
+        resolve_branch_policy_output(&policy, &contract, None)?
+    };
+    append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))
+}
+
+fn repository_policy_command(args: &[String]) -> PolicyResult<()> {
+    let (control, policy) = repository_grants()?;
+    match args {
+        [command, capability] if command == "list" => {
+            if !REPOSITORY_CAPABILITIES.contains(&capability.as_str()) {
+                return Err(PolicyError::new(
+                    "Usage: aw-engine repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY>",
+                    64,
+                ));
+            }
+            let repositories = repositories_for_capability(&policy, capability)?;
+            if repositories.is_empty() {
+                return Err(PolicyError::new(
+                    format!("::error::AW_REPOSITORY_POLICY has no repositories with capability: {capability}."),
+                    65,
+                ));
+            }
+            let control_owner = control.split('/').next().unwrap_or("");
+            let mut names = Vec::new();
+            for repository in &repositories {
+                let (owner, name) = repository.split_once('/').unwrap_or(("", ""));
+                if control_owner.is_empty()
+                    || !owner.eq_ignore_ascii_case(control_owner)
+                    || name.is_empty()
+                {
+                    return Err(PolicyError::new(
+                        format!(
+                            "::error::GitHub App repository scope must stay within {}.",
+                            if control_owner.is_empty() {
+                                "the control owner"
+                            } else {
+                                control_owner
+                            }
+                        ),
+                        77,
+                    ));
+                }
+                names.push(name.to_string());
+            }
+            let intake_target =
+                std::env::var("AW_INTAKE_TARGET_REPOSITORY").unwrap_or_default();
+            let scan = should_run_intake_capability(&policy, capability, &intake_target)?;
+            let lines = vec![
+                format!(
+                    "repositories={}",
+                    serde_json::to_string(&repositories)
+                        .map_err(|_| PolicyError::new("Repository policy is invalid.", 65))?
+                ),
+                format!("repositories_csv={}", names.join(",")),
+                format!(
+                    "read_repositories_csv={}",
+                    intake_read_repository_names(&control, &names)?
+                ),
+                format!("scan={scan}"),
+            ];
+            append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))?;
+            println!(
+                "Repository policy resolved: {capability} -> {} repositories.",
+                repositories.len()
+            );
+            Ok(())
+        }
+        [command, repository, capability] if command == "validate" => {
+            if !REPOSITORY_CAPABILITIES.contains(&capability.as_str()) {
+                return Err(PolicyError::new(
+                    "Usage: aw-engine repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY>",
+                    64,
+                ));
+            }
+            validate_policy_repository_capability(repository, &policy, capability)?;
+            println!("Repository policy validated: {repository} -> {capability}.");
+            Ok(())
+        }
+        _ => Err(PolicyError::new(
+            "Usage: aw-engine repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY>",
+            64,
+        )),
+    }
+}
+
+fn resolve_github_api_scope_command(args: &[String]) -> PolicyResult<()> {
+    let capability = match args {
+        [capability] => capability,
+        _ => {
+            return Err(PolicyError::new(
+                "Usage: aw-engine resolve-github-api-scope <managed|CAPABILITY>",
+                64,
+            ))
+        }
+    };
+    if capability != "managed" && !REPOSITORY_CAPABILITIES.contains(&capability.as_str()) {
+        return Err(PolicyError::new(
+            "Usage: aw-engine resolve-github-api-scope <managed|CAPABILITY>",
+            64,
+        ));
+    }
+    let (control, policy) = repository_grants()?;
+    let target = std::env::var("TARGET_REPOSITORY").unwrap_or_default();
+    let scope = resolve_github_api_scope(&target, &control, &policy, capability)?;
+    append_github_output(&[
+        format!("owner={}", scope.owner),
+        format!("repository_name={}", scope.repository_name),
+        format!("is_control_repository={}", scope.is_control_repository),
+    ])
+    .map_err(|error| PolicyError::new(error, 65))?;
+    println!(
+        "GitHub App API scope validated: {}/{}.",
+        scope.owner, scope.repository_name
+    );
+    Ok(())
+}
+
+fn native_ci_enrollment_command(args: &[String]) -> PolicyResult<()> {
+    let [repository, private_flag, event_action, pr_number, rest @ ..] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch]",
+            64,
+        ));
+    };
+    if rest.len() > 1 {
+        return Err(PolicyError::new(
+            "Usage: aw-engine native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch]",
+            64,
+        ));
+    }
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let branch = match rest.first() {
+        Some(branch) => branch.clone(),
+        None => branch_name_for_role(&branch_policy, "stable")?,
+    };
+    let policy = read_policy_file(
+        "policies/private-ci-pilots.json",
+        "Native private CI pilot policy is unavailable.",
+    )?;
+    let enabled = resolve_native_ci_pilot(
+        &policy,
+        repository,
+        private_flag,
+        event_action,
+        pr_number,
+        &branch,
+        &branch_policy,
+    )?;
+    append_github_output(&[format!("enabled={enabled}")])
+        .map_err(|error| PolicyError::new(error, 65))?;
+    println!("Private native evidence pilot enabled: {enabled}");
+    Ok(())
+}
+
+fn native_ref_enrollment_command(args: &[String]) -> PolicyResult<()> {
+    let [repository, private_flag, event_action, pr_number] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine native-ref-enrollment <repository> <private> <event-action> <pr-number>",
+            64,
+        ));
+    };
+    let policy = read_policy_file(
+        "policies/private-ref-callers.json",
+        "Private main CI enrollment policy is unavailable.",
+    )?;
+    let enabled =
+        resolve_native_ref_enrollment(&policy, repository, private_flag, event_action, pr_number)?;
+    append_github_output(&[format!("enabled={enabled}")])
+        .map_err(|error| PolicyError::new(error, 65))?;
+    println!("Private source-owned main evidence enrolled: {enabled}");
+    Ok(())
+}
+
+fn dependency_lock_integrity_command(args: &[String]) -> PolicyResult<()> {
+    let [root, base, head] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine dependency-lock-integrity <target-root> <base-sha> <head-sha>",
+            64,
+        ));
+    };
+    let findings = check_changed_npm_locks(root, base, head)?;
+    for code in &findings {
+        eprintln!("::error::Dependency integrity violation [{code}]; source details suppressed.");
+    }
+    if !findings.is_empty() {
+        return Err(PolicyError::new(
+            format!(
+                "Dependency integrity gate failed ({} categories).",
+                findings.len()
+            ),
+            1,
+        ));
+    }
+    println!("Dependency integrity gate passed (offline npm lockfile preflight).");
+    Ok(())
+}
+
+fn github_json_optional(path: &str) -> Result<Option<Value>, String> {
+    match github_json(path) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.contains("HTTP 404") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn resolve_release_repositories_command() -> PolicyResult<()> {
+    let (control, grants) = repository_grants()?;
+    let names = scoped_release_repositories(&grants, &control)?;
+    append_github_output(&[format!("repositories_csv={}", names.join(","))])
+        .map_err(|error| PolicyError::new(error, 65))?;
+    println!(
+        "Release scope includes {} managed repositories.",
+        names.len()
+    );
+    Ok(())
+}
+
+fn export_packaging_names_command(args: &[String]) -> PolicyResult<()> {
+    let [target, rest @ ..] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine export-packaging-names <target-json> [contract]",
+            64,
+        ));
+    };
+    if rest.len() > 1 {
+        return Err(PolicyError::new(
+            "Usage: aw-engine export-packaging-names <target-json> [contract]",
+            64,
+        ));
+    }
+    let contract_path = rest
+        .first()
+        .map(String::as_str)
+        .unwrap_or("contracts/release-build.json");
+    let contract_text = read_to_string(contract_path).map_err(|_| {
+        PolicyError::new("Release build contract is unavailable.", 65)
+    })?;
+    let contract: Value = serde_json::from_str(&contract_text)
+        .map_err(|_| PolicyError::new("Release build contract is invalid.", 65))?;
+    let target: Value = serde_json::from_str(target)
+        .map_err(|_| PolicyError::new("The packaging target is invalid.", 65))?;
+    let environment = packaging_name_environment(&target, &contract)?;
+    println!("{environment}");
+    Ok(())
+}
+
+fn task_ops_variable_handoff_command(args: &[String]) -> PolicyResult<()> {
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let stable = branch_name_for_role(&branch_policy, "stable")?;
+    let stable_ref = format!("refs/heads/{stable}");
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("fongap-labs/action-worker")
+        || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
+    {
+        return Err(PolicyError::new(
+            "Task ops Variable handoff requires approved main-branch Actions.",
+            77,
+        ));
+    }
+    let mode = args.first().map(String::as_str).unwrap_or("");
+    if mode != "export" && mode != "import" {
+        return Err(PolicyError::new(
+            "Task ops Variable handoff mode is invalid.",
+            64,
+        ));
+    }
+    let repository = std::env::var("TASK_SOURCE_REPOSITORY").unwrap_or_default();
+    let project = std::env::var("PROJECT").unwrap_or_default();
+    let from_ops = if mode == "export" {
+        std::env::var("CLOUDFLARE_ACCOUNT_ID_PRIMARY").ok()
+    } else {
+        std::env::var("AW_TASK_ACCOUNT_ID_FROM_OPS").ok()
+    };
+    let from_job = if mode == "import" {
+        std::env::var("CLOUDFLARE_ACCOUNT_ID_PRIMARY").ok()
+    } else {
+        None
+    };
+    let value = approved_task_ops_account_id(
+        &repository,
+        &project,
+        from_ops.as_deref(),
+        from_job.as_deref(),
+    )?;
+    if mode == "export" {
+        let Some(value) = value else {
+            return Err(PolicyError::new(
+                "Approved task ops Account ID is unavailable.",
+                77,
+            ));
+        };
+        if std::env::var("GITHUB_OUTPUT").unwrap_or_default().is_empty() {
+            return Err(PolicyError::new(
+                "Missing trusted Actions output.",
+                77,
+            ));
+        }
+        append_text_file("GITHUB_OUTPUT", &[format!("account_id={value}")])
+            .map_err(|error| PolicyError::new(error, 65))?;
+    } else if let Some(value) = value {
+        if std::env::var("GITHUB_ENV").unwrap_or_default().is_empty() {
+            return Err(PolicyError::new(
+                "Missing trusted Actions environment.",
+                77,
+            ));
+        }
+        append_text_file("GITHUB_ENV", &[format!("{TASK_OPS_VARIABLE}={value}")])
+            .map_err(|error| PolicyError::new(error, 65))?;
+    }
+    println!("Approved task ops account metadata validated; no Secret or account value logged.");
+    Ok(())
+}
+
+fn validate_repository_variables_command() -> PolicyResult<()> {
+    let runner_temp = std::env::var("RUNNER_TEMP").unwrap_or_default();
+    if runner_temp.is_empty() {
+        return Err(PolicyError::new("::error::RUNNER_TEMP is not set.", 1));
+    }
+    let path = std::path::Path::new(&runner_temp).join("action-worker-repository-vars.json");
+    let raw = read_to_string(path).map_err(|_| {
+        PolicyError::new("::error::Repository Variables snapshot is missing.", 1)
+    })?;
+    let snapshot: Value = serde_json::from_str(&raw).map_err(|_| {
+        PolicyError::new("::error::Repository Variables snapshot is missing.", 1)
+    })?;
+    let environment: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    validate_snapshot(&snapshot, &environment)?;
+    println!("Repository Variables runtime check passed.");
+    Ok(())
+}
+
+fn resolve_dev_settings_command() -> PolicyResult<()> {
+    let token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
+    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let stable = branch_name_for_role(&branch_policy, "stable")?;
+    let stable_ref = format!("refs/heads/{stable}");
+    if token.is_empty()
+        || control_repository.is_empty()
+        || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
+    {
+        return Err(PolicyError::new(
+            "Trusted stable workflow and scoped read token required.",
+            77,
+        ));
+    }
+    let (_, grants) = repository_grants()?;
+    let run_id: u64 = std::env::var("AUDIT_RUN_ID")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0);
+    let authority = StatusAuthority::from_env()?;
+    let client = GithubClient::from_env(&token);
+    let reader: &dyn GithubRead = &client;
+    let repositories = resolve_dev_settings(
+        reader,
+        &authority,
+        &grants,
+        &control_repository,
+        run_id,
+        &branch_policy,
+    )?;
+    let encoded = serde_json::to_string(&repositories)
+        .map_err(|_| PolicyError::new("Dev settings output is invalid.", 65))?;
+    append_github_output(&[format!("repositories={encoded}")])
+        .map_err(|error| PolicyError::new(error, 65))?;
+    println!(
+        "Dev audit continuation selected {} repositories.",
+        repositories.len()
+    );
+    Ok(())
+}
+
+fn wait_ci_evidence_command(args: &[String]) -> PolicyResult<()> {
+    let mut args = args.to_vec();
+    let is_snapshot = args.last().map(String::as_str) == Some("--snapshot");
+    if is_snapshot {
+        args.pop();
+    }
+    if args.len() != 4 && args.len() != 5 {
+        return Err(PolicyError::new(
+            "Usage: aw-engine wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [main|dev|next] [--snapshot]",
+            64,
+        ));
+    }
+    let repository = &args[0];
+    let head_sha = &args[1];
+    let policy_path = &args[2];
+    let pr_number_text = &args[3];
+    let valid_pr = !pr_number_text.starts_with('0')
+        && pr_number_text.bytes().all(|byte| byte.is_ascii_digit())
+        && pr_number_text.parse::<u64>().unwrap_or(0) > 0;
+    if !valid_pr {
+        return Err(PolicyError::new("::error::Invalid CI pull request number.", 65));
+    }
+    if !aw_engine::is_repository_name(repository) {
+        return Err(PolicyError::new("::error::Invalid CI repository.", 65));
+    }
+    if !aw_engine::is_full_sha(head_sha) {
+        return Err(PolicyError::new("::error::Invalid CI head SHA.", 65));
+    }
+    let policy_raw = read_to_string(policy_path)
+        .map_err(|_| PolicyError::new("CI policy file is unavailable.", 65))?;
+    let policy: Value = serde_json::from_str(&policy_raw)
+        .map_err(|_| PolicyError::new("CI policy file is invalid.", 65))?;
+    let ci = policy.get("ci").filter(|value| value.is_object()).cloned().unwrap_or_else(|| json!({}));
+    let number = |key: &str, fallback: f64| -> f64 {
+        ci.get(key).and_then(Value::as_f64).unwrap_or(fallback)
+    };
+    let poll_seconds = number("poll_seconds", 15.0);
+    let timeout_minutes = number("timeout_minutes", 20.0);
+    if poll_seconds.fract() != 0.0 || !(5.0..=120.0).contains(&poll_seconds) {
+        return Err(PolicyError::new("::error::CI poll_seconds must be 5-120 seconds.", 65));
+    }
+    if timeout_minutes.fract() != 0.0 || !(1.0..=120.0).contains(&timeout_minutes) {
+        return Err(PolicyError::new("::error::CI timeout_minutes must be 1-120 minutes.", 65));
+    }
+    let status_token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
+    if status_token.is_empty() {
+        return Err(PolicyError::new(
+            "::error::Missing required AW_STATUS_API_TOKEN. Grant a scoped GitHub App token with Commit statuses read or write in the calling workflow. No token fallback is permitted.",
+            77,
+        ));
+    }
+    let control_token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
+    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    if control_token.is_empty() || !aw_engine::is_repository_name(&control_repository) {
+        return Err(PolicyError::new(
+            "::error::Central CI evidence authority is unavailable.",
+            65,
+        ));
+    }
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let target_branch = match args.get(4) {
+        Some(branch) => branch.clone(),
+        None => branch_name_for_role(&branch_policy, "stable")?,
+    };
+    let contract_value = read_policy_file(
+        "policies/gate-contract.json",
+        "Gate contract is unavailable or malformed.",
+    )?;
+    let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
+    let authority = StatusAuthority::from_env()?;
+    let control = GithubClient::from_env(&control_token);
+    let status = GithubClient::from_env(&status_token);
+    let routing = RoutingReader {
+        control: &control,
+        status: &status,
+    };
+    wait_for_central_status(
+        &routing,
+        &authority,
+        &contract,
+        &branch_policy,
+        &ci,
+        repository,
+        head_sha,
+        &control_repository,
+        poll_seconds as u64,
+        timeout_minutes as u64,
+        Some(pr_number_text.parse().unwrap_or(0)),
+        &target_branch,
+        is_snapshot,
+        &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn publish_pr_review_command(args: &[String]) -> PolicyResult<()> {
+    if args.len() < 6 || args.len() > 8 {
+        return Err(PolicyError::new(
+            "Usage: aw-engine publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint]",
+            64,
+        ));
+    }
+    let repository = &args[0];
+    let pr_number = &args[1];
+    let raw_status = &args[2];
+    let run_url = &args[3];
+    let plan_path = &args[4];
+    let result_path = &args[5];
+    let review_state = args.get(6).map(String::as_str).unwrap_or("");
+    let deploy_gap_hint = args.get(7).map(String::as_str).unwrap_or("");
+    if !["", "queued", "finished"].contains(&review_state) {
+        return Err(PolicyError::new(
+            format!("::error::Invalid AI Review state: {review_state}."),
+            64,
+        ));
+    }
+    if !aw_engine::is_repository_name(repository) {
+        return Err(PolicyError::new(
+            format!("::error::Invalid repository: {repository}."),
+            64,
+        ));
+    }
+    if pr_number.starts_with('0') || !pr_number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(PolicyError::new(
+            format!("::error::Invalid PR number: {pr_number}."),
+            64,
+        ));
+    }
+    let issue_token = std::env::var("AW_ISSUE_API_TOKEN").unwrap_or_default();
+    let status_token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
+    if issue_token.is_empty() || status_token.is_empty() {
+        return Err(PolicyError::new(
+            "::error::Missing required scoped GitHub App token. Grant Issues write and Commit statuses read in the calling workflow. No token fallback is permitted.",
+            77,
+        ));
+    }
+    let control_token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
+    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    if control_token.is_empty() || !aw_engine::is_repository_name(&control_repository) {
+        return Err(PolicyError::new(
+            "::error::PR review publication requires issue and control credentials.",
+            77,
+        ));
+    }
+    let expected_head_sha = std::env::var("HEAD_SHA").unwrap_or_default();
+    if !aw_engine::is_full_sha(&expected_head_sha) {
+        return Err(PolicyError::new(
+            "::error::PR review publication requires the exact head SHA.",
+            64,
+        ));
+    }
+    let contract_value = read_policy_file(
+        "policies/gate-contract.json",
+        "Gate contract is unavailable or malformed.",
+    )?;
+    let merge_blocked_label = contract_value
+        .get("advisory")
+        .and_then(|advisory| advisory.get("merge_blocked_label"))
+        .and_then(Value::as_str)
+        .filter(|label| !label.is_empty())
+        .ok_or_else(|| {
+            PolicyError::new("Invalid gate contract: merge-blocked label is malformed.", 65)
+        })?
+        .to_string();
+    let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
+    let authority = StatusAuthority::from_env()?;
+    let issue = GithubClient::from_env(&issue_token);
+    let status = GithubClient::from_env(&status_token);
+    let control = GithubClient::from_env(&control_token);
+    publish_review(
+        repository,
+        pr_number,
+        raw_status,
+        run_url,
+        plan_path,
+        result_path,
+        review_state,
+        deploy_gap_hint,
+        &expected_head_sha,
+        &control_repository,
+        &issue,
+        &status,
+        &control,
+        &contract,
+        &authority,
+        &merge_blocked_label,
+    )
+}
+
+fn verify_next_governance_command() -> PolicyResult<()> {
+    let repository = std::env::var("REPOSITORY").unwrap_or_default();
+    let pr_number: u64 = std::env::var("PR_NUMBER")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    if pr_number < 1 {
+        return Err(PolicyError::new("PR number is invalid.", 65));
+    }
+    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    let control_token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
+    let status_token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
+    if control_token.is_empty() || status_token.is_empty() {
+        return Err(PolicyError::new(
+            "AW_CONTROL_TOKEN and AW_STATUS_API_TOKEN are both required; no token fallback is permitted.",
+            77,
+        ));
+    }
+    let control = GithubClient::from_env(&control_token);
+    let status = GithubClient::from_env(&status_token);
+    let routing = RoutingReader {
+        control: &control,
+        status: &status,
+    };
+    let contract_value = read_policy_file(
+        "policies/gate-contract.json",
+        "Gate contract is unavailable or malformed.",
+    )?;
+    let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let authority = StatusAuthority::from_env()?;
+    let inputs = GovernanceInputs {
+        repository,
+        pr_number,
+        head_sha: std::env::var("HEAD_SHA").unwrap_or_default(),
+        base_sha: std::env::var("BASE_SHA").unwrap_or_default(),
+        title_fingerprint: std::env::var("TITLE_FINGERPRINT").unwrap_or_default(),
+        control_repository,
+    };
+    let receipt = verify_next_governance(
+        &routing,
+        &inputs,
+        &contract,
+        &branch_policy,
+        &authority,
+        &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
+    )?;
+    append_github_output(&[format!("receipt={receipt}")])
+        .map_err(|error| PolicyError::new(error, 65))
+}
+
+fn verify_dev_governance_command() -> PolicyResult<()> {
+    let repository = std::env::var("REPOSITORY").unwrap_or_default();
+    let pr_number: u64 = std::env::var("PR_NUMBER")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    if pr_number < 1 {
+        return Err(PolicyError::new("PR number is invalid.", 65));
+    }
+    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    let control_token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
+    let status_token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
+    if control_token.is_empty() || status_token.is_empty() {
+        return Err(PolicyError::new(
+            "AW_CONTROL_TOKEN and AW_STATUS_API_TOKEN are both required; no token fallback is permitted.",
+            77,
+        ));
+    }
+    let control = GithubClient::from_env(&control_token);
+    let status = GithubClient::from_env(&status_token);
+    let routing = RoutingReader {
+        control: &control,
+        status: &status,
+    };
+    let contract_value = read_policy_file(
+        "policies/gate-contract.json",
+        "Gate contract is unavailable or malformed.",
+    )?;
+    let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let authority = StatusAuthority::from_env()?;
+    let security_policy = read_policy_file(
+        "policies/security.json",
+        "Central CI bridge approval policy is invalid.",
+    )?;
+    let bridge_template = read_to_string("templates/bridge/private-source-ci.yml")
+        .map_err(|_| PolicyError::new("Private CI bridge template is unavailable.", 65))?;
+    let inputs = GovernanceInputs {
+        repository,
+        pr_number,
+        head_sha: std::env::var("HEAD_SHA").unwrap_or_default(),
+        base_sha: std::env::var("BASE_SHA").unwrap_or_default(),
+        title_fingerprint: std::env::var("TITLE_FINGERPRINT").unwrap_or_default(),
+        control_repository,
+    };
+    let receipt = verify_dev_governance(
+        &routing,
+        &inputs,
+        &contract,
+        &branch_policy,
+        &authority,
+        &security_policy,
+        &bridge_template,
+        &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
+    )?;
+    append_github_output(&[format!("receipt={receipt}")])
+        .map_err(|error| PolicyError::new(error, 65))
+}
+
+fn check_status_owner_command(args: &[String]) -> PolicyResult<()> {
+    let [repository, sha, run_url, rest @ ..] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine check-status-owner <repository> <sha> <run-url> [context]",
+            64,
+        ));
+    };
+    if rest.len() > 1 {
+        return Err(PolicyError::new(
+            "Usage: aw-engine check-status-owner <repository> <sha> <run-url> [context]",
+            64,
+        ));
+    }
+    let context = rest.first().cloned().unwrap_or_else(|| "PR Governance".to_string());
+    if !aw_engine::is_repository_name(repository) {
+        return Err(PolicyError::new(
+            format!("ERROR: invalid repository: {repository}"),
+            64,
+        ));
+    }
+    if !aw_engine::is_full_sha(sha) {
+        return Err(PolicyError::new("ERROR: invalid commit SHA.", 64));
+    }
+    if run_url.is_empty() {
+        return Err(PolicyError::new("ERROR: run URL is required.", 64));
+    }
+    let token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
+    if token.is_empty() {
+        return Err(PolicyError::new(
+            "::error::Missing required AW_STATUS_API_TOKEN. Grant a scoped GitHub App token with Commit statuses read or write in the calling workflow. No token fallback is permitted.",
+            77,
+        ));
+    }
+    let client = GithubClient::from_env(&token);
+    let response = client
+        .get(&format!("repos/{repository}/commits/{sha}/status"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let statuses = response
+        .get("statuses")
+        .and_then(Value::as_array)
+        .ok_or_else(|| PolicyError::new("GitHub API returned an invalid response.", 65))?;
+    let mut matching: Vec<&Value> = statuses
+        .iter()
+        .filter(|item| item.get("context").and_then(Value::as_str) == Some(context.as_str()))
+        .collect();
+    matching.sort_by(|left, right| {
+        let date = |value: &Value| value.get("created_at").and_then(Value::as_str).unwrap_or("").to_string();
+        date(right).cmp(&date(left))
+    });
+    let latest = matching.first().copied();
+    let target = latest
+        .and_then(|value| value.get("target_url"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let authority = StatusAuthority::from_env()?;
+    let subject = Subject {
+        repository: repository.clone(),
+        sha: sha.clone(),
+        context: context.clone(),
+    };
+    if target == run_url
+        && latest.is_some_and(|value| authority.validate(value, &subject, None))
+    {
+        append_github_output(&["current=true".to_string()])
+            .map_err(|error| PolicyError::new(error, 65))?;
+        println!("Current run still owns {context} for {repository}@{sha}.");
+        return Ok(());
+    }
+    let message = format!(
+        "Current run no longer owns {context} for {repository}@{sha}; latest target is {}.",
+        if target.is_empty() { "<none>" } else { target }
+    );
+    if std::env::var_os("GITHUB_OUTPUT").is_some() {
+        append_github_output(&["current=false".to_string()])
+            .map_err(|error| PolicyError::new(error, 65))?;
+        eprintln!("{message}");
+        return Ok(());
+    }
+    Err(PolicyError::new(message, 3))
+}
+
+fn append_text_file(variable: &str, lines: &[String]) -> Result<(), String> {
+    let path = std::env::var(variable).unwrap_or_default();
+    if path.is_empty() {
+        return Ok(());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("Unable to open {variable}: {error}"))?;
+    writeln!(file, "{}", lines.join("\n"))
+        .map_err(|error| format!("Unable to write {variable}: {error}"))
+}
+
+fn apply_ai_triage_command(args: &[String]) -> PolicyResult<()> {
+    let [plan_path, result_path, triage_path, review_path] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file>",
+            64,
+        ));
+    };
+    let result_text = match read_to_string(result_path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            "{\"status\":\"skipped\",\"reason\":\"not_run\"}".to_string()
+        }
+        Err(error) => return Err(PolicyError::new(error.to_string(), 1)),
+    };
+    let read_json = |path: &str, message: &str| -> PolicyResult<Value> {
+        let raw = read_to_string(path).map_err(|_| {
+            PolicyError::new(format!("ERROR: required file not found: {path}"), 65)
+        })?;
+        serde_json::from_str(&raw).map_err(|_| PolicyError::new(message, 65))
+    };
+    let plan = read_json(plan_path, "ERROR: invalid base plan.")?;
+    let triage_value: Value = serde_json::from_str(&result_text)
+        .map_err(|_| PolicyError::new("ERROR: invalid triage result.", 65))?;
+    let triage_policy = read_json(triage_path, "ERROR: invalid triage policy.")?;
+    let review_policy = read_json(review_path, "ERROR: invalid review policy.")?;
+    let ai_agents = parse_ai_agent_config(&std::env::var("AW_AI_AGENT_CONFIG").unwrap_or_default())?;
+    let output = apply_triage(
+        &plan,
+        &triage_value,
+        &triage_policy,
+        &review_policy,
+        &ai_agents,
+    )?;
+    let json = serde_json::to_string(&output)
+        .map_err(|error| PolicyError::new(error.to_string(), 1))?;
+    if std::env::var_os("GITHUB_OUTPUT").is_some() {
+        write("/tmp/pr-plan.json", format!("{json}\n"))
+            .map_err(|error| PolicyError::new(error.to_string(), 1))?;
+        let field = |key: &str| as_string(output.get(key));
+        append_github_output(&[
+            format!("ci_required={}", js_string(output.get("ci_required"))),
+            format!("review_required={}", js_string(output.get("review_required"))),
+            format!("review_agent={}", field("review_agent")),
+            format!("review_model={}", field("review_model")),
+            format!("review_rule={}", field("review_rule")),
+            format!(
+                "review_llm_timeout={}",
+                js_string(output.get("review_llm_timeout"))
+            ),
+            format!(
+                "review_task_timeout={}",
+                js_string(output.get("review_task_timeout"))
+            ),
+            format!(
+                "review_concurrency={}",
+                js_string(output.get("review_concurrency"))
+            ),
+            format!(
+                "review_resume_attempts={}",
+                js_string(output.get("review_resume_attempts"))
+            ),
+            format!(
+                "review_resume_backoff_seconds={}",
+                js_string(output.get("review_resume_backoff_seconds"))
+            ),
+            format!("review_effort={}", field("review_effort")),
+        ])
+        .map_err(|error| PolicyError::new(error, 1))?;
+        let triage = output
+            .get("triage")
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        append_text_file(
+            "GITHUB_STEP_SUMMARY",
+            &[
+                "### Review Route".to_string(),
+                String::new(),
+                format!("- triage: {}", as_string(triage.get("status"))),
+                format!("- action: {}", as_string(triage.get("action"))),
+                format!("- agent: {}", as_string(output.get("review_agent"))),
+                format!(
+                    "- model: {}",
+                    {
+                        let model = as_string(output.get("review_model"));
+                        if model.is_empty() {
+                            "none".to_string()
+                        } else {
+                            model
+                        }
+                    }
+                ),
+            ],
+        )
+        .map_err(|error| PolicyError::new(error, 1))?;
+    }
+    println!("{json}");
+    Ok(())
+}
+
+fn validate_ci_evidence_command(args: &[String]) -> PolicyResult<()> {
+    let path = match args {
+        [path] => path,
+        _ => {
+            return Err(PolicyError::new(
+                "Usage: aw-engine validate-ci-evidence <evidence-json>",
+                64,
+            ))
+        }
+    };
+    let raw = match read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(PolicyError::new(
+                format!("::error::Missing CI Evidence: {path}"),
+                65,
+            ))
+        }
+        Err(error) => return Err(PolicyError::new(error.to_string(), 1)),
+    };
+    let value: Value = serde_json::from_str(&raw).map_err(|error| PolicyError::new(error.to_string(), 1))?;
+    validate_evidence(&value)?;
+    println!(
+        "CI evidence passed: run={} gate={} workflow={}",
+        value.get("run_id").map(ToString::to_string).unwrap_or_default(),
+        value.get("gate_job").and_then(Value::as_str).unwrap_or(""),
+        value
+            .get("conclusion")
+            .and_then(Value::as_str)
+            .unwrap_or("missing")
+    );
+    Ok(())
+}
+
+fn central_ci_enrollment_command(args: &[String]) -> ExitCode {
+    let result = (|| -> Result<(), String> {
+        let mode = args.first().map(String::as_str).unwrap_or("");
+        let token = std::env::var("AW_INVENTORY_TOKEN").unwrap_or_default();
+        let stable = branch_name_for_role(
+            &read_policy_file(
+                "policies/rulesets.json",
+                "Managed branch role policy is unavailable.",
+            )
+            .map_err(|error| error.message)?,
+            "stable",
+        )
+        .map_err(|error| error.message)?;
+        let stable_ref = format!("refs/heads/{stable}");
+        if std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("fongap-labs/action-worker")
+            || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
+            || token.is_empty()
+            || !matches!(mode, "plan" | "apply")
+        {
+            return Err(
+                "Central CI enrollment requires trusted stable workflow and a read token."
+                    .to_string(),
+            );
+        }
+        let reader = GithubClient::from_env(&token);
+        let writer_token = std::env::var("AW_CI_WRITE_TOKEN").unwrap_or_default();
+        let targets_json = std::env::var("AW_CI_TARGETS_JSON").unwrap_or_default();
+        let branch_policy = read_policy_file(
+            "policies/rulesets.json",
+            "Managed branch role policy is unavailable.",
+        )
+        .map_err(|error| error.message)?;
+        let outcome = run_central_ci_enrollment(
+            &reader,
+            &writer_token,
+            mode,
+            &targets_json,
+            &branch_policy,
+        )?;
+        for mask in &outcome.masks {
+            println!("{mask}");
+        }
+        append_github_output(&outcome.outputs)
+            .map_err(|_| "GitHub output file could not be written.".to_string())?;
+        println!("{}", outcome.message);
+        Ok(())
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("::error::Central CI enrollment failed: {error}; repository details withheld.");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn enroll_organization_repositories_command() -> ExitCode {
+    let result = (|| -> Result<(), String> {
+        let inventory_token = std::env::var("AW_INVENTORY_TOKEN").unwrap_or_default();
+        let write_token = std::env::var("AW_REPOSITORY_WRITE_TOKEN").unwrap_or_default();
+        let read_token = std::env::var("GITHUB_TOKEN").unwrap_or_default();
+        let stable = branch_name_for_role(
+            &read_policy_file(
+                "policies/rulesets.json",
+                "Managed branch role policy is unavailable.",
+            )
+            .map_err(|error| error.message)?,
+            "stable",
+        )
+        .map_err(|error| error.message)?;
+        let stable_ref = format!("refs/heads/{stable}");
+        if std::env::var("GITHUB_REPOSITORY").as_deref() != Ok(ONBOARDING_CONTROL)
+            || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
+            || inventory_token.is_empty()
+            || write_token.is_empty()
+            || read_token.is_empty()
+        {
+            return Err(
+                "Only trusted Action Worker stable workflow may reconcile the organization."
+                    .to_string(),
+            );
+        }
+        let raw = std::fs::read_to_string("policies/repository-access.json")
+            .map_err(|_| "Repository access policy is unavailable.".to_string())?;
+        let base: Value = serde_json::from_str(&raw)
+            .map_err(|_| "Repository access policy is invalid JSON.".to_string())?;
+        let inventory = GithubClient::from_env(&inventory_token);
+        let read = GithubClient::from_env(&read_token);
+        let write = GithubClient::from_env(&write_token);
+        run_onboarding(&inventory, &read, &write, &base, &stable)
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("::error::Organization enrollment failed: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn central_secret_scan_command(args: &[String]) -> ExitCode {
+    let usage = || {
+        eprintln!(
+            "Usage: aw-engine central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy]"
+        );
+        ExitCode::from(64)
+    };
+    let [target, base, head, rest @ ..] = args else {
+        return usage();
+    };
+    if rest.len() > 2 {
+        return usage();
+    }
+    let mode = std::env::var("AW_GITLEAKS_MODE").unwrap_or_else(|_| "enforce".to_string());
+    if !matches!(mode.as_str(), "warn" | "enforce") {
+        eprintln!("AW_GITLEAKS_MODE must be warn or enforce.");
+        return ExitCode::from(64);
+    }
+    let options = ScanOptions {
+        target,
+        base,
+        head,
+        config: rest.first().map(String::as_str).unwrap_or(""),
+        baseline_policy: rest
+            .get(1)
+            .map(String::as_str)
+            .unwrap_or("policies/source-import-baselines.json"),
+    };
+    match run_scan(&options, &mode) {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::from(1),
+        Err(error) if error.cannot_run => {
+            if mode == "warn" {
+                println!(
+                    "::warning::central secret scan could not run and was skipped: {}",
+                    error.message
+                );
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("::error::central secret scan could not run: {}", error.message);
+                ExitCode::from(1)
+            }
+        }
+        Err(error) => {
+            eprintln!("{}", error.message);
+            ExitCode::from(if error.message.starts_with("Usage")
+                || error.message.starts_with("AW_GITLEAKS_MODE")
+                || error.message.contains("full commit SHAs")
+            {
+                64
+            } else {
+                65
+            })
+        }
+    }
+}
+
+fn verify_deploy_credential_environment_command() -> PolicyResult<()> {
+    let token = std::env::var("GH_TOKEN").unwrap_or_default();
+    let stable = branch_name_for_role(
+        &read_policy_file(
+            "policies/rulesets.json",
+            "Managed branch role policy is unavailable.",
+        )?,
+        "stable",
+    )?;
+    let stable_ref = format!("refs/heads/{stable}");
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("fongap-labs/action-worker")
+        || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
+        || token.is_empty()
+    {
+        return Err(PolicyError::new(
+            "Credential Environment preflight requires approved central Actions.",
+            77,
+        ));
+    }
+    let repository = std::env::var("AW_CONTROL_REPOSITORY").unwrap_or_default();
+    let environment = std::env::var("DEPLOY_CREDENTIAL_ENVIRONMENT").unwrap_or_default();
+    let mut get = |path: &str| github_json_optional(path);
+    assert_existing_credential_environment(&mut get, &repository, &environment)?;
+    println!("Credential Environment exists; no Secret metadata was accessed.");
+    Ok(())
+}
+
+fn merge_group_ci_command() -> Result<(), (u8, String)> {
+    let payload_text = std::env::var("PAYLOAD").unwrap_or_default();
+    let payload: Value = serde_json::from_str(&payload_text)
+        .map_err(|_| (64, "Merge group CI payload is not JSON.".to_string()))?;
+    let request =
+        parse_merge_group_ci_request(&payload).map_err(|error| (error.code, error.message))?;
+    if std::env::var("GH_TOKEN").unwrap_or_default().is_empty() {
+        return Err((
+            77,
+            "GH_TOKEN is required to re-read the merge group.".to_string(),
+        ));
+    }
+    let mut get = |path: &str| github_json_optional(path);
+    let live = verify_live_merge_group(&mut get, &request).map_err(|error| (65, error))?;
+    if !live {
+        println!("::notice::Merge group was rebuilt or removed; the stale queue commit is not tested.");
+    }
+    append_github_output(&[
+        format!("repository={}", request.repository),
+        "pr_number=0".to_string(),
+        format!("target_branch={}", request.target_branch),
+        format!("base_sha={}", request.base_sha),
+        format!("head_sha={}", request.head_sha),
+        format!("control_ref={}", request.head_sha),
+        format!("merge_group_ref={}", request.head_ref),
+        format!("should_run={live}"),
+    ])
+    .map_err(|error| (65, error))?;
+    println!(
+        "Merge group CI request resolved: {}, live={live}",
+        request.target_branch
+    );
+    Ok(())
+}
+
+fn resolve_ci_control_ref_command(args: &[String]) -> Result<(), (u8, String)> {
+    let usage = || {
+        (
+            64,
+            "Usage: aw-engine resolve-ci-control-ref <repository> <pr-number> <expected-head-sha>"
+                .to_string(),
+        )
+    };
+    let [repository, pr_number, expected_head_sha] = args else {
+        return Err(usage());
+    };
+    let token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
+    if token.is_empty() {
+        return Err(usage());
+    }
+    let pull = github_json(&format!("repos/{repository}/pulls/{pr_number}"))
+        .map_err(|error| (65, error))?;
+    let mut files = Vec::new();
+    let mut reached_end = false;
+    for page in 1..=100 {
+        let response = github_json(&format!(
+            "repos/{repository}/pulls/{pr_number}/files?per_page=100&page={page}"
+        ))
+        .map_err(|error| (65, error))?;
+        let rows = response.as_array().ok_or_else(|| {
+            (
+                65,
+                "GitHub API returned an invalid response.".to_string(),
+            )
+        })?;
+        for row in rows {
+            let filename = row.get("filename").and_then(Value::as_str).unwrap_or("");
+            if filename.is_empty() {
+                return Err((
+                    65,
+                    "GitHub API returned a PR file without a filename.".to_string(),
+                ));
+            }
+            files.push(filename.to_string());
+        }
+        if rows.len() < 100 {
+            reached_end = true;
+            break;
+        }
+    }
+    if !reached_end {
+        return Err((
+            65,
+            "PR file list exceeds the supported pagination limit.".to_string(),
+        ));
+    }
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )
+    .map_err(|error| (error.code, error.message))?;
+    let target_branch = match std::env::var("AW_CI_TARGET_BRANCH") {
+        Ok(branch) => branch,
+        Err(_) => branch_name_for_role(&branch_policy, "stable")
+            .map_err(|error| (error.code, error.message))?,
+    };
+    let decision = resolve_ci_control_decision(
+        repository,
+        expected_head_sha,
+        &pull,
+        &files,
+        &target_branch,
+        false,
+        &branch_policy,
+    )
+    .map_err(|error| (error.code, error.message))?;
+    append_github_output(&[
+        format!("candidate_control={}", decision.candidate_control),
+        format!("control_changed={}", decision.control_changed),
+        format!("control_ref={}", decision.control_ref),
+    ])
+    .map_err(|error| (65, error))?;
+    println!(
+        "{}",
+        json!({
+            "candidate_control": decision.candidate_control,
+            "control_changed": decision.control_changed,
+            "control_ref": decision.control_ref
+        })
+    );
+    Ok(())
+}
+
+fn validate_ai_endpoint_access_command(args: &[String]) -> PolicyResult<()> {
+    if !args.is_empty() {
+        return Err(PolicyError::new(
+            "Usage: aw-engine validate-ai-endpoint-access",
+            64,
+        ));
+    }
+    let gateway = std::env::var("AI_ENDPOINT_URL").unwrap_or_default();
+    let token = std::env::var("AI_ENDPOINT_TOKEN").unwrap_or_default();
+    if gateway.is_empty() || token.is_empty() {
+        return Err(PolicyError::new(
+            "ERROR: AI_ENDPOINT_URL and AI_ENDPOINT_TOKEN are required.",
+            65,
+        ));
+    }
+    let config =
+        parse_ai_agent_config(&std::env::var("AW_AI_AGENT_CONFIG").unwrap_or_default())?;
+    let explicit_model = std::env::var("AI_ENDPOINT_REQUIRED_MODEL").unwrap_or_default();
+    let required = required_pr_ai_models(&config, &explicit_model)?;
+    let client = CurlProbeClient;
+    let authorization = vec![("Authorization".to_string(), format!("Bearer {token}"))];
+    let mut wait = |milliseconds: u64| std::thread::sleep(Duration::from_millis(milliseconds));
+    let mut notice = |reason: &str, attempt: u32, wait_ms: u64| {
+        eprintln!(
+            "::warning::AI endpoint probe transient {reason}; retry {attempt}/2 after {wait_ms}ms."
+        );
+    };
+    let models = request_with_transient_retry(
+        &client,
+        "GET",
+        &resolve_models_endpoint(&gateway),
+        &authorization,
+        None,
+        15_000,
+        3,
+        &mut wait,
+        &mut notice,
+    )?;
+    if !(200..300).contains(&models.status) {
+        return Err(PolicyError::new(
+            format!(
+                "ERROR: AI endpoint model access check returned HTTP {}.",
+                models.status
+            ),
+            65,
+        ));
+    }
+    let payload: Value = serde_json::from_slice(&models.body)
+        .map_err(|_| PolicyError::new("ERROR: AI endpoint /v1/models returned non-JSON content.", 65))?;
+    let visible = visible_model_ids(&payload)?;
+    let missing: Vec<&str> = required
+        .iter()
+        .map(String::as_str)
+        .filter(|model| !visible.iter().any(|item| item == model))
+        .collect();
+    if !missing.is_empty() {
+        return Err(PolicyError::new(
+            format!(
+                "ERROR: Configured AI endpoint credential cannot call required PR AI model(s): {}. Visible models: {}.",
+                missing.join(", "),
+                if visible.is_empty() {
+                    "none".to_string()
+                } else {
+                    visible.join(", ")
+                }
+            ),
+            65,
+        ));
+    }
+    let probe_model = if explicit_model.trim().is_empty() {
+        required.first().cloned().unwrap_or_default()
+    } else {
+        explicit_model.trim().to_string()
+    };
+    let body = serde_json::to_vec(&json!({
+        "model": probe_model,
+        "messages": [{"role": "user", "content": "Reply with OK."}],
+        "max_tokens": 96,
+        "stream": false
+    }))
+    .map_err(|_| PolicyError::new("ERROR: AI endpoint probe request is invalid.", 65))?;
+    let mut completion_headers = authorization.clone();
+    completion_headers.push(("Content-Type".to_string(), "application/json".to_string()));
+    let completion = request_with_transient_retry(
+        &client,
+        "POST",
+        &resolve_completions_endpoint(&gateway),
+        &completion_headers,
+        Some(&body),
+        60_000,
+        3,
+        &mut wait,
+        &mut notice,
+    )?;
+    if !(200..300).contains(&completion.status) {
+        return Err(PolicyError::new(
+            format!(
+                "ERROR: AI endpoint inference probe for {probe_model} returned HTTP {}.",
+                completion.status
+            ),
+            65,
+        ));
+    }
+    let completion_body: Value = serde_json::from_slice(&completion.body).map_err(|_| {
+        PolicyError::new(
+            "ERROR: AI endpoint inference probe returned invalid JSON.",
+            65,
+        )
+    })?;
+    if !completion_has_text(&completion_body) {
+        return Err(PolicyError::new(
+            "ERROR: AI endpoint inference probe returned no usable response text.",
+            65,
+        ));
+    }
+    println!(
+        "AI endpoint inference verified for {probe_model}. Visible models: {}.",
+        visible.join(", ")
+    );
+    Ok(())
+}
+
+fn central_ci_pr_scope_command(args: &[String]) -> ExitCode {
+    let usage = || {
+        eprintln!(
+            "Usage: aw-engine central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json>"
+        );
+        ExitCode::from(64)
+    };
+    let [expected, target, managed_json] = args else {
+        return usage();
+    };
+    if expected.is_empty() || target.is_empty() || managed_json.is_empty() {
+        return usage();
+    }
+    let managed: Value = match serde_json::from_str(managed_json) {
+        Ok(value) => value,
+        Err(_) => {
+            eprintln!("Invalid managed-branches JSON.");
+            return ExitCode::from(64);
+        }
+    };
+    let Value::Array(items) = managed else {
+        eprintln!("Invalid managed-branches JSON.");
+        return ExitCode::from(64);
+    };
+    let mut managed = Vec::new();
+    for item in items {
+        let Some(item) = item.as_str() else {
+            eprintln!("Invalid managed-branches JSON.");
+            return ExitCode::from(64);
+        };
+        managed.push(item.to_string());
+    }
+    let input = match std::io::read_to_string(std::io::stdin()) {
+        Ok(input) => input,
+        Err(_) => {
+            eprintln!("Invalid pull-request JSON.");
+            return ExitCode::from(65);
+        }
+    };
+    let pull: Value = match serde_json::from_str(&input) {
+        Ok(value) => value,
+        Err(_) => {
+            eprintln!("Invalid pull-request JSON.");
+            return ExitCode::from(65);
+        }
+    };
+    if is_current_central_ci_pr_scope(&pull, expected, target, &managed) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn private_ci_plan_command(args: &[String]) -> PolicyResult<()> {
+    let root = match args {
+        [root] if !root.starts_with("--") => root,
+        _ => {
+            return Err(PolicyError::new(
+                "Usage: aw-engine private-ci-plan <control-root>",
+                64,
+            ))
+        }
+    };
+    let plan = plan_from_trusted_control(root)?;
+    let shards = serde_json::to_string(&plan.linux_shards)
+        .map_err(|_| PolicyError::new("Private CI plan is invalid.", 65))?;
+    append_github_output(&[
+        format!("linux_shards={shards}"),
+        format!("has_windows={}", plan.has_windows),
+        format!("is_docs_only={}", plan.is_docs_only),
+    ])
+    .map_err(|error| PolicyError::new(error, 65))?;
+    println!(
+        "Private CI plan accepted: {} Linux shard(s), Windows={}",
+        plan.linux_shards.len(),
+        plan.has_windows
+    );
+    Ok(())
+}
+
+fn pr_merge_preflight_command(args: &[String]) -> PolicyResult<()> {
+    let [repository, number, head_sha, base_sha] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine pr-merge-preflight <repository> <number> <head-sha> <base-sha>",
+            64,
+        ));
+    };
+    let token = std::env::var("GH_TOKEN").unwrap_or_default();
+    let pr_number: u64 = number
+        .parse()
+        .map_err(|_| PolicyError::new("PR number is invalid.", 64))?;
+    let valid_number = !number.starts_with('0')
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+        && pr_number > 0;
+    if !valid_number || token.is_empty() {
+        return Err(PolicyError::new(
+            "Usage: aw-engine pr-merge-preflight <repository> <number> <head-sha> <base-sha>",
+            64,
+        ));
+    }
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let target_branch = std::env::var("AW_PR_TARGET_BRANCH")
+        .unwrap_or(branch_name_for_role(&branch_policy, "stable")?);
+    for attempt in 1..=5 {
+        let pull = github_json(&format!("repos/{repository}/pulls/{pr_number}"))
+            .map_err(|error| PolicyError::new(error, 65))?;
+        match classify_pr_mergeability(
+            &pull,
+            repository,
+            pr_number,
+            head_sha,
+            base_sha,
+            &target_branch,
+            &branch_policy,
+        )? {
+            MergePreflightResult::Ready => {
+                println!("PR mergeability preflight passed for the current head and base.");
+                return Ok(());
+            }
+            MergePreflightResult::Refresh => {
+                append_github_output(&["needs_refresh=true".to_string()])
+                    .map_err(|error| PolicyError::new(error, 65))?;
+                println!("PR branch is behind main; refresh before starting expensive CI.");
+                return Ok(());
+            }
+            MergePreflightResult::Retry => {
+                if attempt < 5 {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+    }
+    Err(PolicyError::new(
+        "::error::GitHub mergeability remains unknown; expensive CI must not proceed.",
+        75,
+    ))
+}
+
+fn wait_review_turn_command(args: &[String]) -> Result<(), String> {
+    let [repository, workflow, run_id, policy_path] = args else {
+        return Err(
+            "Usage: aw-engine wait-review-turn <repository> <workflow-file> <run-id> <policy-file>"
+                .to_string(),
+        );
+    };
+    if !aw_engine::is_repository_name(repository) {
+        return Err(format!("ERROR: invalid repository: {repository}"));
+    }
+    if run_id.is_empty() || !run_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("ERROR: invalid run id.".to_string());
+    }
+    let token = std::env::var("GH_TOKEN").unwrap_or_default();
+    if token.is_empty() {
+        return Err("ERROR: GH_TOKEN is required.".to_string());
+    }
+    let raw = read_to_string(policy_path)
+        .map_err(|_| "ERROR: review policy is unavailable.".to_string())?;
+    let policy: Value =
+        serde_json::from_str(&raw).map_err(|_| "ERROR: review policy is invalid.".to_string())?;
+    let (poll_seconds, wait_minutes) = queue_policy(&policy)?;
+    let deadline = Instant::now() + Duration::from_secs(wait_minutes * 60);
+    let initial = poll_seconds * 1000;
+    let mut last_owner = String::new();
+    let mut attempt = 0u64;
+    while Instant::now() < deadline && attempt < MAX_QUEUE_ATTEMPTS {
+        attempt += 1;
+        let response = github_json(&format!(
+            "repos/{repository}/actions/workflows/{workflow}/runs?per_page=100"
+        ))?;
+        let owner = active_run_owner(&response, run_id)?;
+        if owner.is_empty() || &owner == run_id {
+            println!("AI Review queue turn acquired: run={run_id}");
+            return Ok(());
+        }
+        if owner != last_owner {
+            eprintln!(
+                "AI Review queue waiting: run={run_id} owner={owner} (attempt {attempt}/{MAX_QUEUE_ATTEMPTS})"
+            );
+            last_owner = owner;
+        }
+        if attempt < MAX_QUEUE_ATTEMPTS && Instant::now() < deadline {
+            let fraction = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos() as f64
+                / 1_000_000_000.0;
+            std::thread::sleep(Duration::from_millis(backoff_millis(
+                attempt,
+                initial,
+                MAX_POLL_MILLIS,
+                fraction,
+            )));
+        }
+    }
+    Err(format!(
+        "ERROR: AI Review queue wait exceeded {wait_minutes} minute(s) attempts={attempt}."
+    ))
+}
+
+fn private_task_key_plan_command(args: &[String]) -> PolicyResult<()> {
+    if args.len() > 1 {
+        return Err(PolicyError::new(
+            "Usage: aw-engine private-task-key-plan [policy]",
+            64,
+        ));
+    }
+    let policy_path = args
+        .first()
+        .map(String::as_str)
+        .unwrap_or("policies/private-task-keys.json");
+    let repository = std::env::var("TASK_SOURCE_REPOSITORY").unwrap_or_default();
+    let project = std::env::var("PROJECT").unwrap_or_default();
+    let contents = read_to_string(policy_path).map_err(|_| {
+        PolicyError::new(
+            "Private transfer key enrollment is missing or invalid.",
+            77,
+        )
+    })?;
+    let plan = resolve_project_transfer_key_plan(&repository, &project, &contents)?;
+    let lines: Vec<String> = plan
+        .into_iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))?;
+    println!("Private transfer key identity verified against central project policy.");
+    Ok(())
+}
+
+fn install_ocr_command(args: &[String]) -> Result<(), (u8, String)> {
+    let [repository, version, asset, sha256, cache_dir] = args else {
+        return Err((
+            64,
+            "Usage: aw-engine install-ocr <repository> <version> <asset> <sha256> <cache-dir>"
+                .to_string(),
+        ));
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    install_ocr(
+        repository,
+        version,
+        asset,
+        sha256,
+        std::path::Path::new(cache_dir),
+        &home,
+        &CurlFetcher,
+        &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
+    )
+    .map_err(|error| {
+        let code = if matches!(
+            error.as_str(),
+            "ERROR: invalid OCR installer arguments."
+                | "ERROR: HOME is required."
+                | "ERROR: invalid OCR download timeout."
+        ) {
+            65
+        } else {
+            1
+        };
+        (code, error)
+    })
+}
+
+fn resolve_ocr_distribution_command(args: &[String]) -> PolicyResult<()> {
+    let policy_path = match args {
+        [policy] => policy,
+        _ => {
+            return Err(PolicyError::new(
+                "Usage: aw-engine resolve-ocr-distribution <policy>",
+                64,
+            ))
+        }
+    };
+    let policy = read_policy_file(policy_path, "OCR distribution policy is invalid.")?;
+    let home = std::env::var("HOME").unwrap_or_default();
+    let lines = resolve_ocr_distribution(&policy, &home)?;
+    append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))
+}
+
+fn pr_title_fingerprint_command(args: &[String]) -> PolicyResult<()> {
+    let title = args.join(" ");
+    if args.is_empty() || title.is_empty() {
+        return Err(PolicyError::new(
+            "Usage: aw-engine pr-title-fingerprint <title>",
+            64,
+        ));
+    }
+    let fingerprint = pr_title_fingerprint(&title);
+    append_github_output(&[format!("fingerprint={fingerprint}")])
+        .map_err(|error| PolicyError::new(error, 65))?;
+    println!("{fingerprint}");
+    Ok(())
+}
+
+fn ci_required_jobs_command(args: &[String]) -> PolicyResult<()> {
+    if args.len() != 5 {
+        return Err(PolicyError::new(
+            "Usage: aw-engine ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required>",
+            64,
+        ));
+    }
+    if !required_ci_jobs_passed(&args[0], &args[1], &args[2], &args[3], &args[4]) {
+        return Err(PolicyError::new(
+            "::error::Required central CI jobs are missing or not successful.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
+fn number_text(value: &Value) -> String {
+    let number = value.as_f64().unwrap_or(0.0);
+    if number.fract() == 0.0 {
+        format!("{}", number as i64)
+    } else {
+        number.to_string()
+    }
+}
+
+fn validate_pr_payload_command(args: &[String]) -> PolicyResult<()> {
+    let can_allow_dev = args.len() == 2
+        && matches!(args.get(1).map(String::as_str), Some("--central-ci" | "--pr-governance"));
+    if args.len() != 1 && !can_allow_dev {
+        return Err(PolicyError::new(
+            "Usage: aw-engine validate-pr-payload <payload-json> [--central-ci|--pr-governance]",
+            64,
+        ));
+    }
+    let value: Value = serde_json::from_str(args.first().map(String::as_str).unwrap_or(""))
+        .map_err(|_| {
+            PolicyError::new(
+                "::error::PR dispatch payload does not match contracts/pr-task.json.",
+                64,
+            )
+        })?;
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    validate_pr_payload(&value, &branch_policy, can_allow_dev, can_allow_dev)?;
+    let (_, grants) = repository_grants()?;
+    let repository = value
+        .get("repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    validate_policy_repository_capability(repository, &grants, "pr")?;
+    let target_branch = value
+        .get("target_branch")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or(branch_name_for_role(&branch_policy, "stable")?);
+    let target_role = branch_names(&branch_policy)?
+        .role_of(&target_branch)
+        .unwrap_or("unmanaged");
+    let mut lines = vec![
+        format!("repository={repository}"),
+        format!(
+            "pr_number={}",
+            number_text(value.get("pr_number").unwrap_or(&Value::Null))
+        ),
+        format!(
+            "request_id={}",
+            value.get("request_id").and_then(Value::as_str).unwrap_or("")
+        ),
+    ];
+    if can_allow_dev {
+        lines.push(format!("target_branch={target_branch}"));
+        lines.push(format!("target_role={target_role}"));
+    }
+    append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))?;
+    println!("PR dispatch payload validated.");
+    Ok(())
+}
+
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -1803,6 +3670,143 @@ fn run() -> ExitCode {
                     ExitCode::from(65)
                 }
             }
+        }
+        [command, args @ ..] if command == "resolve-branch-policy" => {
+            policy_exit(resolve_branch_policy_command(args))
+        }
+        [command, args @ ..] if command == "repository-policy" => {
+            policy_exit(repository_policy_command(args))
+        }
+        [command, args @ ..] if command == "resolve-github-api-scope" => {
+            policy_exit(resolve_github_api_scope_command(args))
+        }
+        [command, args @ ..] if command == "resolve-ocr-distribution" => {
+            policy_exit(resolve_ocr_distribution_command(args))
+        }
+        [command, args @ ..] if command == "install-ocr" => match install_ocr_command(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{error}");
+                ExitCode::from(code)
+            }
+        },
+        [command, args @ ..] if command == "run-ai-triage" => policy_exit(run_ai_triage(args)),
+        [command, args @ ..] if command == "run-ai-review" => policy_exit(run_ai_review(args)),
+        [command, args @ ..] if command == "apply-ai-triage" => {
+            policy_exit(apply_ai_triage_command(args))
+        }
+        [command, args @ ..] if command == "apply-review-models" => {
+            policy_exit(run_apply_review_models(args))
+        }
+        [command] if command == "bootstrap-status-signing" => {
+            policy_exit(run_bootstrap_signing())
+        }
+        [command] if command == "resolve-release-repositories" => {
+            policy_exit(resolve_release_repositories_command())
+        }
+        [command, path] if command == "normalize-release-sbom" => {
+            policy_exit(normalize_release_sbom(path))
+        }
+        [command, args @ ..] if command == "export-packaging-names" => {
+            policy_exit(export_packaging_names_command(args))
+        }
+        [command, args @ ..] if command == "task-ops-variable-handoff" => {
+            policy_exit(task_ops_variable_handoff_command(args))
+        }
+        [command] if command == "validate-repository-variables" => {
+            policy_exit(validate_repository_variables_command())
+        }
+        [command] if command == "resolve-dev-settings" => {
+            policy_exit(resolve_dev_settings_command())
+        }
+        [command, args @ ..] if command == "publish-pr-review" => {
+            policy_exit(publish_pr_review_command(args))
+        }
+        [command, args @ ..] if command == "wait-ci-evidence" => {
+            policy_exit(wait_ci_evidence_command(args))
+        }
+        [command] if command == "verify-next-governance" => {
+            policy_exit(verify_next_governance_command())
+        }
+        [command] if command == "verify-dev-governance" => {
+            policy_exit(verify_dev_governance_command())
+        }
+        [command, args @ ..] if command == "check-deploy-gap" => {
+            policy_exit(run_check_deploy_gap(args))
+        }
+        [command, args @ ..] if command == "check-status-owner" => {
+            policy_exit(check_status_owner_command(args))
+        }
+        [command, args @ ..] if command == "validate-ci-evidence" => {
+            policy_exit(validate_ci_evidence_command(args))
+        }
+        [command] if command == "enroll-organization-repositories" => {
+            enroll_organization_repositories_command()
+        }
+        [command, args @ ..] if command == "central-ci-enrollment" => {
+            central_ci_enrollment_command(args)
+        }
+        [command, args @ ..] if command == "central-secret-scan" => {
+            central_secret_scan_command(args)
+        }
+        [command] if command == "verify-deploy-credential-environment" => {
+            policy_exit(verify_deploy_credential_environment_command())
+        }
+        [command] if command == "merge-group-ci" => match merge_group_ci_command() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{error}");
+                ExitCode::from(code)
+            }
+        },
+        [command, args @ ..] if command == "resolve-ci-control-ref" => {
+            match resolve_ci_control_ref_command(args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    eprintln!("{error}");
+                    ExitCode::from(code)
+                }
+            }
+        }
+        [command, args @ ..] if command == "validate-ai-endpoint-access" => {
+            policy_exit(validate_ai_endpoint_access_command(args))
+        }
+        [command, args @ ..] if command == "central-ci-pr-scope" => {
+            central_ci_pr_scope_command(args)
+        }
+        [command, args @ ..] if command == "private-ci-plan" => {
+            policy_exit(private_ci_plan_command(args))
+        }
+        [command, args @ ..] if command == "pr-merge-preflight" => {
+            policy_exit(pr_merge_preflight_command(args))
+        }
+        [command, args @ ..] if command == "wait-review-turn" => match wait_review_turn_command(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(1)
+            }
+        },
+        [command, args @ ..] if command == "private-task-key-plan" => {
+            policy_exit(private_task_key_plan_command(args))
+        }
+        [command, args @ ..] if command == "native-ci-enrollment" => {
+            policy_exit(native_ci_enrollment_command(args))
+        }
+        [command, args @ ..] if command == "native-ref-enrollment" => {
+            policy_exit(native_ref_enrollment_command(args))
+        }
+        [command, args @ ..] if command == "dependency-lock-integrity" => {
+            policy_exit(dependency_lock_integrity_command(args))
+        }
+        [command, args @ ..] if command == "pr-title-fingerprint" => {
+            policy_exit(pr_title_fingerprint_command(args))
+        }
+        [command, args @ ..] if command == "ci-required-jobs" => {
+            policy_exit(ci_required_jobs_command(args))
+        }
+        [command, args @ ..] if command == "validate-pr-payload" => {
+            policy_exit(validate_pr_payload_command(args))
         }
         _ => {
             eprintln!("{USAGE}");

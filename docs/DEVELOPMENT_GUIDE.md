@@ -187,7 +187,7 @@ npm run preflight:business -- ../dsh-plugin full
 
 Security Gate 独立于 AI Review，至少阻止以下内容：新增的高置信度凭据、敏感密钥文件、`toJSON(secrets)`、`pull_request_target`、`permissions: write-all`，以及未固定到提交 SHA 的外部 action。
 
-控制逻辑优先使用 TypeScript 编写。Shell 只能作为简短的 Runner 胶水代码，或明确的外部引导边界。
+控制逻辑使用 Rust 编写，集中在 `rust-engine/`。Shell 只能作为简短的 Runner 胶水代码，或明确的外部引导边界。
 
 ## 8. 人工智能 与门禁
 

@@ -26,7 +26,6 @@ import {
 import { hasVerifiedDevWriteGuard } from "../scripts/dev-write-guard.ts";
 import { managedBranchWriteContext } from "../scripts/managed-branch-provenance.ts";
 import { hasValidStatusAttestation } from "../scripts/status-attestation.ts";
-import { waitForCentralStatus } from "../scripts/wait-ci-evidence.ts";
 import { resolveCiSuccessDescription } from "../scripts/write-commit-status.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
@@ -457,38 +456,6 @@ test("task source, release and deploy gates wait for central CI with one shared 
   }
 });
 
-test("the PR gate rejects a success status that no successful control run produced", async () => {
-  const ci = { status_context: "CI Evidence" };
-  const statusPath = `repos/fongap-labs/target/commits/${"a".repeat(40)}/status`;
-  const reader = (run: unknown) => ({
-    async get(path: string): Promise<unknown> {
-      return path === statusPath
-        ? attestFixtureStatuses(evidenceStatus(), "fongap-labs/target", "a".repeat(40))
-        : run;
-    },
-  });
-  await waitForCentralStatus(
-    "fongap-labs/target",
-    "a".repeat(40),
-    ci,
-    reader(controlRun()),
-    controlRepository,
-    5,
-    1
-  );
-  await assert.rejects(
-    waitForCentralStatus(
-      "fongap-labs/target",
-      "a".repeat(40),
-      ci,
-      reader(controlRun({ path: ".github/workflows/validate-ci.yml" })),
-      controlRepository,
-      5,
-      1
-    ),
-    /not produced by a successful Action Worker CI run/
-  );
-});
 
 test("every control workflow that attests a main write is trusted", () => {
   const workflowDir = ".github/workflows";
@@ -1167,81 +1134,6 @@ test("merge group CI evidence binds the queue ref, base and combined commit", ()
   }
 });
 
-test("dev CI wait verifies its own live snapshot and refuses a retargeted PR", async () => {
-  const scope = {
-    repository: targetRepository,
-    prNumber: 7,
-    targetBranch: developmentBranch,
-    baseSha: "b".repeat(40),
-    headSha: targetSha,
-    mergeSha: "c".repeat(40),
-  };
-  const prefix = `repos/${targetRepository}`;
-  const pull = {
-    state: "open",
-    head: { ref: "fix/example", sha: targetSha, repo: { full_name: targetRepository } },
-    base: { ref: developmentBranch, repo: { full_name: targetRepository } },
-  };
-  const responses = new Map<string, unknown>([
-    [`${prefix}/pulls/7`, pull],
-    [`${prefix}/branches/${developmentBranch}`, { commit: { sha: scope.baseSha } }],
-    [`${prefix}/git/ref/pull/7/merge`, { object: { sha: scope.mergeSha } }],
-    [
-      `${prefix}/git/commits/${scope.mergeSha}`,
-      { sha: scope.mergeSha, parents: [{ sha: scope.baseSha }, { sha: targetSha }] },
-    ],
-    [
-      `${prefix}/commits/${targetSha}/status`,
-      evidenceStatus({ context: "Dev CI Evidence", description: prCiScopeDescription(scope) }),
-    ],
-    [`repos/${controlRepository}/actions/runs/42`, controlRun()],
-  ]);
-  const reader = {
-    async get(path: string): Promise<unknown> {
-      assert.ok(responses.has(path), path);
-      return responses.get(path);
-    },
-  };
-  const wait = (branch: string, number: number | undefined = 7) =>
-    waitForCentralStatus(
-      targetRepository,
-      targetSha,
-      { status_context: "CI Evidence" },
-      reader,
-      controlRepository,
-      5,
-      1,
-      number,
-      branch
-    );
-  assert.deepEqual(
-    await readCurrentPrCiScope(reader, targetRepository, 7, targetSha, developmentBranch),
-    scope
-  );
-  await wait(developmentBranch);
-  await assert.rejects(wait(stableBranch), /obsolete CI wait/);
-  responses.set(`${prefix}/pulls/7`, { ...pull, base: { ...pull.base, ref: stableBranch } });
-  await assert.rejects(wait(developmentBranch), /obsolete CI wait/);
-  responses.set(`${prefix}/pulls/7`, {
-    ...pull,
-    head: { ...pull.head, repo: { full_name: "other/repo" } },
-  });
-  await assert.rejects(wait(developmentBranch), /obsolete CI wait/);
-  await assert.rejects(
-    waitForCentralStatus(
-      targetRepository,
-      targetSha,
-      {},
-      reader,
-      controlRepository,
-      5,
-      1,
-      undefined,
-      developmentBranch
-    ),
-    /explicit PR number/
-  );
-});
 
 test("publication reuses exact merged main queue evidence, not unmerged or mismatched evidence", async () => {
   const baseSha = "b".repeat(40);

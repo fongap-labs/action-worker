@@ -10,7 +10,7 @@ import type { JsonReader } from "./ci-evidence.ts";
 import { GithubReader, getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
-import { assertExistingCredentialEnvironment } from "./verify-deploy-credential-environment.ts";
+import { assertExistingCredentialEnvironment } from "./deploy-credential.ts";
 
 export type Readiness = { subject: string; ready: boolean; reason: string };
 

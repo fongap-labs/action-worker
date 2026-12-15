@@ -27,7 +27,7 @@ test("only enrolled private ref CI runs the source metadata verifier", () => {
   assert.deepEqual(native.permissions, {});
   assert.ok(native.steps?.some((step) => step.run?.includes("scripts/private-ref-gate.ts")));
   assert.ok(!native.steps?.some((step) => step.name?.includes("Checkout private target source")));
-  assert.ok(text.includes("node scripts/native-ref-enrollment.ts"));
+  assert.ok(text.includes("aw-engine\" native-ref-enrollment"));
   assert.ok(
     text.includes("native_private_ref: ${{ steps.native_ref.outputs.enabled || 'false' }}")
   );

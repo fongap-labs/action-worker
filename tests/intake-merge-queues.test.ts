@@ -6,7 +6,7 @@ import {
   mergeQueueDispatchPayload,
   scanMergeQueues,
 } from "../scripts/intake-merge-queues.ts";
-import { parseMergeGroupCiRequest } from "../scripts/merge-group-ci.ts";
+
 
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
@@ -75,11 +75,11 @@ test("merge queue intake dispatches a queued commit that has no central verdict"
   assert.deepEqual(dispatched, [
     { repository, targetBranch: "dev", prNumber: 638, headRef, headSha, baseSha },
   ]);
-  const request = parseMergeGroupCiRequest(mergeQueueDispatchPayload(dispatched[0]!));
-  assert.equal(request.targetBranch, "dev");
-  assert.equal(request.headRef, headRef);
-  assert.equal(request.baseSha, baseSha);
-  assert.equal(request.headSha, headSha);
+  const payload = mergeQueueDispatchPayload(dispatched[0]!);
+  assert.equal(payload.target_branch, "dev");
+  assert.equal(payload.head_ref, headRef);
+  assert.equal(payload.merge_group_base_sha, baseSha);
+  assert.equal(payload.head_sha, headSha);
 });
 
 test("merge queue intake leaves a queued commit with a merge gate verdict alone", async () => {

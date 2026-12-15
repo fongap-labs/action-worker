@@ -149,7 +149,7 @@ test("PR governance keeps advisory AI review outside the deterministic gate path
   assert.ok(governance.includes('AI_REVIEW_STATE: ""'));
   assert.ok(governance.includes("run: node scripts/auto-merge-pr.ts"));
   assert.ok(governance.includes("PR_STATUS_CONTEXT: validate-merge"));
-  assert.ok(governance.includes("node scripts/validate-ci-evidence.ts"));
+  assert.ok(governance.includes('aw-engine" validate-ci-evidence'));
   assert.ok(governance.includes("Enforce main write CI contract"));
   assert.ok(governance.includes("steps.base_plan.outputs.ci_required != 'true'"));
   assert.equal(governance.includes("CI not run: the governance plan does not require CI"), false);

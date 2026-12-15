@@ -44,7 +44,7 @@ test("private source security runs in caller context with read-only permissions"
 test("private source security uses shared scanners and never receives root secrets", async () => {
   const source = await readFile(".github/workflows/private-source-security.yml", "utf8");
   assert.match(source, /aw-engine" validate-security/);
-  assert.match(source, /node control\/scripts\/central-secret-scan\.ts/);
+  assert.match(source, /aw-engine" central-secret-scan/);
   assert.match(source, /TARGET_PRIVATE: "true"/);
   assert.match(source, /AW_GITLEAKS_MODE: enforce/);
   assert.doesNotMatch(source, /secrets\.|AW_APP_PRIVATE_KEY|permission-contents: write/);

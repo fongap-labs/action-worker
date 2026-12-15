@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { scopedReleaseRepositories } from "../scripts/resolve-release-repositories.ts";
 import { releaseTargetFromArtifact } from "../scripts/resolve-release-target.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
@@ -39,23 +38,6 @@ const policy = {
   "fongap-labs/target": ["release-target"],
   "fongap-labs/another": ["release-source", "release-target"],
 };
-
-test("release read token scope includes only managed sources, targets and control", () => {
-  assert.deepEqual(scopedReleaseRepositories(policy, "fongap-labs/action-worker"), [
-    "action-worker",
-    "another",
-    "source",
-    "target",
-  ]);
-  assert.throws(
-    () =>
-      scopedReleaseRepositories(
-        { ...policy, "other-owner/foreign": ["release-target"] },
-        "fongap-labs/action-worker"
-      ),
-    /Cross-owner access/
-  );
-});
 
 test("release publication target is resolved only from a validated artifact and policy", () => {
   assert.deepEqual(
