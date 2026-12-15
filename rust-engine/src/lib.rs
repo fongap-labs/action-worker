@@ -104,6 +104,8 @@ pub mod ci_decision;
 pub mod branch_ci;
 #[path = "incidents.rs"]
 pub mod incidents;
+#[path = "provenance.rs"]
+pub mod provenance;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]

@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::github::{GithubClient, GithubRead};
 use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::provenance::managed_branch_label;
 
 const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 const TRUSTED_AUTOMATION_LOGINS: [&str; 2] = ["fongap-action-worker[bot]", "fongap-bot[bot]"];
@@ -19,14 +20,6 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn number(value: &Value, key: &str) -> f64 {
     value.get(key).and_then(Value::as_f64).unwrap_or(0.0)
-}
-
-pub fn managed_branch_label(branch: &str, branch_policy: &Value) -> PolicyResult<&'static str> {
-    match branch_names(branch_policy)?.role_of(branch) {
-        Some("stable") => Ok("Main"),
-        Some("development") => Ok("Dev"),
-        _ => Err(PolicyError::new("Invalid managed branch.", 65)),
-    }
 }
 
 fn incident_prefix(branch: &str, branch_policy: &Value) -> PolicyResult<String> {
