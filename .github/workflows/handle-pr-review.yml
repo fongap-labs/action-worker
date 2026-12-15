@@ -114,9 +114,9 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.current == 'true'
     runs-on: ubuntu-24.04
-    # AI Gateway credentials are stored in the protected Action Worker admin-ops Environment.
+    # AI Gateway access keys are authoritative only in the protected ai-gateway-ops Environment.
     environment:
-      name: admin-ops
+      name: ai-gateway-ops
       deployment: false
     timeout-minutes: 180
     env:
