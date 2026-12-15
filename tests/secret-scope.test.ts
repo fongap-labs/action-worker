@@ -300,11 +300,16 @@ test("a policy cannot alias to a reserved, declared or repeated name", async () 
   }
 });
 
-test("AI Gateway production deploy ceiling contains only Cloudflare, center auth and Provider shards", async () => {
+test("AI Gateway production deploy ceiling contains only Cloudflare, center auth, access keys and Provider shards", async () => {
   const policyPath = "policies/deploy-secrets.json";
   const gateway = await readDeploySecretCeiling(policyPath, "fongap-labs/ai-gateway", "production");
   const hub = await readDeploySecretCeiling(policyPath, "fongap-labs/mcp-hub", "production");
   assert.deepEqual([...gateway].sort(), [
+    "AIG_ACCESS_KEY_AGENT",
+    "AIG_ACCESS_KEY_AIR",
+    "AIG_ACCESS_KEY_MAX",
+    "AIG_ACCESS_KEY_PRO",
+    "AIG_ACCESS_KEY_ULTRA",
     "AIG_GENERATION_AUTH_KEY",
     "AIG_INFERENCE_AUTH_KEY",
     "AIG_PERCEPTION_AUTH_KEY",
@@ -319,11 +324,6 @@ test("AI Gateway production deploy ceiling contains only Cloudflare, center auth
   ]);
   for (const name of [
     "AIG_TOKEN_ENCRYPTION_KEY",
-    "AIG_ACCESS_KEY_AIR",
-    "AIG_ACCESS_KEY_PRO",
-    "AIG_ACCESS_KEY_MAX",
-    "AIG_ACCESS_KEY_ULTRA",
-    "AIG_ACCESS_KEY_AGENT",
     "AIG_TIER1_CREDENTIALS_11",
   ]) {
     assert.equal(gateway.has(name), false, `${name} is not a production deployment secret`);
@@ -351,8 +351,7 @@ test("the central policies give each Cloudflare account its own qualified secret
     "fongap-labs/ai-gateway",
     "production"
   );
-  assert.equal(gateway.has("AIG_ACCESS_KEY_AGENT"), false);
-  assert.equal(gateway.has("AIG_DEPLOY_HEALTH_KEY"), false);
+  assert.equal(gateway.has("AIG_ACCESS_KEY_AGENT"), true, "Gateway access keys are deploy-scoped so a deploy overwrites Cloudflare");  assert.equal(gateway.has("AIG_DEPLOY_HEALTH_KEY"), false);
   assert.equal(
     deploy.has("AIG_DEPLOY_HEALTH_KEY"),
     false,

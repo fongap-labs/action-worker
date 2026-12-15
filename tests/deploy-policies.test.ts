@@ -101,6 +101,11 @@ test("the shipped deploy secret policy scopes Gateway credentials to approved va
     "the account ID is a Repository Variable injected through a deploy alias"
   );
   assert.deepEqual([...aiGateway].sort(), [
+    "AIG_ACCESS_KEY_AGENT",
+    "AIG_ACCESS_KEY_AIR",
+    "AIG_ACCESS_KEY_MAX",
+    "AIG_ACCESS_KEY_PRO",
+    "AIG_ACCESS_KEY_ULTRA",
     "AIG_GENERATION_AUTH_KEY",
     "AIG_INFERENCE_AUTH_KEY",
     "AIG_PERCEPTION_AUTH_KEY",
@@ -115,11 +120,6 @@ test("the shipped deploy secret policy scopes Gateway credentials to approved va
   ]);
   for (const runtimeSecret of [
     "AIG_TOKEN_ENCRYPTION_KEY",
-    "AIG_ACCESS_KEY_AIR",
-    "AIG_ACCESS_KEY_PRO",
-    "AIG_ACCESS_KEY_MAX",
-    "AIG_ACCESS_KEY_ULTRA",
-    "AIG_ACCESS_KEY_AGENT",
     "AIG_TIER1_CREDENTIALS_11",
   ]) {
     assert.equal(
