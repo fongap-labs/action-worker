@@ -5,6 +5,16 @@
       "repository": "fongap-labs/internal-vault",
       "path": ".github/workflows/private-ref-ci.yml",
       "sha256": "ee374c3b1dc25130062b53ca885944f06ef30bd327cb14a54ce85b8f4a374888"
+    },
+    {
+      "repository": "fongap-labs/app-source",
+      "path": ".github/workflows/private-ref-ci.yml",
+      "sha256": "ee374c3b1dc25130062b53ca885944f06ef30bd327cb14a54ce85b8f4a374888"
+    },
+    {
+      "repository": "fongap-labs/delta-suite",
+      "path": ".github/workflows/private-ref-ci.yml",
+      "sha256": "ee374c3b1dc25130062b53ca885944f06ef30bd327cb14a54ce85b8f4a374888"
     }
   ]
 }
