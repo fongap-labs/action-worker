@@ -108,6 +108,8 @@ pub mod beta;
 pub mod attestations;
 #[path = "business.rs"]
 pub mod business;
+#[path = "cron.rs"]
+pub mod cron;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
