@@ -251,17 +251,6 @@ export async function isApprovedPrivateCiBootstrap(
       !(await hasApprovedPrivateCiCaller(reader, repository, baseSha))
     )
       return false;
-    const previous = decodeGithubContent(baseCaller);
-    const previousPin = /private-source-ci\.yml@([a-f0-9]{40})/.exec(previous)?.[1];
-    if (
-      !previousPin ||
-      previous === template ||
-      previous !==
-        template
-          .replace(/private-source-ci\.yml@[a-f0-9]{40}/, "private-source-ci.yml@" + previousPin)
-          .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + previousPin)
-    )
-      return false;
   }
   const pull = await reader.get(`${root}/pulls/${prNumber}`);
   if (

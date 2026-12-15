@@ -553,6 +553,16 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   values.set(`${root}/contents/${caller}?ref=${headSha}`, file(caller, template));
   values.set(`${root}/pulls/${prNumber}`, pull);
   assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
+  // Upgrading from any already approved base caller to the current template is
+  // a single-file, one-commit change and must not require pin-shape equality.
+  values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, template));
+  values.set(`${root}/compare/${baseSha}...${headSha}`, {
+    ...compare,
+    files: [{ filename: caller, status: "modified" }],
+  });
+  assert.equal(await verify(), true);
+  values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
+  values.set(`${root}/compare/${baseSha}...${headSha}`, compare);
   for (const [path, invalid] of [
     [
       `${root}/compare/${baseSha}...${headSha}`,
