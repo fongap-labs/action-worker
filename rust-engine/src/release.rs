@@ -721,6 +721,61 @@ pub fn parse_release_build_manifest(
     })
 }
 
+pub const NPM_RELEASE_REPOSITORY: &str = "fongap-labs/plugins";
+
+/// Only stable DSH plugin releases publish npm packages before their formal
+/// tag. Beta/prerelease versions publish verified GitHub Release assets only.
+pub fn is_stable_npm_release(version: &str, is_prerelease: bool) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    !is_prerelease
+        && parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && (*part == "0" || !part.starts_with('0'))
+        })
+}
+
+pub fn select_pre_tag_npm_asset(
+    source_repository: &str,
+    target_repository: &str,
+    release_key: &str,
+    version: &str,
+    is_prerelease: bool,
+    assets: &[(String, String)],
+) -> PolicyResult<Option<(String, String)>> {
+    if target_repository != NPM_RELEASE_REPOSITORY {
+        return Ok(None);
+    }
+    if source_repository != NPM_RELEASE_REPOSITORY {
+        return Err(PolicyError::new(
+            "::error::npm release source must be fongap-labs/plugins.",
+            66,
+        ));
+    }
+    // Beta releases remain GitHub-only even if their assets contain an npm tarball.
+    if is_prerelease || version.contains('-') {
+        return Ok(None);
+    }
+    if !is_stable_npm_release(version, is_prerelease) {
+        return Err(PolicyError::new(
+            "::error::Stable npm release requires an X.Y.Z version.",
+            66,
+        ));
+    }
+    let tarballs: Vec<&(String, String)> = assets
+        .iter()
+        .filter(|(name, _)| name.ends_with(".tgz"))
+        .collect();
+    if tarballs.len() != 1 || tarballs[0].0 != format!("fongap-labs-{release_key}.tgz") {
+        return Err(PolicyError::new(
+            "::error::DSH plugin Release must contain exactly its named npm tarball.",
+            66,
+        ));
+    }
+    Ok(Some(tarballs[0].clone()))
+}
+
 pub fn pin_format(path: &str) -> PolicyResult<&'static str> {
     if path.ends_with(".json") {
         Ok("json")
@@ -1071,6 +1126,69 @@ mod tests {
         let mut empty_license = manifest;
         empty_license["license_expression"] = json!("");
         assert!(parse_release_build_manifest(&empty_license, &contract).is_err());
+    }
+
+    #[test]
+    fn npm_pre_tag_assets_are_scoped_to_stable_plugins() {
+        let asset = ("fongap-labs-delta.tgz".to_string(), "a".repeat(64));
+        assert!(is_stable_npm_release("1.2.3", false));
+        assert!(!is_stable_npm_release("1.2.3-beta.1", false));
+        assert!(!is_stable_npm_release("01.2.3", false));
+        assert!(!is_stable_npm_release("1.2", false));
+        assert_eq!(
+            select_pre_tag_npm_asset(
+                "fongap-labs/plugins",
+                "fongap-labs/plugins",
+                "delta",
+                "1.2.3",
+                false,
+                std::slice::from_ref(&asset)
+            )
+            .unwrap(),
+            Some(asset.clone())
+        );
+        assert_eq!(
+            select_pre_tag_npm_asset(
+                "fongap-labs/plugins",
+                "fongap-labs/other",
+                "delta",
+                "1.2.3",
+                false,
+                &[asset.clone()]
+            )
+            .unwrap(),
+            None
+        );
+        assert!(select_pre_tag_npm_asset(
+            "fongap-labs/other",
+            "fongap-labs/plugins",
+            "delta",
+            "1.2.3",
+            false,
+            &[]
+        )
+        .is_err());
+        assert_eq!(
+            select_pre_tag_npm_asset(
+                "fongap-labs/plugins",
+                "fongap-labs/plugins",
+                "delta",
+                "1.2.3-beta.1",
+                true,
+                &[asset.clone()]
+            )
+            .unwrap(),
+            None
+        );
+        assert!(select_pre_tag_npm_asset(
+            "fongap-labs/plugins",
+            "fongap-labs/plugins",
+            "delta",
+            "1.2.3",
+            false,
+            &[]
+        )
+        .is_err());
     }
 
     #[test]
