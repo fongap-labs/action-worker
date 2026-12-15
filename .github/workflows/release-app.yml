@@ -610,7 +610,8 @@ jobs:
           RELEASE_BUILD_ID: ${{ matrix.id }}
           RELEASE_OUTPUT_DIR: ${{ runner.temp }}/release-build
           RELEASE_VERIFICATION_REPORT: ${{ runner.temp }}/release-verification/${{ matrix.id }}.json
-        run: node scripts/verify-release-output.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-release-output
 
       - name: Upload verification record
         if: ${{ matrix.packaging != null }}

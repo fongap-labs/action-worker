@@ -148,6 +148,120 @@ pub fn resolve_packaging_names(
     ])
 }
 
+pub fn verify_release_output(
+    directory: &str,
+    target: &Value,
+    assets: &Value,
+    build_id: &str,
+    report_path: &str,
+    contract: &Value,
+) -> PolicyResult<()> {
+    let names = resolve_packaging_names(target, contract)?;
+    let root = std::path::absolute(directory).map_err(|_| {
+        PolicyError::new("Release packaging output declaration is invalid.", 65)
+    })?;
+    let asset = assets
+        .as_array()
+        .filter(|items| items.len() == 1)
+        .and_then(|items| items[0].as_str())
+        .filter(|name| {
+            let bytes = name.as_bytes();
+            !bytes.is_empty()
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes.iter().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+                })
+        });
+    let valid_build = !build_id.is_empty()
+        && build_id.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        });
+    let Some(name) = asset.filter(|_| valid_build) else {
+        return Err(PolicyError::new(
+            "Release packaging output declaration is invalid.",
+            65,
+        ));
+    };
+    if target.get("product").is_some_and(Value::is_string) {
+        let archive = names
+            .iter()
+            .find(|(key, _)| key == "archive")
+            .map(|(_, value)| value.as_str())
+            .unwrap_or("");
+        if archive != name {
+            return Err(PolicyError::new(
+                "Release asset name does not match central packaging rules.",
+                65,
+            ));
+        }
+    }
+    let path = root.join(name);
+    let relative = path
+        .strip_prefix(&root)
+        .map_err(|_| {
+            PolicyError::new(
+                "Release packaging asset must stay within its output directory.",
+                65,
+            )
+        })?;
+    if relative.as_os_str().is_empty() {
+        return Err(PolicyError::new(
+            "Release packaging asset must stay within its output directory.",
+            65,
+        ));
+    }
+    let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
+        PolicyError::new(format!("Release packaging asset is unavailable: {error}"), 1)
+    })?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(PolicyError::new(
+            "Release packaging asset must be a regular file.",
+            66,
+        ));
+    }
+    let names_value = Value::Object(
+        names
+            .iter()
+            .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+            .collect(),
+    );
+    let result = crate::asset_verify::verify_asset(target, &names_value, &path, "native", contract)
+        .map_err(|error| PolicyError::new(format!("::error::{error}"), 66))?;
+    if path.file_name().and_then(|name| name.to_str()) != Some(name) {
+        return Err(PolicyError::new(
+            "Release packaging asset path is invalid.",
+            65,
+        ));
+    }
+    let digest = crate::asset_verify::sha256_file(&path)
+        .map_err(|error| PolicyError::new(error.to_string(), 1))?;
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "build_id": build_id,
+        "target": target,
+        "asset_name": name,
+        "sha256": digest,
+        "status": "verified",
+        "mode": "native",
+        "signature": result.get("signature").cloned().unwrap_or(Value::Null)
+    });
+    let rendered = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
+    );
+    if let Some(parent) = std::path::Path::new(report_path).parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            PolicyError::new(format!("Release verification report is unavailable: {error}"), 1)
+        })?;
+    }
+    std::fs::write(report_path, rendered).map_err(|error| {
+        PolicyError::new(format!("Release verification report is unavailable: {error}"), 1)
+    })
+}
+
 pub fn packaging_name_environment(
     target: &Value,
     contract: &Value,
