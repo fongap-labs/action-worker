@@ -116,6 +116,8 @@ pub mod deploy_manifest;
 pub mod package_release;
 #[path = "release-version.rs"]
 pub mod release_version;
+#[path = "release-ingress.rs"]
+pub mod release_ingress;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]

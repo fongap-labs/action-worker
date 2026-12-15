@@ -120,7 +120,8 @@ jobs:
           RELEASE_REQUESTED_VERSION: ${{ inputs.requested_version }}
           RELEASE_PRODUCT: ${{ inputs.product }}
           RELEASE_SOURCE_BRANCH: ${{ inputs.source_branch }}
-        run: node scripts/resolve-release-build-ingress.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-build-ingress
 
       - name: Resolve release source status scope
         if: steps.ingress.outputs.source_role == 'stable'
