@@ -35,15 +35,15 @@ test("deployment history pruning rejects incomplete or malformed inventory", () 
   }
 });
 
-test("deployment backlog is automatically retried every thirty minutes without repeating daily maintenance", () => {
+test("deployment backlog is automatically retried on a low-frequency schedule without repeating daily maintenance", () => {
   const workflow = parse(readFileSync(".github/workflows/prune-stale-state.yml", "utf8")) as {
     on: { schedule: Array<{ cron: string }> };
     jobs: Record<string, { if?: string }>;
   };
-  assert.deepEqual(workflow.on.schedule, [{ cron: "31 5 * * *" }, { cron: "17,47 * * * *" }]);
+  assert.deepEqual(workflow.on.schedule, [{ cron: "31 5 * * *" }, { cron: "17 */6 * * *" }]);
   assert.match(
     workflow.jobs.deployments?.if ?? "",
-    /github\.event\.schedule == '17,47 \* \* \* \*'.*github\.ref_name == github\.event\.repository\.default_branch/
+    /github\.event\.schedule == '17 \*\/6 \* \* \*'.*github\.ref_name == github\.event\.repository\.default_branch/
   );
   for (const job of [workflow.jobs.branches, workflow.jobs.runs]) {
     assert.match(job?.if ?? "", /github\.event\.schedule == '31 5 \* \* \*'/);

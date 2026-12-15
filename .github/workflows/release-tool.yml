@@ -2,6 +2,7 @@ name: 自动 · 工具发布
 
 on:
   push:
+    branches: [main]
     paths:
       - ".github/workflows/release-tool.yml"
       - "scripts/sync-tool-release.ts"

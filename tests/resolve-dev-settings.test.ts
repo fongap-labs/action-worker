@@ -4,17 +4,20 @@ import { test } from "node:test";
 import { parse } from "yaml";
 
 
-test("audit continuation reuses settings workflow and never expands repository permissions", () => {
-  const workflow = readFileSync(".github/workflows/apply-repository-settings.yml", "utf8");
-  assert.match(workflow, /workflows: \["自动 · 总控调度"\]/);
-  assert.match(workflow, /github\.ref_name == github\.event\.repository\.default_branch/);
-  assert.match(workflow, /aw-engine" resolve-dev-settings/);
-  assert.match(workflow, /steps\.dev_settings\.outputs\.repositories/);
-  assert.match(workflow, /permission-statuses: read/);
-  assert.doesNotMatch(
-    workflow,
-    /permission-contents: write[^\n]*\n[^\n]*permission-statuses: write/
-  );
+test("settings reconciliation runs from policy changes or a low-frequency drift schedule without workflow loops", () => {
+  const source = readFileSync(".github/workflows/apply-repository-settings.yml", "utf8");
+  const workflow = parse(source) as {
+    on: {
+      push?: { branches?: string[]; paths?: string[] };
+      workflow_run?: unknown;
+      schedule?: { cron: string }[];
+    };
+  };
+  assert.deepEqual(workflow.on.push?.branches, ["main"]);
+  assert.equal(workflow.on.workflow_run, undefined);
+  assert.equal(workflow.on.schedule?.length, 1);
+  assert.doesNotMatch(source, /resolve-dev-settings/);
+  assert.doesNotMatch(source, /workflow_run/);
 });
 
 test("changed dev protection wakes the existing intake, while unchanged settings do not", () => {
@@ -36,6 +39,7 @@ test("changed dev protection wakes the existing intake, while unchanged settings
     intake.jobs["pull-requests"].if,
     /github\.ref_name == github\.event\.repository\.default_branch/
   );
+  assert.deepEqual(intake.on.push.branches, ["main"]);
 });
 
 test("the controller uses the same single settings writer as every managed repository", () => {

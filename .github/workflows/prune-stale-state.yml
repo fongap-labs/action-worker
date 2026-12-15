@@ -5,6 +5,7 @@ name: 自动 · 状态清理
 # Actions sidebar lists only workflows that exist.
 on:
   push:
+    branches: [main]
     paths:
       - .github/workflows/prune-stale-state.yml
       - scripts/prune-stale-branches.ts
@@ -12,9 +13,8 @@ on:
       - scripts/prune-nonproduction-deployments.ts
   schedule:
     - cron: "31 5 * * *"
-    # Run Deployment history pruning every 30 minutes, independently of daily maintenance.
-    # The batch size is reduced to keep GITHUB_TOKEN requests within the hourly budget.
-    - cron: "17,47 * * * *"
+    # Run Deployment history pruning independently of daily maintenance.
+    - cron: "17 */6 * * *"
 
 permissions:
   contents: read
@@ -104,8 +104,8 @@ jobs:
 
   deployments:
     name: Prune non-production Deployment history
-    # Every half-hour schedule prunes a bounded batch; push events never prune history.
-    if: (github.event_name == 'schedule' && github.event.schedule == '17,47 * * * *') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
+    # Every scheduled batch prunes bounded history; push events never prune history.
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

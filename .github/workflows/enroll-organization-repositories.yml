@@ -3,6 +3,7 @@ name: 自动 · 组织仓库接入
 # One automatic enrollment path. GitHub native PR Ruleset remains the merge authority.
 on:
   push:
+    branches: [main]
     paths:
       - policies/repository-access.json
       - templates/bridge/notify-action-worker.yml
@@ -16,7 +17,7 @@ on:
     types: [completed]
     branches: [automation/organization-onboarding]
   schedule:
-    - cron: "11,41 * * * *"
+    - cron: "11 */6 * * *"
 
 permissions:
   contents: read

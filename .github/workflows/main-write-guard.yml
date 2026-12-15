@@ -5,6 +5,7 @@ name: 自动 · 主分支审计
 # and by the Central CI follow-up, both through scripts/audit-main-writes.ts.
 on:
   push:
+    branches: [main]
 
 permissions:
   contents: read
