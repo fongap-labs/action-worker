@@ -1220,6 +1220,165 @@ pub fn verify_oci(path: &Path, target: &Value, contract: &Value) -> Result<(), S
     Ok(())
 }
 
+fn run_tool_output(arguments: &[&str]) -> Result<Vec<u8>, String> {
+    let output = std::process::Command::new(arguments[0])
+        .args(&arguments[1..])
+        .output()
+        .map_err(|_| {
+            format!(
+                "Required packaging verification tool failed: {}.",
+                arguments[0]
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "Required packaging verification tool rejected the asset: {}.",
+            arguments[0]
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn read_tar_stream(arguments: &[&str]) -> Result<ArchiveListing, String> {
+    let mut child = std::process::Command::new(arguments[0])
+        .args(&arguments[1..])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            format!(
+                "Required package inspection tool is unavailable: {}.",
+                arguments[0]
+            )
+        })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Package data member is unreadable.".to_string())?;
+    let mut archive = tar::Archive::new(stdout);
+    let entries_result = (|| {
+        let iterator = archive
+            .entries()
+            .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+        let mut entries = Vec::new();
+        let mut links = BTreeMap::new();
+        let mut total: u64 = 0;
+        for entry in iterator {
+            let mut entry = entry
+                .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+            let kind = match entry.header().entry_type() {
+                tar::EntryType::Regular | tar::EntryType::Continuous => "file",
+                tar::EntryType::Directory => "directory",
+                tar::EntryType::Symlink => "symlink",
+                tar::EntryType::Link => "hardlink",
+                _ => "special",
+            };
+            let path = entry
+                .path()
+                .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?
+                .to_string_lossy()
+                .to_string();
+            if kind == "directory" && (path == "." || path == "./") {
+                continue;
+            }
+            let name = if kind == "directory" && !path.ends_with('/') {
+                format!("{path}/")
+            } else {
+                path
+            };
+            let size = entry
+                .header()
+                .size()
+                .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+            let mode = entry.header().mode().unwrap_or(0);
+            entries.push(ArchiveEntry {
+                name: name.clone(),
+                kind: kind.to_string(),
+                size,
+                mode,
+            });
+            if matches!(kind, "symlink" | "hardlink") {
+                let target = entry
+                    .link_name()
+                    .ok()
+                    .flatten()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                links.insert(safe_member_name(&name)?, (kind.to_string(), target));
+            }
+            if kind == "file" {
+                let copied = std::io::copy(&mut entry, &mut std::io::sink())
+                    .map_err(|_| "Package data member is unreadable.".to_string())?;
+                total = total.saturating_add(copied);
+                if total > MAX_EXPANDED_BYTES {
+                    return Err("Package data exceeds the safety limit.".to_string());
+                }
+            }
+        }
+        validate_entries(&entries, &links)?;
+        Ok((entries, total))
+    })();
+    let status = child
+        .wait()
+        .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+    if !status.success() {
+        return Err("Native package metadata is corrupt.".to_string());
+    }
+    let (entries, _) = entries_result?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| {
+            safe_member_name(&entry.name)
+                .ok()
+                .map(|name| (name, (entry.kind, entry.size, entry.mode)))
+        })
+        .collect())
+}
+
+pub fn verify_deb(path: &Path, target: &Value, contract: &Value) -> Result<(), String> {
+    if std::process::Command::new("dpkg-deb")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return Err("dpkg-deb is required to verify DEB packages.".to_string());
+    }
+    let path_text = path.to_string_lossy().to_string();
+    let package_name = String::from_utf8_lossy(&run_tool_output(&[
+        "dpkg-deb", "--field", &path_text, "Package",
+    ])?)
+    .trim()
+    .to_string();
+    let version = String::from_utf8_lossy(&run_tool_output(&[
+        "dpkg-deb", "--field", &path_text, "Version",
+    ])?)
+    .trim()
+    .to_string();
+    if package_name.is_empty() || version.is_empty() {
+        return Err("DEB package name or version is missing.".to_string());
+    }
+    let architecture = String::from_utf8_lossy(&run_tool_output(&[
+        "dpkg-deb", "--field", &path_text, "Architecture",
+    ])?)
+    .trim()
+    .to_string();
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let mut expected: BTreeSet<String> = native_architecture(contract, "deb", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    expected.insert("all".to_string());
+    if !expected.contains(&architecture) {
+        return Err("DEB architecture does not match the target.".to_string());
+    }
+    let control = read_tar_stream(&["dpkg-deb", "--ctrl-tarfile", &path_text])?;
+    if control.get("control").map(|entry| entry.0.as_str()) != Some("file") {
+        return Err("DEB control archive is missing its control file.".to_string());
+    }
+    read_tar_stream(&["dpkg-deb", "--fsys-tarfile", &path_text])?;
+    run_tool(&["dpkg-deb", "--info", &path_text])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
