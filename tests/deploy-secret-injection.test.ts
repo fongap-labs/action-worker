@@ -95,6 +95,11 @@ test("shipped product ceilings remain isolated and use Cloudflare deployment cre
   const policyPath = "policies/deploy-secrets.json";
   const ai = await readDeploySecretCeiling(policyPath, "fongap-labs/ai-gateway", "production");
   assert.deepEqual([...ai].sort(), [
+    "AIG_ACCESS_KEY_AGENT",
+    "AIG_ACCESS_KEY_AIR",
+    "AIG_ACCESS_KEY_MAX",
+    "AIG_ACCESS_KEY_PRO",
+    "AIG_ACCESS_KEY_ULTRA",
     "AIG_GENERATION_AUTH_KEY",
     "AIG_INFERENCE_AUTH_KEY",
     "AIG_PERCEPTION_AUTH_KEY",

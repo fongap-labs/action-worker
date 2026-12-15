@@ -114,7 +114,7 @@ gh workflow run ai-gateway-ops.yml \
    - `AIG_GENERATION_AUTH_KEY`
    - `AIG_ACCESS_KEY_AIR`、`AIG_ACCESS_KEY_PRO`、`AIG_ACCESS_KEY_MAX`、`AIG_ACCESS_KEY_ULTRA`、`AIG_ACCESS_KEY_AGENT`
    - `AIG_TIER1_CREDENTIALS_XX`、`AIG_TIER2_CREDENTIALS_XX`
-7. 保留独立的 `AIG_DEPLOY_HEALTH_KEY`，并确认 Action Worker `production` 与 Cloudflare Worker 中的值完全一致；所有 `AIG_ACCESS_KEY_<GROUP>` 均只保留在 Cloudflare Worker Secrets。
+7. 保留独立的 `AIG_DEPLOY_HEALTH_KEY`，并确认 Action Worker `production` 与 Cloudflare Worker 中的值完全一致；`AIG_ACCESS_KEY_<GROUP>` 的值由 `ai-gateway-ops` 持有，并在每次部署时以同名覆盖 Cloudflare Worker Secrets。
 8. 确认 `production` 只保留部署所需 Cloudflare 凭据与健康检查凭据后，经独立生产批准手动触发一次 AI Gateway 部署，确认中央策略、远端密钥盘点和精确 SHA 健康检查全部通过。
 
 ## 单项运行时密钥更新
