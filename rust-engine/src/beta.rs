@@ -1,7 +1,7 @@
 //! Shared immutable Beta source proof. Channel-specific authorization remains
 //! with each caller.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::ci_evidence::GateContract;
 use crate::github::GithubRead;
@@ -161,6 +161,183 @@ pub fn verify_current_beta_source(
         ));
     }
     assert_current()
+}
+
+/// GitHub App contents permissions are repository-wide. Non-Beta tags require
+/// live protection.
+pub fn protects_formal_tags(value: &Value) -> bool {
+    let conditions = value.get("conditions").unwrap_or(&Value::Null);
+    let ref_name = conditions.get("ref_name").unwrap_or(&Value::Null);
+    let include = ref_name.get("include").cloned().unwrap_or(Value::Null);
+    let exclude = ref_name.get("exclude").cloned().unwrap_or(Value::Null);
+    let bypass = value.get("bypass_actors").and_then(Value::as_array);
+    if !value.is_object()
+        || value.get("target").and_then(Value::as_str) != Some("tag")
+        || value.get("enforcement").and_then(Value::as_str) != Some("active")
+        || !conditions.is_object()
+        || !ref_name.is_object()
+        || include != json!(["refs/tags/**"])
+        || exclude != json!(["refs/tags/*-v*-beta.*"])
+        || !value.get("rules").is_some_and(Value::is_array)
+        || bypass.map(Vec::len) != Some(1)
+    {
+        return false;
+    }
+    let empty = Vec::new();
+    let actor = &bypass.unwrap_or(&empty)[0];
+    if actor.get("actor_type").and_then(Value::as_str) != Some("Integration")
+        || actor.get("actor_id").and_then(Value::as_i64) != Some(5_609_149)
+        || actor.get("bypass_mode").and_then(Value::as_str) != Some("always")
+    {
+        return false;
+    }
+    let types: Vec<&str> = value
+        .get("rules")
+        .and_then(Value::as_array)
+        .map(|rules| {
+            rules
+                .iter()
+                .filter_map(|rule| rule.get("type").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    ["creation", "update", "deletion"]
+        .iter()
+        .all(|required| types.contains(required))
+}
+
+pub fn assert_beta_producer(
+    request: &Value,
+    run: &Value,
+    control_repository: &str,
+    branch_policy: &Value,
+) -> PolicyResult<()> {
+    let names = branch_names(branch_policy)?;
+    let source_branch = request.get("source_branch").and_then(Value::as_str);
+    let artifact_repository = request
+        .get("artifact_repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let source_repository = request
+        .get("source_repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let artifact_run_id = request.get("artifact_run_id").and_then(Value::as_u64);
+    let request_id = request.get("request_id").and_then(Value::as_str).unwrap_or("");
+    let run_id = run.get("id").and_then(Value::as_u64);
+    let run_attempt = run.get("run_attempt").and_then(Value::as_u64);
+    if source_branch.is_none_or(|branch| names.role_of(branch) != Some("beta"))
+        || artifact_repository != control_repository
+        || source_repository == control_repository
+        || !run.is_object()
+        || run
+            .get("repository")
+            .and_then(|repository| repository.get("full_name"))
+            .and_then(Value::as_str)
+            != Some(control_repository)
+        || run_id.is_none()
+        || run_id != artifact_run_id
+        || run.get("path").and_then(Value::as_str) != Some(".github/workflows/release-app.yml")
+        || run.get("event").and_then(Value::as_str) != Some("workflow_dispatch")
+        || run.get("head_branch").and_then(Value::as_str) != Some(names.stable.as_str())
+        || run.get("status").and_then(Value::as_str) != Some("completed")
+        || run.get("conclusion").and_then(Value::as_str) != Some("success")
+        || run_attempt.is_none()
+        || request_id
+            != format!(
+                "release-build-{}-{}",
+                run_id.unwrap_or(0),
+                run_attempt.unwrap_or(0)
+            )
+    {
+        return Err(PolicyError::new(
+            "Beta publication requires the exact successful central beta build.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
+/// Read the same live rule for preparation diagnostics and actual publication.
+pub fn assert_formal_tag_protection(reader: &dyn GithubRead, repository: &str) -> PolicyResult<()> {
+    let listing = reader
+        .get(&format!(
+            "repos/{repository}/rulesets?includes_parents=false&per_page=100"
+        ))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let rules: Vec<&Value> = listing
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|rule| rule.get("name").and_then(Value::as_str) == Some("Protect Formal Tags"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let id = rules
+        .first()
+        .and_then(|rule| rule.get("id"))
+        .and_then(Value::as_u64);
+    if rules.len() != 1 || id.is_none() || !rules[0].is_object() {
+        return Err(PolicyError::new(
+            "Beta publication requires live formal tag protection.",
+            75,
+        ));
+    }
+    let detail = reader
+        .get(&format!(
+            "repos/{repository}/rulesets/{}?includes_parents=false",
+            id.unwrap_or(0)
+        ))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    if !protects_formal_tags(&detail) {
+        return Err(PolicyError::new(
+            "Beta publication requires live formal tag protection.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn verify_beta_release_source(
+    reader: &dyn GithubRead,
+    repository: &str,
+    sha: &str,
+    control_repository: &str,
+    policy: &Value,
+    repository_policy: &Value,
+    target_repository: &str,
+    branch_policy: &Value,
+    contract: &GateContract,
+    authority: &StatusAuthority,
+) -> PolicyResult<()> {
+    if !beta_release_enabled(
+        policy,
+        repository,
+        repository_policy,
+        control_repository,
+        target_repository,
+    )? {
+        return Err(PolicyError::new(
+            "Beta publication is disabled for this repository.",
+            75,
+        ));
+    }
+    let branch = branch_names(branch_policy)?.beta;
+    let check_channel = || assert_formal_tag_protection(reader, target_repository);
+    verify_current_beta_source(
+        reader,
+        repository,
+        sha,
+        control_repository,
+        Some(&check_channel),
+        true,
+        &branch,
+        contract,
+        branch_policy,
+        authority,
+    )
 }
 
 #[cfg(test)]
