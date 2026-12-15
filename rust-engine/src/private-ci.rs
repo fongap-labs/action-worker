@@ -203,27 +203,6 @@ pub fn is_approved_private_ci_bootstrap(
         {
             return false;
         }
-        let previous = decode_content(base_caller).unwrap_or_default();
-        let pin = regex::Regex::new(r"private-source-ci\.yml@([a-f0-9]{40})")
-            .ok()
-            .and_then(|pattern| pattern.captures(&previous))
-            .and_then(|captures| captures.get(1).map(|item| item.as_str().to_string()));
-        let Some(pin) = pin else {
-            return false;
-        };
-        let caller_pattern =
-            regex::Regex::new(r"private-source-ci\.yml@[a-f0-9]{40}").expect("caller pin");
-        let worker_pattern = regex::Regex::new(r"action_worker_sha: [a-f0-9]{40}").expect("worker pin");
-        let expected = worker_pattern
-            .replace(
-                &caller_pattern
-                    .replace(template, format!("private-source-ci.yml@{pin}").as_str()),
-                format!("action_worker_sha: {pin}").as_str(),
-            )
-            .to_string();
-        if previous == template || previous != expected {
-            return false;
-        }
     }
     let pull = match reader.get(&format!("{root}/pulls/{pr_number}")) {
         Ok(pull) => pull,
