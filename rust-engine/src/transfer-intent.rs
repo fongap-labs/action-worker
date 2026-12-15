@@ -904,6 +904,25 @@ pub enum TransferReadPlan {
 }
 
 impl TransferReadPlan {
+    pub fn description(&self, branch_policy: &Value) -> PolicyResult<String> {
+        match self {
+            TransferReadPlan::Direct { scope, .. } => {
+                crate::ci_scope::pr_ci_scope_description(scope, branch_policy)
+            }
+            TransferReadPlan::Staged { intent, .. } | TransferReadPlan::Noop { intent, .. } => {
+                transfer_intent_description(intent, branch_policy)
+            }
+        }
+    }
+
+    pub fn mode(&self) -> &str {
+        match self {
+            TransferReadPlan::Direct { .. } => "direct",
+            TransferReadPlan::Staged { .. } => "staged",
+            TransferReadPlan::Noop { .. } => "noop",
+        }
+    }
+
     pub fn title(&self) -> &str {
         match self {
             TransferReadPlan::Direct { title, .. }
