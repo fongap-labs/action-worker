@@ -295,7 +295,7 @@ pub fn validate_release(
 }
 
 pub const RELEASE_VERSION_PATTERN: &str =
-    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$";
+    r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-beta\.[1-9][0-9]*)?$";
 
 /// The application version is supplied only by the release request. It is
 /// never read from, compared with or constrained by the source repository.
@@ -383,7 +383,7 @@ pub fn parse_release_build_request(
         branch_policy,
         &branch,
         requested_version,
-        role == Some("development") || role == Some("beta"),
+        requested_version.contains("-beta."),
     )?;
     Ok(ReleaseBuildRequest {
         request_id: request_id.to_string(),
@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(parsed.branch, "main");
         assert_eq!(normalize_release_version("v1.2.3").unwrap(), "1.2.3");
         assert_eq!(normalize_release_version("1.2.3-beta.2").unwrap(), "1.2.3-beta.2");
-        for invalid in ["1.2", "1.2.3-rc.1", "1.2.3-beta.0", "v"] {
+        for invalid in ["1.2", "1.2.3-rc.1", "1.2.3-beta.0", "01.2.3", "1.02.3", "1.2.03", "v"] {
             assert_eq!(normalize_release_version(invalid).unwrap_err().code, 64);
         }
         let mut extra = request.clone();

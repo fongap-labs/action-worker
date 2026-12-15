@@ -160,17 +160,11 @@ export function isVerifiedCommit(commit: unknown): boolean {
   return isJsonRecord(verification) && verification.verified === true;
 }
 
-export function selectStableRelease(value: unknown): Record<string, unknown> {
-  for (const release of getJsonArray(value)) {
-    if (!isJsonRecord(release) || release.draft === true || release.prerelease === true) {
-      continue;
-    }
-    const tag = getJsonString(release, "tag_name");
-    if (/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag)) {
-      return release;
-    }
+export function toolVersionArgument(value: string | undefined): string {
+  if (!value || !/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(value)) {
+    throw new CliError("A complete stable version is required for tool publication.", 64);
   }
-  throw new CliError("No stable upstream release was found.", 66);
+  return value.slice(1);
 }
 
 export function checksumForAsset(text: string, asset: string): string {
@@ -232,6 +226,7 @@ export function mirrorChangelogEntries(upstream: string): string[] {
 }
 
 type UrlSyncInput = {
+  version: string;
   reader: GithubReader;
   controlToken: string;
   entry: unknown;
@@ -253,6 +248,9 @@ async function syncUrlRelease(input: UrlSyncInput): Promise<void> {
     await repositoryJson(reader, distributionRepository, input.metadataPath, sourceSha)
   );
   const version = metadata.upstream_version;
+  if (version !== input.version) {
+    throw new CliError("Requested version differs from the pinned upstream version.", 65);
+  }
   const targetTag = `${metadata.release_key}-v${version}`;
   const artifactName = `${metadata.release_key}-release`;
   const sourceOutputs = [
@@ -347,6 +345,7 @@ async function main(): Promise<void> {
     throw new CliError("Usage: sync-tool-release.ts <review-policy> <artifact-dir> <tool-key>", 64);
   }
   const toolKey = toolKeyArgument(process.argv[4]);
+  const requestedVersion = toolVersionArgument(process.argv[5]);
 
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
   const statusToken = requireStatusToken();
@@ -434,6 +433,7 @@ async function main(): Promise<void> {
   const distribution = getJsonString(entry, "distribution");
   if (distribution === "url") {
     await syncUrlRelease({
+      version: requestedVersion,
       reader,
       controlToken,
       entry,
@@ -457,8 +457,13 @@ async function main(): Promise<void> {
     throw new CliError("Tool catalog and metadata source repositories disagree.", 65);
   }
 
-  const releases = await reader.get(`repos/${metadata.source_repository}/releases?per_page=30`);
-  const release = selectStableRelease(releases);
+  const release = await reader.get(
+    `repos/${metadata.source_repository}/releases/tags/v${requestedVersion}`
+  );
+  if (!isJsonRecord(release) || release.draft === true || release.prerelease === true ||
+      getJsonString(release, "tag_name") !== `v${requestedVersion}`) {
+    throw new CliError("The requested stable upstream release is unavailable.", 66);
+  }
   const upstreamTag = getJsonString(release, "tag_name");
   const version = upstreamTag.slice(1);
   const targetTag = `${metadata.release_key}-v${version}`;

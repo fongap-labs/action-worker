@@ -4038,7 +4038,7 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
         &branch_policy,
         &branch,
         &request.requested_version,
-        matches!(role.as_deref(), Some("development" | "beta")),
+        request.requested_version.contains("-beta."),
     )?;
     if !matches!(role.as_deref(), Some("stable" | "beta")) {
         return Err(PolicyError::new(

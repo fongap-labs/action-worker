@@ -11,9 +11,6 @@ use crate::release::{
     normalize_release_version, parse_release_build_request, resolve_release_build_product,
     ReleaseBuildRequest,
 };
-use crate::release_version::{bump_for_changes, load_release_span, next_version, LoadReleaseSpanOptions};
-
-pub const PLUGINS_REPOSITORY: &str = "fongap-labs/plugins";
 
 pub fn source_repository_visibility(value: &Value) -> PolicyResult<bool> {
     value
@@ -22,32 +19,6 @@ pub fn source_repository_visibility(value: &Value) -> PolicyResult<bool> {
         .ok_or_else(|| {
             PolicyError::new("Release source repository visibility is unavailable.", 65)
         })
-}
-
-/// The shared plugins repository never derives release versions from commits,
-/// tags or source manifests. Only a human workflow_dispatch with an explicit
-/// version may initiate a release.
-pub fn enforce_plugins_manual_version(
-    repository: &str,
-    entered_version: &str,
-    event_name: &str,
-) -> PolicyResult<()> {
-    if repository != PLUGINS_REPOSITORY {
-        return Ok(());
-    }
-    if event_name != "workflow_dispatch" {
-        return Err(PolicyError::new(
-            "plugins repository releases require manual workflow_dispatch; automated release dispatch is disabled.",
-            65,
-        ));
-    }
-    if entered_version.trim().is_empty() {
-        return Err(PolicyError::new(
-            "plugins requested_version is required for manual releases; no automatic version calculation.",
-            65,
-        ));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +41,6 @@ pub fn resolve_manual_release_build(
     branch_policy: &Value,
     contract: &Value,
 ) -> PolicyResult<IngressResult> {
-    enforce_plugins_manual_version(repository, requested_version_raw, "workflow_dispatch")?;
     validate_repository_capability(repository, policy, "release-source")?;
     let repo = reader
         .get(&format!("repos/{repository}"))
@@ -102,14 +72,11 @@ pub fn resolve_manual_release_build(
             65,
         ));
     }
-    if !requested_version_raw.is_empty() {
-        assert_branch_release_version(
-            branch_policy,
-            source_branch,
-            &normalize_release_version(requested_version_raw)?,
-            is_beta_source,
-        )?;
+    if requested_version_raw.is_empty() {
+        return Err(PolicyError::new("An explicit release version is required.", 64));
     }
+    let requested_version = normalize_release_version(requested_version_raw)?;
+    assert_branch_release_version(branch_policy, source_branch, &requested_version, requested_version.contains("-beta."))?;
     let commit = reader
         .get(&format!("repos/{repository}/commits/{source_branch}"))
         .map_err(|error| PolicyError::new(error.message, 65))?;
@@ -118,11 +85,6 @@ pub fn resolve_manual_release_build(
         "manual:{}:{run_id}:{run_attempt}",
         repository.replace('/', "-")
     );
-    let requested_version = if requested_version_raw.is_empty() {
-        "0.0.0".to_string()
-    } else {
-        normalize_release_version(requested_version_raw)?
-    };
     let mut request = json!({
         "schema_version": "1",
         "request_id": request_id,
@@ -136,41 +98,8 @@ pub fn resolve_manual_release_build(
     if !product.is_empty() {
         request["product"] = json!(product);
     }
-    let product_resolution = resolve_release_build_product(reader, &{
-        // Product resolution reads only the manifest; the placeholder version is
-        // replaced before the request is parsed.
-        let provisional = parse_release_build_request(&request, branch_policy)?;
-        provisional
-    }, contract)?;
-    let manifest = product_resolution.manifest;
-    if requested_version_raw.is_empty() {
-        let span = load_release_span(
-            reader,
-            &LoadReleaseSpanOptions {
-                target_repository: &manifest.target_repository,
-                source_repository: repository,
-                source_sha,
-                default_branch,
-                release_key: &manifest.release_key,
-                root: manifest.root.as_deref().unwrap_or(""),
-                files_for_commit: None,
-            },
-        )?;
-        let bump = bump_for_changes(&span.changes)?.ok_or_else(|| {
-            let base = match &span.base_version {
-                Some(version) => format!("release {}-v{version}", manifest.release_key),
-                None => "the first release".to_string(),
-            };
-            PolicyError::new(
-                format!(
-                    "::error::No release-worthy Conventional Commits since {base}. Cut a change or enter an explicit requested_version."
-                ),
-                65,
-            )
-        })?;
-        request["requested_version"] =
-            json!(next_version(span.base_version.as_deref(), bump)?);
-    }
+    let parsed = parse_release_build_request(&request, branch_policy)?;
+    resolve_release_build_product(reader, &parsed, contract)?;
     Ok(IngressResult {
         request: parse_release_build_request(&request, branch_policy)?,
         request_json: request,
@@ -193,18 +122,13 @@ pub fn resolve_ingress(
             PolicyError::new("Release build dispatch payload must be valid JSON.", 64)
         })?;
         let request = parse_release_build_request(&payload, branch_policy)?;
-        enforce_plugins_manual_version(
-            &request.source_repository,
-            &request.requested_version,
-            &event_name,
-        )?;
         let names = branch_names(branch_policy)?;
         assert_stable_publication_branch(branch_policy, &names.stable)?;
         assert_branch_release_version(
             branch_policy,
             &names.stable,
             &request.requested_version,
-            false,
+            request.requested_version.contains("-beta."),
         )?;
         let repository = reader
             .get(&format!("repos/{}", request.source_repository))
@@ -268,11 +192,18 @@ mod tests {
     }
 
     #[test]
-    fn plugins_require_a_manual_explicit_version() {
-        assert!(enforce_plugins_manual_version(PLUGINS_REPOSITORY, "1.2.3", "workflow_dispatch").is_ok());
-        assert!(enforce_plugins_manual_version(PLUGINS_REPOSITORY, "1.2.3", "repository_dispatch").is_err());
-        assert!(enforce_plugins_manual_version(PLUGINS_REPOSITORY, "  ", "workflow_dispatch").is_err());
-        assert!(enforce_plugins_manual_version("fongap-labs/other", "", "repository_dispatch").is_ok());
+    fn release_ingress_requires_an_explicit_version() {
+        let repository = "fongap-labs/example";
+        let reader = Reader(BTreeMap::from([(
+            format!("repos/{repository}"),
+            json!({"private": false, "default_branch": "main"}),
+        )]));
+        let policy = json!({repository: ["release-source"]});
+        let error = resolve_manual_release_build(
+            repository, "", &policy, &reader, "1", "1", "", "main",
+            &branch_policy(), &json!({}),
+        ).unwrap_err();
+        assert_eq!(error.code, 64);
         assert_eq!(
             source_repository_visibility(&json!({"private": true})).unwrap(),
             true

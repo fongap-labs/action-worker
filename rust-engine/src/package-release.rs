@@ -201,7 +201,7 @@ pub fn run_package_release_build(
         branch_policy,
         &branch,
         &arguments.version,
-        role.as_deref() == Some("beta"),
+        arguments.version.contains("-beta."),
     )?;
     let manifest_text = std::fs::read_to_string(&arguments.manifest_path)
         .map_err(|error| PolicyError::new(error.to_string(), 1))?;
