@@ -449,6 +449,16 @@ pub fn resolve_repository_owner(repository: &str, owner_value: Option<&str>) -> 
     Ok(owner.to_string())
 }
 
+pub fn is_product_name(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
 pub fn assert_branch_release_version(
     branch_policy: &Value,
     branch: &str,

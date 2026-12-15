@@ -294,6 +294,109 @@ pub fn validate_release(
     Ok(())
 }
 
+pub const RELEASE_VERSION_PATTERN: &str =
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$";
+
+/// The application version is supplied only by the release request. It is
+/// never read from, compared with or constrained by the source repository.
+pub fn normalize_release_version(value: &str) -> PolicyResult<String> {
+    let version = value.strip_prefix('v').unwrap_or(value);
+    let pattern = regex::Regex::new(RELEASE_VERSION_PATTERN).expect("release version");
+    if !pattern.is_match(version) {
+        return Err(PolicyError::new(
+            format!(
+                "Requested release version must be X.Y.Z (formal) or X.Y.Z-beta.N (beta, N >= 1) such as 1.2.3 or 1.2.3-beta.1, with an optional leading v: got '{value}'."
+            ),
+            64,
+        ));
+    }
+    Ok(version.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseBuildRequest {
+    pub request_id: String,
+    pub source_repository: String,
+    pub source_sha: String,
+    pub requested_version: String,
+    pub source_branch: Option<String>,
+    pub branch: String,
+    pub product: Option<String>,
+    pub release_notes: Option<String>,
+}
+
+pub fn parse_release_build_request(
+    value: &Value,
+    branch_policy: &Value,
+) -> PolicyResult<ReleaseBuildRequest> {
+    let invalid = || PolicyError::new("Release build dispatch payload is invalid.", 64);
+    let object = value.as_object().ok_or_else(invalid)?;
+    let names = branch_names(branch_policy)?;
+    let branch = object
+        .get("source_branch")
+        .and_then(Value::as_str)
+        .unwrap_or(&names.stable)
+        .to_string();
+    let role = names.role_of(&branch);
+    if !exact_keys(
+        object,
+        &[
+            "request_id",
+            "requested_version",
+            "schema_version",
+            "source_repository",
+            "source_sha",
+        ],
+        &["product", "release_notes", "source_branch"],
+    ) || object.get("schema_version").and_then(Value::as_str) != Some("1")
+    {
+        return Err(invalid());
+    }
+    let request_id = text(value, "request_id");
+    let source_repository = text(value, "source_repository");
+    let source_sha = text(value, "source_sha");
+    let requested_version = text(value, "requested_version");
+    let version_pattern = regex::Regex::new(RELEASE_VERSION_PATTERN).expect("release version");
+    let source_branch_value = object.get("source_branch");
+    let product = object.get("product");
+    let release_notes = object.get("release_notes");
+    if request_id.is_empty()
+        || request_id.len() > 128
+        || !request_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+        || !crate::is_repository_name(source_repository)
+        || !crate::is_full_sha(source_sha)
+        || !version_pattern.is_match(requested_version.strip_prefix('v').unwrap_or(requested_version))
+        || source_branch_value.is_some_and(|v| v.as_str().is_none() || role.is_none())
+        || product.is_some_and(|v| {
+            v.as_str().is_none_or(|name| !crate::policy::is_product_name(name))
+        })
+        || release_notes.is_some_and(|v| v.as_str().is_none())
+        || release_notes
+            .and_then(Value::as_str)
+            .is_some_and(|notes| notes.len() > 20_000)
+    {
+        return Err(invalid());
+    }
+    assert_branch_release_version(
+        branch_policy,
+        &branch,
+        requested_version,
+        role == Some("development") || role == Some("beta"),
+    )?;
+    Ok(ReleaseBuildRequest {
+        request_id: request_id.to_string(),
+        source_repository: source_repository.to_string(),
+        source_sha: source_sha.to_string(),
+        requested_version: requested_version.to_string(),
+        source_branch: source_branch_value.and_then(Value::as_str).map(str::to_string),
+        branch,
+        product: product.and_then(Value::as_str).map(str::to_string),
+        release_notes: release_notes.and_then(Value::as_str).map(str::to_string),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +479,49 @@ mod tests {
                 .code,
             66
         );
+    }
+
+    #[test]
+    fn release_build_requests_are_normalized_and_channel_bound() {
+        let branch = branch_policy();
+        let request = json!({
+            "schema_version": "1",
+            "request_id": "release:1",
+            "source_repository": "fongap-labs/source",
+            "source_sha": "a".repeat(40),
+            "requested_version": "v1.2.3"
+        });
+        let parsed = parse_release_build_request(&request, &branch).unwrap();
+        assert_eq!(parsed.branch, "main");
+        assert_eq!(normalize_release_version("v1.2.3").unwrap(), "1.2.3");
+        assert_eq!(normalize_release_version("1.2.3-beta.2").unwrap(), "1.2.3-beta.2");
+        for invalid in ["1.2", "1.2.3-rc.1", "1.2.3-beta.0", "v"] {
+            assert_eq!(normalize_release_version(invalid).unwrap_err().code, 64);
+        }
+        let mut extra = request.clone();
+        extra["extra"] = json!(true);
+        for invalid in [extra, json!({"schema_version": "2"}), json!({})] {
+            assert!(parse_release_build_request(&invalid, &branch).is_err());
+        }
+        let mut development = request.clone();
+        development["source_branch"] = json!("dev");
+        assert_eq!(
+            parse_release_build_request(&development, &branch)
+                .unwrap_err()
+                .code,
+            65
+        );
+        development["requested_version"] = json!("1.2.3-beta.1");
+        // Only stable and beta publish releases; development stays rejected.
+        assert_eq!(
+            parse_release_build_request(&development, &branch)
+                .unwrap_err()
+                .code,
+            65
+        );
+        let mut bad_product = request;
+        bad_product["product"] = json!("-bad");
+        assert!(parse_release_build_request(&bad_product, &branch).is_err());
     }
 
     #[test]
