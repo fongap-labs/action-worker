@@ -1,10 +1,7 @@
 //! Branch transfer status contexts.
 
-<<<<<<< HEAD
 use std::collections::BTreeSet;
 
-=======
->>>>>>> origin/main
 use serde_json::Value;
 
 use crate::ci_evidence::{GateContract, VerifiedCiEvidenceOptions};
@@ -22,7 +19,6 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-<<<<<<< HEAD
 fn encode_component(value: &str) -> String {
     let mut output = String::new();
     for byte in value.bytes() {
@@ -35,8 +31,6 @@ fn encode_component(value: &str) -> String {
     output
 }
 
-=======
->>>>>>> origin/main
 fn is_sha(value: &str) -> bool {
     value.len() == 40
         && value
@@ -668,7 +662,6 @@ pub fn revoke_transfer_head_gate(
     ))
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferCleanupScope {
     pub head_sha: String,
@@ -984,16 +977,11 @@ pub fn parse_transfer_execution_environment(
     })
 }
 
-=======
->>>>>>> origin/main
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-<<<<<<< HEAD
     use std::collections::BTreeMap;
-=======
->>>>>>> origin/main
 
     fn policy() -> Value {
         json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
@@ -1096,7 +1084,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn transfer_pr_discovery_requires_exactly_one_candidate() {
         use crate::github::GithubError;
         struct Reader(BTreeMap<String, Value>);
@@ -1200,8 +1187,6 @@ mod tests {
     }
 
     #[test]
-=======
->>>>>>> origin/main
     fn a_foreign_gate_is_left_untouched() {
         use crate::github::GithubError;
         struct Reader;
