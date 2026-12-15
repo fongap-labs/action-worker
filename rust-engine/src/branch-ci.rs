@@ -283,7 +283,9 @@ pub fn resolve_branch_ci_ref_facts(
         .and_then(Value::as_str)
         .unwrap_or("");
     let base_sha = if is_sha(parent) { parent } else { requested_sha };
-    let mut should_run = true;
+    // Development evidence is only consumed with an explicit PR or merge-group
+    // scope. A branch push carries neither, so it never starts CI.
+    let mut should_run = role != "development";
     if role == "stable" {
         should_run = should_run_central_ci(
             reader,
@@ -384,6 +386,65 @@ mod tests {
         .unwrap();
         assert_eq!(facts.role, "unmanaged");
         assert!(!facts.should_run);
+    }
+
+    fn push_reader(branch: &str) -> FakeReader {
+        let repository = "fongap-labs/delta";
+        let sha = "a".repeat(40);
+        let parent = "b".repeat(40);
+        FakeReader(BTreeMap::from([
+            (
+                format!("repos/{repository}"),
+                json!({"full_name": repository, "private": false, "default_branch": "main"}),
+            ),
+            (
+                format!("repos/{repository}/branches/{branch}"),
+                json!({"name": branch, "commit": {"sha": sha}}),
+            ),
+            (
+                format!("repos/{repository}/commits/{sha}"),
+                json!({"sha": sha, "parents": [{"sha": parent}]}),
+            ),
+        ]))
+    }
+
+    #[test]
+    fn development_pushes_do_not_start_unpublishable_ci_but_beta_pushes_do() {
+        let policy = branch_policy();
+        let grants = json!({"fongap-labs/delta": ["dev"]});
+        let sha = "a".repeat(40);
+        let dev = resolve_branch_ci_ref_facts(
+            &push_reader("dev"),
+            "fongap-labs/delta",
+            &sha,
+            "dev",
+            &policy,
+            &grants,
+            &contract(),
+            &authority(),
+            false,
+            "fongap-labs/action-worker",
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(dev.role, "development");
+        assert!(!dev.should_run);
+        let beta = resolve_branch_ci_ref_facts(
+            &push_reader("next"),
+            "fongap-labs/delta",
+            &sha,
+            "next",
+            &policy,
+            &grants,
+            &contract(),
+            &authority(),
+            false,
+            "fongap-labs/action-worker",
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(beta.role, "beta");
+        assert!(beta.should_run);
     }
 
     #[test]
