@@ -648,6 +648,34 @@ pub fn revoke_transfer_head_gate(
     ))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferCleanupScope {
+    pub head_sha: String,
+    pub snapshot: String,
+    pub target_branch: String,
+}
+
+pub fn parse_transfer_cleanup_scope(
+    run_attempt: &str,
+    head_sha: &str,
+    snapshot: &str,
+    target_branch: &str,
+) -> PolicyResult<TransferCleanupScope> {
+    let valid_snapshot = snapshot.len() == "scope-v1=".len() + 43
+        && snapshot.starts_with("scope-v1=")
+        && snapshot["scope-v1=".len()..]
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+    if run_attempt != "1" || !is_sha(head_sha) || !valid_snapshot {
+        return Err(PolicyError::new("Invalid transfer cleanup scope.", 75));
+    }
+    Ok(TransferCleanupScope {
+        head_sha: head_sha.to_string(),
+        snapshot: snapshot.to_string(),
+        target_branch: target_branch.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,6 +779,26 @@ mod tests {
             .unwrap(),
             None,
         )
+    }
+
+    #[test]
+    fn cleanup_scope_requires_the_first_attempt_and_a_signed_snapshot() {
+        let head = "a".repeat(40);
+        let snapshot = format!("scope-v1={}", "A".repeat(43));
+        assert_eq!(
+            parse_transfer_cleanup_scope("1", &head, &snapshot, "main")
+                .unwrap()
+                .head_sha,
+            head
+        );
+        for (attempt, sha, value) in [
+            ("2", head.as_str(), snapshot.as_str()),
+            ("1", "main", snapshot.as_str()),
+            ("1", head.as_str(), "scope-v1=short"),
+            ("1", head.as_str(), "other"),
+        ] {
+            assert!(parse_transfer_cleanup_scope(attempt, sha, value, "main").is_err());
+        }
     }
 
     #[test]
