@@ -526,27 +526,15 @@ pub fn assert_branch_release_version(
 ) -> PolicyResult<()> {
     let names = branch_names(branch_policy)?;
     let normalized = version.strip_prefix('v').unwrap_or(version);
-    let digits = |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
-    let stable = {
-        let parts: Vec<&str> = normalized.split('.').collect();
-        (3..=4).contains(&parts.len()) && parts.iter().all(|part| digits(part))
-    };
-    let beta = {
-        let (base, prerelease) = normalized.split_once("-beta.").unwrap_or(("", ""));
-        let parts: Vec<&str> = base.split('.').collect();
-        (3..=4).contains(&parts.len())
-            && parts.iter().all(|part| digits(part))
-            && !prerelease.is_empty()
-            && !prerelease.starts_with('0')
-            && digits(prerelease)
-    };
-    if (branch == names.stable && !is_prerelease && stable)
-        || (branch == names.beta && is_prerelease && beta)
+    let pattern = regex::Regex::new(crate::release::RELEASE_VERSION_PATTERN).expect("release version");
+    if (branch == names.stable || branch == names.beta)
+        && pattern.is_match(normalized)
+        && normalized.contains("-beta.") == is_prerelease
     {
         return Ok(());
     }
     Err(PolicyError::new(
-        "Release channel mismatch: stable publishes formal versions; beta publishes prereleases after a change reaches the beta branch.",
+        "Release version or channel does not match the requested publication.",
         65,
     ))
 }
@@ -561,8 +549,6 @@ pub fn assert_branch_release_tag(
     tag: &str,
 ) -> PolicyResult<()> {
     assert_branch_release_version(branch_policy, branch, version, is_prerelease)?;
-    let names = branch_names(branch_policy)?;
-    let role = names.role_of(branch);
     let key_ok = !release_key.is_empty()
         && release_key.split('-').all(|part| {
             !part.is_empty()
@@ -570,7 +556,7 @@ pub fn assert_branch_release_tag(
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         });
-    let channel_ok = if role == Some("beta") {
+    let channel_ok = if is_prerelease {
         let (base, prerelease) = version.split_once("-beta.").unwrap_or(("", ""));
         let parts: Vec<&str> = base.split('.').collect();
         (3..=4).contains(&parts.len())
@@ -914,8 +900,9 @@ mod tests {
         assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "example-v1.2.3").is_ok());
         assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3-beta.1", true, "example-v1.2.3-beta.1").is_ok());
         assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "other-v1.2.3").is_err());
-        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3-beta.1", true, "example-v1.2.3-beta.1").is_err());
-        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3", false, "example-v1.2.3").is_err());
+        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3-beta.1", true, "example-v1.2.3-beta.1").is_ok());
+        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3", false, "example-v1.2.3").is_ok());
+        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3.4", false, "example-v1.2.3.4").is_err());
         assert!(assert_branch_release_tag(&policy, "main", "Example", "1.2.3", false, "Example-v1.2.3").is_err());
     }
 

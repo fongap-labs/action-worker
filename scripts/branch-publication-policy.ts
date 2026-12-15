@@ -213,9 +213,8 @@ export async function assertOrdinaryDevelopmentTarget(
   }
 }
 
-// The three-component build version and legacy four-component artifact version are both supported.
-const stableVersion = /^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?$/;
-const betaVersion = /^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?-beta\.[1-9][0-9]*$/;
+const stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+const betaVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$/;
 
 export function assertBranchReleaseVersion(
   branch: string,
@@ -223,10 +222,11 @@ export function assertBranchReleaseVersion(
   isPrerelease: boolean
 ): void {
   const normalized = version.replace(/^v/, "");
-  if (branchRoleOf(branch) === "stable" && !isPrerelease && stableVersion.test(normalized)) return;
-  if (branchRoleOf(branch) === "beta" && isPrerelease && betaVersion.test(normalized)) return;
+  const role = branchRoleOf(branch);
+  if ((role === "stable" || role === "beta") &&
+      (isPrerelease ? betaVersion : stableVersion).test(normalized)) return;
   throw new CliError(
-    "Release channel mismatch: stable publishes formal versions; beta publishes prereleases after a change reaches the beta branch.",
+    "Release version or channel does not match the requested publication.",
     65
   );
 }
@@ -240,11 +240,10 @@ export function assertBranchReleaseTag(
   tag: string
 ): void {
   assertBranchReleaseVersion(branch, version, isPrerelease);
-  const role = branchRoleOf(branch);
   if (
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(releaseKey) ||
     tag !== `${releaseKey}-v${version}` ||
-    !(role === "beta" ? betaVersion : stableVersion).test(version)
+    !(isPrerelease ? betaVersion : stableVersion).test(version)
   ) {
     throw new CliError("Release tag does not match the verified branch and version.", 65);
   }

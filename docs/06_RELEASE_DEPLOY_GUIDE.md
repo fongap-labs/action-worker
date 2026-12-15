@@ -8,9 +8,9 @@
 
 | 目的 | 工作流 | 手动输入 | 自动触发 |
 |------|--------|----------|----------|
-| 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository` (owner/name)、`requested_version` (正式版 `X.Y.Z`，可留空=自动计算正式版；开发分支 Beta 手动构建，发布需专项授权)、`product` (多产品时必填) | `run-release-build` 分发事件 |
+| 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository` (owner/name)、`requested_version` (必填完整版本)、`product` (多产品时必填) | `run-release-build` 分发事件 |
 | 补发已发布 Release 中的 npm 包 | `手动 · 补发 npm 包` (`release-npm.yml`) | `repository` (owner/name)、`tag` | `run-npm-republish` 分发事件 |
-| 发布上游镜像的第三方工具 | `自动 · 工具发布` (`release-tool.yml`) | 无 | 定时，每 6 小时 |
+| 发布上游镜像的第三方工具 | `手动 · 工具发布` (`release-tool.yml`) | 工具标识、完整稳定版本 | 无 |
 | 部署某个源提交 | `手动 · 部署服务` (`deploy-source-script.yml`) | `source_repository` (owner/name)、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
 
 > `手动 · 发布应用`、`手动 · 补发 npm 包`、`手动 · 部署服务`、`手动 · 派发任务` 有 Run workflow 按钮；其余工作流自动运行。
@@ -23,7 +23,7 @@
 
 1. 目标改动已通过 PR 合并进 `main`
 2. `source_repository` 写成 `owner/name`，且该仓库在 `AW_REPOSITORY_POLICY` 中具备对应能力（`release-source` / `deploy`）
-3. 发布时 `requested_version` 手动填写正式版如 `v1.2.3`。stable 分支禁止 Beta；development 与 beta 是同级角色，各自仅允许 `X.Y.Z-beta.N`。发布应用工作流支持手动选择已有 Beta 分支的可信提交，构建并上传独立 Beta 产物；要求可信 CI 及全部构建证明。只有中央 `policies/beta-release-targets.json` 明确授权的公开同仓库目标才会进入 Beta 发布，默认空名单。发布前必须核验实际 `Protect Formal Tags` 规则，独立配置 Beta 发布凭据，不得使用正式发布凭据；仅创建 Beta SHA 上的 GitHub 预发布，不设为 Latest、不发 npm、不部署。留空由 Action Worker 按上次正式版之后的 Conventional Commits 自动计算下一个正式版。
+3. 发布时必须手动填写完整版本号，例如 `v1.2.3` 或 `v1.2.3-beta.1`。当前分支与发布类型限制仍由中央策略校验。
 
 ---
 
@@ -34,9 +34,6 @@
 | `Invalid repository: x. Enter it as owner/name` | 只写仓库名 | 按提示写成 `owner/name` |
 | `Repository is not allowed for <能力>` | 仓库缺少能力 | 报错末尾列出具备该能力的仓库；需新增时修改 `AW_REPOSITORY_POLICY` |
 | `Requested release version must be X.Y.Z (formal) or X.Y.Z-beta.N` | 版本不是三段数字，或预发布后缀不是 `-beta.N`（N ≥ 1） | 改成 `v1.2.3` 或 `v1.2.3-beta.1` |
-| `No release-worthy Conventional Commits since <base>. Cut a change or enter an explicit requested_version.` | 自动模式下跨度内没有 feat/fix 等可发布提交 | 合并新改动的 PR 后重启，或显式填一个稳定版本 |
-| `Commit subjects are not Conventional Commits titles (CHANGELOG_CONVENTIONS.md §3): ...` | 自动模式跨度内混入未按规范书写的提交标题 | 修正提交信息（PR 标题即提交标题），或显式填稳定版本跳过自动计算 |
-| `The commit span holds N commits, more than ... accepts. Enter an explicit requested_version instead.` | 自动模式下，距上次正式版积累的提交太多（compare 截断 / 跨度上限 / 产品根过滤上限） | 显式填写正式版；填了版本就不会再读取提交跨度 |
 | `source_sha must be a full 40-character lowercase commit SHA` | SHA 格式错误 | 填完整 SHA，或留空部署当前 HEAD |
 | `default HEAD moved` / `must be the current default-branch HEAD` | 启动后默认分支有新提交 | 重新启动工作流 |
 | `Source SHA failed CI Evidence: central CI failed for ...` | 中央 CI 失败 | 打开报错链接查看失败 job，通过 PR 修复合并，等 CI 通过后重启 |
@@ -77,7 +74,7 @@ Manifest 的非空 `release_notes` 可以作为发布说明；否则从目标仓
 发布的最后一步是 GitHub `PATCH draft=false`：调用**发出之前**发生失败时，才可对确认为本次新建、尚未发布的草稿进行最佳努力清理；如果正式发布请求已发出但响应丢失、超时或失败，**不得自动删除可能已发布的 Release 或 tag**，应由授权维护者核对 Release 状态、tag SHA 与受管目标提交后决定恢复。成功完成资产校验不等于已发布成功。
 
 - 业务仓库保留构建/打包脚本，在 `.github/release.manifest.json`（单产品）或 `projects/<产品>/release.manifest.json`（多产品）声明构建目标、产物、`runner_profile`。
-- Manifest **不含版本**；版本来自发布请求，留空时由三类提交计算。具体产品仍须符合它自己的显式版本策略。
+- Manifest **不含版本**；版本由发布请求明确输入。缺少版本时不启动发布。
 - 项目构建脚本必填 `-Version` 参数，将版本写入构建产物并校验。
 
 ### 4.1 多产品发布

@@ -859,7 +859,7 @@ async function main(): Promise<void> {
         `repos/${targetRepository}/releases/${releaseId}`,
         "-F",
         "draft=false",
-        ...(isBeta ? ["-f", "make_latest=false"] : []),
+        ...(isBeta || isPrerelease ? ["-f", "make_latest=false"] : []),
       ],
       releaseWriteToken
     );
