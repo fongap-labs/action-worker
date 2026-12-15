@@ -116,7 +116,8 @@ jobs:
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           AGENT_DOMAIN: ${{ steps.payload.outputs.agent_domain }}
           OPERATION: ${{ steps.payload.outputs.operation }}
-        run: node scripts/validate-task-source.ts "$REPOSITORY" "$BOOTSTRAP_REF" "$TARGET_BRANCH"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-task-source "$REPOSITORY" "$BOOTSTRAP_REF" "$TARGET_BRANCH"
 
       - name: Preflight task Secret declarations and central ceiling
         env:

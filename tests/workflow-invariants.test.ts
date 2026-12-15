@@ -357,7 +357,6 @@ test("manual release and deploy cannot bypass unresolved main-write incidents", 
     "scripts/main-write-guard.ts",
     "scripts/publish-release.ts",
     "scripts/validate-deploy-source.ts",
-    "scripts/validate-task-source.ts",
   ]) {
     const code = await readFile(name, "utf8");
     assert.doesNotMatch(
