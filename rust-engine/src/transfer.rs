@@ -571,6 +571,83 @@ pub fn assert_transfer_ready(
     Ok(title)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn revoke_transfer_head_gate(
+    reader: &dyn GithubRead,
+    repository: &str,
+    head_sha: &str,
+    target_branch: &str,
+    snapshot: &str,
+    run_url: &str,
+    publish: &dyn Fn(&str, &str, &str, &str) -> PolicyResult<()>,
+    is_revocation_required: bool,
+    wait: &mut dyn FnMut(u64),
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<()> {
+    let context = transfer_gate_context(target_branch, contract, branch_policy)?;
+    let path = format!("repos/{repository}/commits/{head_sha}/status");
+    let mut has_revoked_gate = false;
+    for attempt in 0..5 {
+        let response = reader
+            .get(&path)
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let latest = crate::ci_evidence::latest_ci_status(&response, &context)
+            .unwrap_or(Value::Null);
+        if field(&latest, "target_url") == run_url && !latest.is_null() {
+            if !authority.validate(
+                &latest,
+                &crate::status::Subject {
+                    repository: repository.to_string(),
+                    sha: head_sha.to_string(),
+                    context: context.clone(),
+                },
+                None,
+            ) || crate::status::StatusAuthority::run_attempt(&latest) != Some(1)
+                || crate::status::StatusAuthority::original_status_description(&latest)
+                    != snapshot
+            {
+                return Err(PolicyError::new(
+                    "Refusing to revoke a mismatched transfer head gate.",
+                    75,
+                ));
+            }
+            match field(&latest, "state") {
+                "failure" => return Ok(()),
+                "success" => {}
+                _ => {
+                    return Err(PolicyError::new(
+                        "Unexpected transfer head gate state.",
+                        75,
+                    ))
+                }
+            }
+            if !has_revoked_gate {
+                publish(head_sha, &context, "failure", snapshot)?;
+                has_revoked_gate = true;
+            }
+        } else {
+            if !is_revocation_required && !has_revoked_gate {
+                return Ok(());
+            }
+            if field(&latest, "state") == "success" {
+                return Err(PolicyError::new(
+                    "A different publisher owns the active target gate.",
+                    75,
+                ));
+            }
+        }
+        if attempt < 4 {
+            wait(1_000);
+        }
+    }
+    Err(PolicyError::new(
+        "Could not confirm withdrawal of the temporary transfer head gate.",
+        75,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +739,50 @@ mod tests {
         let mut stale = pull.clone();
         stale["head"]["sha"] = json!("f".repeat(40));
         assert!(verify_transfer_commit(&scope, &write, &stale, &commit, &snapshot, &policy).is_err());
+    }
+
+    fn authority() -> StatusAuthority {
+        StatusAuthority::new(
+            crate::status::Migration::from_policy(&json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            None,
+        )
+    }
+
+    #[test]
+    fn a_foreign_gate_is_left_untouched() {
+        use crate::github::GithubError;
+        struct Reader;
+        impl GithubRead for Reader {
+            fn get(&self, _path: &str) -> Result<Value, GithubError> {
+                Ok(json!({"statuses": []}))
+            }
+        }
+        let published = std::cell::Cell::new(0);
+        let publish = |_: &str, _: &str, _: &str, _: &str| {
+            published.set(published.get() + 1);
+            Ok(())
+        };
+        revoke_transfer_head_gate(
+            &Reader,
+            "fongap-labs/action-worker",
+            &"a".repeat(40),
+            "main",
+            "scope",
+            "https://github.com/fongap-labs/action-worker/actions/runs/1",
+            &publish,
+            false,
+            &mut |_| {},
+            &contract(),
+            &policy(),
+            &authority(),
+        )
+        .unwrap();
+        assert_eq!(published.get(), 0);
     }
 
     #[test]
