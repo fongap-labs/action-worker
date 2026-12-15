@@ -9,6 +9,9 @@ use crate::status::StatusAuthority;
 use crate::transfer_intent::{verify_staged_transfer_proof, TRANSFER_PREPARATION_CONTEXT};
 
 pub const TRANSFER_WORKFLOW_PATH: &str = ".github/workflows/authorize-branch-transfer.yml";
+pub use crate::bootstrap::MERGE_GROUP_BOOTSTRAP_PATH;
+pub const MERGE_GROUP_BOOTSTRAP_REQUEST_MARKER: &str =
+    "<!-- action-worker:merge-group-bootstrap-request:v1 -->";
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
@@ -451,6 +454,18 @@ mod tests {
         let mut stale = pull.clone();
         stale["head"]["sha"] = json!("f".repeat(40));
         assert!(verify_transfer_commit(&scope, &write, &stale, &commit, &snapshot, &policy).is_err());
+    }
+
+    #[test]
+    fn bootstrap_protocol_constants_have_one_source() {
+        assert_eq!(
+            MERGE_GROUP_BOOTSTRAP_PATH,
+            ".github/workflows/notify-action-worker.yml"
+        );
+        assert_eq!(
+            MERGE_GROUP_BOOTSTRAP_REQUEST_MARKER,
+            "<!-- action-worker:merge-group-bootstrap-request:v1 -->"
+        );
     }
 
     #[test]
