@@ -114,8 +114,6 @@ pub mod cron;
 pub mod deploy_manifest;
 #[path = "package-release.rs"]
 pub mod package_release;
-#[path = "release-version.rs"]
-pub mod release_version;
 #[path = "release-ingress.rs"]
 pub mod release_ingress;
 #[path = "release-target.rs"]
