@@ -110,6 +110,8 @@ pub mod attestations;
 pub mod business;
 #[path = "cron.rs"]
 pub mod cron;
+#[path = "deploy-manifest.rs"]
+pub mod deploy_manifest;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
