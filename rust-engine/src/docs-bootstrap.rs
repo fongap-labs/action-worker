@@ -153,6 +153,137 @@ pub fn is_delta_docs_repository(repository: &str) -> bool {
     repository == DELTA_REPOSITORY
 }
 
+pub const NATIVE_CALLER_PATH: &str = ".github/workflows/private-source-ci.yml";
+pub const MAIN_CALLER_PATH: &str = ".github/workflows/private-ref-ci.yml";
+pub const PRIVATE_REQUIRED_FILES: [&str; 5] =
+    ["LICENSE", "README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md"];
+
+pub fn git_blob_sha(content: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .args(["hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| "Git blob hashing is unavailable.".to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(content)
+            .map_err(|_| "Git blob hashing failed.".to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|_| "Git blob hashing failed.".to_string())?;
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || !is_sha(&sha) {
+        return Err("Git blob hashing failed.".to_string());
+    }
+    Ok(sha)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn verify_private_docs_trees(
+    base_entries: &[GitEntry],
+    head_entries: &[GitEntry],
+    changes: &[String],
+    trusted_bridge_blob_sha: &str,
+    is_ref_check: bool,
+    trusted_native_caller_sha: &str,
+    approved_native_caller_shas: &[String],
+    approved_main_caller_shas: &[String],
+    approved_bridge_blob_shas: &[String],
+) -> PolicyResult<()> {
+    for entries in [base_entries, head_entries] {
+        let mut paths = std::collections::BTreeSet::new();
+        for entry in entries {
+            let is_allowed = PUBLIC_ALLOWED_FILES.contains(&entry.path.as_str())
+                || (entry.path == BRIDGE_PATH
+                    && (entry.sha == trusted_bridge_blob_sha
+                        || approved_bridge_blob_shas.contains(&entry.sha)))
+                || (entry.path == NATIVE_CALLER_PATH
+                    && ((!trusted_native_caller_sha.is_empty()
+                        && entry.sha == trusted_native_caller_sha)
+                        || approved_native_caller_shas.contains(&entry.sha)))
+                || (entry.path == MAIN_CALLER_PATH
+                    && approved_main_caller_shas.contains(&entry.sha));
+            if !is_allowed
+                || paths.contains(&entry.path)
+                || entry.mode != "100644"
+                || entry.kind != "blob"
+                || !is_sha(&entry.sha)
+            {
+                return Err(contract(
+                    "Private docs baseline contains an unapproved tracked file.",
+                ));
+            }
+            paths.insert(entry.path.clone());
+        }
+        let required = ["README.md", "CHANGELOG.md", BRIDGE_PATH];
+        if required.iter().any(|path| !paths.contains(*path))
+            || (!trusted_native_caller_sha.is_empty() && !paths.contains(NATIVE_CALLER_PATH))
+        {
+            return Err(contract(
+                "Private docs baseline is missing required trusted files.",
+            ));
+        }
+    }
+    let head_paths: std::collections::BTreeSet<&str> =
+        head_entries.iter().map(|entry| entry.path.as_str()).collect();
+    if PRIVATE_REQUIRED_FILES
+        .iter()
+        .any(|path| !head_paths.contains(path))
+    {
+        return Err(contract(
+            "Private docs candidate is missing required documents.",
+        ));
+    }
+    let base_native = base_entries
+        .iter()
+        .find(|entry| entry.path == NATIVE_CALLER_PATH)
+        .map(|entry| entry.sha.as_str());
+    let base_bridge = base_entries
+        .iter()
+        .find(|entry| entry.path == BRIDGE_PATH)
+        .map(|entry| entry.sha.as_str());
+    let valid_change = |line: &String| {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() != 2 {
+            return false;
+        }
+        let status = fields[0];
+        let path = fields[1];
+        let head_entry = |name: &str| head_entries.iter().find(|entry| entry.path == name);
+        let changed = matches!(status, "A" | "M");
+        (changed && PUBLIC_EDITABLE_DOCS.contains(&path))
+            || (status == "A" && path == "LICENSE")
+            || (changed
+                && path == MAIN_CALLER_PATH
+                && head_entry(MAIN_CALLER_PATH)
+                    .is_some_and(|entry| approved_main_caller_shas.contains(&entry.sha)))
+            || (changed
+                && path == NATIVE_CALLER_PATH
+                && head_entry(NATIVE_CALLER_PATH).is_some_and(|entry| {
+                    (!trusted_native_caller_sha.is_empty()
+                        && entry.sha == trusted_native_caller_sha
+                        && base_native != Some(entry.sha.as_str()))
+                        || (is_ref_check && approved_native_caller_shas.contains(&entry.sha))
+                }))
+            || (changed
+                && path == BRIDGE_PATH
+                && head_entry(BRIDGE_PATH).is_some_and(|entry| {
+                    entry.sha == trusted_bridge_blob_sha
+                        && base_bridge != Some(entry.sha.as_str())
+                }))
+    };
+    if (!is_ref_check && changes.is_empty()) || changes.iter().any(|line| !valid_change(line)) {
+        return Err(contract(
+            "Private docs baseline changed files outside the document allowlist.",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +349,73 @@ mod tests {
             &bridge
         )
         .is_ok());
+    }
+
+    #[test]
+    fn blob_hashes_match_the_git_algorithm() {
+        assert_eq!(
+            git_blob_sha(b"abc").unwrap(),
+            "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f"
+        );
+        assert_eq!(
+            git_blob_sha(b"").unwrap(),
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        );
+    }
+
+    #[test]
+    fn private_docs_trees_require_trusted_callers() {
+        let base = vec![
+            entry("README.md", &"a".repeat(40)),
+            entry("CHANGELOG.md", &"a".repeat(40)),
+            entry(BRIDGE_PATH, &"b".repeat(40)),
+        ];
+        let head = vec![
+            entry("LICENSE", &"a".repeat(40)),
+            entry("README.md", &"a".repeat(40)),
+            entry("AGENTS.md", &"a".repeat(40)),
+            entry("CLAUDE.md", &"a".repeat(40)),
+            entry("CHANGELOG.md", &"a".repeat(40)),
+            entry(BRIDGE_PATH, &"b".repeat(40)),
+        ];
+        assert!(verify_private_docs_trees(
+            &base,
+            &head,
+            &["M\tREADME.md".to_string()],
+            &"b".repeat(40),
+            false,
+            "",
+            &[],
+            &[],
+            &[]
+        )
+        .is_ok());
+        assert!(verify_private_docs_trees(
+            &base,
+            &head,
+            &[],
+            &"b".repeat(40),
+            false,
+            "",
+            &[],
+            &[],
+            &[]
+        )
+        .is_err());
+        let mut extra = head.clone();
+        extra.push(entry("src/main.ts", &"a".repeat(40)));
+        assert!(verify_private_docs_trees(
+            &base,
+            &extra,
+            &["M\tREADME.md".to_string()],
+            &"b".repeat(40),
+            false,
+            "",
+            &[],
+            &[],
+            &[]
+        )
+        .is_err());
     }
 
     #[test]
