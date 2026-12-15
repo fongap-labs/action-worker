@@ -86,6 +86,8 @@ pub mod signing;
 pub mod review_target;
 #[path = "control-access.rs"]
 pub mod control_access;
+#[path = "branch-drift.rs"]
+pub mod branch_drift;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
