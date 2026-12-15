@@ -783,13 +783,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           if [[ "$HAS_PACKAGING" == "true" ]]; then
-            node scripts/verify-release-attestations.ts \
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-release-attestations \
               "$GITHUB_WORKSPACE/source/$RELEASE_MANIFEST_PATH" \
               "$RUNNER_TEMP/release-package" \
               "$RELEASE_VERSION" \
               "$RUNNER_TEMP/release-verification"
           else
-            node scripts/verify-release-attestations.ts \
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-release-attestations \
               "$GITHUB_WORKSPACE/source/$RELEASE_MANIFEST_PATH" \
               "$RUNNER_TEMP/release-package" \
               "$RELEASE_VERSION"
