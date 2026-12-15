@@ -399,6 +399,115 @@ pub fn verify_dev_squash_commit(
     Ok(pull)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn verify_dev_squash_write(
+    reader: &dyn GithubRead,
+    issue_client: Option<&crate::github::GithubClient>,
+    scope: &crate::ci_scope::PrCiScope,
+    write_sha: &str,
+    fingerprint: &str,
+    run_url: &str,
+    control_repository: &str,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+) -> PolicyResult<()> {
+    crate::ci_scope::dev_governance_receipt(scope, fingerprint, branch_policy)?;
+    if crate::ci_evidence::trusted_control_run_id(run_url, control_repository).is_none() {
+        return Err(PolicyError::new(
+            "Invalid dev write governance identity.",
+            65,
+        ));
+    }
+    let pull = verify_dev_squash_commit(reader, scope, write_sha, branch_policy)?;
+    let merged_at = pull
+        .get("merged_at")
+        .and_then(Value::as_str)
+        .and_then(crate::status::parse_timestamp);
+    let statuses = match read_dev_gate_statuses(
+        reader,
+        scope,
+        fingerprint,
+        run_url,
+        &DEV_WRITE_GATES,
+        merged_at,
+        branch_policy,
+        authority,
+        wait,
+    ) {
+        Ok(statuses) => statuses,
+        Err(GateCheckError::Pending(message)) => return Err(PolicyError::new(message, 75)),
+        Err(GateCheckError::Fatal(error)) => return Err(error),
+    };
+    let ci = authority.latest_attested(
+        &statuses,
+        &Subject {
+            repository: scope.repository.clone(),
+            sha: scope.head_sha.clone(),
+            context: "Dev CI Evidence".to_string(),
+        },
+        None,
+    );
+    let ci_created = ci
+        .as_ref()
+        .and_then(|ci| ci.get("created_at"))
+        .and_then(Value::as_str)
+        .and_then(crate::status::parse_timestamp);
+    if ci_created.is_none() || merged_at.is_some_and(|merged| ci_created.unwrap_or(0) > merged) {
+        return Err(PolicyError::new("Dev write CI must precede merge.", 75));
+    }
+    require_dev_ci(
+        reader,
+        &statuses,
+        scope,
+        control_repository,
+        contract,
+        branch_policy,
+        authority,
+        wait,
+    )?;
+    let gate_paths = contract
+        .trusted_workflows
+        .get("pr_governance")
+        .cloned()
+        .unwrap_or_default();
+    for context in DEV_WRITE_GATES {
+        let options = VerifiedCiEvidenceOptions {
+            control_repository,
+            target_repository: &scope.repository,
+            target_sha: &scope.head_sha,
+            workflow_paths: &gate_paths,
+            run_attempts: 1,
+            ..Default::default()
+        };
+        if !crate::ci_evidence::has_verified_control_status(
+            reader,
+            &statuses,
+            context,
+            &options,
+            contract,
+            branch_policy,
+            authority,
+            wait,
+        )? {
+            return Err(PolicyError::new(
+                "Dev write requires completed successful governance.",
+                75,
+            ));
+        }
+    }
+    let names = branch_names(branch_policy)?;
+    crate::incidents::assert_no_open_managed_write_incidents(
+        reader,
+        issue_client,
+        &scope.repository,
+        &names.development,
+        branch_policy,
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
