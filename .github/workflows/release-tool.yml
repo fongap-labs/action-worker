@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   sync:
-    name: Sync verified tool release (${{ matrix.tool }})
+    name: Sync verified tool release (${{ inputs.tool }})
     if: github.ref_name == github.event.repository.default_branch
     environment:
       name: governance-policy
