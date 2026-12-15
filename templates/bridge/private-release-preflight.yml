@@ -18,9 +18,9 @@ permissions:
 jobs:
   preflight:
     name: Private release input verification
-    uses: fongap-labs/action-worker/.github/workflows/private-release-preflight.yml@6e7d7f1130f6fae762f42ad887446fd67de12bf7
+    uses: fongap-labs/action-worker/.github/workflows/private-release-preflight.yml@28d50e4e7dfa3529ada03424b392059e9038f9ad
     with:
       source_sha: ${{ github.sha }}
-      action_worker_sha: 6e7d7f1130f6fae762f42ad887446fd67de12bf7
+      action_worker_sha: 28d50e4e7dfa3529ada03424b392059e9038f9ad
       product: ${{ inputs.product }}
       requested_version: ${{ inputs.requested_version }}
