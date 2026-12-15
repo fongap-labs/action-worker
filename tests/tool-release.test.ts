@@ -7,7 +7,7 @@ import {
   mirrorChangelogEntries,
   parseToolMetadata,
   parseUrlToolMetadata,
-  selectStableRelease,
+  toolVersionArgument,
   toolKeyArgument,
 } from "../scripts/sync-tool-release.ts";
 
@@ -87,15 +87,11 @@ test("tool metadata is explicit and stable-channel only", () => {
   assert.throws(() => parseToolMetadata({ ...metadata, unknown: true }));
 });
 
-test("stable tool release selection ignores drafts and prereleases", () => {
-  assert.equal(
-    selectStableRelease([
-      { tag_name: "v2.0.0", draft: true, prerelease: false },
-      { tag_name: "v1.3.0-rc.1", draft: false, prerelease: true },
-      { tag_name: "v1.2.3", draft: false, prerelease: false },
-    ]).tag_name,
-    "v1.2.3"
-  );
+test("tool releases require an explicit stable version", () => {
+  assert.equal(toolVersionArgument("v1.2.3"), "1.2.3");
+  for (const value of [undefined, "", "1.2.3", "v01.2.3", "v1.2.3-beta.1"]) {
+    assert.throws(() => toolVersionArgument(value));
+  }
 });
 
 test("upstream checksum parsing binds the requested asset", () => {

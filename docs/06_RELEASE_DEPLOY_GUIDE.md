@@ -10,7 +10,7 @@
 |------|--------|----------|----------|
 | 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository` (owner/name)、`requested_version` (必填完整版本)、`product` (多产品时必填) | `run-release-build` 分发事件 |
 | 补发已发布 Release 中的 npm 包 | `手动 · 补发 npm 包` (`release-npm.yml`) | `repository` (owner/name)、`tag` | `run-npm-republish` 分发事件 |
-| 发布上游镜像的第三方工具 | `自动 · 工具发布` (`release-tool.yml`) | 无 | 定时，每 6 小时 |
+| 发布上游镜像的第三方工具 | `手动 · 工具发布` (`release-tool.yml`) | 工具标识、完整稳定版本 | 无 |
 | 部署某个源提交 | `手动 · 部署服务` (`deploy-source-script.yml`) | `source_repository` (owner/name)、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
 
 > `手动 · 发布应用`、`手动 · 补发 npm 包`、`手动 · 部署服务`、`手动 · 派发任务` 有 Run workflow 按钮；其余工作流自动运行。

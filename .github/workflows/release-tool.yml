@@ -1,26 +1,28 @@
-name: 自动 · 工具发布
+name: 手动 · 工具发布
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/release-tool.yml"
-      - "scripts/sync-tool-release.ts"
-      - "policies/review.json"
-  schedule:
-    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      tool:
+        description: 工具目录标识
+        required: true
+        type: string
+      version:
+        description: 完整版本，例如 v1.2.3
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: sync-tool-release
+  group: sync-tool-release-${{ inputs.tool }}
   cancel-in-progress: false
 
 jobs:
   sync:
     name: Sync verified tool release (${{ matrix.tool }})
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    if: github.ref_name == github.event.repository.default_branch
     environment:
       name: governance-policy
       deployment: false
@@ -30,12 +32,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        # Every catalog tool is listed explicitly; a run never falls back to one tool.
-        tool:
-          [open-code-review, r-base, doe-base, frf2, rsm, algdesign, qcc, blandr, bland-altman-leh]
 
     steps:
       - name: Checkout
@@ -94,8 +90,9 @@ jobs:
           AW_CONTROL_TOKEN: ${{ steps.distribution_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
-          TOOL_KEY: ${{ matrix.tool }}
-        run: node scripts/sync-tool-release.ts policies/review.json "$RUNNER_TEMP/tool-release" "$TOOL_KEY"
+          TOOL_KEY: ${{ inputs.tool }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/sync-tool-release.ts policies/review.json "$RUNNER_TEMP/tool-release" "$TOOL_KEY" "$RELEASE_VERSION"
 
       - name: Upload release artifact
         if: ${{ steps.sync.outputs.publish == 'true' }}
