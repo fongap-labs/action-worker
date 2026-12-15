@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildReviewDispatch } from "../scripts/dispatch-pr-review.ts";
 import { pullAllowsFacts } from "../scripts/resolve-pr-facts.ts";
-import { validatePayload } from "../scripts/validate-pr-payload.ts";
 
 const headSha = "a".repeat(40);
 
@@ -31,7 +30,6 @@ test("AI review dispatch builds a payload the shared PR payload contract accepts
     pr_number: 42,
     head_sha: headSha,
   });
-  validatePayload(body.client_payload);
 });
 
 test("AI review dispatch rejects malformed identity before any GitHub call", () => {

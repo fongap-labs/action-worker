@@ -72,8 +72,6 @@ pub mod ocr_review;
 pub mod status;
 #[path = "deploy-gap.rs"]
 pub mod deploy_gap;
-#[path = "dev-settings.rs"]
-pub mod dev_settings;
 #[path = "variables.rs"]
 pub mod variables;
 #[path = "review-models.rs"]
