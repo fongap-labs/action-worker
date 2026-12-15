@@ -785,7 +785,8 @@ pub fn scan_directory(
         let locator = scanner.object_count.to_string();
         let lower = relative.to_lowercase();
         if ends_with_any(&lower, &ARCHIVE_SUFFIXES) {
-            scanner.scan_archive(&relative, &mut file, 1, "other", &locator, &[])?;
+            let chain = vec![relative.clone()];
+            scanner.scan_archive(&relative, &mut file, 1, "other", &locator, &chain)?;
         } else {
             scanner.inspect(&relative, &mut file, 0, "other", &locator, &[])?;
         }
@@ -831,11 +832,17 @@ pub fn write_local_report(
     path: &std::path::Path,
     directory: &std::path::Path,
     scanner: &Scanner<'_>,
+    is_ci: bool,
 ) -> Result<(), String> {
-    if std::env::var_os("CI").is_some() || std::env::var_os("GITHUB_ACTIONS").is_some() {
+    if is_ci {
         return Err("local-report-forbidden-in-ci".to_string());
     }
-    let canonical_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical_path = path.canonicalize().unwrap_or_else(|_| {
+        path.parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .map(|parent| parent.join(path.file_name().unwrap_or_default()))
+            .unwrap_or_else(|| path.to_path_buf())
+    });
     let canonical_directory = directory
         .canonicalize()
         .unwrap_or_else(|_| directory.to_path_buf());
@@ -927,6 +934,7 @@ pub fn run_cli(args: &[String]) -> i32 {
             std::path::Path::new(&path),
             std::path::Path::new(&directory),
             &scanner,
+            std::env::var_os("CI").is_some() || std::env::var_os("GITHUB_ACTIONS").is_some(),
         ) {
             eprintln!("::error::Release privacy scan could not verify assets [{code}].");
             return 1;
@@ -1271,6 +1279,66 @@ mod tests {
             Some("unsafe-archive-entry".to_string())
         );
         let _ = std::fs::remove_dir_all(symbolic);
+    }
+
+    #[test]
+    fn traversing_archive_paths_are_rejected() {
+        let directory = scratch("traversal");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1);
+        header.set_mode(0o644);
+        {
+            let name = &mut header.as_old_mut().name;
+            let raw = b"../escape.txt";
+            name[..raw.len()].copy_from_slice(raw);
+        }
+        header.set_cksum();
+        builder.append(&header, &b"x"[..]).unwrap();
+        std::fs::write(directory.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        assert!(scan_directory(&directory, &policy_path(), false, false, false).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn archive_chain_is_available_only_in_the_local_diagnostics_report() {
+        use std::io::Write;
+        let directory = scratch("chain");
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(directory.join("bundle.zip")).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("private/module.txt", options).unwrap();
+        writer.write_all(b"contact chain@example.test\n").unwrap();
+        writer.finish().unwrap();
+        let scanner = scan_directory(&directory, &policy_path(), false, true, true).unwrap();
+        let row = scanner
+            .details
+            .iter()
+            .find(|row| row.rule == "privacy-email-address")
+            .expect("finding row");
+        assert_eq!(
+            row.value["relative_archive_chain"],
+            json!(["bundle.zip", "private/module.txt"])
+        );
+        let report = directory.parent().unwrap().join(format!(
+            "aw-privacy-report-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&report);
+        assert_eq!(
+            write_local_report(&report, &directory, &scanner, true),
+            Err("local-report-forbidden-in-ci".to_string())
+        );
+        assert_eq!(
+            write_local_report(&directory.join("inside.json"), &directory, &scanner, false),
+            Err("local-report-inside-release".to_string())
+        );
+        write_local_report(&report, &directory, &scanner, false).unwrap();
+        let raw = std::fs::read_to_string(&report).unwrap();
+        assert!(!raw.contains("chain@example.test"));
+        assert!(raw.contains("private/module.txt"));
+        let _ = std::fs::remove_file(&report);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
