@@ -43,9 +43,9 @@ test("only failed PR preparation queues PR governance, main uses signed status d
       /steps\.prepare_publish\.outputs\.published == 'true' && needs\.prepare\.outputs\.pr_number != '0'/
     );
   }
-  const main = readFileSync("scripts/should-run-central-ci.ts", "utf8");
-  assert.match(main, /hasUnresolvedCiEvidenceFailure/);
-  assert.match(main, /decideCiFailureRetry/);
-  assert.match(main, /hasStaleCiEvidenceFailure/);
+  const main = readFileSync("rust-engine/src/ci-decision.rs", "utf8");
+  assert.match(main, /has_unresolved_ci_evidence_failure/);
+  assert.match(main, /decide_ci_failure_retry/);
+  assert.match(main, /has_stale_ci_evidence_failure/);
   assert.match(central, /need[s]?\.prepare\.result == 'failure'/);
 });
