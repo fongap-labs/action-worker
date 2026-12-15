@@ -372,6 +372,243 @@ fn is_managed_branch(branch: &str, branch_policy: &Value) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeGroupSnapshot {
+    pub base_ref: String,
+    pub base_sha: String,
+    pub head_ref: String,
+    pub head_sha: String,
+}
+
+fn optional(
+    reader: &dyn crate::github::GithubRead,
+    path: &str,
+) -> PolicyResult<Option<Value>> {
+    match reader.get(path) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_missing() => Ok(None),
+        Err(error) => Err(PolicyError::new(error.message, 65)),
+    }
+}
+
+pub fn verify_merge_group_snapshot(
+    reader: &dyn crate::github::GithubRead,
+    approved: &PrCiScope,
+    group: &MergeGroupSnapshot,
+    read_current: &dyn Fn() -> PolicyResult<Option<PrCiScope>>,
+    branch_policy: &Value,
+) -> PolicyResult<bool> {
+    let expected = pr_ci_scope_description(approved, branch_policy)?;
+    let ref_prefix = format!(
+        "refs/heads/gh-readonly-queue/{}/pr-{}-",
+        approved.target_branch, approved.pr_number
+    );
+    if group.base_ref != format!("refs/heads/{}", approved.target_branch)
+        || group.base_sha != approved.base_sha
+        || !group.head_ref.starts_with(&ref_prefix)
+        || !regex::Regex::new(r"^[a-f0-9]{7,64}$")
+            .expect("queue sha")
+            .is_match(&group.head_ref[ref_prefix.len()..])
+        || !is_sha(&group.head_sha)
+        || [&approved.base_sha, &approved.head_sha, &approved.merge_sha]
+            .contains(&&group.head_sha)
+    {
+        return Ok(false);
+    }
+    let prefix = format!("repos/{}", approved.repository);
+    let scope = read_current()?;
+    if scope.as_ref().map(|scope| pr_ci_scope_description(scope, branch_policy))
+        .transpose()?
+        != Some(expected.clone())
+    {
+        return Ok(false);
+    }
+    let ref_path = format!(
+        "{prefix}/git/ref/{}",
+        group.head_ref.strip_prefix("refs/").unwrap_or(&group.head_ref)
+    );
+    let queue_ref = optional(reader, &ref_path)?;
+    let commit = optional(
+        reader,
+        &format!("{prefix}/git/commits/{}", group.head_sha),
+    )?;
+    let snapshot = reader
+        .get(&format!("{prefix}/git/commits/{}", approved.merge_sha))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let commit_ok = match (&queue_ref, &commit) {
+        (Some(queue_ref), Some(commit)) => {
+            queue_ref.get("ref").and_then(Value::as_str) == Some(group.head_ref.as_str())
+                && queue_ref
+                    .get("object")
+                    .and_then(|object| object.get("sha"))
+                    .and_then(Value::as_str)
+                    == Some(group.head_sha.as_str())
+                && commit.get("sha").and_then(Value::as_str) == Some(group.head_sha.as_str())
+                && snapshot.get("sha").and_then(Value::as_str)
+                    == Some(approved.merge_sha.as_str())
+                && commit
+                    .get("parents")
+                    .and_then(Value::as_array)
+                    .is_some_and(|parents| {
+                        (1..=2).contains(&parents.len())
+                            && parents
+                                .first()
+                                .and_then(|parent| parent.get("sha"))
+                                .and_then(Value::as_str)
+                                == Some(approved.base_sha.as_str())
+                            && (parents.len() != 2
+                                || parents
+                                    .get(1)
+                                    .and_then(|parent| parent.get("sha"))
+                                    .and_then(Value::as_str)
+                                    == Some(approved.head_sha.as_str()))
+                    })
+                && snapshot
+                    .get("tree")
+                    .and_then(|tree| tree.get("sha"))
+                    .and_then(Value::as_str)
+                    .is_some_and(is_sha)
+                && commit
+                    .get("tree")
+                    .and_then(|tree| tree.get("sha"))
+                    == snapshot.get("tree").and_then(|tree| tree.get("sha"))
+        }
+        _ => false,
+    };
+    if !commit_ok {
+        return Ok(false);
+    }
+    let current = read_current()?;
+    let current_ref = optional(reader, &ref_path)?;
+    Ok(current
+        .as_ref()
+        .map(|current| pr_ci_scope_description(current, branch_policy))
+        .transpose()?
+        == Some(expected)
+        && current_ref.is_some_and(|current_ref| {
+            current_ref.get("ref").and_then(Value::as_str) == Some(group.head_ref.as_str())
+                && current_ref
+                    .get("object")
+                    .and_then(|object| object.get("sha"))
+                    .and_then(Value::as_str)
+                    == Some(group.head_sha.as_str())
+        }))
+}
+
+pub fn list_pull_queue_refs(
+    reader: &dyn crate::github::GithubRead,
+    approved: &PrCiScope,
+) -> PolicyResult<Vec<MergeGroupSnapshot>> {
+    let prefix = format!(
+        "heads/gh-readonly-queue/{}/pr-{}-",
+        approved.target_branch, approved.pr_number
+    );
+    let refs = optional(
+        reader,
+        &format!("repos/{}/git/matching-refs/{prefix}", approved.repository),
+    )?;
+    let Some(refs) = refs else {
+        return Ok(Vec::new());
+    };
+    let Some(refs) = refs.as_array() else {
+        return Ok(Vec::new());
+    };
+    let mut groups = Vec::new();
+    for item in refs {
+        let head_ref = item.get("ref").and_then(Value::as_str).unwrap_or("");
+        let head_sha = item
+            .get("object")
+            .and_then(|object| object.get("sha"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if parse_queue_head(head_ref).map(|queue| queue.target_branch)
+            != Some(approved.target_branch.as_str())
+            || !head_ref.starts_with(&format!("refs/{prefix}"))
+            || item
+                .get("object")
+                .and_then(|object| object.get("type"))
+                .and_then(Value::as_str)
+                != Some("commit")
+            || !is_sha(head_sha)
+        {
+            continue;
+        }
+        groups.push(MergeGroupSnapshot {
+            base_ref: format!("refs/heads/{}", approved.target_branch),
+            base_sha: approved.base_sha.clone(),
+            head_ref: head_ref.to_string(),
+            head_sha: head_sha.to_string(),
+        });
+    }
+    Ok(groups)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn verify_central_merge_group_evidence(
+    reader: &dyn crate::github::GithubRead,
+    approved: &PrCiScope,
+    control_repository: &str,
+    read_current: &dyn Fn() -> PolicyResult<Option<PrCiScope>>,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+) -> PolicyResult<Option<MergeGroupSnapshot>> {
+    let names = branch_names(branch_policy)?;
+    let role = names
+        .role_of(&approved.target_branch)
+        .ok_or_else(|| PolicyError::new("Invalid gate target branch.", 65))?;
+    let context = contract
+        .contexts
+        .get(role)
+        .and_then(|contexts| contexts.get("ci_evidence"))
+        .cloned()
+        .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
+    for group in list_pull_queue_refs(reader, approved)? {
+        if !verify_merge_group_snapshot(reader, approved, &group, read_current, branch_policy)? {
+            continue;
+        }
+        // A dequeued combined commit may vanish; a missing status list is no evidence.
+        let Some(statuses) = optional(
+            reader,
+            &format!(
+                "repos/{}/commits/{}/status",
+                approved.repository, group.head_sha
+            ),
+        )?
+        else {
+            continue;
+        };
+        let options = crate::ci_evidence::VerifiedCiEvidenceOptions {
+            control_repository,
+            target_repository: &approved.repository,
+            target_sha: &group.head_sha,
+            expected_merge_group_scope: Some(&MergeGroupCiScope {
+                repository: approved.repository.clone(),
+                target_branch: approved.target_branch.clone(),
+                head_ref: group.head_ref.clone(),
+                base_sha: group.base_sha.clone(),
+                head_sha: group.head_sha.clone(),
+            }),
+            run_attempts: 1,
+            ..Default::default()
+        };
+        let verified = crate::ci_evidence::has_verified_control_status(
+            reader,
+            &statuses,
+            &context,
+            &options,
+            contract,
+            branch_policy,
+            authority,
+            &mut |_| {},
+        )?;
+        if verified {
+            return Ok(Some(group));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
