@@ -7,13 +7,14 @@ name: 自动 · 总控调度
 # is the fallback. Nobody starts this workflow by hand.
 on:
   push:
+    branches: [main]
   repository_dispatch:
     types: [run-intake]
   workflow_run:
     workflows: ["自动 · PR 分发"]
     types: [completed]
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "17 * * * *"
     - cron: "17 3 * * 1"
 
 permissions: {}

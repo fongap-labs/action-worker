@@ -1,10 +1,11 @@
 name: 自动 · 仓库设置
 
-# A change to the shared policy applies it at once; the hourly run corrects drift made by hand in
+# A change to the shared policy applies it at once; the daily run corrects drift made by hand in
 # repository settings. Both apply the same policy to every managed repository, so nobody has to
 # start this workflow.
 on:
   push:
+    branches: [main]
     paths:
       - policies/repository.json
       - policies/repository-access.json
@@ -15,7 +16,6 @@ on:
       - scripts/audit-beta-readiness.ts
       - scripts/beta-release-authorization.ts
       - scripts/apply-repository-settings.ts
-      - scripts/resolve-dev-settings.ts
       - scripts/apply-review-models.ts
       - scripts/bootstrap-status-signing.ts
       - scripts/status-signing-keys.ts
@@ -23,11 +23,8 @@ on:
       - .github/actions/mint-app-token/action.yml
       - policies/review-models.json
       - .github/workflows/apply-repository-settings.yml
-  workflow_run:
-    workflows: ["自动 · 总控调度"]
-    types: [completed]
   schedule:
-    - cron: "43 * * * *"
+    - cron: "23 4 * * *"
 
 permissions:
   contents: read
@@ -39,7 +36,7 @@ concurrency:
 
 jobs:
   apply-control-plane:
-    if: github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     name: Apply control-plane settings
     environment:
       name: admin-ops
@@ -89,7 +86,7 @@ jobs:
         run: node scripts/audit-beta-readiness.ts deploy
 
   bootstrap-signing:
-    if: github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     name: Bootstrap CI evidence signing keys
     environment:
       name: admin-ops
@@ -145,18 +142,12 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: >-
-      (github.event_name != 'workflow_run' &&
-      (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)) ||
-      (github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     name: Resolve managed repositories
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      repositories: ${{ github.event_name == 'workflow_run' && steps.dev_settings.outputs.repositories || steps.policy.outputs.repositories }}
+      repositories: ${{ steps.policy.outputs.repositories }}
     steps:
       - name: Check out control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,37 +167,6 @@ jobs:
       - name: Resolve repository policy
         id: policy
         run: node scripts/repository-policy.ts list pr
-
-      - name: Mint scoped dev settings read token
-        if: github.event_name == 'workflow_run'
-        id: dev_read
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ steps.policy.outputs.read_repositories_csv }}
-          permission-actions: read
-          permission-contents: read
-          permission-statuses: read
-
-      - name: Install pinned Rust toolchain
-        if: github.event_name == 'workflow_run'
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
-        with:
-          toolchain: 1.100.1
-      - name: Build Rust governance engine
-        if: github.event_name == 'workflow_run'
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
-      - name: Resolve changed dev audit subjects
-        if: github.event_name == 'workflow_run'
-        id: dev_settings
-        env:
-          AW_CONTROL_TOKEN: ${{ steps.dev_read.outputs.token }}
-          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
-          AUDIT_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-dev-settings
 
   apply-managed:
     needs: resolve-managed
@@ -273,7 +233,6 @@ jobs:
             gh api --method POST "repos/$CONTROL_REPOSITORY/dispatches" --input -
 
       - name: Plan Beta release readiness check
-        if: github.event_name != 'workflow_run'
         id: beta_plan
         env:
           GH_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}

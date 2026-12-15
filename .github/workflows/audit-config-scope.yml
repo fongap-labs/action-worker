@@ -4,6 +4,7 @@ name: 自动 · 组织配置作用域审计
 # Secrets list APIs expose names only. GitHub Variable list APIs may include values; discard them without logging.
 on:
   push:
+    branches: [main]
     paths:
       - policies/repository-access.json
       - policies/task-secrets.json

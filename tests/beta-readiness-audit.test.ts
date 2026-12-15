@@ -109,7 +109,7 @@ test("readiness is part of the existing protected settings workflow, not a publi
   assert.equal(managed.environment.name, "admin-ops");
   const plan = managed.steps.find((step: { id?: string }) => step.id === "beta_plan");
   const probe = managed.steps.find((step: { id?: string }) => step.id === "beta_probe");
-  assert.equal(plan.if, "github.event_name != 'workflow_run'");
+  assert.equal(plan.if, undefined);
   assert.equal(probe.if, "steps.beta_plan.outputs.probe == 'true'");
   assert.equal(probe.with.repositories, "${{ steps.beta_plan.outputs.repository_name }}");
   assert.equal(probe.with["permission-contents"], "write");

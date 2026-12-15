@@ -22,6 +22,7 @@ on:
       AW_APP_PRIVATE_KEY:
         required: false
   push:
+    branches: [main]
   pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
   merge_group:

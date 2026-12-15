@@ -22,6 +22,7 @@ on:
       - ".github/workflows/release-app.yml"
       - ".github/workflows/packaging-native-integration.yml"
   push:
+    branches: [main]
     paths:
       - "contracts/release-build.json"
       - "scripts/*packaging*"

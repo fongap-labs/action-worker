@@ -10,7 +10,7 @@ test("organization configuration scope audit is automatic and bound to protected
     jobs: Record<string, Record<string, unknown>>;
   };
   assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "schedule", "workflow_dispatch"]);
-  assert.equal(workflow.on.push.branches, undefined);
+  assert.deepEqual(workflow.on.push.branches, ["main"]);
   assert.ok(workflow.on.push.paths.includes("policies/repository-access.json"));
   assert.ok(workflow.on.push.paths.includes("policies/task-secrets.json"));
   assert.ok(workflow.on.push.paths.includes("policies/deploy-secrets.json"));
