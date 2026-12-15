@@ -223,6 +223,202 @@ pub fn rulesets_for_repository(
     Ok(result)
 }
 
+pub fn is_closed_dev_protection(value: &RulesetPayload, branch_policy: &Value) -> bool {
+    let Ok(names) = crate::policy::branch_names(branch_policy) else {
+        return false;
+    };
+    let conditions = &value.conditions;
+    let ref_name = conditions.get("ref_name").unwrap_or(&Value::Null);
+    let include = ref_name.get("include").and_then(Value::as_array);
+    let exclude = ref_name.get("exclude").and_then(Value::as_array);
+    if value.target != "branch"
+        || value.enforcement != "active"
+        || !value.bypass_actors.is_empty()
+        || !conditions.is_object()
+        || !ref_name.is_object()
+        || include.map(Vec::len) != Some(1)
+        || include.and_then(|items| items.first()).and_then(Value::as_str)
+            != Some(format!("refs/heads/{}", names.development).as_str())
+        || exclude.map(Vec::len) != Some(0)
+    {
+        return false;
+    }
+    let types: Vec<&str> = value
+        .rules
+        .iter()
+        .filter(|rule| rule.is_object())
+        .filter_map(|rule| rule.get("type").and_then(Value::as_str))
+        .collect();
+    ["creation", "deletion", "non_fast_forward", "update"]
+        .iter()
+        .all(|required| types.contains(required))
+}
+
+pub fn merge_queue_rule(
+    policy: &Value,
+    repository: &str,
+    branch: &str,
+    grants: &Value,
+) -> PolicyResult<Option<Value>> {
+    let Some(queue) = policy.get("merge_queue") else {
+        return Ok(None);
+    };
+    let queue = queue.as_object().filter(|object| object.len() == 1).ok_or_else(|| {
+        PolicyError::new("The merge queue policy is invalid.", 65)
+    })?;
+    let is_enabled = crate::branch_ci::is_dev_enabled(policy, repository, grants)?;
+    let parameters = queue.get("parameters").filter(|value| value.is_object()).ok_or_else(|| {
+        PolicyError::new(
+            "Merge queue policy requires single-PR squash and bounded checks.",
+            65,
+        )
+    })?;
+    let valid = parameters.as_object().map(|object| object.len()) == Some(7)
+        && parameters.get("grouping_strategy").and_then(Value::as_str) == Some("ALLGREEN")
+        && parameters.get("merge_method").and_then(Value::as_str) == Some("SQUASH")
+        && parameters.get("max_entries_to_build").and_then(Value::as_i64) == Some(1)
+        && parameters.get("max_entries_to_merge").and_then(Value::as_i64) == Some(1)
+        && parameters.get("min_entries_to_merge").and_then(Value::as_i64) == Some(1)
+        && parameters.get("min_entries_to_merge_wait_minutes").and_then(Value::as_i64) == Some(0)
+        && parameters.get("check_response_timeout_minutes").and_then(Value::as_i64) == Some(30);
+    if !valid {
+        return Err(PolicyError::new(
+            "Merge queue policy requires single-PR squash and bounded checks.",
+            65,
+        ));
+    }
+    let has = |capability: &str| crate::policy::has_repository_capability(grants, repository, capability);
+    let names = crate::policy::branch_names(policy)?;
+    let enabled = if names.role_of(branch) == Some("development") {
+        is_enabled && (has("dev-merge-queue") || has("merge-queue"))
+    } else {
+        has("merge-queue")
+    };
+    Ok(enabled.then(|| serde_json::json!({"type": "merge_queue", "parameters": parameters})))
+}
+
+pub fn dev_merge_queue_rule(
+    policy: &Value,
+    repository: &str,
+    grants: &Value,
+) -> PolicyResult<Option<Value>> {
+    let development = crate::policy::branch_names(policy)?.development;
+    merge_queue_rule(policy, repository, &development, grants)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn managed_repository_rulesets(
+    policy: &Value,
+    repository: &str,
+    control_repository: &str,
+    is_dev_ready: bool,
+    grants: &Value,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+) -> PolicyResult<Vec<RulesetPayload>> {
+    let mut rulesets = ruleset_payloads(policy, branch_policy)?;
+    let closed = rulesets
+        .iter()
+        .find(|rule| rule.branch_role.as_deref() == Some("development"))
+        .cloned()
+        .ok_or_else(|| PolicyError::new("Default dev protection must remain closed.", 65))?;
+    if !is_closed_dev_protection(&closed, branch_policy) {
+        return Err(PolicyError::new(
+            "Default dev protection must remain closed.",
+            65,
+        ));
+    }
+    let reserved = policy
+        .get("reserved_branch_rulesets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| PolicyError::new("Invalid branch policy.", 65))?;
+    let names = crate::policy::branch_names(branch_policy)?;
+    let mut existing_names: std::collections::BTreeSet<String> =
+        rulesets.iter().map(|rule| rule.name.clone()).collect();
+    let mut refs: std::collections::BTreeSet<String> =
+        names.all().iter().map(|branch| format!("refs/heads/{branch}")).collect();
+    for reserved in reserved {
+        let name = reserved.get("name").and_then(Value::as_str).unwrap_or("");
+        let reference = reserved.get("ref").and_then(Value::as_str).unwrap_or("");
+        let valid_ref = reference
+            .strip_prefix("refs/heads/")
+            .is_some_and(|name| {
+                !name.is_empty()
+                    && name.as_bytes()[0].is_ascii_lowercase()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            });
+        if !reserved.is_object()
+            || name.trim().is_empty()
+            || existing_names.contains(name)
+            || !valid_ref
+            || refs.contains(reference)
+        {
+            return Err(PolicyError::new("Invalid or duplicate branch.", 65));
+        }
+        existing_names.insert(name.to_string());
+        refs.insert(reference.to_string());
+        let mut rule = closed.clone();
+        rule.name = name.to_string();
+        rule.conditions = serde_json::json!({"ref_name": {"exclude": [], "include": [reference]}});
+        rulesets.push(rule);
+    }
+    let queue = dev_merge_queue_rule(policy, repository, grants)?;
+    let branch_queue = |role: Option<&str>| -> PolicyResult<Option<Value>> {
+        if repository == control_repository {
+            return Ok(None);
+        }
+        match role {
+            Some("stable" | "beta") => {
+                let branch = names.for_role(role.unwrap_or("")).unwrap_or("");
+                merge_queue_rule(policy, repository, branch, grants)
+            }
+            _ => Ok(None),
+        }
+    };
+    let mut scoped = rulesets_for_repository(
+        &rulesets,
+        repository,
+        control_repository,
+        contract,
+        branch_policy,
+    )?;
+    for rule in &mut scoped {
+        if let Some(queued) = branch_queue(rule.branch_role.as_deref())? {
+            rule.rules.push(queued);
+        }
+    }
+    if !crate::branch_ci::is_dev_enabled(branch_policy, repository, grants)? || !is_dev_ready {
+        return Ok(scoped);
+    }
+    let stable = rulesets
+        .iter()
+        .find(|rule| rule.branch_role.as_deref() == Some("stable"))
+        .ok_or_else(|| PolicyError::new("Missing stable branch template.", 65))?
+        .clone();
+    let active = with_branch_merge_gate(&stable, "development", None, contract, branch_policy)?;
+    Ok(scoped
+        .into_iter()
+        .map(|rule| {
+            if rule.branch_role.as_deref() != Some("development") {
+                return rule;
+            }
+            let mut replacement = active.clone();
+            replacement.name = rule.name;
+            replacement.branch_role = Some("development".to_string());
+            replacement.conditions = rule.conditions;
+            let mut rules = vec![serde_json::json!({"type": "creation"})];
+            rules.extend(active.rules.clone());
+            if let Some(queue) = &queue {
+                rules.push(queue.clone());
+            }
+            replacement.rules = rules;
+            replacement
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +545,75 @@ mod tests {
         invalid.rules = vec![json!({"type": "required_status_checks"})];
         assert!(rulesets_for_repository(&[invalid], "a/b", "a/b", &gate_contract(), &policy).is_err());
         assert!(rulesets_for_repository(&[], "a/b", "invalid", &gate_contract(), &policy).is_err());
+    }
+
+    #[test]
+    fn managed_rulesets_require_closed_dev_protection() {
+        let branch_policy = json!({
+            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
+            "dev_merge_mode": "closed"
+        });
+        let dev = json!({
+            "name": "Dev",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/heads/dev"], "exclude": []}},
+            "rules": [{"type": "creation"}, {"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}],
+            "branch_role": "development"
+        });
+        let stable = json!({
+            "name": "Main",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {},
+            "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "x", "integration_id": 1}]}}],
+            "branch_role": "stable"
+        });
+        assert!(crate::policy::branch_names(&branch_policy).is_ok());
+        let policy = json!({
+            "schema_version": 1,
+            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
+            "dev_merge_mode": "closed",
+            "rulesets": [dev, stable],
+            "reserved_branch_rulesets": []
+        });
+        let result = managed_repository_rulesets(
+            &policy,
+            "fongap-labs/delta",
+            "fongap-labs/action-worker",
+            false,
+            &json!({}),
+            &gate_contract(),
+            &branch_policy,
+        )
+        .unwrap();
+        assert_eq!(result.len(), 2);
+        let mut open = policy.clone();
+        open["rulesets"][0]["rules"] = json!([{"type": "creation"}]);
+        assert!(managed_repository_rulesets(
+            &open,
+            "fongap-labs/delta",
+            "fongap-labs/action-worker",
+            false,
+            &json!({}),
+            &gate_contract(),
+            &branch_policy,
+        )
+        .is_err());
+        let mut reserved = policy;
+        reserved["reserved_branch_rulesets"] = json!([{"name": "Dev", "ref": "refs/heads/legacy"}]);
+        assert!(managed_repository_rulesets(
+            &reserved,
+            "fongap-labs/delta",
+            "fongap-labs/action-worker",
+            false,
+            &json!({}),
+            &gate_contract(),
+            &branch_policy,
+        )
+        .is_err());
     }
 
     #[test]
