@@ -92,6 +92,8 @@ pub mod branch_drift;
 pub mod repository_settings;
 #[path = "approval.rs"]
 pub mod approval;
+#[path = "queue.rs"]
+pub mod queue;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
