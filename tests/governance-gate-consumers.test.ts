@@ -8,8 +8,7 @@ test("PR gate consumers read display names from the declared contract", () => {
   for (const file of [
     "scripts/set-pr-status.ts",
     "scripts/auto-merge-pr.ts",
-    "scripts/publish-pr-review.ts",
-  ]) {
+    ]) {
     const source = readFileSync(file, "utf8");
     for (const context of contexts) {
       assert.equal(

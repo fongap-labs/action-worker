@@ -11,7 +11,7 @@ test("PR review publisher receives the signing key for verifying central merge g
   const workflow = parse(source) as Workflow;
   const publishers = Object.values(workflow.jobs)
     .flatMap((job) => job.steps ?? [])
-    .filter((step) => step.run?.includes("scripts/publish-pr-review.ts"));
+    .filter((step) => step.run?.includes('aw-engine" publish-pr-review'));
   assert.equal(publishers.length, 1, "exactly one PR review publication step");
   const publisher = publishers[0];
   assert.equal(publisher?.env?.AW_STATUS_KEYRING, "${{ secrets.AW_STATUS_KEYRING }}");

@@ -17,11 +17,6 @@ import {
   validateMainWriteProvenance,
 } from "../scripts/main-write-guard.ts";
 import {
-  buildReview,
-  evaluateMergeDisplayGate,
-  requiresMergeBlockedLabel,
-} from "../scripts/publish-pr-review.ts";
-import {
   hasRepositoryCapability,
   repositoriesForCapability,
   validateRepositoryCapability,
@@ -322,109 +317,6 @@ test("release contracts bind source, artifact provenance, target, assets, and li
       "fongap/other": ["release-source"],
       "fongap/target": ["release-target"],
     })
-  );
-});
-
-test("PR review summary keeps AI findings advisory", () => {
-  const body = buildReview(
-    "failure",
-    "https://example.test/run",
-    {
-      context: { risk: "high" },
-      triage: { status: "complete", action: "upgrade" },
-      review_agent: "security",
-      review_model: "Code-Ultra",
-    },
-    {
-      status: "complete",
-      manifest: { terminal_state: "complete" },
-      comments: [
-        {
-          severity: "high",
-          path: "src/a.ts",
-          start_line: 12,
-          category: "security",
-          content: "Finding",
-        },
-      ],
-    }
-  );
-  assert.match(body, /Gate: \*\*FAIL\*\*/);
-  assert.match(body, /AI Review role: advisory only/);
-  assert.doesNotMatch(body, /Blocking threshold/);
-  assert.match(body, /security/);
-  assert.match(body, /src\/a\.ts:12/);
-});
-
-test("PR governance warns against manual merge when checks are not successful", () => {
-  for (const status of ["failure", "cancelled", "awaiting-approval"]) {
-    assert.equal(requiresMergeBlockedLabel(status), true);
-    const body = buildReview(status, "https://example.test/run", undefined, undefined);
-    assert.match(body, /DO NOT MERGE/);
-    assert.match(body, /exact current commit/);
-    assert.match(body, /CI Evidence/);
-    assert.match(body, /private repositories/);
-  }
-  assert.equal(requiresMergeBlockedLabel("success"), false);
-  assert.doesNotMatch(
-    buildReview("success", "https://example.test/run", undefined, undefined),
-    /DO NOT MERGE/
-  );
-});
-
-test("merge warning follows the exact current PR head and all central gates", () => {
-  const repo = "fongap-labs/action-worker";
-  const controlUrl = (run: number): string => `https://github.com/${repo}/actions/runs/${run}`;
-  const head = "a".repeat(40);
-  const pull = { head: { sha: head } };
-  const passed = attestFixtureStatuses(
-    {
-      statuses: ["PR Governance", "CI Evidence", "validate-merge"].map((context, i) => ({
-        context,
-        state: "success",
-        target_url: controlUrl(i + 1),
-      })),
-    },
-    repo,
-    head
-  );
-  assert.deepEqual(evaluateMergeDisplayGate(pull, passed, head, repo, repo), {
-    current: true,
-    status: "success",
-  });
-  assert.deepEqual(
-    evaluateMergeDisplayGate({ head: { sha: "b".repeat(40) } }, passed, head, repo, repo),
-    { current: false, status: "failure" }
-  );
-  assert.deepEqual(evaluateMergeDisplayGate(pull, passed, "not-a-sha", repo, repo), {
-    current: false,
-    status: "failure",
-  });
-  for (const context of ["PR Governance", "CI Evidence", "validate-merge"]) {
-    const failure = {
-      statuses: passed.statuses.map((status) =>
-        status.context === context ? { ...status, state: "failure" } : status
-      ),
-    };
-    assert.deepEqual(evaluateMergeDisplayGate(pull, failure, head, repo, repo), {
-      current: true,
-      status: "failure",
-    });
-  }
-  assert.deepEqual(
-    evaluateMergeDisplayGate(
-      pull,
-      {
-        statuses: passed.statuses.map((status) => ({
-          ...status,
-          target_url: "https://other.example/run",
-        })),
-      },
-      head,
-      repo,
-      repo
-    ),
-    { current: true, status: "failure" }
   );
 });
 
@@ -930,17 +822,6 @@ test("main write provenance rejects direct pushes and fake status-only trust", a
   );
   await assert.rejects(() => validateMainWriteProvenance(reader, "fongap/example", mainSha, false));
   await assert.rejects(() => assertTrustedMainWrite(reader, "fongap/example", mainSha, false));
-});
-
-test("PR review summary rejects unauthorized PRs without independent approval", () => {
-  const body = buildReview("failure", "https://example.test/run", undefined, undefined);
-  assert.ok(body.includes("- Gate: **FAIL**"));
-  assert.match(body, /DO NOT MERGE/);
-  assert.doesNotMatch(
-    body,
-    /WAITING FOR APPROVAL|Review changes|continues automatically after the approval/
-  );
-  assert.doesNotMatch(body, /next Intake run, usually within an hour/);
 });
 
 test("explicit target branch is admitted only at the central CI request boundary", () => {

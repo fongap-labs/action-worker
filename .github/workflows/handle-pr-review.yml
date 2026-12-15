@@ -369,4 +369,5 @@ jobs:
           REPOSITORY: ${{ needs.prepare.outputs.repository }}
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node scripts/publish-pr-review.ts "$REPOSITORY" "$PR_NUMBER" success "$RUN_URL" /tmp/pr-plan.json /tmp/ocr-result.json finished
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" publish-pr-review "$REPOSITORY" "$PR_NUMBER" success "$RUN_URL" /tmp/pr-plan.json /tmp/ocr-result.json finished

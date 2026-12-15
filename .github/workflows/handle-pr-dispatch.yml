@@ -742,7 +742,8 @@ jobs:
           AI_REVIEW_STATE: ""
           DEPLOY_GAP_HINT: ${{ steps.deploy_gap.outputs.hint }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node scripts/publish-pr-review.ts "$REPOSITORY" "$PR_NUMBER" "$GOVERNANCE_STATUS" "$RUN_URL" /tmp/pr-plan.json /tmp/ocr-result.json "$AI_REVIEW_STATE" "$DEPLOY_GAP_HINT"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" publish-pr-review "$REPOSITORY" "$PR_NUMBER" "$GOVERNANCE_STATUS" "$RUN_URL" /tmp/pr-plan.json /tmp/ocr-result.json "$AI_REVIEW_STATE" "$DEPLOY_GAP_HINT"
 
   # Execution domain. Only a fully completed, successful governance job may
   # request a merge. Operational merge errors remain visible in this job but
