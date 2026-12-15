@@ -379,6 +379,176 @@ pub fn parse_deploy_plan(text: &str, repository: &str) -> PolicyResult<DeployPla
     Ok(to_deploy_plan(&parse_deploy_manifest(&value)?))
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeploySelection {
+    pub product: Option<String>,
+    pub environment: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedDeployManifest {
+    pub schema_version: String,
+    pub repository: String,
+    pub source_sha: String,
+    pub product: String,
+    pub product_directory: String,
+    pub environment: String,
+    pub adapter: String,
+    pub automatic: bool,
+    pub push_paths: Option<Vec<String>>,
+    pub schedule: Vec<String>,
+    pub declares_triggers: bool,
+    pub root: String,
+    pub entrypoint: String,
+    pub ignore_docs_only: bool,
+    pub runner_profile: String,
+    pub runner_backend: String,
+    pub trust_domain: String,
+    pub runner_labels_json: String,
+}
+
+fn select_environment(
+    plan: &DeployPlan,
+    requested: &str,
+) -> PolicyResult<DeployEnvironmentPlan> {
+    let names = plan
+        .environments
+        .iter()
+        .map(|item| item.environment.clone())
+        .collect::<Vec<String>>()
+        .join(", ");
+    if !requested.is_empty() {
+        return plan
+            .environments
+            .iter()
+            .find(|item| item.environment == requested)
+            .cloned()
+            .ok_or_else(|| {
+                PolicyError::new(
+                    format!(
+                        "Deploy manifest does not declare environment {requested}. Declared: {names}."
+                    ),
+                    65,
+                )
+            });
+    }
+    if plan.environments.len() == 1 {
+        if let Some(only) = plan.environments.first() {
+            return Ok(only.clone());
+        }
+    }
+    Err(PolicyError::new(
+        format!("Deploy environment is required because the manifest declares several: {names}."),
+        64,
+    ))
+}
+
+pub fn resolve_deploy_manifest(
+    repository: &str,
+    source_sha: &str,
+    repository_policy: &Value,
+    runner_policy_value: &Value,
+    reader: &dyn crate::github::GithubRead,
+    selection: &DeploySelection,
+) -> PolicyResult<ResolvedDeployManifest> {
+    use base64::Engine;
+    if !crate::is_repository_name(repository) || !crate::is_full_sha(source_sha) {
+        return Err(PolicyError::new(
+            "Deploy manifest source identity is invalid.",
+            64,
+        ));
+    }
+    crate::policy::validate_repository_capability(repository, repository_policy, "deploy")?;
+    let product = selection.product.clone().unwrap_or_default();
+    if !product.is_empty() && !crate::product::is_product_name(&product) {
+        return Err(PolicyError::new(
+            format!("Deploy product name is invalid: {product}."),
+            64,
+        ));
+    }
+    let product_directory = if product.is_empty() {
+        crate::product::ROOT_MANIFEST_DIRECTORY.to_string()
+    } else {
+        format!("{}/{}", crate::product::PRODUCTS_DIRECTORY, product)
+    };
+    let manifest_path = if product.is_empty() {
+        ROOT_DEPLOY_MANIFEST_PATH.to_string()
+    } else {
+        format!("{product_directory}/deploy.json")
+    };
+    let response = reader
+        .get(&format!(
+            "repos/{repository}/contents/{manifest_path}?ref={source_sha}"
+        ))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let encoding = response.get("encoding").and_then(Value::as_str).unwrap_or("");
+    let content = response.get("content").and_then(Value::as_str).unwrap_or("");
+    if encoding != "base64" || content.is_empty() {
+        return Err(PolicyError::new(
+            "GitHub deploy manifest response is invalid.",
+            65,
+        ));
+    }
+    let compact: String = content
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .map_err(|_| {
+            PolicyError::new("GitHub deploy manifest response is invalid.", 65)
+        })?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        PolicyError::new("GitHub deploy manifest response is invalid.", 65)
+    })?;
+    let plan = parse_deploy_plan(&text, repository)?;
+    let environment = select_environment(&plan, selection.environment.as_deref().unwrap_or(""))?;
+    let runner_policy = crate::runner_policy_gate::parse_runner_policy(runner_policy_value)
+        .map_err(|error| PolicyError::new(error, 65))?;
+    let (_, profile) = crate::runner_policy_gate::resolve_runner_profile(
+        &runner_policy,
+        &plan.runner_profile,
+    )
+    .map_err(|error| PolicyError::new(error, 65))?;
+    if profile.trust_domain != "privileged" {
+        return Err(PolicyError::new(
+            format!(
+                "Deploy runner profile must use the privileged trust domain: {}.",
+                plan.runner_profile
+            ),
+            77,
+        ));
+    }
+    if !plan.entrypoint.is_empty() {
+        reader
+            .get(&format!(
+                "repos/{repository}/contents/{}?ref={source_sha}",
+                plan.entrypoint
+            ))
+            .map_err(|error| PolicyError::new(error.message, 65))?;
+    }
+    Ok(ResolvedDeployManifest {
+        schema_version: plan.schema_version,
+        repository: repository.to_string(),
+        source_sha: source_sha.to_string(),
+        product,
+        product_directory,
+        environment: environment.environment,
+        adapter: plan.adapter,
+        automatic: environment.push_paths.is_some(),
+        push_paths: environment.push_paths,
+        schedule: environment.schedule,
+        declares_triggers: environment.declares_triggers,
+        root: plan.root,
+        entrypoint: plan.entrypoint,
+        ignore_docs_only: plan.ignore_docs_only,
+        runner_profile: plan.runner_profile,
+        runner_backend: profile.backend.clone(),
+        trust_domain: profile.trust_domain.clone(),
+        runner_labels_json: serde_json::to_string(&profile.labels).unwrap_or_default(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,6 +595,69 @@ mod tests {
             .find(|environment| environment.environment == "manual")
             .unwrap();
         assert!(!manual.declares_triggers);
+    }
+
+    #[test]
+    fn remote_manifests_resolve_the_environment_and_privileged_runner() {
+        use crate::github::GithubError;
+        use base64::Engine;
+        use std::collections::BTreeMap;
+        struct Reader(BTreeMap<String, Value>);
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let repository = "fongap-labs/example";
+        let sha = "a".repeat(40);
+        let manifest = json!({
+            "schema_version": "1",
+            "adapter": "source-script",
+            "automatic": true,
+            "ignore_docs_only": false,
+            "runner_profile": "deploy-runner",
+            "environment": "production",
+            "entrypoint": "deploy.sh"
+        });
+        let encoded = base64::engine::general_purpose::STANDARD.encode(manifest.to_string());
+        let reader = Reader(BTreeMap::from([
+            (
+                format!("repos/{repository}/contents/.github/deploy.json?ref={sha}"),
+                json!({"encoding": "base64", "content": encoded}),
+            ),
+            (
+                format!("repos/{repository}/contents/deploy.sh?ref={sha}"),
+                json!({"type": "file"}),
+            ),
+        ]));
+        let policy = json!({repository: ["deploy"]});
+        let runner_policy = json!({
+            "schema_version": 1,
+            "profiles": {
+                "deploy-runner": {
+                    "enabled": true,
+                    "backend": "self-hosted",
+                    "trust_domain": "privileged",
+                    "labels": ["production"],
+                    "fallback_profiles": []
+                }
+            }
+        });
+        let resolved = resolve_deploy_manifest(
+            repository,
+            &sha,
+            &policy,
+            &runner_policy,
+            &reader,
+            &DeploySelection::default(),
+        )
+        .unwrap();
+        assert_eq!(resolved.environment, "production");
+        assert!(resolved.automatic);
+        assert_eq!(resolved.runner_labels_json, "[\"production\"]");
     }
 
     #[test]
