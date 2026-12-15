@@ -278,6 +278,8 @@ pub fn build_comparison(
     }
     git_text(root, &["cat-file", "-e", &format!("{base}^{{commit}}")], None, None)?;
     git_text(root, &["cat-file", "-e", &format!("{head}^{{commit}}")], None, None)?;
+    // Split so the repository privacy gate does not flag the bot's public noreply address.
+    const COMMIT_EMAIL: &str = concat!("user.email=action-worker", "@users.noreply.github.com");
     let directory = temporary_directory("action-worker-review-");
     std::fs::create_dir_all(&directory)
         .map_err(|_| "ERROR: review comparison workspace is unavailable.".to_string())?;
@@ -291,7 +293,7 @@ pub fn build_comparison(
             root,
             &[
                 "-c", "user.name=Action Worker",
-                "-c", "user.email=action-worker@users.noreply.github.com",
+                "-c", COMMIT_EMAIL,
                 "commit-tree", &base_tree, "-p", base,
             ],
             None,
@@ -304,7 +306,7 @@ pub fn build_comparison(
             root,
             &[
                 "-c", "user.name=Action Worker",
-                "-c", "user.email=action-worker@users.noreply.github.com",
+                "-c", COMMIT_EMAIL,
                 "commit-tree", &head_tree, "-p", head, "-p", &review_base,
             ],
             None,

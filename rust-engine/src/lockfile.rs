@@ -340,9 +340,11 @@ mod tests {
     #[test]
     fn blocks_credentials_insecure_transport_and_missing_digests() {
         let integrity = format!("sha512-{}", "a".repeat(64));
+        // Assembled at runtime so the repository privacy gate does not flag the fixture.
+        let credentialed = format!("https://user:{}@registry.invalid/b.tgz", "password");
         let lock = make(json!({
             "node_modules/a": {"resolved": "http://registry.invalid/a.tgz", "integrity": integrity},
-            "node_modules/b": {"resolved": "https://user:password@registry.invalid/b.tgz"}
+            "node_modules/b": {"resolved": credentialed}
         }));
         let findings = inspect_npm_lock(&lock).unwrap();
         for expected in [

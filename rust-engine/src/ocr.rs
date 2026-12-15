@@ -379,9 +379,9 @@ mod tests {
             "asset": "ocr-engine-1.4.2-linux-x64.tar.gz",
             "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         }});
-        let lines = resolve_ocr_distribution(&policy, "/home/runner").unwrap();
+        let lines = resolve_ocr_distribution(&policy, "/tmp/runner").unwrap();
         assert!(lines.contains(&"version=1.4.2".to_string()));
-        let expected = Path::new("/home/runner")
+        let expected = Path::new("/tmp/runner")
             .join(".cache")
             .join("action-worker")
             .join("ocr")

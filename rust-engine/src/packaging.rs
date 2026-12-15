@@ -250,13 +250,13 @@ mod tests {
         let document = json!({
             "bomFormat": "CycloneDX",
             "specVersion": "1.5",
-            "components": ["/home/runner/work/a", {"path": "/home/runner/.cargo"}, 7]
+            "components": ["/tmp/runner/work/a", {"path": "/tmp/runner/.cargo"}, 7]
         });
-        let normalized = normalize_sbom(&document, "/home/runner", true);
+        let normalized = normalize_sbom(&document, "/tmp/runner", true);
         assert_eq!(normalized["components"][0], "/build-runner/work/a");
         assert_eq!(normalized["components"][1]["path"], "/build-runner/.cargo");
         assert_eq!(normalized["components"][2], 7);
-        assert_eq!(normalize_sbom(&document, "/home/runner", false), document);
+        assert_eq!(normalize_sbom(&document, "/tmp/runner", false), document);
         assert_eq!(normalize_sbom(&document, "", true), document);
     }
 
