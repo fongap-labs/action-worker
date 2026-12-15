@@ -182,6 +182,23 @@ pub fn intent_from_stage_commit(commit: &Value) -> PolicyResult<TransferIntent> 
     validate_transfer_intent(&value)
 }
 
+pub enum TransferPlan<'a> {
+    Direct(&'a crate::ci_scope::PrCiScope),
+    Intent(&'a TransferIntent),
+}
+
+pub fn transfer_plan_description(
+    plan: &TransferPlan<'_>,
+    branch_policy: &Value,
+) -> PolicyResult<String> {
+    match plan {
+        TransferPlan::Direct(scope) => {
+            crate::ci_scope::pr_ci_scope_description(scope, branch_policy)
+        }
+        TransferPlan::Intent(intent) => transfer_intent_description(intent, branch_policy),
+    }
+}
+
 pub fn commit_tree(sha: &str, value: &Value) -> PolicyResult<String> {
     let tree = value
         .get("tree")
@@ -456,6 +473,27 @@ mod tests {
         assert!(verify_intent_objects(&FakeReader(responses), &intent).is_ok());
         let empty = FakeReader(BTreeMap::new());
         assert!(verify_intent_objects(&empty, &intent).is_err());
+    }
+
+    #[test]
+    fn plan_descriptions_cover_direct_and_staged_plans() {
+        let intent = intent();
+        assert_eq!(
+            transfer_plan_description(&TransferPlan::Intent(&intent), &policy()).unwrap(),
+            transfer_intent_description(&intent, &policy()).unwrap()
+        );
+        let scope = crate::ci_scope::PrCiScope {
+            repository: "fongap-labs/action-worker".to_string(),
+            pr_number: 7,
+            target_branch: "main".to_string(),
+            base_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+            merge_sha: "c".repeat(40),
+        };
+        assert_eq!(
+            transfer_plan_description(&TransferPlan::Direct(&scope), &policy()).unwrap(),
+            crate::ci_scope::pr_ci_scope_description(&scope, &policy()).unwrap()
+        );
     }
 
     #[test]
