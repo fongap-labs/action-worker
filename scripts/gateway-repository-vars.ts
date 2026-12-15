@@ -85,7 +85,7 @@ export async function readGatewayRepositoryVariables(
 const repository = "fongap-labs/action-worker";
 const apiBase = "https://api.github.com";
 
-function appJwt(clientId: string, privateKey: string, now: number): string {
+export function appJwt(clientId: string, privateKey: string, now: number): string {
   if (!clientId || !privateKey || /\s/.test(clientId)) {
     throw new CliError("Repository Variable inventory requires a configured GitHub App.", 77);
   }
@@ -104,7 +104,7 @@ function appJwt(clientId: string, privateKey: string, now: number): string {
   }
 }
 
-function authHeaders(token: string): Record<string, string> {
+export function authHeaders(token: string): Record<string, string> {
   return {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",
