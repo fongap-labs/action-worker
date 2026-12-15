@@ -1200,9 +1200,7 @@ jobs:
     if: always() && needs.prepare.result == 'failure' && (github.event.action == 'run-central-ci' || github.event.action == 'run-central-ci-ref' || github.event.action == 'run-central-ci-merge-group') && needs.prepare.outputs.owner != '' && needs.prepare.outputs.repository_name != '' && needs.prepare.outputs.head_sha != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
+    permissions: {}
 
     steps:
       - name: Mask target repository and commit identities
@@ -1224,8 +1222,21 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Mint engine read token
+        id: engine_read_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-contents: read
+
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          token: ${{ steps.engine_read_app.outputs.token }}
 
       - name: Resolve central runtime versions
         id: runtime
