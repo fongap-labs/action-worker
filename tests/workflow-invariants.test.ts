@@ -425,6 +425,16 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["handle-pr-dispatch.yml", "auto-merge", "Automatically merge CI-green PR"],
     ["handle-pr-dispatch.yml", "dev-merge", "Execute admitted development merge"],
     ["authorize-branch-transfer.yml", "transfer-execute", "Execute verified immutable transfer"],
+    [
+      "apply-repository-settings.yml",
+      "verify-ai-gateway",
+      "Validate Audit-Code endpoint access",
+    ],
+    [
+      "apply-repository-settings.yml",
+      "apply-review-model",
+      "Apply AI Review model with verified gateway access",
+    ],
   ];
   for (const [workflowName, jobName, stepName] of engineCallers) {
     const parsed = await workflow(workflowName);

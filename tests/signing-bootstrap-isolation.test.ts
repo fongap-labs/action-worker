@@ -42,3 +42,33 @@ test("signing bootstrap failure cannot prevent repository settings reconciliatio
   );
   assert.ok(bootstrap.steps.some((step) => step.name === "Mint status bootstrap dispatch token"));
 });
+
+test("AI Review model sync keeps gateway credentials in ai-gateway-ops and reuses a verified probe", async () => {
+  const source = await readFile(".github/workflows/apply-repository-settings.yml", "utf8");
+  const workflow = parse(source) as {
+    jobs: Record<
+      string,
+      { steps: Step[]; needs?: string | string[]; environment?: { name: string; deployment: boolean } }
+    >;
+  };
+  const verify = workflow.jobs["verify-ai-gateway"];
+  const apply = workflow.jobs["apply-review-model"];
+  assert.ok(verify);
+  assert.ok(apply);
+  assert.deepEqual(verify.environment, { name: "ai-gateway-ops", deployment: false });
+  assert.deepEqual(apply.environment, { name: "admin-ops", deployment: false });
+  assert.equal(apply.needs, "verify-ai-gateway");
+  const validate = verify.steps.find((step) => step.name === "Validate Audit-Code endpoint access");
+  assert.equal(validate?.env?.AI_ENDPOINT_TOKEN, "${{ secrets.AIG_ACCESS_KEY_AGENT }}");
+  assert.equal(validate?.env?.AI_ENDPOINT_REQUIRED_MODEL, "Audit-Code");
+  const sync = apply.steps.find(
+    (step) => step.name === "Apply AI Review model with verified gateway access"
+  );
+  assert.equal(sync?.env?.GH_TOKEN, "${{ secrets.AW_ADMIN_TOKEN }}");
+  assert.equal(sync?.env?.AI_GATEWAY_ACCESS_VERIFIED, "true");
+  assert.equal(sync?.env?.AI_GATEWAY_TOKEN, undefined);
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    const usesGatewayKey = JSON.stringify(job).includes("secrets.AIG_ACCESS_KEY_AGENT");
+    assert.equal(usesGatewayKey, name === "verify-ai-gateway", name);
+  }
+});
