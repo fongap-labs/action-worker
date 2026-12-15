@@ -798,6 +798,69 @@ pub fn verify_tgz(path: &Path, entries: &ArchiveListing) -> Result<(), String> {
     Ok(())
 }
 
+pub const MAX_PE_HEADER_BYTES: u64 = 16 * 1024 * 1024 + 16 * 1024;
+
+fn macho_magic(prefix: &[u8]) -> bool {
+    prefix.len() >= 4
+        && [
+            b"\xcf\xfa\xed\xfe".as_slice(),
+            b"\xfe\xed\xfa\xcf",
+            b"\xce\xfa\xed\xfe",
+            b"\xfe\xed\xfa\xce",
+            b"\xca\xfe\xba\xbe",
+            b"\xbe\xba\xfe\xca",
+            b"\xca\xfe\xba\xbf",
+            b"\xbf\xba\xfe\xca",
+        ]
+        .iter()
+        .any(|magic| *magic == &prefix[..4])
+}
+
+pub fn verify_cli(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    contract: &Value,
+) -> Result<(), String> {
+    let platform = target.get("platform").and_then(Value::as_str).unwrap_or("");
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let expected = native_architecture(contract, platform, arch)?;
+    let suffixes = [".exe", ".dll", ".so", ".dylib", ".bin"];
+    let mut found = 0;
+    for (name, (kind, size, mode)) in entries {
+        if kind != "file" {
+            continue;
+        }
+        let extension = Path::new(name)
+            .extension()
+            .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
+            .unwrap_or_default();
+        if mode & 0o100 == 0 && !suffixes.contains(&extension.as_str()) {
+            continue;
+        }
+        let prefix = read_member(path, name, MAX_PE_HEADER_BYTES)?;
+        if platform == "windows" && prefix.starts_with(b"MZ") {
+            verify_pe_header(&prefix, arch, *size, contract)?;
+            found += 1;
+        } else if platform == "linux" && prefix.starts_with(b"\x7fELF") {
+            let machine = Value::from(elf_architecture(&prefix)?);
+            if !expected.contains(&machine) {
+                return Err("CLI ELF architecture does not match the target.".to_string());
+            }
+            found += 1;
+        } else if platform == "macos" && macho_magic(&prefix) {
+            verify_macho(&prefix, arch, "macos", contract)?;
+            found += 1;
+        }
+    }
+    if found == 0 {
+        return Err(
+            "CLI archive does not contain a native executable for its declared target.".to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -983,6 +1046,46 @@ mod tests {
         let mut broken = listing.clone();
         broken.remove("package/index.js");
         assert!(verify_tgz(&path, &broken).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn cli_archives_must_contain_a_matching_native_executable() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-cli-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("cli.zip");
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}}
+        }}}}}});
+        let mut elf = vec![0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .external_attributes(0o100755 << 16);
+        writer.start_file("bin/tool.bin", options).unwrap();
+        writer.write_all(&elf).unwrap();
+        writer.finish().unwrap();
+        let entries = read_zip(std::fs::File::open(&path).unwrap()).unwrap();
+        let target = serde_json::json!({"platform": "linux", "arch": "x64"});
+        let result = verify_cli(&path, &entries, &target, &contract);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let mut missing = entries.clone();
+        missing.remove("bin/tool.bin");
+        assert!(verify_cli(&path, &missing, &target, &contract).is_err());
         let _ = std::fs::remove_dir_all(directory);
     }
 
