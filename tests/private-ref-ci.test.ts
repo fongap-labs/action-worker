@@ -69,7 +69,7 @@ test("private managed branch Linux and Windows run pinned source code on caller 
   );
   assert.match(windows.if ?? "", /has_windows == 'true'/);
   const linuxRun = linux.steps.find((s) => s.name === "Run private branch Linux CI")?.run ?? "";
-  assert.match(linuxRun, /--verify-docs-ref/);
+  assert.match(linuxRun, /verify-private-docs --ref/);
   assert.match(linuxRun, /central-ci\.sh/);
   assert.match(JSON.stringify(linux.steps), /CENTRAL_CI_PR_NUMBER/);
   for (const name of ["linux", "windows"]) {
