@@ -607,6 +607,287 @@ pub fn cleanup_merged_staged_transfer_ref(
     Ok(StagedTransferCleanupResult::Deleted)
 }
 
+pub type TransferWriter<'a> =
+    &'a dyn Fn(&str, &str, Option<&Value>) -> PolicyResult<Value>;
+pub type TransferPublisher<'a> = &'a dyn Fn(&str, &str, &str, &str) -> PolicyResult<()>;
+
+#[derive(Debug, Clone)]
+pub struct StagedTransfer {
+    pub scope: crate::ci_scope::PrCiScope,
+    pub reference: String,
+    pub intent: TransferIntent,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_staged_transfer(
+    reader: &dyn crate::github::GithubRead,
+    writer: TransferWriter<'_>,
+    publish: TransferPublisher<'_>,
+    intent: &TransferIntent,
+    title: &str,
+    run_id: u64,
+    assert_current: &dyn Fn() -> PolicyResult<()>,
+    wait: &mut dyn FnMut(u64),
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+    approved_template: &str,
+) -> PolicyResult<StagedTransfer> {
+    let mut staged = intent.clone();
+    verify_intent_objects(reader, &staged)?;
+    assert_current()?;
+    let prefix = format!("repos/{}", staged.repository);
+    let reference = transfer_stage_ref(&staged, run_id, branch_policy)?;
+    let ref_path = format!("{prefix}/git/ref/heads/{reference}");
+    if optional(reader, &ref_path)?.is_some() {
+        return Err(PolicyError::new(
+            "Transfer staging ref already exists; never overwrite a prior run.",
+            75,
+        ));
+    }
+    if staged.mode == "merge-group-bootstrap-tree" {
+        let tree_sha = crate::bootstrap::materialize_merge_group_bootstrap_tree(
+            reader,
+            writer,
+            &staged,
+            approved_template,
+        )?;
+        staged.tree_sha = tree_sha;
+        verify_intent_objects(reader, &staged)?;
+        assert_current()?;
+    }
+    let commit = writer(
+        "POST",
+        &format!("{prefix}/git/commits"),
+        Some(&serde_json::json!({
+            "message": transfer_stage_message(&staged)?,
+            "tree": staged.tree_sha,
+            "parents": [staged.base_sha]
+        })),
+    )?;
+    let sha = commit.get("sha").and_then(Value::as_str).unwrap_or("");
+    if !is_sha(sha) {
+        return Err(PolicyError::new("No staging commit was returned.", 75));
+    }
+    verify_stage_commit(&staged, sha, &commit)?;
+    assert_current()?;
+    writer(
+        "POST",
+        &format!("{prefix}/git/refs"),
+        Some(&serde_json::json!({"ref": format!("refs/heads/{reference}"), "sha": sha})),
+    )?;
+    publish(
+        sha,
+        TRANSFER_PREPARATION_CONTEXT,
+        "success",
+        &transfer_intent_description(&staged, branch_policy)?,
+    )?;
+    let mut pr_number = 0u64;
+    let outcome = (|| -> PolicyResult<StagedTransfer> {
+        let pull = writer(
+            "POST",
+            &format!("{prefix}/pulls"),
+            Some(&serde_json::json!({
+                "title": title,
+                "head": reference,
+                "base": staged.target_branch,
+                "body": format!(
+                    "Authorized transfer from original PR #{}. Controller run {run_id}. Dedicated staging; ordinary governance cannot merge this branch.",
+                    staged.pr_number
+                )
+            })),
+        )?;
+        pr_number = pull.get("number").and_then(Value::as_f64).unwrap_or(0.0) as u64;
+        let head_sha = pull
+            .get("head")
+            .and_then(|head| head.get("sha"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if pr_number < 1
+            || !crate::pr_preflight::is_staged_transfer_direction(&pull, &staged.repository, branch_policy)
+            || !pull.is_object()
+            || head_sha != sha
+        {
+            return Err(PolicyError::new(
+                "Staged PR creation did not return the expected identity.",
+                75,
+            ));
+        }
+        for attempt in 0..10 {
+            let scope = crate::ci_scope::read_current_staged_transfer_scope(
+                reader,
+                &staged.repository,
+                pr_number,
+                sha,
+                &reference,
+                branch_policy,
+            )?;
+            if let Some(scope) = scope {
+                let merge = reader
+                    .get(&format!("{prefix}/git/commits/{}", scope.merge_sha))
+                    .map_err(|error| PolicyError::new(error.message, 75))?;
+                if scope.base_sha != staged.base_sha || merge_tree(&scope, &merge)? != staged.tree_sha {
+                    return Err(PolicyError::new(
+                        "Staged PR snapshot changed during creation.",
+                        75,
+                    ));
+                }
+                assert_current()?;
+                return Ok(StagedTransfer {
+                    scope,
+                    reference: reference.clone(),
+                    intent: staged.clone(),
+                });
+            }
+            if attempt < 9 {
+                wait(2_000);
+            }
+        }
+        Err(PolicyError::new(
+            "Staged PR merge snapshot is not ready.",
+            75,
+        ))
+    })();
+    match outcome {
+        Ok(result) => Ok(result),
+        Err(error) => {
+            if pr_number > 0 {
+                if let Ok(pull) = reader.get(&format!("{prefix}/pulls/{pr_number}")) {
+                    let head = pull.get("head").unwrap_or(&Value::Null);
+                    if text(&pull, "state") == "open"
+                        && text(head, "ref") == reference
+                        && text(head, "sha") == sha
+                        && crate::pr_preflight::is_staged_transfer_direction(
+                            &pull,
+                            &staged.repository,
+                            branch_policy,
+                        )
+                    {
+                        let _ = writer(
+                            "PATCH",
+                            &format!("{prefix}/pulls/{pr_number}"),
+                            Some(&serde_json::json!({"state": "closed"})),
+                        );
+                    }
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
+pub fn close_original_transfer(
+    reader: &dyn crate::github::GithubRead,
+    writer: TransferWriter<'_>,
+    intent: &TransferIntent,
+    merged_sha: &str,
+    branch_policy: &Value,
+) -> PolicyResult<()> {
+    let prefix = format!("repos/{}", intent.repository);
+    let pull = reader
+        .get(&format!("{prefix}/pulls/{}", intent.pr_number))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let target = reader
+        .get(&format!("{prefix}/branches/{}", intent.target_branch))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    if text(&pull, "state") == "open"
+        && crate::pr_preflight::is_managed_transfer_direction(
+            &pull,
+            &intent.repository,
+            branch_policy,
+        )
+        && pull.get("head").map(|head| text(head, "sha")).unwrap_or("") == intent.source_sha
+        && pull.get("base").map(|base| text(base, "ref")).unwrap_or("") == intent.target_branch
+        && target.get("commit").map(|commit| text(commit, "sha")).unwrap_or("") == merged_sha
+    {
+        writer(
+            "PATCH",
+            &format!("{prefix}/pulls/{}", intent.pr_number),
+            Some(&serde_json::json!({"state": "closed"})),
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn close_unused_staged_transfer(
+    reader: &dyn crate::github::GithubRead,
+    writer: TransferWriter<'_>,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    reference: &str,
+    run_id: u64,
+    run_url: &str,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+) -> PolicyResult<()> {
+    let prefix = format!("repos/{repository}");
+    let pull = reader
+        .get(&format!("{prefix}/pulls/{pr_number}"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let head = pull.get("head").unwrap_or(&Value::Null);
+    if pull.get("number").and_then(Value::as_f64) != Some(pr_number as f64)
+        || !crate::pr_preflight::is_staged_transfer_direction(&pull, repository, branch_policy)
+        || text(head, "sha") != head_sha
+        || text(head, "ref") != reference
+    {
+        return Err(PolicyError::new(
+            "Refusing cleanup of a different staging PR.",
+            75,
+        ));
+    }
+    match text(&pull, "state") {
+        "closed" => return Ok(()),
+        "open" => {}
+        _ => return Err(PolicyError::new("Invalid staged PR state.", 75)),
+    }
+    let commit = reader
+        .get(&format!("{prefix}/git/commits/{head_sha}"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let intent = intent_from_stage_commit(&commit)?;
+    if intent.repository != repository
+        || intent.target_branch != pull.get("base").map(|base| text(base, "ref")).unwrap_or("")
+        || transfer_stage_ref(&intent, run_id, branch_policy)? != reference
+    {
+        return Err(PolicyError::new(
+            "Refusing cleanup outside the current staging intent.",
+            75,
+        ));
+    }
+    verify_stage_commit(&intent, head_sha, &commit)?;
+    let statuses = reader
+        .get(&format!("{prefix}/commits/{head_sha}/status"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let proof = authority.latest_attested(
+        &statuses,
+        &crate::status::Subject {
+            repository: repository.to_string(),
+            sha: head_sha.to_string(),
+            context: TRANSFER_PREPARATION_CONTEXT.to_string(),
+        },
+        None,
+    );
+    let valid = proof.as_ref().is_some_and(|proof| {
+        proof.get("state").and_then(Value::as_str) == Some("success")
+            && crate::status::StatusAuthority::original_status_description(proof)
+                == transfer_intent_description(&intent, branch_policy).unwrap_or_default()
+            && crate::status::StatusAuthority::run_attempt(proof) == Some(1)
+            && proof.get("target_url").and_then(Value::as_str) == Some(run_url)
+    });
+    if !valid {
+        return Err(PolicyError::new(
+            "Refusing cleanup of an unsigned staging PR.",
+            75,
+        ));
+    }
+    writer(
+        "PATCH",
+        &format!("{prefix}/pulls/{pr_number}"),
+        Some(&serde_json::json!({"state": "closed"})),
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
