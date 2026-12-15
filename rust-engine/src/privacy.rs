@@ -996,6 +996,11 @@ mod tests {
     // Split so the repository privacy gate does not flag the scanner's own fixtures.
     const EMAIL_X: &str = concat!("x@example", ".test");
     const EMAIL_Y: &str = concat!("y@example", ".test");
+    const EMAIL_NESTED: &str = concat!("nested@example", ".test");
+    const EMAIL_DEEP: &str = concat!("deep@example", ".test");
+    const EMAIL_LINKED: &str = concat!("linked@example", ".test");
+    const EMAIL_CHAIN: &str = concat!("chain@example", ".test");
+    const RUNNER_HOME: &str = concat!("/home/", "runner/work");
 
     fn policy() -> Value {
         json!({
@@ -1113,7 +1118,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&directory).unwrap();
         let mut builder = tar::Builder::new(Vec::new());
-        let content = b"contact nested@example.test\n";
+        let content = format!("contact {EMAIL_NESTED}\n").into_bytes();
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
@@ -1127,7 +1132,9 @@ mod tests {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
         writer.start_file("nested/home.txt", options).unwrap();
-        writer.write_all(b"home /home/runner/work\n").unwrap();
+        writer
+            .write_all(format!("home {RUNNER_HOME}\n").as_bytes())
+            .unwrap();
         writer.finish().unwrap();
         let policy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../policies/security.json");
@@ -1171,7 +1178,8 @@ mod tests {
     fn compressed_tar_members_are_scanned() {
         use std::io::Write;
         let directory = scratch("gzip");
-        let raw = tar_bytes(&[("private/module.txt", b"home /home/runner/work\n")]);
+        let content = format!("home {RUNNER_HOME}\n");
+        let raw = tar_bytes(&[("private/module.txt", content.as_bytes())]);
         let mut encoder =
             flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(&raw).unwrap();
@@ -1195,7 +1203,9 @@ mod tests {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
         writer.start_file("deep.txt", options).unwrap();
-        writer.write_all(b"contact deep@example.test\n").unwrap();
+        writer
+            .write_all(format!("contact {EMAIL_DEEP}\n").as_bytes())
+            .unwrap();
         let zip = writer.finish().unwrap().into_inner();
         std::fs::write(directory.join("outer.tar"), tar_bytes(&[("inner.zip", &zip)])).unwrap();
         let result = scan_directory(&directory, &policy_path(), false, false, false);
@@ -1226,7 +1236,7 @@ mod tests {
     fn tar_links_are_fail_closed() {
         let directory = scratch("links");
         let mut builder = tar::Builder::new(Vec::new());
-        let content = b"contact linked@example.test\n";
+        let content = format!("contact {EMAIL_LINKED}\n").into_bytes();
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
@@ -1308,7 +1318,9 @@ mod tests {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
         writer.start_file("private/module.txt", options).unwrap();
-        writer.write_all(b"contact chain@example.test\n").unwrap();
+        writer
+            .write_all(format!("contact {EMAIL_CHAIN}\n").as_bytes())
+            .unwrap();
         writer.finish().unwrap();
         let scanner = scan_directory(&directory, &policy_path(), false, true, true).unwrap();
         let row = scanner
@@ -1335,7 +1347,7 @@ mod tests {
         );
         write_local_report(&report, &directory, &scanner, false).unwrap();
         let raw = std::fs::read_to_string(&report).unwrap();
-        assert!(!raw.contains("chain@example.test"));
+        assert!(!raw.contains(EMAIL_CHAIN));
         assert!(raw.contains("private/module.txt"));
         let _ = std::fs::remove_file(&report);
         let _ = std::fs::remove_dir_all(directory);
