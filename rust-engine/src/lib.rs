@@ -100,6 +100,8 @@ pub mod private_ci;
 pub mod pr_review;
 #[path = "asset-verify.rs"]
 pub mod asset_verify;
+#[path = "privacy.rs"]
+pub mod privacy;
 
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
