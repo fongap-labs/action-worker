@@ -1087,6 +1087,139 @@ pub fn verify_portable(
     Ok(())
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn oci_blob(
+    path: &Path,
+    entries: &ArchiveListing,
+    descriptor: &Value,
+) -> Result<Option<Value>, String> {
+    if !descriptor.is_object() {
+        return Err("OCI descriptor is invalid.".to_string());
+    }
+    let media_type = descriptor
+        .get("mediaType")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if media_type.is_empty() {
+        return Err("OCI descriptor media type is missing or invalid.".to_string());
+    }
+    let digest = descriptor.get("digest").and_then(Value::as_str).unwrap_or("");
+    let Some(hex) = digest.strip_prefix("sha256:") else {
+        return Err("OCI descriptor digest is invalid.".to_string());
+    };
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("OCI descriptor digest is invalid.".to_string());
+    }
+    let name = format!("blobs/sha256/{hex}");
+    if entries.get(&name).map(|entry| entry.0.as_str()) != Some("file") {
+        return Err("OCI descriptor references a missing blob.".to_string());
+    }
+    let size = descriptor.get("size").and_then(Value::as_u64);
+    if size != Some(entries[&name].1) {
+        return Err("OCI descriptor size does not match its blob.".to_string());
+    }
+    let raw = read_tar_member(path, &name, MAX_METADATA_BYTES)?;
+    if sha256_hex(&raw) != hex {
+        return Err("OCI blob digest verification failed.".to_string());
+    }
+    if media_type.ends_with("+json") {
+        serde_json::from_slice(&raw)
+            .map(Some)
+            .map_err(|_| "OCI JSON blob is invalid.".to_string())
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn verify_oci(path: &Path, target: &Value, contract: &Value) -> Result<(), String> {
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(1);
+    let reader = open_tar(path)?;
+    let entries = read_tar(reader, size)?;
+    if !entries.contains_key("oci-layout") || !entries.contains_key("index.json") {
+        return Err("OCI archive is missing its layout metadata.".to_string());
+    }
+    let layout: Value = serde_json::from_slice(&read_tar_member(
+        path,
+        "oci-layout",
+        MAX_METADATA_BYTES,
+    )?)
+    .map_err(|_| "OCI layout metadata is invalid.".to_string())?;
+    if layout.get("imageLayoutVersion").and_then(Value::as_str) != Some("1.0.0") {
+        return Err("OCI layout version is unsupported.".to_string());
+    }
+    let index: Value = serde_json::from_slice(&read_tar_member(
+        path,
+        "index.json",
+        MAX_METADATA_BYTES,
+    )?)
+    .map_err(|_| "OCI index is invalid.".to_string())?;
+    let manifests = index.get("manifests").and_then(Value::as_array);
+    if index.get("schemaVersion").and_then(Value::as_i64) != Some(2)
+        || !manifests.is_some_and(|items| !items.is_empty())
+    {
+        return Err("OCI index is invalid.".to_string());
+    }
+    let mut platforms = BTreeSet::new();
+    let mut pending: Vec<Value> = manifests.cloned().unwrap_or_default();
+    let mut visited = BTreeSet::new();
+    while let Some(descriptor) = pending.pop() {
+        let digest = descriptor.get("digest").and_then(Value::as_str).unwrap_or("");
+        if digest.is_empty() {
+            return Err("OCI descriptor digest is missing.".to_string());
+        }
+        if !visited.insert(digest.to_string()) {
+            continue;
+        }
+        let Some(document) = oci_blob(path, &entries, &descriptor)? else {
+            continue;
+        };
+        if let Some(manifests) = document.get("manifests").and_then(Value::as_array) {
+            pending.extend(manifests.iter().cloned());
+            continue;
+        }
+        let config = document.get("config").cloned().unwrap_or(Value::Null);
+        let Some(config_document) = oci_blob(path, &entries, &config)? else {
+            return Err("OCI image configuration is invalid.".to_string());
+        };
+        if !config_document.is_object() {
+            return Err("OCI image configuration is invalid.".to_string());
+        }
+        if config_document.get("os").and_then(Value::as_str) != Some("linux") {
+            return Err("OCI image is not a Linux image.".to_string());
+        }
+        platforms.insert(
+            config_document
+                .get("architecture")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        );
+        for layer in document
+            .get("layers")
+            .and_then(Value::as_array)
+            .unwrap_or(&Vec::new())
+        {
+            let _ = oci_blob(path, &entries, layer)?;
+        }
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let expected: BTreeSet<String> = native_architecture(contract, "oci", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    if expected != platforms {
+        return Err("OCI image platform coverage does not match the target.".to_string());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1360,6 +1493,73 @@ mod tests {
         let mut missing_data = entries.clone();
         missing_data.remove("Sample/Data");
         assert!(verify_portable(&path, &missing_data, &target, &names, "structural", &contract).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn oci_platform_coverage_matches_the_declared_target() {
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-oci-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"oci": {"x64": "amd64"}}
+        }}}}}});
+        let config = serde_json::json!({"os": "linux", "architecture": "amd64"}).to_string();
+        let layer = b"layer".to_vec();
+        let config_hex = sha256_hex(config.as_bytes());
+        let layer_hex = sha256_hex(&layer);
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "config": {
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": format!("sha256:{config_hex}"),
+                "size": config.len()
+            },
+            "layers": [{
+                "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                "digest": format!("sha256:{layer_hex}"),
+                "size": layer.len()
+            }]
+        })
+        .to_string();
+        let manifest_hex = sha256_hex(manifest.as_bytes());
+        let index = serde_json::json!({
+            "schemaVersion": 2,
+            "manifests": [{
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": format!("sha256:{manifest_hex}"),
+                "size": manifest.len()
+            }]
+        })
+        .to_string();
+        let builder_entries = [
+            ("oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#.to_vec()),
+            ("index.json", index.into_bytes()),
+            (format!("blobs/sha256/{config_hex}").leak(), config.into_bytes()),
+            (format!("blobs/sha256/{layer_hex}").leak(), layer),
+            (format!("blobs/sha256/{manifest_hex}").leak(), manifest.into_bytes()),
+        ];
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in builder_entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, name, content.as_slice()).unwrap();
+        }
+        let path = directory.join("image.tar");
+        std::fs::write(&path, builder.into_inner().unwrap()).unwrap();
+        let target = serde_json::json!({"arch": "x64"});
+        let result = verify_oci(&path, &target, &contract);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let wrong = serde_json::json!({"arch": "arm64"});
+        assert!(verify_oci(&path, &wrong, &contract).is_err());
         let _ = std::fs::remove_dir_all(directory);
     }
 
