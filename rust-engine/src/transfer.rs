@@ -1,5 +1,7 @@
 //! Branch transfer status contexts.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use crate::ci_evidence::{GateContract, VerifiedCiEvidenceOptions};
@@ -15,6 +17,18 @@ pub const MERGE_GROUP_BOOTSTRAP_REQUEST_MARKER: &str =
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn encode_component(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
 }
 
 fn is_sha(value: &str) -> bool {
@@ -711,10 +725,114 @@ pub fn delete_staged_transfer_ref_with_lease(
     Ok(())
 }
 
+pub fn is_transfer_candidate(pull: &Value, repository: &str, branch_policy: &Value) -> bool {
+    let Ok(names) = branch_names(branch_policy) else {
+        return false;
+    };
+    if !pull.is_object()
+        || field(pull, "state") != "open"
+        || pull.get("draft").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    let head = pull.get("head").unwrap_or(&Value::Null);
+    let base = pull.get("base").unwrap_or(&Value::Null);
+    let source = names.role_of(field(head, "ref"));
+    let target = names.role_of(field(base, "ref"));
+    matches!(
+        (source, target),
+        (Some("development"), Some("stable")) | (Some("stable"), Some("development"))
+    ) && pull
+        .get("head")
+        .and_then(|head| head.get("repo"))
+        .and_then(|repo| repo.get("full_name"))
+        .and_then(Value::as_str)
+        == Some(repository)
+        && pull
+            .get("base")
+            .and_then(|base| base.get("repo"))
+            .and_then(|repo| repo.get("full_name"))
+            .and_then(Value::as_str)
+            == Some(repository)
+}
+
+pub fn resolve_transfer_pr_number(
+    reader: &dyn GithubRead,
+    repository: &str,
+    requested: u64,
+    branch_policy: &Value,
+) -> PolicyResult<u64> {
+    if !crate::is_repository_name(repository) {
+        return Err(PolicyError::new("Invalid cross-branch PR number.", 65));
+    }
+    if requested > 0 {
+        let pull = reader
+            .get(&format!("repos/{repository}/pulls/{requested}"))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let number = pull.get("number").and_then(Value::as_f64).unwrap_or(0.0);
+        if !is_transfer_candidate(&pull, repository, branch_policy)
+            || number != requested as f64
+        {
+            return Err(PolicyError::new(
+                "The specified PR is not an open, non-draft same-repository main/dev transfer.",
+                75,
+            ));
+        }
+        return Ok(requested);
+    }
+    let owner = repository.split('/').next().unwrap_or("");
+    let names = branch_names(branch_policy)?;
+    let mut candidates = BTreeSet::new();
+    for (source, target) in [
+        (names.development.clone(), names.stable.clone()),
+        (names.stable.clone(), names.development.clone()),
+    ] {
+        let query = format!(
+            "state=open&head={}&base={}&per_page=100",
+            encode_component(&format!("{owner}:{source}")),
+            encode_component(&target)
+        );
+        let pulls = reader
+            .get(&format!("repos/{repository}/pulls?{query}"))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let Some(pulls) = pulls.as_array().filter(|pulls| pulls.len() < 100) else {
+            return Err(PolicyError::new(
+                "Cross-branch PR discovery is incomplete; specify the exact PR.",
+                75,
+            ));
+        };
+        for pull in pulls {
+            if !is_transfer_candidate(pull, repository, branch_policy) {
+                continue;
+            }
+            let number = pull.get("number").and_then(Value::as_f64).unwrap_or(0.0);
+            if number < 1.0 || number.fract() != 0.0 {
+                return Err(PolicyError::new(
+                    "Cross-branch PR discovery returned an invalid number.",
+                    75,
+                ));
+            }
+            candidates.insert(number as u64);
+        }
+    }
+    match candidates.len() {
+        0 => Err(PolicyError::new(
+            "No open main/dev transfer PR exists; create one before authorization.",
+            75,
+        )),
+        1 => Ok(*candidates.iter().next().unwrap_or(&0)),
+        _ => Err(PolicyError::new(
+            "Multiple cross-branch PRs exist; specify the exact PR number.",
+            75,
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeMap;
 
     fn policy() -> Value {
         json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
@@ -814,6 +932,47 @@ mod tests {
             .unwrap(),
             None,
         )
+    }
+
+    #[test]
+    fn transfer_pr_discovery_requires_exactly_one_candidate() {
+        use crate::github::GithubError;
+        struct Reader(BTreeMap<String, Value>);
+        impl GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let repository = "fongap-labs/example";
+        let candidate = json!({
+            "number": 7,
+            "state": "open",
+            "draft": false,
+            "head": {"ref": "dev", "repo": {"full_name": repository}},
+            "base": {"ref": "main", "repo": {"full_name": repository}}
+        });
+        let reader = Reader(BTreeMap::from([
+            (
+                format!("repos/{repository}/pulls?state=open&head=fongap-labs%3Adev&base=main&per_page=100"),
+                json!([candidate]),
+            ),
+            (
+                format!("repos/{repository}/pulls?state=open&head=fongap-labs%3Amain&base=dev&per_page=100"),
+                json!([]),
+            ),
+            (
+                format!("repos/{repository}/pulls/7"),
+                candidate,
+            ),
+        ]));
+        let policy = policy();
+        assert_eq!(resolve_transfer_pr_number(&reader, repository, 0, &policy).unwrap(), 7);
+        assert_eq!(resolve_transfer_pr_number(&reader, repository, 7, &policy).unwrap(), 7);
+        assert!(resolve_transfer_pr_number(&reader, repository, 8, &policy).is_err());
+        assert!(resolve_transfer_pr_number(&reader, "invalid", 0, &policy).is_err());
     }
 
     #[test]
