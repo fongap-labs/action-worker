@@ -419,6 +419,110 @@ pub fn managed_repository_rulesets(
         .collect())
 }
 
+fn rule_type(rule: &Value) -> &str {
+    rule.get("type").and_then(Value::as_str).unwrap_or("")
+}
+
+pub const MERGE_APP_ID: i64 = 5_609_149;
+pub const CONTROL_MERGE_APP_ID: i64 = 15_368;
+
+/// The central ruleset, not an environment flag or a dispatch payload, controls activation.
+pub fn protected_merge_ruleset(
+    value: &Value,
+    branch: &str,
+    is_controller: bool,
+    queue: Option<&Value>,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+) -> PolicyResult<bool> {
+    let names = crate::policy::branch_names(branch_policy)?;
+    let Some(role) = names.role_of(branch) else {
+        return Ok(false);
+    };
+    if role != "stable" && role != "development" {
+        return Ok(false);
+    }
+    let conditions = value.get("conditions").unwrap_or(&Value::Null);
+    let ref_name = conditions.get("ref_name").unwrap_or(&Value::Null);
+    let include = ref_name.get("include").and_then(Value::as_array);
+    let exclude = ref_name.get("exclude").and_then(Value::as_array);
+    let rules: Vec<&Value> = value
+        .get("rules")
+        .and_then(Value::as_array)
+        .map(|rules| rules.iter().filter(|rule| rule.is_object()).collect())
+        .unwrap_or_default();
+    if !value.is_object()
+        || value.get("target").and_then(Value::as_str) != Some("branch")
+        || value.get("enforcement").and_then(Value::as_str) != Some("active")
+        || value.get("bypass_actors").and_then(Value::as_array).map(Vec::len) != Some(0)
+        || !conditions.is_object()
+        || !ref_name.is_object()
+        || include.map(Vec::len) != Some(1)
+        || include.and_then(|items| items.first()).and_then(Value::as_str)
+            != Some(format!("refs/heads/{branch}").as_str())
+        || exclude.map(Vec::len) != Some(0)
+        || value.get("rules").and_then(Value::as_array).is_none()
+    {
+        return Ok(false);
+    }
+    if rules.iter().any(|rule| rule_type(rule) == "update") {
+        return Ok(false);
+    }
+    let queues: Vec<&&Value> = rules
+        .iter()
+        .filter(|rule| rule_type(rule) == "merge_queue")
+        .collect();
+    if match queue {
+        Some(queue) => queues.len() != 1 || *queues[0] != queue,
+        None => !queues.is_empty(),
+    } {
+        return Ok(false);
+    }
+    if role == "development" && !rules.iter().any(|rule| rule_type(rule) == "creation") {
+        return Ok(false);
+    }
+    for required in ["deletion", "non_fast_forward", "required_linear_history"] {
+        if !rules.iter().any(|rule| rule_type(rule) == required) {
+            return Ok(false);
+        }
+    }
+    let parameters = |name: &str| {
+        rules
+            .iter()
+            .find(|rule| rule_type(rule) == name)
+            .and_then(|rule| rule.get("parameters"))
+    };
+    let pr = parameters("pull_request").unwrap_or(&Value::Null);
+    let checks = parameters("required_status_checks").unwrap_or(&Value::Null);
+    let context = contract
+        .contexts
+        .get(role)
+        .and_then(|contexts| contexts.get("merge_validation"))
+        .cloned()
+        .unwrap_or_default();
+    let integration_id = if role == "stable" && is_controller {
+        CONTROL_MERGE_APP_ID
+    } else {
+        MERGE_APP_ID
+    };
+    let methods = pr.get("allowed_merge_methods").and_then(Value::as_array);
+    Ok(methods.map(Vec::len) == Some(1)
+        && methods.and_then(|items| items.first()).and_then(Value::as_str) == Some("squash")
+        && pr.get("strict_required_status_checks_policy").is_none()
+        && checks.get("strict_required_status_checks_policy").and_then(Value::as_bool)
+            == Some(true)
+        && checks
+            .get("required_status_checks")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|check| {
+                    check.get("context").and_then(Value::as_str) == Some(context.as_str())
+                        && check.get("integration_id").and_then(Value::as_i64)
+                            == Some(integration_id)
+                })
+            }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,6 +649,52 @@ mod tests {
         invalid.rules = vec![json!({"type": "required_status_checks"})];
         assert!(rulesets_for_repository(&[invalid], "a/b", "a/b", &gate_contract(), &policy).is_err());
         assert!(rulesets_for_repository(&[], "a/b", "invalid", &gate_contract(), &policy).is_err());
+    }
+
+    #[test]
+    fn protected_merge_ruleset_requires_the_reviewed_boundary() {
+        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let contract = gate_contract();
+        let ruleset = json!({
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+            "rules": [
+                {"type": "deletion"},
+                {"type": "non_fast_forward"},
+                {"type": "required_linear_history"},
+                {"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}},
+                {"type": "required_status_checks", "parameters": {
+                    "strict_required_status_checks_policy": true,
+                    "required_status_checks": [{"context": "validate-merge", "integration_id": 15368}]
+                }}
+            ]
+        });
+        assert!(protected_merge_ruleset(&ruleset, "main", true, None, &contract, &policy).unwrap());
+        assert!(!protected_merge_ruleset(&ruleset, "main", false, None, &contract, &policy).unwrap());
+        let mut with_update = ruleset.clone();
+        with_update["rules"].as_array_mut().unwrap().push(json!({"type": "update"}));
+        assert!(!protected_merge_ruleset(&with_update, "main", true, None, &contract, &policy).unwrap());
+        let queue = json!({"type": "merge_queue", "parameters": {}});
+        assert!(!protected_merge_ruleset(&ruleset, "main", true, Some(&queue), &contract, &policy).unwrap());
+        let dev = json!({
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/heads/dev"], "exclude": []}},
+            "rules": [
+                {"type": "deletion"},
+                {"type": "non_fast_forward"},
+                {"type": "required_linear_history"},
+                {"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}},
+                {"type": "required_status_checks", "parameters": {
+                    "strict_required_status_checks_policy": true,
+                    "required_status_checks": [{"context": "validate-merge-dev", "integration_id": 5609149}]
+                }}
+            ]
+        });
+        assert!(!protected_merge_ruleset(&dev, "dev", false, None, &contract, &policy).unwrap());
     }
 
     #[test]
