@@ -113,6 +113,15 @@ export function aiAgentModel(config: AiAgentConfig, agentName: string, routeName
   return model;
 }
 
+export function resolveModelsEndpoint(baseUrl: string): string {
+  const gateway = baseUrl.replace(/\/+$/, "");
+  if (gateway.endsWith("/chat/completions")) {
+    return `${gateway.slice(0, -"/chat/completions".length)}/models`;
+  }
+  if (gateway.endsWith("/v1")) return `${gateway}/models`;
+  return `${gateway}/v1/models`;
+}
+
 export function enabledAiModels(config: AiAgentConfig, agentNames?: readonly string[]): string[] {
   const models = new Set<string>();
   const selected = agentNames ? new Set(agentNames) : null;

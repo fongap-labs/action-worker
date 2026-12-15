@@ -17,7 +17,7 @@ jobs:
   classify:
     name: Resolve release source role
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
     outputs:
       source_role: ${{ steps.role.outputs.target_role }}
     steps:
@@ -32,6 +32,12 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build Rust governance engine
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
       - name: Validate release source role
         id: role
         env:
@@ -39,7 +45,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          node scripts/resolve-branch-policy.ts --role "$SOURCE_BRANCH"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$SOURCE_BRANCH" "$GITHUB_WORKSPACE/policies"
           grep -Eq '^TARGET_ROLE=(stable|beta)$' "$GITHUB_OUTPUT" || {
             echo "::error::Release source must be the stable or beta branch." >&2
             exit 65
@@ -83,6 +89,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build Rust governance engine
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Resolve central runtime versions
         id: runtime
         run: node scripts/resolve-runtime-versions.mjs --github-output .
@@ -103,7 +116,8 @@ jobs:
 
       - name: Resolve release read repository scope
         id: release_scopes
-        run: node scripts/resolve-release-repositories.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-repositories
 
       - name: Mint governed release read token
         id: release_read_app
@@ -221,6 +235,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build Rust governance engine
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Resolve central runtime versions
         id: runtime
         run: node scripts/resolve-runtime-versions.mjs --github-output .
@@ -241,7 +262,8 @@ jobs:
 
       - name: Resolve release read repository scope
         id: release_scopes
-        run: node scripts/resolve-release-repositories.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-repositories
 
       - name: Mint governed release read token
         id: release_read_app

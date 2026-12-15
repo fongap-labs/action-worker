@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { parseAiAgentConfig } from "../scripts/ai-agent-config.ts";
-import { applyTriage } from "../scripts/apply-ai-triage.ts";
 import {
   managedRepositoryRulesets,
   rulesetPayloads,
@@ -23,17 +21,13 @@ import {
   evaluateMergeDisplayGate,
   requiresMergeBlockedLabel,
 } from "../scripts/publish-pr-review.ts";
-import { retryLines } from "../scripts/report-ocr-retry.ts";
 import {
   hasRepositoryCapability,
   repositoriesForCapability,
   validateRepositoryCapability,
 } from "../scripts/repository-policy.ts";
-import { shouldResume } from "../scripts/should-resume-ocr.ts";
-import { validateEvidence } from "../scripts/validate-ci-evidence.ts";
 import { validatePayload } from "../scripts/validate-pr-payload.ts";
 import { validateRelease, validateReleaseProvenance } from "../scripts/validate-release-request.ts";
-import { validateReview } from "../scripts/validate-review-result.ts";
 import { attestFixtureResponseForPath, attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
@@ -83,189 +77,7 @@ test("PR task and repository policy remain fail closed", () => {
   assert.equal(hasRepositoryCapability("fongap/unknown", policy, "pr"), false);
 });
 
-test("AI triage can only skip safe low-risk code changes", async () => {
-  const triagePolicy = JSON.parse(await readFile("policies/triage.json", "utf8")) as unknown;
-  const reviewPolicy = JSON.parse(await readFile("policies/review.json", "utf8")) as unknown;
-  const aiAgents = parseAiAgentConfig(
-    JSON.stringify({
-      schema_version: 1,
-      agents: {
-        triage: { enabled: true, model: "Code-Air" },
-        review: {
-          enabled: true,
-          model: "Code-Pro",
-          routes: {
-            security: { model: "Code-Ultra" },
-            architecture: { model: "Code-Ultra" },
-            deep: { model: "Code-Ultra" },
-          },
-        },
-        writing: { enabled: true, model: "Pro" },
-      },
-    })
-  );
-  const base = {
-    context: { change_areas: ["source"], declared_impacts: [] as string[], risk: "medium" },
-    review_required: true,
-    review_agent: "code",
-    review_model: "Code-Pro",
-    review_rule: "code.json",
-    review_llm_timeout: 300,
-    review_task_timeout: 2,
-    review_concurrency: 1,
-    review_effort: "medium",
-  };
-  const skipped = applyTriage(
-    base,
-    {
-      status: "complete",
-      decision: {
-        review_required: false,
-        review_agent: "code",
-        risk: "low",
-        depth: "normal",
-        confidence: 0.97,
-      },
-    },
-    triagePolicy,
-    reviewPolicy,
-    aiAgents
-  );
-  assert.equal(skipped.review_required, false);
-  assert.deepEqual(skipped.triage, {
-    status: "complete",
-    action: "skip",
-    result: {
-      status: "complete",
-      decision: {
-        review_required: false,
-        review_agent: "code",
-        risk: "low",
-        depth: "normal",
-        confidence: 0.97,
-      },
-    },
-  });
 
-  const protectedPlan = structuredClone(base);
-  protectedPlan.context.declared_impacts = ["breaking"];
-  const protectedResult = applyTriage(
-    protectedPlan,
-    {
-      status: "complete",
-      decision: {
-        review_required: false,
-        review_agent: "code",
-        risk: "low",
-        depth: "normal",
-        confidence: 0.99,
-      },
-    },
-    triagePolicy,
-    reviewPolicy,
-    aiAgents
-  );
-  assert.equal(protectedResult.review_required, true);
-  assert.equal((protectedResult.triage as Record<string, unknown>).action, "keep");
-
-  const upgraded = applyTriage(
-    base,
-    {
-      status: "complete",
-      decision: {
-        review_required: true,
-        review_agent: "security",
-        risk: "high",
-        depth: "deep",
-        confidence: 0.88,
-      },
-    },
-    triagePolicy,
-    reviewPolicy,
-    aiAgents
-  );
-  assert.equal(upgraded.review_agent, "security");
-  assert.equal(upgraded.review_model, "Code-Ultra");
-});
-
-test("CI and review results require complete successful evidence", () => {
-  validateEvidence({
-    repository: "fongap/example",
-    head_sha: sha,
-    workflow: "ci.yml",
-    gate_job: "ci-evidence",
-    run_id: 12,
-    gate_conclusion: "success",
-    jobs: [],
-  });
-  assert.throws(() =>
-    validateEvidence({
-      repository: "fongap/example",
-      head_sha: sha,
-      workflow: "ci.yml",
-      gate_job: "ci-evidence",
-      run_id: 12,
-      gate_conclusion: "failure",
-      jobs: [],
-    })
-  );
-  validateReview({ status: "complete", comments: [] });
-  validateReview({ status: "success", comments: [] });
-  validateReview({ status: "complete", manifest: { terminal_state: "complete" }, comments: [] });
-  assert.throws(() =>
-    validateReview({ status: "complete", manifest: { terminal_state: "partial" }, comments: [] })
-  );
-  assert.throws(() => validateReview({ status: "failed", comments: [] }));
-});
-
-test("OCR resume only accepts transient terminal failures", () => {
-  const result = (errorClass: string, statusCode: number, status = "failed") => ({
-    status,
-    session_id: "session-1",
-    retry_report: {
-      schema_version: "ocr.llm-retry-report/v1",
-      requests: [
-        {
-          outcome: "failed",
-          attempts: [{ outcome: "error", error_class: errorClass, status_code: statusCode }],
-        },
-      ],
-    },
-  });
-  assert.equal(shouldResume(result("timeout", 504)), true);
-  assert.equal(shouldResume(result("provider", 503)), true);
-  assert.equal(shouldResume(result("authentication", 401)), false);
-  assert.equal(shouldResume(result("timeout", 504, "complete")), false);
-});
-
-test("OCR retry diagnostics exclude provider request identifiers", () => {
-  const lines = retryLines({
-    retry_report: {
-      schema_version: "ocr.llm-retry-report/v1",
-      total_requests: 2,
-      retried_requests: 1,
-      total_retries: 1,
-      requests: [
-        {
-          model: "Code-Ultra",
-          file_path: "src/example.ts",
-          task_type: "main_task",
-          request_no: 1,
-          attempts: [
-            {
-              outcome: "error",
-              status_code: 429,
-              error_class: "rate_limited",
-              failure_phase: "http",
-            },
-          ],
-        },
-      ],
-    },
-  });
-  assert.match(lines.join("\n"), /status=429 class=rate_limited phase=http/);
-  assert.doesNotMatch(lines.join("\n"), /request_id=/);
-});
 
 test("repository variables are sorted and validated", () => {
   assert.deepEqual(variableEntries({ MULTI: "line1\nline2", EMPTY: "", ALPHA: "one" }), [

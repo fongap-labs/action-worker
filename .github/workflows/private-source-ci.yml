@@ -102,7 +102,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          node aw/scripts/resolve-branch-policy.ts --role "$TARGET_BRANCH"
+          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$TARGET_BRANCH" "$GITHUB_WORKSPACE/aw/policies"
           grep -Eq '^TARGET_ROLE=(stable|development|beta)$' "$GITHUB_OUTPUT"
       - name: Checkout GitHub PR merge snapshot for exact parent verification
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,7 +128,8 @@ jobs:
           echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
       - name: Resolve private CI execution plan
         id: plan
-        run: node aw/scripts/private-ci-plan.ts "$GITHUB_WORKSPACE/control"
+        run: |
+          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" private-ci-plan "$GITHUB_WORKSPACE/control"
       - name: Resolve change-based CI tier
         id: change_tier
         env:
@@ -286,7 +287,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policy/policies/security.json"
-          node aw/scripts/dependency-lock-integrity.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA"
+          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" dependency-lock-integrity "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA"
 
   windows:
     name: Private Windows

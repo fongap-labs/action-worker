@@ -40,7 +40,7 @@ test("PR governance releases its runner while CI is signed pending, never approv
   assert.match(dispatcher, /hasActiveCiEvidenceReservation/);
   assert.match(dispatcher, /hasUnresolvedCiEvidenceFailure/);
   assert.match(dispatcher, /await appendLines\(process\.env\.GITHUB_OUTPUT, \["deferred=true"\]\)/);
-  assert.match(step(steps, "Validate CI evidence").run ?? "", /validate-ci-evidence\.ts/);
+  assert.match(step(steps, "Validate CI evidence").run ?? "", /validate-ci-evidence/);
   const merge = workflow(".github/workflows/handle-pr-dispatch.yml").jobs["auto-merge"];
   assert.ok(merge);
   assert.match(
@@ -81,11 +81,11 @@ test("CI failure and prepare failure reopen a red gate only after status publica
   const publish = step(steps, "Publish target status");
   const resume = step(steps, "Resume PR governance after failed CI");
   assert.match(publish.run ?? "", /echo "published=true"/);
-  assert.match(publish.run ?? "", /central-ci-pr-scope\.ts/);
+  assert.match(publish.run ?? "", /central-ci-pr-scope/);
   assert.match(resume.if ?? "", /steps\.ci_publish\.outputs\.published == 'true'/);
   assert.match(resume.if ?? "", /steps\.ci_publish\.outcome == 'failure'/);
   assert.match(resume.run ?? "", /run-pr-governance/);
-  assert.match(resume.run ?? "", /central-ci-pr-scope\.ts/);
+  assert.match(resume.run ?? "", /central-ci-pr-scope/);
   assert.match(resume.run ?? "", /target_branch:\$target_branch/);
   assert.ok(steps.indexOf(publish) < steps.indexOf(resume));
   const failureSteps = workflow(".github/workflows/central-ci-dispatch.yml").jobs[
@@ -94,7 +94,7 @@ test("CI failure and prepare failure reopen a red gate only after status publica
   const failed = step(failureSteps, "Publish failed CI Evidence for the current head");
   const recover = step(failureSteps, "Resume PR governance after CI prepare failure");
   assert.match(failed.run ?? "", /echo "published=true"/);
-  assert.match(failed.run ?? "", /central-ci-pr-scope\.ts/);
+  assert.match(failed.run ?? "", /central-ci-pr-scope/);
   assert.match(recover.if ?? "", /steps\.prepare_publish\.outputs\.published == 'true'/);
   assert.match(recover.run ?? "", /run-pr-governance/);
   assert.match(recover.run ?? "", /target_branch:\$target_branch/);

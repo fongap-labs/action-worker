@@ -19,7 +19,7 @@ import {
   hasScheduledDispatchReceipt,
   writeScheduledDispatchStatus,
 } from "./scheduled-dispatch-statuses.ts";
-import { assertExistingCredentialEnvironment } from "./verify-deploy-credential-environment.ts";
+import { assertExistingCredentialEnvironment } from "./deploy-credential.ts";
 
 export function betaPushIdentity(repository: string, product: string, sha: string): string {
   const digest = createHash("sha256")

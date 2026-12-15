@@ -218,9 +218,18 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build Rust governance engine
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Resolve branch role policy
         id: branch_policy
-        run: node scripts/resolve-branch-policy.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy "$GITHUB_WORKSPACE/policies"
 
       - name: Install runtime dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -301,7 +310,8 @@ jobs:
         id: title
         env:
           PR_TITLE: ${{ steps.resolved.outputs.title }}
-        run: node scripts/pr-title-fingerprint.ts "$PR_TITLE"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" pr-title-fingerprint "$PR_TITLE"
 
       - name: Check deploy configuration gaps
         id: deploy_gap
@@ -312,7 +322,8 @@ jobs:
           CONTROL_REPOSITORY: ${{ github.repository }}
           TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
-        run: node scripts/check-deploy-gap.ts "$CONTROL_REPOSITORY" "$TARGET_REPOSITORY" "$PR_NUMBER" "$GH_TOKEN"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" check-deploy-gap "$CONTROL_REPOSITORY" "$TARGET_REPOSITORY" "$PR_NUMBER" "$GH_TOKEN"
 
       - name: Mint pending status token
         id: status_pending_app
@@ -359,7 +370,8 @@ jobs:
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
-        run: node scripts/pr-merge-preflight.ts "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" "$BASE_SHA"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" pr-merge-preflight "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" "$BASE_SHA"
 
       - name: Mint PR branch refresh token
         if: steps.payload.outputs.target_role == 'stable' && steps.merge_preflight.outputs.needs_refresh == 'true'
@@ -386,14 +398,6 @@ jobs:
           gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" -f "expected_head_sha=$HEAD_SHA"
           echo "::error::PR branch refreshed before CI; new HEAD requires a fresh signed gate."
           exit 75
-
-      - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
-        with:
-          toolchain: 1.100.1
-
-      - name: Build Rust governance engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
       - name: Prepare shared change set
         env:
@@ -522,14 +526,15 @@ jobs:
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           CI_EVIDENCE_PATH: /tmp/ci-evidence.json
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
-        run: node scripts/wait-ci-evidence.ts "$REPOSITORY" "$HEAD_SHA" "$GITHUB_WORKSPACE/policies/execution.json" "$PR_NUMBER" "$TARGET_BRANCH"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" wait-ci-evidence "$REPOSITORY" "$HEAD_SHA" "$GITHUB_WORKSPACE/policies/execution.json" "$PR_NUMBER" "$TARGET_BRANCH"
 
       - name: Validate CI evidence
         if: steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
-          node scripts/validate-ci-evidence.ts /tmp/ci-evidence.json
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-ci-evidence /tmp/ci-evidence.json
 
       - name: Verify current dev governance scope
         id: dev_scope
@@ -557,7 +562,8 @@ jobs:
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
-        run: node scripts/verify-next-governance.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-next-governance
 
       - name: Install trusted dependency gate parsers
         if: steps.trust.outputs.trusted == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
@@ -615,7 +621,8 @@ jobs:
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GOVERNANCE_CONTEXT: ${{ steps.payload.outputs.target_role == 'development' && steps.branch_policy.outputs.DEVELOPMENT_PR_GOVERNANCE || steps.payload.outputs.target_role == 'beta' && steps.branch_policy.outputs.BETA_PR_GOVERNANCE || steps.branch_policy.outputs.STABLE_PR_GOVERNANCE }}
-        run: node scripts/check-status-owner.ts "$REPOSITORY" "$HEAD_SHA" "$RUN_URL" "$GOVERNANCE_CONTEXT"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" check-status-owner "$REPOSITORY" "$HEAD_SHA" "$RUN_URL" "$GOVERNANCE_CONTEXT"
 
       # Records a cancelled run. The context is only readable in a step condition, so the final
       # gates below read this output instead of calling cancelled() themselves.

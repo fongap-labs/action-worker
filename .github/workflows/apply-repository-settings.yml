@@ -67,13 +67,21 @@ jobs:
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build Rust governance engine
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Apply AI Review model
         env:
           GH_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
           AI_GATEWAY_URL: ${{ vars.AI_GATEWAY_URL }}
           AI_GATEWAY_TOKEN: ${{ secrets.AIG_ACCESS_KEY_AGENT }}
           TARGET_REPOSITORY: ${{ github.repository }}
-        run: node scripts/apply-review-models.ts "$TARGET_REPOSITORY"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" apply-review-models "$TARGET_REPOSITORY"
 
       - name: Audit Beta deployment readiness
         env:
@@ -94,6 +102,13 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build Rust governance engine
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
       - name: Resolve central runtime versions
         id: runtime
@@ -121,7 +136,8 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           AW_DISPATCH_API_TOKEN: ${{ steps.bootstrap_dispatch.outputs.token }}
           AW_BOOTSTRAP_READ_TOKEN: ${{ github.token }}
-        run: node scripts/bootstrap-status-signing.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" bootstrap-status-signing
 
   resolve-managed:
     environment:
@@ -174,6 +190,14 @@ jobs:
           permission-contents: read
           permission-statuses: read
 
+      - name: Install pinned Rust toolchain
+        if: github.event_name == 'workflow_run'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+      - name: Build Rust governance engine
+        if: github.event_name == 'workflow_run'
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
       - name: Resolve changed dev audit subjects
         if: github.event_name == 'workflow_run'
         id: dev_settings
@@ -181,7 +205,8 @@ jobs:
           AW_CONTROL_TOKEN: ${{ steps.dev_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           AUDIT_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: node scripts/resolve-dev-settings.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-dev-settings
 
   apply-managed:
     needs: resolve-managed

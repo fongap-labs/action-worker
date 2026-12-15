@@ -63,13 +63,8 @@ test("every Linux shard and Windows use trusted base controls and exact PR merge
 });
 
 test("private CI plan is not a forged public control-plane verdict", async () => {
-  const [source, plan] = await Promise.all([
-    readFile(".github/workflows/private-source-ci.yml", "utf8"),
-    readFile("scripts/private-ci-plan.ts", "utf8"),
-  ]);
-  assert.match(source, /node aw\/scripts\/private-ci-plan\.ts/);
-  assert.match(plan, /resolveLinuxShards/);
-  assert.match(plan, /declaresWindows !== hasWindowsScript/);
+  const source = await readFile(".github/workflows/private-source-ci.yml", "utf8");
+  assert.match(source, /aw-engine" private-ci-plan/);
   assert.doesNotMatch(source, /CI Evidence|write-commit-status|continue-on-error/);
 });
 
@@ -89,7 +84,7 @@ test("private caller pins PR merge parents and executes mandatory private securi
   const securityInvocation = JSON.stringify(security.steps);
   assert.match(securityInvocation, /rust-engine.*aw-engine/);
   assert.match(securityInvocation, /validate-security/);
-  assert.match(JSON.stringify(security.steps), /dependency-lock-integrity\.ts/);
+  assert.match(JSON.stringify(security.steps), /dependency-lock-integrity/);
   assert.doesNotMatch(source, /persist-credentials: true|secrets\./);
   const pinned = security.steps.find(
     (step) => step.name === "Checkout pinned public security tools"

@@ -15,7 +15,20 @@ import {
 } from "./github-api.ts";
 import { loadGateContract, requiredGateContexts } from "./governance-gate-contract.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
-import { isReviewComplete } from "./validate-review-result.ts";
+
+function isReviewComplete(value: unknown): boolean {
+  if (
+    !isJsonRecord(value) ||
+    (value.comments !== undefined && !Array.isArray(value.comments))
+  ) {
+    return false;
+  }
+  const manifest = isJsonRecord(value.manifest) ? value.manifest : undefined;
+  const terminal = manifest?.terminal_state;
+  return terminal !== undefined
+    ? terminal === "complete"
+    : value.status === "complete" || value.status === "success";
+}
 
 const marker = "<!-- action-worker-pr-governance -->";
 const gateContract = loadGateContract();
