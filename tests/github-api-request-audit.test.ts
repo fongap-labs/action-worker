@@ -163,7 +163,6 @@ test("all intake scan and preflight steps publish opt-in per-process GitHub API 
     assert.equal(step?.env?.AW_GITHUB_API_METRICS, "1", job);
   }
   for (const [job, script] of [
-    ["main-writes", "audit-branch-drift.ts"],
     ["skill-admissions", "skill-proposal-advance.ts"],
   ] as const) {
     const step = workflow.jobs[job]?.steps.find((item) => item.run === `node scripts/${script}`);

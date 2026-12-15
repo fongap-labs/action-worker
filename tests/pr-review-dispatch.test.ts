@@ -1,50 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evaluateReviewTarget } from "../scripts/check-review-target.ts";
 import { buildReviewDispatch } from "../scripts/dispatch-pr-review.ts";
 import { pullAllowsFacts } from "../scripts/resolve-pr-facts.ts";
 import { validatePayload } from "../scripts/validate-pr-payload.ts";
-import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
-const controlRepository = "fongap/control";
 const headSha = "a".repeat(40);
-const runUrl = `https://github.com/${controlRepository}/actions/runs/123`;
-const repository = "fongap/example";
-
-function pull(overrides: Record<string, unknown> = {}): unknown {
-  return { state: "open", head: { sha: headSha }, ...overrides };
-}
-
-function statuses(...items: Array<Record<string, unknown>>): unknown {
-  return attestFixtureStatuses({ statuses: items }, repository, headSha);
-}
-
-test("AI review target is current only for the open head whose gate passed", () => {
-  const passed = statuses({ context: "PR Governance", state: "success", target_url: runUrl });
-  assert.deepEqual(evaluateReviewTarget(pull(), passed, headSha, controlRepository, repository), {
-    current: true,
-    reason: "the gate passed for the current pull request head",
-  });
-});
-
-test("AI review still runs for a pull request that was merged while it waited", () => {
-  const passed = statuses({ context: "PR Governance", state: "success", target_url: runUrl });
-  const merged = pull({ state: "closed", merged: true });
-  assert.equal(
-    evaluateReviewTarget(merged, passed, headSha, controlRepository, repository).current,
-    true
-  );
-  // The head and the gate are still checked, so a merged pull request gets no free pass.
-  const moved = pull({ state: "closed", merged: true, head: { sha: "b".repeat(40) } });
-  assert.equal(
-    evaluateReviewTarget(moved, passed, headSha, controlRepository, repository).current,
-    false
-  );
-  assert.equal(
-    evaluateReviewTarget(merged, statuses(), headSha, controlRepository, repository).current,
-    false
-  );
-});
 
 test("pull request facts accept a merged pull request only when the caller opts in", () => {
   const open = { state: "open" };
@@ -56,56 +16,6 @@ test("pull request facts accept a merged pull request only when the caller opts 
   assert.equal(pullAllowsFacts(abandoned, true), false);
   assert.equal(pullAllowsFacts({ state: "closed" }, true), false);
   assert.equal(pullAllowsFacts(undefined, true), false);
-});
-
-test("AI review target is rejected when the pull request moved or was abandoned", () => {
-  const passed = statuses({ context: "PR Governance", state: "success", target_url: runUrl });
-  assert.match(
-    evaluateReviewTarget(
-      pull({ state: "closed", merged: false }),
-      passed,
-      headSha,
-      controlRepository,
-      repository
-    ).reason,
-    /closed without merging/
-  );
-  assert.match(
-    evaluateReviewTarget(
-      pull({ head: { sha: "b".repeat(40) } }),
-      passed,
-      headSha,
-      controlRepository,
-      repository
-    ).reason,
-    /head changed/
-  );
-  assert.equal(
-    evaluateReviewTarget(undefined, passed, headSha, controlRepository, repository).current,
-    false
-  );
-});
-
-test("AI review target never trusts a gate status that is not a central success", () => {
-  const rejected = [
-    statuses(),
-    statuses({ context: "PR Governance", state: "pending", target_url: runUrl }),
-    statuses({ context: "PR Governance", state: "failure", target_url: runUrl }),
-    statuses({
-      context: "PR Governance",
-      state: "success",
-      target_url: "https://github.com/attacker/repo/actions/runs/123",
-    }),
-    statuses({ context: "PR Governance", state: "success", target_url: "" }),
-    statuses({ context: "CI Evidence", state: "success", target_url: runUrl }),
-  ];
-  for (const status of rejected) {
-    assert.equal(
-      evaluateReviewTarget(pull(), status, headSha, controlRepository, repository).current,
-      false,
-      JSON.stringify(status)
-    );
-  }
 });
 
 test("AI review dispatch builds a payload the shared PR payload contract accepts", () => {

@@ -170,7 +170,7 @@ jobs:
             echo "::error::Private isolation attestation is missing; refusing legacy fallback."
             exit 77
           fi
-          node scripts/isolated-private-task.ts
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" isolated-private-task
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       - name: Resolve independently approved private project transfer keys

@@ -13,10 +13,6 @@ type Step = {
 };
 
 test("status-read preflight requires the scoped API token, not the signing secret", async () => {
-  const script = await readFile("scripts/validate-control-access.ts", "utf8");
-  assert.match(script, /commits\/\$\{head\}\/status/);
-  assert.doesNotMatch(script, /process\.env\.AW_STATUS_TOKEN|statusToken/);
-  assert.match(script, /Commit Statuses Read is required/);
   for (const path of [
     ".github/workflows/handle-pr-dispatch.yml",
     ".github/workflows/central-ci-dispatch.yml",

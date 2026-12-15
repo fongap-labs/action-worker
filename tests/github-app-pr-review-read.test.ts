@@ -83,12 +83,6 @@ test("final review re-check mints a fresh read token after long-running AI work"
   );
   assert.ok(steps.indexOf(mint!) < steps.indexOf(recheck!));
 
-  const script = await readFile("scripts/check-review-target.ts", "utf8");
-  assert.match(
-    script,
-    /getGithubJson\([\s\S]*?repos\/\$\{repository\}\/commits\/\$\{headSha\}\/status`,\s*statusToken\)/
-  );
-  assert.match(script, /hasValidStatusAttestation/);
 });
 
 test("review checkout, evidence and publication do not use personal control tokens", async () => {

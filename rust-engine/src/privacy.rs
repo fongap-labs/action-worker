@@ -261,6 +261,7 @@ pub struct Scanner<'a> {
     pub counts: BTreeMap<String, usize>,
     pub origin_counts: BTreeMap<(String, String, String), usize>,
     pub checked_files: usize,
+    pub object_count: usize,
     pub archives: usize,
     pub opaque_files: usize,
     pub expanded_bytes: u64,
@@ -286,6 +287,7 @@ impl<'a> Scanner<'a> {
             counts: BTreeMap::new(),
             origin_counts: BTreeMap::new(),
             checked_files: 0,
+            object_count: 0,
             archives: 0,
             opaque_files: 0,
             expanded_bytes: 0,
@@ -567,6 +569,425 @@ impl<'a> Scanner<'a> {
     }
 }
 
+pub trait ReadSeek: Read + std::io::Seek {}
+impl<T: Read + std::io::Seek> ReadSeek for T {}
+
+pub const MAX_NESTED_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_ARCHIVE_DEPTH: usize = 4;
+
+impl Scanner<'_> {
+    fn scan_zip<R: Read + std::io::Seek>(
+        &mut self,
+        stream: R,
+        depth: usize,
+        inherited: &str,
+        locator: &str,
+        parents: &[String],
+    ) -> Result<(), String> {
+        let mut archive = zip::ZipArchive::new(stream)
+            .map_err(|_| "unreadable-zip-archive".to_string())?;
+        let mut seen = BTreeSet::new();
+        for index in 0..archive.len() {
+            let mut member = archive
+                .by_index(index)
+                .map_err(|_| "unreadable-zip-archive".to_string())?;
+            if member.is_dir() {
+                continue;
+            }
+            let name = member
+                .name()
+                .map(|name| name.to_string())
+                .unwrap_or_default();
+            let child = format!("{locator}.{}", index + 1);
+            let mode = member.unix_mode().unwrap_or(0);
+            if !seen.insert(name.to_lowercase()) {
+                return Err("duplicate-archive-entry".to_string());
+            }
+            if (mode & 0o170000) == 0o120000 || member.encrypted() {
+                return Err("unsafe-archive-entry".to_string());
+            }
+            self.inspect(&name, &mut member, depth, inherited, &child, parents)?;
+        }
+        Ok(())
+    }
+
+    fn scan_tar<R: Read>(
+        &mut self,
+        stream: R,
+        depth: usize,
+        inherited: &str,
+        locator: &str,
+        parents: &[String],
+    ) -> Result<(), String> {
+        let mut archive = tar::Archive::new(stream);
+        let entries = archive
+            .entries()
+            .map_err(|_| "unreadable-tar-archive".to_string())?;
+        let mut seen = BTreeSet::new();
+        let mut regular_members = BTreeSet::new();
+        for (index, entry) in entries.enumerate() {
+            let mut entry = entry.map_err(|_| "unreadable-tar-archive".to_string())?;
+            let child = format!("{locator}.{}", index + 1);
+            let path = entry
+                .path()
+                .map_err(|_| "unreadable-tar-archive".to_string())?
+                .to_string_lossy()
+                .to_string();
+            let names = if self.local_paths {
+                let mut chain = parents.to_vec();
+                chain.push(path.clone());
+                chain
+            } else {
+                Vec::new()
+            };
+            let kind = entry.header().entry_type();
+            if kind.is_dir() {
+                let origin = finding_origin(&path, inherited);
+                self.check_name(&path, &origin, &child, &names, "name")?;
+                continue;
+            }
+            if !seen.insert(path.to_lowercase()) {
+                return Err("duplicate-archive-entry".to_string());
+            }
+            if kind == tar::EntryType::Link {
+                let target = entry
+                    .link_name()
+                    .ok()
+                    .flatten()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let origin = finding_origin(&target, inherited);
+                self.check_name(&target, &origin, &child, &names, "link-target")?;
+                // A TAR hard link may alias only a regular member already present in this
+                // archive. Read the exact member, never resolve or extract a link.
+                if entry.header().size().unwrap_or(1) != 0
+                    || !regular_members.contains(&target)
+                {
+                    return Err("unsafe-archive-hardlink".to_string());
+                }
+                continue;
+            }
+            if kind != tar::EntryType::Regular && kind != tar::EntryType::Continuous {
+                return Err("unsafe-archive-entry".to_string());
+            }
+            self.inspect(&path, &mut entry, depth, inherited, &child, parents)?;
+            regular_members.insert(path);
+        }
+        Ok(())
+    }
+
+    fn scan_archive(
+        &mut self,
+        name: &str,
+        stream: &mut dyn ReadSeek,
+        depth: usize,
+        inherited: &str,
+        locator: &str,
+        parents: &[String],
+    ) -> Result<(), String> {
+        self.archives += 1;
+        let lower = name.to_lowercase();
+        if lower.ends_with(".zip") || lower.ends_with(".jar") {
+            self.scan_zip(stream, depth, inherited, locator, parents)
+        } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+            let decoder = flate2::read::GzDecoder::new(stream);
+            self.scan_tar(decoder, depth, inherited, locator, parents)
+        } else if lower.ends_with(".tar") {
+            self.scan_tar(stream, depth, inherited, locator, parents)
+        } else {
+            Err("unsupported-archive-compression".to_string())
+        }
+    }
+
+    fn inspect(
+        &mut self,
+        name: &str,
+        stream: &mut dyn Read,
+        depth: usize,
+        inherited: &str,
+        locator: &str,
+        parents: &[String],
+    ) -> Result<(), String> {
+        let origin = finding_origin(name, inherited);
+        let names = if self.local_paths {
+            let mut chain = parents.to_vec();
+            chain.push(name.to_string());
+            chain
+        } else {
+            Vec::new()
+        };
+        self.check_name(name, &origin, locator, &names, "name")?;
+        let lower = name.to_lowercase();
+        if ends_with_any(&lower, &ARCHIVE_SUFFIXES) {
+            if depth >= MAX_ARCHIVE_DEPTH {
+                return Err("nested-archive-depth-exceeded".to_string());
+            }
+            if depth == 0 {
+                return Err("root-archive-requires-seekable-source".to_string());
+            }
+            let mut raw = Vec::new();
+            stream
+                .take(MAX_NESTED_ARCHIVE_BYTES + 1)
+                .read_to_end(&mut raw)
+                .map_err(|_| "unreadable-nested-archive".to_string())?;
+            if raw.len() as u64 > MAX_NESTED_ARCHIVE_BYTES {
+                return Err("nested-archive-size-exceeded".to_string());
+            }
+            self.expanded_bytes += raw.len() as u64;
+            if self.expanded_bytes > MAX_EXPANDED_BYTES {
+                return Err("expanded-size-budget-exceeded".to_string());
+            }
+            let mut cursor = std::io::Cursor::new(raw);
+            self.scan_archive(&lower, &mut cursor, depth + 1, &origin.0, locator, &names)
+        } else {
+            if ends_with_any(&lower, &OPAQUE_SUFFIXES) {
+                self.opaque_files += 1;
+                self.record_detail(
+                    locator,
+                    &origin,
+                    "opaque-unverified",
+                    "object",
+                    0,
+                    &names,
+                    &[],
+                );
+                if self.strict_opaque {
+                    return Err("opaque-asset-not-verifiable".to_string());
+                }
+            }
+            self.scan_stream(stream, &origin, locator, &names)
+        }
+    }
+}
+
+pub fn scan_directory(
+    directory: &std::path::Path,
+    policy_path: &std::path::Path,
+    strict_opaque: bool,
+    diagnostics: bool,
+    local_paths: bool,
+) -> Result<Scanner<'static>, String> {
+    if !directory.is_dir() || directory.is_symlink() {
+        return Err("invalid-asset-directory".to_string());
+    }
+    let policy_text =
+        std::fs::read_to_string(policy_path).map_err(|_| "invalid-policy".to_string())?;
+    let policy: Value =
+        serde_json::from_str(&policy_text).map_err(|_| "invalid-policy".to_string())?;
+    let patterns: &'static Patterns = Box::leak(Box::new(load_patterns(&policy)?));
+    let mut scanner = Scanner::new(patterns, strict_opaque, diagnostics, local_paths);
+    let mut files = Vec::new();
+    collect_files(directory, directory, &mut files)?;
+    files.sort();
+    for (relative, path) in files {
+        let mut file = std::fs::File::open(&path).map_err(|_| "non-regular-release-asset".to_string())?;
+        scanner.object_count += 1;
+        let locator = scanner.object_count.to_string();
+        let lower = relative.to_lowercase();
+        if ends_with_any(&lower, &ARCHIVE_SUFFIXES) {
+            let chain = vec![relative.clone()];
+            scanner.scan_archive(&relative, &mut file, 1, "other", &locator, &chain)?;
+        } else {
+            scanner.inspect(&relative, &mut file, 0, "other", &locator, &[])?;
+        }
+    }
+    Ok(scanner)
+}
+
+fn collect_files(
+    root: &std::path::Path,
+    directory: &std::path::Path,
+    files: &mut Vec<(String, std::path::PathBuf)>,
+) -> Result<(), String> {
+    let mut entries: Vec<_> = std::fs::read_dir(directory)
+        .map_err(|_| "invalid-asset-directory".to_string())?
+        .filter_map(Result::ok)
+        .collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| "non-regular-release-asset".to_string())?;
+        if metadata.file_type().is_symlink() {
+            return Err("symlinked-release-asset".to_string());
+        }
+        if metadata.is_dir() {
+            collect_files(root, &path, files)?;
+        } else if metadata.is_file() {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| "non-regular-release-asset".to_string())?
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().to_string())
+                .collect::<Vec<String>>()
+                .join("/");
+            files.push((relative, path));
+        } else {
+            return Err("non-regular-release-asset".to_string());
+        }
+    }
+    Ok(())
+}
+
+pub fn write_local_report(
+    path: &std::path::Path,
+    directory: &std::path::Path,
+    scanner: &Scanner<'_>,
+    is_ci: bool,
+) -> Result<(), String> {
+    if is_ci {
+        return Err("local-report-forbidden-in-ci".to_string());
+    }
+    let canonical_path = path.canonicalize().unwrap_or_else(|_| {
+        path.parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .map(|parent| parent.join(path.file_name().unwrap_or_default()))
+            .unwrap_or_else(|| path.to_path_buf())
+    });
+    let canonical_directory = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_path_buf());
+    if canonical_path.starts_with(&canonical_directory) {
+        return Err("local-report-inside-release".to_string());
+    }
+    let details: Vec<Value> = scanner
+        .details
+        .iter()
+        .map(|row| row.value.clone())
+        .collect();
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "truncated": scanner.is_details_truncated,
+        "details": details
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| "local-report-write-failed".to_string())?;
+    use std::io::Write;
+    writeln!(file, "{report}").map_err(|_| "local-report-write-failed".to_string())
+}
+
+pub fn run_cli(args: &[String]) -> i32 {
+    let mut directory: Option<String> = None;
+    let mut policy: Option<String> = None;
+    let mut strict_opaque = false;
+    let mut diagnostics = false;
+    let mut local_report: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--strict-opaque" => strict_opaque = true,
+            "--diagnostics" => diagnostics = true,
+            "--local-report" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => local_report = Some(value.clone()),
+                    None => {
+                        eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+                        return 64;
+                    }
+                }
+            }
+            value if value.starts_with("--") => {
+                eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+                return 64;
+            }
+            value => {
+                if directory.is_none() {
+                    directory = Some(value.to_string());
+                } else if policy.is_none() {
+                    policy = Some(value.to_string());
+                } else {
+                    eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+                    return 64;
+                }
+            }
+        }
+        index += 1;
+    }
+    let (Some(directory), Some(policy)) = (directory, policy) else {
+        eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+        return 64;
+    };
+    if local_report.is_some()
+        && (std::env::var_os("CI").is_some() || std::env::var_os("GITHUB_ACTIONS").is_some())
+    {
+        eprintln!("::error::Release privacy scan could not verify assets [local-report-forbidden-in-ci].");
+        return 1;
+    }
+    let scanner = match scan_directory(
+        std::path::Path::new(&directory),
+        std::path::Path::new(&policy),
+        strict_opaque,
+        diagnostics || local_report.is_some(),
+        local_report.is_some(),
+    ) {
+        Ok(scanner) => scanner,
+        Err(code) => {
+            eprintln!("::error::Release privacy scan could not verify assets [{code}].");
+            return 1;
+        }
+    };
+    if let Some(path) = local_report {
+        if let Err(code) = write_local_report(
+            std::path::Path::new(&path),
+            std::path::Path::new(&directory),
+            &scanner,
+            std::env::var_os("CI").is_some() || std::env::var_os("GITHUB_ACTIONS").is_some(),
+        ) {
+            eprintln!("::error::Release privacy scan could not verify assets [{code}].");
+            return 1;
+        }
+    }
+    for (name, count) in &scanner.counts {
+        eprintln!("::error::Release privacy finding [{name}]: {count}");
+    }
+    for ((area, kind, name), count) in &scanner.origin_counts {
+        eprintln!("Release privacy origin [{area}/{kind}/{name}]: {count}");
+    }
+    if diagnostics {
+        for row in &scanner.details {
+            let sorted: BTreeMap<String, Value> = row
+                .value
+                .as_object()
+                .map(|object| {
+                    object
+                        .iter()
+                        .filter(|(key, _)| key.as_str() != "relative_archive_chain")
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let rendered = sorted
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{}: {}",
+                        serde_json::to_string(key).unwrap_or_default(),
+                        serde_json::to_string(value).unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<String>>()
+                .join(", ");
+            eprintln!("Release privacy locator {{{rendered}}}");
+        }
+        if scanner.is_details_truncated {
+            eprintln!("Release privacy diagnostics truncated; blocking findings remain unchanged.");
+        }
+    }
+    let findings: usize = scanner.counts.values().sum();
+    println!(
+        "{{\"schema_version\": 1, \"files_scanned\": {}, \"archives_scanned\": {}, \"opaque_unverified\": {}, \"expanded_bytes\": {}, \"privacy_findings\": {findings}}}",
+        scanner.checked_files, scanner.archives, scanner.opaque_files, scanner.expanded_bytes
+    );
+    println!(
+        "Release privacy scan summary files={} archives={} expanded_bytes={} opaque={} findings={findings}",
+        scanner.checked_files, scanner.archives, scanner.expanded_bytes, scanner.opaque_files
+    );
+    if findings > 0 { 1 } else { 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,6 +996,11 @@ mod tests {
     // Split so the repository privacy gate does not flag the scanner's own fixtures.
     const EMAIL_X: &str = concat!("x@example", ".test");
     const EMAIL_Y: &str = concat!("y@example", ".test");
+    const EMAIL_NESTED: &str = concat!("nested@example", ".test");
+    const EMAIL_DEEP: &str = concat!("deep@example", ".test");
+    const EMAIL_LINKED: &str = concat!("linked@example", ".test");
+    const EMAIL_CHAIN: &str = concat!("chain@example", ".test");
+    const RUNNER_HOME: &str = concat!("/home/", "runner/work");
 
     fn policy() -> Value {
         json!({
@@ -677,6 +1103,254 @@ mod tests {
         assert!(scanner
             .inspect_plain("bundle.zip", &mut archive, "3", "other", &[])
             .is_err());
+    }
+
+    #[test]
+    fn tar_and_zip_members_are_scanned_recursively() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-privacy-archive-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut builder = tar::Builder::new(Vec::new());
+        let content = format!("contact {EMAIL_NESTED}\n").into_bytes();
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "private-name/module.txt", &content[..])
+            .unwrap();
+        std::fs::write(directory.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(directory.join("bundle.zip")).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("nested/home.txt", options).unwrap();
+        writer
+            .write_all(format!("home {RUNNER_HOME}\n").as_bytes())
+            .unwrap();
+        writer.finish().unwrap();
+        let policy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../policies/security.json");
+        let scanner = scan_directory(&directory, &policy, false, false, false).unwrap();
+        assert_eq!(scanner.archives, 2);
+        assert!(scanner.counts.get("privacy-email-address").copied().unwrap_or(0) >= 1);
+        assert!(scanner.counts.get("privacy-unix-home-path").copied().unwrap_or(0) >= 1);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    fn policy_path() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../policies/security.json")
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "aw-privacy-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn tar_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, name, *content).unwrap();
+        }
+        builder.into_inner().unwrap()
+    }
+
+    #[test]
+    fn compressed_tar_members_are_scanned() {
+        use std::io::Write;
+        let directory = scratch("gzip");
+        let content = format!("home {RUNNER_HOME}\n");
+        let raw = tar_bytes(&[("private/module.txt", content.as_bytes())]);
+        let mut encoder =
+            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&raw).unwrap();
+        std::fs::write(directory.join("bundle.tar.gz"), encoder.finish().unwrap()).unwrap();
+        let scanner = scan_directory(&directory, &policy_path(), false, false, false).unwrap();
+        assert_eq!(scanner.archives, 1);
+        assert!(scanner
+            .counts
+            .get("privacy-unix-home-path")
+            .copied()
+            .unwrap_or(0)
+            >= 1);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn nested_archives_are_scanned_and_duplicate_entries_rejected() {
+        use std::io::Write;
+        let directory = scratch("nested");
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("deep.txt", options).unwrap();
+        writer
+            .write_all(format!("contact {EMAIL_DEEP}\n").as_bytes())
+            .unwrap();
+        let zip = writer.finish().unwrap().into_inner();
+        std::fs::write(directory.join("outer.tar"), tar_bytes(&[("inner.zip", &zip)])).unwrap();
+        let result = scan_directory(&directory, &policy_path(), false, false, false);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let scanner = result.unwrap();
+        assert_eq!(scanner.archives, 2);
+        assert!(scanner
+            .counts
+            .get("privacy-email-address")
+            .copied()
+            .unwrap_or(0)
+            >= 1);
+        let duplicate = scratch("duplicate");
+        std::fs::write(
+            duplicate.join("dup.tar"),
+            tar_bytes(&[("same.txt", b"a"), ("same.txt", b"b")]),
+        )
+        .unwrap();
+        assert_eq!(
+            scan_directory(&duplicate, &policy_path(), false, false, false).err(),
+            Some("duplicate-archive-entry".to_string())
+        );
+        let _ = std::fs::remove_dir_all(directory);
+        let _ = std::fs::remove_dir_all(duplicate);
+    }
+
+    #[test]
+    fn tar_links_are_fail_closed() {
+        let directory = scratch("links");
+        let mut builder = tar::Builder::new(Vec::new());
+        let content = format!("contact {EMAIL_LINKED}\n").into_bytes();
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "data.txt", &content[..])
+            .unwrap();
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Link);
+        link.set_size(0);
+        link.set_mode(0o644);
+        link.set_cksum();
+        builder.append_link(&mut link, "alias.txt", "data.txt").unwrap();
+        std::fs::write(directory.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        let scanner = scan_directory(&directory, &policy_path(), false, false, false).unwrap();
+        assert!(scanner
+            .counts
+            .get("privacy-email-address")
+            .copied()
+            .unwrap_or(0)
+            >= 1);
+        let _ = std::fs::remove_dir_all(&directory);
+
+        let unresolved = scratch("hardlink");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Link);
+        link.set_size(0);
+        link.set_mode(0o644);
+        link.set_cksum();
+        builder.append_link(&mut link, "alias.txt", "missing.txt").unwrap();
+        std::fs::write(unresolved.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        assert_eq!(
+            scan_directory(&unresolved, &policy_path(), false, false, false).err(),
+            Some("unsafe-archive-hardlink".to_string())
+        );
+        let _ = std::fs::remove_dir_all(unresolved);
+
+        let symbolic = scratch("symlink");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        link.set_mode(0o777);
+        link.set_cksum();
+        builder.append_link(&mut link, "alias.txt", "data.txt").unwrap();
+        std::fs::write(symbolic.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        assert_eq!(
+            scan_directory(&symbolic, &policy_path(), false, false, false).err(),
+            Some("unsafe-archive-entry".to_string())
+        );
+        let _ = std::fs::remove_dir_all(symbolic);
+    }
+
+    #[test]
+    fn traversing_archive_paths_are_rejected() {
+        let directory = scratch("traversal");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1);
+        header.set_mode(0o644);
+        {
+            let name = &mut header.as_old_mut().name;
+            let raw = b"../escape.txt";
+            name[..raw.len()].copy_from_slice(raw);
+        }
+        header.set_cksum();
+        builder.append(&header, &b"x"[..]).unwrap();
+        std::fs::write(directory.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        assert!(scan_directory(&directory, &policy_path(), false, false, false).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn archive_chain_is_available_only_in_the_local_diagnostics_report() {
+        use std::io::Write;
+        let directory = scratch("chain");
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(directory.join("bundle.zip")).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("private/module.txt", options).unwrap();
+        writer
+            .write_all(format!("contact {EMAIL_CHAIN}\n").as_bytes())
+            .unwrap();
+        writer.finish().unwrap();
+        let scanner = scan_directory(&directory, &policy_path(), false, true, true).unwrap();
+        let row = scanner
+            .details
+            .iter()
+            .find(|row| row.rule == "privacy-email-address")
+            .expect("finding row");
+        assert_eq!(
+            row.value["relative_archive_chain"],
+            json!(["bundle.zip", "private/module.txt"])
+        );
+        let report = directory.parent().unwrap().join(format!(
+            "aw-privacy-report-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&report);
+        assert_eq!(
+            write_local_report(&report, &directory, &scanner, true),
+            Err("local-report-forbidden-in-ci".to_string())
+        );
+        assert_eq!(
+            write_local_report(&directory.join("inside.json"), &directory, &scanner, false),
+            Err("local-report-inside-release".to_string())
+        );
+        write_local_report(&report, &directory, &scanner, false).unwrap();
+        let raw = std::fs::read_to_string(&report).unwrap();
+        assert!(!raw.contains(EMAIL_CHAIN));
+        assert!(raw.contains("private/module.txt"));
+        let _ = std::fs::remove_file(&report);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

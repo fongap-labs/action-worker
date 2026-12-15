@@ -4,6 +4,9 @@
 //! filesystems, and never alias another member through case or link tricks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::Value;
 
 pub const MAX_ENTRIES: usize = 40_000;
 pub const MAX_EXPANDED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -392,6 +395,1458 @@ pub fn read_tar<R: std::io::Read>(reader: R, archive_size: u64) -> Result<Archiv
         .collect())
 }
 
+pub fn native_architecture(
+    contract: &serde_json::Value,
+    platform: &str,
+    arch: &str,
+) -> Result<Vec<serde_json::Value>, String> {
+    let value = contract
+        .pointer("/properties/builds/items/properties/packaging/x-native-architectures")
+        .and_then(|map| map.get(platform))
+        .and_then(|map| map.get(arch))
+        .ok_or_else(|| {
+            "Native platform architecture mapping is missing from the packaging contract."
+                .to_string()
+        })?;
+    match value {
+        serde_json::Value::Array(items) => Ok(items.clone()),
+        other => Ok(vec![other.clone()]),
+    }
+}
+
+pub fn elf_architecture(data: &[u8]) -> Result<u16, String> {
+    if data.len() < 20 || &data[..4] != b"\x7fELF" {
+        return Err("Expected a valid ELF executable.".to_string());
+    }
+    if data[4] != 2 || data[6] != 1 {
+        return Err("ELF executable class or version is invalid.".to_string());
+    }
+    let little = match data[5] {
+        1 => true,
+        2 => false,
+        _ => return Err("ELF byte order is invalid.".to_string()),
+    };
+    let machine = if little {
+        u16::from_le_bytes([data[18], data[19]])
+    } else {
+        u16::from_be_bytes([data[18], data[19]])
+    };
+    Ok(machine)
+}
+
+pub fn macho_architectures(data: &[u8]) -> Result<BTreeSet<u32>, String> {
+    if data.len() < 8 {
+        return Err("Mach-O executable is truncated.".to_string());
+    }
+    let magic = &data[..4];
+    let thin = [
+        (b"\xcf\xfa\xed\xfe".as_slice(), true),
+        (b"\xfe\xed\xfa\xcf".as_slice(), false),
+        (b"\xce\xfa\xed\xfe".as_slice(), true),
+        (b"\xfe\xed\xfa\xce".as_slice(), false),
+    ];
+    if let Some((_, little)) = thin.iter().find(|(candidate, _)| *candidate == magic) {
+        let value = if *little {
+            u32::from_le_bytes(data[4..8].try_into().unwrap())
+        } else {
+            u32::from_be_bytes(data[4..8].try_into().unwrap())
+        };
+        return Ok(BTreeSet::from([value]));
+    }
+    let fat = [
+        (b"\xca\xfe\xba\xbe".as_slice(), false, 20usize),
+        (b"\xbe\xba\xfe\xca".as_slice(), true, 20usize),
+        (b"\xca\xfe\xba\xbf".as_slice(), false, 32usize),
+        (b"\xbf\xba\xfe\xca".as_slice(), true, 32usize),
+    ];
+    let Some((_, little, record_size)) = fat.iter().find(|(candidate, _, _)| *candidate == magic)
+    else {
+        return Err("Expected a valid Mach-O executable.".to_string());
+    };
+    let count = if *little {
+        u32::from_le_bytes(data[4..8].try_into().unwrap())
+    } else {
+        u32::from_be_bytes(data[4..8].try_into().unwrap())
+    } as usize;
+    if count == 0 || count > 32 || data.len() < 8 + count * record_size {
+        return Err("Universal Mach-O header is invalid.".to_string());
+    }
+    let mut architectures = BTreeSet::new();
+    for index in 0..count {
+        let start = 8 + index * record_size;
+        let value = if *little {
+            u32::from_le_bytes(data[start..start + 4].try_into().unwrap())
+        } else {
+            u32::from_be_bytes(data[start..start + 4].try_into().unwrap())
+        };
+        architectures.insert(value);
+    }
+    Ok(architectures)
+}
+
+pub fn verify_macho(
+    data: &[u8],
+    arch: &str,
+    platform: &str,
+    contract: &serde_json::Value,
+) -> Result<(), String> {
+    let actual = macho_architectures(data)?;
+    let required: BTreeSet<u32> = native_architecture(contract, platform, arch)?
+        .into_iter()
+        .filter_map(|value| value.as_u64().map(|value| value as u32))
+        .collect();
+    if required == actual {
+        Ok(())
+    } else {
+        Err("Mach-O architecture does not match the target.".to_string())
+    }
+}
+
+fn pe_u16(data: &[u8], offset: usize) -> Result<u16, String> {
+    data.get(offset..offset + 2)
+        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+        .ok_or_else(|| "PE headers are truncated or oversized.".to_string())
+}
+
+fn pe_u32(data: &[u8], offset: usize) -> Result<u32, String> {
+    data.get(offset..offset + 4)
+        .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        .ok_or_else(|| "PE headers are truncated or oversized.".to_string())
+}
+
+pub fn verify_pe_header(
+    data: &[u8],
+    arch: &str,
+    file_size: u64,
+    contract: &serde_json::Value,
+) -> Result<(), String> {
+    if data.len() < 64 || &data[..2] != b"MZ" {
+        return Err("Executable does not contain a PE DOS header.".to_string());
+    }
+    let offset = pe_u32(data, 0x3C)? as usize;
+    if !(64..=16 * 1024 * 1024).contains(&offset) {
+        return Err("PE header offset is invalid.".to_string());
+    }
+    if data.get(offset..offset + 4) != Some(b"PE\0\0") {
+        return Err("Executable does not contain a PE header.".to_string());
+    }
+    let machine = pe_u16(data, offset + 4)?;
+    let expected: Vec<u64> = native_architecture(contract, "windows", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_u64())
+        .collect();
+    if !expected.contains(&(machine as u64)) {
+        return Err("PE machine architecture does not match the target.".to_string());
+    }
+    let sections = pe_u16(data, offset + 6)? as usize;
+    let optional_size = pe_u16(data, offset + 20)? as usize;
+    let characteristics = pe_u16(data, offset + 22)?;
+    let optional = offset + 24;
+    let optional_end = optional + optional_size;
+    let section_table_end = optional_end + sections * 40;
+    if optional_size > 8192 || section_table_end > data.len() {
+        return Err("PE headers are truncated or oversized.".to_string());
+    }
+    let magic = pe_u16(data, optional)?;
+    let entry_point = pe_u32(data, optional + 16)?;
+    let size_of_image = pe_u32(data, optional + 56)?;
+    let size_of_headers = pe_u32(data, optional + 60)?;
+    if sections == 0
+        || sections > 96
+        || optional_size < 112
+        || characteristics & 0x0002 == 0
+        || characteristics & 0x2000 != 0
+        || magic != 0x020B
+        || entry_point == 0
+        || !(section_table_end as u64 <= size_of_headers as u64)
+        || size_of_headers as u64 > file_size
+        || size_of_headers >= size_of_image
+    {
+        return Err(
+            "PE executable structure is invalid or does not contain a 64-bit executable image."
+                .to_string(),
+        );
+    }
+    for index in 0..sections {
+        let section = optional_end + index * 40;
+        let raw_size = pe_u32(data, section + 16)?;
+        let raw_offset = pe_u32(data, section + 20)?;
+        if raw_size != 0
+            && (raw_offset < size_of_headers
+                || raw_offset as u64 + raw_size as u64 > file_size)
+        {
+            return Err("PE section data extends beyond the executable file.".to_string());
+        }
+    }
+    Ok(())
+}
+
+pub const MAX_METADATA_BYTES: u64 = 16 * 1024 * 1024;
+
+fn open_tar(path: &Path) -> Result<Box<dyn std::io::Read>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).map_err(|_| "TAR archive is unreadable.".to_string())?;
+    let mut magic = [0u8; 2];
+    let read = file.read(&mut magic).unwrap_or(0);
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| "TAR archive is unreadable.".to_string())?;
+    if read == 2 && magic == [0x1f, 0x8b] {
+        Ok(Box::new(flate2::read::GzDecoder::new(file)))
+    } else {
+        Ok(Box::new(file))
+    }
+}
+
+pub fn read_zip_member(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| "ZIP archive is unreadable.".to_string())?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|_| "ZIP archive is unreadable.".to_string())?;
+    let member = archive
+        .by_name(name)
+        .map_err(|_| "Required ZIP package metadata is unreadable.".to_string())?;
+    if member.size() > limit {
+        return Err("Embedded package metadata is too large.".to_string());
+    }
+    let mut buffer = Vec::new();
+    member
+        .take(limit + 1)
+        .read_to_end(&mut buffer)
+        .map_err(|_| "Required ZIP package metadata is unreadable.".to_string())?;
+    Ok(buffer)
+}
+
+pub fn read_tar_member(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let reader = open_tar(path)?;
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive
+        .entries()
+        .map_err(|_| "TAR archive is unreadable.".to_string())?;
+    for entry in entries {
+        let mut entry = entry.map_err(|_| "TAR archive is unreadable.".to_string())?;
+        let member_name = entry
+            .path()
+            .map_err(|_| "TAR archive is unreadable.".to_string())?
+            .to_string_lossy()
+            .to_string();
+        if member_name != name {
+            continue;
+        }
+        if !matches!(
+            entry.header().entry_type(),
+            tar::EntryType::Regular | tar::EntryType::Continuous
+        ) || entry.size() > limit
+        {
+            return Err("Required TAR metadata is invalid.".to_string());
+        }
+        let mut buffer = Vec::new();
+        std::io::Read::by_ref(&mut entry)
+            .take(limit + 1)
+            .read_to_end(&mut buffer)
+            .map_err(|_| "Required TAR metadata is unreadable.".to_string())?;
+        return Ok(buffer);
+    }
+    Err("Required TAR metadata is unreadable.".to_string())
+}
+
+pub fn read_member(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let lower = path.to_string_lossy().to_lowercase();
+    if lower.ends_with(".zip")
+        || lower.ends_with(".jar")
+        || lower.ends_with(".apk")
+        || lower.ends_with(".aab")
+        || lower.ends_with(".ipa")
+    {
+        read_zip_member(path, name, limit)
+    } else {
+        read_tar_member(path, name, limit)
+    }
+}
+
+fn remove_prefix<'a>(value: &'a str, prefix: &str) -> &'a str {
+    value.strip_prefix(prefix).unwrap_or(value)
+}
+
+fn package_entry(value: &Value) -> Option<&str> {
+    value.as_str().filter(|value| !value.is_empty())
+}
+
+fn collect_export_paths(value: &Value, paths: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            if text.starts_with("./") {
+                paths.push(text.clone());
+            }
+        }
+        Value::Object(object) => {
+            for nested in object.values() {
+                collect_export_paths(nested, paths);
+            }
+        }
+        Value::Array(items) => {
+            for nested in items {
+                collect_export_paths(nested, paths);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn verify_tgz(path: &Path, entries: &ArchiveListing) -> Result<(), String> {
+    let package_path = "package/package.json";
+    if !entries.contains_key(package_path) {
+        return Err("TGZ package is missing package.json.".to_string());
+    }
+    let raw = read_tar_member(path, package_path, MAX_METADATA_BYTES)?;
+    let package: Value = serde_json::from_slice(&raw).map_err(|_| "TGZ package.json is invalid.".to_string())?;
+    if !package.is_object() {
+        return Err("TGZ package.json is invalid.".to_string());
+    }
+    if package.get("name").and_then(Value::as_str).unwrap_or("").is_empty() {
+        return Err("TGZ package name is missing.".to_string());
+    }
+    if package.get("version").and_then(Value::as_str).unwrap_or("").is_empty() {
+        return Err("TGZ package version is missing.".to_string());
+    }
+    if !["main", "module", "exports", "bin"]
+        .iter()
+        .any(|key| package.get(*key).is_some())
+    {
+        return Err("TGZ package entry is missing.".to_string());
+    }
+    let mut entry_paths = Vec::new();
+    for key in ["main", "module"] {
+        match package.get(key) {
+            None => {}
+            Some(value) => entry_paths.push(
+                package_entry(value)
+                    .ok_or_else(|| format!("TGZ {key} entry is invalid."))?
+                    .to_string(),
+            ),
+        }
+    }
+    match package.get("bin") {
+        None => {}
+        Some(Value::String(value)) => entry_paths.push(value.clone()),
+        Some(Value::Object(values)) => {
+            for value in values.values() {
+                entry_paths.push(
+                    value
+                        .as_str()
+                        .filter(|value| !value.is_empty())
+                        .ok_or_else(|| "TGZ package entry path is invalid.".to_string())?
+                        .to_string(),
+                );
+            }
+        }
+        Some(_) => return Err("TGZ bin entry must be a path or object.".to_string()),
+    }
+    for value in entry_paths {
+        let normalized = safe_member_name(&format!("package/{}", remove_prefix(&value, "./")))?;
+        if entries.get(&normalized).map(|entry| entry.0.as_str()) != Some("file") {
+            return Err("TGZ package entry file is missing.".to_string());
+        }
+    }
+    let mut export_paths = Vec::new();
+    if let Some(exports) = package.get("exports") {
+        collect_export_paths(exports, &mut export_paths);
+    }
+    for value in export_paths {
+        if value.contains('*') {
+            if value.matches('*').count() != 1 {
+                return Err("TGZ export pattern is unsupported.".to_string());
+            }
+            let probe = safe_member_name(&format!(
+                "package/{}",
+                remove_prefix(&value, "./").replace('*', "wildcard")
+            ))?;
+            let prefix = probe.split("wildcard").next().unwrap_or("");
+            let suffix = value.split('*').nth(1).unwrap_or("");
+            let found = entries.iter().any(|(name, entry)| {
+                entry.0 == "file"
+                    && name.starts_with(prefix)
+                    && name.ends_with(suffix)
+                    && name.len() > prefix.len() + suffix.len()
+            });
+            if !found {
+                return Err("TGZ exported package pattern matches no file.".to_string());
+            }
+        } else {
+            let normalized = safe_member_name(&format!("package/{}", remove_prefix(&value, "./")))?;
+            if entries.get(&normalized).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err("TGZ exported package file is missing.".to_string());
+            }
+        }
+    }
+    for key in ["dependencies", "optionalDependencies", "peerDependencies"] {
+        match package.get(key) {
+            None => {}
+            Some(value) => {
+                let object = value
+                    .as_object()
+                    .ok_or_else(|| format!("TGZ {key} must be an object."))?;
+                if object.iter().any(|(name, version)| {
+                    name.is_empty()
+                        || version.as_str().is_none_or(|version| version.is_empty())
+                }) {
+                    return Err(format!("TGZ {key} contains an invalid declaration."));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub const MAX_PE_HEADER_BYTES: u64 = 16 * 1024 * 1024 + 16 * 1024;
+
+fn macho_magic(prefix: &[u8]) -> bool {
+    prefix.len() >= 4
+        && [
+            b"\xcf\xfa\xed\xfe".as_slice(),
+            b"\xfe\xed\xfa\xcf",
+            b"\xce\xfa\xed\xfe",
+            b"\xfe\xed\xfa\xce",
+            b"\xca\xfe\xba\xbe",
+            b"\xbe\xba\xfe\xca",
+            b"\xca\xfe\xba\xbf",
+            b"\xbf\xba\xfe\xca",
+        ]
+        .iter()
+        .any(|magic| *magic == &prefix[..4])
+}
+
+pub fn verify_cli(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    contract: &Value,
+) -> Result<(), String> {
+    let platform = target.get("platform").and_then(Value::as_str).unwrap_or("");
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let expected = native_architecture(contract, platform, arch)?;
+    let suffixes = [".exe", ".dll", ".so", ".dylib", ".bin"];
+    let mut found = 0;
+    for (name, (kind, size, mode)) in entries {
+        if kind != "file" {
+            continue;
+        }
+        let extension = Path::new(name)
+            .extension()
+            .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
+            .unwrap_or_default();
+        if mode & 0o100 == 0 && !suffixes.contains(&extension.as_str()) {
+            continue;
+        }
+        let prefix = read_member(path, name, MAX_PE_HEADER_BYTES)?;
+        if platform == "windows" && prefix.starts_with(b"MZ") {
+            verify_pe_header(&prefix, arch, *size, contract)?;
+            found += 1;
+        } else if platform == "linux" && prefix.starts_with(b"\x7fELF") {
+            let machine = Value::from(elf_architecture(&prefix)?);
+            if !expected.contains(&machine) {
+                return Err("CLI ELF architecture does not match the target.".to_string());
+            }
+            found += 1;
+        } else if platform == "macos" && macho_magic(&prefix) {
+            verify_macho(&prefix, arch, "macos", contract)?;
+            found += 1;
+        }
+    }
+    if found == 0 {
+        return Err(
+            "CLI archive does not contain a native executable for its declared target.".to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn extract_member(path: &Path, name: &str, destination: &Path) -> Result<(), String> {
+    let bytes = read_member(path, name, MAX_ENTRY_BYTES)?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|_| "Extraction directory is unavailable.".to_string())?;
+    }
+    std::fs::write(destination, bytes).map_err(|_| "Archive member could not be written.".to_string())
+}
+
+fn run_tool(arguments: &[&str]) -> Result<(), String> {
+    let output = std::process::Command::new(arguments[0])
+        .args(&arguments[1..])
+        .output()
+        .map_err(|_| {
+            format!(
+                "Required packaging verification tool failed: {}.",
+                arguments[0]
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "Required packaging verification tool rejected the asset: {}.",
+            arguments[0]
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_portable(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    names: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    let field = |key: &str| names.get(key).and_then(Value::as_str).unwrap_or("");
+    let root = field("productRoot");
+    let launcher = field("launcher");
+    let executable = field("executable");
+    if root.is_empty() || launcher.is_empty() {
+        return Err("Portable product naming is missing.".to_string());
+    }
+    let top: BTreeSet<&str> = entries
+        .keys()
+        .filter_map(|name| name.split('/').next())
+        .collect();
+    if top != BTreeSet::from([root]) {
+        return Err("Portable archive must contain exactly one product root.".to_string());
+    }
+    let required = [
+        format!("{root}/App"),
+        format!("{root}/Data"),
+        format!("{root}/Other"),
+    ];
+    for name in &required {
+        if entries.get(name).map(|entry| entry.0.as_str()) != Some("directory") {
+            return Err("Portable package is missing App, Data, or Other.".to_string());
+        }
+    }
+    let root_children: BTreeSet<&str> = entries
+        .keys()
+        .filter_map(|name| name.strip_prefix(&format!("{root}/")))
+        .filter_map(|rest| rest.split('/').next())
+        .collect();
+    if root_children != BTreeSet::from(["App", "Data", "Other", launcher]) {
+        return Err(
+            "Portable product root has unexpected or missing members.".to_string(),
+        );
+    }
+    if entries
+        .keys()
+        .any(|name| name.starts_with(&format!("{root}/{root}/")))
+    {
+        return Err("Portable product root is nested more than once.".to_string());
+    }
+    if entries
+        .keys()
+        .any(|name| name.starts_with(&format!("{root}/Data/")))
+    {
+        return Err("Portable Data directory must be empty.".to_string());
+    }
+    let app_files = entries
+        .iter()
+        .filter(|(name, entry)| name.starts_with(&format!("{root}/App/")) && entry.0 == "file")
+        .count();
+    if app_files == 0 {
+        return Err("Portable App directory is empty.".to_string());
+    }
+    let launcher_path = format!("{root}/{launcher}");
+    if !entries.contains_key(&launcher_path) {
+        return Err("Portable launcher is missing.".to_string());
+    }
+    let platform = target.get("platform").and_then(Value::as_str).unwrap_or("");
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let signature_required = target
+        .get("signature_required")
+        .and_then(Value::as_bool)
+        == Some(true);
+    let application = format!("{root}/App/{executable}");
+    match platform {
+        "windows" => {
+            if entries.get(&application).map(|entry| entry.0.as_str()) != Some("file")
+                || entries.get(&launcher_path).map(|entry| entry.0.as_str()) != Some("file")
+            {
+                return Err("Portable Windows application entry is missing.".to_string());
+            }
+            let application_data = read_member(path, &application, MAX_PE_HEADER_BYTES)?;
+            verify_pe_header(
+                &application_data,
+                arch,
+                entries[&application].1,
+                contract,
+            )?;
+            let launcher_data = read_member(path, &launcher_path, MAX_PE_HEADER_BYTES)?;
+            verify_pe_header(&launcher_data, arch, entries[&launcher_path].1, contract)?;
+            if signature_required && mode == "native" {
+                if !cfg!(windows) {
+                    return Err("Authenticode verification requires a Windows runner.".to_string());
+                }
+                let directory = std::env::temp_dir().join(format!(
+                    "aw-portable-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                ));
+                let application_path = directory.join("application.exe");
+                let launcher_file = directory.join("launcher.exe");
+                extract_member(path, &application, &application_path)?;
+                extract_member(path, &launcher_path, &launcher_file)?;
+                let result = (|| {
+                    run_tool(&["signtool", "verify", "/pa", "/all", application_path.to_str().unwrap_or("")])?;
+                    run_tool(&["signtool", "verify", "/pa", "/all", launcher_file.to_str().unwrap_or("")])
+                })();
+                let _ = std::fs::remove_dir_all(directory);
+                result?;
+            }
+        }
+        "linux" => {
+            if entries.get(&application).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err("Portable Linux application entry is missing.".to_string());
+            }
+            let prefix = read_member(path, &application, MAX_PE_HEADER_BYTES)?;
+            let expected = native_architecture(contract, "linux", arch)?;
+            if !expected.contains(&Value::from(elf_architecture(&prefix)?)) {
+                return Err(
+                    "Portable Linux application architecture does not match the target."
+                        .to_string(),
+                );
+            }
+            match entries.get(&launcher_path) {
+                Some((kind, _, mode)) if kind == "file" && mode & 0o100 != 0 => {}
+                _ => {
+                    return Err("Portable Linux launcher must be a regular file.".to_string());
+                }
+            }
+        }
+        "macos" => {
+            let info = format!("{launcher_path}/Contents/Info.plist");
+            if entries.get(&info).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err("Portable macOS launcher is missing Info.plist.".to_string());
+            }
+            let raw = read_member(path, &info, MAX_METADATA_BYTES)?;
+            let plist = plist::Value::from_reader(std::io::Cursor::new(raw))
+                .map_err(|_| "Portable macOS Info.plist is invalid.".to_string())?;
+            let executable_name = plist
+                .as_dictionary()
+                .and_then(|dictionary| dictionary.get("CFBundleExecutable"))
+                .and_then(|value| value.as_string())
+                .unwrap_or("");
+            if executable_name.is_empty()
+                || executable_name.contains('/')
+                || executable_name.contains('\\')
+            {
+                return Err(
+                    "Portable macOS launcher has an invalid executable declaration.".to_string(),
+                );
+            }
+            let executable_path =
+                format!("{launcher_path}/Contents/MacOS/{executable_name}");
+            if entries.get(&executable_path).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err(
+                    "Portable macOS launcher executable is missing.".to_string(),
+                );
+            }
+            let prefix = read_member(path, &executable_path, MAX_PE_HEADER_BYTES)?;
+            verify_macho(&prefix, arch, "macos", contract)?;
+            if signature_required && mode == "native" {
+                if !cfg!(target_os = "macos") {
+                    return Err(
+                        "Code-signature verification requires a macOS runner.".to_string(),
+                    );
+                }
+                if !path.to_string_lossy().to_lowercase().ends_with(".zip") {
+                    return Err(
+                        "Native signature verification requires a ZIP archive.".to_string(),
+                    );
+                }
+                let directory = std::env::temp_dir().join(format!(
+                    "aw-portable-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                ));
+                let extracted = directory.join("launcher");
+                extract_member(path, &launcher_path, &extracted)?;
+                let result = run_tool(&[
+                    "codesign",
+                    "--verify",
+                    "--deep",
+                    "--strict",
+                    extracted.to_str().unwrap_or(""),
+                ]);
+                let _ = std::fs::remove_dir_all(directory);
+                result?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 65_536];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+fn oci_blob(
+    path: &Path,
+    entries: &ArchiveListing,
+    descriptor: &Value,
+) -> Result<Option<Value>, String> {
+    if !descriptor.is_object() {
+        return Err("OCI descriptor is invalid.".to_string());
+    }
+    let media_type = descriptor
+        .get("mediaType")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if media_type.is_empty() {
+        return Err("OCI descriptor media type is missing or invalid.".to_string());
+    }
+    let digest = descriptor.get("digest").and_then(Value::as_str).unwrap_or("");
+    let Some(hex) = digest.strip_prefix("sha256:") else {
+        return Err("OCI descriptor digest is invalid.".to_string());
+    };
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("OCI descriptor digest is invalid.".to_string());
+    }
+    let name = format!("blobs/sha256/{hex}");
+    if entries.get(&name).map(|entry| entry.0.as_str()) != Some("file") {
+        return Err("OCI descriptor references a missing blob.".to_string());
+    }
+    let size = descriptor.get("size").and_then(Value::as_u64);
+    if size != Some(entries[&name].1) {
+        return Err("OCI descriptor size does not match its blob.".to_string());
+    }
+    let raw = read_tar_member(path, &name, MAX_METADATA_BYTES)?;
+    if sha256_hex(&raw) != hex {
+        return Err("OCI blob digest verification failed.".to_string());
+    }
+    if media_type.ends_with("+json") {
+        serde_json::from_slice(&raw)
+            .map(Some)
+            .map_err(|_| "OCI JSON blob is invalid.".to_string())
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn verify_oci(path: &Path, target: &Value, contract: &Value) -> Result<(), String> {
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(1);
+    let reader = open_tar(path)?;
+    let entries = read_tar(reader, size)?;
+    if !entries.contains_key("oci-layout") || !entries.contains_key("index.json") {
+        return Err("OCI archive is missing its layout metadata.".to_string());
+    }
+    let layout: Value = serde_json::from_slice(&read_tar_member(
+        path,
+        "oci-layout",
+        MAX_METADATA_BYTES,
+    )?)
+    .map_err(|_| "OCI layout metadata is invalid.".to_string())?;
+    if layout.get("imageLayoutVersion").and_then(Value::as_str) != Some("1.0.0") {
+        return Err("OCI layout version is unsupported.".to_string());
+    }
+    let index: Value = serde_json::from_slice(&read_tar_member(
+        path,
+        "index.json",
+        MAX_METADATA_BYTES,
+    )?)
+    .map_err(|_| "OCI index is invalid.".to_string())?;
+    let manifests = index.get("manifests").and_then(Value::as_array);
+    if index.get("schemaVersion").and_then(Value::as_i64) != Some(2)
+        || !manifests.is_some_and(|items| !items.is_empty())
+    {
+        return Err("OCI index is invalid.".to_string());
+    }
+    let mut platforms = BTreeSet::new();
+    let mut pending: Vec<Value> = manifests.cloned().unwrap_or_default();
+    let mut visited = BTreeSet::new();
+    while let Some(descriptor) = pending.pop() {
+        let digest = descriptor.get("digest").and_then(Value::as_str).unwrap_or("");
+        if digest.is_empty() {
+            return Err("OCI descriptor digest is missing.".to_string());
+        }
+        if !visited.insert(digest.to_string()) {
+            continue;
+        }
+        let Some(document) = oci_blob(path, &entries, &descriptor)? else {
+            continue;
+        };
+        if let Some(manifests) = document.get("manifests").and_then(Value::as_array) {
+            pending.extend(manifests.iter().cloned());
+            continue;
+        }
+        let config = document.get("config").cloned().unwrap_or(Value::Null);
+        let Some(config_document) = oci_blob(path, &entries, &config)? else {
+            return Err("OCI image configuration is invalid.".to_string());
+        };
+        if !config_document.is_object() {
+            return Err("OCI image configuration is invalid.".to_string());
+        }
+        if config_document.get("os").and_then(Value::as_str) != Some("linux") {
+            return Err("OCI image is not a Linux image.".to_string());
+        }
+        platforms.insert(
+            config_document
+                .get("architecture")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        );
+        for layer in document
+            .get("layers")
+            .and_then(Value::as_array)
+            .unwrap_or(&Vec::new())
+        {
+            let _ = oci_blob(path, &entries, layer)?;
+        }
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let expected: BTreeSet<String> = native_architecture(contract, "oci", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    if expected != platforms {
+        return Err("OCI image platform coverage does not match the target.".to_string());
+    }
+    Ok(())
+}
+
+fn run_tool_output(arguments: &[&str]) -> Result<Vec<u8>, String> {
+    let output = std::process::Command::new(arguments[0])
+        .args(&arguments[1..])
+        .output()
+        .map_err(|_| {
+            format!(
+                "Required packaging verification tool failed: {}.",
+                arguments[0]
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "Required packaging verification tool rejected the asset: {}.",
+            arguments[0]
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn read_tar_stream(arguments: &[&str]) -> Result<ArchiveListing, String> {
+    let mut child = std::process::Command::new(arguments[0])
+        .args(&arguments[1..])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            format!(
+                "Required package inspection tool is unavailable: {}.",
+                arguments[0]
+            )
+        })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Package data member is unreadable.".to_string())?;
+    let mut archive = tar::Archive::new(stdout);
+    let entries_result = (|| {
+        let iterator = archive
+            .entries()
+            .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+        let mut entries = Vec::new();
+        let mut links = BTreeMap::new();
+        let mut total: u64 = 0;
+        for entry in iterator {
+            let mut entry = entry
+                .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+            let kind = match entry.header().entry_type() {
+                tar::EntryType::Regular | tar::EntryType::Continuous => "file",
+                tar::EntryType::Directory => "directory",
+                tar::EntryType::Symlink => "symlink",
+                tar::EntryType::Link => "hardlink",
+                _ => "special",
+            };
+            let path = entry
+                .path()
+                .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?
+                .to_string_lossy()
+                .to_string();
+            if kind == "directory" && (path == "." || path == "./") {
+                continue;
+            }
+            let name = if kind == "directory" && !path.ends_with('/') {
+                format!("{path}/")
+            } else {
+                path
+            };
+            let size = entry
+                .header()
+                .size()
+                .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+            let mode = entry.header().mode().unwrap_or(0);
+            entries.push(ArchiveEntry {
+                name: name.clone(),
+                kind: kind.to_string(),
+                size,
+                mode,
+            });
+            if matches!(kind, "symlink" | "hardlink") {
+                let target = entry
+                    .link_name()
+                    .ok()
+                    .flatten()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                links.insert(safe_member_name(&name)?, (kind.to_string(), target));
+            }
+            if kind == "file" {
+                let copied = std::io::copy(&mut entry, &mut std::io::sink())
+                    .map_err(|_| "Package data member is unreadable.".to_string())?;
+                total = total.saturating_add(copied);
+                if total > MAX_EXPANDED_BYTES {
+                    return Err("Package data exceeds the safety limit.".to_string());
+                }
+            }
+        }
+        validate_entries(&entries, &links)?;
+        Ok((entries, total))
+    })();
+    let status = child
+        .wait()
+        .map_err(|_| "Native package archive is corrupt or unreadable.".to_string())?;
+    if !status.success() {
+        return Err("Native package metadata is corrupt.".to_string());
+    }
+    let (entries, _) = entries_result?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| {
+            safe_member_name(&entry.name)
+                .ok()
+                .map(|name| (name, (entry.kind, entry.size, entry.mode)))
+        })
+        .collect())
+}
+
+pub fn verify_deb(path: &Path, target: &Value, contract: &Value) -> Result<(), String> {
+    if std::process::Command::new("dpkg-deb")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return Err("dpkg-deb is required to verify DEB packages.".to_string());
+    }
+    let path_text = path.to_string_lossy().to_string();
+    let package_name = String::from_utf8_lossy(&run_tool_output(&[
+        "dpkg-deb", "--field", &path_text, "Package",
+    ])?)
+    .trim()
+    .to_string();
+    let version = String::from_utf8_lossy(&run_tool_output(&[
+        "dpkg-deb", "--field", &path_text, "Version",
+    ])?)
+    .trim()
+    .to_string();
+    if package_name.is_empty() || version.is_empty() {
+        return Err("DEB package name or version is missing.".to_string());
+    }
+    let architecture = String::from_utf8_lossy(&run_tool_output(&[
+        "dpkg-deb", "--field", &path_text, "Architecture",
+    ])?)
+    .trim()
+    .to_string();
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let mut expected: BTreeSet<String> = native_architecture(contract, "deb", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    expected.insert("all".to_string());
+    if !expected.contains(&architecture) {
+        return Err("DEB architecture does not match the target.".to_string());
+    }
+    let control = read_tar_stream(&["dpkg-deb", "--ctrl-tarfile", &path_text])?;
+    if control.get("control").map(|entry| entry.0.as_str()) != Some("file") {
+        return Err("DEB control archive is missing its control file.".to_string());
+    }
+    read_tar_stream(&["dpkg-deb", "--fsys-tarfile", &path_text])?;
+    run_tool(&["dpkg-deb", "--info", &path_text])
+}
+
+fn find_tool(name: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&paths) {
+        for candidate in [name.to_string(), format!("{name}.exe")] {
+            let path = directory.join(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn android_tool(name: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = find_tool(name) {
+        return Some(path);
+    }
+    let sdk = std::env::var_os("ANDROID_HOME").or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))?;
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let mut candidates = Vec::new();
+    for entry in std::fs::read_dir(std::path::Path::new(&sdk).join("build-tools")).ok()? {
+        let directory = entry.ok()?.path();
+        let candidate = directory.join(format!("{name}{suffix}"));
+        if candidate.is_file() {
+            candidates.push(candidate);
+        }
+    }
+    candidates.sort();
+    candidates.pop()
+}
+
+pub fn verify_android_abis(
+    entries: &ArchiveListing,
+    arch: &str,
+    label: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    let abis: BTreeSet<String> = native_architecture(contract, "android", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    let matcher = regex::Regex::new(r"(?:^|/)lib/([^/]+)/").expect("abi path");
+    let packaged: BTreeSet<String> = entries
+        .iter()
+        .filter(|(_, entry)| entry.0 == "file")
+        .filter_map(|(name, _)| {
+            matcher
+                .captures(name)
+                .and_then(|captures| captures.get(1))
+                .map(|abi| abi.as_str().to_string())
+        })
+        .collect();
+    if !packaged.is_empty() && packaged != abis {
+        return Err(format!(
+            "{label} native libraries do not exactly match the target architectures."
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_apk(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    if !entries.contains_key("AndroidManifest.xml") {
+        return Err("APK is missing AndroidManifest.xml.".to_string());
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    verify_android_abis(entries, arch, "APK", contract)?;
+    if mode != "native" {
+        return Ok(());
+    }
+    let aapt = android_tool("aapt").ok_or_else(|| {
+        "Android aapt is required to verify APK manifests.".to_string()
+    })?;
+    let output = run_tool_output(&[
+        aapt.to_str().unwrap_or("aapt"),
+        "dump",
+        "badging",
+        path.to_str().unwrap_or(""),
+    ])?;
+    let output = String::from_utf8_lossy(&output);
+    if !regex::Regex::new(r"(?m)^package: name='[^']+'")
+        .expect("package line")
+        .is_match(&output)
+    {
+        return Err("APK package manifest is invalid.".to_string());
+    }
+    if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+        let signer = android_tool("apksigner")
+            .ok_or_else(|| "apksigner is required by the signature policy.".to_string())?;
+        run_tool(&[
+            signer.to_str().unwrap_or("apksigner"),
+            "verify",
+            "--verbose",
+            "--print-certs",
+            path.to_str().unwrap_or(""),
+        ])?;
+    }
+    Ok(())
+}
+
+pub fn verify_aab(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    if !entries.contains_key("BundleConfig.pb")
+        || !entries.contains_key("base/manifest/AndroidManifest.xml")
+    {
+        return Err("AAB is missing bundle metadata or a base module manifest.".to_string());
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    verify_android_abis(entries, arch, "AAB", contract)?;
+    if mode != "native" {
+        return Ok(());
+    }
+    let path_text = path.to_str().unwrap_or("");
+    if let Ok(jar) = std::env::var("BUNDLETOOL_JAR") {
+        if !jar.is_empty() {
+            run_tool(&[
+                "java",
+                "-jar",
+                &jar,
+                "validate",
+                &format!("--bundle={path_text}"),
+            ])?;
+            if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+                run_tool(&["jarsigner", "-verify", "-strict", "-certs", path_text])?;
+            }
+            return Ok(());
+        }
+    }
+    let bundletool = find_tool("bundletool")
+        .ok_or_else(|| "bundletool is required to verify AAB bundles.".to_string())?;
+    run_tool(&[
+        bundletool.to_str().unwrap_or("bundletool"),
+        "validate",
+        &format!("--bundle={path_text}"),
+    ])?;
+    if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+        run_tool(&["jarsigner", "-verify", "-strict", "-certs", path_text])?;
+    }
+    Ok(())
+}
+
+pub fn verify_ipa(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    let info_paths: Vec<&String> = entries
+        .iter()
+        .filter(|(name, entry)| {
+            entry.0 == "file"
+                && regex::Regex::new(r"^Payload/[^/]+\.app/Info\.plist$")
+                    .expect("ipa plist")
+                    .is_match(name)
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if info_paths.len() != 1 {
+        return Err("IPA must contain one application Info.plist in Payload.".to_string());
+    }
+    let info_path = info_paths[0];
+    let raw = read_zip_member(path, info_path, MAX_METADATA_BYTES)?;
+    let plist = plist::Value::from_reader(std::io::Cursor::new(raw))
+        .map_err(|_| "IPA Info.plist is invalid.".to_string())?;
+    let dictionary = plist
+        .as_dictionary()
+        .ok_or_else(|| "IPA application metadata is invalid.".to_string())?;
+    if dictionary
+        .get("CFBundlePackageType")
+        .and_then(|value| value.as_string())
+        != Some("APPL")
+    {
+        return Err("IPA application metadata is invalid.".to_string());
+    }
+    let executable = dictionary
+        .get("CFBundleExecutable")
+        .and_then(|value| value.as_string())
+        .unwrap_or("");
+    if executable.is_empty() || executable.contains('/') || executable.contains('\\') {
+        return Err("IPA executable declaration is invalid.".to_string());
+    }
+    let app_root = info_path.rsplit_once('/').map(|(root, _)| root).unwrap_or("");
+    let executable_path = format!("{app_root}/{executable}");
+    if entries.get(&executable_path).map(|entry| entry.0.as_str()) != Some("file") {
+        return Err("IPA application executable is missing.".to_string());
+    }
+    let prefix = read_zip_member(path, &executable_path, MAX_PE_HEADER_BYTES)?;
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    verify_macho(&prefix, arch, "ios", contract)?;
+    if mode == "native" && target.get("signature_required").and_then(Value::as_bool) == Some(true)
+    {
+        if !cfg!(target_os = "macos") {
+            return Err("Code-signature verification requires a macOS runner.".to_string());
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "aw-ipa-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let extracted = directory.join("app");
+        extract_member(path, app_root, &extracted)?;
+        let result = run_tool(&[
+            "codesign",
+            "--verify",
+            "--deep",
+            "--strict",
+            extracted.to_str().unwrap_or(""),
+        ]);
+        let _ = std::fs::remove_dir_all(directory);
+        result?;
+    }
+    Ok(())
+}
+
+pub fn verify_dmg(path: &Path, target: &Value, mode: &str) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).map_err(|_| "DMG image is unreadable.".to_string())?;
+    let size = file
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if size < 512 {
+        return Err("DMG image is truncated.".to_string());
+    }
+    file.seek(SeekFrom::Start(size - 512))
+        .map_err(|_| "DMG image is unreadable.".to_string())?;
+    let mut trailer = [0u8; 4];
+    file.read_exact(&mut trailer)
+        .map_err(|_| "DMG image is unreadable.".to_string())?;
+    if &trailer != b"koly" {
+        return Err("DMG image is missing its UDIF trailer.".to_string());
+    }
+    if mode != "native" {
+        return Ok(());
+    }
+    let path_text = path.to_str().unwrap_or("");
+    if find_tool("hdiutil").is_none() {
+        return Err("hdiutil is required to verify DMG images.".to_string());
+    }
+    run_tool(&["hdiutil", "verify", path_text])?;
+    if target.get("signature_required").and_then(Value::as_bool) == Some(true) {
+        run_tool(&["codesign", "--verify", "--deep", "--strict", path_text])?;
+    }
+    Ok(())
+}
+
+fn find_squashfs(file: &mut std::fs::File) -> Result<Option<u64>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let length = file
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    let mut position = 64u64;
+    let mut buffer = vec![0u8; 1024 * 1024 + 3];
+    while position + 4 <= length {
+        file.seek(SeekFrom::Start(position))
+            .map_err(|_| "AppImage is unreadable.".to_string())?;
+        let read = file
+            .read(&mut buffer)
+            .map_err(|_| "AppImage is unreadable.".to_string())?;
+        if read < 4 {
+            break;
+        }
+        for index in 0..=read - 4 {
+            if &buffer[index..index + 4] != b"hsqs" {
+                continue;
+            }
+            let candidate = position + index as u64;
+            if candidate + 96 > length {
+                continue;
+            }
+            let mut header = [0u8; 96];
+            file.seek(SeekFrom::Start(candidate))
+                .map_err(|_| "AppImage is unreadable.".to_string())?;
+            if file.read_exact(&mut header).is_err() {
+                continue;
+            }
+            let block_size = u32::from_le_bytes(header[12..16].try_into().unwrap());
+            let major = u16::from_le_bytes(header[28..30].try_into().unwrap());
+            let minor = u16::from_le_bytes(header[30..32].try_into().unwrap());
+            let bytes_used = u64::from_le_bytes(header[40..48].try_into().unwrap());
+            if major == 4
+                && minor == 0
+                && (4096..=1_048_576).contains(&block_size)
+                && bytes_used >= 96
+                && candidate + bytes_used <= length
+            {
+                return Ok(Some(candidate));
+            }
+        }
+        position += (read as u64).saturating_sub(3);
+    }
+    Ok(None)
+}
+
+pub fn verify_appimage(
+    path: &Path,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|_| "AppImage is unreadable.".to_string())?;
+    let mut header = [0u8; 64];
+    let read = file.read(&mut header).unwrap_or(0);
+    if read < 11 || !(header[8..11] == *b"AI\x01" || header[8..11] == *b"AI\x02") {
+        return Err("AppImage marker is missing.".to_string());
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let expected = native_architecture(contract, "linux", arch)?;
+    if !expected.contains(&Value::from(elf_architecture(&header)?)) {
+        return Err("AppImage ELF architecture does not match the target.".to_string());
+    }
+    if mode != "native" {
+        return Ok(());
+    }
+    let path_text = path.to_str().unwrap_or("");
+    let appimage_type = header[10];
+    if appimage_type == 1 {
+        if find_tool("isoinfo").is_none() {
+            return Err("isoinfo is required to inspect Type 1 AppImages.".to_string());
+        }
+        let listing = run_tool_output(&["isoinfo", "-i", path_text, "-f"])?;
+        let listing = String::from_utf8_lossy(&listing);
+        if !regex::Regex::new(r"(?m)^/?AppRun$")
+            .expect("AppRun")
+            .is_match(&listing)
+        {
+            return Err("AppImage filesystem is missing AppRun.".to_string());
+        }
+        return Ok(());
+    }
+    if find_tool("unsquashfs").is_none() {
+        return Err("unsquashfs is required to inspect Type 2 AppImages.".to_string());
+    }
+    let offset = find_squashfs(&mut file)?
+        .ok_or_else(|| "AppImage does not contain a valid SquashFS filesystem.".to_string())?;
+    let listing = run_tool_output(&[
+        "unsquashfs",
+        "-ll",
+        "-offset",
+        &offset.to_string(),
+        path_text,
+    ])?;
+    let listing = String::from_utf8_lossy(&listing);
+    if !regex::Regex::new(r"(?m)(?:^|\s)(?:squashfs-root/)?AppRun(?:\s|$)")
+        .expect("AppRun")
+        .is_match(&listing)
+    {
+        return Err("AppImage filesystem is missing AppRun.".to_string());
+    }
+    Ok(())
+}
+
+pub fn verify_asset(
+    target: &Value,
+    names: &Value,
+    path: &Path,
+    mode: &str,
+    contract: &Value,
+) -> Result<Value, String> {
+    if !matches!(mode, "native" | "structural") {
+        return Err("Packaging verification mode is invalid.".to_string());
+    }
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| "Expected a nonempty regular release asset.".to_string())?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() == 0 {
+        return Err("Expected a nonempty regular release asset.".to_string());
+    }
+    let format = target.get("format").and_then(Value::as_str).unwrap_or("");
+    let kind = target.get("type").and_then(Value::as_str).unwrap_or("");
+    let signature_required = target
+        .get("signature_required")
+        .and_then(Value::as_bool)
+        == Some(true);
+    let mut entries: Option<ArchiveListing> = None;
+    if matches!(format, "zip" | "apk" | "aab" | "ipa") {
+        entries = Some(read_zip(std::fs::File::open(path).map_err(|_| "ZIP archive is unreadable.".to_string())?)?);
+    } else if matches!(format, "tar.gz" | "tgz") {
+        let size = metadata.len();
+        entries = Some(read_tar(open_tar(path)?, size)?);
+    } else if format == "oci" {
+        verify_oci(path, target, contract)?;
+    } else if format == "exe" {
+        use std::io::Read;
+        let mut data = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_PE_HEADER_BYTES).read_to_end(&mut data))
+            .map_err(|_| "Executable is unreadable.".to_string())?;
+        let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+        verify_pe_header(&data, arch, metadata.len(), contract)?;
+    } else if format == "deb" {
+        verify_deb(path, target, contract)?;
+    } else if format == "dmg" {
+        verify_dmg(path, target, mode)?;
+    } else if format == "appimage" {
+        verify_appimage(path, target, mode, contract)?;
+    } else {
+        return Err("No verifier exists for the declared packaging format.".to_string());
+    }
+    if let Some(entries) = &entries {
+        if matches!(format, "zip" | "tar.gz") && kind == "cli" {
+            verify_cli(path, entries, target, contract)?;
+        }
+        if matches!(format, "zip" | "tar.gz") && kind == "portable" {
+            verify_portable(path, entries, target, names, mode, contract)?;
+        }
+    }
+    match format {
+        "apk" => verify_apk(path, entries.as_ref().unwrap_or(&BTreeMap::new()), target, mode, contract)?,
+        "aab" => verify_aab(path, entries.as_ref().unwrap_or(&BTreeMap::new()), target, mode, contract)?,
+        "ipa" => verify_ipa(path, entries.as_ref().unwrap_or(&BTreeMap::new()), target, mode, contract)?,
+        "tgz" => verify_tgz(path, entries.as_ref().unwrap_or(&BTreeMap::new()))?,
+        _ => {}
+    }
+    if signature_required && mode == "native" && format == "exe" {
+        if !cfg!(windows) {
+            return Err("Authenticode verification requires a Windows runner.".to_string());
+        }
+        run_tool(&["signtool", "verify", "/pa", "/all", path.to_str().unwrap_or("")])?;
+    }
+    if signature_required && mode == "native" && format == "dmg" && !cfg!(target_os = "macos") {
+        return Err("Code-signature verification requires a macOS runner.".to_string());
+    }
+    let signature = if signature_required && mode == "native" {
+        "required-and-verified"
+    } else if signature_required {
+        "required-not-checked"
+    } else {
+        "not-required"
+    };
+    Ok(serde_json::json!({"format": format, "signature": signature}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +1948,319 @@ mod tests {
         let (kind, size, _) = listing.get("dir/file.txt").unwrap();
         assert_eq!(kind, "file");
         assert_eq!(*size, 5);
+    }
+
+    #[test]
+    fn native_executable_headers_are_read_without_executing_them() {
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}, "macos": {"universal": [7, 0x0100000c]}}
+        }}}}}});
+        let mut elf = vec![0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        assert_eq!(elf_architecture(&elf).unwrap(), 62);
+        assert!(elf_architecture(&elf[..16]).is_err());
+
+        let mut thin = vec![0u8; 8];
+        thin[..4].copy_from_slice(b"\xcf\xfa\xed\xfe");
+        thin[4..8].copy_from_slice(&0x0100000cu32.to_le_bytes());
+        assert_eq!(
+            macho_architectures(&thin).unwrap(),
+            BTreeSet::from([0x0100000c])
+        );
+        assert!(verify_macho(&thin, "universal", "macos", &contract).is_err());
+
+        let mut fat = vec![0u8; 48];
+        fat[..4].copy_from_slice(b"\xca\xfe\xba\xbe");
+        fat[4..8].copy_from_slice(&2u32.to_be_bytes());
+        fat[8..12].copy_from_slice(&7u32.to_be_bytes());
+        fat[28..32].copy_from_slice(&0x0100000cu32.to_be_bytes());
+        assert_eq!(
+            macho_architectures(&fat).unwrap(),
+            BTreeSet::from([7, 0x0100000c])
+        );
+        assert!(verify_macho(&fat, "universal", "macos", &contract).is_ok());
+        assert!(macho_architectures(b"nope").is_err());
+    }
+
+    #[test]
+    fn tgz_package_entries_and_exports_are_verified() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-tgz-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let package = serde_json::json!({
+            "name": "example",
+            "version": "1.0.0",
+            "main": "index.js",
+            "exports": {".": "./index.js", "./feature/*": "./feature/*.js"},
+            "bin": {"example": "./cli.js"},
+            "dependencies": {"dep": "^1.0.0"}
+        });
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in [
+            ("package/package.json", package.to_string()),
+            ("package/index.js", "export {};\n".to_string()),
+            ("package/cli.js", "#!/usr/bin/env node\n".to_string()),
+            ("package/feature/a.js", "export {};\n".to_string()),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, name, content.as_bytes())
+                .unwrap();
+        }
+        let raw = builder.into_inner().unwrap();
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&raw).unwrap();
+        let path = directory.join("example.tgz");
+        std::fs::write(&path, encoder.finish().unwrap()).unwrap();
+        let listing =
+            read_tar(std::io::Cursor::new(raw.clone()), raw.len() as u64).unwrap();
+        assert!(verify_tgz(&path, &listing).is_ok());
+        let mut broken = listing.clone();
+        broken.remove("package/index.js");
+        assert!(verify_tgz(&path, &broken).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn cli_archives_must_contain_a_matching_native_executable() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-cli-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("cli.zip");
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}}
+        }}}}}});
+        let mut elf = vec![0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .external_attributes(0o100755 << 16);
+        writer.start_file("bin/tool.bin", options).unwrap();
+        writer.write_all(&elf).unwrap();
+        writer.finish().unwrap();
+        let entries = read_zip(std::fs::File::open(&path).unwrap()).unwrap();
+        let target = serde_json::json!({"platform": "linux", "arch": "x64"});
+        let result = verify_cli(&path, &entries, &target, &contract);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let mut missing = entries.clone();
+        missing.remove("bin/tool.bin");
+        assert!(verify_cli(&path, &missing, &target, &contract).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn portable_layout_and_launcher_are_verified() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-portable-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("portable.zip");
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}}
+        }}}}}});
+        let mut elf = vec![0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let plain = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let executable = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .external_attributes(0o100755 << 16);
+        for name in ["Sample/App/", "Sample/Data/", "Sample/Other/"] {
+            writer.add_directory(name, plain).unwrap();
+        }
+        writer.start_file("Sample/sample", executable).unwrap();
+        writer.write_all(&elf).unwrap();
+        writer.start_file("Sample/App/sample", plain).unwrap();
+        writer.write_all(&elf).unwrap();
+        writer.finish().unwrap();
+        let mut entries = read_zip(std::fs::File::open(&path).unwrap()).unwrap();
+        entries.get_mut("Sample/sample").unwrap().2 = 0o755;
+        let target = serde_json::json!({"platform": "linux", "arch": "x64"});
+        let names = serde_json::json!({"productRoot": "Sample", "launcher": "sample", "executable": "sample"});
+        let result = verify_portable(&path, &entries, &target, &names, "structural", &contract);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let mut missing_data = entries.clone();
+        missing_data.remove("Sample/Data");
+        assert!(verify_portable(&path, &missing_data, &target, &names, "structural", &contract).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn oci_platform_coverage_matches_the_declared_target() {
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-oci-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"oci": {"x64": "amd64"}}
+        }}}}}});
+        let config = serde_json::json!({"os": "linux", "architecture": "amd64"}).to_string();
+        let layer = b"layer".to_vec();
+        let config_hex = sha256_hex(config.as_bytes());
+        let layer_hex = sha256_hex(&layer);
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "config": {
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": format!("sha256:{config_hex}"),
+                "size": config.len()
+            },
+            "layers": [{
+                "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                "digest": format!("sha256:{layer_hex}"),
+                "size": layer.len()
+            }]
+        })
+        .to_string();
+        let manifest_hex = sha256_hex(manifest.as_bytes());
+        let index = serde_json::json!({
+            "schemaVersion": 2,
+            "manifests": [{
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": format!("sha256:{manifest_hex}"),
+                "size": manifest.len()
+            }]
+        })
+        .to_string();
+        let builder_entries = [
+            ("oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#.to_vec()),
+            ("index.json", index.into_bytes()),
+            (format!("blobs/sha256/{config_hex}").leak(), config.into_bytes()),
+            (format!("blobs/sha256/{layer_hex}").leak(), layer),
+            (format!("blobs/sha256/{manifest_hex}").leak(), manifest.into_bytes()),
+        ];
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in builder_entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, name, content.as_slice()).unwrap();
+        }
+        let path = directory.join("image.tar");
+        std::fs::write(&path, builder.into_inner().unwrap()).unwrap();
+        let target = serde_json::json!({"arch": "x64"});
+        let result = verify_oci(&path, &target, &contract);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let wrong = serde_json::json!({"arch": "arm64"});
+        assert!(verify_oci(&path, &wrong, &contract).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn android_abis_must_match_the_target() {
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"android": {"arm64": "arm64-v8a"}}
+        }}}}}});
+        let entries: ArchiveListing = BTreeMap::from([
+            (
+                "lib/arm64-v8a/libx.so".to_string(),
+                ("file".to_string(), 1, 0o644),
+            ),
+            ("classes.dex".to_string(), ("file".to_string(), 1, 0o644)),
+        ]);
+        assert!(verify_android_abis(&entries, "arm64", "APK", &contract).is_ok());
+        assert!(verify_android_abis(&entries, "x64", "APK", &contract).is_err());
+        let empty: ArchiveListing = BTreeMap::from([(
+            "classes.dex".to_string(),
+            ("file".to_string(), 1, 0o644),
+        )]);
+        assert!(verify_android_abis(&empty, "arm64", "APK", &contract).is_ok());
+    }
+
+    #[test]
+    fn dmg_requires_a_udif_trailer() {
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-dmg-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("image.dmg");
+        let mut bytes = vec![0u8; 1024];
+        bytes[1024 - 512..1024 - 508].copy_from_slice(b"koly");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(verify_dmg(&path, &serde_json::json!({}), "structural").is_ok());
+        std::fs::write(&path, vec![0u8; 1024]).unwrap();
+        assert!(verify_dmg(&path, &serde_json::json!({}), "structural").is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn appimage_marker_and_architecture_are_checked() {
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-appimage-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("app.appimage");
+        let mut header = vec![0u8; 128];
+        header[..4].copy_from_slice(b"\x7fELF");
+        header[4] = 2;
+        header[5] = 1;
+        header[6] = 1;
+        header[18..20].copy_from_slice(&62u16.to_le_bytes());
+        header[8..11].copy_from_slice(b"AI\x02");
+        std::fs::write(&path, &header).unwrap();
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}}
+        }}}}}});
+        let target = serde_json::json!({"arch": "x64"});
+        assert!(verify_appimage(&path, &target, "structural", &contract).is_ok());
+        header[8..11].copy_from_slice(b"XX\x02");
+        std::fs::write(&path, &header).unwrap();
+        assert!(verify_appimage(&path, &target, "structural", &contract).is_err());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

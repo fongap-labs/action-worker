@@ -1,0 +1,729 @@
+//! Whether a main-ref Central CI request should run.
+
+use serde_json::Value;
+
+use crate::ci_evidence::{
+    has_verified_ci_evidence, latest_ci_status, trusted_control_run_id, GateContract,
+    NoTrace, VerifiedCiEvidenceOptions,
+};
+use crate::failure_budget::{
+    decide_ci_failure_retry, has_active_ci_evidence_reservation, has_stale_ci_evidence_failure,
+    has_unresolved_ci_evidence_failure, CiFailureRetryDecision,
+};
+use crate::github::GithubRead;
+use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::status::StatusAuthority;
+
+const INTAKE_QUEUED_DESCRIPTION: &str = "Central CI queued by central intake";
+const PENDING_INTAKE_STATES: [&str; 5] = ["queued", "in_progress", "pending", "waiting", "requested"];
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn read(reader: &dyn GithubRead, path: &str) -> PolicyResult<Value> {
+    reader
+        .get(path)
+        .map_err(|error| PolicyError::new(error.message, 65))
+}
+
+fn is_sha(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn pending_intake_status(
+    response: &Value,
+    control_repository: &str,
+    control_head_sha: &str,
+    target_repository: &str,
+    target_sha: &str,
+    authority: &StatusAuthority,
+) -> Option<(Value, u64)> {
+    let latest = latest_ci_status(response, "CI Evidence")?;
+    if text(&latest, "state") != "pending"
+        || StatusAuthority::original_status_description(&latest) != INTAKE_QUEUED_DESCRIPTION
+        || !is_sha(control_head_sha)
+        || !authority.validate(
+            &latest,
+            &crate::status::Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: "CI Evidence".to_string(),
+            },
+            None,
+        )
+    {
+        return None;
+    }
+    let run_id = trusted_control_run_id(text(&latest, "target_url"), control_repository)?;
+    Some((latest, run_id))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn is_trusted_intake_ci_handoff(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    control_head_sha: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let Some((_, run_id)) = pending_intake_status(
+        response,
+        control_repository,
+        control_head_sha,
+        target_repository,
+        target_sha,
+        authority,
+    ) else {
+        return Ok(false);
+    };
+    let Some(run_id) = trusted_control_run_id(
+        &format!("https://github.com/{control_repository}/actions/runs/{run_id}"),
+        control_repository,
+    ) else {
+        return Ok(false);
+    };
+    let run = read(
+        reader,
+        &format!("repos/{control_repository}/actions/runs/{run_id}"),
+    )?;
+    let stable = branch_names(branch_policy)?.stable;
+    if !run.is_object()
+        || run
+            .get("repository")
+            .and_then(|repository| repository.get("full_name"))
+            .and_then(Value::as_str)
+            != Some(control_repository)
+        || text(&run, "path") != ".github/workflows/intake.yml"
+        || text(&run, "head_branch") != stable
+        || text(&run, "head_sha") != control_head_sha
+        || text(&run, "status") != "completed"
+        || text(&run, "conclusion") != "success"
+    {
+        return Ok(false);
+    }
+    let jobs = read(
+        reader,
+        &format!("repos/{control_repository}/actions/runs/{run_id}/jobs?per_page=100"),
+    )?;
+    let main_ci: Vec<&Value> = jobs
+        .get("jobs")
+        .and_then(Value::as_array)
+        .map(|jobs| {
+            jobs.iter()
+                .filter(|job| text(job, "name") == "Main CI")
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(main_ci.len() == 1 && text(main_ci[0], "conclusion") == "success")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn wait_for_signed_intake_completion(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    control_head_sha: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+    max_checks: u32,
+) -> PolicyResult<bool> {
+    let Some((_, run_id)) = pending_intake_status(
+        response,
+        control_repository,
+        control_head_sha,
+        target_repository,
+        target_sha,
+        authority,
+    ) else {
+        return Ok(false);
+    };
+    let stable = branch_names(branch_policy)?.stable;
+    for check in 0..max_checks {
+        let run = read(
+            reader,
+            &format!("repos/{control_repository}/actions/runs/{run_id}"),
+        )?;
+        if !run.is_object()
+            || run
+                .get("repository")
+                .and_then(|repository| repository.get("full_name"))
+                .and_then(Value::as_str)
+                != Some(control_repository)
+            || text(&run, "path") != ".github/workflows/intake.yml"
+            || text(&run, "head_branch") != stable
+            || text(&run, "head_sha") != control_head_sha
+        {
+            return Ok(false);
+        }
+        let status = text(&run, "status");
+        if status == "completed" {
+            return Ok(true);
+        }
+        if !PENDING_INTAKE_STATES.contains(&status) || check + 1 == max_checks {
+            return Ok(false);
+        }
+        wait(5_000);
+    }
+    Ok(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn should_run_main_ref_ci(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    control_head_sha: &str,
+    now_ms: i64,
+    is_dispatched_main_ref: bool,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let workflow_paths = contract
+        .trusted_workflows
+        .get("ci_evidence")
+        .cloned()
+        .unwrap_or_default();
+    let options = VerifiedCiEvidenceOptions {
+        control_repository,
+        target_repository,
+        target_sha,
+        workflow_paths: &workflow_paths,
+        run_attempts: 1,
+        retry_delay_ms: 0,
+        trace: &NoTrace,
+        ..Default::default()
+    };
+    if has_verified_ci_evidence(
+        reader,
+        response,
+        &options,
+        contract,
+        branch_policy,
+        authority,
+        &mut |_| {},
+    )? {
+        return Ok(false);
+    }
+    let intake_handoff = is_dispatched_main_ref
+        && is_trusted_intake_ci_handoff(
+            response,
+            reader,
+            control_repository,
+            target_repository,
+            target_sha,
+            control_head_sha,
+            branch_policy,
+            authority,
+        )?;
+    if !intake_handoff
+        && has_active_ci_evidence_reservation(
+            response,
+            reader,
+            control_repository,
+            target_repository,
+            target_sha,
+            now_ms,
+            "CI Evidence",
+            branch_policy,
+            authority,
+        )?
+    {
+        return Ok(false);
+    }
+    if has_unresolved_ci_evidence_failure(
+        response,
+        reader,
+        control_repository,
+        target_repository,
+        target_sha,
+        control_head_sha,
+        "CI Evidence",
+        branch_policy,
+        authority,
+    )? {
+        return Ok(false);
+    }
+    if has_stale_ci_evidence_failure(
+        response,
+        reader,
+        control_repository,
+        target_repository,
+        target_sha,
+        control_head_sha,
+        "CI Evidence",
+        branch_policy,
+        authority,
+    )? {
+        return Ok(true);
+    }
+    let latest = latest_ci_status(response, "CI Evidence").unwrap_or(Value::Null);
+    let state = text(&latest, "state");
+    if (state == "failure" || state == "error")
+        && authority.validate(
+            &latest,
+            &crate::status::Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: "CI Evidence".to_string(),
+            },
+            None,
+        )
+    {
+        return Ok(state == "failure"
+            && decide_ci_failure_retry(
+                response,
+                reader,
+                control_repository,
+                target_repository,
+                target_sha,
+                now_ms,
+                contract,
+                branch_policy,
+                authority,
+            )? == CiFailureRetryDecision::Retry);
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::parse_timestamp;
+
+    #[test]
+    fn an_active_signed_lease_suppresses_duplicate_ci() {
+        use crate::status::{parse_status_signing_keys, CommitStatus, Migration};
+        use base64::Engine;
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &serde_json::json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        let authority = StatusAuthority::new(
+            Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            keyring,
+        );
+        let target = "fongap-labs/example";
+        let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/42";
+        let description = authority
+            .sign(
+                &CommitStatus {
+                    repository: target.to_string(),
+                    sha: sha.to_string(),
+                    state: "pending".to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: "Central CI running".to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        let response = serde_json::json!({"statuses": [{
+            "context": "CI Evidence",
+            "state": "pending",
+            "description": description,
+            "target_url": target_url,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "created_at": "2026-01-01T00:00:00Z"
+        }]});
+        struct ActiveReader;
+        impl GithubRead for ActiveReader {
+            fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+                Ok(serde_json::json!({
+                    "repository": {"full_name": "fongap-labs/action-worker"},
+                    "head_branch": "main",
+                    "path": ".github/workflows/central-ci-dispatch.yml",
+                    "status": "in_progress"
+                }))
+            }
+        }
+        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::new(),
+        };
+        assert!(!should_run_main_ref_ci(
+            &response,
+            &ActiveReader,
+            "fongap-labs/action-worker",
+            target,
+            sha,
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            0,
+            false,
+            &contract,
+            &policy,
+            &authority
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn a_verified_success_is_reused_but_an_unrelated_run_is_not() {
+        use crate::status::{parse_status_signing_keys, CommitStatus, Migration};
+        use base64::Engine;
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &serde_json::json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        let authority = StatusAuthority::new(
+            Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            keyring,
+        );
+        let target = "fongap-labs/delta";
+        let sha = "a".repeat(40);
+        let controller = "b".repeat(40);
+        let now = "2026-01-01T00:00:00Z";
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/1234";
+        let description = authority
+            .sign(
+                &CommitStatus {
+                    repository: target.to_string(),
+                    sha: sha.clone(),
+                    state: "success".to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: "Central CI passed".to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        let response = serde_json::json!({"statuses": [{
+            "context": "CI Evidence",
+            "state": "success",
+            "description": description,
+            "target_url": target_url,
+            "created_at": now,
+            "updated_at": now
+        }]});
+        struct RunReader(&'static str, &'static str);
+        impl GithubRead for RunReader {
+            fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+                Ok(serde_json::json!({
+                    "id": 1234,
+                    "run_attempt": 1,
+                    "repository": {"full_name": "fongap-labs/action-worker"},
+                    "path": self.0,
+                    "event": "repository_dispatch",
+                    "head_branch": "main",
+                    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "run_started_at": self.1,
+                    "updated_at": self.1
+                }))
+            }
+        }
+        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::from([(
+                "ci_evidence".to_string(),
+                vec![".github/workflows/central-ci-dispatch.yml".to_string()],
+            )]),
+        };
+        let decide = |path: &'static str| {
+            should_run_main_ref_ci(
+                &response,
+                &RunReader(path, now),
+                "fongap-labs/action-worker",
+                target,
+                &sha,
+                &controller,
+                0,
+                false,
+                &contract,
+                &policy,
+                &authority,
+            )
+            .unwrap()
+        };
+        assert!(!decide(".github/workflows/central-ci-dispatch.yml"));
+        assert!(decide(".github/workflows/handle-task-dispatch.yml"));
+    }
+
+    fn fixture_authority() -> StatusAuthority {
+        use crate::status::{parse_status_signing_keys, Migration};
+        use base64::Engine;
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &serde_json::json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        StatusAuthority::new(
+            Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            keyring,
+        )
+    }
+
+    fn fixture_signed(authority: &StatusAuthority, state: &str, description: &str, updated_at: &str) -> Value {
+        use crate::status::CommitStatus;
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/1234";
+        let signed = authority
+            .sign(
+                &CommitStatus {
+                    repository: "fongap-labs/delta".to_string(),
+                    sha: "a".repeat(40),
+                    state: state.to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: description.to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        serde_json::json!({
+            "context": "CI Evidence",
+            "state": state,
+            "description": signed,
+            "target_url": target_url,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": updated_at
+        })
+    }
+
+    fn fixture_contract() -> GateContract {
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::from([(
+                "ci_evidence".to_string(),
+                vec![".github/workflows/central-ci-dispatch.yml".to_string()],
+            )]),
+        }
+    }
+
+    fn fixture_policy() -> Value {
+        serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+    }
+
+    struct Fixed(Value);
+
+    impl GithubRead for Fixed {
+        fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn control_run(overrides: Value) -> Value {
+        let mut run = serde_json::json!({
+            "id": 1234,
+            "run_attempt": 1,
+            "repository": {"full_name": "fongap-labs/action-worker"},
+            "path": ".github/workflows/central-ci-dispatch.yml",
+            "event": "repository_dispatch",
+            "head_branch": "main",
+            "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "status": "completed",
+            "conclusion": "failure",
+            "run_started_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        });
+        if let (Some(target), Some(extra)) = (run.as_object_mut(), overrides.as_object()) {
+            for (key, item) in extra {
+                target.insert(key.clone(), item.clone());
+            }
+        }
+        run
+    }
+
+    #[test]
+    fn old_control_revisions_and_cancelled_leases_can_be_recovered() {
+        let authority = fixture_authority();
+        let contract = fixture_contract();
+        let policy = fixture_policy();
+        let controller = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let old = control_run(serde_json::json!({"head_sha": "cccccccccccccccccccccccccccccccccccccccc"}));
+        let failure = serde_json::json!({"statuses": [fixture_signed(&authority, "failure", "Central CI failed", "2026-01-01T00:00:00Z")]});
+        assert!(should_run_main_ref_ci(
+            &failure, &Fixed(old), "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            controller, parse_timestamp("2026-01-01T00:10:00Z").unwrap(), false, &contract, &policy, &authority
+        ).unwrap());
+        let cancelled = control_run(serde_json::json!({"conclusion": "cancelled"}));
+        let expired = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI failed", "2026-01-01T00:00:00Z")]});
+        assert!(should_run_main_ref_ci(
+            &expired, &Fixed(cancelled), "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            controller, parse_timestamp("2026-01-01T00:10:00Z").unwrap(), false, &contract, &policy, &authority
+        ).unwrap());
+    }
+
+    #[test]
+    fn intake_wait_accepts_a_matching_signed_handoff_after_pending_polls() {
+        use std::cell::RefCell;
+        let authority = fixture_authority();
+        let policy = fixture_policy();
+        let status = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI queued by central intake", "2026-01-01T00:00:00Z")]});
+        struct Sequence {
+            responses: RefCell<Vec<Value>>,
+            attempts: RefCell<u32>,
+        }
+        impl GithubRead for Sequence {
+            fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+                let mut attempts = self.attempts.borrow_mut();
+                *attempts += 1;
+                let run = self.responses.borrow()[(*attempts as usize - 1).min(self.responses.borrow().len() - 1)].clone();
+                Ok(run)
+            }
+        }
+        let reader = Sequence {
+            responses: RefCell::new(vec![
+                control_run(serde_json::json!({"path": ".github/workflows/intake.yml", "status": "in_progress", "conclusion": null})),
+                control_run(serde_json::json!({"path": ".github/workflows/intake.yml", "status": "in_progress", "conclusion": null})),
+                control_run(serde_json::json!({"path": ".github/workflows/intake.yml", "status": "completed", "conclusion": "success"})),
+            ]),
+            attempts: RefCell::new(0),
+        };
+        let mut delays = 0;
+        assert!(wait_for_signed_intake_completion(
+            &status, &reader, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| { delays += 1; }, 4
+        ).unwrap());
+        assert_eq!(*reader.attempts.borrow(), 3);
+        assert_eq!(delays, 2);
+
+        let wrong = Fixed(control_run(
+            serde_json::json!({"path": ".github/workflows/handle-task-dispatch.yml"}),
+        ));
+        assert!(!wait_for_signed_intake_completion(
+            &status, &wrong, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+        ).unwrap());
+        let mismatched = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI running; awaiting test verdict", "2026-01-01T00:00:00Z")]});
+        assert!(!wait_for_signed_intake_completion(
+            &mismatched, &wrong, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+        ).unwrap());
+        let unfinished = Fixed(control_run(
+            serde_json::json!({"path": ".github/workflows/intake.yml", "status": "in_progress", "conclusion": null}),
+        ));
+        assert!(!wait_for_signed_intake_completion(
+            &status, &unfinished, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+        ).unwrap());
+    }
+
+    #[test]
+    fn absent_evidence_does_not_suppress_a_real_ci_run() {
+        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let authority = crate::status::StatusAuthority::new(
+            crate::status::Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            None,
+        );
+        struct Reader;
+        impl GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+                Err(crate::github::GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::new(),
+        };
+        assert!(should_run_main_ref_ci(
+            &serde_json::json!({"statuses": []}),
+            &Reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/example",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            0,
+            false,
+            &contract,
+            &policy,
+            &authority
+        )
+        .unwrap());
+    }
+}

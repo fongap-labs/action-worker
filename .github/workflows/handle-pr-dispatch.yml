@@ -264,7 +264,8 @@ jobs:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
-        run: node scripts/validate-control-access.ts "$REPOSITORY" "$PR_NUMBER"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-control-access "$REPOSITORY" "$PR_NUMBER"
 
       - name: Fetch PR facts
         id: facts
