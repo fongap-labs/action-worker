@@ -96,6 +96,8 @@ pub mod governance;
 pub mod ci_wait;
 #[path = "private-ci.rs"]
 pub mod private_ci;
+#[path = "pr-review.rs"]
+pub mod pr_review;
 
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
