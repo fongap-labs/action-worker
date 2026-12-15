@@ -9,7 +9,10 @@ import {
 } from "./branch-publication-policy.ts";
 import { mergeGroupBootstrapRequestMarker } from "./branch-transfer-protocol.ts";
 import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
-import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
+import {
+  hasAdmittedPrivateDevCi,
+  isApprovedPrivateCiCallerBootstrapPull,
+} from "./private-ci-evidence.ts";
 import { appendLines, CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 type PullFacts = {
@@ -240,12 +243,21 @@ export async function fetchPullFacts(
     );
   }
   if (pull.state === "open") {
-    await assertOrdinaryDevelopmentTarget(
-      (path) => getGithubJson(path, token),
-      repository,
-      targetBranch,
-      readBranchPolicy()
-    );
+    const callerBootstrap =
+      role === "stable" &&
+      (await isApprovedPrivateCiCallerBootstrapPull(
+        { get: (path) => getGithubJson(path, token) },
+        repository,
+        Number(prNumber)
+      ));
+    if (!callerBootstrap) {
+      await assertOrdinaryDevelopmentTarget(
+        (path) => getGithubJson(path, token),
+        repository,
+        targetBranch,
+        readBranchPolicy()
+      );
+    }
   }
   const headSha = getJsonString(head, "sha");
   if (!/^[0-9a-f]{40}$/.test(headSha)) {
@@ -300,12 +312,22 @@ async function main(): Promise<void> {
     return;
   }
   if (stage === "check-target") {
-    await assertOrdinaryDevelopmentTarget(
-      (path) => getGithubJson(path, token),
-      repository,
-      process.env.AW_CI_TARGET_BRANCH ?? branchNameForRole("stable"),
-      readBranchPolicy()
-    );
+    const targetBranch = process.env.AW_CI_TARGET_BRANCH ?? branchNameForRole("stable");
+    const callerBootstrap =
+      targetBranch === branchNameForRole("stable") &&
+      (await isApprovedPrivateCiCallerBootstrapPull(
+        { get: (path) => getGithubJson(path, token) },
+        repository,
+        Number(prNumber)
+      ));
+    if (!callerBootstrap) {
+      await assertOrdinaryDevelopmentTarget(
+        (path) => getGithubJson(path, token),
+        repository,
+        targetBranch,
+        readBranchPolicy()
+      );
+    }
     return;
   }
   if (stage === "fetch") {

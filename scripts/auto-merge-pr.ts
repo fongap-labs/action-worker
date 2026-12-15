@@ -21,6 +21,7 @@ import {
 } from "./governance-gate-contract.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { isPullMergeQueueEnabled, squashManagedPull } from "./managed-pr-squash.ts";
+import { isApprovedPrivateCiCallerBootstrapPull } from "./private-ci-evidence.ts";
 import { executeVerifiedQueue } from "./merge-queue-execution.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { readRepositoryPolicyText } from "./repository-policy.ts";
@@ -562,12 +563,18 @@ async function main(): Promise<void> {
   if (targetRole === "beta" && (!scope || scope.baseSha !== baseSha)) {
     throw new CliError("Next merge admission requires the exact current CI snapshot.", 75);
   }
-  await assertOrdinaryDevelopmentTarget(
-    (path) => getGithubJson(path, readToken),
-    repository,
-    targetBranch,
-    readBranchPolicy()
-  );
+  const reader = { get: (path: string) => getGithubJson(path, readToken) };
+  const callerBootstrap =
+    targetRole === "stable" &&
+    (await isApprovedPrivateCiCallerBootstrapPull(reader, repository, Number(number)));
+  if (!callerBootstrap) {
+    await assertOrdinaryDevelopmentTarget(
+      (path) => getGithubJson(path, readToken),
+      repository,
+      targetBranch,
+      readBranchPolicy()
+    );
+  }
   const advancedBaseNeedsRefresh =
     targetRole === "stable" &&
     authorizeAdvancedBaseRefresh(
@@ -627,13 +634,14 @@ async function main(): Promise<void> {
   );
   // GitHub still applies protected branch rules. Matching the exact PR head
   // prevents a newer revision from being merged by this older governance run.
-  await assertOrdinaryDevelopmentTarget(
-    (path) => getGithubJson(path, readToken),
-    repository,
-    targetBranch,
-    readBranchPolicy()
-  );
-  const reader = { get: (path: string) => getGithubJson(path, readToken) };
+  if (!callerBootstrap) {
+    await assertOrdinaryDevelopmentTarget(
+      (path) => getGithubJson(path, readToken),
+      repository,
+      targetBranch,
+      readBranchPolicy()
+    );
+  }
   if (await usesMergeQueue(pull, repository, readToken, targetBranch)) {
     const sha = await mergeThroughQueue(
       reader,

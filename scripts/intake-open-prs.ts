@@ -40,7 +40,10 @@ import { findActiveIncidents } from "./main-write-incidents.ts";
 import { managedBranchWriteContext } from "./managed-branch-provenance.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
-import { hasAdmittedPrivateDevCi } from "./private-ci-evidence.ts";
+import {
+  hasAdmittedPrivateDevCi,
+  isApprovedPrivateCiCallerBootstrapPull,
+} from "./private-ci-evidence.ts";
 import { cacheImmutablePrivateEvidence } from "./private-ci-wait.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
@@ -910,20 +913,32 @@ export async function scanOpenPullRequests(
         continue;
       }
       if (baseRef === stableBranch) {
+        let callerBootstrap = false;
         try {
-          await assertOrdinaryDevelopmentTarget(
-            (path) => reader.get(path),
+          callerBootstrap = await isApprovedPrivateCiCallerBootstrapPull(
+            admissionReader,
             repository,
-            stableBranch,
-            rulesetPolicy ?? readBranchPolicy(),
-            policyValue
+            pull.number
           );
         } catch {
-          result.blocked_unauthorized += 1;
-          console.warn(
-            `::warning::PR ${repository}#${pull.number} has no verified ordinary main target; dispatch withheld.`
-          );
-          continue;
+          callerBootstrap = false;
+        }
+        if (!callerBootstrap) {
+          try {
+            await assertOrdinaryDevelopmentTarget(
+              (path) => reader.get(path),
+              repository,
+              stableBranch,
+              rulesetPolicy ?? readBranchPolicy(),
+              policyValue
+            );
+          } catch {
+            result.blocked_unauthorized += 1;
+            console.warn(
+              `::warning::PR ${repository}#${pull.number} has no verified ordinary main target; dispatch withheld.`
+            );
+            continue;
+          }
         }
       }
       const statuses = statusMap(
