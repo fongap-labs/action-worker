@@ -664,6 +664,72 @@ pub fn read_member(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, Strin
     }
 }
 
+/// Reads at most `limit` bytes of a member for header inspection. Unlike
+/// [`read_member`], a member larger than `limit` is not an error: executables
+/// are routinely larger than the header budget and only their prefix is read.
+pub fn read_prefix(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let lower = path.to_string_lossy().to_lowercase();
+    if lower.ends_with(".zip")
+        || lower.ends_with(".jar")
+        || lower.ends_with(".apk")
+        || lower.ends_with(".aab")
+        || lower.ends_with(".ipa")
+    {
+        read_zip_prefix(path, name, limit)
+    } else {
+        read_tar_prefix(path, name, limit)
+    }
+}
+
+pub fn read_zip_prefix(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| "ZIP archive is unreadable.".to_string())?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|_| "ZIP archive is unreadable.".to_string())?;
+    let member = archive
+        .by_name(name)
+        .map_err(|_| "Required ZIP package metadata is unreadable.".to_string())?;
+    let mut buffer = Vec::new();
+    member
+        .take(limit)
+        .read_to_end(&mut buffer)
+        .map_err(|_| "Required ZIP package metadata is unreadable.".to_string())?;
+    Ok(buffer)
+}
+
+pub fn read_tar_prefix(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let reader = open_tar(path)?;
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive
+        .entries()
+        .map_err(|_| "TAR archive is unreadable.".to_string())?;
+    for entry in entries {
+        let mut entry = entry.map_err(|_| "TAR archive is unreadable.".to_string())?;
+        let member_name = entry
+            .path()
+            .map_err(|_| "TAR archive is unreadable.".to_string())?
+            .to_string_lossy()
+            .to_string();
+        if member_name != name {
+            continue;
+        }
+        if !matches!(
+            entry.header().entry_type(),
+            tar::EntryType::Regular | tar::EntryType::Continuous
+        ) {
+            return Err("Required TAR metadata is invalid.".to_string());
+        }
+        let mut buffer = Vec::new();
+        std::io::Read::by_ref(&mut entry)
+            .take(limit)
+            .read_to_end(&mut buffer)
+            .map_err(|_| "Required TAR metadata is unreadable.".to_string())?;
+        return Ok(buffer);
+    }
+    Err("Required TAR metadata is unreadable.".to_string())
+}
+
 fn remove_prefix<'a>(value: &'a str, prefix: &str) -> &'a str {
     value.strip_prefix(prefix).unwrap_or(value)
 }
@@ -838,7 +904,7 @@ pub fn verify_cli(
         if mode & 0o100 == 0 && !suffixes.contains(&extension.as_str()) {
             continue;
         }
-        let prefix = read_member(path, name, MAX_PE_HEADER_BYTES)?;
+        let prefix = read_prefix(path, name, MAX_PE_HEADER_BYTES)?;
         if platform == "windows" && prefix.starts_with(b"MZ") {
             verify_pe_header(&prefix, arch, *size, contract)?;
             found += 1;
@@ -968,14 +1034,14 @@ pub fn verify_portable(
             {
                 return Err("Portable Windows application entry is missing.".to_string());
             }
-            let application_data = read_member(path, &application, MAX_PE_HEADER_BYTES)?;
+            let application_data = read_prefix(path, &application, MAX_PE_HEADER_BYTES)?;
             verify_pe_header(
                 &application_data,
                 arch,
                 entries[&application].1,
                 contract,
             )?;
-            let launcher_data = read_member(path, &launcher_path, MAX_PE_HEADER_BYTES)?;
+            let launcher_data = read_prefix(path, &launcher_path, MAX_PE_HEADER_BYTES)?;
             verify_pe_header(&launcher_data, arch, entries[&launcher_path].1, contract)?;
             if signature_required && mode == "native" {
                 if !cfg!(windows) {
@@ -1005,7 +1071,7 @@ pub fn verify_portable(
             if entries.get(&application).map(|entry| entry.0.as_str()) != Some("file") {
                 return Err("Portable Linux application entry is missing.".to_string());
             }
-            let prefix = read_member(path, &application, MAX_PE_HEADER_BYTES)?;
+            let prefix = read_prefix(path, &application, MAX_PE_HEADER_BYTES)?;
             let expected = native_architecture(contract, "linux", arch)?;
             if !expected.contains(&Value::from(elf_architecture(&prefix)?)) {
                 return Err(
@@ -1048,7 +1114,7 @@ pub fn verify_portable(
                     "Portable macOS launcher executable is missing.".to_string(),
                 );
             }
-            let prefix = read_member(path, &executable_path, MAX_PE_HEADER_BYTES)?;
+            let prefix = read_prefix(path, &executable_path, MAX_PE_HEADER_BYTES)?;
             verify_macho(&prefix, arch, "macos", contract)?;
             if signature_required && mode == "native" {
                 if !cfg!(target_os = "macos") {
@@ -1596,7 +1662,7 @@ pub fn verify_ipa(
     if entries.get(&executable_path).map(|entry| entry.0.as_str()) != Some("file") {
         return Err("IPA application executable is missing.".to_string());
     }
-    let prefix = read_zip_member(path, &executable_path, MAX_PE_HEADER_BYTES)?;
+    let prefix = read_zip_prefix(path, &executable_path, MAX_PE_HEADER_BYTES)?;
     let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
     verify_macho(&prefix, arch, "ios", contract)?;
     if mode == "native" && target.get("signature_required").and_then(Value::as_bool) == Some(true)
@@ -1948,6 +2014,37 @@ mod tests {
         let (kind, size, _) = listing.get("dir/file.txt").unwrap();
         assert_eq!(kind, "file");
         assert_eq!(*size, 5);
+    }
+
+    #[test]
+    fn prefix_reads_accept_members_larger_than_the_header_budget() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-prefix-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let archive = directory.join("bundle.zip");
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("big.exe", options).unwrap();
+        writer.write_all(b"MZ-prefix").unwrap();
+        writer.write_all(&[0u8; 4096]).unwrap();
+        writer.finish().unwrap();
+        let limit = 16;
+        let prefix = read_prefix(&archive, "big.exe", limit).unwrap();
+        assert_eq!(prefix.len() as u64, limit);
+        assert!(prefix.starts_with(b"MZ"));
+        assert_eq!(
+            read_member(&archive, "big.exe", limit),
+            Err("Embedded package metadata is too large.".to_string())
+        );
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
