@@ -1,4 +1,4 @@
-import { GithubHttpError, GithubReader, isJsonRecord } from "./github-api.ts";
+import { GithubHttpError, type GithubReader, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
 // Shared metadata-only credential Environment preflight. The executable entry

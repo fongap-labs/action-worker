@@ -3,20 +3,8 @@ import { test } from "node:test";
 import { buildReviewDispatch } from "../scripts/dispatch-pr-review.ts";
 import { pullAllowsFacts } from "../scripts/resolve-pr-facts.ts";
 import { validatePayload } from "../scripts/validate-pr-payload.ts";
-import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
-const controlRepository = "fongap/control";
 const headSha = "a".repeat(40);
-const runUrl = `https://github.com/${controlRepository}/actions/runs/123`;
-const repository = "fongap/example";
-
-function pull(overrides: Record<string, unknown> = {}): unknown {
-  return { state: "open", head: { sha: headSha }, ...overrides };
-}
-
-function statuses(...items: Array<Record<string, unknown>>): unknown {
-  return attestFixtureStatuses({ statuses: items }, repository, headSha);
-}
 
 test("pull request facts accept a merged pull request only when the caller opts in", () => {
   const open = { state: "open" };
