@@ -3,6 +3,8 @@
 //! The target must be one of the combinations declared by the versioned
 //! release-build contract; names are derived deterministically from it.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use crate::policy::{PolicyError, PolicyResult};
@@ -157,6 +159,34 @@ pub fn resolve_packaging_names(
         ("cli".to_string(), cli),
         ("archive".to_string(), format!("{stem}.{format}")),
     ])
+}
+
+pub fn assert_packaging_runner(target: &PackagingTarget, labels: &[String]) -> PolicyResult<()> {
+    let mut systems = BTreeSet::new();
+    for label in labels {
+        let name = label.to_lowercase();
+        if name.starts_with("windows") && (name.len() == 7 || name.as_bytes()[7] == b'-') {
+            systems.insert("windows");
+        } else if name.starts_with("ubuntu-")
+            || (name.starts_with("linux") && (name.len() == 5 || name.as_bytes()[5] == b'-'))
+        {
+            systems.insert("linux");
+        } else if name.starts_with("macos") && (name.len() == 5 || name.as_bytes()[5] == b'-') {
+            systems.insert("macos");
+        }
+    }
+    let required = if target.platform == "ios" {
+        "macos"
+    } else {
+        target.platform.as_str()
+    };
+    if systems.len() != 1 || (required != "any" && required != "android" && !systems.contains(required)) {
+        return Err(PolicyError::new(
+            "The resolved runner operating system does not match the packaging target.",
+            65,
+        ));
+    }
+    Ok(())
 }
 
 pub fn verify_release_output(
@@ -368,6 +398,30 @@ mod tests {
         )
         .unwrap()
         .contains("AW_PACKAGE_ARCHIVE=Delta-cli-linux-x64.tar.gz"));
+    }
+
+    #[test]
+    fn packaging_targets_must_match_the_runner_os() {
+        let target = PackagingTarget {
+            kind: "portable".to_string(),
+            platform: "windows".to_string(),
+            arch: "x64".to_string(),
+            format: "zip".to_string(),
+            product: Some("Sample".to_string()),
+            signature_required: false,
+        };
+        assert!(assert_packaging_runner(&target, &["windows-2025".to_string()]).is_ok());
+        assert!(assert_packaging_runner(&target, &["ubuntu-24.04".to_string()]).is_err());
+        assert!(assert_packaging_runner(
+            &target,
+            &["windows-2025".to_string(), "ubuntu-24.04".to_string()]
+        )
+        .is_err());
+        let ios = PackagingTarget {
+            platform: "ios".to_string(),
+            ..target
+        };
+        assert!(assert_packaging_runner(&ios, &["macos-15".to_string()]).is_ok());
     }
 
     #[test]

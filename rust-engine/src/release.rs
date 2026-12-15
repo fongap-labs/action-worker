@@ -294,6 +294,619 @@ pub fn validate_release(
     Ok(())
 }
 
+pub const RELEASE_VERSION_PATTERN: &str =
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$";
+
+/// The application version is supplied only by the release request. It is
+/// never read from, compared with or constrained by the source repository.
+pub fn normalize_release_version(value: &str) -> PolicyResult<String> {
+    let version = value.strip_prefix('v').unwrap_or(value);
+    let pattern = regex::Regex::new(RELEASE_VERSION_PATTERN).expect("release version");
+    if !pattern.is_match(version) {
+        return Err(PolicyError::new(
+            format!(
+                "Requested release version must be X.Y.Z (formal) or X.Y.Z-beta.N (beta, N >= 1) such as 1.2.3 or 1.2.3-beta.1, with an optional leading v: got '{value}'."
+            ),
+            64,
+        ));
+    }
+    Ok(version.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseBuildRequest {
+    pub request_id: String,
+    pub source_repository: String,
+    pub source_sha: String,
+    pub requested_version: String,
+    pub source_branch: Option<String>,
+    pub branch: String,
+    pub product: Option<String>,
+    pub release_notes: Option<String>,
+}
+
+pub fn parse_release_build_request(
+    value: &Value,
+    branch_policy: &Value,
+) -> PolicyResult<ReleaseBuildRequest> {
+    let invalid = || PolicyError::new("Release build dispatch payload is invalid.", 64);
+    let object = value.as_object().ok_or_else(invalid)?;
+    let names = branch_names(branch_policy)?;
+    let branch = object
+        .get("source_branch")
+        .and_then(Value::as_str)
+        .unwrap_or(&names.stable)
+        .to_string();
+    let role = names.role_of(&branch);
+    if !exact_keys(
+        object,
+        &[
+            "request_id",
+            "requested_version",
+            "schema_version",
+            "source_repository",
+            "source_sha",
+        ],
+        &["product", "release_notes", "source_branch"],
+    ) || object.get("schema_version").and_then(Value::as_str) != Some("1")
+    {
+        return Err(invalid());
+    }
+    let request_id = text(value, "request_id");
+    let source_repository = text(value, "source_repository");
+    let source_sha = text(value, "source_sha");
+    let requested_version = text(value, "requested_version");
+    let version_pattern = regex::Regex::new(RELEASE_VERSION_PATTERN).expect("release version");
+    let source_branch_value = object.get("source_branch");
+    let product = object.get("product");
+    let release_notes = object.get("release_notes");
+    if request_id.is_empty()
+        || request_id.len() > 128
+        || !request_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+        || !crate::is_repository_name(source_repository)
+        || !crate::is_full_sha(source_sha)
+        || !version_pattern.is_match(requested_version.strip_prefix('v').unwrap_or(requested_version))
+        || source_branch_value.is_some_and(|v| v.as_str().is_none() || role.is_none())
+        || product.is_some_and(|v| {
+            v.as_str().is_none_or(|name| !crate::policy::is_product_name(name))
+        })
+        || release_notes.is_some_and(|v| v.as_str().is_none())
+        || release_notes
+            .and_then(Value::as_str)
+            .is_some_and(|notes| notes.len() > 20_000)
+    {
+        return Err(invalid());
+    }
+    assert_branch_release_version(
+        branch_policy,
+        &branch,
+        requested_version,
+        role == Some("development") || role == Some("beta"),
+    )?;
+    Ok(ReleaseBuildRequest {
+        request_id: request_id.to_string(),
+        source_repository: source_repository.to_string(),
+        source_sha: source_sha.to_string(),
+        requested_version: requested_version.to_string(),
+        source_branch: source_branch_value.and_then(Value::as_str).map(str::to_string),
+        branch,
+        product: product.and_then(Value::as_str).map(str::to_string),
+        release_notes: release_notes.and_then(Value::as_str).map(str::to_string),
+    })
+}
+
+fn is_relative_path(value: &str) -> bool {
+    value.is_empty()
+        || (value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+            && !value.starts_with('/')
+            && !value.split('/').any(|part| part == ".."))
+}
+
+fn is_asset_name(value: &str, empty_allowed: bool) -> bool {
+    (empty_allowed && value.is_empty())
+        || {
+            let bytes = value.as_bytes();
+            !bytes.is_empty()
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildEntry {
+    pub id: String,
+    pub runner_profile: String,
+    pub target: String,
+    pub script: String,
+    pub acceptance_script: Option<String>,
+    pub setup_rust: Option<bool>,
+    pub build_tools: Vec<String>,
+    pub packaging: Option<Value>,
+    pub assets: Vec<String>,
+    pub attest_asset: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseBuildManifest {
+    pub root: Option<String>,
+    pub artifact_name: String,
+    pub target_repository: String,
+    pub release_key: String,
+    pub release_name: String,
+    pub release_notes: String,
+    pub changelog_entries: Vec<String>,
+    pub license_expression: String,
+    pub node_version_file: String,
+    pub python_version_file: String,
+    pub sbom_asset: String,
+    pub builds: Vec<BuildEntry>,
+}
+
+pub fn parse_release_build_manifest(
+    value: &Value,
+    contract: &Value,
+) -> PolicyResult<ReleaseBuildManifest> {
+    let invalid = || PolicyError::new("Release build manifest is invalid.", 65);
+    let object = value.as_object().ok_or_else(invalid)?;
+    if !exact_keys(
+        object,
+        &[
+            "artifact_name",
+            "builds",
+            "license_expression",
+            "node_version_file",
+            "python_version_file",
+            "release_key",
+            "release_name",
+            "release_notes",
+            "sbom_asset",
+            "schema_version",
+            "target_repository",
+        ],
+        &["root", "changelog_entries"],
+    ) || object.get("schema_version").and_then(Value::as_i64) != Some(1)
+    {
+        return Err(invalid());
+    }
+    let root = object.get("root");
+    if root.is_some_and(|root| {
+        root.as_str()
+            .is_none_or(|root| !root.is_empty() && !is_relative_path(root))
+    }) {
+        return Err(invalid());
+    }
+    let artifact_name = text(value, "artifact_name");
+    let target_repository = text(value, "target_repository");
+    let release_key = text(value, "release_key");
+    let release_name = text(value, "release_name");
+    let release_notes = text(value, "release_notes");
+    let license_expression = text(value, "license_expression");
+    let node_version_file = text(value, "node_version_file");
+    let python_version_file = text(value, "python_version_file");
+    let sbom_asset = text(value, "sbom_asset");
+    let changelog = object.get("changelog_entries");
+    if !is_asset_name(artifact_name, false)
+        || !crate::is_repository_name(target_repository)
+        || release_key.is_empty()
+        || !release_key.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+        || release_name.is_empty()
+        || changelog.is_some_and(|entries| {
+            entries.as_array().is_none_or(|items| {
+                items.is_empty()
+                    || items.len() > 20
+                    || items.iter().any(|line| {
+                        line.as_str().is_none_or(|line| {
+                            line.len() > 300 || line.contains('\n') || line.contains('\r')
+                        })
+                    })
+            })
+        })
+        || license_expression.is_empty()
+        || !is_relative_path(node_version_file)
+        || !is_relative_path(python_version_file)
+        || !is_asset_name(sbom_asset, true)
+    {
+        return Err(invalid());
+    }
+    let raw_builds = object
+        .get("builds")
+        .and_then(Value::as_array)
+        .filter(|builds| !builds.is_empty() && builds.len() <= 32)
+        .ok_or_else(invalid)?;
+    let mut ids = std::collections::BTreeSet::new();
+    let mut assets = std::collections::BTreeSet::new();
+    let mut builds = Vec::new();
+    for build in raw_builds {
+        let entry = build.as_object().ok_or_else(|| {
+            PolicyError::new("Release build matrix entry is invalid.", 65)
+        })?;
+        if !exact_keys(
+            entry,
+            &["assets", "attest_asset", "id", "runner_profile", "script", "target"],
+            &["setup_rust", "acceptance_script", "build_tools", "packaging"],
+        ) {
+            return Err(PolicyError::new(
+                "Release build matrix entry is invalid.",
+                65,
+            ));
+        }
+        let id = text(build, "id");
+        let runner_profile = text(build, "runner_profile");
+        let target = text(build, "target");
+        let script = text(build, "script");
+        let acceptance_script = entry
+            .get("acceptance_script")
+            .map(|value| value.as_str().unwrap_or("").to_string());
+        let setup_rust = entry.get("setup_rust").and_then(Value::as_bool);
+        let build_tools: Vec<String> = entry
+            .get("build_tools")
+            .and_then(Value::as_array)
+            .map(|tools| {
+                tools
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let assets_list: Vec<String> = entry
+            .get("assets")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let attest_asset = text(build, "attest_asset");
+        let packaging = entry.get("packaging").cloned();
+        let raw_assets = entry.get("assets").and_then(Value::as_array);
+        let id_valid = !id.is_empty()
+            && id.split('-').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            });
+        let runner_valid = {
+            let bytes = runner_profile.as_bytes();
+            !bytes.is_empty()
+                && bytes.len() <= 64
+                && bytes[0].is_ascii_lowercase()
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        };
+        let target_valid = !target.is_empty()
+            && target
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        let script_valid = is_relative_path(script)
+            && (script.ends_with(".ps1") || script.ends_with(".mjs"));
+        let acceptance_valid = acceptance_script.as_ref().is_none_or(|script| {
+            is_relative_path(script) && (script.ends_with(".ps1") || script.ends_with(".mjs"))
+        });
+        let tools_valid = entry.get("build_tools").is_none_or(|_| {
+            build_tools.len() <= 24
+                && build_tools.iter().all(|tool| {
+                    let bytes = tool.as_bytes();
+                    !bytes.is_empty()
+                        && bytes.len() <= 64
+                        && bytes[0].is_ascii_alphanumeric()
+                        && bytes.iter().all(|b| {
+                            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-')
+                        })
+                })
+                && {
+                    let unique: std::collections::BTreeSet<&String> = build_tools.iter().collect();
+                    unique.len() == build_tools.len()
+                }
+        });
+        let assets_valid = raw_assets.is_some_and(|items| {
+            !items.is_empty()
+                && items.iter().all(|item| {
+                    item.as_str().is_some_and(|name| is_asset_name(name, false))
+                })
+                && {
+                    let unique: std::collections::BTreeSet<&str> =
+                        assets_list.iter().map(String::as_str).collect();
+                    unique.len() == assets_list.len()
+                }
+        }) && is_asset_name(&attest_asset, true)
+            && (attest_asset.is_empty() || assets_list.iter().any(|asset| asset == attest_asset));
+        if !id_valid
+            || !runner_valid
+            || !target_valid
+            || !script_valid
+            || !acceptance_valid
+            || setup_rust.is_some() != entry.get("setup_rust").is_some()
+            || !tools_valid
+            || !assets_valid
+        {
+            return Err(PolicyError::new(
+                "Release build matrix entry is invalid.",
+                65,
+            ));
+        }
+        if let Some(packaging_value) = &packaging {
+            let parsed = crate::packaging::parse_packaging_target(packaging_value, contract)?;
+            let suffix = format!(".{}", parsed.format.to_lowercase());
+            let matching: Vec<&String> = assets_list
+                .iter()
+                .filter(|asset| asset.to_lowercase().ends_with(&suffix))
+                .collect();
+            let archive = crate::packaging::resolve_packaging_names(packaging_value, contract)?
+                .into_iter()
+                .find(|(key, _)| key == "archive")
+                .map(|(_, value)| value)
+                .unwrap_or_default();
+            if matching.len() != 1
+                || (parsed.product.is_some() && matching[0] != &archive)
+                || (parsed.format == "exe" && build_tools.is_empty())
+            {
+                return Err(PolicyError::new(
+                    "Declared packaging asset or build tools do not match the target.",
+                    65,
+                ));
+            }
+        }
+        if !ids.insert(id.to_string()) {
+            return Err(PolicyError::new(
+                format!("Duplicate release build id: {id}."),
+                65,
+            ));
+        }
+        for asset in &assets_list {
+            if !assets.insert(asset.clone()) {
+                return Err(PolicyError::new(
+                    format!("Duplicate release asset name: {asset}."),
+                    65,
+                ));
+            }
+        }
+        builds.push(BuildEntry {
+            id: id.to_string(),
+            runner_profile: runner_profile.to_string(),
+            target: target.to_string(),
+            script: script.to_string(),
+            acceptance_script,
+            setup_rust,
+            build_tools,
+            packaging,
+            assets: assets_list,
+            attest_asset: attest_asset.to_string(),
+        });
+    }
+    if !sbom_asset.is_empty() && assets.contains(sbom_asset) {
+        return Err(PolicyError::new(
+            format!("SBOM asset duplicates a build asset: {sbom_asset}."),
+            65,
+        ));
+    }
+    Ok(ReleaseBuildManifest {
+        root: root.and_then(Value::as_str).map(str::to_string),
+        artifact_name: artifact_name.to_string(),
+        target_repository: target_repository.to_string(),
+        release_key: release_key.to_string(),
+        release_name: release_name.to_string(),
+        release_notes: release_notes.to_string(),
+        changelog_entries: changelog
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        license_expression: license_expression.to_string(),
+        node_version_file: node_version_file.to_string(),
+        python_version_file: python_version_file.to_string(),
+        sbom_asset: sbom_asset.to_string(),
+        builds,
+    })
+}
+
+pub fn pin_format(path: &str) -> PolicyResult<&'static str> {
+    if path.ends_with(".json") {
+        Ok("json")
+    } else if path.ends_with(".toml") {
+        Ok("toml")
+    } else {
+        Err(PolicyError::new(
+            format!("Follow pin file must be a .json or .toml file: {path}."),
+            65,
+        ))
+    }
+}
+
+pub fn is_pin_value_of(kind: &str, value: &Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    if kind == "commit" {
+        return text.len() == 40
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    }
+    regex::Regex::new(
+        r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
+    )
+    .expect("semver")
+    .is_match(text)
+}
+
+pub fn resolve_release_build_matrix(
+    manifest: &ReleaseBuildManifest,
+    runner_policy: &crate::runner_policy_gate::RunnerPolicy,
+    contract: &Value,
+) -> PolicyResult<Vec<Value>> {
+    let mut matrix = Vec::new();
+    for build in &manifest.builds {
+        let (name, profile) = crate::runner_policy_gate::resolve_runner_profile(
+            runner_policy,
+            &build.runner_profile,
+        )
+        .map_err(|error| PolicyError::new(error, 65))?;
+        if profile.trust_domain != "sandbox" {
+            return Err(PolicyError::new(
+                format!(
+                    "Release build runner profile must use the sandbox trust domain: {}.",
+                    build.runner_profile
+                ),
+                77,
+            ));
+        }
+        let packaging = match &build.packaging {
+            Some(value) => Some(crate::packaging::parse_packaging_target(value, contract)?),
+            None => None,
+        };
+        if let Some(target) = &packaging {
+            crate::packaging::assert_packaging_runner(target, &profile.labels)?;
+        }
+        let mut entry = serde_json::json!({
+            "id": build.id,
+            "runner_profile": name,
+            "runner_labels_json": serde_json::to_string(&profile.labels).unwrap_or_default(),
+            "target": build.target,
+            "setup_rust": build.setup_rust != Some(false),
+            "script": build.script,
+            "attest_asset": build.attest_asset,
+            "acceptance_script": build.acceptance_script.clone().unwrap_or_default(),
+            "build_tools_json": serde_json::to_string(&build.build_tools).unwrap_or_default()
+        });
+        if let Some(target) = &packaging {
+            entry["packaging"] = build.packaging.clone().unwrap_or(Value::Null);
+            let suffix = format!(".{}", target.format);
+            let assets: Vec<&String> = build
+                .assets
+                .iter()
+                .filter(|asset| asset.to_lowercase().ends_with(&suffix))
+                .collect();
+            entry["packaging_assets_json"] =
+                Value::String(serde_json::to_string(&assets).unwrap_or_default());
+        }
+        matrix.push(entry);
+    }
+    Ok(matrix)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseBuildProduct {
+    pub product: String,
+    pub manifest_path: String,
+    pub product_root: String,
+    pub manifest: ReleaseBuildManifest,
+    pub follows_text: Option<String>,
+}
+
+/// Reads the release manifest of the product the request names, from the
+/// immutable source commit. The manifest path is decided by discovery.
+pub fn resolve_release_build_product(
+    reader: &dyn crate::github::GithubRead,
+    request: &ReleaseBuildRequest,
+    contract: &Value,
+) -> PolicyResult<ReleaseBuildProduct> {
+    let discovery =
+        crate::product::discover_products(reader, &request.source_repository, &request.source_sha)?;
+    let product =
+        crate::product::select_product(&discovery.products, request.product.as_deref().unwrap_or(""))?;
+    let manifest_text = product
+        .files
+        .get("release.manifest.json")
+        .ok_or_else(|| {
+            PolicyError::new(
+                format!(
+                    "Product has no release manifest: {}/release.manifest.json.",
+                    product.directory
+                ),
+                65,
+            )
+        })?;
+    let manifest_value: Value = serde_json::from_str(manifest_text).map_err(|_| {
+        PolicyError::new("Release build manifest must be valid JSON.", 65)
+    })?;
+    Ok(ReleaseBuildProduct {
+        product: product.name.clone(),
+        manifest_path: format!("{}/release.manifest.json", product.directory),
+        product_root: product.root.clone(),
+        manifest: parse_release_build_manifest(&manifest_value, contract)?,
+        follows_text: product.files.get("follows.json").cloned(),
+    })
+}
+
+/// A follower may only release when each pin in its source commit holds a
+/// value that a published release of its upstream produced.
+pub fn verify_follow_pins(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    sha: &str,
+    follows_text: &str,
+    policy: &Value,
+) -> PolicyResult<()> {
+    let manifest_value: Value = serde_json::from_str(follows_text)
+        .map_err(|_| PolicyError::new("Follow manifest must be valid JSON.", 65))?;
+    let manifest = crate::follow::parse_follow_manifest(&manifest_value)?;
+    let upstream = manifest.upstream_repository.clone();
+    if !crate::policy::has_repository_capability(policy, &upstream, "release-target") {
+        return Err(PolicyError::new(
+            format!("Follow upstream is not a managed release target: {upstream}."),
+            65,
+        ));
+    }
+    for pin in &manifest.pins {
+        let text = crate::follow::read_file_at(reader, repository, &pin.path, sha, 256 * 1024)?
+            .ok_or_else(|| {
+                PolicyError::new(
+                    format!("Follow pin file is missing at the source commit: {}.", pin.path),
+                    65,
+                )
+            })?;
+        let value = crate::follow::pin_value_at(&pin.path, &text, &pin.key)?;
+        if !crate::follow::is_pin_value_of(&pin.value, &value) {
+            return Err(PolicyError::new(
+                format!(
+                    "Follow pin {} in {} must hold a single {} string.",
+                    pin.key, pin.path, pin.value
+                ),
+                65,
+            ));
+        }
+        let value_text = value.as_str().unwrap_or("");
+        if !crate::follow::is_pin_published(
+            reader,
+            &upstream,
+            &manifest.upstream_release_key,
+            &pin.value,
+            value_text,
+        )? {
+            return Err(PolicyError::new(
+                format!(
+                    "Follow pin {} in {} is not a published {} of {} ({}): {value_text}. Release the upstream first, or pin a published value.",
+                    pin.key, pin.path, pin.value, upstream, manifest.upstream_release_key
+                ),
+                65,
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +988,247 @@ mod tests {
                 .unwrap_err()
                 .code,
             66
+        );
+    }
+
+    #[test]
+    fn release_build_requests_are_normalized_and_channel_bound() {
+        let branch = branch_policy();
+        let request = json!({
+            "schema_version": "1",
+            "request_id": "release:1",
+            "source_repository": "fongap-labs/source",
+            "source_sha": "a".repeat(40),
+            "requested_version": "v1.2.3"
+        });
+        let parsed = parse_release_build_request(&request, &branch).unwrap();
+        assert_eq!(parsed.branch, "main");
+        assert_eq!(normalize_release_version("v1.2.3").unwrap(), "1.2.3");
+        assert_eq!(normalize_release_version("1.2.3-beta.2").unwrap(), "1.2.3-beta.2");
+        for invalid in ["1.2", "1.2.3-rc.1", "1.2.3-beta.0", "v"] {
+            assert_eq!(normalize_release_version(invalid).unwrap_err().code, 64);
+        }
+        let mut extra = request.clone();
+        extra["extra"] = json!(true);
+        for invalid in [extra, json!({"schema_version": "2"}), json!({})] {
+            assert!(parse_release_build_request(&invalid, &branch).is_err());
+        }
+        let mut development = request.clone();
+        development["source_branch"] = json!("dev");
+        assert_eq!(
+            parse_release_build_request(&development, &branch)
+                .unwrap_err()
+                .code,
+            65
+        );
+        development["requested_version"] = json!("1.2.3-beta.1");
+        // Only stable and beta publish releases; development stays rejected.
+        assert_eq!(
+            parse_release_build_request(&development, &branch)
+                .unwrap_err()
+                .code,
+            65
+        );
+        let mut bad_product = request;
+        bad_product["product"] = json!("-bad");
+        assert!(parse_release_build_request(&bad_product, &branch).is_err());
+    }
+
+    #[test]
+    fn release_build_manifests_are_exact_and_unique() {
+        let contract = json!({});
+        let build = json!({
+            "id": "linux",
+            "runner_profile": "linux-standard",
+            "target": "x86_64-unknown-linux-gnu",
+            "script": "build/main.mjs",
+            "assets": ["app.tar.gz"],
+            "attest_asset": ""
+        });
+        let manifest = json!({
+            "schema_version": 1,
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "Notes",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": ".python-version",
+            "sbom_asset": "",
+            "builds": [build]
+        });
+        assert_eq!(parse_release_build_manifest(&manifest, &contract).unwrap().builds.len(), 1);
+        let mut duplicate = manifest.clone();
+        duplicate["builds"] = json!([
+            {"id": "linux", "runner_profile": "linux-standard", "target": "x", "script": "a.mjs", "assets": ["a.zip"], "attest_asset": ""},
+            {"id": "windows", "runner_profile": "windows-build", "target": "y", "script": "b.mjs", "assets": ["a.zip"], "attest_asset": ""}
+        ]);
+        assert!(parse_release_build_manifest(&duplicate, &contract).is_err());
+        let mut sbom = manifest.clone();
+        sbom["sbom_asset"] = json!("app.tar.gz");
+        assert!(parse_release_build_manifest(&sbom, &contract).is_err());
+        let mut empty_license = manifest;
+        empty_license["license_expression"] = json!("");
+        assert!(parse_release_build_manifest(&empty_license, &contract).is_err());
+    }
+
+    #[test]
+    fn follow_pin_values_are_format_checked() {
+        assert_eq!(pin_format("pins.json").unwrap(), "json");
+        assert_eq!(pin_format("pins.toml").unwrap(), "toml");
+        assert_eq!(pin_format("pins.yaml").unwrap_err().code, 65);
+        assert!(is_pin_value_of("commit", &json!("a".repeat(40))));
+        assert!(!is_pin_value_of("commit", &json!("A".repeat(40))));
+        assert!(!is_pin_value_of("commit", &json!("main")));
+        assert!(is_pin_value_of("version", &json!("1.2.3")));
+        assert!(is_pin_value_of("version", &json!("1.2.3-beta.1+build")));
+        for invalid in ["1.2", "01.2.3", "v1.2.3", ""] {
+            assert!(!is_pin_value_of("version", &json!(invalid)), "{invalid}");
+        }
+        assert!(!is_pin_value_of("version", &json!(1)));
+    }
+
+    #[test]
+    fn build_matrix_resolves_the_runner_and_rejects_non_sandbox_profiles() {
+        use crate::runner_policy_gate::{RunnerPolicy, RunnerProfile};
+        let contract = json!({});
+        let manifest = json!({
+            "schema_version": 1,
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "Notes",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": ".python-version",
+            "sbom_asset": "",
+            "builds": [{
+                "id": "linux",
+                "runner_profile": "linux-standard",
+                "target": "x86_64-unknown-linux-gnu",
+                "script": "build/main.mjs",
+                "assets": ["app.tar.gz"],
+                "attest_asset": "app.tar.gz"
+            }]
+        });
+        let parsed = parse_release_build_manifest(&manifest, &contract).unwrap();
+        let profile = |trust_domain: &str| RunnerProfile {
+            enabled: true,
+            backend: "github".to_string(),
+            trust_domain: trust_domain.to_string(),
+            labels: vec!["ubuntu-24.04".to_string()],
+            fallback_profiles: Vec::new(),
+        };
+        let policy = RunnerPolicy {
+            schema_version: 1,
+            profiles: std::collections::BTreeMap::from([(
+                "linux-standard".to_string(),
+                profile("sandbox"),
+            )]),
+        };
+        let matrix = resolve_release_build_matrix(&parsed, &policy, &contract).unwrap();
+        assert_eq!(matrix[0]["runner_profile"], "linux-standard");
+        assert_eq!(matrix[0]["runner_labels_json"], "[\"ubuntu-24.04\"]");
+        assert_eq!(matrix[0]["setup_rust"], true);
+        assert_eq!(matrix[0]["attest_asset"], "app.tar.gz");
+        let rejected = RunnerPolicy {
+            schema_version: 1,
+            profiles: std::collections::BTreeMap::from([(
+                "linux-standard".to_string(),
+                profile("target"),
+            )]),
+        };
+        assert_eq!(
+            resolve_release_build_matrix(&parsed, &rejected, &contract)
+                .unwrap_err()
+                .code,
+            77
+        );
+    }
+
+    #[test]
+    fn release_products_are_discovered_and_follow_pins_must_be_published() {
+        use crate::github::GithubError;
+        use base64::Engine;
+        use std::collections::BTreeMap;
+        struct Reader(BTreeMap<String, Value>);
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let repository = "fongap-labs/source";
+        let sha = "a".repeat(40);
+        let manifest = json!({
+            "schema_version": 1,
+            "root": "app",
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "Notes",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": ".python-version",
+            "sbom_asset": "",
+            "builds": [{"id": "linux", "runner_profile": "linux-standard", "target": "x", "script": "a.mjs", "assets": ["a.tar.gz"], "attest_asset": ""}]
+        });
+        let contents = |value: &Value| json!({"encoding": "base64", "content": base64::engine::general_purpose::STANDARD.encode(value.to_string())});
+        let reader = Reader(BTreeMap::from([
+            (
+                format!("repos/{repository}/contents/projects?ref={sha}"),
+                json!([{"name": "alpha", "type": "dir", "size": 0}]),
+            ),
+            (
+                format!("repos/{repository}/contents/projects/alpha?ref={sha}"),
+                json!([{"name": "release.manifest.json", "type": "file", "size": 10}, {"name": "follows.json", "type": "file", "size": 10}]),
+            ),
+            (
+                format!("repos/{repository}/contents/projects/alpha/release.manifest.json?ref={sha}"),
+                contents(&manifest),
+            ),
+            (
+                format!("repos/{repository}/contents/projects/alpha/follows.json?ref={sha}"),
+                contents(&json!({
+                    "upstream": {"repository": "fongap-labs/delta", "release_key": "delta"},
+                    "pins": [{"path": "package.json", "key": "/version", "value": "version"}]
+                })),
+            ),
+            (
+                format!("repos/{repository}/contents/.github?ref={sha}"),
+                json!([]),
+            ),
+            (
+                format!("repos/{repository}/contents/package.json?ref={sha}"),
+                contents(&json!({"version": "1.2.3"})),
+            ),
+        ]));
+        let request = ReleaseBuildRequest {
+            request_id: "release:1".to_string(),
+            source_repository: repository.to_string(),
+            source_sha: sha.clone(),
+            requested_version: "1.2.3".to_string(),
+            source_branch: None,
+            branch: "main".to_string(),
+            product: None,
+            release_notes: None,
+        };
+        let resolved = resolve_release_build_product(&reader, &request, &json!({})).unwrap();
+        assert_eq!(resolved.product, "alpha");
+        assert_eq!(resolved.manifest_path, "projects/alpha/release.manifest.json");
+        assert!(resolved.follows_text.is_some());
+        let follows = resolved.follows_text.unwrap();
+        let policy = json!({"fongap-labs/delta": ["release-target"]});
+        assert_eq!(
+            verify_follow_pins(&reader, repository, &sha, &follows, &policy)
+                .unwrap_err()
+                .code,
+            65
         );
     }
 
