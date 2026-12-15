@@ -925,6 +925,58 @@ pub fn run_transfer_cleanup(
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferExecutionEnvironment {
+    pub stage: String,
+    pub repository: String,
+    pub control_repository: String,
+    pub head_sha: String,
+    pub pr_number: u64,
+    pub snapshot: String,
+    pub promotion_path: String,
+    pub staging_ref: String,
+    pub is_confirmed: bool,
+    pub run_id: u64,
+}
+
+pub fn parse_transfer_execution_environment(
+    stage: &str,
+    values: &std::collections::BTreeMap<String, String>,
+    stable_branch: &str,
+) -> PolicyResult<TransferExecutionEnvironment> {
+    let value = |key: &str| values.get(key).cloned().unwrap_or_default();
+    let repository = value("REPOSITORY");
+    let control_repository = value("GITHUB_REPOSITORY");
+    let pr_number = value("PR_NUMBER").parse::<u64>().unwrap_or(0);
+    let run_id = value("GITHUB_RUN_ID").parse::<u64>().unwrap_or(0);
+    let is_confirmed = value("OPERATOR_CONFIRMED") == "true";
+    if !matches!(stage, "prepare" | "execute" | "cleanup")
+        || control_repository != "fongap-labs/action-worker"
+        || value("GITHUB_REF") != format!("refs/heads/{stable_branch}")
+        || value("GITHUB_EVENT_NAME") != "workflow_dispatch"
+        || value("OPERATION") != "transfer"
+        || (stage != "prepare" && !is_confirmed)
+        || pr_number < 1
+    {
+        return Err(PolicyError::new(
+            "Transfer execution requires a fresh trusted manual workflow.",
+            75,
+        ));
+    }
+    Ok(TransferExecutionEnvironment {
+        stage: stage.to_string(),
+        repository,
+        control_repository,
+        head_sha: value("SOURCE_SHA"),
+        pr_number,
+        snapshot: value("TRANSFER_SNAPSHOT"),
+        promotion_path: value("PROMOTION_PATH").trim().to_string(),
+        staging_ref: value("TRANSFER_STAGING_REF"),
+        is_confirmed,
+        run_id,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1070,6 +1122,36 @@ mod tests {
         assert_eq!(resolve_transfer_pr_number(&reader, repository, 7, &policy).unwrap(), 7);
         assert!(resolve_transfer_pr_number(&reader, repository, 8, &policy).is_err());
         assert!(resolve_transfer_pr_number(&reader, "invalid", 0, &policy).is_err());
+    }
+
+    #[test]
+    fn execution_requires_a_trusted_manual_dispatch() {
+        let values = std::collections::BTreeMap::from([
+            ("REPOSITORY".to_string(), "fongap-labs/example".to_string()),
+            ("GITHUB_REPOSITORY".to_string(), "fongap-labs/action-worker".to_string()),
+            ("GITHUB_REF".to_string(), "refs/heads/main".to_string()),
+            ("GITHUB_EVENT_NAME".to_string(), "workflow_dispatch".to_string()),
+            ("OPERATION".to_string(), "transfer".to_string()),
+            ("PR_NUMBER".to_string(), "7".to_string()),
+            ("GITHUB_RUN_ID".to_string(), "42".to_string()),
+        ]);
+        assert!(parse_transfer_execution_environment("prepare", &values, "main").is_ok());
+        assert!(parse_transfer_execution_environment("execute", &values, "main").is_err());
+        let mut confirmed = values.clone();
+        confirmed.insert("OPERATOR_CONFIRMED".to_string(), "true".to_string());
+        assert!(parse_transfer_execution_environment("execute", &confirmed, "main").is_ok());
+        for (key, value) in [
+            ("GITHUB_REPOSITORY", "other/repo"),
+            ("GITHUB_REF", "refs/heads/dev"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            ("OPERATION", "merge"),
+            ("PR_NUMBER", "0"),
+        ] {
+            let mut invalid = confirmed.clone();
+            invalid.insert(key.to_string(), value.to_string());
+            assert!(parse_transfer_execution_environment("execute", &invalid, "main").is_err(), "{key}");
+        }
+        assert!(parse_transfer_execution_environment("other", &confirmed, "main").is_err());
     }
 
     #[test]
