@@ -362,9 +362,9 @@ mod tests {
             contexts.insert(
                 role.to_string(),
                 [
-                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
-                    ("pr_governance".to_string(), format!("{role} PR Governance")),
-                    ("merge_validation".to_string(), format!("{role} validate-merge")),
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
                 ]
                 .into_iter()
                 .collect(),
@@ -388,6 +388,110 @@ mod tests {
             &authority
         )
         .unwrap());
+    }
+
+    #[test]
+    fn a_verified_success_is_reused_but_an_unrelated_run_is_not() {
+        use crate::status::{parse_status_signing_keys, CommitStatus, Migration};
+        use base64::Engine;
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &serde_json::json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        let authority = StatusAuthority::new(
+            Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            keyring,
+        );
+        let target = "fongap-labs/delta";
+        let sha = "a".repeat(40);
+        let controller = "b".repeat(40);
+        let now = "2026-01-01T00:00:00Z";
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/1234";
+        let description = authority
+            .sign(
+                &CommitStatus {
+                    repository: target.to_string(),
+                    sha: sha.clone(),
+                    state: "success".to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: "Central CI passed".to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        let response = serde_json::json!({"statuses": [{
+            "context": "CI Evidence",
+            "state": "success",
+            "description": description,
+            "target_url": target_url,
+            "created_at": now,
+            "updated_at": now
+        }]});
+        struct RunReader(&'static str, &'static str);
+        impl GithubRead for RunReader {
+            fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+                Ok(serde_json::json!({
+                    "id": 1234,
+                    "run_attempt": 1,
+                    "repository": {"full_name": "fongap-labs/action-worker"},
+                    "path": self.0,
+                    "event": "repository_dispatch",
+                    "head_branch": "main",
+                    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "run_started_at": self.1,
+                    "updated_at": self.1
+                }))
+            }
+        }
+        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::from([(
+                "ci_evidence".to_string(),
+                vec![".github/workflows/central-ci-dispatch.yml".to_string()],
+            )]),
+        };
+        let decide = |path: &'static str| {
+            should_run_main_ref_ci(
+                &response,
+                &RunReader(path, now),
+                "fongap-labs/action-worker",
+                target,
+                &sha,
+                &controller,
+                0,
+                false,
+                &contract,
+                &policy,
+                &authority,
+            )
+            .unwrap()
+        };
+        assert!(!decide(".github/workflows/central-ci-dispatch.yml"));
+        assert!(decide(".github/workflows/handle-task-dispatch.yml"));
     }
 
     #[test]
@@ -416,9 +520,9 @@ mod tests {
             contexts.insert(
                 role.to_string(),
                 [
-                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
-                    ("pr_governance".to_string(), format!("{role} PR Governance")),
-                    ("merge_validation".to_string(), format!("{role} validate-merge")),
+                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
+                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
+                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
                 ]
                 .into_iter()
                 .collect(),
