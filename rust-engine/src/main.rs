@@ -95,7 +95,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--role <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> | audit-branch-drift | isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | resolve-dev-settings | validate-repository-variables | verify-next-governance | verify-dev-governance | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [main|dev|next] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--role <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> | audit-branch-drift | isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | validate-release-build-request [runner-policy] | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | resolve-dev-settings | validate-repository-variables | verify-next-governance | verify-dev-governance | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [main|dev|next] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -3717,6 +3717,244 @@ fn publish_main_write_status(
     Ok(())
 }
 
+fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
+    let branch_policy = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch role policy is unavailable.",
+    )?;
+    let request_value: Value = serde_json::from_str(
+        &std::env::var("RELEASE_BUILD_REQUEST_JSON").unwrap_or_default(),
+    )
+    .map_err(|_| PolicyError::new("Release build request must be valid JSON.", 64))?;
+    let request = aw_engine::release::parse_release_build_request(&request_value, &branch_policy)?;
+    let (_, repository_policy) = repository_grants()?;
+    let token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
+    if token.is_empty() {
+        return Err(PolicyError::new("AW_CONTROL_TOKEN is required.", 77));
+    }
+    aw_engine::policy::validate_repository_capability(
+        &request.source_repository,
+        &repository_policy,
+        "release-source",
+    )?;
+    let client = GithubClient::from_env(&token);
+    let metadata = client
+        .get(&format!("repos/{}", request.source_repository))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let default_branch = metadata.get("default_branch").and_then(Value::as_str).unwrap_or("");
+    aw_engine::policy::assert_stable_publication_branch(&branch_policy, default_branch)?;
+    let names = aw_engine::policy::branch_names(&branch_policy)?;
+    let branch = request.branch.clone();
+    let role = names.role_of(&branch).map(str::to_string);
+    aw_engine::policy::assert_branch_release_version(
+        &branch_policy,
+        &branch,
+        &request.requested_version,
+        matches!(role.as_deref(), Some("development" | "beta")),
+    )?;
+    if !matches!(role.as_deref(), Some("stable" | "beta")) {
+        return Err(PolicyError::new(
+            "Release builds must use the stable or beta branch.",
+            65,
+        ));
+    }
+    let is_beta = role.as_deref() == Some("beta");
+    let private = metadata.get("private").and_then(Value::as_bool);
+    let stable_ref = format!("refs/heads/{}", names.stable);
+    if is_beta
+        && (std::env::var("GITHUB_EVENT_NAME").as_deref() != Ok("workflow_dispatch")
+            || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
+            || private.is_none())
+    {
+        return Err(PolicyError::new(
+            "Beta build requires trusted manual control and known source visibility.",
+            75,
+        ));
+    }
+    let commit = client
+        .get(&format!(
+            "repos/{}/commits/{branch}",
+            request.source_repository
+        ))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let default_sha = commit.get("sha").and_then(Value::as_str).unwrap_or("");
+    if request.source_sha != default_sha {
+        return Err(PolicyError::new(
+            format!(
+                "Release build source must be the current selected branch HEAD: expected={default_sha} actual={}.",
+                request.source_sha
+            ),
+            65,
+        ));
+    }
+    let contract_value = read_policy_file(
+        "policies/gate-contract.json",
+        "Gate contract is unavailable or malformed.",
+    )?;
+    let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
+    let release_contract = read_policy_file(
+        "contracts/release-build.json",
+        "Release build contract is unavailable.",
+    )?;
+    let product = aw_engine::release::resolve_release_build_product(
+        &client,
+        &request,
+        &release_contract,
+    )?;
+    aw_engine::policy::validate_repository_capability(
+        &product.manifest.target_repository,
+        &repository_policy,
+        "release-target",
+    )?;
+    let runner_path = args
+        .first()
+        .map(String::as_str)
+        .unwrap_or("policies/runner.json");
+    let runner_value = read_policy_file(runner_path, "Runner policy is unavailable.")?;
+    let runner_policy = aw_engine::runner_policy_gate::parse_runner_policy(&runner_value)
+        .map_err(|error| PolicyError::new(error, 65))?;
+    let matrix = aw_engine::release::resolve_release_build_matrix(
+        &product.manifest,
+        &runner_policy,
+        &release_contract,
+    )?;
+    let authority = StatusAuthority::from_env()?;
+    let control = match std::env::var("GITHUB_REPOSITORY") {
+        Ok(value) if !value.is_empty() => value,
+        _ => aw_engine::ci_evidence::DEFAULT_CONTROL_REPOSITORY.to_string(),
+    };
+    if is_beta {
+        if product
+            .manifest
+            .builds
+            .iter()
+            .any(|build| build.attest_asset.is_empty())
+        {
+            return Err(PolicyError::new(
+                "Beta builds require attestation for every build.",
+                66,
+            ));
+        }
+        aw_engine::beta::verify_current_beta_source(
+            &client,
+            &request.source_repository,
+            &request.source_sha,
+            &control,
+            None,
+            true,
+            &branch,
+            &contract,
+            &branch_policy,
+            &authority,
+        )?;
+    } else {
+        let workflow_paths = contract
+            .trusted_workflows
+            .get("ci_evidence")
+            .cloned()
+            .unwrap_or_default();
+        let options = aw_engine::ci_evidence::VerifiedCiEvidenceOptions {
+            control_repository: &control,
+            target_repository: &request.source_repository,
+            target_sha: &request.source_sha,
+            workflow_paths: &workflow_paths,
+            status_attempts: 120,
+            retry_delay_ms: 10_000,
+            ..Default::default()
+        };
+        aw_engine::ci_evidence::require_verified_ci_evidence(
+            &client,
+            &request.source_repository,
+            &request.source_sha,
+            &options,
+            &contract,
+            &branch_policy,
+            &authority,
+            &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
+        )?;
+    }
+    if let Some(follows) = &product.follows_text {
+        aw_engine::release::verify_follow_pins(
+            &client,
+            &request.source_repository,
+            &request.source_sha,
+            follows,
+            &repository_policy,
+        )?;
+    }
+    let version = aw_engine::release::normalize_release_version(&request.requested_version)?;
+    let artifact_name = aw_engine::policy::branch_release_artifact_name(
+        &branch_policy,
+        &branch,
+        &product.manifest.artifact_name,
+    )?;
+    let beta_policy = read_policy_file(
+        "policies/beta-release-targets.json",
+        "Beta release policy is unavailable.",
+    )?;
+    let beta_authorized = is_beta
+        && aw_engine::beta::beta_release_enabled(
+            &beta_policy,
+            &request.source_repository,
+            &repository_policy,
+            &control,
+            &product.manifest.target_repository,
+        )?;
+    if is_beta && private == Some(true) && !beta_authorized {
+        return Err(PolicyError::new(
+            "Private Beta build requires an authorized release target.",
+            77,
+        ));
+    }
+    append_github_output(&[
+        format!("source_repository={}", request.source_repository),
+        format!("source_sha={}", request.source_sha),
+        format!("source_branch={branch}"),
+        format!("source_role={}", role.as_deref().unwrap_or("unmanaged")),
+        format!("beta_release_enabled={beta_authorized}"),
+        format!("product={}", product.product),
+        format!("manifest_path={}", product.manifest_path),
+        format!("product_root={}", product.product_root),
+        format!("version={version}"),
+        format!("artifact_name={artifact_name}"),
+        format!("target_repository={}", product.manifest.target_repository),
+        format!("node_version_file={}", product.manifest.node_version_file),
+        format!("python_version_file={}", product.manifest.python_version_file),
+        format!("sbom_asset={}", product.manifest.sbom_asset),
+        format!("matrix={}", json!({"include": matrix})),
+    ])
+    .map_err(|error| PolicyError::new(error, 65))?;
+    let notes = request.release_notes.clone().unwrap_or_default();
+    if notes.contains('\n') {
+        let mut lines = vec!["release_notes<<RELEASE_NOTES_EOF".to_string()];
+        lines.extend(notes.split('\n').map(str::to_string));
+        lines.push("RELEASE_NOTES_EOF".to_string());
+        append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))?;
+    } else {
+        append_github_output(&[format!("release_notes={notes}")])
+            .map_err(|error| PolicyError::new(error, 65))?;
+    }
+    println!(
+        "{}",
+        json!({
+            "source_repository": request.source_repository,
+            "source_sha": request.source_sha,
+            "product": product.product,
+            "manifest_path": product.manifest_path,
+            "product_root": product.product_root,
+            "version": version,
+            "artifact_name": artifact_name,
+            "source_branch": branch,
+            "target_repository": product.manifest.target_repository,
+            "node_version_file": product.manifest.node_version_file,
+            "python_version_file": product.manifest.python_version_file,
+            "sbom_asset": product.manifest.sbom_asset,
+            "builds": matrix.iter().map(|item| item.get("id").cloned().unwrap_or(Value::Null)).collect::<Vec<Value>>()
+        })
+    );
+    Ok(())
+}
+
 fn main_write_guard_command() -> PolicyResult<()> {
     let request = aw_engine::main_write::parse_main_write_request(&json!({
         "schema_version": "1",
@@ -4403,6 +4641,9 @@ fn run() -> ExitCode {
         }
         [command] if command == "audit-branch-drift" => policy_exit(audit_branch_drift_command()),
         [command] if command == "main-write-guard" => policy_exit(main_write_guard_command()),
+        [command, args @ ..] if command == "validate-release-build-request" => {
+            policy_exit(validate_release_build_request_command(args))
+        }
         [command, args @ ..] if command == "validate-task-source" => {
             policy_exit(validate_task_source_command(args))
         }

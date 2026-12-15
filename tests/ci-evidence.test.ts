@@ -526,7 +526,7 @@ test("release validation supplies the status signing keyring for evidence verifi
   );
   assert.ok(block, "release validation job exists");
   assert.match(block[1]!, /AW_STATUS_KEYRING: \$\{\{ secrets\.AW_STATUS_KEYRING \}\}/);
-  assert.match(block[1]!, /run: node scripts\/validate-release-build-request\.ts/);
+  assert.match(block[1]!, /aw-engine" validate-release-build-request/);
 });
 
 test("one main-write verification pass reads a completed PR dispatcher run only once", async () => {

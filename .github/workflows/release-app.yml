@@ -213,7 +213,8 @@ jobs:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           RELEASE_BUILD_REQUEST_JSON: ${{ steps.ingress.outputs.request_json }}
-        run: node scripts/validate-release-build-request.ts policies/runner.json
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-release-build-request policies/runner.json
 
   build:
     name: Build release / ${{ matrix.id }}

@@ -8,6 +8,61 @@ use crate::github::GithubRead;
 use crate::policy::{branch_names, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
+pub fn beta_release_mode(policy: &Value) -> PolicyResult<&'static str> {
+    let object = policy
+        .as_object()
+        .filter(|object| {
+            object.get("schema_version").and_then(Value::as_i64) == Some(1)
+                && object.len() == 2
+        })
+        .ok_or_else(|| PolicyError::new("Invalid Beta release activation policy.", 65))?;
+    match object.get("mode").and_then(Value::as_str) {
+        Some("closed") => Ok("closed"),
+        Some("prepare") => Ok("prepare"),
+        Some("automatic") => Ok("automatic"),
+        _ => Err(PolicyError::new(
+            "Invalid Beta release activation policy.",
+            65,
+        )),
+    }
+}
+
+/// Derive source and target eligibility from existing central grants.
+pub fn beta_release_candidate(
+    repository: &str,
+    repository_policy: &Value,
+    control_repository: &str,
+) -> bool {
+    let managed = repository
+        .strip_prefix("fongap-labs/")
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+        });
+    managed
+        && repository != control_repository
+        && crate::policy::has_repository_capability(repository_policy, repository, "pr")
+        && crate::policy::has_repository_capability(repository_policy, repository, "release-source")
+        && crate::policy::has_repository_capability(repository_policy, repository, "release-target")
+}
+
+pub fn beta_release_enabled(
+    policy: &Value,
+    repository: &str,
+    repository_policy: &Value,
+    control_repository: &str,
+    target_repository: &str,
+) -> PolicyResult<bool> {
+    Ok(beta_release_mode(policy)? == "automatic"
+        && repository.starts_with("fongap-labs/")
+        && repository != control_repository
+        && crate::policy::has_repository_capability(repository_policy, repository, "pr")
+        && crate::policy::has_repository_capability(repository_policy, repository, "release-source")
+        && beta_release_candidate(target_repository, repository_policy, control_repository))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn verify_current_beta_source(
     reader: &dyn GithubRead,
