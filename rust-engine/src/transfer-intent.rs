@@ -431,6 +431,182 @@ pub fn verify_staged_transfer_proof(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StagedTransferCleanupResult {
+    Deleted,
+    AlreadyAbsent,
+    NotMerged,
+    ScopeMismatch,
+    HeadChanged,
+    OpenPullReference,
+    WriteUnavailable,
+}
+
+fn optional(
+    reader: &dyn crate::github::GithubRead,
+    path: &str,
+) -> PolicyResult<Option<Value>> {
+    match reader.get(path) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_missing() => Ok(None),
+        Err(error) => Err(PolicyError::new(error.message, 75)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cleanup_merged_staged_transfer_ref(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    reference: &str,
+    target_branch: &str,
+    original_pr_number: u64,
+    original_head_sha: &str,
+    run_id: u64,
+    run_url: &str,
+    delete_ref: Option<&dyn Fn(&str, &str, &str) -> PolicyResult<()>>,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+) -> PolicyResult<StagedTransferCleanupResult> {
+    let names = crate::policy::branch_names(branch_policy)?;
+    if !crate::is_repository_name(repository)
+        || pr_number < 1
+        || !is_sha(head_sha)
+        || !matches!(names.role_of(target_branch), Some("stable" | "development"))
+        || original_pr_number < 1
+        || original_pr_number == pr_number
+        || !is_sha(original_head_sha)
+        || run_id < 1
+    {
+        return Err(PolicyError::new(
+            "Invalid staged transfer cleanup scope.",
+            65,
+        ));
+    }
+    let prefix = format!("repos/{repository}");
+    let pull = reader
+        .get(&format!("{prefix}/pulls/{pr_number}"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let merge_sha = pull
+        .get("merge_commit_sha")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !pull.is_object()
+        || pull.get("number").and_then(Value::as_f64) != Some(pr_number as f64)
+        || text(&pull, "state") != "closed"
+        || pull.get("merged").and_then(Value::as_bool) != Some(true)
+        || text(&pull, "merged_at").is_empty()
+        || !is_sha(merge_sha)
+    {
+        return Ok(StagedTransferCleanupResult::NotMerged);
+    }
+    let head = pull.get("head").unwrap_or(&Value::Null);
+    let base = pull.get("base").unwrap_or(&Value::Null);
+    if !crate::pr_preflight::is_staged_transfer_direction(&pull, repository, branch_policy)
+        || text(head, "ref") != reference
+        || text(head, "sha") != head_sha
+        || text(base, "ref") != target_branch
+    {
+        return Ok(StagedTransferCleanupResult::ScopeMismatch);
+    }
+    let commit = reader
+        .get(&format!("{prefix}/git/commits/{head_sha}"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let intent = intent_from_stage_commit(&commit)?;
+    if intent.repository != repository
+        || intent.target_branch != target_branch
+        || intent.pr_number != original_pr_number
+        || intent.source_sha != original_head_sha
+        || transfer_stage_ref(&intent, run_id, branch_policy)? != reference
+    {
+        return Ok(StagedTransferCleanupResult::ScopeMismatch);
+    }
+    verify_stage_commit(&intent, head_sha, &commit)?;
+    verify_intent_objects(reader, &intent)?;
+    let statuses = reader
+        .get(&format!("{prefix}/commits/{head_sha}/status"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let proof = authority.latest_attested(
+        &statuses,
+        &crate::status::Subject {
+            repository: repository.to_string(),
+            sha: head_sha.to_string(),
+            context: TRANSFER_PREPARATION_CONTEXT.to_string(),
+        },
+        None,
+    );
+    let created_at = proof
+        .as_ref()
+        .and_then(|proof| proof.get("created_at"))
+        .and_then(Value::as_str)
+        .and_then(crate::status::parse_timestamp);
+    let valid = proof.as_ref().is_some_and(|proof| {
+        proof.get("state").and_then(Value::as_str) == Some("success")
+            && crate::status::StatusAuthority::original_status_description(proof)
+                == transfer_intent_description(&intent, branch_policy).unwrap_or_default()
+            && proof.get("target_url").and_then(Value::as_str) == Some(run_url)
+            && crate::status::StatusAuthority::run_attempt(proof) == Some(1)
+            && created_at.is_some()
+    });
+    if !valid {
+        return Err(PolicyError::new(
+            "Merged staging ref lacks the current signed preparation proof.",
+            75,
+        ));
+    }
+    let ref_path = format!("{prefix}/git/ref/heads/{reference}");
+    let Some(current) = optional(reader, &ref_path)? else {
+        return Ok(StagedTransferCleanupResult::AlreadyAbsent);
+    };
+    if text(&current, "ref") != format!("refs/heads/{reference}")
+        || current
+            .get("object")
+            .and_then(|object| object.get("sha"))
+            .and_then(Value::as_str)
+            != Some(head_sha)
+    {
+        return Ok(StagedTransferCleanupResult::HeadChanged);
+    }
+    for page in 1..=10 {
+        let pulls = reader
+            .get(&format!(
+                "repos/{repository}/pulls?state=open&per_page=100&page={page}"
+            ))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let pulls = pulls.as_array().ok_or_else(|| {
+            PolicyError::new("Open pull request references could not be verified.", 75)
+        })?;
+        for pull in pulls {
+            let head = pull.get("head").filter(|value| value.is_object());
+            let base = pull.get("base").filter(|value| value.is_object());
+            let (Some(head), Some(base)) = (head, base) else {
+                return Err(PolicyError::new(
+                    "Open pull request references could not be verified.",
+                    75,
+                ));
+            };
+            if text(head, "ref") == reference || text(base, "ref") == reference {
+                return Ok(StagedTransferCleanupResult::OpenPullReference);
+            }
+        }
+        if pulls.len() < 100 {
+            break;
+        }
+        if page == 10 {
+            return Err(PolicyError::new(
+                "Open pull request reference scan exceeded its bound.",
+                75,
+            ));
+        }
+    }
+    let Some(delete_ref) = delete_ref else {
+        return Ok(StagedTransferCleanupResult::WriteUnavailable);
+    };
+    delete_ref(repository, reference, head_sha)?;
+    Ok(StagedTransferCleanupResult::Deleted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
