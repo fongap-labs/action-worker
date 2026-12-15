@@ -108,6 +108,8 @@ pub mod incidents;
 pub mod provenance;
 #[path = "clean-root.rs"]
 pub mod clean_root;
+#[path = "transfer.rs"]
+pub mod transfer;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
