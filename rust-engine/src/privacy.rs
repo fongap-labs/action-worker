@@ -961,15 +961,8 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
     let findings: usize = scanner.counts.values().sum();
     println!(
-        "{}",
-        serde_json::json!({
-            "schema_version": 1,
-            "files_scanned": scanner.checked_files,
-            "archives_scanned": scanner.archives,
-            "opaque_unverified": scanner.opaque_files,
-            "expanded_bytes": scanner.expanded_bytes,
-            "privacy_findings": findings
-        })
+        "{{\"schema_version\": 1, \"files_scanned\": {}, \"archives_scanned\": {}, \"opaque_unverified\": {}, \"expanded_bytes\": {}, \"privacy_findings\": {findings}}}",
+        scanner.checked_files, scanner.archives, scanner.opaque_files, scanner.expanded_bytes
     );
     println!(
         "Release privacy scan summary files={} archives={} expanded_bytes={} opaque={} findings={findings}",
@@ -1088,6 +1081,44 @@ mod tests {
         assert!(scanner
             .inspect_plain("bundle.zip", &mut archive, "3", "other", &[])
             .is_err());
+    }
+
+    #[test]
+    fn tar_and_zip_members_are_scanned_recursively() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-privacy-archive-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut builder = tar::Builder::new(Vec::new());
+        let content = b"contact nested@example.test\n";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "private-name/module.txt", &content[..])
+            .unwrap();
+        std::fs::write(directory.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(directory.join("bundle.zip")).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("nested/home.txt", options).unwrap();
+        writer.write_all(b"home /home/runner/work\n").unwrap();
+        writer.finish().unwrap();
+        let policy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../policies/security.json");
+        let scanner = scan_directory(&directory, &policy, false, false, false).unwrap();
+        assert_eq!(scanner.archives, 2);
+        assert!(scanner.counts.get("privacy-email-address").copied().unwrap_or(0) >= 1);
+        assert!(scanner.counts.get("privacy-unix-home-path").copied().unwrap_or(0) >= 1);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
