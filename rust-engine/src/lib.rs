@@ -112,6 +112,8 @@ pub mod clean_root;
 pub mod transfer;
 #[path = "transfer-intent.rs"]
 pub mod transfer_intent;
+#[path = "main-write.rs"]
+pub mod main_write;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
