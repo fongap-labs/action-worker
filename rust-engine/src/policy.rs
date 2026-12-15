@@ -482,6 +482,51 @@ pub fn assert_branch_release_version(
     ))
 }
 
+/// Validate the actual Git tag, not just the manifest's claimed version or channel.
+pub fn assert_branch_release_tag(
+    branch_policy: &Value,
+    branch: &str,
+    release_key: &str,
+    version: &str,
+    is_prerelease: bool,
+    tag: &str,
+) -> PolicyResult<()> {
+    assert_branch_release_version(branch_policy, branch, version, is_prerelease)?;
+    let names = branch_names(branch_policy)?;
+    let role = names.role_of(branch);
+    let key_ok = !release_key.is_empty()
+        && release_key.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        });
+    let channel_ok = if role == Some("beta") {
+        let (base, prerelease) = version.split_once("-beta.").unwrap_or(("", ""));
+        let parts: Vec<&str> = base.split('.').collect();
+        (3..=4).contains(&parts.len())
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            && !prerelease.is_empty()
+            && !prerelease.starts_with('0')
+            && prerelease.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        let parts: Vec<&str> = version.split('.').collect();
+        (3..=4).contains(&parts.len())
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if !key_ok || tag != format!("{release_key}-v{version}") || !channel_ok {
+        return Err(PolicyError::new(
+            "Release tag does not match the verified branch and version.",
+            65,
+        ));
+    }
+    Ok(())
+}
+
 pub fn scoped_release_repositories(
     policy: &Value,
     control_repository: &str,
@@ -792,6 +837,17 @@ mod tests {
         let mut bad = contract();
         bad["branch_status_contexts"]["beta"]["merge_validation"] = json!("validate-merge");
         assert!(resolve_branch_policy_output(&branch_policy(), &bad, None).is_err());
+    }
+
+    #[test]
+    fn release_tags_bind_the_branch_key_and_version() {
+        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "example-v1.2.3").is_ok());
+        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3-beta.1", true, "example-v1.2.3-beta.1").is_ok());
+        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "other-v1.2.3").is_err());
+        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3-beta.1", true, "example-v1.2.3-beta.1").is_err());
+        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3", false, "example-v1.2.3").is_err());
+        assert!(assert_branch_release_tag(&policy, "main", "Example", "1.2.3", false, "Example-v1.2.3").is_err());
     }
 
     #[test]
