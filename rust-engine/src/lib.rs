@@ -100,6 +100,8 @@ pub mod failure;
 pub mod failure_budget;
 #[path = "ci-decision.rs"]
 pub mod ci_decision;
+#[path = "branch-ci.rs"]
+pub mod branch_ci;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
