@@ -13,6 +13,19 @@ import {
 } from "../scripts/github-api.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 
+test("rate limits and permission failures keep distinct retryable exit codes", () => {
+  assert.equal(
+    new GithubHttpError(403, undefined, { kind: "primary-rate-limit" }).exitCode,
+    75
+  );
+  assert.equal(
+    new GithubHttpError(429, undefined, { kind: "secondary-rate-limit" }).exitCode,
+    75
+  );
+  assert.equal(new GithubHttpError(403, undefined, { kind: "permission" }).exitCode, 77);
+  assert.equal(new GithubHttpError(404).exitCode, 65);
+});
+
 test("GitHub retries only transient HTTP failures", () => {
   assert.equal(isRetryableStatus(408), true);
   assert.equal(isRetryableStatus(429), true);

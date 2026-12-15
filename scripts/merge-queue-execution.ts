@@ -11,8 +11,8 @@ import { branchRoleOf } from "./branch-publication-policy.ts";
 const shaPattern = /^[0-9a-f]{40}$/;
 
 // Central queue CI needs one intake cycle plus a full run; GitHub's queue timeout is 30 minutes.
-export const queueValidationAttempts = 120;
-const queueValidationDelayMs = 15_000;
+export const queueValidationAttempts = 60;
+export const queueValidationDelayMs = 30_000;
 
 /** Starts central intake as soon as the queue ref exists; the schedule remains the fallback. */
 async function wakeQueueIntake(repository: string): Promise<void> {

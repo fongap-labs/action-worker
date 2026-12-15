@@ -100,7 +100,13 @@ export async function runCommand(
         return;
       }
       const detail = Buffer.concat(stderr).toString("utf8").trim();
-      finish(new CliError(detail || `${command} exited with status ${code ?? 1}.`, code ?? 1));
+      const transient =
+        /(?:HTTP\s+(?:408|429|5\d\d)\b|API rate limit exceeded|secondary rate limit|abuse detection|too many requests|could not resolve host|connection (?:reset|timed out))/i.test(
+          detail
+        );
+      finish(
+        new CliError(detail || `${command} exited with status ${code ?? 1}.`, transient ? 75 : (code ?? 1))
+      );
     });
 
     if (options.input !== undefined) {
