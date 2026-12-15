@@ -153,12 +153,8 @@
       "sha256": "ed0dcc7309383be16f579e718eb3f4c739fe5d430e25c1d033629671e72dd5bf"
     },
     {
-      "path": ".github/workflows/private-source-security.yml",
-      "sha256": "c86b6deaf1b61ae0aa536d28b733a73e4ae759881918a960000fa142e7cd49e5"
-    },
-    {
       "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "5acaf6d36cf2078e6aa73a1a390c677d9855f85610bff130234af9a63537d4ff"
+      "sha256": "8a9537c157496292a8913891cbe9f63922747f9dc62867bf522c65e00c24d172"
     }
   ],
   "privacy_patterns": [
