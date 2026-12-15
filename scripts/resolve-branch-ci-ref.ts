@@ -137,7 +137,9 @@ export async function resolveBranchCiRefFacts(
   const parent = getJsonArray(commit, "parents")[0];
   const parentSha = getJsonString(parent, "sha");
   const baseSha = shaPattern.test(parentSha) ? parentSha : requestedSha;
-  let shouldRun = true;
+  // Development evidence is only consumed with an explicit PR or merge-group scope. A branch
+  // push carries neither, so running it would only leave a pending status no verdict can clear.
+  let shouldRun = role !== "development";
   if (role === "stable") {
     shouldRun = (await runText("node", ["scripts/should-run-central-ci.ts", repository, requestedSha])) === "true";
   }
