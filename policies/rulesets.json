@@ -19,6 +19,11 @@
     }
   },
   "reserved_branch_rulesets": [],
+  "obsolete_rulesets": [
+    "Protect Main Branch",
+    "Protect Dev Branch",
+    "Protect Next Branch"
+  ],
   "rulesets": [
     {
       "name": "Protect Stable Branch",

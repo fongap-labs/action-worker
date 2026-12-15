@@ -387,6 +387,7 @@ pub fn managed_repository_rulesets(
     for rule in &mut scoped {
         if let Some(queued) = branch_queue(rule.branch_role.as_deref())? {
             rule.rules.push(queued);
+            relax_strict_checks_for_queue(&mut rule.rules);
         }
     }
     if !crate::branch_ci::is_dev_enabled(branch_policy, repository, grants)? || !is_dev_ready {
@@ -412,11 +413,23 @@ pub fn managed_repository_rulesets(
             rules.extend(active.rules.clone());
             if let Some(queue) = &queue {
                 rules.push(queue.clone());
+                relax_strict_checks_for_queue(&mut rules);
             }
             replacement.rules = rules;
             replacement
         })
         .collect())
+}
+
+fn relax_strict_checks_for_queue(rules: &mut [Value]) {
+    for rule in rules {
+        if rule.get("type").and_then(Value::as_str) != Some("required_status_checks") {
+            continue;
+        }
+        if let Some(parameters) = rule.get_mut("parameters").and_then(Value::as_object_mut) {
+            parameters.insert("strict_required_status_checks_policy".to_string(), Value::Bool(false));
+        }
+    }
 }
 
 fn rule_type(rule: &Value) -> &str {
@@ -510,7 +523,7 @@ pub fn protected_merge_ruleset(
         && methods.and_then(|items| items.first()).and_then(Value::as_str) == Some("squash")
         && pr.get("strict_required_status_checks_policy").is_none()
         && checks.get("strict_required_status_checks_policy").and_then(Value::as_bool)
-            == Some(true)
+            == Some(queue.is_none())
         && checks
             .get("required_status_checks")
             .and_then(Value::as_array)
@@ -777,6 +790,10 @@ mod tests {
         assert!(!protected_merge_ruleset(&with_update, "main", true, None, &contract, &policy).unwrap());
         let queue = json!({"type": "merge_queue", "parameters": {}});
         assert!(!protected_merge_ruleset(&ruleset, "main", true, Some(&queue), &contract, &policy).unwrap());
+        let mut queued_ruleset = ruleset.clone();
+        queued_ruleset["rules"].as_array_mut().unwrap().push(queue.clone());
+        queued_ruleset["rules"][4]["parameters"]["strict_required_status_checks_policy"] = json!(false);
+        assert!(protected_merge_ruleset(&queued_ruleset, "main", true, Some(&queue), &contract, &policy).unwrap());
         let dev = json!({
             "target": "branch",
             "enforcement": "active",

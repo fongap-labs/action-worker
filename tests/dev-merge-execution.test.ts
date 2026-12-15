@@ -146,15 +146,14 @@ test("automatic dev policy follows explicit repository capabilities", () => {
       true,
       repositoryPolicy
     );
-    assert.equal(
-      protectedMergeRuleset(
-        selected.find((rule) => rule.name === "Protect Development Branch"),
-        developmentBranch,
-        false,
-        devMergeQueueRule(policy, repository, repositoryPolicy)
-      ),
-      true
-    );
+    const queue = devMergeQueueRule(policy, repository, repositoryPolicy);
+    const selectedDev = selected.find((rule) => rule.name === "Protect Development Branch");
+    assert.ok(selectedDev);
+    assert.equal(protectedMergeRuleset(selectedDev, developmentBranch, false, queue), true);
+    const selectedCheck = (
+      selectedDev.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
+    ).find((rule) => rule.type === "required_status_checks");
+    assert.equal(selectedCheck?.parameters?.strict_required_status_checks_policy, queue === undefined);
     assert.equal(
       devMergePolicyEnabled(policy, repository, identity.controlRepository, repositoryPolicy),
       true
@@ -307,9 +306,14 @@ test("merge queue requires an explicit repository capability and retains native 
     repositoryPolicy
   );
   const dev = rules.find((rule) => rule.name === "Protect Development Branch");
+  assert.ok(dev);
   assert.ok(queue);
   assert.equal(protectedMergeRuleset(dev, developmentBranch, false, queue), true);
   assert.equal(protectedMergeRuleset(dev, developmentBranch), false);
+  const devCheck = (
+    dev.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
+  ).find((rule) => rule.type === "required_status_checks");
+  assert.equal(devCheck?.parameters?.strict_required_status_checks_policy, false);
   // The shared merge-queue capability also enrolls an enabled dev branch.
   assert.ok(devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy));
   assert.equal(

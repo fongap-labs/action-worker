@@ -176,10 +176,13 @@ export function hasProtectedStableGate(
   const include = value.conditions.ref_name.include;
   if (!Array.isArray(include) || !include.includes(`refs/heads/${stableBranch}`)) return false;
   if (!Array.isArray(value.rules)) return false;
+  const hasQueue = value.rules.some(
+    (rule) => isJsonRecord(rule) && rule.type === "merge_queue"
+  );
   return value.rules.some((rule) => {
     if (!isJsonRecord(rule) || rule.type !== "required_status_checks") return false;
     if (!isJsonRecord(rule.parameters)) return false;
-    if (rule.parameters.strict_required_status_checks_policy !== true) return false;
+    if (rule.parameters.strict_required_status_checks_policy !== !hasQueue) return false;
     const checks = rule.parameters.required_status_checks;
     return (
       Array.isArray(checks) &&

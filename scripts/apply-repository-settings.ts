@@ -65,6 +65,19 @@ export function settingsPayload(
   return payload;
 }
 
+export function obsoleteRulesetNames(value: unknown): string[] {
+  if (!isJsonRecord(value) || value.obsolete_rulesets === undefined) return [];
+  const names = value.obsolete_rulesets;
+  if (
+    !Array.isArray(names) ||
+    names.some((name) => typeof name !== "string" || !name.trim()) ||
+    new Set(names).size !== names.length
+  ) {
+    throw new CliError("ruleset policy contains invalid obsolete_rulesets", 2);
+  }
+  return names as string[];
+}
+
 export function rulesetPayloads(value: unknown): RulesetPayload[] {
   if (!isJsonRecord(value) || value.schema_version !== 1 || !Array.isArray(value.rulesets)) {
     throw new CliError("ruleset policy must use schema_version 1 with a rulesets array", 2);
@@ -113,6 +126,25 @@ export function rulesetPayloads(value: unknown): RulesetPayload[] {
       ...(branchRole ? { branch_role: branchRole } : {}),
     };
   });
+}
+
+function withNativeMergeQueue(
+  ruleset: RulesetPayload,
+  queue: { type: "merge_queue"; parameters: Record<string, unknown> }
+): RulesetPayload {
+  // The native merge queue validates the combined candidate commit against
+  // the current base, so it replaces the strict up-to-date requirement.
+  const rules = ruleset.rules.map((rule) => {
+    if (!isJsonRecord(rule) || rule.type !== "required_status_checks") return rule;
+    if (!isJsonRecord(rule.parameters)) {
+      throw new CliError("Invalid check parameters.", 65);
+    }
+    return {
+      ...rule,
+      parameters: { ...rule.parameters, strict_required_status_checks_policy: false },
+    };
+  });
+  return { ...ruleset, rules: [...rules, queue] };
 }
 
 function withBranchMergeGate(
@@ -224,13 +256,17 @@ export function managedRepositoryRulesets(
         : undefined;
   const scoped = rulesetsForRepository(rulesets, repository, controlRepository).map((rule) => {
     const queued = branchQueue(rule.branch_role);
-    return queued ? { ...rule, rules: [...rule.rules, queued] } : rule;
+    return queued ? withNativeMergeQueue(rule, queued) : rule;
   });
   if (!isDevEnabled(policy, repository, repositoryPolicy)) return scoped;
   if (!isDevReady) return scoped;
   const stable = rulesets.find((rule) => rule.branch_role === "stable");
   if (!stable) throw new CliError("Missing stable branch template.", 65);
   const active = withBranchMergeGate(stable, "development");
+  const activeRules = [{ type: "creation" as const }, ...active.rules];
+  const devRules = queue
+    ? withNativeMergeQueue({ ...active, rules: activeRules }, queue).rules
+    : activeRules;
   return scoped.map((rule) =>
     rule.branch_role === "development"
       ? {
@@ -238,7 +274,7 @@ export function managedRepositoryRulesets(
           name: rule.name,
           branch_role: "development",
           conditions: rule.conditions,
-          rules: [{ type: "creation" }, ...active.rules, ...(queue ? [queue] : [])],
+          rules: devRules,
         }
       : rule
   );
@@ -340,7 +376,8 @@ export async function applyRulesets(
   isPrivate: boolean,
   rulesets: readonly RulesetPayload[],
   request: typeof ghJson = ghJson,
-  closedDevTemplate?: RulesetPayload
+  closedDevTemplate?: RulesetPayload,
+  obsoleteRulesets: readonly string[] = []
 ): Promise<{ hasDevChanged: boolean; protectionApplied: boolean }> {
   let existingValue: unknown;
   try {
@@ -461,6 +498,49 @@ export async function applyRulesets(
       }
       console.log(`repository obsolete ruleset removed: ${repository} / ${old.name}`);
       if (development && beta) hasDevChanged = true;
+    }
+  }
+  const obsoleteNames = obsoleteRulesets;
+  const managedRefs = new Set(
+    branchRoles.map((role) => `refs/heads/${branchNameForRole(role)}`)
+  );
+  for (const name of obsoleteNames) {
+    if (rulesets.some((rule) => rule.name === name)) {
+      throw new CliError(`Obsolete ruleset name collides with managed ruleset: ${name}`, 65);
+    }
+    const id = existingByName.get(name);
+    if (id === undefined) continue;
+    const endpoint = `repos/${repository}/rulesets/${id}`;
+    const current = rulesetSnapshot(
+      await request("GET", `${endpoint}?includes_parents=false`, token)
+    );
+    const refName = current.conditions.ref_name;
+    const include = isJsonRecord(refName) && Array.isArray(refName.include) ? refName.include : [];
+    if (
+      current.target !== "branch" ||
+      !isJsonRecord(current.conditions) ||
+      !isJsonRecord(refName) ||
+      !include.every((ref) => typeof ref === "string" && managedRefs.has(ref)) ||
+      include.length === 0
+    ) {
+      throw new CliError(`Obsolete ruleset targets unexpected configuration; retained: ${name}`, 75);
+    }
+    await request("DELETE", endpoint, token);
+    const remaining = await request(
+      "GET",
+      `repos/${repository}/rulesets?includes_parents=false&per_page=100`,
+      token
+    );
+    if (
+      !Array.isArray(remaining) ||
+      remaining.length >= 100 ||
+      remaining.some((item) => isJsonRecord(item) && item.id === id)
+    ) {
+      throw new CliError("Obsolete ruleset deletion could not be verified.", 75);
+    }
+    console.log(`repository obsolete ruleset removed: ${repository} / ${name}`);
+    if (include.includes(`refs/heads/${branchNameForRole("development")}`)) {
+      hasDevChanged = true;
     }
   }
   return { hasDevChanged, protectionApplied: true };
@@ -596,7 +676,8 @@ async function main(): Promise<void> {
     response.private === true,
     rulesets,
     ghJson,
-    closedDevTemplate
+    closedDevTemplate,
+    obsoleteRulesetNames(rulesetPolicy)
   );
   await appendLines(process.env.GITHUB_OUTPUT, [
     `dev_protection_changed=${hasDevChanged}`,
