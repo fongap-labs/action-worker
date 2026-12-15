@@ -88,6 +88,8 @@ pub mod review_target;
 pub mod control_access;
 #[path = "branch-drift.rs"]
 pub mod branch_drift;
+#[path = "secret-scope.rs"]
+pub mod secret_scope;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
