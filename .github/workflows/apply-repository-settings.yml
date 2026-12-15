@@ -22,6 +22,8 @@ on:
       - scripts/status-attestation.ts
       - .github/actions/mint-app-token/action.yml
       - policies/review-models.json
+      - policies/engine-distribution.json
+      - .github/actions/fetch-engine/action.yml
       - .github/workflows/apply-repository-settings.yml
   schedule:
     - cron: "23 4 * * *"
