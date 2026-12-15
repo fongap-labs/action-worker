@@ -523,6 +523,105 @@ pub fn protected_merge_ruleset(
             }))
 }
 
+pub fn branch_ruleset_name(role: &str, branch_policy: &Value) -> PolicyResult<String> {
+    let name = branch_policy
+        .get("rulesets")
+        .and_then(Value::as_array)
+        .and_then(|rulesets| {
+            rulesets.iter().find(|item| {
+                item.get("branch_role").and_then(Value::as_str) == Some(role)
+            })
+        })
+        .and_then(|rule| rule.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if name.is_empty() {
+        return Err(PolicyError::new(
+            format!("Missing {role} branch ruleset policy."),
+            65,
+        ));
+    }
+    Ok(name.to_string())
+}
+
+pub fn require_live_protection(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    control_repository: &str,
+    is_private: bool,
+    stable_queue: Option<&Value>,
+    development_queue: Option<&Value>,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+) -> PolicyResult<()> {
+    if is_private && (stable_queue.is_some() || development_queue.is_some()) {
+        return Err(PolicyError::new(
+            "The merge queue is only available for public repositories.",
+            75,
+        ));
+    }
+    let listing = reader
+        .get(&format!(
+            "repos/{repository}/rulesets?includes_parents=false&per_page=100"
+        ))
+        .map_err(|error| match error.status {
+            // Private repositories may not expose native protection. Central
+            // signed admission and the write audit remain required, but a
+            // permission failure must stay visible.
+            Some(403) if is_private => PolicyError::new(error.message, 75),
+            _ => PolicyError::new(error.message, 65),
+        })?;
+    let rulesets = listing.as_array().ok_or_else(|| {
+        PolicyError::new("GitHub API returned an invalid response.", 65)
+    })?;
+    for role in ["stable", "development"] {
+        let branch = crate::policy::branch_names(branch_policy)?
+            .for_role(role)
+            .unwrap_or("")
+            .to_string();
+        let name = branch_ruleset_name(role, branch_policy)?;
+        let candidates: Vec<&Value> = rulesets
+            .iter()
+            .filter(|rule| rule.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            .collect();
+        let id = candidates
+            .first()
+            .and_then(|rule| rule.get("id"))
+            .and_then(Value::as_i64);
+        if candidates.len() != 1 || id.is_none() || !candidates[0].is_object() {
+            return Err(PolicyError::new(
+                "Required live branch protection is missing.",
+                75,
+            ));
+        }
+        let detail = reader
+            .get(&format!(
+                "repos/{repository}/rulesets/{}?includes_parents=false",
+                id.unwrap_or(0)
+            ))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let queue = if role == "stable" {
+            stable_queue
+        } else {
+            development_queue
+        };
+        if !protected_merge_ruleset(
+            &detail,
+            &branch,
+            repository == control_repository,
+            queue,
+            contract,
+            branch_policy,
+        )? {
+            return Err(PolicyError::new(
+                "Live branch protection does not match the reviewed merge boundary.",
+                75,
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,6 +794,53 @@ mod tests {
             ]
         });
         assert!(!protected_merge_ruleset(&dev, "dev", false, None, &contract, &policy).unwrap());
+    }
+
+    #[test]
+    fn live_protection_fails_closed_for_private_queues_and_mismatched_rules() {
+        struct Reader;
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+                if path.contains("rulesets?") {
+                    Ok(json!([
+                        {"name": "Protect Stable Branch", "id": 1},
+                        {"name": "Protect Development Branch", "id": 2}
+                    ]))
+                } else {
+                    Ok(json!({}))
+                }
+            }
+        }
+        let policy = json!({
+            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
+            "rulesets": [
+                {"name": "Protect Stable Branch", "branch_role": "stable"},
+                {"name": "Protect Development Branch", "branch_role": "development"}
+            ]
+        });
+        let queue = json!({"type": "merge_queue", "parameters": {}});
+        assert!(require_live_protection(
+            &Reader,
+            "fongap-labs/example",
+            "fongap-labs/action-worker",
+            true,
+            Some(&queue),
+            None,
+            &gate_contract(),
+            &policy
+        )
+        .is_err());
+        assert!(require_live_protection(
+            &Reader,
+            "fongap-labs/example",
+            "fongap-labs/action-worker",
+            false,
+            None,
+            None,
+            &gate_contract(),
+            &policy
+        )
+        .is_err());
     }
 
     #[test]
