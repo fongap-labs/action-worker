@@ -776,7 +776,7 @@ pub fn scan_directory(
         let locator = scanner.object_count.to_string();
         let lower = relative.to_lowercase();
         if ends_with_any(&lower, &ARCHIVE_SUFFIXES) {
-            scanner.scan_archive(&relative, &mut file, 0, "other", &locator, &[])?;
+            scanner.scan_archive(&relative, &mut file, 1, "other", &locator, &[])?;
         } else {
             scanner.inspect(&relative, &mut file, 0, "other", &locator, &[])?;
         }
@@ -1119,6 +1119,90 @@ mod tests {
         assert!(scanner.counts.get("privacy-email-address").copied().unwrap_or(0) >= 1);
         assert!(scanner.counts.get("privacy-unix-home-path").copied().unwrap_or(0) >= 1);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    fn policy_path() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../policies/security.json")
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "aw-privacy-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn tar_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, name, *content).unwrap();
+        }
+        builder.into_inner().unwrap()
+    }
+
+    #[test]
+    fn compressed_tar_members_are_scanned() {
+        use std::io::Write;
+        let directory = scratch("gzip");
+        let raw = tar_bytes(&[("private/module.txt", b"home /home/runner/work\n")]);
+        let mut encoder =
+            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&raw).unwrap();
+        std::fs::write(directory.join("bundle.tar.gz"), encoder.finish().unwrap()).unwrap();
+        let scanner = scan_directory(&directory, &policy_path(), false, false, false).unwrap();
+        assert_eq!(scanner.archives, 1);
+        assert!(scanner
+            .counts
+            .get("privacy-unix-home-path")
+            .copied()
+            .unwrap_or(0)
+            >= 1);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn nested_archives_are_scanned_and_duplicate_entries_rejected() {
+        use std::io::Write;
+        let directory = scratch("nested");
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("deep.txt", options).unwrap();
+        writer.write_all(b"contact deep@example.test\n").unwrap();
+        let zip = writer.finish().unwrap().into_inner();
+        std::fs::write(directory.join("outer.tar"), tar_bytes(&[("inner.zip", &zip)])).unwrap();
+        let result = scan_directory(&directory, &policy_path(), false, false, false);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let scanner = result.unwrap();
+        assert_eq!(scanner.archives, 2);
+        assert!(scanner
+            .counts
+            .get("privacy-email-address")
+            .copied()
+            .unwrap_or(0)
+            >= 1);
+        let duplicate = scratch("duplicate");
+        std::fs::write(
+            duplicate.join("dup.tar"),
+            tar_bytes(&[("same.txt", b"a"), ("same.txt", b"b")]),
+        )
+        .unwrap();
+        assert_eq!(
+            scan_directory(&duplicate, &policy_path(), false, false, false).err(),
+            Some("duplicate-archive-entry".to_string())
+        );
+        let _ = std::fs::remove_dir_all(directory);
+        let _ = std::fs::remove_dir_all(duplicate);
     }
 
     #[test]
