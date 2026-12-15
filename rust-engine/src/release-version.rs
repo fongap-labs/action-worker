@@ -206,6 +206,190 @@ pub fn changes_from_span(records: &[CommitRecord]) -> PolicyResult<Vec<CommitCha
     Ok(changes)
 }
 
+pub struct LoadReleaseSpanOptions<'a> {
+    pub target_repository: &'a str,
+    pub source_repository: &'a str,
+    pub source_sha: &'a str,
+    pub default_branch: &'a str,
+    pub release_key: &'a str,
+    /// When the product lives under a directory, only commits touching its tree belong to it.
+    pub root: &'a str,
+    pub files_for_commit: Option<&'a dyn Fn(&str) -> PolicyResult<Vec<String>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSpan {
+    pub base_version: Option<String>,
+    pub changes: Vec<CommitChange>,
+}
+
+fn encode_component(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
+
+fn released_versions(tag_names: &[String], release_key: &str) -> Vec<String> {
+    let pattern = regex::Regex::new(&format!(
+        r"^{}-v(\d+\.\d+\.\d+)$",
+        regex::escape(release_key)
+    ))
+    .expect("release tag");
+    tag_names
+        .iter()
+        .filter_map(|name| pattern.captures(name))
+        .filter_map(|captures| captures.get(1).map(|item| item.as_str().to_string()))
+        .collect()
+}
+
+fn greatest_version(versions: &[String]) -> Option<String> {
+    let numeric = |version: &str| -> [u64; 3] {
+        let mut parts = version
+            .split('.')
+            .map(|part| part.parse::<u64>().unwrap_or(0));
+        [
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+        ]
+    };
+    versions
+        .iter()
+        .max_by(|left, right| numeric(left).cmp(&numeric(right)))
+        .cloned()
+}
+
+fn touches_product_root(files: &[String], root: &str) -> bool {
+    files
+        .iter()
+        .any(|file| file == root || file.starts_with(&format!("{root}/")))
+}
+
+pub fn load_release_span(
+    reader: &dyn crate::github::GithubRead,
+    options: &LoadReleaseSpanOptions<'_>,
+) -> PolicyResult<ReleaseSpan> {
+    let read = |path: String| {
+        reader
+            .get(&path)
+            .map_err(|error| PolicyError::new(error.message, 65))
+    };
+    let mut tag_names = Vec::new();
+    for page in 1..=3 {
+        let response = read(format!(
+            "repos/{}/tags?per_page=100&page={page}",
+            options.target_repository
+        ))?;
+        let entries = response.as_array().ok_or_else(|| {
+            PolicyError::new("GitHub API returned an invalid response.", 65)
+        })?;
+        let names: Vec<String> = entries
+            .iter()
+            .filter_map(|entry| entry.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        let count = names.len();
+        tag_names.extend(names);
+        if count < 100 {
+            break;
+        }
+    }
+    let base_version = greatest_version(&released_versions(&tag_names, options.release_key));
+    let span_base = base_version.clone();
+    let collect = || -> PolicyResult<Vec<CommitRecord>> {
+        if let Some(base) = span_base.clone() {
+            let base_tag = format!("{}-v{base}", options.release_key);
+            let tag_commit = read(format!(
+                "repos/{}/commits/{}",
+                options.source_repository,
+                encode_component(&base_tag)
+            ))?;
+            let base_sha = tag_commit.get("sha").and_then(Value::as_str).unwrap_or("");
+            if !crate::is_full_sha(base_sha) {
+                return Err(PolicyError::new(
+                    format!(
+                        "The published release tag did not resolve to a commit: {base_tag} in {}.",
+                        options.source_repository
+                    ),
+                    65,
+                ));
+            }
+            let compare = read(format!(
+                "repos/{}/compare/{base_sha}...{}",
+                options.source_repository, options.source_sha
+            ))?;
+            return commit_records_from_compare(&compare);
+        }
+        let mut pages = Vec::new();
+        for page in 1..=3 {
+            let response = read(format!(
+                "repos/{}/commits?sha={}&per_page=100&page={page}",
+                options.source_repository,
+                encode_component(options.default_branch)
+            ))?;
+            let count = response.as_array().map(Vec::len).unwrap_or(0);
+            pages.push(response);
+            if count < 100 {
+                break;
+            }
+        }
+        commit_records_from_list(&pages)
+    };
+    if options.root.is_empty() {
+        return Ok(ReleaseSpan {
+            base_version,
+            changes: changes_from_span(&collect()?)?,
+        });
+    }
+    let records = collect()?;
+    if records.len() > 50 {
+        return Err(PolicyError::new(
+            format!(
+                "The commit span holds {} commits, more than the product-root filter reads. Enter an explicit requested_version instead.",
+                records.len()
+            ),
+            65,
+        ));
+    }
+    let mut scoped = Vec::new();
+    for record in records {
+        let files = match options.files_for_commit {
+            Some(files_for) => files_for(&record.sha)?,
+            None => {
+                let commit = read(format!(
+                    "repos/{}/commits/{}",
+                    options.source_repository, record.sha
+                ))?;
+                commit
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .map(|files| {
+                        files
+                            .iter()
+                            .filter_map(|file| file.get("filename").and_then(Value::as_str))
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+        };
+        if touches_product_root(&files, options.root) {
+            scoped.push(record);
+        }
+    }
+    Ok(ReleaseSpan {
+        base_version,
+        changes: changes_from_span(&scoped)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
