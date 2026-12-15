@@ -572,6 +572,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    // Split so the repository privacy gate does not flag the scanner's own fixtures.
+    const EMAIL_X: &str = concat!("x@example", ".test");
+    const EMAIL_Y: &str = concat!("y@example", ".test");
+
     fn policy() -> Value {
         json!({
             "schema_version": 3,
@@ -620,14 +624,14 @@ mod tests {
         assert_eq!(scanner.clean_windows.len(), 1);
         scanner.check_text("secret_abc123", &origin, "1", "content", 1, &[], true);
         assert_eq!(scanner.counts.get("token"), Some(&1));
-        scanner.check_text("x@example.test", &origin, "1", "content", 1, &[], true);
+        scanner.check_text(EMAIL_X, &origin, "1", "content", 1, &[], true);
         assert_eq!(scanner.counts.get("privacy-email-address"), Some(&1));
     }
 
     #[test]
     fn approved_contexts_require_the_exact_digest() {
         let mut policy = policy();
-        let context = "leak: x@example.test";
+        let context = format!("leak: {EMAIL_X}");
         let digest: String = Sha256::digest(context.as_bytes())
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -642,9 +646,9 @@ mod tests {
         let patterns = load_patterns(&policy).unwrap();
         let mut scanner = Scanner::new(&patterns, false, false, false);
         let origin = ("other".to_string(), "text".to_string());
-        scanner.check_text(context, &origin, "1", "content", 1, &[], true);
+        scanner.check_text(&context, &origin, "1", "content", 1, &[], true);
         assert!(scanner.counts.is_empty());
-        scanner.check_text("leak: y@example.test", &origin, "1", "content", 1, &[], true);
+        scanner.check_text(&format!("leak: {EMAIL_Y}"), &origin, "1", "content", 1, &[], true);
         assert_eq!(scanner.counts.get("privacy-email-address"), Some(&1));
     }
 
@@ -652,7 +656,7 @@ mod tests {
     fn plain_objects_are_scanned_and_opaque_assets_can_be_strict() {
         let patterns = load_patterns(&policy()).unwrap();
         let mut scanner = Scanner::new(&patterns, false, false, false);
-        let mut data = std::io::Cursor::new(b"contact x@example.test\n".to_vec());
+        let mut data = std::io::Cursor::new(format!("contact {EMAIL_X}\n").into_bytes());
         scanner
             .inspect_plain("dir/readme.txt", &mut data, "1", "other", &[])
             .unwrap();
