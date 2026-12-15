@@ -110,6 +110,8 @@ pub mod provenance;
 pub mod clean_root;
 #[path = "transfer.rs"]
 pub mod transfer;
+#[path = "transfer-intent.rs"]
+pub mod transfer_intent;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]

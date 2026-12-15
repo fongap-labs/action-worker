@@ -1,0 +1,255 @@
+//! Authorized branch transfer intents.
+
+use base64::Engine;
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::policy::{branch_names, PolicyError, PolicyResult};
+
+pub const MERGE_GROUP_BOOTSTRAP_PATH: &str = ".github/workflows/notify-action-worker.yml";
+const MODES: [&str; 5] = [
+    "source-tree",
+    "merge-tree",
+    "private-docs-tree",
+    "merge-group-bootstrap-tree",
+    "no-change",
+];
+const STAGE_MESSAGE_PREFIX: &str =
+    "chore(transfer): stage authorized branch transfer\n\n按已授权的分支流转意图生成验证快照。\n\n";
+const LEGACY_STAGE_MESSAGE_PREFIX: &str = "Action Worker authorized transfer\n\n";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferIntent {
+    pub repository: String,
+    pub pr_number: u64,
+    pub target_branch: String,
+    pub base_sha: String,
+    pub source_sha: String,
+    pub tree_sha: String,
+    pub basis_sha: String,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotion_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotion_blob_sha: Option<String>,
+}
+
+fn is_sha(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+pub fn validate_transfer_intent(value: &Value) -> PolicyResult<TransferIntent> {
+    let object = value.as_object();
+    let mode = object
+        .map(|_| text(value, "mode"))
+        .unwrap_or("");
+    let is_bootstrap = mode == "merge-group-bootstrap-tree";
+    let promotion_path = text(value, "promotionPath").to_string();
+    let promotion_blob_sha = text(value, "promotionBlobSha").to_string();
+    let target_branch = text(value, "targetBranch").to_string();
+    let repository = text(value, "repository").to_string();
+    let shas = ["baseSha", "sourceSha", "treeSha", "basisSha"]
+        .iter()
+        .all(|key| is_sha(text(value, key)));
+    // Transfers move between the stable and development branches only.
+    let target_managed = matches!(target_branch.as_str(), "main" | "dev");
+    let pr_number = value.get("prNumber").and_then(Value::as_u64).unwrap_or(0);
+    if object.is_none()
+        || !crate::is_repository_name(&repository)
+        || pr_number < 1
+        || !target_managed
+        || !MODES.contains(&mode)
+        || !shas
+        || (if is_bootstrap {
+            promotion_path != MERGE_GROUP_BOOTSTRAP_PATH
+                || !is_sha(&promotion_blob_sha)
+                || text(value, "basisSha") != text(value, "sourceSha")
+        } else {
+            value.get("promotionPath").is_some() || value.get("promotionBlobSha").is_some()
+        })
+    {
+        return Err(PolicyError::new("Invalid managed transfer intent.", 75));
+    }
+    Ok(TransferIntent {
+        repository,
+        pr_number,
+        target_branch,
+        base_sha: text(value, "baseSha").to_string(),
+        source_sha: text(value, "sourceSha").to_string(),
+        tree_sha: text(value, "treeSha").to_string(),
+        basis_sha: text(value, "basisSha").to_string(),
+        mode: mode.to_string(),
+        promotion_path: is_bootstrap.then_some(promotion_path),
+        promotion_blob_sha: is_bootstrap.then_some(promotion_blob_sha),
+    })
+}
+
+pub fn source_branch_of(target: &str, branch_policy: &Value) -> PolicyResult<String> {
+    let names = branch_names(branch_policy)?;
+    match names.role_of(target) {
+        Some("stable") => Ok(names.development),
+        Some("development") => Ok(names.stable),
+        _ => Err(PolicyError::new(
+            "Invalid managed transfer target branch.",
+            65,
+        )),
+    }
+}
+
+pub fn transfer_intent_description(
+    intent: &TransferIntent,
+    branch_policy: &Value,
+) -> PolicyResult<String> {
+    let value = validate_transfer_intent(&serde_json::to_value(intent).unwrap_or(Value::Null))?;
+    let fields = if value.mode == "merge-group-bootstrap-tree" {
+        json!([
+            "action-worker-transfer-intent-v2",
+            value.repository,
+            value.pr_number,
+            value.target_branch,
+            value.base_sha,
+            value.source_sha,
+            value.basis_sha,
+            value.mode,
+            value.promotion_path,
+            value.promotion_blob_sha
+        ])
+    } else {
+        json!([
+            "action-worker-transfer-intent-v1",
+            value.repository,
+            value.pr_number,
+            value.target_branch,
+            value.base_sha,
+            value.source_sha,
+            value.tree_sha,
+            value.mode,
+            if value.mode == "merge-tree" { String::new() } else { value.basis_sha }
+        ])
+    };
+    let _ = branch_policy;
+    let digest = Sha256::digest(serde_json::to_string(&fields).unwrap_or_default().as_bytes());
+    Ok(format!(
+        "intent-v1={}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    ))
+}
+
+pub fn transfer_stage_ref(
+    intent: &TransferIntent,
+    run_id: u64,
+    branch_policy: &Value,
+) -> PolicyResult<String> {
+    let value = validate_transfer_intent(&serde_json::to_value(intent).unwrap_or(Value::Null))?;
+    if run_id < 1 || value.mode == "no-change" {
+        return Err(PolicyError::new("Invalid staging run or empty transfer.", 75));
+    }
+    Ok(format!(
+        "aw-transfer/{}/{}/{run_id}",
+        source_branch_of(&value.target_branch, branch_policy)?,
+        value.pr_number
+    ))
+}
+
+pub fn transfer_stage_message(intent: &TransferIntent) -> PolicyResult<String> {
+    let value = validate_transfer_intent(&serde_json::to_value(intent).unwrap_or(Value::Null))?;
+    Ok(format!(
+        "{STAGE_MESSAGE_PREFIX}{}",
+        serde_json::to_string(&value).unwrap_or_default()
+    ))
+}
+
+pub fn intent_from_stage_commit(commit: &Value) -> PolicyResult<TransferIntent> {
+    let message = text(commit, "message");
+    let remainder = [STAGE_MESSAGE_PREFIX, LEGACY_STAGE_MESSAGE_PREFIX]
+        .iter()
+        .find_map(|prefix| message.strip_prefix(prefix))
+        .ok_or_else(|| {
+            PolicyError::new("Staged transfer commit message is not an authorized intent.", 75)
+        })?;
+    let value: Value = serde_json::from_str(remainder).map_err(|_| {
+        PolicyError::new("Staged transfer commit message is not an authorized intent.", 75)
+    })?;
+    validate_transfer_intent(&value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy() -> Value {
+        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+    }
+
+    fn intent() -> TransferIntent {
+        TransferIntent {
+            repository: "fongap-labs/action-worker".to_string(),
+            pr_number: 7,
+            target_branch: "main".to_string(),
+            base_sha: "a".repeat(40),
+            source_sha: "b".repeat(40),
+            tree_sha: "c".repeat(40),
+            basis_sha: "d".repeat(40),
+            mode: "merge-tree".to_string(),
+            promotion_path: None,
+            promotion_blob_sha: None,
+        }
+    }
+
+    #[test]
+    fn descriptions_and_stage_refs_match_the_authority() {
+        let intent = intent();
+        assert_eq!(
+            transfer_intent_description(&intent, &policy()).unwrap(),
+            "intent-v1=lE6rJ2QP7yH1O7NU3cnarHFBULv2RI8o31YcuZH1mmo"
+        );
+        assert_eq!(
+            transfer_stage_ref(&intent, 42, &policy()).unwrap(),
+            "aw-transfer/dev/7/42"
+        );
+        let message = transfer_stage_message(&intent).unwrap();
+        assert!(message.contains("按已授权的分支流转意图生成验证快照。"));
+        assert_eq!(
+            intent_from_stage_commit(&json!({"message": message})).unwrap(),
+            intent
+        );
+        assert!(intent_from_stage_commit(&json!({"message": "other"})).is_err());
+    }
+
+    #[test]
+    fn invalid_intents_fail_closed() {
+        for mutate in [
+            |value: &mut TransferIntent| value.pr_number = 0,
+            |value: &mut TransferIntent| value.base_sha = "main".to_string(),
+            |value: &mut TransferIntent| value.mode = "unknown".to_string(),
+            |value: &mut TransferIntent| value.target_branch = "next".to_string(),
+            |value: &mut TransferIntent| value.promotion_path = Some("x".to_string()),
+        ] {
+            let mut value = intent();
+            mutate(&mut value);
+            assert!(validate_transfer_intent(&serde_json::to_value(value).unwrap()).is_err());
+        }
+        let bootstrap = json!({
+            "repository": "fongap-labs/action-worker",
+            "prNumber": 7,
+            "targetBranch": "main",
+            "baseSha": "a".repeat(40),
+            "sourceSha": "b".repeat(40),
+            "treeSha": "c".repeat(40),
+            "basisSha": "b".repeat(40),
+            "mode": "merge-group-bootstrap-tree",
+            "promotionPath": MERGE_GROUP_BOOTSTRAP_PATH,
+            "promotionBlobSha": "e".repeat(40)
+        });
+        assert!(validate_transfer_intent(&bootstrap).is_ok());
+    }
+}
