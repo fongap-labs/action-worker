@@ -354,7 +354,7 @@ jobs:
           PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
         run: |
           set -Eeuo pipefail
-          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/install-packaging-tools.ts" \
+          "$GITHUB_WORKSPACE/aw-release-assembly/rust-engine/target/debug/aw-engine" install-packaging-tools \
             "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Set up QEMU
@@ -591,7 +591,7 @@ jobs:
           PACKAGING_TARGET_JSON: ${{ toJSON(matrix.packaging) }}
         run: |
           set -Eeuo pipefail
-          node scripts/install-packaging-tools.ts \
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" install-packaging-tools \
             "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Download release asset

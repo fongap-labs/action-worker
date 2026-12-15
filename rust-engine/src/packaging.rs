@@ -43,32 +43,32 @@ fn equals(rule: &Value, key: &str, value: &str) -> bool {
         == Some(value)
 }
 
-pub fn resolve_packaging_names(
-    target: &Value,
-    contract: &Value,
-) -> PolicyResult<Vec<(String, String)>> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackagingTarget {
+    pub kind: String,
+    pub platform: String,
+    pub arch: String,
+    pub format: String,
+    pub product: Option<String>,
+    pub signature_required: bool,
+}
+
+pub fn parse_packaging_target(target: &Value, contract: &Value) -> PolicyResult<PackagingTarget> {
     let entry = target.as_object().ok_or_else(invalid)?;
-    if entry
-        .keys()
-        .any(|key| !ALLOWED.contains(&key.as_str()))
-    {
+    if entry.keys().any(|key| !ALLOWED.contains(&key.as_str())) {
         return Err(invalid());
     }
-    if entry.get("product").is_some_and(|product| {
-        !product.as_str().is_some_and(is_product)
-    }) || entry
-        .get("signature_required")
-        .is_some_and(|signature| !signature.is_boolean())
+    if entry
+        .get("product")
+        .is_some_and(|product| !product.as_str().is_some_and(is_product))
+        || entry
+            .get("signature_required")
+            .is_some_and(|signature| !signature.is_boolean())
     {
         return Err(invalid());
     }
     let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("");
-    let (kind, platform, arch, format) = (
-        text("type"),
-        text("platform"),
-        text("arch"),
-        text("format"),
-    );
+    let (kind, platform, arch, format) = (text("type"), text("platform"), text("arch"), text("format"));
     if kind.is_empty() || platform.is_empty() || arch.is_empty() || format.is_empty() {
         return Err(invalid());
     }
@@ -77,38 +77,49 @@ pub fn resolve_packaging_names(
         .and_then(Value::as_array)
         .ok_or_else(invalid)?;
     let matched = combinations.iter().any(|combination| {
-        combination
-            .get("properties")
-            .is_some_and(|rule| {
-                equals(rule, "type", kind)
-                    && equals(rule, "platform", platform)
-                    && includes(rule, "arch", arch)
-                    && includes(rule, "format", format)
-            })
+        combination.get("properties").is_some_and(|rule| {
+            equals(rule, "type", kind)
+                && equals(rule, "platform", platform)
+                && includes(rule, "arch", arch)
+                && includes(rule, "format", format)
+        })
     });
     if !matched {
-        return Err(PolicyError::new(
-            "Packaging target combination is invalid.",
-            65,
-        ));
+        return Err(PolicyError::new("Packaging target combination is invalid.", 65));
     }
-    let product = entry.get("product").and_then(Value::as_str).unwrap_or("");
-    if kind == "portable" && product.is_empty() {
-        return Err(PolicyError::new(
-            "Portable packaging requires a product name.",
-            65,
-        ));
+    let product = entry.get("product").and_then(Value::as_str);
+    if kind == "portable" && product.is_none() {
+        return Err(PolicyError::new("Portable packaging requires a product name.", 65));
     }
     let supports_signature = ["exe", "dmg", "apk", "aab", "ipa"].contains(&format)
         || (kind == "portable" && ["windows", "macos"].contains(&platform));
-    if entry.get("signature_required").and_then(Value::as_bool) == Some(true)
-        && !supports_signature
-    {
+    let signature_required = entry.get("signature_required").and_then(Value::as_bool) == Some(true);
+    if signature_required && !supports_signature {
         return Err(PolicyError::new(
             "The declared packaging format does not support required signing.",
             65,
         ));
     }
+    Ok(PackagingTarget {
+        kind: kind.to_string(),
+        platform: platform.to_string(),
+        arch: arch.to_string(),
+        format: format.to_string(),
+        product: product.map(str::to_string),
+        signature_required,
+    })
+}
+
+pub fn resolve_packaging_names(
+    target: &Value,
+    contract: &Value,
+) -> PolicyResult<Vec<(String, String)>> {
+    let parsed = parse_packaging_target(target, contract)?;
+    let kind = parsed.kind.as_str();
+    let platform = parsed.platform.as_str();
+    let arch = parsed.arch.as_str();
+    let format = parsed.format.as_str();
+    let product = parsed.product.as_deref().unwrap_or("");
     if product.is_empty() {
         return Err(PolicyError::new(
             "A product name is required to derive packaging names.",

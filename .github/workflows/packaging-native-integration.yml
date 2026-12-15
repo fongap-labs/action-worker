@@ -104,7 +104,8 @@ jobs:
         shell: bash
         env:
           PACKAGING_TARGET_JSON: '{"type":"installer","platform":"linux","arch":"${{ matrix.arch }}","format":"appimage"}'
-        run: node scripts/install-packaging-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" install-packaging-tools "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts tests/release-packaging-integration.test.ts
@@ -160,7 +161,8 @@ jobs:
         shell: bash
         env:
           PACKAGING_TARGET_JSON: '{"type":"installer","platform":"android","arch":"x64","format":"aab"}'
-        run: node scripts/install-packaging-tools.ts "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" install-packaging-tools "$PACKAGING_TARGET_JSON" "$RUNNER_TEMP/packaging-tools"
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts tests/release-packaging-integration.test.ts
