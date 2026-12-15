@@ -71,9 +71,6 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
-      - name: Install production dependencies
-        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
 
@@ -293,9 +290,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
-
-      - name: Install production dependencies
-        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Require dedicated private task checkout credential
         if: needs.validate.outputs.is_private == 'true'
@@ -1099,9 +1093,6 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
-      - name: Install production dependencies
-        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-
       - name: Refuse all historical state and produce bounded new-task input
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1151,9 +1142,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
-
-      - name: Install production dependencies
-        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Checkout approved public source at verified commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

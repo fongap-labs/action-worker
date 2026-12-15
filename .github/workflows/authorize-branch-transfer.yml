@@ -309,9 +309,6 @@ jobs:
           test "$(git -C target rev-parse HEAD^1)" = "$BASE_SHA"
           test "$(git -C target rev-parse HEAD^2)" = "$HEAD_SHA"
 
-      - name: Install trusted controller dependencies
-        run: npm ci --ignore-scripts
-
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
 
