@@ -466,10 +466,13 @@ pub fn is_published_release(
     reader: &dyn crate::github::GithubRead,
     repository: &str,
     tag: &str,
+    release_key: &str,
 ) -> PolicyResult<bool> {
     let release = get_or_null(reader, &format!("repos/{repository}/releases/tags/{tag}"))?;
     Ok(release.is_some_and(|release| {
-        release.get("draft").and_then(Value::as_bool) != Some(true)
+        let legacy = tag.starts_with(&format!("{release_key}-v"));
+        let product = text(&release, "body").lines().any(|line| line == format!("Product: {release_key}"));
+        release.get("draft").and_then(Value::as_bool) == Some(false) && (legacy || product)
     }))
 }
 
@@ -481,29 +484,32 @@ pub fn is_pin_published(
     value: &str,
 ) -> PolicyResult<bool> {
     if kind == "version" {
-        let tag = format!("{release_key}-v{value}");
-        let commit = resolve_tag_commit(reader, upstream, &tag)?;
-        return Ok(commit.is_some() && is_published_release(reader, upstream, &tag)?);
+        for tag in [format!("v{value}"), format!("{release_key}-v{value}")] {
+            if resolve_tag_commit(reader, upstream, &tag)?.is_some()
+                && is_published_release(reader, upstream, &tag, release_key)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
     }
-    let refs = get_or_null(
-        reader,
-        &format!("repos/{upstream}/git/matching-refs/tags/{release_key}-v"),
-    )?;
+    for prefix in ["v".to_string(), format!("{release_key}-v")] {
+    let refs = get_or_null(reader, &format!("repos/{upstream}/git/matching-refs/tags/{prefix}"))?;
     for reference in refs.as_ref().and_then(Value::as_array).cloned().unwrap_or_default() {
         let name = text(&reference, "ref")
             .strip_prefix("refs/tags/")
             .unwrap_or("")
             .to_string();
-        if !name.starts_with(&format!("{release_key}-v")) {
+        if !name.starts_with(&prefix) {
             continue;
         }
-        if !semver_tag(&name[release_key.len() + 2..]) {
+        if !semver_tag(&name[prefix.len()..]) {
             continue;
         }
         let commit = resolve_tag_commit(reader, upstream, &name)?;
-        if commit.as_deref() == Some(value) && is_published_release(reader, upstream, &name)? {
+        if commit.as_deref() == Some(value) && is_published_release(reader, upstream, &name, release_key)? {
             return Ok(true);
         }
+    }
     }
     Ok(false)
 }

@@ -13,7 +13,8 @@ const sha = "a".repeat(40);
 const digest = "b".repeat(64);
 const request: PublishedReleaseReplay = {
   repository: "fongap-labs/dsh-plugin",
-  tag: "dsh-delta-suite-v0.1.0-beta.1",
+  releaseKey: "dsh-delta-suite",
+  tag: "v0.1.0-beta.1",
   sourceRepository: "fongap-labs/dsh-plugin",
   sourceSha: "c".repeat(40),
   artifactRepository: "fongap-labs/action-worker",
@@ -35,6 +36,7 @@ function fixture() {
     published_at: "2026-11-20T00:00:00Z",
     html_url: `https://github.com/${request.repository}/releases/tag/${request.tag}`,
     body: [
+      `Product: ${request.releaseKey}`,
       `Source: https://github.com/${request.sourceRepository}/commit/${request.sourceSha}`,
       `Artifact run: https://github.com/${request.artifactRepository}/actions/runs/${request.artifactRunId}`,
       `${stableCiContext}: success`,

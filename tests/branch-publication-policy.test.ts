@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  assertReleaseRouteVersion,
   assertBranchDeployEnvironment,
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
@@ -15,6 +16,31 @@ import { GithubHttpError } from "../scripts/github-api.ts";
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
 const betaBranch = branchNameForRole("beta");
+
+test("release routes require explicit, non-overlapping user-defined ranges", () => {
+  const repository = "fongap-labs/delta";
+  const policy = {
+    branch_roles: { stable: "main", development: "dev", beta: "next" },
+    release_routes: {
+      [repository]: {
+        main: { min_inclusive: "1.0.0", max_exclusive: "2.0.0" },
+        next: { min_inclusive: "2.0.0", max_exclusive: "3.0.0" },
+      },
+    },
+  };
+  assert.doesNotThrow(() => assertReleaseRouteVersion(repository, "main", "1.999999999999999999999.0", policy));
+  assert.doesNotThrow(() => assertReleaseRouteVersion(repository, "next", "2.0.0-beta.1", policy));
+  assert.throws(() => assertReleaseRouteVersion(repository, "main", "2.0.0", policy));
+  assert.throws(() => assertReleaseRouteVersion(repository, "main", "1.0.0", {
+    ...policy, release_routes: { [repository]: { main: null, next: null } },
+  }));
+  assert.throws(() => assertReleaseRouteVersion(repository, "main", "1.0.0", {
+    ...policy, release_routes: { [repository]: {
+      ...policy.release_routes[repository],
+      next: { min_inclusive: "1.5.0", max_exclusive: "3.0.0" },
+    } },
+  }));
+});
 
 test("ordinary development selects the live development branch and never falls back on errors", async () => {
   const repository = "fongap-labs/example";
@@ -152,16 +178,16 @@ test("Beta build artifacts cannot use the formal artifact namespace", () => {
 test("actual tag and version must match the verified branch before publication", () => {
   const key = "delta";
   assert.doesNotThrow(() =>
-    assertBranchReleaseTag(stableBranch, key, "1.2.3", false, "delta-v1.2.3")
+    assertBranchReleaseTag(stableBranch, key, "1.2.3", false, "v1.2.3")
   );
   assert.doesNotThrow(() =>
-    assertBranchReleaseTag(betaBranch, key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
+    assertBranchReleaseTag(betaBranch, key, "1.2.3-beta.1", true, "v1.2.3-beta.1")
   );
   assert.doesNotThrow(() =>
-    assertBranchReleaseTag(stableBranch, key, "1.2.3-beta.1", true, "delta-v1.2.3-beta.1")
+    assertBranchReleaseTag(stableBranch, key, "1.2.3-beta.1", true, "v1.2.3-beta.1")
   );
   assert.doesNotThrow(() =>
-    assertBranchReleaseTag(betaBranch, key, "1.2.3", false, "delta-v1.2.3")
+    assertBranchReleaseTag(betaBranch, key, "1.2.3", false, "v1.2.3")
   );
   for (const [branch, version, prerelease, tag] of [
     [stableBranch, "1.2.3", false, "delta-v1.2.3-beta.1"],

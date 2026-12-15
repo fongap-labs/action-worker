@@ -14,7 +14,7 @@ on:
         required: true
         type: string
       source_branch:
-        description: 源分支。留空使用正式分支；开发与 Beta 分支发布测试版
+        description: 源分支。留空使用 main；Delta 可选择 next
         required: false
         type: string
       product:

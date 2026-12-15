@@ -52,7 +52,7 @@ export function validateNpmDispatch(value: unknown): NpmDispatchRequest {
     !/^[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*$/.test(request.correlation_id) ||
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(request.release_key) ||
     !stableVersionPattern.test(request.version) ||
-    request.tag !== `${request.release_key}-v${request.version}` ||
+    request.tag !== `v${request.version}` ||
     request.asset_name !== `fongap-labs-${request.release_key}.tgz` ||
     !/^[0-9a-f]{64}$/.test(request.sha256)
   ) {

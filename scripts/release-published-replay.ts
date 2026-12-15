@@ -11,6 +11,7 @@ type ReleaseAsset = {
 
 export type PublishedReleaseReplay = {
   repository: string;
+  releaseKey: string;
   tag: string;
   sourceRepository: string;
   sourceSha: string;
@@ -67,6 +68,7 @@ export function assertMatchingPublishedRelease(
   const beta = branchRoleOf(request.sourceBranch ?? "") === "beta";
   const ciContext = gateContextsForRole(loadGateContract(), beta ? "beta" : "stable").ci_evidence;
   const requiredProvenance = [
+    `Product: ${request.releaseKey}`,
     `Source: https://github.com/${request.sourceRepository}/commit/${request.sourceSha}`,
     `Artifact run: https://github.com/${request.artifactRepository}/actions/runs/${request.artifactRunId}`,
     `Request: ${request.requestId}`,

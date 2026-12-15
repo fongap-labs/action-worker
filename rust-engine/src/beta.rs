@@ -177,7 +177,7 @@ pub fn protects_formal_tags(value: &Value) -> bool {
         || !conditions.is_object()
         || !ref_name.is_object()
         || include != json!(["refs/tags/**"])
-        || exclude != json!(["refs/tags/*-v*-beta.*"])
+        || exclude != json!(["refs/tags/v*-beta.*", "refs/tags/*-v*-beta.*"])
         || !value.get("rules").is_some_and(Value::is_array)
         || bypass.map(Vec::len) != Some(1)
     {

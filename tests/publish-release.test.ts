@@ -36,8 +36,8 @@ test("a mirror source may lag the default branch only while its own pins are unc
   assert.equal(mirrorSourceIsCurrent(compare("ahead", truncated), "doe-base"), false);
 });
 
-test("release tags remain scoped by release key", () => {
-  assert.equal(buildTag("example-tool", "1.2.3"), "example-tool-v1.2.3");
+test("release tags use the supplied version", () => {
+  assert.equal(buildTag("1.2.3"), "v1.2.3");
 });
 
 test("release titles are the product name followed by the version", () => {

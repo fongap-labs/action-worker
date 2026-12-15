@@ -1,5 +1,11 @@
 {
   "schema_version": 1,
+  "release_routes": {
+    "fongap-labs/delta": {
+      "main": null,
+      "next": null
+    }
+  },
   "branch_roles": {
     "stable": "main",
     "development": "dev",
