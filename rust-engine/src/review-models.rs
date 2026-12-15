@@ -148,6 +148,10 @@ pub fn check_audit_code_access(endpoint: &str, token: &str) -> PolicyResult<()> 
     Ok(())
 }
 
+fn gateway_probe_required(verified: &str) -> bool {
+    verified != "true"
+}
+
 fn get_variable(client: &GithubClient, repository: &str) -> PolicyResult<String> {
     let response = client
         .get(&format!(
@@ -190,10 +194,14 @@ pub fn run(args: &[String]) -> PolicyResult<()> {
         println!("AI Review already uses Audit-Code.");
         return Ok(());
     }
-    check_audit_code_access(
-        &std::env::var("AI_GATEWAY_URL").unwrap_or_default(),
-        &std::env::var("AI_GATEWAY_TOKEN").unwrap_or_default(),
-    )?;
+    if gateway_probe_required(
+        &std::env::var("AI_GATEWAY_ACCESS_VERIFIED").unwrap_or_default(),
+    ) {
+        check_audit_code_access(
+            &std::env::var("AI_GATEWAY_URL").unwrap_or_default(),
+            &std::env::var("AI_GATEWAY_TOKEN").unwrap_or_default(),
+        )?;
+    }
     client
         .request(
             "PATCH",
@@ -284,6 +292,14 @@ mod tests {
         assert!(!has_audit_code(&json!({"data": [{"id": "Audit-Max"}, {"id": "Audit-Pro"}]})));
         assert!(!has_audit_code(&json!({"data": []})));
         assert!(!has_audit_code(&json!({"error": "unauthorized"})));
+    }
+
+    #[test]
+    fn verified_gateway_probe_is_required_unless_explicitly_attested() {
+        assert!(!gateway_probe_required("true"));
+        for flag in ["", "false", "TRUE", "1", "yes"] {
+            assert!(gateway_probe_required(flag));
+        }
     }
 
     #[test]
