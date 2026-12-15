@@ -139,6 +139,216 @@ pub fn assert_only_workflow_changed(
     Ok(())
 }
 
+fn empty_record(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| value.as_object().is_some_and(|object| object.is_empty()))
+}
+
+fn parse_workflow(content: &str) -> PolicyResult<Value> {
+    let value: Value =
+        serde_yaml::from_str(content).map_err(|_| fail())?;
+    if !value.is_object() {
+        return Err(fail());
+    }
+    Ok(value)
+}
+
+fn has_no_top_level_environment(workflow: &Value) -> bool {
+    !workflow
+        .as_object()
+        .is_some_and(|object| object.contains_key("env"))
+}
+
+fn event_scoped_away_from_merge_group(condition: Option<&Value>, events: &Value) -> bool {
+    let Some(condition) = condition.and_then(Value::as_str) else {
+        return false;
+    };
+    if condition.contains("||") || condition.contains("merge_group") {
+        return false;
+    }
+    let pattern = regex::Regex::new(
+        r"^github\.event_name\s*==\s*'([a-z][a-z0-9_]*)'(?:\s*&&\s*[^|]+)?$",
+    )
+    .expect("event condition");
+    let Some(captures) = pattern.captures(condition.trim()) else {
+        return false;
+    };
+    let event = captures.get(1).map(|item| item.as_str()).unwrap_or("");
+    !event.is_empty()
+        && event != "merge_group"
+        && events
+            .as_object()
+            .is_some_and(|object| object.contains_key(event))
+}
+
+fn validate_merge_group_observer(job: Option<&Value>) -> PolicyResult<()> {
+    let job = job.ok_or_else(fail)?;
+    let object = job.as_object().ok_or_else(fail)?;
+    let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    if keys != ["if", "name", "permissions", "runs-on", "steps", "timeout-minutes"]
+        || object.get("name").and_then(Value::as_str) != Some("Observe merge group")
+        || object.get("if").and_then(Value::as_str)
+            != Some("github.event_name == 'merge_group'")
+        || object.get("runs-on").and_then(Value::as_str) != Some("ubuntu-24.04")
+        || object.get("timeout-minutes").and_then(Value::as_i64) != Some(1)
+        || !empty_record(object.get("permissions"))
+        || object
+            .get("steps")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            != Some(1)
+    {
+        return Err(fail());
+    }
+    let step = object
+        .get("steps")
+        .and_then(Value::as_array)
+        .and_then(|steps| steps.first())
+        .ok_or_else(fail)?;
+    let step = step.as_object().ok_or_else(fail)?;
+    let mut keys: Vec<&str> = step.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    if keys != ["name", "run"]
+        || step.get("name").and_then(Value::as_str) != Some("Record merge group event")
+        || step.get("run").and_then(Value::as_str) != Some("echo 'Merge group event observed.'")
+    {
+        return Err(fail());
+    }
+    Ok(())
+}
+
+pub fn validate_source_workflow(content: &str, approved_template: &str) -> PolicyResult<()> {
+    if content != approved_template {
+        return Err(fail());
+    }
+    let workflow = parse_workflow(content)?;
+    let events = workflow.get("on").cloned().unwrap_or(Value::Null);
+    let jobs = workflow.get("jobs").cloned().unwrap_or(Value::Null);
+    let merge_group = events.get("merge_group").cloned().unwrap_or(Value::Null);
+    let merge_group_keys: Vec<&str> = merge_group
+        .as_object()
+        .map(|object| object.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let types = merge_group.get("types").and_then(Value::as_array);
+    if !has_no_top_level_environment(&workflow)
+        || !empty_record(workflow.get("permissions"))
+        || !events.is_object()
+        || !merge_group.is_object()
+        || merge_group_keys != ["types"]
+        || types.map(|items| items.len()) != Some(1)
+        || types.and_then(|items| items.first()).and_then(Value::as_str) != Some("checks_requested")
+        || !jobs.is_object()
+    {
+        return Err(fail());
+    }
+    let jobs_object = jobs.as_object().ok_or_else(fail)?;
+    validate_merge_group_observer(jobs_object.get("merge-group"))?;
+    for (name, job) in jobs_object {
+        if name == "merge-group" {
+            continue;
+        }
+        if !job.is_object() || !event_scoped_away_from_merge_group(job.get("if"), &events) {
+            return Err(fail());
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_target_workflow(content: &str) -> PolicyResult<()> {
+    let workflow = parse_workflow(content)?;
+    let events = workflow.get("on").cloned().unwrap_or(Value::Null);
+    let jobs = workflow.get("jobs").cloned().unwrap_or(Value::Null);
+    if !has_no_top_level_environment(&workflow)
+        || !empty_record(workflow.get("permissions"))
+        || !events.is_object()
+        || events.as_object().is_some_and(|object| object.contains_key("merge_group"))
+        || !jobs.is_object()
+        || jobs.as_object().is_some_and(|object| object.contains_key("merge-group"))
+        || jobs.as_object().map(|object| object.len()) == Some(0)
+    {
+        return Err(fail());
+    }
+    if let Some(object) = jobs.as_object() {
+        for job in object.values() {
+            if !job.is_object() || !event_scoped_away_from_merge_group(job.get("if"), &events) {
+                return Err(fail());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn insert_after_anchor(content: &str, section: &str, block: &str) -> PolicyResult<String> {
+    let pattern = if section == "on" {
+        regex::Regex::new(r"(?m)^on:[ \t]*$").expect("on anchor")
+    } else {
+        regex::Regex::new(r"(?m)^jobs:[ \t]*$").expect("jobs anchor")
+    };
+    let matches: Vec<_> = pattern.find_iter(content).collect();
+    if matches.len() != 1 {
+        return Err(fail());
+    }
+    let position = matches[0].end();
+    let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    Ok(format!(
+        "{}{}{}{}",
+        &content[..position],
+        newline,
+        block.replace('\n', newline),
+        &content[position..]
+    ))
+}
+
+pub fn build_merge_group_bootstrap_workflow(
+    path: &str,
+    target_content: &str,
+    source_content: &str,
+    approved_template: &str,
+) -> PolicyResult<String> {
+    if path != MERGE_GROUP_BOOTSTRAP_PATH
+        || target_content.len() > 64 * 1024
+        || source_content.len() > 64 * 1024
+        || target_content.contains('\0')
+        || source_content.contains('\0')
+        || !target_content.ends_with('\n')
+        || !source_content.ends_with('\n')
+    {
+        return Err(fail());
+    }
+    validate_source_workflow(source_content, approved_template)?;
+    validate_target_workflow(target_content)?;
+    let event_block = "  merge_group:\n    types: [checks_requested]";
+    let job_block = [
+        "  merge-group:",
+        "    name: Observe merge group",
+        "    if: github.event_name == 'merge_group'",
+        "    runs-on: ubuntu-24.04",
+        "    timeout-minutes: 1",
+        "    permissions: {}",
+        "    steps:",
+        "      - name: Record merge group event",
+        "        run: echo 'Merge group event observed.'",
+    ]
+    .join("\n");
+    let newline = if target_content.contains("\r\n") { "\r\n" } else { "\n" };
+    let with_event = insert_after_anchor(target_content, "on", event_block)?;
+    let result = insert_after_anchor(&with_event, "jobs", &job_block)?;
+    if !result.ends_with(newline) {
+        return Err(fail());
+    }
+    let parsed = parse_workflow(&result)?;
+    let events = parsed.get("on").cloned().unwrap_or(Value::Null);
+    let jobs = parsed.get("jobs").cloned().unwrap_or(Value::Null);
+    if !events.is_object()
+        || !events.get("merge_group").is_some_and(Value::is_object)
+        || !jobs.is_object()
+    {
+        return Err(fail());
+    }
+    validate_merge_group_observer(jobs.get("merge-group"))?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +383,54 @@ mod tests {
         assert!(read_tree_rows(&missing_parent, &root).is_err());
         assert!(read_tree_rows(&value, &"e".repeat(40)).is_err());
         assert!(read_tree_rows(&json!({"sha": root, "truncated": true, "tree": []}), &root).is_err());
+    }
+
+    #[test]
+    fn bootstrap_workflow_promotes_exactly_one_bridge() {
+        let source = r#"name: Bridge
+on:
+  merge_group:
+    types: [checks_requested]
+  pull_request:
+permissions: {}
+jobs:
+  merge-group:
+    name: Observe merge group
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Record merge group event
+        run: echo 'Merge group event observed.'
+  pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps: []
+"#;
+        let target = r#"name: Target
+on:
+  pull_request:
+permissions: {}
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps: []
+"#;
+        let result =
+            build_merge_group_bootstrap_workflow(MERGE_GROUP_BOOTSTRAP_PATH, target, source, source)
+                .unwrap();
+        assert!(result.contains("merge_group:"));
+        assert!(result.contains("merge-group:"));
+        assert!(build_merge_group_bootstrap_workflow("other.yml", target, source, source).is_err());
+        assert!(build_merge_group_bootstrap_workflow(
+            MERGE_GROUP_BOOTSTRAP_PATH,
+            target,
+            &source.replace("pull_request", "push"),
+            source
+        )
+        .is_err());
     }
 
     #[test]
