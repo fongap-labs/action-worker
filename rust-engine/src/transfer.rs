@@ -1,5 +1,7 @@
 //! Branch transfer status contexts.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use crate::ci_evidence::{GateContract, VerifiedCiEvidenceOptions};
@@ -15,6 +17,18 @@ pub const MERGE_GROUP_BOOTSTRAP_REQUEST_MARKER: &str =
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn encode_component(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
 }
 
 fn is_sha(value: &str) -> bool {
@@ -648,10 +662,414 @@ pub fn revoke_transfer_head_gate(
     ))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferCleanupScope {
+    pub head_sha: String,
+    pub snapshot: String,
+    pub target_branch: String,
+}
+
+pub fn parse_transfer_cleanup_scope(
+    run_attempt: &str,
+    head_sha: &str,
+    snapshot: &str,
+    target_branch: &str,
+) -> PolicyResult<TransferCleanupScope> {
+    let valid_snapshot = snapshot.len() == "scope-v1=".len() + 43
+        && snapshot.starts_with("scope-v1=")
+        && snapshot["scope-v1=".len()..]
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+    if run_attempt != "1" || !is_sha(head_sha) || !valid_snapshot {
+        return Err(PolicyError::new("Invalid transfer cleanup scope.", 75));
+    }
+    Ok(TransferCleanupScope {
+        head_sha: head_sha.to_string(),
+        snapshot: snapshot.to_string(),
+        target_branch: target_branch.to_string(),
+    })
+}
+
+pub fn lease_push_args(repository: &str, reference: &str, head_sha: &str) -> Vec<String> {
+    let lease_ref = format!("refs/heads/{reference}");
+    vec![
+        "-c".to_string(),
+        "credential.helper=".to_string(),
+        "-c".to_string(),
+        "credential.helper=!gh auth git-credential".to_string(),
+        "push".to_string(),
+        format!("--force-with-lease={lease_ref}:{head_sha}"),
+        format!("https://github.com/{repository}.git"),
+        format!(":{lease_ref}"),
+    ]
+}
+
+pub fn delete_staged_transfer_ref_with_lease(
+    repository: &str,
+    reference: &str,
+    head_sha: &str,
+    token: &str,
+) -> PolicyResult<()> {
+    let output = std::process::Command::new("git")
+        .args(lease_push_args(repository, reference, head_sha))
+        .env("GH_TOKEN", token)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|_| PolicyError::new("Could not safely delete the merged staging ref.", 75))?;
+    if !output.status.success() {
+        return Err(PolicyError::new(
+            "Could not safely delete the merged staging ref.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
+pub fn is_transfer_candidate(pull: &Value, repository: &str, branch_policy: &Value) -> bool {
+    let Ok(names) = branch_names(branch_policy) else {
+        return false;
+    };
+    if !pull.is_object()
+        || field(pull, "state") != "open"
+        || pull.get("draft").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    let head = pull.get("head").unwrap_or(&Value::Null);
+    let base = pull.get("base").unwrap_or(&Value::Null);
+    let source = names.role_of(field(head, "ref"));
+    let target = names.role_of(field(base, "ref"));
+    matches!(
+        (source, target),
+        (Some("development"), Some("stable")) | (Some("stable"), Some("development"))
+    ) && pull
+        .get("head")
+        .and_then(|head| head.get("repo"))
+        .and_then(|repo| repo.get("full_name"))
+        .and_then(Value::as_str)
+        == Some(repository)
+        && pull
+            .get("base")
+            .and_then(|base| base.get("repo"))
+            .and_then(|repo| repo.get("full_name"))
+            .and_then(Value::as_str)
+            == Some(repository)
+}
+
+pub fn resolve_transfer_pr_number(
+    reader: &dyn GithubRead,
+    repository: &str,
+    requested: u64,
+    branch_policy: &Value,
+) -> PolicyResult<u64> {
+    if !crate::is_repository_name(repository) {
+        return Err(PolicyError::new("Invalid cross-branch PR number.", 65));
+    }
+    if requested > 0 {
+        let pull = reader
+            .get(&format!("repos/{repository}/pulls/{requested}"))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let number = pull.get("number").and_then(Value::as_f64).unwrap_or(0.0);
+        if !is_transfer_candidate(&pull, repository, branch_policy)
+            || number != requested as f64
+        {
+            return Err(PolicyError::new(
+                "The specified PR is not an open, non-draft same-repository main/dev transfer.",
+                75,
+            ));
+        }
+        return Ok(requested);
+    }
+    let owner = repository.split('/').next().unwrap_or("");
+    let names = branch_names(branch_policy)?;
+    let mut candidates = BTreeSet::new();
+    for (source, target) in [
+        (names.development.clone(), names.stable.clone()),
+        (names.stable.clone(), names.development.clone()),
+    ] {
+        let query = format!(
+            "state=open&head={}&base={}&per_page=100",
+            encode_component(&format!("{owner}:{source}")),
+            encode_component(&target)
+        );
+        let pulls = reader
+            .get(&format!("repos/{repository}/pulls?{query}"))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let Some(pulls) = pulls.as_array().filter(|pulls| pulls.len() < 100) else {
+            return Err(PolicyError::new(
+                "Cross-branch PR discovery is incomplete; specify the exact PR.",
+                75,
+            ));
+        };
+        for pull in pulls {
+            if !is_transfer_candidate(pull, repository, branch_policy) {
+                continue;
+            }
+            let number = pull.get("number").and_then(Value::as_f64).unwrap_or(0.0);
+            if number < 1.0 || number.fract() != 0.0 {
+                return Err(PolicyError::new(
+                    "Cross-branch PR discovery returned an invalid number.",
+                    75,
+                ));
+            }
+            candidates.insert(number as u64);
+        }
+    }
+    match candidates.len() {
+        0 => Err(PolicyError::new(
+            "No open main/dev transfer PR exists; create one before authorization.",
+            75,
+        )),
+        1 => Ok(*candidates.iter().next().unwrap_or(&0)),
+        _ => Err(PolicyError::new(
+            "Multiple cross-branch PRs exist; specify the exact PR number.",
+            75,
+        )),
+    }
+}
+
+pub struct TransferCleanupInputs<'a> {
+    pub repository: &'a str,
+    pub head_sha: &'a str,
+    pub target_branch: &'a str,
+    pub snapshot: &'a str,
+    pub run_url: &'a str,
+    pub staging_ref: &'a str,
+    pub pr_number: u64,
+    pub run_id: u64,
+    pub original_pr: u64,
+    pub original_head: &'a str,
+    pub cleanup_token: &'a str,
+    pub branch_write_token: &'a str,
+    pub run_attempt: &'a str,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_transfer_cleanup(
+    reader: &dyn GithubRead,
+    inputs: &TransferCleanupInputs<'_>,
+    publish: &dyn Fn(&str, &str, &str, &str) -> PolicyResult<()>,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<()> {
+    parse_transfer_cleanup_scope(
+        inputs.run_attempt,
+        inputs.head_sha,
+        inputs.snapshot,
+        inputs.target_branch,
+    )?;
+    revoke_transfer_head_gate(
+        reader,
+        inputs.repository,
+        inputs.head_sha,
+        inputs.target_branch,
+        inputs.snapshot,
+        inputs.run_url,
+        publish,
+        false,
+        &mut |_| {},
+        contract,
+        branch_policy,
+        authority,
+    )?;
+    if inputs.staging_ref.is_empty() {
+        return Ok(());
+    }
+    let cleanup_client = crate::github::GithubClient::from_env(inputs.cleanup_token);
+    let writer = |method: &str, path: &str, body: Option<&Value>| {
+        cleanup_client
+            .request(method, path, body)
+            .map_err(|error| PolicyError::new(error.message, 75))
+    };
+    crate::transfer_intent::close_unused_staged_transfer(
+        reader,
+        &writer,
+        inputs.repository,
+        inputs.pr_number,
+        inputs.head_sha,
+        inputs.staging_ref,
+        inputs.run_id,
+        inputs.run_url,
+        branch_policy,
+        authority,
+    )?;
+    let delete = |repository: &str, reference: &str, head: &str| {
+        delete_staged_transfer_ref_with_lease(
+            repository,
+            reference,
+            head,
+            inputs.branch_write_token,
+        )
+    };
+    let delete_ref = if inputs.branch_write_token.is_empty() {
+        None
+    } else {
+        Some(&delete as &dyn Fn(&str, &str, &str) -> PolicyResult<()>)
+    };
+    crate::transfer_intent::cleanup_merged_staged_transfer_ref(
+        reader,
+        inputs.repository,
+        inputs.pr_number,
+        inputs.head_sha,
+        inputs.staging_ref,
+        inputs.target_branch,
+        inputs.original_pr,
+        inputs.original_head,
+        inputs.run_id,
+        inputs.run_url,
+        delete_ref,
+        branch_policy,
+        authority,
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferExecutionEnvironment {
+    pub stage: String,
+    pub repository: String,
+    pub control_repository: String,
+    pub head_sha: String,
+    pub pr_number: u64,
+    pub snapshot: String,
+    pub promotion_path: String,
+    pub staging_ref: String,
+    pub is_confirmed: bool,
+    pub run_id: u64,
+}
+
+pub fn parse_transfer_execution_environment(
+    stage: &str,
+    values: &std::collections::BTreeMap<String, String>,
+    stable_branch: &str,
+) -> PolicyResult<TransferExecutionEnvironment> {
+    let value = |key: &str| values.get(key).cloned().unwrap_or_default();
+    let repository = value("REPOSITORY");
+    let control_repository = value("GITHUB_REPOSITORY");
+    let pr_number = value("PR_NUMBER").parse::<u64>().unwrap_or(0);
+    let run_id = value("GITHUB_RUN_ID").parse::<u64>().unwrap_or(0);
+    let is_confirmed = value("OPERATOR_CONFIRMED") == "true";
+    if !matches!(stage, "prepare" | "execute" | "cleanup")
+        || control_repository != "fongap-labs/action-worker"
+        || value("GITHUB_REF") != format!("refs/heads/{stable_branch}")
+        || value("GITHUB_EVENT_NAME") != "workflow_dispatch"
+        || value("OPERATION") != "transfer"
+        || (stage != "prepare" && !is_confirmed)
+        || pr_number < 1
+    {
+        return Err(PolicyError::new(
+            "Transfer execution requires a fresh trusted manual workflow.",
+            75,
+        ));
+    }
+    Ok(TransferExecutionEnvironment {
+        stage: stage.to_string(),
+        repository,
+        control_repository,
+        head_sha: value("SOURCE_SHA"),
+        pr_number,
+        snapshot: value("TRANSFER_SNAPSHOT"),
+        promotion_path: value("PROMOTION_PATH").trim().to_string(),
+        staging_ref: value("TRANSFER_STAGING_REF"),
+        is_confirmed,
+        run_id,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn publish_transfer_status(
+    authority: &StatusAuthority,
+    client: &crate::github::GithubClient,
+    repository: &str,
+    sha: &str,
+    context: &str,
+    state: &str,
+    description: &str,
+    run_url: &str,
+    attempt: &str,
+) -> PolicyResult<()> {
+    crate::status::publish_signed_status(
+        authority,
+        client,
+        repository,
+        sha,
+        context,
+        state,
+        description,
+        run_url,
+        attempt,
+    )
+}
+
+pub fn is_automatic_bootstrap_transfer_invocation(
+    event_name: &str,
+    dispatch_run_id: u64,
+    dispatch_run_attempt: u64,
+    authorization_run_attempt: u64,
+) -> bool {
+    event_name == "workflow_dispatch"
+        && dispatch_run_id > 0
+        && dispatch_run_attempt == 1
+        && authorization_run_attempt == 1
+}
+
+pub fn is_github_actions_bot(value: &Value) -> bool {
+    value.get("login").and_then(Value::as_str) == Some("github-actions[bot]")
+        && value.get("type").and_then(Value::as_str) == Some("Bot")
+        && value.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0)
+}
+
+pub fn is_same_github_actions_bot(left: &Value, right: &Value) -> bool {
+    is_github_actions_bot(left)
+        && is_github_actions_bot(right)
+        && left.get("id").and_then(Value::as_u64) == right.get("id").and_then(Value::as_u64)
+}
+
+/// Shared write transport; callers must first verify branch-specific admission.
+pub fn squash_managed_pull(
+    run: &dyn Fn(&[String], &str) -> PolicyResult<String>,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    token: &str,
+) -> PolicyResult<String> {
+    if !crate::is_repository_name(repository) || pr_number < 1 || !is_sha(head_sha) {
+        return Err(PolicyError::new(
+            "Invalid immutable squash merge identity.",
+            64,
+        ));
+    }
+    if token.is_empty() {
+        return Err(PolicyError::new("Scoped merge write token required.", 77));
+    }
+    let args = vec![
+        "api".to_string(),
+        "--method".to_string(),
+        "PUT".to_string(),
+        format!("repos/{repository}/pulls/{pr_number}/merge"),
+        "-f".to_string(),
+        format!("sha={head_sha}"),
+        "-f".to_string(),
+        "merge_method=squash".to_string(),
+    ];
+    let output = run(&args, token)?;
+    let result: Value = serde_json::from_str(&output).unwrap_or(Value::Null);
+    let sha = result.get("sha").and_then(Value::as_str).unwrap_or("");
+    if result.get("merged").and_then(Value::as_bool) != Some(true) || !is_sha(sha) {
+        return Err(PolicyError::new(
+            "GitHub did not confirm the immutable-head squash merge.",
+            75,
+        ));
+    }
+    Ok(sha.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeMap;
 
     fn policy() -> Value {
         json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
@@ -751,6 +1169,148 @@ mod tests {
             .unwrap(),
             None,
         )
+    }
+
+    #[test]
+    fn transfer_pr_discovery_requires_exactly_one_candidate() {
+        use crate::github::GithubError;
+        struct Reader(BTreeMap<String, Value>);
+        impl GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let repository = "fongap-labs/example";
+        let candidate = json!({
+            "number": 7,
+            "state": "open",
+            "draft": false,
+            "head": {"ref": "dev", "repo": {"full_name": repository}},
+            "base": {"ref": "main", "repo": {"full_name": repository}}
+        });
+        let reader = Reader(BTreeMap::from([
+            (
+                format!("repos/{repository}/pulls?state=open&head=fongap-labs%3Adev&base=main&per_page=100"),
+                json!([candidate]),
+            ),
+            (
+                format!("repos/{repository}/pulls?state=open&head=fongap-labs%3Amain&base=dev&per_page=100"),
+                json!([]),
+            ),
+            (
+                format!("repos/{repository}/pulls/7"),
+                candidate,
+            ),
+        ]));
+        let policy = policy();
+        assert_eq!(resolve_transfer_pr_number(&reader, repository, 0, &policy).unwrap(), 7);
+        assert_eq!(resolve_transfer_pr_number(&reader, repository, 7, &policy).unwrap(), 7);
+        assert!(resolve_transfer_pr_number(&reader, repository, 8, &policy).is_err());
+        assert!(resolve_transfer_pr_number(&reader, "invalid", 0, &policy).is_err());
+    }
+
+    #[test]
+    fn execution_requires_a_trusted_manual_dispatch() {
+        let values = std::collections::BTreeMap::from([
+            ("REPOSITORY".to_string(), "fongap-labs/example".to_string()),
+            ("GITHUB_REPOSITORY".to_string(), "fongap-labs/action-worker".to_string()),
+            ("GITHUB_REF".to_string(), "refs/heads/main".to_string()),
+            ("GITHUB_EVENT_NAME".to_string(), "workflow_dispatch".to_string()),
+            ("OPERATION".to_string(), "transfer".to_string()),
+            ("PR_NUMBER".to_string(), "7".to_string()),
+            ("GITHUB_RUN_ID".to_string(), "42".to_string()),
+        ]);
+        assert!(parse_transfer_execution_environment("prepare", &values, "main").is_ok());
+        assert!(parse_transfer_execution_environment("execute", &values, "main").is_err());
+        let mut confirmed = values.clone();
+        confirmed.insert("OPERATOR_CONFIRMED".to_string(), "true".to_string());
+        assert!(parse_transfer_execution_environment("execute", &confirmed, "main").is_ok());
+        for (key, value) in [
+            ("GITHUB_REPOSITORY", "other/repo"),
+            ("GITHUB_REF", "refs/heads/dev"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            ("OPERATION", "merge"),
+            ("PR_NUMBER", "0"),
+        ] {
+            let mut invalid = confirmed.clone();
+            invalid.insert(key.to_string(), value.to_string());
+            assert!(parse_transfer_execution_environment("execute", &invalid, "main").is_err(), "{key}");
+        }
+        assert!(parse_transfer_execution_environment("other", &confirmed, "main").is_err());
+    }
+
+    #[test]
+    fn squash_merges_are_immutable_and_confirmed() {
+        let head = "a".repeat(40);
+        let merged = "b".repeat(40);
+        let run = |args: &[String], token: &str| {
+            assert_eq!(token, "token");
+            assert_eq!(args[3], "repos/fongap-labs/action-worker/pulls/7/merge");
+            assert_eq!(args[5], format!("sha={head}"));
+            Ok(json!({"merged": true, "sha": merged}).to_string())
+        };
+        assert_eq!(
+            squash_managed_pull(&run, "fongap-labs/action-worker", 7, &head, "token").unwrap(),
+            merged
+        );
+        let unconfirmed = |_: &[String], _: &str| Ok(json!({"merged": false}).to_string());
+        assert!(squash_managed_pull(&unconfirmed, "fongap-labs/action-worker", 7, &head, "token").is_err());
+        assert!(squash_managed_pull(&run, "fongap-labs/action-worker", 0, &head, "token").is_err());
+        assert!(squash_managed_pull(&run, "fongap-labs/action-worker", 7, "main", "token").is_err());
+        assert!(squash_managed_pull(&run, "fongap-labs/action-worker", 7, &head, "").is_err());
+    }
+
+    #[test]
+    fn automatic_bootstrap_requires_one_exact_dispatch() {
+        assert!(is_automatic_bootstrap_transfer_invocation("workflow_dispatch", 1, 1, 1));
+        for (event, run, dispatch_attempt, auth_attempt) in [
+            ("push", 1, 1, 1),
+            ("workflow_dispatch", 0, 1, 1),
+            ("workflow_dispatch", 1, 2, 1),
+            ("workflow_dispatch", 1, 1, 2),
+        ] {
+            assert!(!is_automatic_bootstrap_transfer_invocation(event, run, dispatch_attempt, auth_attempt));
+        }
+        let bot = json!({"login": "github-actions[bot]", "type": "Bot", "id": 7});
+        assert!(is_github_actions_bot(&bot));
+        assert!(is_same_github_actions_bot(&bot, &bot));
+        assert!(!is_same_github_actions_bot(&bot, &json!({"login": "github-actions[bot]", "type": "Bot", "id": 8})));
+        assert!(!is_github_actions_bot(&json!({"login": "dependabot[bot]", "type": "Bot", "id": 7})));
+    }
+
+    #[test]
+    fn the_staging_ref_is_deleted_only_with_an_exact_lease() {
+        let head = "a".repeat(40);
+        let args = lease_push_args("fongap-labs/action-worker", "aw-transfer/dev/7/42", &head);
+        assert_eq!(
+            args[5],
+            format!("--force-with-lease=refs/heads/aw-transfer/dev/7/42:{head}")
+        );
+        assert_eq!(args[7], ":refs/heads/aw-transfer/dev/7/42");
+        assert!(args[6].ends_with("fongap-labs/action-worker.git"));
+    }
+
+    #[test]
+    fn cleanup_scope_requires_the_first_attempt_and_a_signed_snapshot() {
+        let head = "a".repeat(40);
+        let snapshot = format!("scope-v1={}", "A".repeat(43));
+        assert_eq!(
+            parse_transfer_cleanup_scope("1", &head, &snapshot, "main")
+                .unwrap()
+                .head_sha,
+            head
+        );
+        for (attempt, sha, value) in [
+            ("2", head.as_str(), snapshot.as_str()),
+            ("1", "main", snapshot.as_str()),
+            ("1", head.as_str(), "scope-v1=short"),
+            ("1", head.as_str(), "other"),
+        ] {
+            assert!(parse_transfer_cleanup_scope(attempt, sha, value, "main").is_err());
+        }
     }
 
     #[test]

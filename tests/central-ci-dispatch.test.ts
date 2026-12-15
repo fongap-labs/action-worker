@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { isPrivateCiCompletionWake } from "../scripts/dispatch-central-ci.ts";
 
 const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
 const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
-const dispatcher = readFileSync("scripts/dispatch-central-ci.ts", "utf8");
 
 test("Central CI never cancels an active test for the same head SHA", () => {
   assert.match(
@@ -170,15 +168,6 @@ test("central CI re-checks PR trust before resolving what to execute", () => {
   );
 });
 
-test("same-SHA CI events reuse active reservations and the bounded failure budget", () => {
-  assert.match(dispatcher, /hasActiveCiEvidenceReservation\(/);
-  assert.match(dispatcher, /hasUnresolvedCiEvidenceFailure\(/);
-  assert.match(dispatcher, /hasStaleCiEvidenceFailure\(/);
-  assert.match(dispatcher, /older control revision/);
-  assert.match(dispatcher, /decideCiFailureRetry\(/);
-  assert.match(dispatcher, /failure is not eligible for another run/);
-});
-
 test("CI follow-ups are dispatched independently when Windows is skipped", () => {
   const windows = workflow.slice(
     workflow.indexOf("\n  windows:\n"),
@@ -333,8 +322,6 @@ test("CI verdict receives the immutable PR snapshot for signed scope receipts", 
 
 test("PR CI reuse and final merge require the current signed snapshot", () => {
   const merge = readFileSync("scripts/auto-merge-pr.ts", "utf8");
-  assert.match(dispatcher, /expectedPrScope &&/);
-  assert.match(dispatcher, /readCurrentPrCiScope\(/);
   assert.match(merge, /await assertCurrentMergeCiScope\(/);
   assert.match(merge, /originalStatusDescription\(status\) !== prCiScopeDescription\(scope\)/);
 });
@@ -388,15 +375,4 @@ test("controller dev reuses full self CI, without secrets or a second merge writ
   assert.match(self, /Require private inventory validation before controller contract changes/);
 });
 
-test("private CI completion wake bypasses only the active reservation, not evidence verification", () => {
-  assert.equal(isPrivateCiCompletionWake("private-ci-completed-123-45-67890-1"), true);
-  assert.equal(isPrivateCiCompletionWake("private-ci-completed-123-45-67890-0"), false);
-  assert.equal(isPrivateCiCompletionWake("pr-123-45"), false);
-  assert.ok(
-    dispatcher.includes("const privateCiCompletionWake = isPrivateCiCompletionWake(requestId)")
-  );
-  assert.ok(dispatcher.includes("!privateCiCompletionWake"));
-  assert.ok(dispatcher.includes("hasActiveCiEvidenceReservation"));
-  assert.ok(dispatcher.includes("hasUnresolvedCiEvidenceFailure"));
-  assert.ok(dispatcher.includes("hasVerifiedCiEvidence"));
-});
+

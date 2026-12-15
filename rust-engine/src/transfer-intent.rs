@@ -887,6 +887,320 @@ pub fn close_unused_staged_transfer(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+pub enum TransferReadPlan {
+    Direct {
+        scope: crate::ci_scope::PrCiScope,
+        title: String,
+    },
+    Staged {
+        intent: TransferIntent,
+        title: String,
+    },
+    Noop {
+        intent: TransferIntent,
+        title: String,
+    },
+}
+
+impl TransferReadPlan {
+    pub fn title(&self) -> &str {
+        match self {
+            TransferReadPlan::Direct { title, .. }
+            | TransferReadPlan::Staged { title, .. }
+            | TransferReadPlan::Noop { title, .. } => title,
+        }
+    }
+}
+
+fn read_required(reader: &dyn crate::github::GithubRead, path: &str) -> PolicyResult<Value> {
+    reader
+        .get(path)
+        .map_err(|error| PolicyError::new(error.message, 75))
+}
+
+fn find_source_tree_anchor(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    source_sha: &str,
+    target_tree: &str,
+) -> PolicyResult<Option<String>> {
+    let prefix = format!("repos/{repository}");
+    for page in 1..=5 {
+        let rows = read_required(
+            reader,
+            &format!("{prefix}/commits?sha={source_sha}&per_page=100&page={page}"),
+        )?;
+        let rows = rows
+            .as_array()
+            .ok_or_else(|| PolicyError::new("Source history is not readable.", 75))?;
+        for row in rows {
+            if !row.is_object() {
+                return Err(PolicyError::new("Invalid source history entry.", 75));
+            }
+            let sha = row.get("sha").and_then(Value::as_str).unwrap_or("");
+            let tree = row
+                .get("commit")
+                .and_then(|commit| commit.get("tree"))
+                .and_then(|tree| tree.get("sha"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !is_sha(sha) || !is_sha(tree) {
+                return Err(PolicyError::new("Incomplete source history entry.", 75));
+            }
+            if tree != target_tree {
+                continue;
+            }
+            let commit = read_required(reader, &format!("{prefix}/git/commits/{sha}"))?;
+            let compare = read_required(reader, &format!("{prefix}/compare/{sha}...{source_sha}"))?;
+            if commit_tree(sha, &commit)? != target_tree
+                || !is_ancestor_comparison(&compare, sha)
+            {
+                return Err(PolicyError::new(
+                    "Source tree anchor is not an ancestor of the locked source.",
+                    75,
+                ));
+            }
+            return Ok(Some(sha.to_string()));
+        }
+        if rows.len() < 100 {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+/// Plan from live protected refs, not from a caller-selected tree or a stale PR diff.
+pub fn read_transfer_plan(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    pr_number: u64,
+    source_sha: &str,
+    promotion_path: Option<&str>,
+    branch_policy: &Value,
+    approved_template: &str,
+) -> PolicyResult<TransferReadPlan> {
+    let prefix = format!("repos/{repository}");
+    if !crate::is_repository_name(repository) || pr_number < 1 || !is_sha(source_sha) {
+        return Err(PolicyError::new("Invalid managed transfer request.", 75));
+    }
+    let repo = read_required(reader, &prefix)?;
+    let stable = crate::policy::branch_names(branch_policy)?.stable;
+    if !repo.is_object()
+        || !repo.get("private").is_some_and(Value::is_boolean)
+        || repo.get("default_branch").and_then(Value::as_str) != Some(stable.as_str())
+        || repo.get("full_name").and_then(Value::as_str) != Some(repository)
+    {
+        return Err(PolicyError::new(
+            "Transfer planning requires a managed downstream repository with known visibility.",
+            75,
+        ));
+    }
+    let pull = read_required(reader, &format!("{prefix}/pulls/{pr_number}"))?;
+    let trusted = crate::private_ci::evaluate_pr_trust(&pull, source_sha)
+        .map(|decision| decision.trusted)
+        .unwrap_or(false);
+    if !pull.is_object()
+        || pull.get("number").and_then(Value::as_f64) != Some(pr_number as f64)
+        || pull.get("state").and_then(Value::as_str) != Some("open")
+        || pull.get("draft").and_then(Value::as_bool) != Some(false)
+        || !crate::pr_preflight::is_managed_transfer_direction(&pull, repository, branch_policy)
+        || pull
+            .get("head")
+            .and_then(|head| head.get("sha"))
+            .and_then(Value::as_str)
+            != Some(source_sha)
+        || !trusted
+    {
+        return Err(PolicyError::new(
+            "Original managed transfer PR is no longer admissible.",
+            75,
+        ));
+    }
+    let target_branch = pull
+        .get("base")
+        .and_then(|base| base.get("ref"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let names = crate::policy::branch_names(branch_policy)?;
+    let target_role = names.role_of(&target_branch);
+    if target_role != Some("stable") && target_role != Some("development") {
+        return Err(PolicyError::new("Invalid managed target branch.", 75));
+    }
+    let title = pull
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace(['\r', '\n'], " ");
+    let target = read_required(reader, &format!("{prefix}/branches/{target_branch}"))?;
+    let source_branch = source_branch_of(&target_branch, branch_policy)?;
+    let source = read_required(reader, &format!("{prefix}/branches/{source_branch}"))?;
+    let base_sha = target
+        .get("commit")
+        .and_then(|commit| commit.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if title.is_empty()
+        || !is_sha(base_sha)
+        || pull
+            .get("base")
+            .and_then(|base| base.get("sha"))
+            .and_then(Value::as_str)
+            != Some(base_sha)
+        || source
+            .get("commit")
+            .and_then(|commit| commit.get("sha"))
+            .and_then(Value::as_str)
+            != Some(source_sha)
+    {
+        return Err(PolicyError::new("Original managed transfer refs changed.", 75));
+    }
+    let base_commit = read_required(reader, &format!("{prefix}/git/commits/{base_sha}"))?;
+    let base_tree = commit_tree(base_sha, &base_commit)?;
+    let source_commit = read_required(reader, &format!("{prefix}/git/commits/{source_sha}"))?;
+    let source_tree = commit_tree(source_sha, &source_commit)?;
+    let make_intent = |mode: &str, tree_sha: String, basis_sha: String| TransferIntent {
+        repository: repository.to_string(),
+        pr_number,
+        target_branch: target_branch.clone(),
+        base_sha: base_sha.to_string(),
+        source_sha: source_sha.to_string(),
+        tree_sha,
+        basis_sha,
+        mode: mode.to_string(),
+        promotion_path: None,
+        promotion_blob_sha: None,
+    };
+    if let Some(promotion_path) = promotion_path.filter(|path| !path.is_empty()) {
+        if promotion_path != crate::bootstrap::MERGE_GROUP_BOOTSTRAP_PATH
+            || repo.get("private").and_then(Value::as_bool) != Some(false)
+            || target_role != Some("stable")
+        {
+            return Err(PolicyError::new(
+                "Selected workflow promotion is not permitted for this transfer.",
+                77,
+            ));
+        }
+        // The bootstrap derivation is exercised by its own module; this plan
+        // records the selected path and derives the blob through the reader.
+        let derived = crate::bootstrap::derive_merge_group_bootstrap_tree(
+            reader,
+            repository,
+            base_sha,
+            source_sha,
+            promotion_path,
+            approved_template,
+        )?;
+        let mut intent = make_intent("merge-group-bootstrap-tree", base_tree, source_sha.to_string());
+        intent.promotion_path = Some(promotion_path.to_string());
+        intent.promotion_blob_sha = Some(derived.blob_sha);
+        return Ok(TransferReadPlan::Staged { intent, title });
+    }
+    if repo.get("private").and_then(Value::as_bool) == Some(true) {
+        return Err(PolicyError::new(
+            "Private transfer planning is not yet migrated to Rust.",
+            75,
+        ));
+    }
+    if base_tree == source_tree {
+        return Ok(TransferReadPlan::Noop {
+            intent: make_intent("no-change", base_tree, source_sha.to_string()),
+            title,
+        });
+    }
+    let comparison = read_required(reader, &format!("{prefix}/compare/{base_sha}...{source_sha}"))?;
+    if !comparison.is_object() {
+        return Err(PolicyError::new(
+            "Transfer comparison is unavailable.",
+            75,
+        ));
+    }
+    let ahead = comparison.get("ahead_by").and_then(Value::as_f64).unwrap_or(0.0);
+    let behind = comparison.get("behind_by").and_then(Value::as_f64).unwrap_or(0.0);
+    if comparison.get("status").and_then(Value::as_str) == Some("behind")
+        && ahead == 0.0
+        && behind > 0.0
+        && comparison
+            .get("merge_base_commit")
+            .and_then(|commit| commit.get("sha"))
+            .and_then(Value::as_str)
+            == Some(source_sha)
+    {
+        return Ok(TransferReadPlan::Noop {
+            intent: make_intent("no-change", base_tree, source_sha.to_string()),
+            title,
+        });
+    }
+    if comparison.get("status").and_then(Value::as_str) == Some("ahead")
+        && is_ancestor_comparison(&comparison, base_sha)
+    {
+        let scope = crate::ci_scope::read_current_transfer_scope(
+            reader,
+            repository,
+            pr_number,
+            source_sha,
+            branch_policy,
+        )?
+        .filter(|scope| scope.base_sha == base_sha)
+        .ok_or_else(|| PolicyError::new("Direct transfer snapshot is not ready.", 75))?;
+        return Ok(TransferReadPlan::Direct { scope, title });
+    }
+    if comparison.get("status").and_then(Value::as_str) != Some("diverged")
+        || ahead < 1.0
+        || behind < 1.0
+        || !comparison
+            .get("merge_base_commit")
+            .and_then(|commit| commit.get("sha"))
+            .and_then(Value::as_str)
+            .is_some_and(is_sha)
+    {
+        return Err(PolicyError::new(
+            "Transfer ancestry comparison is inconsistent.",
+            75,
+        ));
+    }
+    if let Some(anchor) = find_source_tree_anchor(reader, repository, source_sha, &base_tree)? {
+        return Ok(TransferReadPlan::Staged {
+            intent: make_intent("source-tree", source_tree, anchor),
+            title,
+        });
+    }
+    let mergeable = pull.get("mergeable").and_then(Value::as_bool) == Some(true);
+    let state = pull
+        .get("mergeable_state")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if mergeable && state != "dirty" {
+        if let Some(scope) = crate::ci_scope::read_current_transfer_scope(
+            reader,
+            repository,
+            pr_number,
+            source_sha,
+            branch_policy,
+        )?
+        .filter(|scope| scope.base_sha == base_sha)
+        {
+            let merge = read_required(reader, &format!("{prefix}/git/commits/{}", scope.merge_sha))?;
+            let tree = merge_tree(&scope, &merge)?;
+            if tree == base_tree {
+                return Ok(TransferReadPlan::Noop {
+                    intent: make_intent("no-change", tree, source_sha.to_string()),
+                    title,
+                });
+            }
+            return Ok(TransferReadPlan::Staged {
+                intent: make_intent("merge-tree", tree, scope.merge_sha.clone()),
+                title,
+            });
+        }
+    }
+    Err(PolicyError::new(
+        "Diverged transfer has no verified common-content anchor or clean merge tree; reconcile content conflicts in a reviewed task branch.",
+        75,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

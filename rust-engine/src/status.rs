@@ -279,6 +279,47 @@ pub fn parse_status_signing_keys(raw: &str) -> PolicyResult<Option<StatusSigning
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn publish_signed_status(
+    authority: &StatusAuthority,
+    client: &crate::github::GithubClient,
+    repository: &str,
+    sha: &str,
+    context: &str,
+    state: &str,
+    description: &str,
+    target_url: &str,
+    attempt: &str,
+) -> PolicyResult<()> {
+    let signed = authority.sign(
+        &CommitStatus {
+            repository: repository.to_string(),
+            sha: sha.to_string(),
+            state: state.to_string(),
+            context: context.to_string(),
+            description: description.to_string(),
+            target_url: target_url.to_string(),
+        },
+        attempt,
+    )?;
+    let mut body = serde_json::json!({
+        "state": state,
+        "context": context,
+        "description": signed
+    });
+    if !target_url.is_empty() {
+        body["target_url"] = serde_json::json!(target_url);
+    }
+    client
+        .request(
+            "POST",
+            &format!("repos/{repository}/statuses/{sha}"),
+            Some(&body),
+        )
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    Ok(())
+}
+
 pub fn generate_signing_key() -> PolicyResult<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)

@@ -552,6 +552,118 @@ pub fn plan_from_trusted_control(root: &str) -> PolicyResult<PrivateCiPlan> {
     })
 }
 
+pub fn allow_private_windows_numeric_diagnostic(
+    policy: &Value,
+    repository: &str,
+    is_private: bool,
+) -> PolicyResult<bool> {
+    let object = policy
+        .as_object()
+        .filter(|object| object.get("schema_version").and_then(Value::as_i64) == Some(1))
+        .filter(|object| {
+            object
+                .keys()
+                .all(|key| key == "schema_version" || key == "private_windows_numeric_diagnostics")
+        })
+        .ok_or_else(|| contract("Central CI diagnostic policy is invalid."))?;
+    let allowed = object
+        .get("private_windows_numeric_diagnostics")
+        .and_then(Value::as_array)
+        .ok_or_else(|| contract("Central CI diagnostic policy is invalid."))?;
+    let mut names = std::collections::BTreeSet::new();
+    for name in allowed {
+        let name = name.as_str().unwrap_or("");
+        if !crate::is_repository_name(name) || !names.insert(name) {
+            return Err(contract(
+                "Central CI diagnostic repository allowlist is invalid.",
+            ));
+        }
+    }
+    Ok(is_private && names.contains(repository))
+}
+
+fn encode_component(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
+
+pub fn declares_windows_job(value: &Value) -> bool {
+    match parse_execution_manifest(value) {
+        Ok(manifest) => manifest.jobs("ci").iter().any(|job| job.id == "windows"),
+        Err(_) => false,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiCapabilities {
+    pub has_windows: bool,
+    pub linux_shards: Vec<String>,
+    pub private_windows_numeric_diagnostic: bool,
+}
+
+pub fn resolve_ci_capabilities(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    control_ref: &str,
+    is_private: bool,
+    diagnostic_policy: &Value,
+) -> PolicyResult<CiCapabilities> {
+    use base64::Engine;
+    if !crate::is_repository_name(repository) {
+        return Err(PolicyError::new(
+            format!("Invalid repository: {repository}."),
+            64,
+        ));
+    }
+    let ref_pattern =
+        regex::Regex::new(r"^(?:[0-9a-f]{40}|[A-Za-z0-9._/-]+)$").expect("ref pattern");
+    if control_ref.is_empty() || !ref_pattern.is_match(control_ref) || control_ref.contains("..") {
+        return Err(PolicyError::new("Invalid trusted control ref.", 64));
+    }
+    let encoded = encode_component(control_ref);
+    let has_target_windows_script = match reader.get(&format!(
+        "repos/{repository}/contents/.github/scripts/central-ci.ps1?ref={encoded}"
+    )) {
+        Ok(_) => true,
+        Err(error) if error.is_missing() => false,
+        Err(error) => return Err(PolicyError::new(error.message, 65)),
+    };
+    let manifest = match reader.get(&format!(
+        "repos/{repository}/contents/.github/execution-manifest.json?ref={encoded}"
+    )) {
+        Ok(response) => {
+            let content = response.get("content").and_then(Value::as_str).unwrap_or("");
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(content.chars().filter(|character| !character.is_whitespace()).collect::<String>())
+                .map_err(|_| contract("The trusted Execution Manifest is not valid JSON."))?;
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| contract("The trusted Execution Manifest is not valid JSON."))?;
+            Some(value)
+        }
+        Err(error) if error.is_missing() => None,
+        Err(error) => return Err(PolicyError::new(error.message, 65)),
+    };
+    let declares_windows = manifest.as_ref().is_some_and(declares_windows_job);
+    let has_windows = has_target_windows_script || declares_windows;
+    let linux_shards = match &manifest {
+        None => vec![UNSHARDED_LINUX_CI.to_string()],
+        Some(manifest) => resolve_linux_shards(manifest)?,
+    };
+    Ok(CiCapabilities {
+        has_windows,
+        linux_shards,
+        private_windows_numeric_diagnostic: has_windows
+            && allow_private_windows_numeric_diagnostic(diagnostic_policy, repository, is_private)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,6 +691,59 @@ mod tests {
 
     fn manifest(jobs: Vec<Value>) -> Value {
         json!({"schema_version": "1", "operations": {"ci": {"jobs": jobs}}})
+    }
+
+    #[test]
+    fn ci_capabilities_read_the_pinned_manifest_and_diagnostic_policy() {
+        use base64::Engine;
+        use std::collections::BTreeMap;
+        struct Reader(BTreeMap<String, Value>);
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| crate::github::GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let repository = "fongap-labs/example";
+        let manifest = json!({
+            "schema_version": "1",
+            "operations": {"ci": {"jobs": [
+                {"id": "linux", "runner_profile": "linux-standard", "command": ["bash", "x"], "timeout_minutes": 5, "capability_requests": [], "matrix": {"shard": ["checks", "python"]}},
+                {"id": "windows", "runner_profile": "windows-build", "command": ["pwsh", "-File", "x.ps1"], "timeout_minutes": 5, "capability_requests": []}
+            ]}}
+        });
+        let encoded = base64::engine::general_purpose::STANDARD.encode(manifest.to_string());
+        let reader = Reader(BTreeMap::from([
+            (
+                format!("repos/{repository}/contents/.github/scripts/central-ci.ps1?ref=main"),
+                json!({"type": "file"}),
+            ),
+            (
+                format!("repos/{repository}/contents/.github/execution-manifest.json?ref=main"),
+                json!({"content": encoded}),
+            ),
+        ]));
+        let diagnostic = json!({"schema_version": 1, "private_windows_numeric_diagnostics": [repository]});
+        let capabilities =
+            resolve_ci_capabilities(&reader, repository, "main", true, &diagnostic).unwrap();
+        assert!(capabilities.has_windows);
+        assert_eq!(capabilities.linux_shards, ["checks", "python"]);
+        assert!(capabilities.private_windows_numeric_diagnostic);
+        let empty = Reader(BTreeMap::new());
+        let capabilities = resolve_ci_capabilities(&empty, repository, "main", false, &diagnostic).unwrap();
+        assert!(!capabilities.has_windows);
+        assert_eq!(capabilities.linux_shards, ["all"]);
+        assert!(!capabilities.private_windows_numeric_diagnostic);
+        assert_eq!(
+            resolve_ci_capabilities(&empty, repository, "..", false, &diagnostic)
+                .unwrap_err()
+                .code,
+            64
+        );
+        assert!(allow_private_windows_numeric_diagnostic(&json!({"schema_version": 2}), repository, true).is_err());
+        assert!(allow_private_windows_numeric_diagnostic(&json!({"schema_version": 1, "private_windows_numeric_diagnostics": ["invalid"]}), repository, true).is_err());
     }
 
     #[test]

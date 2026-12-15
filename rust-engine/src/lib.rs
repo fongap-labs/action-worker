@@ -88,6 +88,16 @@ pub mod review_target;
 pub mod control_access;
 #[path = "branch-drift.rs"]
 pub mod branch_drift;
+#[path = "repository-settings.rs"]
+pub mod repository_settings;
+#[path = "approval.rs"]
+pub mod approval;
+#[path = "queue.rs"]
+pub mod queue;
+#[path = "dispatch.rs"]
+pub mod dispatch;
+#[path = "release.rs"]
+pub mod release;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]

@@ -46,6 +46,48 @@ pub fn is_current_central_ci_pr_scope(
             == Some(expected_head_sha)
 }
 
+pub fn changed_files(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    pr_number: u64,
+) -> crate::policy::PolicyResult<Vec<String>> {
+    use crate::policy::PolicyError;
+    let mut files = Vec::new();
+    for page in 1..=100 {
+        let response = reader
+            .get(&format!(
+                "repos/{repository}/pulls/{pr_number}/files?per_page=100&page={page}"
+            ))
+            .map_err(|error| PolicyError::new(error.message, 65))?;
+        let rows = response.as_array().ok_or_else(|| {
+            PolicyError::new("GitHub API returned an invalid response.", 65)
+        })?;
+        for row in rows {
+            if !row.is_object() {
+                return Err(PolicyError::new(
+                    "GitHub API returned an invalid PR file row.",
+                    65,
+                ));
+            }
+            let filename = row.get("filename").and_then(Value::as_str).unwrap_or("");
+            if filename.is_empty() {
+                return Err(PolicyError::new(
+                    "GitHub API returned a PR file without a filename.",
+                    65,
+                ));
+            }
+            files.push(filename.to_string());
+        }
+        if rows.len() < 100 {
+            return Ok(files);
+        }
+    }
+    Err(PolicyError::new(
+        "PR file list exceeds the supported pagination limit.",
+        65,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,6 +107,28 @@ mod tests {
             "head": {"ref": "codex/bridge-sync", "sha": HEAD}
         });
         assert!(is_current_central_ci_pr_scope(&pull, HEAD, "main", &managed()));
+    }
+
+    #[test]
+    fn changed_files_are_read_to_the_last_page() {
+        use crate::github::GithubError;
+        struct Reader;
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                if path.ends_with("page=1") {
+                    Ok(json!([{"filename": "src/a.ts"}, {"filename": "README.md"}]))
+                } else {
+                    Err(GithubError {
+                        status: Some(404),
+                        message: format!("HTTP 404 {path}"),
+                    })
+                }
+            }
+        }
+        assert_eq!(
+            changed_files(&Reader, "fongap-labs/action-worker", 7).unwrap(),
+            ["src/a.ts", "README.md"]
+        );
     }
 
     #[test]

@@ -424,6 +424,51 @@ pub fn resolve_branch_ci_ref_facts(
     })
 }
 
+pub fn is_private_ci_completion_wake(request_id: &str) -> bool {
+    regex::Regex::new(r"^private-ci-completed-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*$")
+        .expect("private completion request")
+        .is_match(request_id)
+}
+
+pub fn assert_dev_ci_dispatch_source(
+    reader: &dyn GithubRead,
+    scope: &crate::ci_scope::PrCiScope,
+    branch_policy: &Value,
+    security_policy: &Value,
+    bridge_template: &str,
+) -> PolicyResult<()> {
+    let source = reader
+        .get(&format!("repos/{}", scope.repository))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    if !source.is_object()
+        || !source.get("private").is_some_and(Value::is_boolean)
+        || source.get("full_name").and_then(Value::as_str) != Some(scope.repository.as_str())
+    {
+        return Err(PolicyError::new(
+            "Dev CI dispatch requires a verified repository with known visibility.",
+            75,
+        ));
+    }
+    if source.get("private").and_then(Value::as_bool) == Some(true)
+        && !crate::private_ci::has_admitted_private_dev_ci(
+            reader,
+            &scope.repository,
+            scope.pr_number,
+            &scope.base_sha,
+            &scope.head_sha,
+            branch_policy,
+            security_policy,
+            bridge_template,
+        )
+    {
+        return Err(PolicyError::new(
+            "Private dev CI dispatch requires an approved source-owned CI caller.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +603,19 @@ mod tests {
         .unwrap();
         assert_eq!(beta.role, "beta");
         assert!(beta.should_run);
+    }
+
+    #[test]
+    fn private_completion_wakes_are_strict() {
+        assert!(is_private_ci_completion_wake("private-ci-completed-1-2-3-4"));
+        for invalid in [
+            "private-ci-completed-0-2-3-4",
+            "private-ci-completed-1-2-3",
+            "private-ci-completed-a-2-3-4",
+            "run-pr-governance",
+        ] {
+            assert!(!is_private_ci_completion_wake(invalid), "{invalid}");
+        }
     }
 
     #[test]

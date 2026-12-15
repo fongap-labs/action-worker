@@ -508,11 +508,361 @@ pub fn verify_dev_squash_write(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn verify_recorded_dev_write(
+    reader: &dyn GithubRead,
+    repository: &str,
+    sha: &str,
+    control_repository: &str,
+    now_ms: i64,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+) -> PolicyResult<(crate::ci_scope::PrCiScope, String)> {
+    let names = branch_names(branch_policy)?;
+    let prefix = format!("repos/{repository}");
+    let commit = reader
+        .get(&format!("{prefix}/commits/{sha}"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let origin = crate::provenance::resolve_managed_branch_merge(
+        reader,
+        repository,
+        &names.development,
+        sha,
+        &commit,
+        branch_policy,
+    )?;
+    if let Some(source) = &origin.managed_source {
+        if source != &names.stable {
+            return Err(PolicyError::new(
+                "Invalid protected development transfer source.",
+                65,
+            ));
+        }
+        let scope = match crate::transfer::verify_recorded_transfer_write(
+            reader,
+            repository,
+            &names.development,
+            sha,
+            origin.pr_number,
+            &origin.pr_head_sha,
+            control_repository,
+            now_ms,
+            contract,
+            branch_policy,
+            authority,
+        ) {
+            Ok(scope) => scope,
+            Err(crate::transfer::TransferWriteError::Pending(_)) => {
+                return Err(PolicyError::new(
+                    "Development merge receipt is not yet available.",
+                    75,
+                ))
+            }
+            Err(crate::transfer::TransferWriteError::Fatal(error)) => return Err(error),
+        };
+        let description = crate::ci_scope::pr_ci_scope_description(&scope, branch_policy)?;
+        return Ok((scope, description));
+    }
+    let pull = reader
+        .get(&format!("{prefix}/pulls/{}", origin.pr_number))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let statuses = reader
+        .get(&format!("{prefix}/commits/{sha}/status"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let receipt = authority.latest_attested(
+        &statuses,
+        &Subject {
+            repository: repository.to_string(),
+            sha: sha.to_string(),
+            context: DEV_MERGE_RECEIPT_CONTEXT.to_string(),
+        },
+        None,
+    );
+    let marker = receipt
+        .as_ref()
+        .map(|receipt| StatusAuthority::original_status_description(receipt))
+        .and_then(|description| {
+            regex::Regex::new(r"^merge-v1=([0-9a-f]{40})$")
+                .expect("merge marker")
+                .captures(&description)
+                .and_then(|captures| captures.get(1).map(|item| item.as_str().to_string()))
+        });
+    let run_url = receipt
+        .as_ref()
+        .and_then(|receipt| receipt.get("target_url"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let run_id = crate::ci_evidence::trusted_control_run_id(run_url, control_repository);
+    let receipt_success = receipt
+        .as_ref()
+        .and_then(|receipt| receipt.get("state"))
+        .and_then(Value::as_str)
+        == Some("success");
+    if !receipt_success || marker.is_none() || run_id.is_none() {
+        let merged_at = pull
+            .get("merged_at")
+            .and_then(Value::as_str)
+            .and_then(crate::status::parse_timestamp);
+        if merged_at.is_some_and(|merged| merged <= now_ms && now_ms - merged < 300_000) {
+            return Err(PolicyError::new(
+                "Development merge receipt is not yet available.",
+                75,
+            ));
+        }
+        return Err(PolicyError::new(
+            "Development write lacks a signed merge receipt.",
+            65,
+        ));
+    }
+    let merged_at = pull
+        .get("merged_at")
+        .and_then(Value::as_str)
+        .and_then(crate::status::parse_timestamp);
+    let receipt_at = receipt
+        .as_ref()
+        .and_then(|receipt| receipt.get("created_at"))
+        .and_then(Value::as_str)
+        .and_then(crate::status::parse_timestamp);
+    if merged_at.is_none() || receipt_at.is_none() || receipt_at.unwrap_or(0) < merged_at.unwrap_or(0) {
+        return Err(PolicyError::new(
+            "Development merge receipt must follow the actual write.",
+            65,
+        ));
+    }
+    let run_id = run_id.unwrap_or(0);
+    let run = reader
+        .get(&format!("repos/{control_repository}/actions/runs/{run_id}"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let gate_paths = contract
+        .trusted_workflows
+        .get("pr_governance")
+        .cloned()
+        .unwrap_or_default();
+    if run
+        .get("repository")
+        .and_then(|repository| repository.get("full_name"))
+        .and_then(Value::as_str)
+        == Some(control_repository)
+        && run.get("id").and_then(Value::as_f64) == Some(run_id as f64)
+        && gate_paths
+            .iter()
+            .any(|path| path == run.get("path").and_then(Value::as_str).unwrap_or(""))
+        && run.get("head_branch").and_then(Value::as_str) == Some(names.stable.as_str())
+        && ["queued", "in_progress", "waiting", "pending"]
+            .contains(&run.get("status").and_then(Value::as_str).unwrap_or(""))
+    {
+        return Err(PolicyError::new(
+            "Development merge publisher has not finished.",
+            75,
+        ));
+    }
+    let options = VerifiedCiEvidenceOptions {
+        control_repository,
+        target_repository: repository,
+        target_sha: sha,
+        workflow_paths: &gate_paths,
+        run_attempts: 1,
+        ..Default::default()
+    };
+    if !crate::ci_evidence::has_verified_control_status(
+        reader,
+        &statuses,
+        DEV_MERGE_RECEIPT_CONTEXT,
+        &options,
+        contract,
+        branch_policy,
+        authority,
+        wait,
+    )? {
+        return Err(PolicyError::new(
+            "Development merge receipt publisher is not verified.",
+            65,
+        ));
+    }
+    let git_commit = reader
+        .get(&format!("{prefix}/git/commits/{sha}"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let parent = git_commit
+        .get("parents")
+        .and_then(Value::as_array)
+        .filter(|parents| parents.len() == 1)
+        .and_then(|parents| parents.first())
+        .and_then(|parent| parent.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !crate::is_full_sha(parent) {
+        return Err(PolicyError::new("Invalid development squash parent.", 65));
+    }
+    let scope = crate::ci_scope::PrCiScope {
+        repository: repository.to_string(),
+        pr_number: origin.pr_number,
+        target_branch: names.development.clone(),
+        base_sha: parent.to_string(),
+        head_sha: origin.pr_head_sha.clone(),
+        merge_sha: marker.unwrap_or_default(),
+    };
+    let title = pull
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace(['\r', '\n'], " ");
+    if title.is_empty() {
+        return Err(PolicyError::new("Development PR title missing.", 65));
+    }
+    assert_trusted_dev_write(
+        reader,
+        None,
+        repository,
+        parent,
+        control_repository,
+        contract,
+        branch_policy,
+        authority,
+    )?;
+    verify_dev_squash_write(
+        reader,
+        None,
+        &scope,
+        sha,
+        &crate::policy::pr_title_fingerprint(&title),
+        run_url,
+        control_repository,
+        contract,
+        branch_policy,
+        authority,
+        wait,
+    )?;
+    let description = crate::ci_scope::pr_ci_scope_description(&scope, branch_policy)?;
+    Ok((scope, description))
+}
+
+/// Both managed branches must have enabled strict protected merge policy.
+pub fn dev_merge_policy_enabled(
+    policy: &Value,
+    repository: &str,
+    control_repository: &str,
+    grants: &Value,
+    contract: &GateContract,
+) -> PolicyResult<bool> {
+    let rulesets = crate::repository_settings::managed_repository_rulesets(
+        policy,
+        repository,
+        control_repository,
+        true,
+        grants,
+        contract,
+        policy,
+    )?;
+    let names = branch_names(policy)?;
+    let development = rulesets
+        .iter()
+        .find(|rule| rule.branch_role.as_deref() == Some("development"));
+    let stable = rulesets
+        .iter()
+        .find(|rule| rule.branch_role.as_deref() == Some("stable"));
+    let dev_queue =
+        crate::repository_settings::dev_merge_queue_rule(policy, repository, grants)?;
+    let stable_queue = crate::repository_settings::merge_queue_rule(
+        policy,
+        repository,
+        &names.stable,
+        grants,
+    )?;
+    let dev_ok = match development {
+        Some(rule) => crate::repository_settings::protected_merge_ruleset(
+            &serde_json::to_value(rule).unwrap_or(Value::Null),
+            &names.development,
+            false,
+            dev_queue.as_ref(),
+            contract,
+            policy,
+        )?,
+        None => false,
+    };
+    let stable_ok = match stable {
+        Some(rule) => crate::repository_settings::protected_merge_ruleset(
+            &serde_json::to_value(rule).unwrap_or(Value::Null),
+            &names.stable,
+            repository == control_repository,
+            stable_queue.as_ref(),
+            contract,
+            policy,
+        )?,
+        None => false,
+    };
+    Ok(dev_ok && stable_ok)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::status::Migration;
     use serde_json::json;
+
+    #[test]
+    fn dev_merge_policy_requires_both_protected_branches() {
+        let policy = json!({
+            "schema_version": 1,
+            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
+            "dev_merge_mode": "closed",
+            "rulesets": [
+                {
+                    "name": "Dev",
+                    "target": "branch",
+                    "enforcement": "active",
+                    "bypass_actors": [],
+                    "conditions": {"ref_name": {"include": ["refs/heads/dev"], "exclude": []}},
+                    "rules": [{"type": "creation"}, {"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}],
+                    "branch_role": "development"
+                },
+                {
+                    "name": "Main",
+                    "target": "branch",
+                    "enforcement": "active",
+                    "bypass_actors": [],
+                    "conditions": {},
+                    "rules": [],
+                    "branch_role": "stable"
+                }
+            ],
+            "reserved_branch_rulesets": []
+        });
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
+                    ("pr_governance".to_string(), format!("{role} PR Governance")),
+                    (
+                        "merge_validation".to_string(),
+                        match role {
+                            "stable" => "validate-merge",
+                            "development" => "validate-merge-dev",
+                            _ => "validate-merge-next",
+                        }
+                        .to_string(),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = crate::ci_evidence::GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::new(),
+        };
+        assert!(!dev_merge_policy_enabled(
+            &policy,
+            "fongap-labs/action-worker",
+            "fongap-labs/action-worker",
+            &json!({}),
+            &contract
+        )
+        .unwrap());
+    }
 
     #[test]
     fn dev_pull_identity_and_direction_are_enforced() {
