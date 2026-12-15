@@ -609,6 +609,117 @@ pub fn verify_central_merge_group_evidence(
     Ok(None)
 }
 
+pub const MERGE_GROUP_WORKFLOW_PATH: &str = ".github/workflows/notify-action-worker.yml";
+
+fn decode_workflow_content(value: &Value) -> Option<String> {
+    use base64::Engine;
+    let encoding = value.get("encoding").and_then(Value::as_str)?;
+    let content = value.get("content").and_then(Value::as_str)?;
+    if encoding != "base64" {
+        return None;
+    }
+    let compact: String = content
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeGroupRunIdentity {
+    pub target_branch: String,
+    pub pr_number: u64,
+    pub head_ref: String,
+    pub head_sha: String,
+}
+
+pub fn merge_group_run_identity(repository: &str, run: &Value) -> Option<MergeGroupRunIdentity> {
+    if !crate::is_repository_name(repository)
+        || !run.is_object()
+        || run.get("id").and_then(Value::as_u64).unwrap_or(0) < 1
+        || text(run, "event") != "merge_group"
+        || text(run, "status") != "completed"
+        || text(run, "conclusion") != "success"
+        || run
+            .get("repository")
+            .and_then(|repo| repo.get("full_name"))
+            .and_then(Value::as_str)
+            != Some(repository)
+        || run
+            .get("head_repository")
+            .and_then(|repo| repo.get("full_name"))
+            .and_then(Value::as_str)
+            != Some(repository)
+    {
+        return None;
+    }
+    let head_branch = text(run, "head_branch");
+    let head_branch = head_branch.strip_prefix("refs/heads/").unwrap_or(head_branch);
+    let queue_ref = format!("refs/heads/{head_branch}");
+    let parsed = parse_queue_head(&queue_ref)?;
+    let pr_number = parsed.pr_number;
+    let head_sha = text(run, "head_sha").to_string();
+    let head_ref = format!("refs/heads/{head_branch}");
+    if pr_number < 1
+        || !is_sha(&head_sha)
+        || (text(run, "path") != MERGE_GROUP_WORKFLOW_PATH
+            && text(run, "path") != format!("{MERGE_GROUP_WORKFLOW_PATH}@{head_ref}"))
+    {
+        return None;
+    }
+    Some(MergeGroupRunIdentity {
+        target_branch: parsed.target_branch.to_string(),
+        pr_number,
+        head_ref,
+        head_sha,
+    })
+}
+
+pub fn verify_merge_group_run(
+    reader: &dyn crate::github::GithubRead,
+    approved: &PrCiScope,
+    run: &Value,
+    approved_bridge: &str,
+    read_current: &dyn Fn() -> PolicyResult<Option<PrCiScope>>,
+    branch_policy: &Value,
+) -> PolicyResult<Option<MergeGroupSnapshot>> {
+    let Some(identity) = merge_group_run_identity(&approved.repository, run) else {
+        return Ok(None);
+    };
+    if identity.pr_number != approved.pr_number
+        || identity.target_branch != approved.target_branch
+    {
+        return Ok(None);
+    }
+    let group = MergeGroupSnapshot {
+        base_ref: format!("refs/heads/{}", identity.target_branch),
+        base_sha: approved.base_sha.clone(),
+        head_ref: identity.head_ref,
+        head_sha: identity.head_sha,
+    };
+    let workflow = optional(
+        reader,
+        &format!(
+            "repos/{}/contents/{MERGE_GROUP_WORKFLOW_PATH}?ref={}",
+            approved.repository, group.head_sha
+        ),
+    )?;
+    let Some(workflow) = workflow else {
+        return Ok(None);
+    };
+    if decode_workflow_content(&workflow).as_deref() != Some(approved_bridge) {
+        return Ok(None);
+    }
+    if verify_merge_group_snapshot(reader, approved, &group, read_current, branch_policy)? {
+        Ok(Some(group))
+    } else {
+        Ok(None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
