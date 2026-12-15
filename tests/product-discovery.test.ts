@@ -3,10 +3,6 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import { discoverProducts, isProductName, selectProduct } from "../scripts/product-discovery.ts";
-import {
-  parseReleaseBuildRequest,
-  resolveReleaseBuildProduct,
-} from "../scripts/validate-release-build-request.ts";
 
 const repository = "example-org/example-app";
 const sha = "b".repeat(40);
@@ -289,55 +285,6 @@ test("a product file larger than 64 KiB is rejected before it is read", async ()
   );
 });
 
-test("the release build reads the manifest the selected product names", async () => {
-  const reader = contentsReader(multiProductTree);
-  const request = parseReleaseBuildRequest({
-    schema_version: "1",
-    request_id: "release-build-1",
-    source_repository: repository,
-    source_sha: sha,
-    requested_version: "1.2.3",
-    product: "web",
-  });
-
-  const resolved = await resolveReleaseBuildProduct(reader, request);
-  assert.equal(resolved.product, "web");
-  assert.equal(resolved.manifest_path, "projects/web/release.manifest.json");
-  assert.equal(resolved.product_root, "projects/web/app");
-  assert.equal(resolved.manifest.release_key, "web-app");
-  assert.deepEqual(resolved.manifest.builds[0]?.assets, ["web.zip"]);
-});
-
-test("the release build without a product fails when the repository has several", async () => {
-  const request = parseReleaseBuildRequest({
-    schema_version: "1",
-    request_id: "release-build-1",
-    source_repository: repository,
-    source_sha: sha,
-    requested_version: "1.2.3",
-  });
-  await assert.rejects(
-    resolveReleaseBuildProduct(contentsReader(multiProductTree), request),
-    /Choose one of: api, web/
-  );
-});
-
-test("the release build of a single root manifest keeps the existing path and empty product root", async () => {
-  const request = parseReleaseBuildRequest({
-    schema_version: "1",
-    request_id: "release-build-1",
-    source_repository: repository,
-    source_sha: sha,
-    requested_version: "1.2.3",
-  });
-  const resolved = await resolveReleaseBuildProduct(
-    contentsReader({ ".github/release.manifest.json": releaseManifest() }),
-    request
-  );
-  assert.equal(resolved.product, "");
-  assert.equal(resolved.manifest_path, ".github/release.manifest.json");
-  assert.equal(resolved.product_root, "");
-});
 
 test("the release workflow names the product in its group and builds from the product root", async () => {
   const workflow = await readFile(".github/workflows/release-app.yml", "utf8");

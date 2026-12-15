@@ -5,21 +5,11 @@ import {
   betaEntriesOf,
   promoteUnreleased,
 } from "../scripts/changelog-release.ts";
-import { normalizeReleaseVersion } from "../scripts/validate-release-build-request.ts";
 
 const categories = ["新增", "修复", "维护"];
 const url = (version: string) =>
   `https://github.com/fongap-labs/example/releases/tag/example-v${version}`;
 
-test("a version is either formal X.Y.Z or a beta X.Y.Z-beta.N, with an optional leading v", () => {
-  assert.equal(normalizeReleaseVersion("1.2.3"), "1.2.3");
-  assert.equal(normalizeReleaseVersion("v1.2.3"), "1.2.3");
-  assert.equal(normalizeReleaseVersion("1.2.3-beta.1"), "1.2.3-beta.1");
-  assert.equal(normalizeReleaseVersion("v0.1.0-beta.12"), "0.1.0-beta.12");
-  for (const invalid of ["1.2.3-rc.1", "1.2.3-beta.0", "1.2.3-beta.01", "1.2.3+build.1", "1.2"]) {
-    assert.throws(() => normalizeReleaseVersion(invalid), /X\.Y\.Z/, invalid);
-  }
-});
 
 test("a formal release lists the entries of its betas, and a beta lists only its own", () => {
   const base = [

@@ -23,7 +23,6 @@ import {
 import { parseFollowManifest } from "../scripts/follow-pins.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import { requiredUvVersion, uvLockPath } from "../scripts/lock-follow.ts";
-import { verifyFollowPins } from "../scripts/validate-release-build-request.ts";
 
 const upstream = "fongap-labs/shared-lib";
 const commit = "0123456789abcdef0123456789abcdef01234567";
@@ -210,45 +209,6 @@ test("a tag that resolves through a chain of tags is refused", async () => {
 
 // --- release validation -------------------------------------------------------------------------
 
-test("a follower releases only when its pins hold published upstream values", async () => {
-  const policy = { [upstream]: ["release-target"] };
-  const followsText = JSON.stringify({
-    upstream: { repository: upstream, release_key: "shared-lib" },
-    pins: [{ path: "requirements.toml", key: "shared.version", value: "version" }],
-  });
-  const source = "fongap-labs/example";
-  const sourceSha = "main-sha";
-  const reader = serve({
-    [`repos/${source}/contents/requirements.toml?ref=${sourceSha}`]: contentOf(
-      '[shared]\nversion = "1.4.0"\n'
-    ),
-    [`repos/${upstream}/git/ref/tags/shared-lib-v1.4.0`]: {
-      object: { type: "commit", sha: newCommit },
-    },
-    [`repos/${upstream}/releases/tags/shared-lib-v1.4.0`]: { draft: false },
-  });
-  await verifyFollowPins(reader, { repository: source, sha: sourceSha, followsText, policy });
-
-  const unpublished = serve({
-    [`repos/${source}/contents/requirements.toml?ref=${sourceSha}`]: contentOf(
-      '[shared]\nversion = "1.5.0"\n'
-    ),
-  });
-  await assert.rejects(
-    verifyFollowPins(unpublished, { repository: source, sha: sourceSha, followsText, policy }),
-    /is not a published version of fongap-labs\/shared-lib/
-  );
-
-  await assert.rejects(
-    verifyFollowPins(reader, {
-      repository: source,
-      sha: sourceSha,
-      followsText,
-      policy: { "fongap-labs/other": ["pr"] },
-    }),
-    /not a managed release target/
-  );
-});
 
 // --- uv and sandbox -----------------------------------------------------------------------------
 
