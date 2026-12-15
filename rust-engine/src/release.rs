@@ -397,6 +397,330 @@ pub fn parse_release_build_request(
     })
 }
 
+fn is_relative_path(value: &str) -> bool {
+    value.is_empty()
+        || (value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+            && !value.starts_with('/')
+            && !value.split('/').any(|part| part == ".."))
+}
+
+fn is_asset_name(value: &str, empty_allowed: bool) -> bool {
+    (empty_allowed && value.is_empty())
+        || {
+            let bytes = value.as_bytes();
+            !bytes.is_empty()
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildEntry {
+    pub id: String,
+    pub runner_profile: String,
+    pub target: String,
+    pub script: String,
+    pub acceptance_script: Option<String>,
+    pub setup_rust: Option<bool>,
+    pub build_tools: Vec<String>,
+    pub packaging: Option<Value>,
+    pub assets: Vec<String>,
+    pub attest_asset: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseBuildManifest {
+    pub root: Option<String>,
+    pub artifact_name: String,
+    pub target_repository: String,
+    pub release_key: String,
+    pub release_name: String,
+    pub release_notes: String,
+    pub changelog_entries: Vec<String>,
+    pub license_expression: String,
+    pub node_version_file: String,
+    pub python_version_file: String,
+    pub sbom_asset: String,
+    pub builds: Vec<BuildEntry>,
+}
+
+pub fn parse_release_build_manifest(
+    value: &Value,
+    contract: &Value,
+) -> PolicyResult<ReleaseBuildManifest> {
+    let invalid = || PolicyError::new("Release build manifest is invalid.", 65);
+    let object = value.as_object().ok_or_else(invalid)?;
+    if !exact_keys(
+        object,
+        &[
+            "artifact_name",
+            "builds",
+            "license_expression",
+            "node_version_file",
+            "python_version_file",
+            "release_key",
+            "release_name",
+            "release_notes",
+            "sbom_asset",
+            "schema_version",
+            "target_repository",
+        ],
+        &["root", "changelog_entries"],
+    ) || object.get("schema_version").and_then(Value::as_i64) != Some(1)
+    {
+        return Err(invalid());
+    }
+    let root = object.get("root");
+    if root.is_some_and(|root| {
+        root.as_str()
+            .is_none_or(|root| !root.is_empty() && !is_relative_path(root))
+    }) {
+        return Err(invalid());
+    }
+    let artifact_name = text(value, "artifact_name");
+    let target_repository = text(value, "target_repository");
+    let release_key = text(value, "release_key");
+    let release_name = text(value, "release_name");
+    let release_notes = text(value, "release_notes");
+    let license_expression = text(value, "license_expression");
+    let node_version_file = text(value, "node_version_file");
+    let python_version_file = text(value, "python_version_file");
+    let sbom_asset = text(value, "sbom_asset");
+    let changelog = object.get("changelog_entries");
+    if !is_asset_name(artifact_name, false)
+        || !crate::is_repository_name(target_repository)
+        || release_key.is_empty()
+        || !release_key.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+        || release_name.is_empty()
+        || changelog.is_some_and(|entries| {
+            entries.as_array().is_none_or(|items| {
+                items.is_empty()
+                    || items.len() > 20
+                    || items.iter().any(|line| {
+                        line.as_str().is_none_or(|line| {
+                            line.len() > 300 || line.contains('\n') || line.contains('\r')
+                        })
+                    })
+            })
+        })
+        || license_expression.is_empty()
+        || !is_relative_path(node_version_file)
+        || !is_relative_path(python_version_file)
+        || !is_asset_name(sbom_asset, true)
+    {
+        return Err(invalid());
+    }
+    let raw_builds = object
+        .get("builds")
+        .and_then(Value::as_array)
+        .filter(|builds| !builds.is_empty() && builds.len() <= 32)
+        .ok_or_else(invalid)?;
+    let mut ids = std::collections::BTreeSet::new();
+    let mut assets = std::collections::BTreeSet::new();
+    let mut builds = Vec::new();
+    for build in raw_builds {
+        let entry = build.as_object().ok_or_else(|| {
+            PolicyError::new("Release build matrix entry is invalid.", 65)
+        })?;
+        if !exact_keys(
+            entry,
+            &["assets", "attest_asset", "id", "runner_profile", "script", "target"],
+            &["setup_rust", "acceptance_script", "build_tools", "packaging"],
+        ) {
+            return Err(PolicyError::new(
+                "Release build matrix entry is invalid.",
+                65,
+            ));
+        }
+        let id = text(build, "id");
+        let runner_profile = text(build, "runner_profile");
+        let target = text(build, "target");
+        let script = text(build, "script");
+        let acceptance_script = entry
+            .get("acceptance_script")
+            .map(|value| value.as_str().unwrap_or("").to_string());
+        let setup_rust = entry.get("setup_rust").and_then(Value::as_bool);
+        let build_tools: Vec<String> = entry
+            .get("build_tools")
+            .and_then(Value::as_array)
+            .map(|tools| {
+                tools
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let assets_list: Vec<String> = entry
+            .get("assets")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let attest_asset = text(build, "attest_asset");
+        let packaging = entry.get("packaging").cloned();
+        let raw_assets = entry.get("assets").and_then(Value::as_array);
+        let id_valid = !id.is_empty()
+            && id.split('-').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            });
+        let runner_valid = {
+            let bytes = runner_profile.as_bytes();
+            !bytes.is_empty()
+                && bytes.len() <= 64
+                && bytes[0].is_ascii_lowercase()
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        };
+        let target_valid = !target.is_empty()
+            && target
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        let script_valid = is_relative_path(script)
+            && (script.ends_with(".ps1") || script.ends_with(".mjs"));
+        let acceptance_valid = acceptance_script.as_ref().is_none_or(|script| {
+            is_relative_path(script) && (script.ends_with(".ps1") || script.ends_with(".mjs"))
+        });
+        let tools_valid = entry.get("build_tools").is_none_or(|_| {
+            build_tools.len() <= 24
+                && build_tools.iter().all(|tool| {
+                    let bytes = tool.as_bytes();
+                    !bytes.is_empty()
+                        && bytes.len() <= 64
+                        && bytes[0].is_ascii_alphanumeric()
+                        && bytes.iter().all(|b| {
+                            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-')
+                        })
+                })
+                && {
+                    let unique: std::collections::BTreeSet<&String> = build_tools.iter().collect();
+                    unique.len() == build_tools.len()
+                }
+        });
+        let assets_valid = raw_assets.is_some_and(|items| {
+            !items.is_empty()
+                && items.iter().all(|item| {
+                    item.as_str().is_some_and(|name| is_asset_name(name, false))
+                })
+                && {
+                    let unique: std::collections::BTreeSet<&str> =
+                        assets_list.iter().map(String::as_str).collect();
+                    unique.len() == assets_list.len()
+                }
+        }) && is_asset_name(&attest_asset, true)
+            && (attest_asset.is_empty() || assets_list.iter().any(|asset| asset == attest_asset));
+        if !id_valid
+            || !runner_valid
+            || !target_valid
+            || !script_valid
+            || !acceptance_valid
+            || setup_rust.is_some() != entry.get("setup_rust").is_some()
+            || !tools_valid
+            || !assets_valid
+        {
+            return Err(PolicyError::new(
+                "Release build matrix entry is invalid.",
+                65,
+            ));
+        }
+        if let Some(packaging_value) = &packaging {
+            let parsed = crate::packaging::parse_packaging_target(packaging_value, contract)?;
+            let suffix = format!(".{}", parsed.format.to_lowercase());
+            let matching: Vec<&String> = assets_list
+                .iter()
+                .filter(|asset| asset.to_lowercase().ends_with(&suffix))
+                .collect();
+            let archive = crate::packaging::resolve_packaging_names(packaging_value, contract)?
+                .into_iter()
+                .find(|(key, _)| key == "archive")
+                .map(|(_, value)| value)
+                .unwrap_or_default();
+            if matching.len() != 1
+                || (parsed.product.is_some() && matching[0] != &archive)
+                || (parsed.format == "exe" && build_tools.is_empty())
+            {
+                return Err(PolicyError::new(
+                    "Declared packaging asset or build tools do not match the target.",
+                    65,
+                ));
+            }
+        }
+        if !ids.insert(id.to_string()) {
+            return Err(PolicyError::new(
+                format!("Duplicate release build id: {id}."),
+                65,
+            ));
+        }
+        for asset in &assets_list {
+            if !assets.insert(asset.clone()) {
+                return Err(PolicyError::new(
+                    format!("Duplicate release asset name: {asset}."),
+                    65,
+                ));
+            }
+        }
+        builds.push(BuildEntry {
+            id: id.to_string(),
+            runner_profile: runner_profile.to_string(),
+            target: target.to_string(),
+            script: script.to_string(),
+            acceptance_script,
+            setup_rust,
+            build_tools,
+            packaging,
+            assets: assets_list,
+            attest_asset: attest_asset.to_string(),
+        });
+    }
+    if !sbom_asset.is_empty() && assets.contains(sbom_asset) {
+        return Err(PolicyError::new(
+            format!("SBOM asset duplicates a build asset: {sbom_asset}."),
+            65,
+        ));
+    }
+    Ok(ReleaseBuildManifest {
+        root: root.and_then(Value::as_str).map(str::to_string),
+        artifact_name: artifact_name.to_string(),
+        target_repository: target_repository.to_string(),
+        release_key: release_key.to_string(),
+        release_name: release_name.to_string(),
+        release_notes: release_notes.to_string(),
+        changelog_entries: changelog
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        license_expression: license_expression.to_string(),
+        node_version_file: node_version_file.to_string(),
+        python_version_file: python_version_file.to_string(),
+        sbom_asset: sbom_asset.to_string(),
+        builds,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,6 +846,45 @@ mod tests {
         let mut bad_product = request;
         bad_product["product"] = json!("-bad");
         assert!(parse_release_build_request(&bad_product, &branch).is_err());
+    }
+
+    #[test]
+    fn release_build_manifests_are_exact_and_unique() {
+        let contract = json!({});
+        let build = json!({
+            "id": "linux",
+            "runner_profile": "linux-standard",
+            "target": "x86_64-unknown-linux-gnu",
+            "script": "build/main.mjs",
+            "assets": ["app.tar.gz"],
+            "attest_asset": ""
+        });
+        let manifest = json!({
+            "schema_version": 1,
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "Notes",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": ".python-version",
+            "sbom_asset": "",
+            "builds": [build]
+        });
+        assert_eq!(parse_release_build_manifest(&manifest, &contract).unwrap().builds.len(), 1);
+        let mut duplicate = manifest.clone();
+        duplicate["builds"] = json!([
+            {"id": "linux", "runner_profile": "linux-standard", "target": "x", "script": "a.mjs", "assets": ["a.zip"], "attest_asset": ""},
+            {"id": "windows", "runner_profile": "windows-build", "target": "y", "script": "b.mjs", "assets": ["a.zip"], "attest_asset": ""}
+        ]);
+        assert!(parse_release_build_manifest(&duplicate, &contract).is_err());
+        let mut sbom = manifest.clone();
+        sbom["sbom_asset"] = json!("app.tar.gz");
+        assert!(parse_release_build_manifest(&sbom, &contract).is_err());
+        let mut empty_license = manifest;
+        empty_license["license_expression"] = json!("");
+        assert!(parse_release_build_manifest(&empty_license, &contract).is_err());
     }
 
     #[test]
