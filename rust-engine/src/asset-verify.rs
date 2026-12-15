@@ -392,6 +392,192 @@ pub fn read_tar<R: std::io::Read>(reader: R, archive_size: u64) -> Result<Archiv
         .collect())
 }
 
+pub fn native_architecture(
+    contract: &serde_json::Value,
+    platform: &str,
+    arch: &str,
+) -> Result<Vec<serde_json::Value>, String> {
+    let value = contract
+        .pointer("/properties/builds/items/properties/packaging/x-native-architectures")
+        .and_then(|map| map.get(platform))
+        .and_then(|map| map.get(arch))
+        .ok_or_else(|| {
+            "Native platform architecture mapping is missing from the packaging contract."
+                .to_string()
+        })?;
+    match value {
+        serde_json::Value::Array(items) => Ok(items.clone()),
+        other => Ok(vec![other.clone()]),
+    }
+}
+
+pub fn elf_architecture(data: &[u8]) -> Result<u16, String> {
+    if data.len() < 20 || &data[..4] != b"\x7fELF" {
+        return Err("Expected a valid ELF executable.".to_string());
+    }
+    if data[4] != 2 || data[6] != 1 {
+        return Err("ELF executable class or version is invalid.".to_string());
+    }
+    let little = match data[5] {
+        1 => true,
+        2 => false,
+        _ => return Err("ELF byte order is invalid.".to_string()),
+    };
+    let machine = if little {
+        u16::from_le_bytes([data[18], data[19]])
+    } else {
+        u16::from_be_bytes([data[18], data[19]])
+    };
+    Ok(machine)
+}
+
+pub fn macho_architectures(data: &[u8]) -> Result<BTreeSet<u32>, String> {
+    if data.len() < 8 {
+        return Err("Mach-O executable is truncated.".to_string());
+    }
+    let magic = &data[..4];
+    let thin = [
+        (b"\xcf\xfa\xed\xfe".as_slice(), true),
+        (b"\xfe\xed\xfa\xcf".as_slice(), false),
+        (b"\xce\xfa\xed\xfe".as_slice(), true),
+        (b"\xfe\xed\xfa\xce".as_slice(), false),
+    ];
+    if let Some((_, little)) = thin.iter().find(|(candidate, _)| *candidate == magic) {
+        let value = if *little {
+            u32::from_le_bytes(data[4..8].try_into().unwrap())
+        } else {
+            u32::from_be_bytes(data[4..8].try_into().unwrap())
+        };
+        return Ok(BTreeSet::from([value]));
+    }
+    let fat = [
+        (b"\xca\xfe\xba\xbe".as_slice(), false, 20usize),
+        (b"\xbe\xba\xfe\xca".as_slice(), true, 20usize),
+        (b"\xca\xfe\xba\xbf".as_slice(), false, 32usize),
+        (b"\xbf\xba\xfe\xca".as_slice(), true, 32usize),
+    ];
+    let Some((_, little, record_size)) = fat.iter().find(|(candidate, _, _)| *candidate == magic)
+    else {
+        return Err("Expected a valid Mach-O executable.".to_string());
+    };
+    let count = if *little {
+        u32::from_le_bytes(data[4..8].try_into().unwrap())
+    } else {
+        u32::from_be_bytes(data[4..8].try_into().unwrap())
+    } as usize;
+    if count == 0 || count > 32 || data.len() < 8 + count * record_size {
+        return Err("Universal Mach-O header is invalid.".to_string());
+    }
+    let mut architectures = BTreeSet::new();
+    for index in 0..count {
+        let start = 8 + index * record_size;
+        let value = if *little {
+            u32::from_le_bytes(data[start..start + 4].try_into().unwrap())
+        } else {
+            u32::from_be_bytes(data[start..start + 4].try_into().unwrap())
+        };
+        architectures.insert(value);
+    }
+    Ok(architectures)
+}
+
+pub fn verify_macho(
+    data: &[u8],
+    arch: &str,
+    platform: &str,
+    contract: &serde_json::Value,
+) -> Result<(), String> {
+    let actual = macho_architectures(data)?;
+    let required: BTreeSet<u32> = native_architecture(contract, platform, arch)?
+        .into_iter()
+        .filter_map(|value| value.as_u64().map(|value| value as u32))
+        .collect();
+    if required == actual {
+        Ok(())
+    } else {
+        Err("Mach-O architecture does not match the target.".to_string())
+    }
+}
+
+fn pe_u16(data: &[u8], offset: usize) -> Result<u16, String> {
+    data.get(offset..offset + 2)
+        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+        .ok_or_else(|| "PE headers are truncated or oversized.".to_string())
+}
+
+fn pe_u32(data: &[u8], offset: usize) -> Result<u32, String> {
+    data.get(offset..offset + 4)
+        .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        .ok_or_else(|| "PE headers are truncated or oversized.".to_string())
+}
+
+pub fn verify_pe_header(
+    data: &[u8],
+    arch: &str,
+    file_size: u64,
+    contract: &serde_json::Value,
+) -> Result<(), String> {
+    if data.len() < 64 || &data[..2] != b"MZ" {
+        return Err("Executable does not contain a PE DOS header.".to_string());
+    }
+    let offset = pe_u32(data, 0x3C)? as usize;
+    if !(64..=16 * 1024 * 1024).contains(&offset) {
+        return Err("PE header offset is invalid.".to_string());
+    }
+    if data.get(offset..offset + 4) != Some(b"PE\0\0") {
+        return Err("Executable does not contain a PE header.".to_string());
+    }
+    let machine = pe_u16(data, offset + 4)?;
+    let expected: Vec<u64> = native_architecture(contract, "windows", arch)?
+        .into_iter()
+        .filter_map(|value| value.as_u64())
+        .collect();
+    if !expected.contains(&(machine as u64)) {
+        return Err("PE machine architecture does not match the target.".to_string());
+    }
+    let sections = pe_u16(data, offset + 6)? as usize;
+    let optional_size = pe_u16(data, offset + 20)? as usize;
+    let characteristics = pe_u16(data, offset + 22)?;
+    let optional = offset + 24;
+    let optional_end = optional + optional_size;
+    let section_table_end = optional_end + sections * 40;
+    if optional_size > 8192 || section_table_end > data.len() {
+        return Err("PE headers are truncated or oversized.".to_string());
+    }
+    let magic = pe_u16(data, optional)?;
+    let entry_point = pe_u32(data, optional + 16)?;
+    let size_of_image = pe_u32(data, optional + 56)?;
+    let size_of_headers = pe_u32(data, optional + 60)?;
+    if sections == 0
+        || sections > 96
+        || optional_size < 112
+        || characteristics & 0x0002 == 0
+        || characteristics & 0x2000 != 0
+        || magic != 0x020B
+        || entry_point == 0
+        || !(section_table_end as u64 <= size_of_headers as u64)
+        || size_of_headers as u64 > file_size
+        || size_of_headers >= size_of_image
+    {
+        return Err(
+            "PE executable structure is invalid or does not contain a 64-bit executable image."
+                .to_string(),
+        );
+    }
+    for index in 0..sections {
+        let section = optional_end + index * 40;
+        let raw_size = pe_u32(data, section + 16)?;
+        let raw_offset = pe_u32(data, section + 20)?;
+        if raw_size != 0
+            && (raw_offset < size_of_headers
+                || raw_offset as u64 + raw_size as u64 > file_size)
+        {
+            return Err("PE section data extends beyond the executable file.".to_string());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +679,42 @@ mod tests {
         let (kind, size, _) = listing.get("dir/file.txt").unwrap();
         assert_eq!(kind, "file");
         assert_eq!(*size, 5);
+    }
+
+    #[test]
+    fn native_executable_headers_are_read_without_executing_them() {
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}, "macos": {"universal": [7, 0x0100000c]}}
+        }}}}}});
+        let mut elf = vec![0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        assert_eq!(elf_architecture(&elf).unwrap(), 62);
+        assert!(elf_architecture(&elf[..16]).is_err());
+
+        let mut thin = vec![0u8; 8];
+        thin[..4].copy_from_slice(b"\xcf\xfa\xed\xfe");
+        thin[4..8].copy_from_slice(&0x0100000cu32.to_le_bytes());
+        assert_eq!(
+            macho_architectures(&thin).unwrap(),
+            BTreeSet::from([0x0100000c])
+        );
+        assert!(verify_macho(&thin, "universal", "macos", &contract).is_err());
+
+        let mut fat = vec![0u8; 48];
+        fat[..4].copy_from_slice(b"\xca\xfe\xba\xbe");
+        fat[4..8].copy_from_slice(&2u32.to_be_bytes());
+        fat[8..12].copy_from_slice(&7u32.to_be_bytes());
+        fat[28..32].copy_from_slice(&0x0100000cu32.to_be_bytes());
+        assert_eq!(
+            macho_architectures(&fat).unwrap(),
+            BTreeSet::from([7, 0x0100000c])
+        );
+        assert!(verify_macho(&fat, "universal", "macos", &contract).is_ok());
+        assert!(macho_architectures(b"nope").is_err());
     }
 
     #[test]
