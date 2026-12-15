@@ -420,6 +420,107 @@ fn require_local_merge_check(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn assert_trusted_main_write(
+    reader: &dyn crate::github::GithubRead,
+    issue_client: Option<&crate::github::GithubClient>,
+    repository: &str,
+    main_sha: &str,
+    is_central_status_required: bool,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+) -> PolicyResult<MainWriteProvenance> {
+    let provenance = validate_main_write_provenance(
+        reader,
+        repository,
+        main_sha,
+        is_central_status_required,
+        contract,
+        branch_policy,
+        authority,
+    )?;
+    crate::incidents::assert_no_open_main_write_incidents(
+        reader,
+        issue_client,
+        repository,
+        branch_policy,
+    )?;
+    let label = format!(
+        "Main Write Guard {repository}@{}",
+        &main_sha[..main_sha.len().min(12)]
+    );
+    let guard = crate::ci_evidence::VerificationRecorder::new(&label);
+    let mut observed: Vec<Value> = Vec::new();
+    for attempt in 0..12 {
+        // The combined status endpoint keeps only the newest status per context,
+        // so a deploy's own attestation would hide every earlier one.
+        let statuses = reader
+            .get(&format!(
+                "repos/{repository}/statuses/{main_sha}?per_page=100"
+            ))
+            .map_err(|error| PolicyError::new(error.message, 65))?;
+        let statuses = statuses.as_array().ok_or_else(|| {
+            PolicyError::new("GitHub API returned an invalid response.", 65)
+        })?;
+        let status = serde_json::json!({ "statuses": statuses });
+        if has_verified_main_write_guard(
+            reader,
+            &status,
+            repository,
+            main_sha,
+            contract,
+            branch_policy,
+            authority,
+            &guard,
+        )? {
+            return Ok(provenance);
+        }
+        observed = statuses
+            .iter()
+            .filter(|item| item.is_object())
+            .filter(|item| text(item, "context") == "Main Write Guard")
+            .cloned()
+            .collect();
+        let guard_states: Vec<&str> = observed.iter().map(|item| text(item, "state")).collect();
+        if guard_states.contains(&"failure") || guard_states.contains(&"error") {
+            return Err(PolicyError::new(
+                format!(
+                    "::error::Source SHA failed Main Write Guard: {repository}@{} did not come from a merged pull request with passing Action Worker checks, so it is not trusted. Change main only by merging a pull request that passed validate-merge; the next such merge makes main trusted again.",
+                    &main_sha[..main_sha.len().min(12)]
+                ),
+                65,
+            ));
+        }
+        if attempt + 1 < 12 {
+            wait(5_000);
+        }
+    }
+    let observed: Vec<Value> = observed
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "state": text(item, "state"),
+                "target_url": text(item, "target_url"),
+                "created_at": text(item, "created_at")
+            })
+        })
+        .collect();
+    println!(
+        "verification {label} observed {}",
+        serde_json::to_string(&observed).unwrap_or_default()
+    );
+    Err(PolicyError::new(
+        format!(
+            "::error::Source SHA has no successful Main Write Guard status: {repository}@{} has not been attested yet. Intake attests every managed main automatically within minutes; start this workflow again in a few minutes. If it repeats, the Main write audit job of the latest Intake run says why. Last check: {}.",
+            &main_sha[..main_sha.len().min(12)],
+            guard.last_failure()
+        ),
+        65,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
