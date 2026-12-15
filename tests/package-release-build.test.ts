@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReleaseTitle } from "../scripts/publish-release.ts";
 import { parseReleaseBuildManifest } from "../scripts/validate-release-build-request.ts";
 
-const build = parseReleaseBuildManifest({
+parseReleaseBuildManifest({
   schema_version: 1,
   artifact_name: "delta-release",
   target_repository: "fongap-labs/delta",
