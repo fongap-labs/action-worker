@@ -189,6 +189,55 @@ export function buildTag(version: string): string {
   return `v${version}`;
 }
 
+function compareReleaseVersions(left: string, right: string): number {
+  const parse = (version: string) => {
+    const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?$/.exec(version);
+    if (!match) throw new CliError("Invalid published SemVer.", 65);
+    return [BigInt(match[1]!), BigInt(match[2]!), BigInt(match[3]!),
+      match[4] === undefined ? 1n : 0n, BigInt(match[4] ?? "0")];
+  };
+  const a = parse(left);
+  const b = parse(right);
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1;
+  }
+  return 0;
+}
+
+/** Published versions are ordered independently for each product and source route. */
+export function assertReleaseVersionOrder(
+  releases: readonly unknown[], key: string, branch: string, version: string
+): void {
+  for (const release of releases) {
+    if (!isJsonRecord(release) || release.draft !== false) continue;
+    const tag = getJsonString(release, "tag_name");
+    const lines = getJsonString(release, "body").split(/\r?\n/);
+    const legacyPrefix = `${key}-v`;
+    const legacy = tag.startsWith(legacyPrefix);
+    if (!legacy && !lines.includes(`Product: ${key}`)) continue;
+    const route = lines.find((line) => line.startsWith("Route: "))?.slice(7) ??
+      (legacy ? (lines.includes("Beta branch CI evidence: verified") ? branchNameForRole("beta") : branchNameForRole("stable")) : "");
+    if (!route) throw new CliError("Published release has no verified route.", 65);
+    if (route !== branch) continue;
+    const previous = legacy ? tag.slice(legacyPrefix.length) : tag.startsWith("v") ? tag.slice(1) : "";
+    if (compareReleaseVersions(version, previous) <= 0) {
+      throw new CliError(`Release version must be newer than ${tag} on ${branch}.`, 65);
+    }
+  }
+}
+
+async function assertPublishedVersionOrder(
+  repository: string, key: string, branch: string, version: string, token: string
+): Promise<void> {
+  for (let page = 1; ; page += 1) {
+    const releases = getJsonArray(await getGithubJson(
+      `repos/${repository}/releases?per_page=100&page=${page}`, token
+    ));
+    assertReleaseVersionOrder(releases, key, branch, version);
+    if (releases.length < 100) return;
+  }
+}
+
 export function buildReleaseTitle(releaseName: string | undefined, version: string): string {
   const versionLabel = `v${version}`;
   return releaseName ? `${releaseName} ${versionLabel}` : versionLabel;
@@ -675,6 +724,7 @@ async function main(): Promise<void> {
       ]);
       return;
     }
+    await assertPublishedVersionOrder(targetRepository, manifest.release_key, sourceBranch, manifest.version, controlToken);
     if (preTagNpmAsset && !process.env.AW_NPM_DISPATCH_TOKEN?.trim()) {
       throw new CliError(
         "::error::Scoped automatic npm workflow dispatch token is required before the Release tag.",
@@ -710,6 +760,7 @@ async function main(): Promise<void> {
 
     const provenance = [
       `Product: ${manifest.release_key}`,
+      `Route: ${sourceBranch}`,
       `Source: https://github.com/${sourceRepository}/commit/${sourceSha}`,
       `Artifact run: https://github.com/${artifactRepository}/actions/runs/${artifactRunId}`,
       ...(ciRunId
