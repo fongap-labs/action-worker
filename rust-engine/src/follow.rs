@@ -409,6 +409,165 @@ pub fn group_pin_edits(pins: &[FollowPin], value_for: &dyn Fn(&FollowPin) -> Str
     groups
 }
 
+fn semver_tag(value: &str) -> bool {
+    regex::Regex::new(
+        r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
+    )
+    .expect("semver")
+    .is_match(value)
+}
+
+fn get_or_null(reader: &dyn crate::github::GithubRead, path: &str) -> PolicyResult<Option<Value>> {
+    match reader.get(path) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_missing() => Ok(None),
+        Err(error) => Err(PolicyError::new(error.message, 65)),
+    }
+}
+
+pub fn resolve_tag_commit(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    tag: &str,
+) -> PolicyResult<Option<String>> {
+    let Some(reference) = get_or_null(reader, &format!("repos/{repository}/git/ref/tags/{tag}"))?
+    else {
+        return Ok(None);
+    };
+    let object = reference.get("object").unwrap_or(&Value::Null);
+    let kind = text(object, "type");
+    let sha = text(object, "sha");
+    if !crate::is_full_sha(sha) {
+        return Err(error(format!("Tag object is invalid in {repository}: {tag}.")));
+    }
+    if kind == "commit" {
+        return Ok(Some(sha.to_string()));
+    }
+    if kind != "tag" {
+        return Err(error(format!(
+            "Tag {tag} in {repository} points to an unexpected object type."
+        )));
+    }
+    let annotated = reader
+        .get(&format!("repos/{repository}/git/tags/{sha}"))
+        .map_err(|e| PolicyError::new(e.message, 65))?;
+    let target = annotated.get("object").unwrap_or(&Value::Null);
+    if text(target, "type") != "commit" || !crate::is_full_sha(text(target, "sha")) {
+        return Err(error(format!(
+            "Annotated tag {tag} in {repository} must point to a commit."
+        )));
+    }
+    Ok(Some(text(target, "sha").to_string()))
+}
+
+/// A release exists for the tag and is not a draft. The tag alone is not a
+/// published release.
+pub fn is_published_release(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    tag: &str,
+) -> PolicyResult<bool> {
+    let release = get_or_null(reader, &format!("repos/{repository}/releases/tags/{tag}"))?;
+    Ok(release.is_some_and(|release| {
+        release.get("draft").and_then(Value::as_bool) != Some(true)
+    }))
+}
+
+pub fn is_pin_published(
+    reader: &dyn crate::github::GithubRead,
+    upstream: &str,
+    release_key: &str,
+    kind: &str,
+    value: &str,
+) -> PolicyResult<bool> {
+    if kind == "version" {
+        let tag = format!("{release_key}-v{value}");
+        let commit = resolve_tag_commit(reader, upstream, &tag)?;
+        return Ok(commit.is_some() && is_published_release(reader, upstream, &tag)?);
+    }
+    let refs = get_or_null(
+        reader,
+        &format!("repos/{upstream}/git/matching-refs/tags/{release_key}-v"),
+    )?;
+    for reference in refs.as_ref().and_then(Value::as_array).cloned().unwrap_or_default() {
+        let name = text(&reference, "ref")
+            .strip_prefix("refs/tags/")
+            .unwrap_or("")
+            .to_string();
+        if !name.starts_with(&format!("{release_key}-v")) {
+            continue;
+        }
+        if !semver_tag(&name[release_key.len() + 2..]) {
+            continue;
+        }
+        let commit = resolve_tag_commit(reader, upstream, &name)?;
+        if commit.as_deref() == Some(value) && is_published_release(reader, upstream, &name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Repository files are read at one commit; the path is repository-relative and
+/// never executed.
+pub fn read_file_at(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    path: &str,
+    sha: &str,
+    max_bytes: usize,
+) -> PolicyResult<Option<String>> {
+    use base64::Engine;
+    if !crate::product::is_repository_relative_path(path) {
+        return Err(error(format!("Repository path is invalid: {path}.")));
+    }
+    let encoded = path
+        .split('/')
+        .map(|segment| {
+            let mut output = String::new();
+            for byte in segment.bytes() {
+                if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                    output.push(byte as char);
+                } else {
+                    output.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            output
+        })
+        .collect::<Vec<String>>()
+        .join("/");
+    let Some(response) =
+        get_or_null(reader, &format!("repos/{repository}/contents/{encoded}?ref={sha}"))?
+    else {
+        return Ok(None);
+    };
+    let content = response.get("content").and_then(Value::as_str);
+    if response.get("encoding").and_then(Value::as_str) != Some("base64") || content.is_none() {
+        return Err(error(format!(
+            "GitHub contents response is invalid: {repository}/{path}."
+        )));
+    }
+    let compact: String = content
+        .unwrap_or("")
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .map_err(|_| {
+            error(format!(
+                "GitHub contents response is invalid: {repository}/{path}."
+            ))
+        })?;
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    if text.len() > max_bytes {
+        return Err(error(format!(
+            "Repository file is larger than {max_bytes} bytes: {path}."
+        )));
+    }
+    Ok(Some(text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

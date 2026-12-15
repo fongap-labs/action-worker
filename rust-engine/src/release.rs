@@ -806,6 +806,107 @@ pub fn resolve_release_build_matrix(
     Ok(matrix)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseBuildProduct {
+    pub product: String,
+    pub manifest_path: String,
+    pub product_root: String,
+    pub manifest: ReleaseBuildManifest,
+    pub follows_text: Option<String>,
+}
+
+/// Reads the release manifest of the product the request names, from the
+/// immutable source commit. The manifest path is decided by discovery.
+pub fn resolve_release_build_product(
+    reader: &dyn crate::github::GithubRead,
+    request: &ReleaseBuildRequest,
+    contract: &Value,
+) -> PolicyResult<ReleaseBuildProduct> {
+    let discovery =
+        crate::product::discover_products(reader, &request.source_repository, &request.source_sha)?;
+    let product =
+        crate::product::select_product(&discovery.products, request.product.as_deref().unwrap_or(""))?;
+    let manifest_text = product
+        .files
+        .get("release.manifest.json")
+        .ok_or_else(|| {
+            PolicyError::new(
+                format!(
+                    "Product has no release manifest: {}/release.manifest.json.",
+                    product.directory
+                ),
+                65,
+            )
+        })?;
+    let manifest_value: Value = serde_json::from_str(manifest_text).map_err(|_| {
+        PolicyError::new("Release build manifest must be valid JSON.", 65)
+    })?;
+    Ok(ReleaseBuildProduct {
+        product: product.name.clone(),
+        manifest_path: format!("{}/release.manifest.json", product.directory),
+        product_root: product.root.clone(),
+        manifest: parse_release_build_manifest(&manifest_value, contract)?,
+        follows_text: product.files.get("follows.json").cloned(),
+    })
+}
+
+/// A follower may only release when each pin in its source commit holds a
+/// value that a published release of its upstream produced.
+pub fn verify_follow_pins(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    sha: &str,
+    follows_text: &str,
+    policy: &Value,
+) -> PolicyResult<()> {
+    let manifest_value: Value = serde_json::from_str(follows_text)
+        .map_err(|_| PolicyError::new("Follow manifest must be valid JSON.", 65))?;
+    let manifest = crate::follow::parse_follow_manifest(&manifest_value)?;
+    let upstream = manifest.upstream_repository.clone();
+    if !crate::policy::has_repository_capability(policy, &upstream, "release-target") {
+        return Err(PolicyError::new(
+            format!("Follow upstream is not a managed release target: {upstream}."),
+            65,
+        ));
+    }
+    for pin in &manifest.pins {
+        let text = crate::follow::read_file_at(reader, repository, &pin.path, sha, 256 * 1024)?
+            .ok_or_else(|| {
+                PolicyError::new(
+                    format!("Follow pin file is missing at the source commit: {}.", pin.path),
+                    65,
+                )
+            })?;
+        let value = crate::follow::pin_value_at(&pin.path, &text, &pin.key)?;
+        if !crate::follow::is_pin_value_of(&pin.value, &value) {
+            return Err(PolicyError::new(
+                format!(
+                    "Follow pin {} in {} must hold a single {} string.",
+                    pin.key, pin.path, pin.value
+                ),
+                65,
+            ));
+        }
+        let value_text = value.as_str().unwrap_or("");
+        if !crate::follow::is_pin_published(
+            reader,
+            &upstream,
+            &manifest.upstream_release_key,
+            &pin.value,
+            value_text,
+        )? {
+            return Err(PolicyError::new(
+                format!(
+                    "Follow pin {} in {} is not a published {} of {} ({}): {value_text}. Release the upstream first, or pin a published value.",
+                    pin.key, pin.path, pin.value, upstream, manifest.upstream_release_key
+                ),
+                65,
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1044,6 +1145,90 @@ mod tests {
                 .unwrap_err()
                 .code,
             77
+        );
+    }
+
+    #[test]
+    fn release_products_are_discovered_and_follow_pins_must_be_published() {
+        use crate::github::GithubError;
+        use base64::Engine;
+        use std::collections::BTreeMap;
+        struct Reader(BTreeMap<String, Value>);
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let repository = "fongap-labs/source";
+        let sha = "a".repeat(40);
+        let manifest = json!({
+            "schema_version": 1,
+            "root": "app",
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "Notes",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": ".python-version",
+            "sbom_asset": "",
+            "builds": [{"id": "linux", "runner_profile": "linux-standard", "target": "x", "script": "a.mjs", "assets": ["a.tar.gz"], "attest_asset": ""}]
+        });
+        let contents = |value: &Value| json!({"encoding": "base64", "content": base64::engine::general_purpose::STANDARD.encode(value.to_string())});
+        let reader = Reader(BTreeMap::from([
+            (
+                format!("repos/{repository}/contents/projects?ref={sha}"),
+                json!([{"name": "alpha", "type": "dir", "size": 0}]),
+            ),
+            (
+                format!("repos/{repository}/contents/projects/alpha?ref={sha}"),
+                json!([{"name": "release.manifest.json", "type": "file", "size": 10}, {"name": "follows.json", "type": "file", "size": 10}]),
+            ),
+            (
+                format!("repos/{repository}/contents/projects/alpha/release.manifest.json?ref={sha}"),
+                contents(&manifest),
+            ),
+            (
+                format!("repos/{repository}/contents/projects/alpha/follows.json?ref={sha}"),
+                contents(&json!({
+                    "upstream": {"repository": "fongap-labs/delta", "release_key": "delta"},
+                    "pins": [{"path": "package.json", "key": "/version", "value": "version"}]
+                })),
+            ),
+            (
+                format!("repos/{repository}/contents/.github?ref={sha}"),
+                json!([]),
+            ),
+            (
+                format!("repos/{repository}/contents/package.json?ref={sha}"),
+                contents(&json!({"version": "1.2.3"})),
+            ),
+        ]));
+        let request = ReleaseBuildRequest {
+            request_id: "release:1".to_string(),
+            source_repository: repository.to_string(),
+            source_sha: sha.clone(),
+            requested_version: "1.2.3".to_string(),
+            source_branch: None,
+            branch: "main".to_string(),
+            product: None,
+            release_notes: None,
+        };
+        let resolved = resolve_release_build_product(&reader, &request, &json!({})).unwrap();
+        assert_eq!(resolved.product, "alpha");
+        assert_eq!(resolved.manifest_path, "projects/alpha/release.manifest.json");
+        assert!(resolved.follows_text.is_some());
+        let follows = resolved.follows_text.unwrap();
+        let policy = json!({"fongap-labs/delta": ["release-target"]});
+        assert_eq!(
+            verify_follow_pins(&reader, repository, &sha, &follows, &policy)
+                .unwrap_err()
+                .code,
+            65
         );
     }
 
