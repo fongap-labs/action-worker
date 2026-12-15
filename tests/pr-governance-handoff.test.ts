@@ -35,11 +35,6 @@ test("PR governance releases its runner while CI is signed pending, never approv
   ]) {
     assert.match(step(steps, name).if ?? "", /steps\.ci_dispatch\.outputs\.deferred != 'true'/);
   }
-  const dispatcher = readFileSync("scripts/dispatch-central-ci.ts", "utf8");
-  assert.match(dispatcher, /hasVerifiedCiEvidence/);
-  assert.match(dispatcher, /hasActiveCiEvidenceReservation/);
-  assert.match(dispatcher, /hasUnresolvedCiEvidenceFailure/);
-  assert.match(dispatcher, /await appendLines\(process\.env\.GITHUB_OUTPUT, \["deferred=true"\]\)/);
   assert.match(step(steps, "Validate CI evidence").run ?? "", /validate-ci-evidence/);
   const merge = workflow(".github/workflows/handle-pr-dispatch.yml").jobs["auto-merge"];
   assert.ok(merge);

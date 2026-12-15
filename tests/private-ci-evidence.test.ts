@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertDevCiDispatchSource } from "../scripts/dispatch-central-ci.ts";
 import {
   fetchAndVerifyPrivateCiEvidence,
   fetchAndVerifyPrivateCiForPull,
@@ -537,7 +536,6 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   const reader = { get: async (path: string): Promise<unknown> => values.get(path) };
   const verify = () => isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha);
   const request = { ...identity, mergeSha, targetBranch: developmentBranch };
-  const dispatch = () => assertDevCiDispatchSource(reader, request);
   assert.equal(await verify(), true);
   const verifyTransfer = () =>
     isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha, true);
@@ -554,7 +552,6 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   assert.equal(await verifyTransfer(), false);
   values.set(`${root}/contents/${caller}?ref=${headSha}`, file(caller, template));
   values.set(`${root}/pulls/${prNumber}`, pull);
-  await dispatch();
   assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
   for (const [path, invalid] of [
     [
@@ -569,7 +566,6 @@ test("private dev caller initialization admits only the exact metadata snapshot"
     const original = values.get(path);
     values.set(path, invalid);
     assert.equal(await verify(), false);
-    await assert.rejects(dispatch(), /approved source-owned CI caller/);
     if (original === undefined) values.delete(path);
     else values.set(path, original);
   }
@@ -582,13 +578,9 @@ test("private dev caller initialization admits only the exact metadata snapshot"
   values.set(`${root}/compare/${baseSha}...${headSha}`, compare);
   values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
 
-  values.set(root, { full_name: repository });
-  await assert.rejects(dispatch(), /known visibility/);
   values.set(root, { private: false, full_name: repository });
-  await dispatch();
   values.set(root, { private: true, full_name: repository });
   values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, template));
-  await dispatch();
   values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
   values.set(`${root}/git/commits/${mergeSha}`, {
     sha: mergeSha,

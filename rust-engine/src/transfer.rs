@@ -989,33 +989,17 @@ pub fn publish_transfer_status(
     run_url: &str,
     attempt: &str,
 ) -> PolicyResult<()> {
-    let signed = authority.sign(
-        &crate::status::CommitStatus {
-            repository: repository.to_string(),
-            sha: sha.to_string(),
-            state: state.to_string(),
-            context: context.to_string(),
-            description: description.to_string(),
-            target_url: run_url.to_string(),
-        },
+    crate::status::publish_signed_status(
+        authority,
+        client,
+        repository,
+        sha,
+        context,
+        state,
+        description,
+        run_url,
         attempt,
-    )?;
-    let mut body = serde_json::json!({
-        "state": state,
-        "context": context,
-        "description": signed
-    });
-    if !run_url.is_empty() {
-        body["target_url"] = serde_json::json!(run_url);
-    }
-    client
-        .request(
-            "POST",
-            &format!("repos/{repository}/statuses/{sha}"),
-            Some(&body),
-        )
-        .map_err(|error| PolicyError::new(error.message, 65))?;
-    Ok(())
+    )
 }
 
 pub fn is_automatic_bootstrap_transfer_invocation(

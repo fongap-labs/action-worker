@@ -94,6 +94,8 @@ pub mod repository_settings;
 pub mod approval;
 #[path = "queue.rs"]
 pub mod queue;
+#[path = "dispatch.rs"]
+pub mod dispatch;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
