@@ -9,7 +9,6 @@ on:
       - templates/bridge/notify-action-worker.yml
       - rust-engine/**
       - policies/runner.json
-      - scripts/validate-release-build-request.ts
       - scripts/deploy-manifest.ts
       - .github/workflows/enroll-organization-repositories.yml
   workflow_run:

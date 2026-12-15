@@ -16,8 +16,6 @@ on:
       - scripts/audit-beta-readiness.ts
       - scripts/beta-release-authorization.ts
       - scripts/apply-repository-settings.ts
-      - scripts/apply-review-models.ts
-      - scripts/bootstrap-status-signing.ts
       - scripts/status-signing-keys.ts
       - scripts/status-attestation.ts
       - .github/actions/mint-app-token/action.yml
