@@ -4,7 +4,11 @@ import { type PrCiScope, verifyMergeGroupRun } from "./ci-scope-receipt.ts";
 import { getJsonArray, getJsonString, githubEnvironment, isJsonRecord } from "./github-api.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { enqueueManagedPull, readManagedQueueEntry } from "./managed-pr-squash.ts";
-import { listPullQueueRefs, verifyCentralMergeGroupEvidence } from "./merge-group-evidence.ts";
+import {
+  listPullQueueRefs,
+  queueEvidenceVerdictAvailable,
+  verifyCentralMergeGroupEvidence,
+} from "./merge-group-evidence.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
 import { branchRoleOf } from "./branch-publication-policy.ts";
 
@@ -13,6 +17,7 @@ const shaPattern = /^[0-9a-f]{40}$/;
 // Central queue CI needs one intake cycle plus a full run; GitHub's queue timeout is 30 minutes.
 export const queueValidationAttempts = 60;
 export const queueValidationDelayMs = 30_000;
+export const queueWaitingDelayMs = 60_000;
 
 /** Starts central intake as soon as the queue ref exists; the schedule remains the fallback. */
 async function wakeQueueIntake(repository: string): Promise<void> {
@@ -95,6 +100,7 @@ export async function executeVerifiedQueue(
   await requireCurrent();
   let queueEntry = "";
   let isIntakeWoken = false;
+  let hasQueuedGroup = false;
   const centralEvidence = Symbol("central queue CI evidence");
   const entry = async () => {
     const current = await readManagedQueueEntry(nodeId, scope.headSha, branch, writeToken);
@@ -112,19 +118,28 @@ export async function executeVerifiedQueue(
         return queueEntry;
       },
       runs: async () => {
-        if (!isIntakeWoken && (await listPullQueueRefs(reader, scope)).length > 0) {
+        // Queued PRs behind the active entry have no queue ref yet; checking bridge runs or
+        // requiring full current-scope reads every cycle would burn the shared API quota.
+        const groups = await listPullQueueRefs(reader, scope);
+        hasQueuedGroup = groups.length > 0;
+        if (!hasQueuedGroup) return [];
+        if (!isIntakeWoken) {
           isIntakeWoken = true;
           await wakeQueueIntake(scope.repository);
         }
+        const groupHeads = new Set(groups.map((group) => group.headRef.replace(/^refs\/heads\//, "")));
         const bridgeRuns = getJsonArray(
           await reader.get(
             `${prefix}/actions/workflows/notify-action-worker.yml/runs?event=merge_group&status=success&per_page=20`
           ),
           "workflow_runs"
-        );
+        ).filter((run) => isJsonRecord(run) && groupHeads.has(getJsonString(run, "head_branch")));
         return [...bridgeRuns, centralEvidence];
       },
       approve: async (run) => {
+        if (run === centralEvidence && !(await queueEvidenceVerdictAvailable(reader, scope))) {
+          return false;
+        }
         const current = await requireCurrent();
         const verify = () =>
           run === centralEvidence
@@ -158,7 +173,7 @@ export async function executeVerifiedQueue(
         }
         return undefined;
       },
-      wait: () => sleep(queueValidationDelayMs),
+      wait: () => sleep(hasQueuedGroup ? queueValidationDelayMs : queueWaitingDelayMs),
     },
     queueValidationAttempts
   );

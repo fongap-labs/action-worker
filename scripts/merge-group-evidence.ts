@@ -44,6 +44,36 @@ export async function listPullQueueRefs(
   return groups;
 }
 
+/** Cheap precheck: is there a queue-scoped success status without verifying the full snapshot? */
+export async function queueEvidenceVerdictAvailable(
+  reader: JsonReader,
+  approved: PrCiScope
+): Promise<boolean> {
+  const context = gateContextsForBranch(loadGateContract(), approved.targetBranch).ci_evidence;
+  for (const group of await listPullQueueRefs(reader, approved)) {
+    const statuses = await getGithubJsonIfExists(
+      `repos/${approved.repository}/commits/${group.headSha}/status`,
+      (path) => reader.get(path)
+    );
+    if (statuses === undefined) continue;
+    const entries =
+      isJsonRecord(statuses) && Array.isArray(statuses.statuses) ? statuses.statuses : [];
+    if (
+      entries.some(
+        (item) =>
+          isJsonRecord(item) &&
+          item.context === context &&
+          item.state === "success" &&
+          typeof item.description === "string" &&
+          item.description.includes("queue-v1=")
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Central queue CI is accepted only for the combined commit GitHub still queues for this exact
  * approved PR snapshot, and only through CI Evidence bound to that queue scope.
