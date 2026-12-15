@@ -149,6 +149,208 @@ pub fn complete_queued_merge(
     ))
 }
 
+pub const CENTRAL_QUEUE_SENTINEL: &str = "central-queue-ci-evidence";
+pub const QUEUE_VALIDATION_DELAY_MS: u64 = 15_000;
+
+pub struct VerifiedQueue<'a> {
+    pub reader: &'a dyn crate::github::GithubRead,
+    pub scope: &'a crate::ci_scope::PrCiScope,
+    pub run: GraphqlRunner<'a>,
+    pub require_current: &'a dyn Fn() -> PolicyResult<crate::ci_scope::PrCiScope>,
+    pub publish: &'a dyn Fn(&str) -> PolicyResult<()>,
+    pub approved_bridge: &'a str,
+    pub contract: &'a crate::ci_evidence::GateContract,
+    pub branch_policy: &'a Value,
+    pub authority: &'a crate::status::StatusAuthority,
+    pub control_repository: &'a str,
+    pub node_id: String,
+    pub queue_entry: std::cell::RefCell<String>,
+    pub is_intake_woken: std::cell::Cell<bool>,
+    pub intake_waker: Option<&'a dyn Fn(&str) -> PolicyResult<()>>,
+}
+
+impl QueueTransport for VerifiedQueue<'_> {
+    fn enqueue(&mut self) -> PolicyResult<String> {
+        let entry = enqueue_managed_pull(self.run, &self.node_id, &self.scope.head_sha)?;
+        *self.queue_entry.borrow_mut() = entry.clone();
+        Ok(entry)
+    }
+
+    fn entry(&mut self) -> PolicyResult<String> {
+        let current = read_managed_queue_entry(
+            self.run,
+            &self.node_id,
+            &self.scope.head_sha,
+            &self.scope.target_branch,
+            self.branch_policy,
+        )?;
+        let known = self.queue_entry.borrow().clone();
+        if !known.is_empty() && current != known {
+            return Err(PolicyError::new("Merge queue entry changed.", 75));
+        }
+        if !current.is_empty() {
+            *self.queue_entry.borrow_mut() = current.clone();
+        }
+        Ok(current)
+    }
+
+    fn runs(&mut self) -> PolicyResult<Vec<Value>> {
+        if !self.is_intake_woken.get()
+            && !crate::ci_scope::list_pull_queue_refs(self.reader, self.scope)?.is_empty()
+        {
+            self.is_intake_woken.set(true);
+            if let Some(waker) = self.intake_waker {
+                waker(&self.scope.repository)?;
+            }
+        }
+        let runs = self
+            .reader
+            .get(&format!(
+                "repos/{}/actions/workflows/notify-action-worker.yml/runs?event=merge_group&status=success&per_page=20",
+                self.scope.repository
+            ))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let bridge = runs
+            .get("workflow_runs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| PolicyError::new("GitHub API returned an invalid response.", 75))?
+            .clone();
+        let mut all = bridge;
+        all.push(Value::String(CENTRAL_QUEUE_SENTINEL.to_string()));
+        Ok(all)
+    }
+
+    fn approve(&mut self, run: &Value) -> PolicyResult<bool> {
+        let current = (self.require_current)()?;
+        let verify = |current: &crate::ci_scope::PrCiScope| -> PolicyResult<Option<crate::ci_scope::MergeGroupSnapshot>> {
+            let read_current = || (self.require_current)().map(Some);
+            if run.as_str() == Some(CENTRAL_QUEUE_SENTINEL) {
+                crate::ci_scope::verify_central_merge_group_evidence(
+                    self.reader,
+                    current,
+                    self.control_repository,
+                    &read_current,
+                    self.contract,
+                    self.branch_policy,
+                    self.authority,
+                )
+            } else {
+                crate::ci_scope::verify_merge_group_run(
+                    self.reader,
+                    current,
+                    run,
+                    self.approved_bridge,
+                    &read_current,
+                    self.branch_policy,
+                )
+            }
+        };
+        let Some(group) = verify(&current)? else {
+            return Ok(false);
+        };
+        if self.entry()?.is_empty() {
+            return Err(PolicyError::new("The queue entry could not be verified.", 75));
+        }
+        if verify(&current)?.is_none() {
+            return Ok(false);
+        }
+        (self.publish)(&group.head_sha)?;
+        Ok(true)
+    }
+
+    fn result(&mut self) -> PolicyResult<Option<String>> {
+        let current = self
+            .reader
+            .get(&format!(
+                "repos/{}/pulls/{}",
+                self.scope.repository, self.scope.pr_number
+            ))
+            .map_err(|error| PolicyError::new(error.message, 75))?;
+        let sha = current.get("merge_commit_sha").and_then(Value::as_str).unwrap_or("");
+        if current.get("merged").and_then(Value::as_bool) == Some(true) && is_sha(sha) {
+            return Ok(Some(sha.to_string()));
+        }
+        let head_sha = current
+            .get("head")
+            .and_then(|head| head.get("sha"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let base_ref = current
+            .get("base")
+            .and_then(|base| base.get("ref"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if current.get("state").and_then(Value::as_str) != Some("open")
+            || !current.is_object()
+            || head_sha != self.scope.head_sha
+            || base_ref != self.scope.target_branch
+        {
+            return Err(PolicyError::new(
+                "Queue PR changed or closed without a merge.",
+                75,
+            ));
+        }
+        Ok(None)
+    }
+
+    fn wait(&mut self) {
+        std::thread::sleep(std::time::Duration::from_millis(QUEUE_VALIDATION_DELAY_MS));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_verified_queue(
+    reader: &dyn crate::github::GithubRead,
+    scope: &crate::ci_scope::PrCiScope,
+    run: GraphqlRunner<'_>,
+    require_current: &dyn Fn() -> PolicyResult<crate::ci_scope::PrCiScope>,
+    publish: &dyn Fn(&str) -> PolicyResult<()>,
+    approved_bridge: &str,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+    control_repository: &str,
+    intake_waker: Option<&dyn Fn(&str) -> PolicyResult<()>>,
+) -> PolicyResult<String> {
+    if crate::policy::branch_names(branch_policy)?
+        .role_of(&scope.target_branch)
+        .is_none()
+    {
+        return Err(PolicyError::new(
+            "Only managed branch roles are enrolled for queue execution.",
+            75,
+        ));
+    }
+    let pull = reader
+        .get(&format!(
+            "repos/{}/pulls/{}",
+            scope.repository, scope.pr_number
+        ))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let node_id = pull.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    if node_id.is_empty() {
+        return Err(PolicyError::new("Queue PR identity is unavailable.", 75));
+    }
+    require_current()?;
+    let mut transport = VerifiedQueue {
+        reader,
+        scope,
+        run,
+        require_current,
+        publish,
+        approved_bridge,
+        contract,
+        branch_policy,
+        authority,
+        control_repository,
+        node_id,
+        queue_entry: std::cell::RefCell::new(String::new()),
+        is_intake_woken: std::cell::Cell::new(false),
+        intake_waker,
+    };
+    complete_queued_merge(&mut transport, QUEUE_VALIDATION_ATTEMPTS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
