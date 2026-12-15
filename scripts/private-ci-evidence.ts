@@ -20,6 +20,7 @@ import { CliError } from "./runtime-command.ts";
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const workflowPath = ".github/workflows/private-source-ci.yml";
+const refWorkflowPath = ".github/workflows/private-ref-ci.yml";
 const prefix = "Private source verification / ";
 
 export type PrivateCiIdentity = {
@@ -198,23 +199,29 @@ export function verifyPrivateCiEvidence(
 export async function hasApprovedPrivateCiCaller(
   reader: { get(path: string): Promise<unknown> },
   repository: string,
-  baseSha: string
+  baseSha: string,
+  callerPath = workflowPath
 ): Promise<boolean> {
-  if (!repositoryPattern.test(repository) || !shaPattern.test(baseSha)) return false;
+  if (
+    !repositoryPattern.test(repository) ||
+    !shaPattern.test(baseSha) ||
+    (callerPath !== workflowPath && callerPath !== refWorkflowPath)
+  )
+    return false;
   // A run title is trusted only when its caller is the audited workflow on the exact PR base.
   const [caller, policyText] = await Promise.all([
-    getGithubJsonIfExists(`repos/${repository}/contents/${workflowPath}?ref=${baseSha}`, (path) =>
+    getGithubJsonIfExists(`repos/${repository}/contents/${callerPath}?ref=${baseSha}`, (path) =>
       reader.get(path)
     ),
     readFile("policies/security.json", "utf8"),
   ]);
   const policy: unknown = JSON.parse(policyText);
   if (!isJsonRecord(caller) || !isJsonRecord(policy)) return false;
-  if (getJsonString(caller, "path") !== workflowPath || getJsonString(caller, "type") !== "file") {
+  if (getJsonString(caller, "path") !== callerPath || getJsonString(caller, "type") !== "file") {
     return false;
   }
   const matches = getJsonArray(policy, "approved_workflows").filter(
-    (item) => isJsonRecord(item) && getJsonString(item, "path") === workflowPath
+    (item) => isJsonRecord(item) && getJsonString(item, "path") === callerPath
   );
   const content = decodeGithubContent(caller);
   const actualHash = createHash("sha256").update(content.replace(/\r\n/g, "\n")).digest("hex");
@@ -242,7 +249,6 @@ export async function isApprovedPrivateCiBootstrap(
     `${root}/contents/${workflowPath}?ref=${baseSha}`,
     (path) => reader.get(path)
   );
-  const template = await readFile("templates/bridge/private-source-ci.yml", "utf8");
   const isUpgrade = baseCaller !== undefined;
   if (isUpgrade) {
     if (
@@ -321,25 +327,42 @@ export async function isApprovedPrivateCiBootstrap(
   )
     return false;
   const files = comparison.files;
-  if (
-    !files.some(
-      (file) =>
-        isJsonRecord(file) &&
-        file.filename === workflowPath &&
-        file.status === (isUpgrade ? "modified" : "added")
-    )
-  )
+  const changed = files.find((file) => isJsonRecord(file));
+  if (!isJsonRecord(changed)) return false;
+  const changedPath = getJsonString(changed, "filename");
+  if (changedPath !== workflowPath && changedPath !== refWorkflowPath) return false;
+  if (changed.status !== (changedPath === workflowPath && !isUpgrade ? "added" : "modified")) {
     return false;
+  }
+  if (changedPath === refWorkflowPath) {
+    const refBaseCaller = await getGithubJsonIfExists(
+      `${root}/contents/${refWorkflowPath}?ref=${baseSha}`,
+      (path) => reader.get(path)
+    );
+    if (
+      !isJsonRecord(refBaseCaller) ||
+      refBaseCaller.type !== "file" ||
+      !(await hasApprovedPrivateCiCaller(reader, repository, baseSha, refWorkflowPath))
+    ) {
+      return false;
+    }
+  }
+  const template = await readFile(
+    changedPath === workflowPath
+      ? "templates/bridge/private-source-ci.yml"
+      : "templates/bridge/private-ref-ci.yml",
+    "utf8"
+  );
   const [tree, caller] = await Promise.all([
     reader.get(`${root}/git/trees/${headSha}?recursive=1`),
-    reader.get(`${root}/contents/${workflowPath}?ref=${headSha}`),
+    reader.get(`${root}/contents/${changedPath}?ref=${headSha}`),
   ]);
   if (!isJsonRecord(tree) || tree.truncated !== false || !Array.isArray(tree.tree)) return false;
   if (
     !tree.tree.some(
       (entry) =>
         isJsonRecord(entry) &&
-        entry.path === workflowPath &&
+        entry.path === changedPath &&
         entry.type === "blob" &&
         entry.mode === "100644"
     ) ||
@@ -349,7 +372,7 @@ export async function isApprovedPrivateCiBootstrap(
     return false;
   return (
     decodeGithubContent(caller) === template &&
-    (await hasApprovedPrivateCiCaller(reader, repository, headSha))
+    (await hasApprovedPrivateCiCaller(reader, repository, headSha, changedPath))
   );
 }
 
