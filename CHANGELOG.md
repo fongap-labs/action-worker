@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 修复: 集中 CI 在开发分支 PR 发布结论前构建 Rust 引擎，避免 PR 范围校验因引擎缺失而失败，使 `CI Evidence` 永久停留在 pending。
+
 - 修复: 资产校验读取可执行文件头时按有界前缀读取，不再因可执行文件总大小超过头部预算而拒绝合法的 Windows/iOS 打包产物。
 
 - 修复: 集中 CI 的 PR 控制解析改用步骤已注入的 `AW_CONTROL_TOKEN` 读取 GitHub API，避免 Rust 迁移后因缺少 `GH_TOKEN` 而无法启动集中 CI。
