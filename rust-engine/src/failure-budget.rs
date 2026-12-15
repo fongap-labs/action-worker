@@ -224,6 +224,173 @@ pub fn has_active_ci_evidence_reservation(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn has_stale_ci_evidence_failure(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    current_control_head_sha: &str,
+    context: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let Some(latest) = latest_ci_status(response, context) else {
+        return Ok(false);
+    };
+    let attempt = StatusAuthority::run_attempt(&latest);
+    let is_sha = |value: &str| {
+        value.len() == 40
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    if text(&latest, "state") != "failure"
+        || !authority.validate(
+            &latest,
+            &Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: context.to_string(),
+            },
+            None,
+        )
+        || parse_ci_failure_marker(&StatusAuthority::original_status_description(&latest)).is_some()
+        || !is_sha(current_control_head_sha)
+    {
+        return Ok(false);
+    }
+    let Some(run_id) = trusted_control_run_id(text(&latest, "target_url"), control_repository)
+    else {
+        return Ok(false);
+    };
+    let run_path = format!("repos/{control_repository}/actions/runs/{run_id}");
+    let run = read(reader, &run_path)?;
+    let Some(attempt) = attempt else {
+        return Ok(false);
+    };
+    let current_attempt = run.get("run_attempt").and_then(Value::as_f64).unwrap_or(0.0);
+    if !run.is_object()
+        || text(&run, "status") != "completed"
+        || text(&run, "head_sha") == current_control_head_sha
+    {
+        return Ok(false);
+    }
+    // A skipped rerun must not erase the signed failure from an earlier attempt.
+    let failed_run = if current_attempt > attempt as f64 {
+        read(reader, &format!("{run_path}/attempts/{attempt}"))?
+    } else {
+        run.clone()
+    };
+    let stable = branch_names(branch_policy)?.stable;
+    Ok(failed_run.get("id").and_then(Value::as_f64) == Some(run_id as f64)
+        && failed_run.get("run_attempt").and_then(Value::as_f64) == Some(attempt as f64)
+        && text(&failed_run, "head_sha") == text(&run, "head_sha")
+        && failed_run
+            .get("repository")
+            .and_then(|repository| repository.get("full_name"))
+            .and_then(Value::as_str)
+            == Some(control_repository)
+        && text(&failed_run, "path") == ".github/workflows/central-ci-dispatch.yml"
+        && text(&failed_run, "event") == "repository_dispatch"
+        && text(&failed_run, "head_branch") == stable
+        && text(&failed_run, "status") == "completed"
+        && text(&failed_run, "conclusion") == "failure"
+        && is_sha(text(&run, "head_sha"))
+        && text(&run, "head_sha") != current_control_head_sha)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn has_unresolved_ci_evidence_failure(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    current_control_head_sha: &str,
+    context: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let Some(latest) = latest_ci_status(response, context) else {
+        return Ok(false);
+    };
+    if text(&latest, "state") != "pending"
+        || !authority.validate(
+            &latest,
+            &Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: context.to_string(),
+            },
+            None,
+        )
+    {
+        return Ok(false);
+    }
+    let Some(run_id) = trusted_control_run_id(text(&latest, "target_url"), control_repository)
+    else {
+        return Ok(false);
+    };
+    let run = read(
+        reader,
+        &format!("repos/{control_repository}/actions/runs/{run_id}"),
+    )?;
+    if !run.is_object() {
+        return Ok(false);
+    }
+    let workflow = text(&run, "path");
+    let event = text(&run, "event");
+    let has_started_ci = workflow == ".github/workflows/central-ci-dispatch.yml"
+        && StatusAuthority::original_status_description(&latest)
+            == "Central CI running; awaiting test verdict";
+    let stable = branch_names(branch_policy)?.stable;
+    let head_sha = text(&run, "head_sha");
+    let is_sha = |value: &str| {
+        value.len() == 40
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    if run
+        .get("repository")
+        .and_then(|repository| repository.get("full_name"))
+        .and_then(Value::as_str)
+        != Some(control_repository)
+        || text(&run, "head_branch") != stable
+        || text(&run, "status") != "completed"
+        || (text(&run, "conclusion") != "failure" && !has_started_ci)
+        || (workflow != ".github/workflows/intake.yml" && event != "repository_dispatch")
+        || ![
+            ".github/workflows/central-ci-dispatch.yml",
+            ".github/workflows/handle-pr-dispatch.yml",
+            ".github/workflows/intake.yml",
+        ]
+        .contains(&workflow)
+        || !is_sha(head_sha)
+    {
+        return Ok(false);
+    }
+    if workflow == ".github/workflows/intake.yml" {
+        let jobs = read(
+            reader,
+            &format!("repos/{control_repository}/actions/runs/{run_id}/jobs?per_page=100"),
+        )?;
+        let main_ci = jobs
+            .get("jobs")
+            .and_then(Value::as_array)
+            .and_then(|jobs| {
+                jobs.iter()
+                    .find(|job| text(job, "name") == "Main CI")
+            });
+        if main_ci.map(|job| text(job, "conclusion")) != Some("failure") {
+            return Ok(false);
+        }
+    }
+    Ok(!is_sha(current_control_head_sha) || head_sha == current_control_head_sha)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +458,51 @@ mod tests {
             "updated_at": "2026-01-01T00:00:00Z",
             "created_at": "2026-01-01T00:00:00Z"
         })
+    }
+
+    #[test]
+    fn absent_or_untrusted_failures_are_not_recovered() {
+        let authority = authority();
+        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let reader = FakeReader(std::collections::BTreeMap::new());
+        let empty = json!({"statuses": []});
+        assert!(!has_stale_ci_evidence_failure(
+            &empty,
+            &reader,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            &"d".repeat(40),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+        assert!(!has_unresolved_ci_evidence_failure(
+            &empty,
+            &reader,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            &"d".repeat(40),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
+        let unsigned = json!({"statuses": [{"context": "CI Evidence", "state": "pending", "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/42"}]});
+        assert!(!has_unresolved_ci_evidence_failure(
+            &unsigned,
+            &reader,
+            "fongap-labs/action-worker",
+            TARGET,
+            SHA,
+            &"d".repeat(40),
+            "CI Evidence",
+            &policy,
+            &authority
+        )
+        .unwrap());
     }
 
     #[test]
