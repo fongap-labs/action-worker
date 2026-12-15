@@ -389,6 +389,22 @@ export async function hasAdmittedPrivateDevCi(
   );
 }
 
+export async function isApprovedPrivateCiCallerBootstrapPull(
+  reader: { get(path: string): Promise<unknown> },
+  repository: string,
+  prNumber: number
+): Promise<boolean> {
+  if (!repositoryPattern.test(repository) || !Number.isSafeInteger(prNumber) || prNumber < 1) {
+    return false;
+  }
+  const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
+  if (!isJsonRecord(pull) || !isJsonRecord(pull.base) || !isJsonRecord(pull.head)) return false;
+  const baseSha = getJsonString(pull.base, "sha");
+  const headSha = getJsonString(pull.head, "sha");
+  if (!shaPattern.test(baseSha) || !shaPattern.test(headSha)) return false;
+  return isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha);
+}
+
 export async function fetchAndVerifyPrivateCiEvidence(
   reader: { get(path: string): Promise<unknown> },
   identity: PrivateCiIdentity
