@@ -162,6 +162,264 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn validate_main_write_provenance(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    main_sha: &str,
+    is_central_status_required: bool,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+) -> PolicyResult<MainWriteProvenance> {
+    if !crate::is_repository_name(repository) || !crate::is_full_sha(main_sha) {
+        return Err(PolicyError::new(
+            "::error::Main write provenance input is invalid.",
+            64,
+        ));
+    }
+    let read = |path: String| {
+        reader
+            .get(&path)
+            .map_err(|error| PolicyError::new(error.message, 65))
+    };
+    let names = crate::policy::branch_names(branch_policy)?;
+    let repository_value = read(format!("repos/{repository}"))?;
+    if text(&repository_value, "default_branch") != names.stable {
+        return Err(PolicyError::new(
+            format!(
+                "::error::Managed repository default branch must use the stable role ({}): {repository}.",
+                names.stable
+            ),
+            65,
+        ));
+    }
+    let commit = read(format!("repos/{repository}/commits/{main_sha}"))?;
+    if text(&commit, "sha") != main_sha {
+        return Err(PolicyError::new(
+            "::error::Main write commit could not be resolved exactly.",
+            65,
+        ));
+    }
+    if crate::clean_root::is_delta_clean_root_target(repository, main_sha) {
+        if repository_value.get("private").and_then(Value::as_bool) != Some(false) {
+            return Err(PolicyError::new(
+                "::error::Delta clean-root exception requires a verified public repository.",
+                65,
+            ));
+        }
+        crate::clean_root::verify_delta_clean_root_commit(repository, main_sha, &commit)?;
+        return Ok(MainWriteProvenance {
+            repository: repository.to_string(),
+            main_sha: main_sha.to_string(),
+            pr_number: 0,
+            pr_head_sha: main_sha.to_string(),
+            source: Some("delta-clean-root".to_string()),
+        });
+    }
+    let attribution = crate::provenance::resolve_managed_branch_merge(
+        reader,
+        repository,
+        &names.stable,
+        main_sha,
+        &commit,
+        branch_policy,
+    )?;
+    if let Some(source) = &attribution.managed_source {
+        if source != &names.development || !is_central_status_required {
+            return Err(PolicyError::new(
+                "Invalid protected main transfer source.",
+                65,
+            ));
+        }
+        let now = crate::branch_ci::current_time_ms();
+        match crate::transfer::verify_recorded_transfer_write(
+            reader,
+            repository,
+            &names.stable,
+            main_sha,
+            attribution.pr_number,
+            &attribution.pr_head_sha,
+            &crate::ci_evidence::control_repository_of(),
+            now,
+            contract,
+            branch_policy,
+            authority,
+        ) {
+            Ok(_) => {}
+            Err(crate::transfer::TransferWriteError::Pending(message)) => {
+                return Err(PolicyError::new(message, 75))
+            }
+            Err(crate::transfer::TransferWriteError::Fatal(error)) => return Err(error),
+        }
+    } else if is_central_status_required {
+        require_central_pr_evidence(
+            reader,
+            repository,
+            &attribution.pr_head_sha,
+            contract,
+            branch_policy,
+            authority,
+        )?;
+    } else {
+        require_local_merge_check(reader, repository, &attribution.pr_head_sha)?;
+    }
+    Ok(MainWriteProvenance {
+        repository: repository.to_string(),
+        main_sha: main_sha.to_string(),
+        pr_number: attribution.pr_number,
+        pr_head_sha: attribution.pr_head_sha,
+        source: None,
+    })
+}
+
+fn require_central_pr_evidence(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    pr_head_sha: &str,
+    contract: &crate::ci_evidence::GateContract,
+    branch_policy: &Value,
+    authority: &crate::status::StatusAuthority,
+) -> PolicyResult<()> {
+    use crate::ci_evidence::{has_verified_ci_evidence, VerificationRecorder};
+    let status = reader
+        .get(&format!("repos/{repository}/commits/{pr_head_sha}/status"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let control = crate::ci_evidence::control_repository_of();
+    let label = format!("{repository}@{}", &pr_head_sha[..pr_head_sha.len().min(12)]);
+    let gate_paths = contract
+        .trusted_workflows
+        .get("pr_governance")
+        .cloned()
+        .unwrap_or_default();
+    let governance = VerificationRecorder::new(&format!("PR Governance {label}"));
+    let options = crate::ci_evidence::VerifiedCiEvidenceOptions {
+        control_repository: &control,
+        target_repository: repository,
+        target_sha: pr_head_sha,
+        workflow_paths: &gate_paths,
+        trace: &governance,
+        ..Default::default()
+    };
+    if !crate::ci_evidence::has_verified_control_status(
+        reader,
+        &status,
+        "PR Governance",
+        &options,
+        contract,
+        branch_policy,
+        authority,
+        &mut |_| {},
+    )? {
+        return Err(main_write_evidence_error(
+            "PR Governance",
+            &governance.last_failure(),
+        ));
+    }
+    let evidence = VerificationRecorder::new(&format!("CI Evidence {label}"));
+    if !has_verified_ci_evidence(
+        reader,
+        &status,
+        &crate::ci_evidence::VerifiedCiEvidenceOptions {
+            trace: &evidence,
+            ..options
+        },
+        contract,
+        branch_policy,
+        authority,
+        &mut |_| {},
+    )? {
+        return Err(main_write_evidence_error(
+            "CI Evidence",
+            &evidence.last_failure(),
+        ));
+    }
+    let merge = VerificationRecorder::new(&format!("validate-merge {label}"));
+    if !crate::ci_evidence::has_verified_control_status(
+        reader,
+        &status,
+        "validate-merge",
+        &crate::ci_evidence::VerifiedCiEvidenceOptions {
+            trace: &merge,
+            ..options
+        },
+        contract,
+        branch_policy,
+        authority,
+        &mut |_| {},
+    )? {
+        return Err(main_write_evidence_error(
+            "validate-merge",
+            &merge.last_failure(),
+        ));
+    }
+    Ok(())
+}
+
+fn require_local_merge_check(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    pr_head_sha: &str,
+) -> PolicyResult<()> {
+    let mut checks: Vec<Value> = Vec::new();
+    for page in 1..=10 {
+        let response = reader
+            .get(&format!(
+                "repos/{repository}/commits/{pr_head_sha}/check-runs?per_page=100&page={page}"
+            ))
+            .map_err(|error| PolicyError::new(error.message, 65))?;
+        let page_checks: Vec<Value> = response
+            .get("check_runs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| PolicyError::new("GitHub API returned an invalid response.", 65))?
+            .iter()
+            .filter(|item| item.is_object())
+            .cloned()
+            .collect();
+        let count = page_checks.len();
+        checks.extend(page_checks);
+        if count < 100 {
+            break;
+        }
+        if page == 10 {
+            return Err(PolicyError::new(
+                "::error::PR head check-run search exceeded supported pagination.",
+                65,
+            ));
+        }
+    }
+    let merge_gates: Vec<&Value> = checks
+        .iter()
+        .filter(|item| {
+            text(item, "name") == "validate-merge"
+                && item
+                    .get("app")
+                    .map(|app| text(app, "slug"))
+                    .unwrap_or("")
+                    == "github-actions"
+        })
+        .collect();
+    if merge_gates.iter().any(|item| {
+        text(item, "status") == "completed" && text(item, "conclusion") == "success"
+    }) {
+        return Ok(());
+    }
+    let running = merge_gates.iter().any(|item| {
+        let status = text(item, "status");
+        !status.is_empty() && status != "completed"
+    });
+    if running {
+        return Err(PolicyError::new(
+            "::error::PR head has no successful local validate-merge check yet: validate-merge is still running.",
+            75,
+        ));
+    }
+    Err(PolicyError::new(
+        "::error::PR head has no successful local validate-merge check.",
+        65,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +492,49 @@ mod tests {
             &NoTrace
         )
         .unwrap());
+    }
+
+    #[test]
+    fn provenance_inputs_are_validated_before_any_read() {
+        use crate::ci_evidence::{GateContract, NoTrace};
+        use crate::status::{Migration, StatusAuthority};
+        struct Reader;
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+                Err(crate::github::GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let authority = StatusAuthority::new(
+            Migration::from_policy(&json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            None,
+        );
+        let contract = GateContract::default();
+        let branch_policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        for (repository, sha) in [("invalid", "a".repeat(40)), ("a/b", "main".to_string())] {
+            assert_eq!(
+                validate_main_write_provenance(
+                    &Reader,
+                    &repository,
+                    &sha,
+                    true,
+                    &contract,
+                    &branch_policy,
+                    &authority
+                )
+                .unwrap_err()
+                .code,
+                64
+            );
+        }
+        let _ = NoTrace;
     }
 
     #[test]
