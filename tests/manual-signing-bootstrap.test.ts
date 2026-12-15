@@ -6,6 +6,7 @@ import { parse } from "yaml";
 type Step = {
   name?: string;
   id?: string;
+  uses?: string;
   env?: Record<string, string>;
   if?: string;
   with?: Record<string, string>;
