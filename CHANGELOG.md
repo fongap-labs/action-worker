@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 修复: 集中 CI 的 PR 控制解析改用步骤已注入的 `AW_CONTROL_TOKEN` 读取 GitHub API，避免 Rust 迁移后因缺少 `GH_TOKEN` 而无法启动集中 CI。
 - 新增: AI Gateway 的生产部署作用域加入 `AIG_ACCESS_KEY_{AIR,PRO,MAX,ULTRA,AGENT}`；部署时按同名覆盖 Cloudflare Worker Secrets，`ai-gateway-ops` 成为访问密钥的唯一权威来源。
 - 修复: AI Gateway 中央测试包的 attempt-budget 契约补齐 `node:path` 与 `node:url` 导入，消除 `dirname is not defined`。
 - 修复: 开发分支推送不再启动无法发布结论的中央 CI，避免遗留永久 pending 的 `Dev CI Evidence`；Beta 分支头的成功证据恢复为可发布并继续作为发布来源证明。
