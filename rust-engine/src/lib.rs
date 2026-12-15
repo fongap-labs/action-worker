@@ -100,6 +100,8 @@ pub mod dispatch;
 pub mod release;
 #[path = "product.rs"]
 pub mod product;
+#[path = "follow.rs"]
+pub mod follow;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
