@@ -516,7 +516,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Build release privacy scanner
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/aw-release-privacy/rust-engine/Cargo.toml"
+        run: cargo build --manifest-path "${{ github.workspace }}/aw-release-privacy/rust-engine/Cargo.toml"
 
       - name: Enforce build asset privacy before first upload
         shell: bash
@@ -563,7 +563,7 @@ jobs:
           toolchain: 1.100.1
       - name: Build Rust asset verifier
         if: ${{ matrix.packaging != null }}
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+        run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
       - name: Setup Node
         if: ${{ matrix.packaging != null }}

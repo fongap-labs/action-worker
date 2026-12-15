@@ -75,7 +75,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Build Rust governance engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+        run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
       - name: Resolve runtime versions
         id: runtime
@@ -133,7 +133,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Build Rust governance engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+        run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
       - name: Resolve runtime versions
         id: runtime
@@ -197,7 +197,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Build Rust governance engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+        run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
       - name: Resolve runtime versions
         id: runtime
@@ -249,7 +249,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Build Rust governance engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+        run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
       - name: Resolve runtime versions
         id: runtime
