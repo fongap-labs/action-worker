@@ -1,0 +1,358 @@
+//! Whether a main-ref Central CI request should run.
+
+use serde_json::Value;
+
+use crate::ci_evidence::{
+    has_verified_ci_evidence, latest_ci_status, trusted_control_run_id, GateContract,
+    NoTrace, VerifiedCiEvidenceOptions,
+};
+use crate::failure_budget::{
+    decide_ci_failure_retry, has_active_ci_evidence_reservation, has_stale_ci_evidence_failure,
+    has_unresolved_ci_evidence_failure, CiFailureRetryDecision,
+};
+use crate::github::GithubRead;
+use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::status::StatusAuthority;
+
+const INTAKE_QUEUED_DESCRIPTION: &str = "Central CI queued by central intake";
+const PENDING_INTAKE_STATES: [&str; 5] = ["queued", "in_progress", "pending", "waiting", "requested"];
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn read(reader: &dyn GithubRead, path: &str) -> PolicyResult<Value> {
+    reader
+        .get(path)
+        .map_err(|error| PolicyError::new(error.message, 65))
+}
+
+fn is_sha(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn pending_intake_status(
+    response: &Value,
+    control_repository: &str,
+    control_head_sha: &str,
+    target_repository: &str,
+    target_sha: &str,
+    authority: &StatusAuthority,
+) -> Option<(Value, u64)> {
+    let latest = latest_ci_status(response, "CI Evidence")?;
+    if text(&latest, "state") != "pending"
+        || StatusAuthority::original_status_description(&latest) != INTAKE_QUEUED_DESCRIPTION
+        || !is_sha(control_head_sha)
+        || !authority.validate(
+            &latest,
+            &crate::status::Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: "CI Evidence".to_string(),
+            },
+            None,
+        )
+    {
+        return None;
+    }
+    let run_id = trusted_control_run_id(text(&latest, "target_url"), control_repository)?;
+    Some((latest, run_id))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn is_trusted_intake_ci_handoff(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    control_head_sha: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let Some((_, run_id)) = pending_intake_status(
+        response,
+        control_repository,
+        control_head_sha,
+        target_repository,
+        target_sha,
+        authority,
+    ) else {
+        return Ok(false);
+    };
+    let Some(run_id) = trusted_control_run_id(
+        &format!("https://github.com/{control_repository}/actions/runs/{run_id}"),
+        control_repository,
+    ) else {
+        return Ok(false);
+    };
+    let run = read(
+        reader,
+        &format!("repos/{control_repository}/actions/runs/{run_id}"),
+    )?;
+    let stable = branch_names(branch_policy)?.stable;
+    if !run.is_object()
+        || run
+            .get("repository")
+            .and_then(|repository| repository.get("full_name"))
+            .and_then(Value::as_str)
+            != Some(control_repository)
+        || text(&run, "path") != ".github/workflows/intake.yml"
+        || text(&run, "head_branch") != stable
+        || text(&run, "head_sha") != control_head_sha
+        || text(&run, "status") != "completed"
+        || text(&run, "conclusion") != "success"
+    {
+        return Ok(false);
+    }
+    let jobs = read(
+        reader,
+        &format!("repos/{control_repository}/actions/runs/{run_id}/jobs?per_page=100"),
+    )?;
+    let main_ci: Vec<&Value> = jobs
+        .get("jobs")
+        .and_then(Value::as_array)
+        .map(|jobs| {
+            jobs.iter()
+                .filter(|job| text(job, "name") == "Main CI")
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(main_ci.len() == 1 && text(main_ci[0], "conclusion") == "success")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn wait_for_signed_intake_completion(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    control_head_sha: &str,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+    max_checks: u32,
+) -> PolicyResult<bool> {
+    let Some((_, run_id)) = pending_intake_status(
+        response,
+        control_repository,
+        control_head_sha,
+        target_repository,
+        target_sha,
+        authority,
+    ) else {
+        return Ok(false);
+    };
+    let stable = branch_names(branch_policy)?.stable;
+    for check in 0..max_checks {
+        let run = read(
+            reader,
+            &format!("repos/{control_repository}/actions/runs/{run_id}"),
+        )?;
+        if !run.is_object()
+            || run
+                .get("repository")
+                .and_then(|repository| repository.get("full_name"))
+                .and_then(Value::as_str)
+                != Some(control_repository)
+            || text(&run, "path") != ".github/workflows/intake.yml"
+            || text(&run, "head_branch") != stable
+            || text(&run, "head_sha") != control_head_sha
+        {
+            return Ok(false);
+        }
+        let status = text(&run, "status");
+        if status == "completed" {
+            return Ok(true);
+        }
+        if !PENDING_INTAKE_STATES.contains(&status) || check + 1 == max_checks {
+            return Ok(false);
+        }
+        wait(5_000);
+    }
+    Ok(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn should_run_main_ref_ci(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    control_head_sha: &str,
+    now_ms: i64,
+    is_dispatched_main_ref: bool,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+) -> PolicyResult<bool> {
+    let workflow_paths = contract
+        .trusted_workflows
+        .get("ci_evidence")
+        .cloned()
+        .unwrap_or_default();
+    let options = VerifiedCiEvidenceOptions {
+        control_repository,
+        target_repository,
+        target_sha,
+        workflow_paths: &workflow_paths,
+        run_attempts: 1,
+        retry_delay_ms: 0,
+        trace: &NoTrace,
+        ..Default::default()
+    };
+    if has_verified_ci_evidence(
+        reader,
+        response,
+        &options,
+        contract,
+        branch_policy,
+        authority,
+        &mut |_| {},
+    )? {
+        return Ok(false);
+    }
+    let intake_handoff = is_dispatched_main_ref
+        && is_trusted_intake_ci_handoff(
+            response,
+            reader,
+            control_repository,
+            target_repository,
+            target_sha,
+            control_head_sha,
+            branch_policy,
+            authority,
+        )?;
+    if !intake_handoff
+        && has_active_ci_evidence_reservation(
+            response,
+            reader,
+            control_repository,
+            target_repository,
+            target_sha,
+            now_ms,
+            "CI Evidence",
+            branch_policy,
+            authority,
+        )?
+    {
+        return Ok(false);
+    }
+    if has_unresolved_ci_evidence_failure(
+        response,
+        reader,
+        control_repository,
+        target_repository,
+        target_sha,
+        control_head_sha,
+        "CI Evidence",
+        branch_policy,
+        authority,
+    )? {
+        return Ok(false);
+    }
+    if has_stale_ci_evidence_failure(
+        response,
+        reader,
+        control_repository,
+        target_repository,
+        target_sha,
+        control_head_sha,
+        "CI Evidence",
+        branch_policy,
+        authority,
+    )? {
+        return Ok(true);
+    }
+    let latest = latest_ci_status(response, "CI Evidence").unwrap_or(Value::Null);
+    let state = text(&latest, "state");
+    if (state == "failure" || state == "error")
+        && authority.validate(
+            &latest,
+            &crate::status::Subject {
+                repository: target_repository.to_string(),
+                sha: target_sha.to_string(),
+                context: "CI Evidence".to_string(),
+            },
+            None,
+        )
+    {
+        return Ok(state == "failure"
+            && decide_ci_failure_retry(
+                response,
+                reader,
+                control_repository,
+                target_repository,
+                target_sha,
+                now_ms,
+                contract,
+                branch_policy,
+                authority,
+            )? == CiFailureRetryDecision::Retry);
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_evidence_does_not_suppress_a_real_ci_run() {
+        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let authority = crate::status::StatusAuthority::new(
+            crate::status::Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            None,
+        );
+        struct Reader;
+        impl GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+                Err(crate::github::GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
+                    ("pr_governance".to_string(), format!("{role} PR Governance")),
+                    ("merge_validation".to_string(), format!("{role} validate-merge")),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::new(),
+        };
+        assert!(should_run_main_ref_ci(
+            &serde_json::json!({"statuses": []}),
+            &Reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/example",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            0,
+            false,
+            &contract,
+            &policy,
+            &authority
+        )
+        .unwrap());
+    }
+}

@@ -98,6 +98,8 @@ pub mod packaging_tools;
 pub mod failure;
 #[path = "failure-budget.rs"]
 pub mod failure_budget;
+#[path = "ci-decision.rs"]
+pub mod ci_decision;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
