@@ -207,6 +207,40 @@ function runInsideWindow(run: JsonRecord, createdAt: number): boolean {
 }
 
 /**
+ * A newer governance dispatch cancels the previous run through workflow concurrency after its
+ * gate job has already published the signed success status. The run summary is then `cancelled`
+ * even though the gate job succeeded. Accept only a status created while a job of the signed
+ * attempt that completed successfully was executing; a cancelled run without one stays untrusted.
+ */
+async function cancelledRunHasSuccessfulPublisher(
+  reader: JsonReader,
+  controlRepository: string,
+  runId: number,
+  attempt: number,
+  createdAt: number
+): Promise<boolean> {
+  for (let page = 1; page <= 10; page += 1) {
+    const response = await reader.get(
+      `repos/${controlRepository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`
+    );
+    const jobs = getJsonArray(response, "jobs").filter(isJsonRecord);
+    if (
+      jobs.some(
+        (job) =>
+          getJsonString(job, "status") === "completed" &&
+          getJsonString(job, "conclusion") === "success" &&
+          createdAt >= Date.parse(getJsonString(job, "started_at")) &&
+          createdAt <= Date.parse(getJsonString(job, "completed_at"))
+      )
+    ) {
+      return true;
+    }
+    if (jobs.length < 100) return false;
+  }
+  return false;
+}
+
+/**
  * A declared CI evidence status is only a claim: any account that can write commit statuses can set a
  * target_url that merely starts with the control run prefix. Look the run up in the control
  * repository and require that it is a successful run of a workflow that publishes this status,
@@ -341,12 +375,13 @@ export async function hasVerifiedControlStatus(
     }
     if (getJsonString(run, "status") === "completed") {
       const conclusion = getJsonString(run, "conclusion");
-      if (conclusion !== "success") {
+      const signedAttempt = statusRunAttempt(status);
+      const currentAttempt = getJsonNumber(run, "run_attempt");
+      let signedAttemptVerified = conclusion === "success";
+      if (conclusion !== "success" && conclusion !== "cancelled") {
         trace("run-not-success", { context, run_id: runId, conclusion });
         return false;
       }
-      const signedAttempt = statusRunAttempt(status);
-      const currentAttempt = getJsonNumber(run, "run_attempt");
       let publisher = run;
       if (signedAttempt !== null && currentAttempt > 0 && currentAttempt !== signedAttempt) {
         if (signedAttempt > currentAttempt || !getJsonString(run, "head_sha")) {
@@ -379,6 +414,7 @@ export async function hasVerifiedControlStatus(
           return false;
         }
         publisher = previous;
+        signedAttemptVerified = true;
       }
       if (!runInsideWindow(publisher, createdAt)) {
         trace("run-outside-window", {
@@ -388,6 +424,22 @@ export async function hasVerifiedControlStatus(
           run_started_at: getJsonString(publisher, "run_started_at"),
           run_updated_at: getJsonString(publisher, "updated_at"),
         });
+        return false;
+      }
+      if (
+        conclusion === "cancelled" &&
+        !signedAttemptVerified &&
+        (signedAttempt === null ||
+          currentAttempt !== signedAttempt ||
+          !(await cancelledRunHasSuccessfulPublisher(
+            reader,
+            controlRepository,
+            runId,
+            signedAttempt,
+            createdAt
+          )))
+      ) {
+        trace("run-not-success", { context, run_id: runId, conclusion });
         return false;
       }
       trace("verified", { context, run_id: runId });
