@@ -189,7 +189,8 @@ jobs:
           REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
           REVALIDATION: ${{ github.event.client_payload.revalidation == true }}
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
-        run: node scripts/resolve-branch-ci-ref.ts "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$REQUESTED_BRANCH"
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-ci-ref "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$REQUESTED_BRANCH"
 
       - name: Validate central CI target
         env:
