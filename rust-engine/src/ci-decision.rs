@@ -303,6 +303,94 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_active_signed_lease_suppresses_duplicate_ci() {
+        use crate::status::{parse_status_signing_keys, CommitStatus, Migration};
+        use base64::Engine;
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &serde_json::json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        let authority = StatusAuthority::new(
+            Migration::from_policy(&serde_json::json!({
+                "schema_version": 1,
+                "recorded_before": "2020-01-01T00:00:00Z",
+                "fingerprints": []
+            }))
+            .unwrap(),
+            keyring,
+        );
+        let target = "fongap-labs/example";
+        let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/42";
+        let description = authority
+            .sign(
+                &CommitStatus {
+                    repository: target.to_string(),
+                    sha: sha.to_string(),
+                    state: "pending".to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: "Central CI running".to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        let response = serde_json::json!({"statuses": [{
+            "context": "CI Evidence",
+            "state": "pending",
+            "description": description,
+            "target_url": target_url,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "created_at": "2026-01-01T00:00:00Z"
+        }]});
+        struct ActiveReader;
+        impl GithubRead for ActiveReader {
+            fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+                Ok(serde_json::json!({
+                    "repository": {"full_name": "fongap-labs/action-worker"},
+                    "head_branch": "main",
+                    "path": ".github/workflows/central-ci-dispatch.yml",
+                    "status": "in_progress"
+                }))
+            }
+        }
+        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
+                    ("pr_governance".to_string(), format!("{role} PR Governance")),
+                    ("merge_validation".to_string(), format!("{role} validate-merge")),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::new(),
+        };
+        assert!(!should_run_main_ref_ci(
+            &response,
+            &ActiveReader,
+            "fongap-labs/action-worker",
+            target,
+            sha,
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            0,
+            false,
+            &contract,
+            &policy,
+            &authority
+        )
+        .unwrap());
+    }
+
+    #[test]
     fn absent_evidence_does_not_suppress_a_real_ci_run() {
         let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
         let authority = crate::status::StatusAuthority::new(
