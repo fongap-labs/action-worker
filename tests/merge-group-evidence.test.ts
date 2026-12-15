@@ -11,7 +11,10 @@ import {
   listPullQueueRefs,
   verifyCentralMergeGroupEvidence,
 } from "../scripts/merge-group-evidence.ts";
-import { queueValidationAttempts } from "../scripts/merge-queue-execution.ts";
+import {
+  queueValidationAttempts,
+  queueValidationDelayMs,
+} from "../scripts/merge-queue-execution.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
@@ -196,7 +199,7 @@ test("dev queue waits cover the 30-minute check response window", () => {
     merge_queue: { parameters: Record<string, unknown> };
   };
   assert.equal(policy.merge_queue.parameters.check_response_timeout_minutes, 30);
-  assert.ok(queueValidationAttempts * 15 >= 30 * 60);
+  assert.ok(queueValidationAttempts * (queueValidationDelayMs / 1000) >= 30 * 60);
   const dispatch = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const merge = dispatch.slice(dispatch.indexOf("  dev-merge:"));
   assert.match(merge, /^ {4}timeout-minutes: 40$/m);

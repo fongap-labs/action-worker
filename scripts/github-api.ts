@@ -131,7 +131,7 @@ function rateLimitReset(headers: Headers): number | undefined {
   return Number.isSafeInteger(millis) ? millis : undefined;
 }
 
-export class GithubHttpError extends Error {
+export class GithubHttpError extends CliError {
   readonly retryAfterMs?: number;
   readonly resetAtMs?: number;
   readonly status: number;
@@ -170,7 +170,15 @@ export class GithubHttpError extends Error {
     const prefix = details.isDeferred
       ? "GitHub API request deferred"
       : `GitHub API returned HTTP ${status}`;
-    super(`${prefix}${where}${explanation ? `: ${explanation}` : ""}${reset}${request}.`);
+    const exitCode =
+      kind === "primary-rate-limit" ||
+      kind === "secondary-rate-limit" ||
+      isRetryableStatus(status)
+        ? 75
+        : kind === "permission"
+          ? 77
+          : 65;
+    super(`${prefix}${where}${explanation ? `: ${explanation}` : ""}${reset}${request}.`, exitCode);
     this.name = "GithubHttpError";
     this.status = status;
     this.retryAfterMs = retryAfterMs;
