@@ -114,6 +114,8 @@ pub mod transfer;
 pub mod transfer_intent;
 #[path = "main-write.rs"]
 pub mod main_write;
+#[path = "dev-write.rs"]
+pub mod dev_write;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
