@@ -98,6 +98,8 @@ pub mod queue;
 pub mod dispatch;
 #[path = "release.rs"]
 pub mod release;
+#[path = "product.rs"]
+pub mod product;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
