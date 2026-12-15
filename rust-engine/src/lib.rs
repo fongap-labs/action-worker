@@ -94,6 +94,8 @@ pub mod secret_scope;
 pub mod task_admission;
 #[path = "packaging-tools.rs"]
 pub mod packaging_tools;
+#[path = "failure.rs"]
+pub mod failure;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
