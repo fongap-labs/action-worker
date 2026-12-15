@@ -84,6 +84,8 @@ pub mod pr_scope;
 pub mod signing;
 #[path = "review-target.rs"]
 pub mod review_target;
+#[path = "control-access.rs"]
+pub mod control_access;
 #[path = "task_ops.rs"]
 pub mod task_ops;
 #[path = "packaging.rs"]
