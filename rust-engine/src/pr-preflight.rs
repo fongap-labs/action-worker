@@ -166,6 +166,21 @@ pub fn is_managed_transfer_direction(
         && text(object(base, "repo"), "full_name") == repository
 }
 
+pub fn is_staged_transfer_direction(pull: &Value, repository: &str, branch_policy: &Value) -> bool {
+    if !pull.is_object() {
+        return false;
+    }
+    let base = object(pull, "base");
+    let head = object(pull, "head");
+    let source = crate::provenance::staged_transfer_source(text(head, "ref"), branch_policy);
+    let target = text(base, "ref");
+    source.is_some()
+        && is_managed_branch(target, branch_policy)
+        && source.as_deref() != Some(target)
+        && text(object(head, "repo"), "full_name") == repository
+        && text(object(base, "repo"), "full_name") == repository
+}
+
 pub fn is_governed_pull_direction(
     pull: &Value,
     target_branch: &str,
@@ -440,6 +455,27 @@ mod tests {
             false,
             &policy(),
         )
+    }
+
+    #[test]
+    fn staged_transfer_direction_is_distinct_and_same_repository() {
+        let policy = policy();
+        let repository = "fongap-labs/example";
+        let staged = json!({
+            "base": {"ref": "main", "repo": {"full_name": repository}},
+            "head": {"ref": "aw-transfer/dev/12/1", "repo": {"full_name": repository}}
+        });
+        assert!(is_staged_transfer_direction(&staged, repository, &policy));
+        let mut wrong_source = staged.clone();
+        wrong_source["head"]["ref"] = json!("aw-transfer/next/12/1");
+        assert!(!is_staged_transfer_direction(&wrong_source, repository, &policy));
+        let mut same = staged.clone();
+        same["base"]["ref"] = json!("dev");
+        same["head"]["ref"] = json!("dev");
+        assert!(!is_staged_transfer_direction(&same, repository, &policy));
+        let mut fork = staged;
+        fork["head"]["repo"]["full_name"] = json!("outside/fork");
+        assert!(!is_staged_transfer_direction(&fork, repository, &policy));
     }
 
     #[test]

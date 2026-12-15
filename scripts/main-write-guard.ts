@@ -11,7 +11,6 @@ import {
   type VerificationTrace,
   verificationRecorder,
 } from "./ci-evidence.ts";
-import { requireStatusToken } from "./control-token.ts";
 import { isDeltaCleanRootTarget, verifyDeltaCleanRootCommit } from "./delta-clean-root.ts";
 import {
   type GithubReader,
@@ -19,8 +18,6 @@ import {
   getJsonString,
   isJsonRecord,
   type JsonRecord,
-  runGithubCli,
-  statusAwareReader,
 } from "./github-api.ts";
 import { assertNoOpenMainWriteIncidents } from "./main-write-incidents.ts";
 import { branchNameForRole } from "./branch-publication-policy.ts";
@@ -28,9 +25,8 @@ import {
   managedBranchWriteContext,
   resolveManagedBranchMerge,
 } from "./managed-branch-provenance.ts";
-import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
-import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
-import { originalStatusDescription, signedStatusDescription } from "./status-attestation.ts";
+import { CliError } from "./runtime-command.ts";
+import { originalStatusDescription } from "./status-attestation.ts";
 
 export type MainWriteRequest = {
   schema_version: "1";
@@ -421,127 +417,3 @@ export async function assertTrustedMainWrite(
   );
 }
 
-function requestFromEnvironment(): MainWriteRequest {
-  return parseMainWriteRequest({
-    schema_version: "1",
-    request_id: process.env.MAIN_WRITE_REQUEST_ID ?? "",
-    repository: process.env.MAIN_WRITE_REPOSITORY ?? "",
-    before_sha: process.env.MAIN_WRITE_BEFORE_SHA ?? "",
-    head_sha: process.env.MAIN_WRITE_HEAD_SHA ?? "",
-    event: process.env.MAIN_WRITE_EVENT ?? "",
-  });
-}
-
-async function publishStatus(
-  request: MainWriteRequest,
-  token: string,
-  state: "success" | "failure" | "pending",
-  description: string
-): Promise<void> {
-  const runUrl = process.env.MAIN_WRITE_RUN_URL ?? "";
-  const context = managedBranchWriteContext(branchNameForRole("stable"));
-  const signedDescription = signedStatusDescription({
-    repository: request.repository,
-    sha: request.head_sha,
-    state,
-    context,
-    description,
-    targetUrl: runUrl,
-  });
-  const args = [
-    "api",
-    "--method",
-    "POST",
-    `repos/${request.repository}/statuses/${request.head_sha}`,
-    "-f",
-    `state=${state}`,
-    "-f",
-    `context=${context}`,
-    "-f",
-    `description=${signedDescription}`,
-  ];
-  if (runUrl) {
-    args.push("-f", `target_url=${runUrl}`);
-  }
-  await runGithubCli(args, token);
-}
-
-async function main(): Promise<void> {
-  const request = requestFromEnvironment();
-  const token = process.env.MAIN_WRITE_TOKEN ?? "";
-  const statusToken = requireStatusToken();
-  if (!token) {
-    throw new CliError("::error::MAIN_WRITE_TOKEN is required.", 77);
-  }
-
-  if (process.env.MAIN_WRITE_REQUIRE_POLICY !== "false") {
-    const rawPolicy = readRepositoryPolicyText() ?? "";
-    if (!rawPolicy) {
-      throw new CliError("::error::AW_REPOSITORY_POLICY is required.", 65);
-    }
-    validateRepositoryCapability(
-      request.repository,
-      parseJson(rawPolicy, "::error::AW_REPOSITORY_POLICY must be valid JSON.", 65),
-      "pr"
-    );
-  }
-
-  const reader = statusAwareReader(
-    process.env.GITHUB_API_URL ?? "https://api.github.com",
-    token,
-    statusToken
-  );
-  try {
-    const provenance = await validateMainWriteProvenance(
-      reader,
-      request.repository,
-      request.head_sha,
-      process.env.MAIN_WRITE_REQUIRE_CENTRAL_STATUSES !== "false"
-    );
-    await publishStatus(
-      request,
-      statusToken,
-      "success",
-      provenance.source === "delta-clean-root"
-        ? "Verified Delta initialization baseline (no PR; two-file root)"
-        : `Trusted main write via PR #${provenance.pr_number}`
-    );
-    await appendLines(process.env.GITHUB_OUTPUT, [
-      `repository=${provenance.repository}`,
-      `main_sha=${provenance.main_sha}`,
-      `pr_number=${provenance.pr_number}`,
-      `pr_head_sha=${provenance.pr_head_sha}`,
-    ]);
-    await appendLines(process.env.GITHUB_STEP_SUMMARY, [
-      "## Main Write Guard",
-      "",
-      `- Repository: ${provenance.repository}`,
-      `- Main SHA: ${provenance.main_sha}`,
-      `- Original pull request: ${provenance.pr_number === 0 ? "not applicable (reviewed root)" : `#${provenance.pr_number}`}`,
-      `- Provenance: ${provenance.source ?? "squash PR"}`,
-      `- PR head SHA: ${provenance.pr_head_sha}`,
-      `- merge authority: ${process.env.MAIN_WRITE_REQUIRE_CENTRAL_STATUSES !== "false" ? "Action Worker validate-merge status" : "local validate-merge check"}`,
-      "- Main Write Guard: success",
-    ]);
-  } catch (error) {
-    try {
-      if (error instanceof MainWriteVerificationPendingError) {
-        await publishStatus(
-          request,
-          statusToken,
-          "pending",
-          "Main write verification is still running"
-        );
-      } else {
-        await publishStatus(request, statusToken, "failure", "Untrusted main write");
-      }
-    } catch {
-      // Preserve the provenance validation error as authoritative.
-    }
-    throw error;
-  }
-}
-
-if (isMain(import.meta.url)) {
-  main().catch(handleError);
-}

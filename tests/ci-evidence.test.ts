@@ -446,7 +446,6 @@ test("the CI gate rejects failed or missing evidence", async () => {
 test("task source, release and deploy gates wait for central CI with one shared window", () => {
   assert.deepEqual(centralCiWait, { statusAttempts: 120, retryDelayMs: 10_000 });
   for (const file of [
-    "scripts/validate-task-source.ts",
     "scripts/validate-release-build-request.ts",
     "scripts/validate-deploy-source.ts",
   ]) {

@@ -310,6 +310,68 @@ pub fn read_current_pr_ci_scope(
     )
 }
 
+pub fn read_current_transfer_scope(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    branch_policy: &Value,
+) -> PolicyResult<Option<PrCiScope>> {
+    read_pr_snapshot(
+        reader,
+        repository,
+        pr_number,
+        head_sha,
+        &|pull| {
+            let head = pull.get("head").unwrap_or(&Value::Null);
+            let base = pull.get("base").unwrap_or(&Value::Null);
+            let source = text(head, "ref");
+            let target = text(base, "ref");
+            is_managed_branch(source, branch_policy)
+                && is_managed_branch(target, branch_policy)
+                && source != target
+                && head.get("repo").and_then(|repo| repo.get("full_name")).and_then(Value::as_str)
+                    == Some(repository)
+        },
+        true,
+    )
+}
+
+pub fn read_current_staged_transfer_scope(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    reference: &str,
+    branch_policy: &Value,
+) -> PolicyResult<Option<PrCiScope>> {
+    read_pr_snapshot(
+        reader,
+        repository,
+        pr_number,
+        head_sha,
+        &|pull| {
+            crate::pr_preflight::is_staged_transfer_direction(pull, repository, branch_policy)
+                && pull
+                    .get("head")
+                    .and_then(|head| head.get("ref"))
+                    .and_then(Value::as_str)
+                    == Some(reference)
+        },
+        true,
+    )
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn is_managed_branch(branch: &str, branch_policy: &Value) -> bool {
+    branch_names(branch_policy)
+        .map(|names| matches!(names.role_of(branch), Some("stable" | "development")))
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
