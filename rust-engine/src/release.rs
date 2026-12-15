@@ -721,6 +721,36 @@ pub fn parse_release_build_manifest(
     })
 }
 
+pub fn pin_format(path: &str) -> PolicyResult<&'static str> {
+    if path.ends_with(".json") {
+        Ok("json")
+    } else if path.ends_with(".toml") {
+        Ok("toml")
+    } else {
+        Err(PolicyError::new(
+            format!("Follow pin file must be a .json or .toml file: {path}."),
+            65,
+        ))
+    }
+}
+
+pub fn is_pin_value_of(kind: &str, value: &Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    if kind == "commit" {
+        return text.len() == 40
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    }
+    regex::Regex::new(
+        r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
+    )
+    .expect("semver")
+    .is_match(text)
+}
+
 pub fn resolve_release_build_matrix(
     manifest: &ReleaseBuildManifest,
     runner_policy: &crate::runner_policy_gate::RunnerPolicy,
@@ -940,6 +970,22 @@ mod tests {
         let mut empty_license = manifest;
         empty_license["license_expression"] = json!("");
         assert!(parse_release_build_manifest(&empty_license, &contract).is_err());
+    }
+
+    #[test]
+    fn follow_pin_values_are_format_checked() {
+        assert_eq!(pin_format("pins.json").unwrap(), "json");
+        assert_eq!(pin_format("pins.toml").unwrap(), "toml");
+        assert_eq!(pin_format("pins.yaml").unwrap_err().code, 65);
+        assert!(is_pin_value_of("commit", &json!("a".repeat(40))));
+        assert!(!is_pin_value_of("commit", &json!("A".repeat(40))));
+        assert!(!is_pin_value_of("commit", &json!("main")));
+        assert!(is_pin_value_of("version", &json!("1.2.3")));
+        assert!(is_pin_value_of("version", &json!("1.2.3-beta.1+build")));
+        for invalid in ["1.2", "01.2.3", "v1.2.3", ""] {
+            assert!(!is_pin_value_of("version", &json!(invalid)), "{invalid}");
+        }
+        assert!(!is_pin_value_of("version", &json!(1)));
     }
 
     #[test]
