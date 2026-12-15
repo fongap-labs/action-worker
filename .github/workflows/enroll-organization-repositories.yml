@@ -62,9 +62,6 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
-      - name: Install deterministic contract dependencies
-        run: npm ci
-
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
 
