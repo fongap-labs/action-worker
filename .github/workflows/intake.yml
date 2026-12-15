@@ -411,13 +411,44 @@ jobs:
           DEV_WRITE_AUDIT_MODE: full
         run: node scripts/audit-dev-writes.ts
 
-  dev-merge-audit:
+  dev-merge-check:
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == github.event.repository.default_branch &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.event == 'repository_dispatch')
+      github.event.workflow_run.event == 'repository_dispatch'
+    name: Detect completed development merge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      merged: ${{ steps.jobs.outputs.merged }}
+    steps:
+      - name: Inspect completed PR dispatch jobs
+        id: jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRIGGER_RUN_ID/jobs?per_page=100")"
+          merged="$(jq -r '[.jobs[] | select(.name == "Development squash merge (operational)" and .conclusion == "success")] | length > 0' <<< "$jobs")"
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+
+  dev-merge-audit:
+    needs: [dev-merge-check]
+    if: >-
+      always() &&
+      (github.event_name != 'workflow_run' ||
+      (needs.dev-merge-check.result == 'success' &&
+      needs.dev-merge-check.outputs.merged == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'repository_dispatch'))
     name: Dev write audit
     environment:
       name: governance-policy

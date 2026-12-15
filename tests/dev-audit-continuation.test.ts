@@ -107,7 +107,14 @@ test("completion only runs the existing dev audit, not the rest of intake", () =
   ]) {
     assert.match(intake.jobs[name].if, /github\.event_name != 'workflow_run'/);
   }
+  const check = intake.jobs["dev-merge-check"];
+  assert.match(check.if, /github\.event_name == 'workflow_run'/);
+  assert.match(check.outputs.merged, /steps\.jobs\.outputs\.merged/);
+  assert.match(check.steps[0].run, /Development squash merge \(operational\)/);
+  assert.match(check.steps[0].run, /conclusion == "success"/);
   const audit = intake.jobs["dev-merge-audit"];
+  assert.deepEqual(audit.needs, ["dev-merge-check"]);
+  assert.match(audit.if, /needs\.dev-merge-check\.outputs\.merged == 'true'/);
   assert.match(audit.if, /github\.event\.workflow_run\.conclusion == 'success'/);
   assert.match(audit.if, /github\.event\.workflow_run\.head_repository\.full_name/);
   assert.match(audit.if, /github\.event\.workflow_run\.event == 'repository_dispatch'/);
