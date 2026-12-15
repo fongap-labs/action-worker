@@ -511,6 +511,66 @@ pub fn verify_recorded_transfer_write(
     Ok(scope)
 }
 
+pub fn assert_transfer_ready(
+    scope: &crate::ci_scope::PrCiScope,
+    expected: &str,
+    pull: &Value,
+    title_fingerprint: &str,
+    staging_ref: &str,
+    branch_policy: &Value,
+) -> PolicyResult<String> {
+    let title = pull
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace(['\r', '\n'], " ");
+    let head = pull.get("head").unwrap_or(&Value::Null);
+    let base = pull.get("base").unwrap_or(&Value::Null);
+    let direction_ok = if staging_ref.is_empty() {
+        crate::pr_preflight::is_managed_transfer_direction(
+            pull,
+            &scope.repository,
+            branch_policy,
+        )
+    } else {
+        crate::pr_preflight::is_staged_transfer_direction(
+            pull,
+            &scope.repository,
+            branch_policy,
+        ) && field(head, "ref") == staging_ref
+    };
+    if crate::ci_scope::pr_ci_scope_description(scope, branch_policy)? != expected
+        || !pull.is_object()
+        || pull.get("number").and_then(Value::as_f64) != Some(scope.pr_number as f64)
+        || !direction_ok
+        || field(base, "ref") != scope.target_branch
+        || field(pull, "state") != "open"
+        || pull.get("draft").and_then(Value::as_bool) != Some(false)
+        || pull.get("mergeable").and_then(Value::as_bool) != Some(true)
+        || matches!(field(pull, "mergeable_state"), "behind" | "dirty")
+        || field(base, "sha") != scope.base_sha
+        || field(head, "sha") != scope.head_sha
+        || title.is_empty()
+        || (!title_fingerprint.is_empty()
+            && crate::policy::pr_title_fingerprint(&title) != title_fingerprint)
+    {
+        return Err(PolicyError::new(
+            "Authorized transfer snapshot or PR title changed, or PR is not ready.",
+            75,
+        ));
+    }
+    let trusted = crate::private_ci::evaluate_pr_trust(pull, &scope.head_sha)
+        .map(|decision| decision.trusted)
+        .unwrap_or(false);
+    if !trusted {
+        return Err(PolicyError::new(
+            "Transfer PR author is not trusted for central CI.",
+            77,
+        ));
+    }
+    Ok(title)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,6 +662,53 @@ mod tests {
         let mut stale = pull.clone();
         stale["head"]["sha"] = json!("f".repeat(40));
         assert!(verify_transfer_commit(&scope, &write, &stale, &commit, &snapshot, &policy).is_err());
+    }
+
+    #[test]
+    fn transfer_readiness_binds_snapshot_title_and_author() {
+        let scope = crate::ci_scope::PrCiScope {
+            repository: "fongap-labs/action-worker".to_string(),
+            pr_number: 7,
+            target_branch: "main".to_string(),
+            base_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+            merge_sha: "c".repeat(40),
+        };
+        let policy = policy();
+        let expected = crate::ci_scope::pr_ci_scope_description(&scope, &policy).unwrap();
+        let pull = json!({
+            "number": 7,
+            "title": "feat: transfer",
+            "state": "open",
+            "draft": false,
+            "mergeable": true,
+            "mergeable_state": "clean",
+            "author_association": "MEMBER",
+            "base": {"ref": "main", "sha": scope.base_sha, "repo": {"full_name": scope.repository}},
+            "head": {"ref": "dev", "sha": scope.head_sha, "repo": {"full_name": scope.repository}}
+        });
+        let fingerprint = crate::policy::pr_title_fingerprint("feat: transfer");
+        assert_eq!(
+            assert_transfer_ready(&scope, &expected, &pull, &fingerprint, "", &policy).unwrap(),
+            "feat: transfer"
+        );
+        let mut draft = pull.clone();
+        draft["draft"] = json!(true);
+        assert!(assert_transfer_ready(&scope, &expected, &draft, "", "", &policy).is_err());
+        let mut behind = pull.clone();
+        behind["mergeable_state"] = json!("behind");
+        assert!(assert_transfer_ready(&scope, &expected, &behind, "", "", &policy).is_err());
+        assert!(
+            assert_transfer_ready(&scope, &expected, &pull, &"0".repeat(64), "", &policy).is_err()
+        );
+        let mut untrusted = pull.clone();
+        untrusted["author_association"] = json!("CONTRIBUTOR");
+        assert_eq!(
+            assert_transfer_ready(&scope, &expected, &untrusted, "", "", &policy)
+                .unwrap_err()
+                .code,
+            77
+        );
     }
 
     #[test]
