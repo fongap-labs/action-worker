@@ -235,6 +235,82 @@ pub fn is_ancestor_comparison(compare: &Value, ancestor: &str) -> bool {
             == Some(ancestor)
 }
 
+pub fn verify_intent_objects(
+    reader: &dyn crate::github::GithubRead,
+    intent: &TransferIntent,
+) -> PolicyResult<()> {
+    let value = validate_transfer_intent(&serde_json::to_value(intent).unwrap_or(Value::Null))?;
+    let prefix = format!("repos/{}", value.repository);
+    let read = |path: String| {
+        reader
+            .get(&path)
+            .map_err(|error| PolicyError::new(error.message, 75))
+    };
+    let base_tree = commit_tree(
+        &value.base_sha,
+        &read(format!("{prefix}/git/commits/{}", value.base_sha))?,
+    )?;
+    let source_tree = commit_tree(
+        &value.source_sha,
+        &read(format!("{prefix}/git/commits/{}", value.source_sha))?,
+    )?;
+    let basis = read(format!("{prefix}/git/commits/{}", value.basis_sha))?;
+    match value.mode.as_str() {
+        "source-tree" => {
+            if commit_tree(&value.basis_sha, &basis)? != base_tree
+                || source_tree != value.tree_sha
+                || !is_ancestor_comparison(
+                    &read(format!(
+                        "{prefix}/compare/{}...{}",
+                        value.basis_sha, value.source_sha
+                    ))?,
+                    &value.basis_sha,
+                )
+            {
+                return Err(PolicyError::new(
+                    "Staged transfer source tree no longer proves the target content baseline.",
+                    75,
+                ));
+            }
+        }
+        "merge-tree" => {
+            let scope = crate::ci_scope::PrCiScope {
+                repository: value.repository.clone(),
+                pr_number: value.pr_number,
+                target_branch: value.target_branch.clone(),
+                base_sha: value.base_sha.clone(),
+                head_sha: value.source_sha.clone(),
+                merge_sha: value.basis_sha.clone(),
+            };
+            if merge_tree(&scope, &basis)? != value.tree_sha {
+                return Err(PolicyError::new(
+                    "Staged transfer does not match the integrated merge tree.",
+                    75,
+                ));
+            }
+        }
+        "private-docs-tree" | "merge-group-bootstrap-tree" => {
+            return Err(PolicyError::new(
+                "Transfer mode is not yet migrated to Rust.",
+                75,
+            ))
+        }
+        _ => {
+            return Err(PolicyError::new(
+                "An empty transfer must never create a staging commit.",
+                75,
+            ))
+        }
+    }
+    if base_tree == value.tree_sha && value.mode != "merge-group-bootstrap-tree" {
+        return Err(PolicyError::new(
+            "Staged transfer has no content change.",
+            75,
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +407,55 @@ mod tests {
         ] {
             assert!(!is_ancestor_comparison(&invalid, &ancestor), "{invalid}");
         }
+    }
+
+    #[test]
+    fn intent_objects_must_match_the_merge_snapshot() {
+        use crate::github::GithubError;
+        use std::collections::BTreeMap;
+        struct FakeReader(BTreeMap<String, Value>);
+        impl crate::github::GithubRead for FakeReader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+        let base = "a".repeat(40);
+        let source = "b".repeat(40);
+        let basis = "d".repeat(40);
+        let tree = "c".repeat(40);
+        let repository = "fongap-labs/action-worker";
+        let intent = TransferIntent {
+            repository: repository.to_string(),
+            pr_number: 7,
+            target_branch: "main".to_string(),
+            base_sha: base.clone(),
+            source_sha: source.clone(),
+            tree_sha: tree.clone(),
+            basis_sha: basis.clone(),
+            mode: "merge-tree".to_string(),
+            promotion_path: None,
+            promotion_blob_sha: None,
+        };
+        let responses = BTreeMap::from([
+            (
+                format!("repos/{repository}/git/commits/{base}"),
+                json!({"sha": base, "tree": {"sha": "e".repeat(40)}}),
+            ),
+            (
+                format!("repos/{repository}/git/commits/{source}"),
+                json!({"sha": source, "tree": {"sha": tree}}),
+            ),
+            (
+                format!("repos/{repository}/git/commits/{basis}"),
+                json!({"sha": basis, "tree": {"sha": tree}, "parents": [{"sha": base}, {"sha": source}]}),
+            ),
+        ]);
+        assert!(verify_intent_objects(&FakeReader(responses), &intent).is_ok());
+        let empty = FakeReader(BTreeMap::new());
+        assert!(verify_intent_objects(&empty, &intent).is_err());
     }
 
     #[test]
