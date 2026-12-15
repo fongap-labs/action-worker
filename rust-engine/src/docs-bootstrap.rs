@@ -4,6 +4,7 @@
 //! test, build or configuration changes, and it never claims application tests
 //! ran.
 
+use serde_json::Value;
 use crate::clean_root::{DELTA_CLEAN_ROOT_TREE_SHA, DELTA_REPOSITORY};
 use crate::policy::{PolicyError, PolicyResult};
 
@@ -158,7 +159,7 @@ pub const MAIN_CALLER_PATH: &str = ".github/workflows/private-ref-ci.yml";
 pub const PRIVATE_REQUIRED_FILES: [&str; 5] =
     ["LICENSE", "README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md"];
 
-pub fn git_blob_sha(content: &[u8]) -> Result<String, String> {
+pub fn git_blob_sha(content: &[u8]) -> PolicyResult<String> {
     use std::io::Write;
     let mut child = std::process::Command::new("git")
         .args(["hash-object", "--stdin"])
@@ -166,18 +167,18 @@ pub fn git_blob_sha(content: &[u8]) -> Result<String, String> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|_| "Git blob hashing is unavailable.".to_string())?;
+        .map_err(|_| contract("Git blob hashing is unavailable."))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(content)
-            .map_err(|_| "Git blob hashing failed.".to_string())?;
+            .map_err(|_| contract("Git blob hashing failed."))?;
     }
     let output = child
         .wait_with_output()
-        .map_err(|_| "Git blob hashing failed.".to_string())?;
+        .map_err(|_| contract("Git blob hashing failed."))?;
     let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if !output.status.success() || !is_sha(&sha) {
-        return Err("Git blob hashing failed.".to_string());
+        return Err(contract("Git blob hashing failed."));
     }
     Ok(sha)
 }
@@ -281,6 +282,269 @@ pub fn verify_private_docs_trees(
             "Private docs baseline changed files outside the document allowlist.",
         ));
     }
+    Ok(())
+}
+
+fn git(root: &str, args: &[&str]) -> PolicyResult<Vec<u8>> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|_| contract("Private docs Git command failed."))?;
+    if !output.status.success() {
+        return Err(contract("Private docs Git command failed."));
+    }
+    Ok(output.stdout)
+}
+
+fn git_text(root: &str, args: &[&str]) -> PolicyResult<String> {
+    let bytes = git(root, args)?;
+    String::from_utf8(bytes)
+        .map(|value| value.trim().to_string())
+        .map_err(|_| contract("Private docs Git output is invalid."))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub fn pinned_private_caller_blob_sha(
+    template: &str,
+    workflow: &str,
+    worker_sha: &str,
+) -> PolicyResult<String> {
+    if !is_sha(worker_sha) {
+        return Err(contract("Native CI worker SHA is invalid."));
+    }
+    let caller_pattern = regex::Regex::new(&format!(
+        r"{}\.yml@[a-f0-9]{{40}}",
+        regex::escape(workflow)
+    ))
+    .expect("caller pattern");
+    let worker_pattern =
+        regex::Regex::new(r"action_worker_sha: [a-f0-9]{40}").expect("worker pattern");
+    let candidate = worker_pattern
+        .replace(
+            &caller_pattern.replace(template, format!("{workflow}.yml@{worker_sha}").as_str()),
+            format!("action_worker_sha: {worker_sha}").as_str(),
+        )
+        .to_string();
+    git_blob_sha(candidate.as_bytes())
+}
+
+pub struct PrivateDocsInputs<'a> {
+    pub target_root: &'a str,
+    pub control_root: &'a str,
+    pub base: &'a str,
+    pub head: &'a str,
+    pub shard: &'a str,
+    pub is_native_ci: bool,
+    pub pr_number: &'a str,
+    pub target_repository: &'a str,
+    pub target_private: &'a str,
+    pub worker_root: &'a str,
+}
+
+pub fn verify_private_docs_bootstrap(inputs: &PrivateDocsInputs<'_>) -> PolicyResult<()> {
+    let is_ref_check = inputs.pr_number == "0";
+    let valid_number = !inputs.pr_number.is_empty()
+        && (!inputs.pr_number.starts_with('0') || inputs.pr_number == "0")
+        && inputs.pr_number.bytes().all(|byte| byte.is_ascii_digit());
+    let repository_valid = inputs
+        .target_repository
+        .strip_prefix("fongap-labs/")
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+        });
+    if inputs.target_private != "true"
+        || !repository_valid
+        || !is_sha(inputs.base)
+        || !is_sha(inputs.head)
+        || !valid_number
+        || (!is_ref_check && inputs.base == inputs.head)
+        || inputs.shard != "all"
+    {
+        return Err(contract(
+            "Private docs bootstrap requires a verified unsharded target.",
+        ));
+    }
+    let control_sha = git_text(inputs.control_root, &["rev-parse", "HEAD"])?;
+    let expected = if is_ref_check {
+        inputs.head
+    } else {
+        inputs.base
+    };
+    if control_sha != expected {
+        return Err(contract("Private docs control checkout is not pinned."));
+    }
+    git(
+        inputs.target_root,
+        &["merge-base", "--is-ancestor", inputs.base, inputs.head],
+    )?;
+    let read_tree = |sha: &str| -> PolicyResult<Vec<GitEntry>> {
+        let bytes = git(
+            inputs.target_root,
+            &["ls-tree", "-rz", "-r", "--full-tree", sha],
+        )?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| contract("Private docs Git tree is malformed."))?;
+        parse_docs_tree(&text)
+    };
+    let diff_bytes = git(
+        inputs.target_root,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            inputs.base,
+            inputs.head,
+            "--",
+        ],
+    )?;
+    let diff = String::from_utf8(diff_bytes)
+        .map_err(|_| contract("Private docs Git diff is malformed."))?;
+    if !diff.is_empty() && !diff.ends_with('\0') {
+        return Err(contract("Private docs Git diff is incomplete."));
+    }
+    let items: Vec<&str> = if diff.is_empty() {
+        Vec::new()
+    } else {
+        diff[..diff.len() - 1].split('\0').collect()
+    };
+    if items.len() % 2 != 0 {
+        return Err(contract("Private docs Git diff is malformed."));
+    }
+    let changes: Vec<String> = items
+        .chunks(2)
+        .map(|pair| format!("{}\t{}", pair[0], pair[1]))
+        .collect();
+    let template = std::fs::read(format!(
+        "{}/templates/bridge/notify-action-worker.yml",
+        inputs.worker_root
+    ))
+    .map_err(|_| contract("Private docs bridge template is unavailable."))?;
+    let bridge_sha = git_blob_sha(&template)?;
+    let worker_sha = git_text(inputs.worker_root, &["rev-parse", "HEAD"])?;
+    if !is_sha(&worker_sha) {
+        return Err(contract("Native CI worker SHA is invalid."));
+    }
+    let source_caller = std::fs::read_to_string(format!(
+        "{}/templates/bridge/private-source-ci.yml",
+        inputs.worker_root
+    ))
+    .map_err(|_| contract("Private docs caller template is unavailable."))?;
+    let source_caller_sha =
+        pinned_private_caller_blob_sha(&source_caller, "private-source-ci", &worker_sha)?;
+    if inputs.is_native_ci
+        && (is_ref_check
+            || git_text(inputs.target_root, &["rev-parse", "HEAD^{tree}"])?
+                != git_text(
+                    inputs.target_root,
+                    &["rev-parse", &format!("{}^{{tree}}", inputs.head)],
+                )?)
+    {
+        return Err(contract(
+            "Native docs CI requires the exact integrated candidate tree.",
+        ));
+    }
+    let main_caller = std::fs::read_to_string(format!(
+        "{}/templates/bridge/private-ref-ci.yml",
+        inputs.worker_root
+    ))
+    .map_err(|_| contract("Private docs caller template is unavailable."))?;
+    let approved_main_caller_shas = vec![
+        git_blob_sha(main_caller.as_bytes())?,
+        pinned_private_caller_blob_sha(&main_caller, "private-ref-ci", &worker_sha)?,
+    ];
+    let base_entries = read_tree(inputs.base)?;
+    let head_entries = read_tree(inputs.head)?;
+    let mut approved_native_caller_shas: Vec<String> = if is_ref_check {
+        vec![source_caller_sha.clone()]
+    } else {
+        Vec::new()
+    };
+    let policy_text = std::fs::read_to_string(format!(
+        "{}/policies/security.json",
+        inputs.worker_root
+    ))
+    .map_err(|_| contract("Private docs security policy is unavailable."))?;
+    let policy: Value = serde_json::from_str(&policy_text)
+        .map_err(|_| contract("Private docs security policy is invalid."))?;
+    let approved_workflows = policy
+        .get("approved_workflows")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let is_approved = |path: &str, digest: &str| {
+        approved_workflows.iter().any(|item| {
+            item.get("path").and_then(Value::as_str) == Some(path)
+                && item.get("sha256").and_then(Value::as_str) == Some(digest)
+        })
+    };
+    let mut approved_bridge_blob_shas: Vec<String> = Vec::new();
+    for sha in [inputs.base, inputs.head] {
+        let entries = if sha == inputs.base {
+            &base_entries
+        } else {
+            &head_entries
+        };
+        if let Some(caller) = entries.iter().find(|entry| entry.path == NATIVE_CALLER_PATH) {
+            let contents = git(inputs.target_root, &["show", &format!("{sha}:{NATIVE_CALLER_PATH}")])?;
+            if is_approved(NATIVE_CALLER_PATH, &sha256_hex(&contents)) {
+                approved_native_caller_shas.push(caller.sha.clone());
+            }
+        }
+        if let Some(bridge) = entries.iter().find(|entry| entry.path == BRIDGE_PATH) {
+            let contents = git(inputs.target_root, &["show", &format!("{sha}:{BRIDGE_PATH}")])?;
+            if is_approved(BRIDGE_PATH, &sha256_hex(&contents))
+                && !approved_bridge_blob_shas.contains(&bridge.sha)
+            {
+                approved_bridge_blob_shas.push(bridge.sha.clone());
+            }
+        }
+    }
+    verify_private_docs_trees(
+        &base_entries,
+        &head_entries,
+        &changes,
+        &bridge_sha,
+        is_ref_check,
+        if inputs.is_native_ci {
+            &source_caller_sha
+        } else {
+            ""
+        },
+        &approved_native_caller_shas,
+        &approved_main_caller_shas,
+        &approved_bridge_blob_shas,
+    )?;
+    for file in PRIVATE_REQUIRED_FILES {
+        let contents = git(inputs.target_root, &["show", &format!("{}:{file}", inputs.head)])?;
+        if contents.is_empty() || contents.len() > 64 * 1024 {
+            return Err(contract("Private docs content size is invalid."));
+        }
+        let value = String::from_utf8(contents)
+            .map_err(|_| contract("Private docs content is invalid."))?;
+        if (file.ends_with(".md") && !value.starts_with("# "))
+            || !value.ends_with('\n')
+            || value.contains('\0')
+        {
+            return Err(contract("Private docs content is invalid."));
+        }
+    }
+    println!("Private docs-only baseline verified; no product code or tests exist.");
     Ok(())
 }
 
