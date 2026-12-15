@@ -738,11 +738,131 @@ pub fn verify_recorded_dev_write(
     Ok((scope, description))
 }
 
+/// Both managed branches must have enabled strict protected merge policy.
+pub fn dev_merge_policy_enabled(
+    policy: &Value,
+    repository: &str,
+    control_repository: &str,
+    grants: &Value,
+    contract: &GateContract,
+) -> PolicyResult<bool> {
+    let rulesets = crate::repository_settings::managed_repository_rulesets(
+        policy,
+        repository,
+        control_repository,
+        true,
+        grants,
+        contract,
+        policy,
+    )?;
+    let names = branch_names(policy)?;
+    let development = rulesets
+        .iter()
+        .find(|rule| rule.branch_role.as_deref() == Some("development"));
+    let stable = rulesets
+        .iter()
+        .find(|rule| rule.branch_role.as_deref() == Some("stable"));
+    let dev_queue =
+        crate::repository_settings::dev_merge_queue_rule(policy, repository, grants)?;
+    let stable_queue = crate::repository_settings::merge_queue_rule(
+        policy,
+        repository,
+        &names.stable,
+        grants,
+    )?;
+    let dev_ok = match development {
+        Some(rule) => crate::repository_settings::protected_merge_ruleset(
+            &serde_json::to_value(rule).unwrap_or(Value::Null),
+            &names.development,
+            false,
+            dev_queue.as_ref(),
+            contract,
+            policy,
+        )?,
+        None => false,
+    };
+    let stable_ok = match stable {
+        Some(rule) => crate::repository_settings::protected_merge_ruleset(
+            &serde_json::to_value(rule).unwrap_or(Value::Null),
+            &names.stable,
+            repository == control_repository,
+            stable_queue.as_ref(),
+            contract,
+            policy,
+        )?,
+        None => false,
+    };
+    Ok(dev_ok && stable_ok)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::status::Migration;
     use serde_json::json;
+
+    #[test]
+    fn dev_merge_policy_requires_both_protected_branches() {
+        let policy = json!({
+            "schema_version": 1,
+            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
+            "dev_merge_mode": "closed",
+            "rulesets": [
+                {
+                    "name": "Dev",
+                    "target": "branch",
+                    "enforcement": "active",
+                    "bypass_actors": [],
+                    "conditions": {"ref_name": {"include": ["refs/heads/dev"], "exclude": []}},
+                    "rules": [{"type": "creation"}, {"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}],
+                    "branch_role": "development"
+                },
+                {
+                    "name": "Main",
+                    "target": "branch",
+                    "enforcement": "active",
+                    "bypass_actors": [],
+                    "conditions": {},
+                    "rules": [],
+                    "branch_role": "stable"
+                }
+            ],
+            "reserved_branch_rulesets": []
+        });
+        let mut contexts = std::collections::BTreeMap::new();
+        for role in ["stable", "development", "beta"] {
+            contexts.insert(
+                role.to_string(),
+                [
+                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
+                    ("pr_governance".to_string(), format!("{role} PR Governance")),
+                    (
+                        "merge_validation".to_string(),
+                        match role {
+                            "stable" => "validate-merge",
+                            "development" => "validate-merge-dev",
+                            _ => "validate-merge-next",
+                        }
+                        .to_string(),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            );
+        }
+        let contract = crate::ci_evidence::GateContract {
+            contexts,
+            trusted_workflows: std::collections::BTreeMap::new(),
+        };
+        assert!(!dev_merge_policy_enabled(
+            &policy,
+            "fongap-labs/action-worker",
+            "fongap-labs/action-worker",
+            &json!({}),
+            &contract
+        )
+        .unwrap());
+    }
 
     #[test]
     fn dev_pull_identity_and_direction_are_enforced() {

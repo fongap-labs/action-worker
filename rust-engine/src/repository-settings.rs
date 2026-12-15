@@ -35,7 +35,7 @@ pub fn settings_payload(
     Ok(Value::Object(payload))
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct RulesetPayload {
     pub name: String,
     pub target: String,
