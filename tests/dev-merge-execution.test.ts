@@ -135,8 +135,6 @@ test("automatic dev policy follows explicit repository capabilities", () => {
   for (const repository of [
     "fongap-labs/example",
     "fongap-labs/delta",
-    "fongap-labs/app-source",
-    "fongap-labs/delta-suite",
     "fongap-labs/plugins",
   ]) {
     const selected = managedRepositoryRulesets(
@@ -168,6 +166,12 @@ test("automatic dev policy follows explicit repository capabilities", () => {
     assert.equal(
       isClosedDevProtection(unready.find((rule) => rule.name === "Protect Development Branch")),
       true
+    );
+  }
+  for (const repository of ["fongap-labs/app-source", "fongap-labs/delta-suite"]) {
+    assert.equal(
+      devMergePolicyEnabled(policy, repository, identity.controlRepository, repositoryPolicy),
+      false
     );
   }
   assert.equal(
