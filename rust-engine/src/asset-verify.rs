@@ -1639,6 +1639,194 @@ pub fn verify_dmg(path: &Path, target: &Value, mode: &str) -> Result<(), String>
     Ok(())
 }
 
+fn find_squashfs(file: &mut std::fs::File) -> Result<Option<u64>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let length = file
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    let mut position = 64u64;
+    let mut buffer = vec![0u8; 1024 * 1024 + 3];
+    while position + 4 <= length {
+        file.seek(SeekFrom::Start(position))
+            .map_err(|_| "AppImage is unreadable.".to_string())?;
+        let read = file
+            .read(&mut buffer)
+            .map_err(|_| "AppImage is unreadable.".to_string())?;
+        if read < 4 {
+            break;
+        }
+        for index in 0..=read - 4 {
+            if &buffer[index..index + 4] != b"hsqs" {
+                continue;
+            }
+            let candidate = position + index as u64;
+            if candidate + 96 > length {
+                continue;
+            }
+            let mut header = [0u8; 96];
+            file.seek(SeekFrom::Start(candidate))
+                .map_err(|_| "AppImage is unreadable.".to_string())?;
+            if file.read_exact(&mut header).is_err() {
+                continue;
+            }
+            let block_size = u32::from_le_bytes(header[12..16].try_into().unwrap());
+            let major = u16::from_le_bytes(header[28..30].try_into().unwrap());
+            let minor = u16::from_le_bytes(header[30..32].try_into().unwrap());
+            let bytes_used = u64::from_le_bytes(header[40..48].try_into().unwrap());
+            if major == 4
+                && minor == 0
+                && (4096..=1_048_576).contains(&block_size)
+                && bytes_used >= 96
+                && candidate + bytes_used <= length
+            {
+                return Ok(Some(candidate));
+            }
+        }
+        position += (read as u64).saturating_sub(3);
+    }
+    Ok(None)
+}
+
+pub fn verify_appimage(
+    path: &Path,
+    target: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|_| "AppImage is unreadable.".to_string())?;
+    let mut header = [0u8; 64];
+    let read = file.read(&mut header).unwrap_or(0);
+    if read < 11 || !(header[8..11] == *b"AI\x01" || header[8..11] == *b"AI\x02") {
+        return Err("AppImage marker is missing.".to_string());
+    }
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let expected = native_architecture(contract, "linux", arch)?;
+    if !expected.contains(&Value::from(elf_architecture(&header)?)) {
+        return Err("AppImage ELF architecture does not match the target.".to_string());
+    }
+    if mode != "native" {
+        return Ok(());
+    }
+    let path_text = path.to_str().unwrap_or("");
+    let appimage_type = header[10];
+    if appimage_type == 1 {
+        if find_tool("isoinfo").is_none() {
+            return Err("isoinfo is required to inspect Type 1 AppImages.".to_string());
+        }
+        let listing = run_tool_output(&["isoinfo", "-i", path_text, "-f"])?;
+        let listing = String::from_utf8_lossy(&listing);
+        if !regex::Regex::new(r"(?m)^/?AppRun$")
+            .expect("AppRun")
+            .is_match(&listing)
+        {
+            return Err("AppImage filesystem is missing AppRun.".to_string());
+        }
+        return Ok(());
+    }
+    if find_tool("unsquashfs").is_none() {
+        return Err("unsquashfs is required to inspect Type 2 AppImages.".to_string());
+    }
+    let offset = find_squashfs(&mut file)?
+        .ok_or_else(|| "AppImage does not contain a valid SquashFS filesystem.".to_string())?;
+    let listing = run_tool_output(&[
+        "unsquashfs",
+        "-ll",
+        "-offset",
+        &offset.to_string(),
+        path_text,
+    ])?;
+    let listing = String::from_utf8_lossy(&listing);
+    if !regex::Regex::new(r"(?m)(?:^|\s)(?:squashfs-root/)?AppRun(?:\s|$)")
+        .expect("AppRun")
+        .is_match(&listing)
+    {
+        return Err("AppImage filesystem is missing AppRun.".to_string());
+    }
+    Ok(())
+}
+
+pub fn verify_asset(
+    target: &Value,
+    names: &Value,
+    path: &Path,
+    mode: &str,
+    contract: &Value,
+) -> Result<Value, String> {
+    if !matches!(mode, "native" | "structural") {
+        return Err("Packaging verification mode is invalid.".to_string());
+    }
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| "Expected a nonempty regular release asset.".to_string())?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() == 0 {
+        return Err("Expected a nonempty regular release asset.".to_string());
+    }
+    let format = target.get("format").and_then(Value::as_str).unwrap_or("");
+    let kind = target.get("type").and_then(Value::as_str).unwrap_or("");
+    let signature_required = target
+        .get("signature_required")
+        .and_then(Value::as_bool)
+        == Some(true);
+    let mut entries: Option<ArchiveListing> = None;
+    if matches!(format, "zip" | "apk" | "aab" | "ipa") {
+        entries = Some(read_zip(std::fs::File::open(path).map_err(|_| "ZIP archive is unreadable.".to_string())?)?);
+    } else if matches!(format, "tar.gz" | "tgz") {
+        let size = metadata.len();
+        entries = Some(read_tar(open_tar(path)?, size)?);
+    } else if format == "oci" {
+        verify_oci(path, target, contract)?;
+    } else if format == "exe" {
+        use std::io::Read;
+        let mut data = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_PE_HEADER_BYTES).read_to_end(&mut data))
+            .map_err(|_| "Executable is unreadable.".to_string())?;
+        let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+        verify_pe_header(&data, arch, metadata.len(), contract)?;
+    } else if format == "deb" {
+        verify_deb(path, target, contract)?;
+    } else if format == "dmg" {
+        verify_dmg(path, target, mode)?;
+    } else if format == "appimage" {
+        verify_appimage(path, target, mode, contract)?;
+    } else {
+        return Err("No verifier exists for the declared packaging format.".to_string());
+    }
+    if let Some(entries) = &entries {
+        if matches!(format, "zip" | "tar.gz") && kind == "cli" {
+            verify_cli(path, entries, target, contract)?;
+        }
+        if matches!(format, "zip" | "tar.gz") && kind == "portable" {
+            verify_portable(path, entries, target, names, mode, contract)?;
+        }
+    }
+    match format {
+        "apk" => verify_apk(path, entries.as_ref().unwrap_or(&BTreeMap::new()), target, mode, contract)?,
+        "aab" => verify_aab(path, entries.as_ref().unwrap_or(&BTreeMap::new()), target, mode, contract)?,
+        "ipa" => verify_ipa(path, entries.as_ref().unwrap_or(&BTreeMap::new()), target, mode, contract)?,
+        "tgz" => verify_tgz(path, entries.as_ref().unwrap_or(&BTreeMap::new()))?,
+        _ => {}
+    }
+    if signature_required && mode == "native" && format == "exe" {
+        if !cfg!(windows) {
+            return Err("Authenticode verification requires a Windows runner.".to_string());
+        }
+        run_tool(&["signtool", "verify", "/pa", "/all", path.to_str().unwrap_or("")])?;
+    }
+    if signature_required && mode == "native" && format == "dmg" && !cfg!(target_os = "macos") {
+        return Err("Code-signature verification requires a macOS runner.".to_string());
+    }
+    let signature = if signature_required && mode == "native" {
+        "required-and-verified"
+    } else if signature_required {
+        "required-not-checked"
+    } else {
+        "not-required"
+    };
+    Ok(serde_json::json!({"format": format, "signature": signature}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2021,6 +2209,37 @@ mod tests {
         assert!(verify_dmg(&path, &serde_json::json!({}), "structural").is_ok());
         std::fs::write(&path, vec![0u8; 1024]).unwrap();
         assert!(verify_dmg(&path, &serde_json::json!({}), "structural").is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn appimage_marker_and_architecture_are_checked() {
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-appimage-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("app.appimage");
+        let mut header = vec![0u8; 128];
+        header[..4].copy_from_slice(b"\x7fELF");
+        header[4] = 2;
+        header[5] = 1;
+        header[6] = 1;
+        header[18..20].copy_from_slice(&62u16.to_le_bytes());
+        header[8..11].copy_from_slice(b"AI\x02");
+        std::fs::write(&path, &header).unwrap();
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}}
+        }}}}}});
+        let target = serde_json::json!({"arch": "x64"});
+        assert!(verify_appimage(&path, &target, "structural", &contract).is_ok());
+        header[8..11].copy_from_slice(b"XX\x02");
+        std::fs::write(&path, &header).unwrap();
+        assert!(verify_appimage(&path, &target, "structural", &contract).is_err());
         let _ = std::fs::remove_dir_all(directory);
     }
 
