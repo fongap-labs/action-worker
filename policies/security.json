@@ -153,36 +153,8 @@
       "sha256": "2401f0eb2ee65bedfe7a0cca3a2d74a8aad1e23b9103ee7e06f1e4b0f19ebe70"
     },
     {
-      "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "ed0dcc7309383be16f579e718eb3f4c739fe5d430e25c1d033629671e72dd5bf"
-    },
-    {
-      "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "29a53e863674f37fa3716cc5470c2a922daf629920f5de5598e981bb36e7a99e"
-    },
-    {
-      "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "70b124b0cc8ab5ddd7711f24cf81851d6bbc6840047087047ba818ecab628532"
-    },
-    {
-      "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "70318ad2d5eefc96d9de38e02463f360acc940868ab714b73309c4b8a92a4390"
-    },
-    {
-      "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "ad044ce51973b897625b4c36fe1945c51baa444ee1084d09da2f897f3007b436"
-    },
-    {
       "path": ".github/workflows/private-ref-ci.yml",
       "sha256": "ee374c3b1dc25130062b53ca885944f06ef30bd327cb14a54ce85b8f4a374888"
-    },
-    {
-      "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "8a9537c157496292a8913891cbe9f63922747f9dc62867bf522c65e00c24d172"
-    },
-    {
-      "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "74e6f3b5d11c69d654022466bacff68342edf794b96c72bfef7051832cc26399"
     }
   ],
   "privacy_patterns": [
