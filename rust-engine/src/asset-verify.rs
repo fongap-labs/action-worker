@@ -4,6 +4,9 @@
 //! filesystems, and never alias another member through case or link tricks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::Value;
 
 pub const MAX_ENTRIES: usize = 40_000;
 pub const MAX_EXPANDED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -578,6 +581,223 @@ pub fn verify_pe_header(
     Ok(())
 }
 
+pub const MAX_METADATA_BYTES: u64 = 16 * 1024 * 1024;
+
+fn open_tar(path: &Path) -> Result<Box<dyn std::io::Read>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).map_err(|_| "TAR archive is unreadable.".to_string())?;
+    let mut magic = [0u8; 2];
+    let read = file.read(&mut magic).unwrap_or(0);
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| "TAR archive is unreadable.".to_string())?;
+    if read == 2 && magic == [0x1f, 0x8b] {
+        Ok(Box::new(flate2::read::GzDecoder::new(file)))
+    } else {
+        Ok(Box::new(file))
+    }
+}
+
+pub fn read_zip_member(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| "ZIP archive is unreadable.".to_string())?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|_| "ZIP archive is unreadable.".to_string())?;
+    let member = archive
+        .by_name(name)
+        .map_err(|_| "Required ZIP package metadata is unreadable.".to_string())?;
+    if member.size() > limit {
+        return Err("Embedded package metadata is too large.".to_string());
+    }
+    let mut buffer = Vec::new();
+    member
+        .take(limit + 1)
+        .read_to_end(&mut buffer)
+        .map_err(|_| "Required ZIP package metadata is unreadable.".to_string())?;
+    Ok(buffer)
+}
+
+pub fn read_tar_member(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let reader = open_tar(path)?;
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive
+        .entries()
+        .map_err(|_| "TAR archive is unreadable.".to_string())?;
+    for entry in entries {
+        let mut entry = entry.map_err(|_| "TAR archive is unreadable.".to_string())?;
+        let member_name = entry
+            .path()
+            .map_err(|_| "TAR archive is unreadable.".to_string())?
+            .to_string_lossy()
+            .to_string();
+        if member_name != name {
+            continue;
+        }
+        if !matches!(
+            entry.header().entry_type(),
+            tar::EntryType::Regular | tar::EntryType::Continuous
+        ) || entry.size() > limit
+        {
+            return Err("Required TAR metadata is invalid.".to_string());
+        }
+        let mut buffer = Vec::new();
+        std::io::Read::by_ref(&mut entry)
+            .take(limit + 1)
+            .read_to_end(&mut buffer)
+            .map_err(|_| "Required TAR metadata is unreadable.".to_string())?;
+        return Ok(buffer);
+    }
+    Err("Required TAR metadata is unreadable.".to_string())
+}
+
+pub fn read_member(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let lower = path.to_string_lossy().to_lowercase();
+    if lower.ends_with(".zip")
+        || lower.ends_with(".jar")
+        || lower.ends_with(".apk")
+        || lower.ends_with(".aab")
+        || lower.ends_with(".ipa")
+    {
+        read_zip_member(path, name, limit)
+    } else {
+        read_tar_member(path, name, limit)
+    }
+}
+
+fn remove_prefix<'a>(value: &'a str, prefix: &str) -> &'a str {
+    value.strip_prefix(prefix).unwrap_or(value)
+}
+
+fn package_entry(value: &Value) -> Option<&str> {
+    value.as_str().filter(|value| !value.is_empty())
+}
+
+fn collect_export_paths(value: &Value, paths: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            if text.starts_with("./") {
+                paths.push(text.clone());
+            }
+        }
+        Value::Object(object) => {
+            for nested in object.values() {
+                collect_export_paths(nested, paths);
+            }
+        }
+        Value::Array(items) => {
+            for nested in items {
+                collect_export_paths(nested, paths);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn verify_tgz(path: &Path, entries: &ArchiveListing) -> Result<(), String> {
+    let package_path = "package/package.json";
+    if !entries.contains_key(package_path) {
+        return Err("TGZ package is missing package.json.".to_string());
+    }
+    let raw = read_tar_member(path, package_path, MAX_METADATA_BYTES)?;
+    let package: Value = serde_json::from_slice(&raw).map_err(|_| "TGZ package.json is invalid.".to_string())?;
+    if !package.is_object() {
+        return Err("TGZ package.json is invalid.".to_string());
+    }
+    if package.get("name").and_then(Value::as_str).unwrap_or("").is_empty() {
+        return Err("TGZ package name is missing.".to_string());
+    }
+    if package.get("version").and_then(Value::as_str).unwrap_or("").is_empty() {
+        return Err("TGZ package version is missing.".to_string());
+    }
+    if !["main", "module", "exports", "bin"]
+        .iter()
+        .any(|key| package.get(*key).is_some())
+    {
+        return Err("TGZ package entry is missing.".to_string());
+    }
+    let mut entry_paths = Vec::new();
+    for key in ["main", "module"] {
+        match package.get(key) {
+            None => {}
+            Some(value) => entry_paths.push(
+                package_entry(value)
+                    .ok_or_else(|| format!("TGZ {key} entry is invalid."))?
+                    .to_string(),
+            ),
+        }
+    }
+    match package.get("bin") {
+        None => {}
+        Some(Value::String(value)) => entry_paths.push(value.clone()),
+        Some(Value::Object(values)) => {
+            for value in values.values() {
+                entry_paths.push(
+                    value
+                        .as_str()
+                        .filter(|value| !value.is_empty())
+                        .ok_or_else(|| "TGZ package entry path is invalid.".to_string())?
+                        .to_string(),
+                );
+            }
+        }
+        Some(_) => return Err("TGZ bin entry must be a path or object.".to_string()),
+    }
+    for value in entry_paths {
+        let normalized = safe_member_name(&format!("package/{}", remove_prefix(&value, "./")))?;
+        if entries.get(&normalized).map(|entry| entry.0.as_str()) != Some("file") {
+            return Err("TGZ package entry file is missing.".to_string());
+        }
+    }
+    let mut export_paths = Vec::new();
+    if let Some(exports) = package.get("exports") {
+        collect_export_paths(exports, &mut export_paths);
+    }
+    for value in export_paths {
+        if value.contains('*') {
+            if value.matches('*').count() != 1 {
+                return Err("TGZ export pattern is unsupported.".to_string());
+            }
+            let probe = safe_member_name(&format!(
+                "package/{}",
+                remove_prefix(&value, "./").replace('*', "wildcard")
+            ))?;
+            let prefix = probe.split("wildcard").next().unwrap_or("");
+            let suffix = value.split('*').nth(1).unwrap_or("");
+            let found = entries.iter().any(|(name, entry)| {
+                entry.0 == "file"
+                    && name.starts_with(prefix)
+                    && name.ends_with(suffix)
+                    && name.len() > prefix.len() + suffix.len()
+            });
+            if !found {
+                return Err("TGZ exported package pattern matches no file.".to_string());
+            }
+        } else {
+            let normalized = safe_member_name(&format!("package/{}", remove_prefix(&value, "./")))?;
+            if entries.get(&normalized).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err("TGZ exported package file is missing.".to_string());
+            }
+        }
+    }
+    for key in ["dependencies", "optionalDependencies", "peerDependencies"] {
+        match package.get(key) {
+            None => {}
+            Some(value) => {
+                let object = value
+                    .as_object()
+                    .ok_or_else(|| format!("TGZ {key} must be an object."))?;
+                if object.iter().any(|(name, version)| {
+                    name.is_empty()
+                        || version.as_str().is_none_or(|version| version.is_empty())
+                }) {
+                    return Err(format!("TGZ {key} contains an invalid declaration."));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,6 +935,55 @@ mod tests {
         );
         assert!(verify_macho(&fat, "universal", "macos", &contract).is_ok());
         assert!(macho_architectures(b"nope").is_err());
+    }
+
+    #[test]
+    fn tgz_package_entries_and_exports_are_verified() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-tgz-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let package = serde_json::json!({
+            "name": "example",
+            "version": "1.0.0",
+            "main": "index.js",
+            "exports": {".": "./index.js", "./feature/*": "./feature/*.js"},
+            "bin": {"example": "./cli.js"},
+            "dependencies": {"dep": "^1.0.0"}
+        });
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in [
+            ("package/package.json", package.to_string()),
+            ("package/index.js", "export {};\n".to_string()),
+            ("package/cli.js", "#!/usr/bin/env node\n".to_string()),
+            ("package/feature/a.js", "export {};\n".to_string()),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, name, content.as_bytes())
+                .unwrap();
+        }
+        let raw = builder.into_inner().unwrap();
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&raw).unwrap();
+        let path = directory.join("example.tgz");
+        std::fs::write(&path, encoder.finish().unwrap()).unwrap();
+        let listing =
+            read_tar(std::io::Cursor::new(raw.clone()), raw.len() as u64).unwrap();
+        assert!(verify_tgz(&path, &listing).is_ok());
+        let mut broken = listing.clone();
+        broken.remove("package/index.js");
+        assert!(verify_tgz(&path, &broken).is_err());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
