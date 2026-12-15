@@ -16,8 +16,6 @@ on:
       - scripts/audit-beta-readiness.ts
       - scripts/beta-release-authorization.ts
       - scripts/apply-repository-settings.ts
-      - scripts/apply-review-models-app.ts
-      - scripts/gateway-repository-vars.ts
       - scripts/status-signing-keys.ts
       - scripts/status-attestation.ts
       - .github/actions/mint-app-token/action.yml
@@ -63,47 +61,22 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+
+      - name: Apply AI Review model
+        env:
+          GH_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
+          AI_GATEWAY_URL: ${{ vars.AI_GATEWAY_URL }}
+          AI_GATEWAY_TOKEN: ${{ secrets.AIG_ACCESS_KEY_AGENT }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" apply-review-models "$TARGET_REPOSITORY"
+
       - name: Audit Beta deployment readiness
         env:
           GH_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
         run: node scripts/audit-beta-readiness.ts deploy
-
-  apply-review-model:
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
-    name: Apply AI Review model
-    environment:
-      name: ai-gateway-ops
-      deployment: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Check out control plane
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-
-      - name: Resolve central runtime versions
-        id: runtime
-        run: node scripts/resolve-runtime-versions.mjs --github-output .
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ steps.runtime.outputs.node }}
-
-      - name: Fetch trusted engine
-        uses: ./.github/actions/fetch-engine
-
-      - name: Sync AI Review model with short-lived Variables token
-        env:
-          AW_APP_CLIENT_ID: ${{ vars.AW_APP_CLIENT_ID }}
-          AW_APP_PRIVATE_KEY: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          AI_GATEWAY_URL: ${{ vars.AI_GATEWAY_URL }}
-          AI_GATEWAY_TOKEN: ${{ secrets.AIG_ACCESS_KEY_AGENT }}
-          TARGET_REPOSITORY: ${{ github.repository }}
-          AW_ENGINE_PATH: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
-        run: node scripts/apply-review-models-app.ts
 
   bootstrap-signing:
     if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
