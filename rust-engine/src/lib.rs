@@ -92,6 +92,8 @@ pub mod branch_drift;
 pub mod repository_settings;
 #[path = "approval.rs"]
 pub mod approval;
+#[path = "protection.rs"]
+pub mod protection;
 #[path = "queue.rs"]
 pub mod queue;
 #[path = "dispatch.rs"]
