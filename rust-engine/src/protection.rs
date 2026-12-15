@@ -140,6 +140,15 @@ impl<'a> ProtectionReads<'a> {
     }
 }
 
+impl crate::github::GithubRead for ProtectionReads<'_> {
+    fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+        ProtectionReads::get(self, path).map_err(|error| crate::github::GithubError {
+            status: None,
+            message: error.message,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

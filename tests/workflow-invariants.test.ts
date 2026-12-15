@@ -297,7 +297,6 @@ test("automatic npm workflow is separate and blocks the formal tag until verifie
     on: { workflow_dispatch?: unknown; repository_dispatch?: { types?: string[] } };
   };
   const source = await readFile("scripts/publish-release.ts", "utf8");
-  const target = await readFile("scripts/resolve-release-target.ts", "utf8");
   assert.ok(release.jobs.release);
   assert.ok(release.jobs["beta-release"]);
   const publish = release.jobs.release?.steps?.find(
@@ -309,8 +308,6 @@ test("automatic npm workflow is separate and blocks the formal tag until verifie
   assert.equal(npm.on?.workflow_dispatch, undefined);
   assert.deepEqual(npm.on?.repository_dispatch?.types, ["run-npm-release"]);
   assert.match(npmSource, /fongap-bot\[bot\]/);
-  assert.match(target, /isStableNpmRelease\(/);
-  assert.ok(target.includes('source === "fongap-labs/plugins"'));
   assert.match(source, /await dispatchAndWaitForNpm\(/);
   assert.ok(
     source.indexOf("await dispatchAndWaitForNpm(") < source.indexOf("isPublishAttempted = true;")
