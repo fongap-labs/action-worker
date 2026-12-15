@@ -1,30 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseReleaseBuildManifest } from "../scripts/validate-release-build-request.ts";
-
-parseReleaseBuildManifest({
-  schema_version: 1,
-  artifact_name: "delta-release",
-  target_repository: "fongap-labs/delta",
-  release_key: "delta",
-  release_name: "Delta",
-  release_notes: "Delta Windows portable release.",
-  license_expression: "Apache-2.0",
-  node_version_file: ".nvmrc",
-  python_version_file: ".python-version",
-  sbom_asset: "delta-windows-x64-portable.sbom.cdx.json",
-  builds: [
-    {
-      id: "windows-portable",
-      runner_profile: "windows-build",
-      target: "x86_64-pc-windows-msvc",
-      script: ".github/scripts/release-build.ps1",
-      assets: ["delta-windows-x64-portable.zip"],
-      attest_asset: "delta-windows-x64-portable.zip",
-    },
-  ],
-});
-
 test("release packaging blocks sensitive assets before generating the governed artifact", async () => {
   const source = await import("node:fs/promises").then((fs) =>
     fs.readFile(".github/workflows/release-app.yml", "utf8")

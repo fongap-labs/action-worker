@@ -159,7 +159,8 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           RELEASE_REQUEST_JSON: ${{ toJSON(github.event.client_payload) }}
           RELEASE_ARTIFACT_DIR: ${{ runner.temp }}/governed-release-target
-        run: node scripts/resolve-release-target.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-target
 
       - name: Mint automatic npm workflow dispatch token
         id: npm_dispatch_app
@@ -306,7 +307,8 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           RELEASE_REQUEST_JSON: ${{ toJSON(github.event.client_payload) }}
           RELEASE_ARTIFACT_DIR: ${{ runner.temp }}/governed-release-target
-        run: node scripts/resolve-release-target.ts
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-target
 
       - name: Mint target-only release publication token
         if: steps.release_target.outputs.source_role == 'beta'

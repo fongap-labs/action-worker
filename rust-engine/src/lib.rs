@@ -92,6 +92,8 @@ pub mod branch_drift;
 pub mod repository_settings;
 #[path = "approval.rs"]
 pub mod approval;
+#[path = "protection.rs"]
+pub mod protection;
 #[path = "queue.rs"]
 pub mod queue;
 #[path = "dispatch.rs"]
@@ -118,6 +120,8 @@ pub mod package_release;
 pub mod release_version;
 #[path = "release-ingress.rs"]
 pub mod release_ingress;
+#[path = "release-target.rs"]
+pub mod release_target;
 #[path = "secret-scope.rs"]
 pub mod secret_scope;
 #[path = "task-admission.rs"]
