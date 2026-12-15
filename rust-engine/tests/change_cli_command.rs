@@ -59,14 +59,14 @@ fn change_record_command_emits_the_record_json() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let stdout = String::from_utf8(output.stdout).expect("stdout must be UTF-8");
     assert!(stdout.contains("\"type\":\"feat\""), "stdout: {stdout}");
-    assert!(stdout.contains("\"changelog_required\":true"), "stdout: {stdout}");
+    assert!(stdout.contains("\"changelog_required\":false"), "stdout: {stdout}");
     assert!(stdout.contains("\"changelog_changed\":true"), "stdout: {stdout}");
 
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
-fn maintenance_changes_do_not_require_a_changelog() {
+fn non_breaking_changes_do_not_require_a_changelog() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock must work")
@@ -89,6 +89,8 @@ fn maintenance_changes_do_not_require_a_changelog() {
     let head = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
 
     for title in [
+        "feat(engine): add optional capability",
+        "fix(engine): correct edge behavior",
         "chore(ci): update runner",
         "refactor(engine): simplify execution",
         "ci: update workflow",
