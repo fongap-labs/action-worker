@@ -63,32 +63,48 @@ def test_windows_ci_scope_routes_workflow_only_changes_without_product_builds(tm
     git("commit", "-m", "CI control change")
     control_head = git("rev-parse", "HEAD")
 
+    def merge(base_sha: str, head_sha: str) -> str:
+        tree = git("rev-parse", f"{head_sha}^{{tree}}")
+        return git("commit-tree", tree, "-p", base_sha, "-p", head_sha, "-m", "test merge")
+
+    workflow_merge = merge(base, workflow_head)
+    mixed_merge = merge(base, project_head)
+    project_merge = merge(workflow_head, project_head)
+    control_merge = merge(project_head, control_head)
+
     def quote(value: str | Path) -> str:
         return "'" + str(value).replace("'", "''") + "'"
 
     central_ci = central_ci_source.read_text(encoding="utf-8")
-    fast_path_start = central_ci.find("if ($onlyWinCleaner -or $onlyCi) {")
+    ci_only_start = central_ci.find("if ($onlyCi) {")
+    win_cleaner_start = central_ci.find("if ($onlyWinCleaner) {")
     full_path_start = central_ci.find(r'$projectRoot = Join-Path $TargetRoot "projects\SecurePigeon"')
-    assert fast_path_start >= 0 and full_path_start > fast_path_start
-    fast_path = central_ci[fast_path_start:full_path_start]
+    assert 0 <= ci_only_start < win_cleaner_start < full_path_start
+    ci_only_path = central_ci[ci_only_start:win_cleaner_start]
+    assert "exit 0" in ci_only_path
+    assert "cargo " not in ci_only_path
+    fast_path = central_ci[win_cleaner_start:full_path_start]
     dependency_install = fast_path.find("python -m pip install --disable-pip-version-check --require-hashes")
     shared_pack = fast_path.find(r'node "$env:CENTRAL_CI_AW_ROOT\tests\run-pack.mjs" app-source "$TargetRoot"')
-    ci_only_exit = fast_path.find("if ($onlyCi) {")
     win_cleaner_tests = fast_path.find("$wcTests = Join-Path")
     assert dependency_install >= 0
     assert shared_pack > dependency_install
-    assert ci_only_exit > shared_pack
-    assert win_cleaner_tests > ci_only_exit
+    assert win_cleaner_tests > shared_pack
+    assert "exit 0" in fast_path
 
     commands = [
         "$ErrorActionPreference = 'Stop'",
         f". {quote(scope_source)}",
+        f"git -C {quote(repository)} checkout --quiet --detach {workflow_merge}; if ($LASTEXITCODE -ne 0) {{ throw 'Cannot check out workflow merge.' }}",
         f"$workflowOnly = Get-CiProjectScope -TargetRoot {quote(repository)} -BaseSha {quote(base)} -HeadSha {quote(workflow_head)} -PrNumber '1'",
         "if ($workflowOnly -cne 'CiOnly') { throw 'Workflow-only change must use CiOnly scope.' }",
+        f"git -C {quote(repository)} checkout --quiet --detach {mixed_merge}; if ($LASTEXITCODE -ne 0) {{ throw 'Cannot check out mixed merge.' }}",
         f"$mixed = Get-CiProjectScope -TargetRoot {quote(repository)} -BaseSha {quote(base)} -HeadSha {quote(project_head)} -PrNumber '1'",
         "if ($mixed -cne 'all') { throw 'Mixed workflow and product changes must use full CI.' }",
+        f"git -C {quote(repository)} checkout --quiet --detach {project_merge}; if ($LASTEXITCODE -ne 0) {{ throw 'Cannot check out project merge.' }}",
         f"$projectOnly = Get-CiProjectScope -TargetRoot {quote(repository)} -BaseSha {quote(workflow_head)} -HeadSha {quote(project_head)} -PrNumber '1'",
         "if ($projectOnly -cne 'Steno') { throw 'Steno-only changes must use Steno CI scope.' }",
+        f"git -C {quote(repository)} checkout --quiet --detach {control_merge}; if ($LASTEXITCODE -ne 0) {{ throw 'Cannot check out control merge.' }}",
         f"$controlOnly = Get-CiProjectScope -TargetRoot {quote(repository)} -BaseSha {quote(project_head)} -HeadSha {quote(control_head)} -PrNumber '1'",
         "if ($controlOnly -cne 'all') { throw 'CI control changes must retain full CI.' }",
     ]
