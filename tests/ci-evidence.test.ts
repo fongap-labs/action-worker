@@ -213,6 +213,56 @@ test("a rerun verifies the original signed successful attempt, not the latest ti
   }
 });
 
+test("a run cancelled after its gate job published the signed success still verifies", async () => {
+  const cancelled = controlRun({
+    run_attempt: 1,
+    conclusion: "cancelled",
+    updated_at: "2026-10-02T13:20:00Z",
+  });
+  const gate = {
+    name: "PR Governance",
+    status: "completed",
+    conclusion: "success",
+    started_at: "2026-10-02T13:10:20Z",
+    completed_at: "2026-10-02T13:11:50Z",
+  };
+  const readerWith = (jobs: unknown[]) => {
+    const requested: string[] = [];
+    return {
+      requested,
+      async get(path: string): Promise<unknown> {
+        requested.push(path);
+        return path.includes("/jobs?") ? { jobs } : cancelled;
+      },
+    };
+  };
+
+  // The signed status (13:11:43) was created while the gate job was running and the run was
+  // cancelled later, so the run summary must not turn the write into an untrusted one.
+  const accepted = readerWith([gate]);
+  assert.equal(
+    await hasVerifiedControlStatus(accepted, evidenceStatus(), "CI Evidence", noDelay),
+    true
+  );
+  assert.deepEqual(accepted.requested, [
+    "repos/fongap-labs/action-worker/actions/runs/42",
+    "repos/fongap-labs/action-worker/actions/runs/42/attempts/1/jobs?per_page=100&page=1",
+  ]);
+
+  for (const jobs of [
+    [],
+    [{ ...gate, conclusion: "cancelled" }],
+    [{ ...gate, completed_at: "2026-10-02T13:11:00Z" }],
+    [{ ...gate, status: "in_progress", completed_at: null }],
+  ]) {
+    assert.equal(
+      await hasVerifiedControlStatus(readerWith(jobs), evidenceStatus(), "CI Evidence", noDelay),
+      false,
+      JSON.stringify(jobs)
+    );
+  }
+});
+
 test("signed no-CI success is a gate verdict, not proof that CI ran", async () => {
   const noCi = attestFixtureStatuses(
     {
