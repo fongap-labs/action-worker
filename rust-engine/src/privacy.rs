@@ -624,6 +624,7 @@ impl Scanner<'_> {
             .entries()
             .map_err(|_| "unreadable-tar-archive".to_string())?;
         let mut seen = BTreeSet::new();
+        let mut regular_members = BTreeSet::new();
         for (index, entry) in entries.enumerate() {
             let mut entry = entry.map_err(|_| "unreadable-tar-archive".to_string())?;
             let child = format!("{locator}.{}", index + 1);
@@ -657,12 +658,20 @@ impl Scanner<'_> {
                     .unwrap_or_default();
                 let origin = finding_origin(&target, inherited);
                 self.check_name(&target, &origin, &child, &names, "link-target")?;
+                // A TAR hard link may alias only a regular member already present in this
+                // archive. Read the exact member, never resolve or extract a link.
+                if entry.header().size().unwrap_or(1) != 0
+                    || !regular_members.contains(&target)
+                {
+                    return Err("unsafe-archive-hardlink".to_string());
+                }
                 continue;
             }
             if kind != tar::EntryType::Regular && kind != tar::EntryType::Continuous {
                 return Err("unsafe-archive-entry".to_string());
             }
             self.inspect(&path, &mut entry, depth, inherited, &child, parents)?;
+            regular_members.insert(path);
         }
         Ok(())
     }
@@ -1203,6 +1212,65 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(directory);
         let _ = std::fs::remove_dir_all(duplicate);
+    }
+
+    #[test]
+    fn tar_links_are_fail_closed() {
+        let directory = scratch("links");
+        let mut builder = tar::Builder::new(Vec::new());
+        let content = b"contact linked@example.test\n";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "data.txt", &content[..])
+            .unwrap();
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Link);
+        link.set_size(0);
+        link.set_mode(0o644);
+        link.set_cksum();
+        builder.append_link(&mut link, "alias.txt", "data.txt").unwrap();
+        std::fs::write(directory.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        let scanner = scan_directory(&directory, &policy_path(), false, false, false).unwrap();
+        assert!(scanner
+            .counts
+            .get("privacy-email-address")
+            .copied()
+            .unwrap_or(0)
+            >= 1);
+        let _ = std::fs::remove_dir_all(&directory);
+
+        let unresolved = scratch("hardlink");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Link);
+        link.set_size(0);
+        link.set_mode(0o644);
+        link.set_cksum();
+        builder.append_link(&mut link, "alias.txt", "missing.txt").unwrap();
+        std::fs::write(unresolved.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        assert_eq!(
+            scan_directory(&unresolved, &policy_path(), false, false, false).err(),
+            Some("unsafe-archive-hardlink".to_string())
+        );
+        let _ = std::fs::remove_dir_all(unresolved);
+
+        let symbolic = scratch("symlink");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        link.set_mode(0o777);
+        link.set_cksum();
+        builder.append_link(&mut link, "alias.txt", "data.txt").unwrap();
+        std::fs::write(symbolic.join("bundle.tar"), builder.into_inner().unwrap()).unwrap();
+        assert_eq!(
+            scan_directory(&symbolic, &policy_path(), false, false, false).err(),
+            Some("unsafe-archive-entry".to_string())
+        );
+        let _ = std::fs::remove_dir_all(symbolic);
     }
 
     #[test]
