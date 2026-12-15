@@ -890,7 +890,7 @@ jobs:
           RELEASE_SOURCE_BRANCH: ${{ needs.prepare.outputs.source_branch }}
           RELEASE_MANIFEST_PATH: ${{ needs.prepare.outputs.manifest_path }}
         run: |
-          node scripts/package-release-build.ts \
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" package-release-build \
             "$GITHUB_WORKSPACE/source/$RELEASE_MANIFEST_PATH" \
             "$SOURCE_REPOSITORY" \
             "$SOURCE_SHA" \
