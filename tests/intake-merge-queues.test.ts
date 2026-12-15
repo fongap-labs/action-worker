@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { prCiScopeDescription, type PrCiScope } from "../scripts/ci-scope-receipt.ts";
 import {
   MERGE_QUEUE_LEASE_MS,
   type MergeQueueEntry,
   mergeQueueDispatchPayload,
   scanMergeQueues,
 } from "../scripts/intake-merge-queues.ts";
-
-
+import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
 const controlRepository = "fongap-labs/action-worker";
@@ -15,6 +15,8 @@ const repository = "fongap-labs/example";
 const baseSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const headSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const prHeadSha = "cccccccccccccccccccccccccccccccccccccccc";
+const mergeSha = "dddddddddddddddddddddddddddddddddddddddd";
+const treeSha = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const headRef = `refs/heads/gh-readonly-queue/dev/pr-638-${prHeadSha}`;
 const runUrl = `https://github.com/${controlRepository}/actions/runs/55`;
 
@@ -23,6 +25,8 @@ type Fixture = {
   statuses?: Record<string, unknown>[];
   runStatus?: string;
   refs?: unknown;
+  reusePrCi?: boolean;
+  queueTree?: string;
 };
 
 function reader(fixture: Fixture = {}) {
@@ -40,16 +44,84 @@ function reader(fixture: Fixture = {}) {
           ]
         );
       }
+      if (
+        path === `repos/${repository}/git/matching-refs/heads/gh-readonly-queue/dev/pr-638-`
+      ) {
+        return [{ ref: headRef, object: { type: "commit", sha: headSha } }];
+      }
+      if (path === `repos/${repository}/git/ref/heads/gh-readonly-queue/dev/pr-638-${prHeadSha}`) {
+        return { ref: headRef, object: { type: "commit", sha: headSha } };
+      }
       if (path === `repos/${repository}/git/commits/${headSha}`) {
-        return { sha: headSha, parents: [{ sha: baseSha }] };
+        return {
+          sha: headSha,
+          parents: [{ sha: baseSha }],
+          tree: { sha: fixture.queueTree ?? treeSha },
+        };
       }
       if (path === `repos/${repository}/commits/${headSha}/status`) {
         return attestFixtureResponseForPath(path, { statuses: fixture.statuses ?? [] });
       }
       if (path === `repos/${controlRepository}/actions/runs/55`) {
+        if (fixture.reusePrCi) {
+          return {
+            id: 55,
+            repository: { full_name: controlRepository },
+            path: ".github/workflows/central-ci-dispatch.yml",
+            head_branch: "main",
+            status: "completed",
+            conclusion: "success",
+            run_started_at: "2026-10-02T13:10:15Z",
+            updated_at: "2026-10-02T13:11:57Z",
+          };
+        }
         return { id: 55, status: fixture.runStatus ?? "completed" };
       }
-      throw new Error(`unexpected API path: ${path}`);
+      if (fixture.reusePrCi && path === `repos/${repository}/pulls/638`) {
+        return {
+          number: 638,
+          state: "open",
+          draft: false,
+          mergeable: true,
+          base: { ref: "dev", sha: baseSha, repo: { full_name: repository, private: false } },
+          head: { ref: "task/example", sha: prHeadSha, repo: { full_name: repository } },
+        };
+      }
+      if (fixture.reusePrCi && path === `repos/${repository}/branches/dev`) {
+        return { commit: { sha: baseSha } };
+      }
+      if (fixture.reusePrCi && path === `repos/${repository}/git/ref/pull/638/merge`) {
+        return { ref: "refs/pull/638/merge", object: { type: "commit", sha: mergeSha } };
+      }
+      if (fixture.reusePrCi && path === `repos/${repository}/git/commits/${mergeSha}`) {
+        return {
+          sha: mergeSha,
+          parents: [{ sha: baseSha }, { sha: prHeadSha }],
+          tree: { sha: treeSha },
+        };
+      }
+      if (fixture.reusePrCi && path === `repos/${repository}/commits/${prHeadSha}/status`) {
+        const scope: PrCiScope = {
+          repository,
+          prNumber: 638,
+          targetBranch: "dev",
+          baseSha,
+          headSha: prHeadSha,
+          mergeSha,
+        };
+        return attestFixtureResponseForPath(path, {
+          statuses: [
+            {
+              context: "Dev CI Evidence",
+              state: "success",
+              description: prCiScopeDescription(scope),
+              target_url: runUrl,
+              created_at: "2026-10-02T13:11:43Z",
+            },
+          ],
+        });
+      }
+      throw new CliError(`gh: Not Found (HTTP 404) ${path}`, 1);
     },
   };
 }
@@ -99,6 +171,39 @@ test("merge queue intake leaves a queued commit with a merge gate verdict alone"
   );
   assert.equal(dispatched, 0);
   assert.equal(result.already_processed, 1);
+});
+
+test("merge queue intake reuses verified PR CI for the same queued tree", async () => {
+  let dispatched = 0;
+  let reserved = 0;
+  const result = await scanMergeQueues(
+    { [repository]: ["pr"] },
+    reader({ reusePrCi: true }),
+    async () => {
+      dispatched += 1;
+    },
+    controlRepository,
+    async () => {
+      reserved += 1;
+    }
+  );
+  assert.equal(dispatched, 0);
+  assert.equal(reserved, 0);
+  assert.equal(result.in_flight, 1);
+});
+
+test("merge queue intake runs queue CI when the queued tree differs from verified PR CI", async () => {
+  let dispatched = 0;
+  const result = await scanMergeQueues(
+    { [repository]: ["pr"] },
+    reader({ reusePrCi: true, queueTree: "9".repeat(40) }),
+    async () => {
+      dispatched += 1;
+    },
+    controlRepository
+  );
+  assert.equal(dispatched, 1);
+  assert.equal(result.dispatched, 1);
 });
 
 test("merge queue intake never repeats CI after central queue evidence succeeds", async () => {

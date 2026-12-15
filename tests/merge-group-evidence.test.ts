@@ -10,6 +10,7 @@ import {
 import {
   listPullQueueRefs,
   verifyCentralMergeGroupEvidence,
+  verifyReusablePrCiForQueue,
 } from "../scripts/merge-group-evidence.ts";
 import {
   queueValidationAttempts,
@@ -155,6 +156,59 @@ test("central queue evidence rejects PR scope, unsigned, foreign and stale queue
   ]) {
     assert.equal(
       await verifyCentralMergeGroupEvidence(queue(), approved, controlRepository, readCurrent),
+      undefined
+    );
+  }
+});
+
+test("verified PR CI is reusable only for a queued commit with the identical tree", async () => {
+  const headStatusPath = `${prefix}/commits/${approved.headSha}/status`;
+  const expected = {
+    baseRef: `refs/heads/${developmentBranch}`,
+    baseSha: approved.baseSha,
+    headRef,
+    headSha: queueSha,
+  };
+  const reusable = queue({
+    [headStatusPath]: evidence(prCiScopeDescription(approved), { sha: approved.headSha }),
+  });
+  assert.deepEqual(
+    await verifyReusablePrCiForQueue(reusable, approved, controlRepository),
+    expected
+  );
+  for (const overrides of [
+    { [headStatusPath]: undefined },
+    {
+      [headStatusPath]: evidence(prCiScopeDescription(approved), {
+        sha: approved.headSha,
+        signed: false,
+      }),
+    },
+    { [headStatusPath]: evidence("scope-v1=foreign", { sha: approved.headSha }) },
+    {
+      [headStatusPath]: evidence(prCiScopeDescription(approved), {
+        sha: approved.headSha,
+        context: "CI Evidence",
+      }),
+    },
+    {
+      [`${prefix}/git/commits/${queueSha}`]: {
+        sha: queueSha,
+        parents: [{ sha: approved.baseSha }],
+        tree: { sha: otherSha },
+      },
+    },
+    { [matchingPath]: [] },
+  ]) {
+    assert.equal(
+      await verifyReusablePrCiForQueue(
+        queue({
+          [headStatusPath]: evidence(prCiScopeDescription(approved), { sha: approved.headSha }),
+          ...overrides,
+        }),
+        approved,
+        controlRepository
+      ),
       undefined
     );
   }

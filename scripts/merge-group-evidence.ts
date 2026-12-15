@@ -1,4 +1,4 @@
-import { hasVerifiedControlStatus, type JsonReader } from "./ci-evidence.ts";
+import { hasVerifiedCiEvidence, hasVerifiedControlStatus, type JsonReader } from "./ci-evidence.ts";
 import {
   type MergeGroupSnapshot,
   parseManagedQueueHead,
@@ -42,6 +42,40 @@ export async function listPullQueueRefs(
     });
   }
   return groups;
+}
+
+/**
+ * A merge queue combined commit has the exact same tree as the already-verified PR merge snapshot.
+ * When the PR head carries a verified CI Evidence status for that snapshot, the queue candidate is
+ * already tested and does not need a second full CI run.
+ */
+export async function verifyReusablePrCiForQueue(
+  reader: JsonReader,
+  approved: PrCiScope,
+  controlRepository: string
+): Promise<MergeGroupSnapshot | undefined> {
+  const groups = await listPullQueueRefs(reader, approved);
+  if (groups.length === 0) return undefined;
+  const headStatuses = await getGithubJsonIfExists(
+    `repos/${approved.repository}/commits/${approved.headSha}/status`,
+    (path) => reader.get(path)
+  );
+  if (headStatuses === undefined) return undefined;
+  const verified = await hasVerifiedCiEvidence(reader, headStatuses, {
+    controlRepository,
+    targetRepository: approved.repository,
+    targetSha: approved.headSha,
+    expectedPrScope: approved,
+    runAttempts: 1,
+    retryDelayMs: 0,
+  });
+  if (!verified) return undefined;
+  for (const group of groups) {
+    if (await verifyMergeGroupSnapshot(reader, approved, group, async () => approved)) {
+      return group;
+    }
+  }
+  return undefined;
 }
 
 /** Cheap precheck: is there a queue-scoped success status without verifying the full snapshot? */
