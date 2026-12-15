@@ -32,7 +32,8 @@ def test_browserbuild_portable_launcher_cargo_check() -> None:
     installed = subprocess.run(
         ["rustup", "target", "add", target],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=120,
     )
@@ -52,7 +53,8 @@ def test_browserbuild_portable_launcher_cargo_check() -> None:
         ],
         cwd=project / "launcher",
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=180,
     )
@@ -72,7 +74,8 @@ def test_browserbuild_portable_launcher_cargo_check() -> None:
         ],
         cwd=project / "launcher",
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=240,
     )
