@@ -349,6 +349,232 @@ pub fn build_merge_group_bootstrap_workflow(
     Ok(result)
 }
 
+fn commit_tree_sha(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    commit_sha: &str,
+) -> PolicyResult<String> {
+    let commit = reader
+        .get(&format!("repos/{repository}/git/commits/{commit_sha}"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let tree_sha = commit
+        .get("tree")
+        .and_then(|tree| tree.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if commit.get("sha").and_then(Value::as_str) != Some(commit_sha) || !is_sha(tree_sha) {
+        return Err(fail());
+    }
+    Ok(tree_sha.to_string())
+}
+
+fn decode_workflow_text(raw: &[u8], expected_sha: &str) -> PolicyResult<String> {
+    if raw.is_empty() || raw.len() > 64 * 1024 {
+        return Err(fail());
+    }
+    let content = String::from_utf8(raw.to_vec()).map_err(|_| fail())?;
+    if content.contains('\0') || !content.ends_with('\n') || crate::docs_bootstrap::git_blob_sha(raw)? != expected_sha {
+        return Err(fail());
+    }
+    Ok(content)
+}
+
+fn read_git_blob_text(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    blob_sha: &str,
+) -> PolicyResult<String> {
+    use base64::Engine;
+    let value = reader
+        .get(&format!("repos/{repository}/git/blobs/{blob_sha}"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    if value.get("sha").and_then(Value::as_str) != Some(blob_sha)
+        || value.get("encoding").and_then(Value::as_str) != Some("base64")
+        || !value.get("content").is_some_and(Value::is_string)
+    {
+        return Err(fail());
+    }
+    let compact: String = value
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .map_err(|_| fail())?;
+    decode_workflow_text(&bytes, blob_sha)
+}
+
+fn read_contents_text(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    commit_sha: &str,
+    path: &str,
+) -> PolicyResult<String> {
+    use base64::Engine;
+    let file = reader
+        .get(&format!("repos/{repository}/contents/{path}?ref={commit_sha}"))
+        .map_err(|error| PolicyError::new(error.message, 75))?;
+    let sha = file.get("sha").and_then(Value::as_str).unwrap_or("");
+    if file.get("type").and_then(Value::as_str) != Some("file")
+        || file.get("path").and_then(Value::as_str) != Some(path)
+        || file.get("encoding").and_then(Value::as_str) != Some("base64")
+        || !is_sha(sha)
+        || !file.get("content").is_some_and(Value::is_string)
+    {
+        return Err(fail());
+    }
+    let compact: String = file
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .map_err(|_| fail())?;
+    decode_workflow_text(&bytes, sha)
+}
+
+#[derive(Debug, Clone)]
+pub struct DerivedWorkflowTree {
+    pub base_tree_sha: String,
+    pub base_entries: Vec<TreeEntry>,
+    pub blob_sha: String,
+    pub content: String,
+}
+
+pub fn derive_merge_group_bootstrap_tree(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    base_sha: &str,
+    source_sha: &str,
+    path: &str,
+    approved_template: &str,
+) -> PolicyResult<DerivedWorkflowTree> {
+    if !crate::is_repository_name(repository) || !is_sha(base_sha) || !is_sha(source_sha) || path != MERGE_GROUP_BOOTSTRAP_PATH {
+        return Err(fail());
+    }
+    let base_tree_sha = commit_tree_sha(reader, repository, base_sha)?;
+    commit_tree_sha(reader, repository, source_sha)?;
+    let prefix = format!("repos/{repository}");
+    let base_entries = read_tree_rows(
+        &reader
+            .get(&format!("{prefix}/git/trees/{base_tree_sha}?recursive=1"))
+            .map_err(|error| PolicyError::new(error.message, 75))?,
+        &base_tree_sha,
+    )?;
+    let target_entry = base_entries
+        .iter()
+        .find(|entry| entry.path == path)
+        .ok_or_else(fail)?;
+    if target_entry.kind != "blob" || target_entry.mode != "100644" {
+        return Err(fail());
+    }
+    let target_content = read_git_blob_text(reader, repository, &target_entry.sha)?;
+    let source_content = read_contents_text(reader, repository, source_sha, path)?;
+    let content = build_merge_group_bootstrap_workflow(
+        path,
+        &target_content,
+        &source_content,
+        approved_template,
+    )?;
+    Ok(DerivedWorkflowTree {
+        blob_sha: crate::docs_bootstrap::git_blob_sha(content.as_bytes())?,
+        base_tree_sha,
+        base_entries,
+        content,
+    })
+}
+
+pub fn verify_merge_group_bootstrap_tree(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    base_sha: &str,
+    source_sha: &str,
+    tree_sha: &str,
+    path: &str,
+    expected_blob_sha: &str,
+    approved_template: &str,
+) -> PolicyResult<String> {
+    if path != MERGE_GROUP_BOOTSTRAP_PATH || !is_sha(tree_sha) {
+        return Err(fail());
+    }
+    let derived =
+        derive_merge_group_bootstrap_tree(reader, repository, base_sha, source_sha, path, approved_template)?;
+    if derived.blob_sha != expected_blob_sha {
+        return Err(fail());
+    }
+    let promoted = read_tree_rows(
+        &reader
+            .get(&format!("repos/{repository}/git/trees/{tree_sha}?recursive=1"))
+            .map_err(|error| PolicyError::new(error.message, 75))?,
+        tree_sha,
+    )?;
+    assert_only_workflow_changed(&derived.base_entries, &promoted, path, expected_blob_sha)?;
+    Ok(derived.base_tree_sha)
+}
+
+pub fn materialize_merge_group_bootstrap_tree(
+    reader: &dyn crate::github::GithubRead,
+    writer: &dyn Fn(&str, &str, Option<&Value>) -> PolicyResult<Value>,
+    intent: &crate::transfer_intent::TransferIntent,
+    approved_template: &str,
+) -> PolicyResult<String> {
+    let path = intent.promotion_path.as_deref().unwrap_or("");
+    if path != MERGE_GROUP_BOOTSTRAP_PATH {
+        return Err(fail());
+    }
+    let derived = derive_merge_group_bootstrap_tree(
+        reader,
+        &intent.repository,
+        &intent.base_sha,
+        &intent.source_sha,
+        path,
+        approved_template,
+    )?;
+    if intent.promotion_blob_sha.as_deref() != Some(derived.blob_sha.as_str()) {
+        return Err(fail());
+    }
+    let prefix = format!("repos/{}", intent.repository);
+    let blob = writer(
+        "POST",
+        &format!("{prefix}/git/blobs"),
+        Some(&serde_json::json!({"content": derived.content, "encoding": "utf-8"})),
+    )?;
+    if blob.get("sha").and_then(Value::as_str) != Some(derived.blob_sha.as_str()) {
+        return Err(fail());
+    }
+    let tree = writer(
+        "POST",
+        &format!("{prefix}/git/trees"),
+        Some(&serde_json::json!({
+            "base_tree": derived.base_tree_sha,
+            "tree": [{
+                "path": path,
+                "mode": "100644",
+                "type": "blob",
+                "sha": derived.blob_sha
+            }]
+        })),
+    )?;
+    let tree_sha = tree.get("sha").and_then(Value::as_str).unwrap_or("");
+    if !is_sha(tree_sha) || tree_sha == derived.base_tree_sha {
+        return Err(fail());
+    }
+    let promoted = read_tree_rows(
+        &reader
+            .get(&format!("{prefix}/git/trees/{tree_sha}?recursive=1"))
+            .map_err(|error| PolicyError::new(error.message, 75))?,
+        tree_sha,
+    )?;
+    assert_only_workflow_changed(&derived.base_entries, &promoted, path, &derived.blob_sha)?;
+    Ok(tree_sha.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
