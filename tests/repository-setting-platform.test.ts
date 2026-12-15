@@ -168,6 +168,73 @@ test("GitHub rule order alone does not trigger repeated writes or read-back fail
   }
 });
 
+test("superseded legacy branch rulesets are removed only from the configured obsolete list", async () => {
+  const repository = "fongap-labs/example";
+  const desired = {
+    name: "Protect Stable Branch",
+    target: "branch",
+    enforcement: "active",
+    bypass_actors: [],
+    conditions: { ref_name: { include: ["refs/heads/main"], exclude: [] } },
+    rules: [{ type: "deletion" }],
+  };
+  const legacy = { ...desired, name: "Protect Main Branch" };
+  const state = new Map<number, Record<string, unknown>>([
+    [1, { ...desired, id: 1 }],
+    [2, { ...legacy, id: 2 }],
+    [3, { ...desired, id: 3, name: "Unrelated Ruleset" }],
+  ]);
+  const deleted: number[] = [];
+  const request = async (method: string, endpoint: string): Promise<unknown> => {
+    if (endpoint.includes("per_page=100")) {
+      return [...state.entries()].map(([id, rule]) => ({ id, name: rule.name }));
+    }
+    const id = Number(/rulesets\/(\d+)/.exec(endpoint)?.[1]);
+    if (method === "DELETE") {
+      deleted.push(id);
+      state.delete(id);
+      return undefined;
+    }
+    assert.equal(method, "GET");
+    return state.get(id);
+  };
+  const result = await applyRulesets(
+    repository,
+    "token",
+    false,
+    [desired],
+    request,
+    undefined,
+    ["Protect Main Branch"]
+  );
+  assert.equal(result.protectionApplied, true);
+  assert.deepEqual(deleted, [2]);
+  assert.equal(state.has(3), true);
+
+  const unexpected = new Map<number, Record<string, unknown>>([
+    [2, {
+      ...legacy,
+      id: 2,
+      conditions: { ref_name: { include: ["refs/heads/protected-other"], exclude: [] } },
+    }],
+  ]);
+  await assert.rejects(
+    applyRulesets(
+      repository,
+      "token",
+      false,
+      [],
+      async (_method, endpoint) =>
+        endpoint.includes("per_page=100")
+          ? [...unexpected.entries()].map(([id, rule]) => ({ id, name: rule.name }))
+          : unexpected.get(Number(/rulesets\/(\d+)/.exec(endpoint)?.[1])),
+      undefined,
+      ["Protect Main Branch"]
+    ),
+    /unexpected configuration/
+  );
+});
+
 test("reserved branch reconciliation never closes or removes the open next ruleset", async () => {
   const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as Record<
     string,

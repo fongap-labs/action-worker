@@ -3,6 +3,7 @@ import {
   assertOrdinaryDevelopmentTarget,
   branchNameForRole,
   branchRoleOf,
+  devMergeQueueRule,
   isDevEnabled,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
@@ -620,13 +621,17 @@ export async function shouldResumeDevMerge(
   if (!Array.isArray(rules)) return false;
   const live = rules.filter(isJsonRecord);
   if (live.some((rule) => rule.type === "update")) return false;
+  const queue = devMergeQueueRule(rulesetPolicy, scope.repository, repositoryPolicy);
+  if (queue && !live.some((rule) => isJsonRecord(rule) && rule.type === "merge_queue")) {
+    return false;
+  }
   return (
     live.some((rule) => rule.type === "pull_request") &&
     live.some(
       (rule) =>
         rule.type === "required_status_checks" &&
         isJsonRecord(rule.parameters) &&
-        rule.parameters.strict_required_status_checks_policy === true &&
+        rule.parameters.strict_required_status_checks_policy === (queue === undefined) &&
         Array.isArray(rule.parameters.required_status_checks) &&
         rule.parameters.required_status_checks.some(
           (check) =>

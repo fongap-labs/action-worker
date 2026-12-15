@@ -110,13 +110,11 @@ pub fn classify_pr_mergeability(
         return Ok(MergePreflightResult::Retry);
     }
     if mergeable_state == "behind" {
+        // Development and beta branches use the native merge queue, which
+        // validates the combined candidate commit. A behind PR is ready for
+        // that path, not a governance failure or a reason to rewrite its head.
         if role != Some("stable") {
-            return Err(PolicyError::new(
-                format!(
-                    "{target_branch} PR cannot be automatically refreshed; revalidate within its own task branch."
-                ),
-                75,
-            ));
+            return Ok(MergePreflightResult::Ready);
         }
         let head_repository = text(object(head, "repo"), "full_name");
         let base_repository = text(object(base, "repo"), "full_name");
@@ -409,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn dev_preflight_never_refreshes_a_task_branch() {
+    fn dev_and_beta_behind_prs_proceed_to_merge_queue_ci() {
         let candidate = pull(json!({
             "base": {"sha": BASE, "ref": "dev", "repo": {"full_name": REPOSITORY}},
             "head": {"sha": HEAD, "ref": "feat/example", "repo": {"full_name": REPOSITORY}}
@@ -419,15 +417,18 @@ mod tests {
                 .unwrap(),
             MergePreflightResult::Ready
         );
-        let behind = pull(json!({
-            "mergeable_state": "behind",
-            "base": {"sha": BASE, "ref": "dev", "repo": {"full_name": REPOSITORY}},
-            "head": {"sha": HEAD, "ref": "feat/example", "repo": {"full_name": REPOSITORY}}
-        }));
-        assert!(classify_pr_mergeability(&behind, REPOSITORY, PR, HEAD, BASE, "dev", &policy())
-            .unwrap_err()
-            .message
-            .contains("within its own task branch"));
+        for branch in ["dev", "next"] {
+            let behind = pull(json!({
+                "mergeable_state": "behind",
+                "base": {"sha": BASE, "ref": branch, "repo": {"full_name": REPOSITORY}},
+                "head": {"sha": HEAD, "ref": "feat/example", "repo": {"full_name": REPOSITORY}}
+            }));
+            assert_eq!(
+                classify_pr_mergeability(&behind, REPOSITORY, PR, HEAD, BASE, branch, &policy())
+                    .unwrap(),
+                MergePreflightResult::Ready
+            );
+        }
     }
 
     fn control_pull(overrides: Value) -> Value {

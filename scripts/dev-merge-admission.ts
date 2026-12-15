@@ -56,7 +56,6 @@ function assertDevPull(pull: unknown, scope: PrCiScope, isMerged: boolean): void
     (!isMerged &&
       (pull.draft !== false ||
         pull.mergeable !== true ||
-        pull.mergeable_state === "behind" ||
         getJsonString(pull.base, "sha") !== scope.baseSha))
   ) {
     throw new CliError("Dev merge identity or direction is not eligible.", 75);

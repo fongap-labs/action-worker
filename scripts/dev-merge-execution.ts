@@ -86,7 +86,7 @@ export function protectedMergeRuleset(
     pr.allowed_merge_methods.length === 1 &&
     pr.allowed_merge_methods[0] === "squash" &&
     isJsonRecord(checks) &&
-    checks.strict_required_status_checks_policy === true &&
+    checks.strict_required_status_checks_policy === (queue === undefined) &&
     Array.isArray(checks.required_status_checks) &&
     checks.required_status_checks.some(
       (check) =>
