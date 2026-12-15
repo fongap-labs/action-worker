@@ -1042,6 +1042,45 @@ pub fn is_same_github_actions_bot(left: &Value, right: &Value) -> bool {
         && left.get("id").and_then(Value::as_u64) == right.get("id").and_then(Value::as_u64)
 }
 
+/// Shared write transport; callers must first verify branch-specific admission.
+pub fn squash_managed_pull(
+    run: &dyn Fn(&[String], &str) -> PolicyResult<String>,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    token: &str,
+) -> PolicyResult<String> {
+    if !crate::is_repository_name(repository) || pr_number < 1 || !is_sha(head_sha) {
+        return Err(PolicyError::new(
+            "Invalid immutable squash merge identity.",
+            64,
+        ));
+    }
+    if token.is_empty() {
+        return Err(PolicyError::new("Scoped merge write token required.", 77));
+    }
+    let args = vec![
+        "api".to_string(),
+        "--method".to_string(),
+        "PUT".to_string(),
+        format!("repos/{repository}/pulls/{pr_number}/merge"),
+        "-f".to_string(),
+        format!("sha={head_sha}"),
+        "-f".to_string(),
+        "merge_method=squash".to_string(),
+    ];
+    let output = run(&args, token)?;
+    let result: Value = serde_json::from_str(&output).unwrap_or(Value::Null);
+    let sha = result.get("sha").and_then(Value::as_str).unwrap_or("");
+    if result.get("merged").and_then(Value::as_bool) != Some(true) || !is_sha(sha) {
+        return Err(PolicyError::new(
+            "GitHub did not confirm the immutable-head squash merge.",
+            75,
+        ));
+    }
+    Ok(sha.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1217,6 +1256,27 @@ mod tests {
             assert!(parse_transfer_execution_environment("execute", &invalid, "main").is_err(), "{key}");
         }
         assert!(parse_transfer_execution_environment("other", &confirmed, "main").is_err());
+    }
+
+    #[test]
+    fn squash_merges_are_immutable_and_confirmed() {
+        let head = "a".repeat(40);
+        let merged = "b".repeat(40);
+        let run = |args: &[String], token: &str| {
+            assert_eq!(token, "token");
+            assert_eq!(args[3], "repos/fongap-labs/action-worker/pulls/7/merge");
+            assert_eq!(args[5], format!("sha={head}"));
+            Ok(json!({"merged": true, "sha": merged}).to_string())
+        };
+        assert_eq!(
+            squash_managed_pull(&run, "fongap-labs/action-worker", 7, &head, "token").unwrap(),
+            merged
+        );
+        let unconfirmed = |_: &[String], _: &str| Ok(json!({"merged": false}).to_string());
+        assert!(squash_managed_pull(&unconfirmed, "fongap-labs/action-worker", 7, &head, "token").is_err());
+        assert!(squash_managed_pull(&run, "fongap-labs/action-worker", 0, &head, "token").is_err());
+        assert!(squash_managed_pull(&run, "fongap-labs/action-worker", 7, "main", "token").is_err());
+        assert!(squash_managed_pull(&run, "fongap-labs/action-worker", 7, &head, "").is_err());
     }
 
     #[test]
