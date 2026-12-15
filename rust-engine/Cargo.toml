@@ -10,6 +10,7 @@ rust-version = "1.100.1"
 base64 = "0.23"
 flate2 = "1"
 getrandom = "0.3"
+plist = "1"
 regex = "1"
 tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }

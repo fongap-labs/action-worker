@@ -861,6 +861,232 @@ pub fn verify_cli(
     Ok(())
 }
 
+fn extract_member(path: &Path, name: &str, destination: &Path) -> Result<(), String> {
+    let bytes = read_member(path, name, MAX_ENTRY_BYTES)?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|_| "Extraction directory is unavailable.".to_string())?;
+    }
+    std::fs::write(destination, bytes).map_err(|_| "Archive member could not be written.".to_string())
+}
+
+fn run_tool(arguments: &[&str]) -> Result<(), String> {
+    let output = std::process::Command::new(arguments[0])
+        .args(&arguments[1..])
+        .output()
+        .map_err(|_| {
+            format!(
+                "Required packaging verification tool failed: {}.",
+                arguments[0]
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "Required packaging verification tool rejected the asset: {}.",
+            arguments[0]
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_portable(
+    path: &Path,
+    entries: &ArchiveListing,
+    target: &Value,
+    names: &Value,
+    mode: &str,
+    contract: &Value,
+) -> Result<(), String> {
+    let field = |key: &str| names.get(key).and_then(Value::as_str).unwrap_or("");
+    let root = field("productRoot");
+    let launcher = field("launcher");
+    let executable = field("executable");
+    if root.is_empty() || launcher.is_empty() {
+        return Err("Portable product naming is missing.".to_string());
+    }
+    let top: BTreeSet<&str> = entries
+        .keys()
+        .filter_map(|name| name.split('/').next())
+        .collect();
+    if top != BTreeSet::from([root]) {
+        return Err("Portable archive must contain exactly one product root.".to_string());
+    }
+    let required = [
+        format!("{root}/App"),
+        format!("{root}/Data"),
+        format!("{root}/Other"),
+    ];
+    for name in &required {
+        if entries.get(name).map(|entry| entry.0.as_str()) != Some("directory") {
+            return Err("Portable package is missing App, Data, or Other.".to_string());
+        }
+    }
+    let root_children: BTreeSet<&str> = entries
+        .keys()
+        .filter_map(|name| name.strip_prefix(&format!("{root}/")))
+        .filter_map(|rest| rest.split('/').next())
+        .collect();
+    if root_children != BTreeSet::from(["App", "Data", "Other", launcher]) {
+        return Err(
+            "Portable product root has unexpected or missing members.".to_string(),
+        );
+    }
+    if entries
+        .keys()
+        .any(|name| name.starts_with(&format!("{root}/{root}/")))
+    {
+        return Err("Portable product root is nested more than once.".to_string());
+    }
+    if entries
+        .keys()
+        .any(|name| name.starts_with(&format!("{root}/Data/")))
+    {
+        return Err("Portable Data directory must be empty.".to_string());
+    }
+    let app_files = entries
+        .iter()
+        .filter(|(name, entry)| name.starts_with(&format!("{root}/App/")) && entry.0 == "file")
+        .count();
+    if app_files == 0 {
+        return Err("Portable App directory is empty.".to_string());
+    }
+    let launcher_path = format!("{root}/{launcher}");
+    if !entries.contains_key(&launcher_path) {
+        return Err("Portable launcher is missing.".to_string());
+    }
+    let platform = target.get("platform").and_then(Value::as_str).unwrap_or("");
+    let arch = target.get("arch").and_then(Value::as_str).unwrap_or("");
+    let signature_required = target
+        .get("signature_required")
+        .and_then(Value::as_bool)
+        == Some(true);
+    let application = format!("{root}/App/{executable}");
+    match platform {
+        "windows" => {
+            if entries.get(&application).map(|entry| entry.0.as_str()) != Some("file")
+                || entries.get(&launcher_path).map(|entry| entry.0.as_str()) != Some("file")
+            {
+                return Err("Portable Windows application entry is missing.".to_string());
+            }
+            let application_data = read_member(path, &application, MAX_PE_HEADER_BYTES)?;
+            verify_pe_header(
+                &application_data,
+                arch,
+                entries[&application].1,
+                contract,
+            )?;
+            let launcher_data = read_member(path, &launcher_path, MAX_PE_HEADER_BYTES)?;
+            verify_pe_header(&launcher_data, arch, entries[&launcher_path].1, contract)?;
+            if signature_required && mode == "native" {
+                if !cfg!(windows) {
+                    return Err("Authenticode verification requires a Windows runner.".to_string());
+                }
+                let directory = std::env::temp_dir().join(format!(
+                    "aw-portable-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                ));
+                let application_path = directory.join("application.exe");
+                let launcher_file = directory.join("launcher.exe");
+                extract_member(path, &application, &application_path)?;
+                extract_member(path, &launcher_path, &launcher_file)?;
+                let result = (|| {
+                    run_tool(&["signtool", "verify", "/pa", "/all", application_path.to_str().unwrap_or("")])?;
+                    run_tool(&["signtool", "verify", "/pa", "/all", launcher_file.to_str().unwrap_or("")])
+                })();
+                let _ = std::fs::remove_dir_all(directory);
+                result?;
+            }
+        }
+        "linux" => {
+            if entries.get(&application).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err("Portable Linux application entry is missing.".to_string());
+            }
+            let prefix = read_member(path, &application, MAX_PE_HEADER_BYTES)?;
+            let expected = native_architecture(contract, "linux", arch)?;
+            if !expected.contains(&Value::from(elf_architecture(&prefix)?)) {
+                return Err(
+                    "Portable Linux application architecture does not match the target."
+                        .to_string(),
+                );
+            }
+            match entries.get(&launcher_path) {
+                Some((kind, _, mode)) if kind == "file" && mode & 0o100 != 0 => {}
+                _ => {
+                    return Err("Portable Linux launcher must be a regular file.".to_string());
+                }
+            }
+        }
+        "macos" => {
+            let info = format!("{launcher_path}/Contents/Info.plist");
+            if entries.get(&info).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err("Portable macOS launcher is missing Info.plist.".to_string());
+            }
+            let raw = read_member(path, &info, MAX_METADATA_BYTES)?;
+            let plist = plist::Value::from_reader(std::io::Cursor::new(raw))
+                .map_err(|_| "Portable macOS Info.plist is invalid.".to_string())?;
+            let executable_name = plist
+                .as_dictionary()
+                .and_then(|dictionary| dictionary.get("CFBundleExecutable"))
+                .and_then(|value| value.as_string())
+                .unwrap_or("");
+            if executable_name.is_empty()
+                || executable_name.contains('/')
+                || executable_name.contains('\\')
+            {
+                return Err(
+                    "Portable macOS launcher has an invalid executable declaration.".to_string(),
+                );
+            }
+            let executable_path =
+                format!("{launcher_path}/Contents/MacOS/{executable_name}");
+            if entries.get(&executable_path).map(|entry| entry.0.as_str()) != Some("file") {
+                return Err(
+                    "Portable macOS launcher executable is missing.".to_string(),
+                );
+            }
+            let prefix = read_member(path, &executable_path, MAX_PE_HEADER_BYTES)?;
+            verify_macho(&prefix, arch, "macos", contract)?;
+            if signature_required && mode == "native" {
+                if !cfg!(target_os = "macos") {
+                    return Err(
+                        "Code-signature verification requires a macOS runner.".to_string(),
+                    );
+                }
+                if !path.to_string_lossy().to_lowercase().ends_with(".zip") {
+                    return Err(
+                        "Native signature verification requires a ZIP archive.".to_string(),
+                    );
+                }
+                let directory = std::env::temp_dir().join(format!(
+                    "aw-portable-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                ));
+                let extracted = directory.join("launcher");
+                extract_member(path, &launcher_path, &extracted)?;
+                let result = run_tool(&[
+                    "codesign",
+                    "--verify",
+                    "--deep",
+                    "--strict",
+                    extracted.to_str().unwrap_or(""),
+                ]);
+                let _ = std::fs::remove_dir_all(directory);
+                result?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1086,6 +1312,54 @@ mod tests {
         let mut missing = entries.clone();
         missing.remove("bin/tool.bin");
         assert!(verify_cli(&path, &missing, &target, &contract).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn portable_layout_and_launcher_are_verified() {
+        use std::io::Write;
+        let directory = std::env::temp_dir().join(format!(
+            "aw-asset-portable-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("portable.zip");
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"linux": {"x64": 62}}
+        }}}}}});
+        let mut elf = vec![0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let plain = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let executable = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .external_attributes(0o100755 << 16);
+        for name in ["Sample/App/", "Sample/Data/", "Sample/Other/"] {
+            writer.add_directory(name, plain).unwrap();
+        }
+        writer.start_file("Sample/sample", executable).unwrap();
+        writer.write_all(&elf).unwrap();
+        writer.start_file("Sample/App/sample", plain).unwrap();
+        writer.write_all(&elf).unwrap();
+        writer.finish().unwrap();
+        let mut entries = read_zip(std::fs::File::open(&path).unwrap()).unwrap();
+        entries.get_mut("Sample/sample").unwrap().2 = 0o755;
+        let target = serde_json::json!({"platform": "linux", "arch": "x64"});
+        let names = serde_json::json!({"productRoot": "Sample", "launcher": "sample", "executable": "sample"});
+        let result = verify_portable(&path, &entries, &target, &names, "structural", &contract);
+        assert!(result.is_ok(), "{:?}", result.err());
+        let mut missing_data = entries.clone();
+        missing_data.remove("Sample/Data");
+        assert!(verify_portable(&path, &missing_data, &target, &names, "structural", &contract).is_err());
         let _ = std::fs::remove_dir_all(directory);
     }
 
