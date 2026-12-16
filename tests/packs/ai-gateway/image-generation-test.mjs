@@ -5,7 +5,7 @@ import { handleGenerationCenterRequest } from '#target/src/generation/generation
 import { __resetAllStateForTests } from '#target/src/reliability/node-state.ts';
 import { __resetTier1StateForTests } from '#target/src/reliability/tier1-state.ts';
 import { getProviderAdapter, providerWire } from '#target/src/providers/registry.ts';
-import { validateImageGenerationRequest } from '#target/src/protocol/image.ts';
+import { validateImageGenerationRequest } from '#target/packages/contracts/image-request.ts';
 
 const IMAGE = Buffer.from('mock-image-binary-content').toString('base64');
 const HIDDEN_IMAGE = {

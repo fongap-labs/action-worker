@@ -19,8 +19,8 @@ import { __resetTier1StateForTests } from '#target/src/reliability/tier1-state.t
 import { __resetTier1AffinityForTests, readTier1Affinity, writeTier1Affinity } from '#target/src/scheduler/tier1-affinity.ts';
 import { collectAnthropicMessageObject } from '#target/src/stream/anthropic-native.ts';
 import { collectOpenAIStreamObject } from '#target/src/stream/assemble.ts';
-import { isAnthropicMessageMeaningful } from '#target/src/transport/anthropic.ts';
-import { isOpenAIChatCompletionMeaningful, isOpenAIResponsesObjectMeaningful } from '#target/src/transport/openai.ts';
+import { isAnthropicMessageMeaningful } from '#target/packages/transport/anthropic-native.ts';
+import { isOpenAIChatCompletionMeaningful, isOpenAIResponsesObjectMeaningful } from '#target/packages/transport/openai-native.ts';
 import assert from 'node:assert/strict';
 import { legacySpentKeyRetry } from './spent-key-retry-contract.mjs';
 

@@ -9,7 +9,7 @@ import { readmeStatusSvgResponse, renderReadmeStatusSvg } from '#target/src/dash
 import { THEME_CSS } from '#target/src/dashboard/theme.ts';
 import { buildHeatmap, selectDashboardModelUsageRows, usageSection } from '#target/src/dashboard/usage-view.ts';
 import { loadUpstreamDaily } from '#target/src/observability/token-usage-store.ts';
-import { preflight } from '#target/src/request/preflight.ts';
+import { preflight } from '#target/apps/gateway/preflight.ts';
 import assert from 'node:assert/strict';
 import fs, { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

@@ -8,7 +8,7 @@ import { reportedUsageFromPayload } from '#target/src/observability/reported-usa
 import { TTFT_BUCKET_BOUNDARIES_MS, __resetUsageBufferForTests, cleanupModelStats, loadDashboardModelStats, loadUpstreamSummary, normalizeHour, normalizeModelKey, flushUsageBuffer, persistTokenUsage, persistUpstreamAttemptUsage, queryAllModelsTtftPercentiles, queryModelUsageCoverage, queryRecentModelEvidence, queryTokenDailySeries, queryTokenModelUsage, queryTokenSummary, tokenStatsD1, tokenUsagePayload } from '#target/src/observability/token-usage-store.ts';
 import { __resetTokenStatsForTests, normalizeTokenUsage, normalizeUsageReport, recordTokenUsage, summarizeTokenStats, tokenMetricSeries } from '#target/src/observability/token-usage.ts';
 import { withUsageStreamOptions } from '#target/src/protocol/openai.ts';
-import { observeUpstreamAttemptUsage, recordTokens, recordUndeliveredUpstreamAttempt } from '#target/src/request/attempt/observability.ts';
+import { observeUpstreamAttemptUsage, recordTokens, recordUndeliveredUpstreamAttempt } from '#target/apps/gateway/attempt/observability.ts';
 import { trackStreamResponse } from '#target/src/stream/track.ts';
 import assert from 'node:assert/strict';
 
