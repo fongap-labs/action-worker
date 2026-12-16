@@ -11,7 +11,7 @@ import {
   readBranchPolicy,
   resolveOrdinaryDevelopmentBranch,
 } from "./branch-publication-policy.ts";
-import { assertManualBranchAuthorization } from "./branch-transfer-approval.ts";
+import { assertManualBranchAuthorization } from "./manual-branch-authorization.ts";
 import { inspectNpmLock } from "./dependency-lock-integrity.ts";
 import {
   type DependencyPolicy,
