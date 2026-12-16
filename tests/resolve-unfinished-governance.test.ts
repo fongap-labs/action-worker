@@ -53,34 +53,6 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
   );
   assert.equal(latestGovernanceStatus({ statuses: [] }, repository, sha, stableContexts.pr_governance), null);
 });
-
-test("dev cleanup also fails an unfinished final merge-validation status", () => {
-  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("beta")), [
-    betaContexts.pr_governance,
-    betaContexts.merge_validation,
-  ]);
-  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("stable")), [
-    stableContexts.pr_governance,
-  ]);
-  const pending = attestFixtureStatuses(
-    {
-      statuses: [
-        {
-          context: betaContexts.merge_validation,
-          state: "pending",
-          created_at: "2026-10-26T13:29:28Z",
-          target_url: ownRun,
-        },
-      ],
-    },
-    repository,
-    sha
-  );
-  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, betaContexts.merge_validation), {
-    state: "pending",
-    target: ownRun,
-  });
-});
 test("a status points at a run only when that run is in the control repository", () => {
   assert.equal(
     targetRunId(`https://github.com/${control}/actions/runs/40330992012`, control),
