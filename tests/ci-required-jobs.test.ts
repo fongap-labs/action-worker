@@ -42,7 +42,7 @@ test("TypeScript and Rust share one required-CI-jobs expectation corpus", () => 
     new URL("../rust-engine/corpus/required-ci-jobs-cases.txt", import.meta.url),
     "utf8"
   );
-  for (const row of corpus.split("\n").filter((line) => line.trim() !== "")) {
+  for (const row of corpus.split(/\r?\n/).filter((line) => line.trim() !== "")) {
     const [linux, security, windows, hasWindows, full, expected] = row.split("\t");
     assert.equal(
       requiredCiJobsPassed(linux!, security!, windows!, hasWindows!, full),
@@ -60,7 +60,7 @@ test("CI finalization actually invokes the strict verdict helper", () => {
   );
   assert.match(finalize, /HAS_WINDOWS: \$\{\{ needs\.prepare\.outputs\.has_windows \}\}/);
   assert.match(finalize, /if node scripts\/ci-required-jobs\.ts/);
-  assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.security.outputs.full_ci_required }}"));
+  assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.prepare.outputs.full_ci_required }}"));
   assert.ok(
     finalize.includes(
       'if node scripts/ci-required-jobs.ts "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then'

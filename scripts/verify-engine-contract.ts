@@ -187,17 +187,18 @@ export function assertPolicyCompatibility(
     if (key === "MANAGED_BRANCHES" && want !== undefined && got !== undefined) {
       const parse = (value: string): string[] | undefined => {
         try {
-          const value = JSON.parse(got) as unknown;
-          return Array.isArray(value) && value.every((item) => typeof item === "string")
-            ? (value as string[])
+          const parsed = JSON.parse(value) as unknown;
+          return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
+            ? (parsed as string[])
             : undefined;
         } catch {
           return undefined;
         }
       };
-      const declared = JSON.parse(want) as string[];
+      const declared = parse(want);
       const managed = parse(got);
       if (
+        declared === undefined ||
         managed === undefined ||
         managed.length !== declared.length ||
         [...managed].sort().join("\u0000") !== [...declared].sort().join("\u0000")
