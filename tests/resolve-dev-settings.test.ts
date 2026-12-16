@@ -20,19 +20,15 @@ test("settings reconciliation runs from policy changes or a low-frequency drift 
   assert.doesNotMatch(source, /workflow_run/);
 });
 
-test("changed dev protection wakes the existing intake, while unchanged settings do not", () => {
+test("retired dev protection wake path stays absent from settings reconciliation", () => {
   const workflow = readFileSync(".github/workflows/apply-repository-settings.yml", "utf8");
   const settings = parse(workflow);
   const steps = settings.jobs["apply-managed"].steps;
-  const mint = steps.find((step: { id?: string }) => step.id === "wake_app");
-  const wake = steps.find(
-    (step: { name?: string }) => step.name === "Wake PR intake after dev protection changes"
+  assert.equal(
+    steps.some((step: { id?: string }) => step.id === "wake_app"),
+    false
   );
-  assert.equal(mint.if, "steps.applied.outputs.dev_protection_changed == 'true'");
-  assert.equal(wake.if, mint.if);
-  assert.equal(mint.with.repositories, "${{ github.event.repository.name }}");
-  assert.equal(mint.with["permission-contents"], "write");
-  assert.match(wake.run, /event_type:"run-intake"/);
+  assert.doesNotMatch(workflow, /dev_protection_changed/);
   const intake = parse(readFileSync(".github/workflows/intake.yml", "utf8"));
   assert.match(intake.jobs["pull-requests"].if, /github\.event_name != 'workflow_run'/);
   assert.match(

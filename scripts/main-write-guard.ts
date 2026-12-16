@@ -1,4 +1,3 @@
-import { TransferWritePendingError, verifyRecordedTransferWrite } from "./branch-transfer-write.ts";
 import {
   completedPrRunReader,
   controlRepositoryOf,
@@ -288,7 +287,6 @@ export async function validateMainWriteProvenance(
     auditSnapshot?.repositoryValue ?? (await reader.get(`repos/${repository}`));
   const defaultBranch = getJsonString(repositoryValue, "default_branch");
   const stableBranch = branchNameForRole("stable");
-  const developmentBranch = branchNameForRole("development");
   if (defaultBranch !== stableBranch) {
     throw new CliError(
       `::error::Managed repository default branch must use the stable role (${stableBranch}): ${repository}.`,
@@ -328,25 +326,7 @@ export async function validateMainWriteProvenance(
   } = await resolveManagedBranchMerge(reader, repository, stableBranch, mainSha, commit);
 
   if (managedSource) {
-    if (managedSource !== developmentBranch || !isCentralStatusRequired) {
-      throw new CliError("Invalid protected main transfer source.", 65);
-    }
-    try {
-      await verifyRecordedTransferWrite(
-        reader,
-        repository,
-        stableBranch,
-        mainSha,
-        prNumber,
-        prHeadSha,
-        getControlRepository()
-      );
-    } catch (error) {
-      if (error instanceof TransferWritePendingError) {
-        throw new MainWriteVerificationPendingError(error.message, 75);
-      }
-      throw error;
-    }
+    throw new CliError("Invalid protected main transfer source.", 65);
   } else if (isCentralStatusRequired) {
     await requireCentralPrEvidence(reader, repository, prHeadSha);
   } else {

@@ -86,7 +86,7 @@ async function openPullRefs(reader: GithubReader, repository: string): Promise<S
   }
 }
 
-export function mergedDevReceipt(
+export function mergedManagedReceipt(
   value: unknown,
   repository: string,
   branch: string,
@@ -102,7 +102,7 @@ export function mergedDevReceipt(
       getJsonString(base.repo, "full_name") !== repository ||
       getJsonString(head, "ref") !== branch ||
       getJsonString(head, "sha") !== headSha ||
-      getJsonString(base, "ref") !== branchNameForRole("development") ||
+      getJsonString(base, "ref") !== branchNameForRole("stable") ||
       !getJsonString(item, "merged_at")
     ) {
       continue;
@@ -112,7 +112,7 @@ export function mergedDevReceipt(
   }
 }
 
-async function hasMergedDevReceipt(
+async function hasMergedManagedReceipt(
   reader: GithubReader,
   repository: string,
   mirrorPath: string,
@@ -122,9 +122,9 @@ async function hasMergedDevReceipt(
   const owner = repository.split("/")[0];
   const head = encodeURIComponent(`${owner}:${branch}`);
   const pulls = await reader.get(
-    `repos/${repository}/pulls?state=closed&base=${encodeURIComponent(branchNameForRole("development"))}&head=${head}&per_page=100`
+    `repos/${repository}/pulls?state=closed&base=${encodeURIComponent(branchNameForRole("stable"))}&head=${head}&per_page=100`
   );
-  const mergeSha = mergedDevReceipt(pulls, repository, branch, headSha);
+  const mergeSha = mergedManagedReceipt(pulls, repository, branch, headSha);
   if (!mergeSha) return false;
   try {
     await runText("git", [
@@ -133,7 +133,7 @@ async function hasMergedDevReceipt(
       "merge-base",
       "--is-ancestor",
       mergeSha,
-      `refs/heads/${branchNameForRole("development")}`,
+      `refs/heads/${branchNameForRole("stable")}`,
     ]);
     return true;
   } catch {
@@ -250,8 +250,8 @@ async function main(): Promise<void> {
 
       const branches = getJsonArray(await reader.get(`repos/${repository}/branches?per_page=100`));
       const openRefs = await openPullRefs(reader, repository);
-      const hasDevelopment = branches.some(
-        (item) => isJsonRecord(item) && getJsonString(item, "name") === branchNameForRole("development")
+      const hasStableBranch = branches.some(
+        (item) => isJsonRecord(item) && getJsonString(item, "name") === branchNameForRole("stable")
       );
       const candidates = branches
         .filter(isJsonRecord)
@@ -275,17 +275,17 @@ async function main(): Promise<void> {
         const headSha = (
           await runText("git", ["-C", mirrorPath, "rev-parse", `refs/heads/${branch}`])
         ).trim();
-        const hasDevReceipt =
+        const hasManagedReceipt =
           !isExplicitlySuperseded &&
           !isSubsumed &&
-          hasDevelopment &&
-          (await hasMergedDevReceipt(reader, repository, mirrorPath, branch, headSha));
-        if (!isExplicitlySuperseded && !isSubsumed && !hasDevReceipt) {
+          hasStableBranch &&
+          (await hasMergedManagedReceipt(reader, repository, mirrorPath, branch, headSha));
+        if (!isExplicitlySuperseded && !isSubsumed && !hasManagedReceipt) {
           decisions.push({
             repository,
             branch,
             result: "kept",
-            reason: "not subsumed by default branch and no current dev merge receipt",
+            reason: "not subsumed by default branch and no current managed merge receipt",
           });
           continue;
         }
@@ -310,8 +310,8 @@ async function main(): Promise<void> {
             ? "safe to delete (dry run)"
             : isExplicitlySuperseded
               ? "source-owned manifest marks branch superseded"
-              : hasDevReceipt
-                ? "exact head merged into dev"
+              : hasManagedReceipt
+                ? "exact head merged into the managed branch"
                 : "fully subsumed by default branch",
         });
       }

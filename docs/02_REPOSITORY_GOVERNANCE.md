@@ -80,7 +80,7 @@ node scripts/apply-repository-settings.ts <owner/name> true
 
 被取消或过期的运行不得冒充成功证据。独立 AI Review 仅可作非阻断性建议，不是合并条件；不得要求第二名审核者、代码所有者 Review 或待处理 Review 线程结束后才合并。未获写入权限的外部 PR 仍须先通过对其代码执行权限的信任准入，这不是对可信维护者的第二人审核。
 
-分支保护按 `policies/rulesets.json` 中的角色策略生成，合并状态来自 `policies/gate-contract.json`。稳定、开发和 Beta 角色使用各自状态；GitHub Actions 自检与业务仓库 App 状态由应用时的仓库身份选择。仓库没有开发或 Beta 分支时，不要求创建对应分支。开发分支只有在当前仓库状态满足准入条件时才开放写入；Beta 分支只接收 Beta 发布，不能晋升到稳定分支。平台无法提供原生保护时，中央写入与合并路径必须保留对应验证。
+分支保护按 `policies/rulesets.json` 中的角色策略生成，合并状态来自 `policies/gate-contract.json`。稳定与 Beta 角色使用各自状态；GitHub Actions 自检与业务仓库 App 状态由应用时的仓库身份选择。仓库没有 Beta 分支时，不要求创建对应分支。Beta 分支只接收 Beta 发布，不能晋升到稳定分支。平台无法提供原生保护时，中央写入与合并路径必须保留对应验证。
 
 ## 4. 平台保护
 
@@ -152,8 +152,8 @@ policies/repository.json
 
 不得创建第二套仓库治理规则；主分支证明详见 `07_MAIN_WRITE_GUARD.md`。
 
-stable、development 与 beta 角色按中央策略映射到 `main`、`dev`、`next`。`dev` 和 `next` 是同级开发分支；`dev` 可以通过 PR 推进正式发布，`next` 只用于 Beta 发布，不能合并到 `main`。治理脚本先读取仓库实际分支状态；缺少 `dev` 或 `next` 时不要求创建。分支巡检不创建、不删除、不更新受管分支；代码流转必须经过相应 PR 或已授权恢复流程。
+stable 与 beta 角色按中央策略映射到 `main`、`next`。`next` 只用于 Beta 发布，不能合并到 `main`。治理脚本先读取仓库实际分支状态；缺少 `next` 时不要求创建。分支巡检不创建、不删除、不更新受管分支；代码流转必须经过相应 PR 或已授权恢复流程。
 
-规则集详细响应的 `bypass_actors` 需要具备规则写权限的读取身份。开发分支授权、dev 写入审计、dev 合并及 Beta 发布复用现有 `admin-ops` 管理凭据，仅对政策允许的仓库规则集执行精确 GET；其他 API 使用独立最小权限 App。缺失字段或读取权限时拒绝执行。普通 main 合并、main 审计、正式发布、沙箱及 Agent 不接收该凭据，管理凭据不作为合并、发布或状态签发令牌。
+规则集详细响应的 `bypass_actors` 需要具备规则写权限的读取身份。仓库设置与 Beta 发布复用现有 `admin-ops` 管理凭据，仅对政策允许的仓库规则集执行精确 GET；其他 API 使用独立最小权限 App。缺失字段或读取权限时拒绝执行。普通 main 合并、main 审计、正式发布、沙箱及 Agent 不接收该凭据，管理凭据不作为合并、发布或状态签发令牌。
 
-初始化授权沿用既有 `admin-ops`，不创建额外 Environment、不修改现有审批规则。维护者手动选择 `initialize-dev`、目标仓库、精确 main SHA、PR 编号 0，并勾选 `confirm`；未勾选只检查、不签发。跨分支操作先检查并获取 `scope-v1` 摘要，再发起新的明确确认请求。仅中央和目标仓库均有当前管理员权限的个人 GitHub 账号可授权，拒绝机器人及重跑。签发前再次核验当前 SHA、封闭保护和可信写入。
+development 角色、开发分支初始化与跨分支授权入口已随开发分支退役移除；main 写入审计与历史恢复能力保留。管理员凭据仍沿用既有 `admin-ops`，不创建额外 Environment、不修改现有审批规则。

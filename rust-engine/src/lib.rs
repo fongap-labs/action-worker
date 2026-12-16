@@ -84,8 +84,6 @@ pub mod signing;
 pub mod review_target;
 #[path = "control-access.rs"]
 pub mod control_access;
-#[path = "branch-drift.rs"]
-pub mod branch_drift;
 #[path = "repository-settings.rs"]
 pub mod repository_settings;
 #[path = "approval.rs"]
@@ -140,18 +138,12 @@ pub mod provenance;
 pub mod clean_root;
 #[path = "docs-bootstrap.rs"]
 pub mod docs_bootstrap;
-#[path = "transfer.rs"]
-pub mod transfer;
 #[path = "transfer-intent.rs"]
 pub mod transfer_intent;
 #[path = "bootstrap.rs"]
 pub mod bootstrap;
-#[path = "transfer-run.rs"]
-pub mod transfer_run;
 #[path = "main-write.rs"]
 pub mod main_write;
-#[path = "dev-write.rs"]
-pub mod dev_write;
 #[path = "task-source.rs"]
 pub mod task_source;
 #[path = "task_ops.rs"]

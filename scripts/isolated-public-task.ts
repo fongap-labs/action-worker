@@ -154,7 +154,7 @@ export async function finalizeIsolatedPublicState(
   targetBranch = branchNameForRole("stable")
 ): Promise<void> {
   identity(repository, project, sha);
-  const role = taskStateBranch(targetBranch);
+  taskStateBranch(targetBranch);
   // Validate the complete untrusted payload before any trusted output is created.
   await unpackTaskTransferFiles(packed, output);
   let manifest: unknown;
@@ -165,11 +165,7 @@ export async function finalizeIsolatedPublicState(
   }
   if (
     !isJsonRecord(manifest) ||
-    Object.keys(manifest).sort().join(",") !==
-      (role === "development"
-        ? "bootstrap_ref,project,repository,target_branch"
-        : "bootstrap_ref,project,repository") ||
-    (role === "development" && manifest.target_branch !== targetBranch) ||
+    Object.keys(manifest).sort().join(",") !== "bootstrap_ref,project,repository" ||
     manifest.repository !== repository ||
     manifest.project !== project ||
     manifest.bootstrap_ref !== sha

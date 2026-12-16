@@ -59,7 +59,7 @@ export function privateTaskDockerArguments(settings: PrivateTaskContainerSetting
     reject();
 
   const targetBranch = settings.targetBranch ?? branchNameForRole("stable");
-  const branchRole = taskStateBranch(targetBranch);
+  taskStateBranch(targetBranch);
   const args = [
     "run",
     "--rm",
@@ -102,7 +102,7 @@ export function privateTaskDockerArguments(settings: PrivateTaskContainerSetting
     `PROJECT=${settings.project}`,
     "-e",
     `BOOTSTRAP_REF=${settings.bootstrapRef}`,
-    ...(branchRole === "development" ? ["-e", `AW_TASK_TARGET_BRANCH=${targetBranch}`] : []),
+
     "-e",
     `REQUEST_ID=${settings.requestId}`,
     "-e",

@@ -748,18 +748,6 @@ mod tests {
             "scope-v1=R1d6xdBtCHhpd6iDVP7lUpFPvWDKRaC1fk_X_PvgPiA"
         );
         assert_eq!(
-            dev_governance_receipt(
-                &PrCiScope {
-                    target_branch: "dev".to_string(),
-                    ..scope()
-                },
-                &"d".repeat(64),
-                &policy
-            )
-            .unwrap(),
-            "dev-v1=7KW_LRfm2jzyaQLr5PNN_IJ0KwsJl-gkzwvBl8dQbNk"
-        );
-        assert_eq!(
             next_governance_receipt(
                 &PrCiScope {
                     target_branch: "next".to_string(),
@@ -774,13 +762,13 @@ mod tests {
         assert_eq!(
             merge_group_ci_scope_description(&MergeGroupCiScope {
                 repository: "fongap-labs/action-worker".to_string(),
-                target_branch: "dev".to_string(),
-                head_ref: format!("refs/heads/gh-readonly-queue/dev/pr-7-{}", "b".repeat(40)),
+                target_branch: "next".to_string(),
+                head_ref: format!("refs/heads/gh-readonly-queue/next/pr-7-{}", "b".repeat(40)),
                 base_sha: "a".repeat(40),
                 head_sha: "b".repeat(40),
             })
             .unwrap(),
-            "queue-v1=4jgMv2_1uHsQq9P0k1EME23Ka5aUS0D48T0B9f44fPU"
+            "queue-v1=M_ddC6DEO3ZT_7_wUyqfnkF1KE1odDSeFTl-Gvcuq_o"
         );
     }
 

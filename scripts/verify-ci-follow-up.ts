@@ -7,7 +7,6 @@ import { gateContextsForBranch, loadGateContract } from "./governance-gate-contr
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import {
   isGovernedPullDirection,
-  legacyDevIntakeWake,
   legacyNextGovernanceWake,
 } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
@@ -37,7 +36,7 @@ export function parseFollowUpRequest(value: unknown): FollowUpRequest {
     ].includes(Object.keys(value).sort().join(",")) ||
     (value.target_branch !== undefined &&
       (typeof value.target_branch !== "string" || role === undefined)) ||
-    ((role === "development" || role === "beta") && value.pr_number === 0) ||
+    (role === "beta" && value.pr_number === 0) ||
     typeof value.repository !== "string" ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repository) ||
     typeof value.head_sha !== "string" ||
@@ -87,7 +86,6 @@ export function isCurrentFollowUpTarget(
   return (
     getJsonString(target, "state") === "open" &&
     isGovernedPullDirection(target, targetBranch) &&
-    (role !== "development" || legacyDevIntakeWake(target, request.repository)) &&
     (role !== "beta" || legacyNextGovernanceWake(target, request.repository)) &&
     isJsonRecord(target.head) &&
     getJsonString(target.head, "sha") === request.head_sha

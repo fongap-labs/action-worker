@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { gateContextsForRole, loadGateContract } from "../scripts/governance-gate-contract.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import {
   isUnfinished,
   latestGovernanceStatus,
   targetRunId,
   unfinishedGateContexts,
 } from "../scripts/resolve-unfinished-governance.ts";
-import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const control = "fongap-labs/action-worker";
 const repository = "fongap/example";
@@ -17,7 +16,6 @@ const sha = "a".repeat(40);
 const ownRun = "https://github.com/fongap-labs/action-worker/actions/runs/40331028617";
 const gateContract = loadGateContract();
 const stableContexts = gateContextsForRole(gateContract, "stable");
-const developmentContexts = gateContextsForRole(gateContract, "development");
 
 test("the newest PR Governance status decides, and other contexts are ignored", () => {
   const combined = {
@@ -52,34 +50,6 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
     { state: "pending", target: "b" }
   );
   assert.equal(latestGovernanceStatus({ statuses: [] }, repository, sha, stableContexts.pr_governance), null);
-});
-
-test("dev cleanup also fails an unfinished final merge-validation status", () => {
-  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("development")), [
-    developmentContexts.pr_governance,
-    developmentContexts.merge_validation,
-  ]);
-  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("stable")), [
-    stableContexts.pr_governance,
-  ]);
-  const pending = attestFixtureStatuses(
-    {
-      statuses: [
-        {
-          context: developmentContexts.merge_validation,
-          state: "pending",
-          created_at: "2026-10-26T13:29:28Z",
-          target_url: ownRun,
-        },
-      ],
-    },
-    repository,
-    sha
-  );
-  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, developmentContexts.merge_validation), {
-    state: "pending",
-    target: ownRun,
-  });
 });
 test("a status points at a run only when that run is in the control repository", () => {
   assert.equal(

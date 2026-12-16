@@ -114,7 +114,7 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
   const validate = await workflow("validate-ci.yml");
   assert.equal(
     validate.concurrency?.group,
-    "validate-ci-${{ inputs.dev_merge_sha || (github.event_name == 'pull_request' && github.ref || github.sha) }}"
+    "validate-ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}"
   );
   assert.equal(
     validate.concurrency?.["cancel-in-progress"],
@@ -407,23 +407,21 @@ test("automatic control PR merge atomically pins the validated head SHA", async 
   assert.match(merge.run, /Base advanced during the merge attempt/);
 });
 
-test("dev merge validation is finalized only after read-only admission", async () => {
+test("retired development merge path is absent and the merge gate publishes after checks", async () => {
   const dispatch = await workflow("handle-pr-dispatch.yml");
   const steps = dispatch.jobs.govern?.steps ?? [];
-  const admissionIndex = steps.findIndex(
-    (step) => step.name === "Verify dev merge admission without write access"
+  assert.equal(
+    steps.some((step) => step.name === "Verify dev merge admission without write access"),
+    false
   );
+  assert.equal(dispatch.jobs["dev-merge"], undefined);
   const finalGateIndex = steps.findIndex((step) => step.name === "Finalize central merge gate");
-  assert.ok(admissionIndex >= 0, "read-only dev admission must exist");
-  assert.ok(
-    finalGateIndex > admissionIndex,
-    "the required merge status must be published after admission"
-  );
+  assert.ok(finalGateIndex >= 0);
   const finalGate = steps[finalGateIndex];
   assert.match(String(finalGate?.if), /always\(\)/);
-  assert.match(String(finalGate?.env?.STATE), /steps\.dev_admission\.outputs\.admitted == 'true'/);
+  assert.doesNotMatch(String(finalGate?.env?.STATE), /dev_admission/);
 });
-test("legacy dev notifications wake intake without entering main governance", async () => {
+test("legacy next notifications route only to next governance", async () => {
   const dispatch = await workflow("handle-pr-dispatch.yml");
   const route = dispatch.jobs["route-legacy"];
   assert.ok(route);
@@ -432,11 +430,15 @@ test("legacy dev notifications wake intake without entering main governance", as
     /target_branch == null && github.event.client_payload.head_sha == null/
   );
   assert.equal(dispatch.jobs.govern?.needs, "route-legacy");
-  assert.match(dispatch.jobs.govern?.if ?? "", /wake_dev == 'false'/);
+  assert.match(dispatch.jobs.govern?.if ?? "", /wake_next == 'false'/);
   assert.match(dispatch.jobs["resolve-unfinished"]?.if ?? "", /result == 'failure'/);
-  const wake = route.steps?.find((step) => step.name === "Wake central intake for development PR");
-  assert.match(wake?.run ?? "", /event_type:"run-intake"/);
-  assert.doesNotMatch(wake?.run ?? "", /run-pr-governance|statuses\//);
+  assert.equal(
+    route.steps?.some((step) => (step.name ?? "").includes("development")),
+    false
+  );
+  const wake = route.steps?.find((step) => step.name === "Wake central governance for next PR");
+  assert.match(wake?.run ?? "", /run-pr-governance/);
+  assert.doesNotMatch(wake?.run ?? "", /event_type:"run-intake"/);
 });
 
 test("production workflows install a trusted engine before engine-dependent scripts", async () => {
@@ -444,8 +446,6 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["deploy-source-script.yml", "prepare", "Validate deploy source"],
     ["release-app.yml", "prepare", "Validate release build request"],
     ["handle-pr-dispatch.yml", "auto-merge", "Automatically merge CI-green PR"],
-    ["handle-pr-dispatch.yml", "dev-merge", "Execute admitted development merge"],
-    ["authorize-branch-transfer.yml", "transfer-execute", "Execute verified immutable transfer"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",

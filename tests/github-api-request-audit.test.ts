@@ -144,8 +144,6 @@ test("all intake scan and preflight steps publish opt-in per-process GitHub API 
     "pull-requests": "intake-open-prs.ts",
     "main-ci": "intake-main-ci.ts",
     "main-writes": "audit-main-writes.ts",
-    "dev-writes": "audit-dev-writes.ts",
-    "dev-merge-audit": "audit-dev-writes.ts",
     "skill-admissions": "skill-proposal-reconcile.ts",
     "task-sources": "intake-task-sources.ts",
     "task-schedules": "dispatch-scheduled-tasks.ts",

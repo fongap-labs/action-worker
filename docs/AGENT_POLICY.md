@@ -16,11 +16,10 @@
 | 角色 | 用途 |
 |---|---|
 | stable | 正式发布基线 |
-| development | 日常开发，可晋升至 stable |
-| beta | 与 development 同级，只能独立发布 Beta |
+| beta | 独立发布 Beta，不得合并至 stable |
 | legacy | 历史冻结基线 |
 
-开发和 Beta 分支均可不存在。不得因中央策略而强制创建它们；Beta 不得合并至 stable。
+Beta 分支可不存在。不得因中央策略而强制创建它；Beta 不得合并至 stable。
 
 ## 仓库规则
 

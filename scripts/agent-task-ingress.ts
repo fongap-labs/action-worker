@@ -3,7 +3,7 @@ import {
   branchNameForRole,
   branchRoleOf,
   readBranchPolicy,
-  resolveOrdinaryDevelopmentBranch,
+  resolveOrdinaryTargetBranch,
 } from "./branch-publication-policy.ts";
 import { GithubHttpError, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
@@ -170,13 +170,13 @@ export async function resolveTrustedTaskSource(
   ) {
     throw new CliError("Target repository is not an active main-branch project.", 77);
   }
-  const target = await resolveOrdinaryDevelopmentBranch(
+  const target = await resolveOrdinaryTargetBranch(
     (path) => fetcher(token, path),
     repository,
     readBranchPolicy()
   );
-  if (branchRoleOf(target.branch) === "development" && metadata.private !== false) {
-    throw new CliError("Private dev task execution is not yet admitted.", 77);
+  if (metadata.private !== false && branchRoleOf(target.branch) === undefined) {
+    throw new CliError("Private task execution requires an admitted branch.", 77);
   }
   return { branch: target.branch, sha: target.sha };
 }
@@ -187,7 +187,7 @@ export function agentDispatchPayload(
 ): Record<string, unknown> {
   if (
     !SHA.test(source.sha) ||
-    (branchRoleOf(source.branch) !== "stable" && branchRoleOf(source.branch) !== "development")
+    branchRoleOf(source.branch) !== "stable"
   ) {
     throw new CliError("Invalid trusted source identity.", 64);
   }

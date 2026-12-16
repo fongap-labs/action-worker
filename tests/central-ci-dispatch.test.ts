@@ -58,10 +58,7 @@ test("fast source screening and security gates must pass before platform CI star
     security,
     /AW_SHARED_CHANGE_SET_OUTPUT: \$\{\{ runner\.temp \}\}\/action-worker-change-set\.json/
   );
-  assert.match(
-    security,
-    /FORCE_FULL_VALIDATION: \$\{\{ needs\.prepare\.outputs\.controller_dev \}\}/
-  );
+  assert.doesNotMatch(security, /controller_dev/);
   assert.match(security, /central-ci-plan/);
   assert.match(security, /- name: Fast source syntax screen/);
   assert.ok(
@@ -221,8 +218,8 @@ test("a pull request is tested at a pinned merge SHA, not at a mutable merge ref
   assert.match(workflow, /merge_sha: \$\{\{ steps\.merge_ref\.outputs\.merge_sha/);
   assert.equal(
     workflow.split("merge_sha: ${{ needs.prepare.outputs.merge_sha }}").length,
-    4,
-    "Linux, Windows and controller dev receive the same prepared merge commit"
+    3,
+    "Linux and Windows receive the same prepared merge commit"
   );
   assert.match(sandbox, /node aw\/scripts\/verify-ci-checkout\.ts/);
   assert.doesNotMatch(
@@ -327,12 +324,12 @@ test("PR CI reuse and final merge require the current signed snapshot", () => {
   assert.match(merge, /originalStatusDescription\(status\) !== prCiScopeDescription\(scope\)/);
 });
 
-test("private development CI requires native evidence and resumes managed pull requests", () => {
+test("private managed CI requires native evidence and resumes managed pull requests", () => {
   assert.ok(
     workflow.includes('aw-engine" validate-pr-payload "$PAYLOAD" --central-ci')
   );
-  assert.ok(workflow.includes("Require source-owned private development CI"));
-  assert.ok(workflow.includes('test "$NATIVE_PRIVATE" = "true"'));
+  assert.equal(workflow.includes("Require source-owned private development CI"), false);
+  assert.ok(workflow.includes("Require public Beta CI"));
   assert.ok(workflow.includes("CI control revision changed before snapshot pinning"));
   assert.ok(workflow.includes('expected_control_sha="$merge_head_sha"'));
   assert.ok(workflow.includes('expected_control_sha="$merge_base_sha"'));
@@ -355,27 +352,16 @@ test("private development CI requires native evidence and resumes managed pull r
   }
 });
 
-test("controller dev reuses full self CI, without secrets or a second merge writer", () => {
-  const start = workflow.indexOf("  controller-dev-ci:");
-  const end = workflow.indexOf("  linux:", start);
-  const job = workflow.slice(start, end);
-  assert.match(job, /uses: \.\/\.github\/workflows\/validate-ci\.yml/);
-  assert.match(job, /dev_merge_sha: \$\{\{ needs\.prepare\.outputs\.merge_sha \}\}/);
-  assert.doesNotMatch(job, /secrets:|permission-contents: write/);
-  assert.match(workflow, /CONTROLLER_DEV_RESULT:/);
-  const finalize = workflow.slice(
-    workflow.indexOf("  finalize:"),
-    workflow.indexOf("  prepare-failure:")
-  );
-  assert.ok(finalize.includes("CONTROLLER_DEV: ${{ needs.prepare.outputs.controller_dev }}"));
-  assert.match(finalize, /if \[\[ "\$CONTROLLER_DEV" == "true" \]\]/);
-  assert.match(workflow, /LINUX_RESULT="\$CONTROLLER_DEV_RESULT"/);
+test("retired controller dev path is absent while self PR merge keeps the pinned workflow ref", () => {
+  assert.equal(workflow.includes("controller-dev-ci"), false);
+  assert.equal(workflow.includes("controller_dev"), false);
   const self = readFileSync(".github/workflows/validate-ci.yml", "utf8");
-  assert.match(self, /workflow_call:/);
-  assert.ok(self.includes("!inputs.dev_merge_sha && github.event_name == 'pull_request'"));
+  assert.doesNotMatch(self, /dev_merge_sha/);
+  assert.doesNotMatch(self, /workflow_call:/);
+  assert.ok(self.includes("github.event_name == 'pull_request'"));
   assert.ok(self.includes("startsWith(github.workflow_ref"));
   assert.ok(self.includes(".github/workflows/validate-ci.yml@refs/pull/"));
-  assert.match(self, /Require private inventory validation before controller contract changes/);
+  assert.doesNotMatch(self, /Require private inventory validation before controller contract changes/);
 });
 
 

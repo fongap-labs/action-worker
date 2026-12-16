@@ -6,11 +6,9 @@ import {
   resolveTrustedTaskSource,
   validateAgentRequest,
 } from "../scripts/agent-task-ingress.ts";
-import { GithubHttpError } from "../scripts/github-api.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
 
 const actor = { login: "fongap", id: 26006683, type: "User" };
 const authorization = {
@@ -139,7 +137,6 @@ test("task target SHA is resolved from central branch policy, never from caller 
   const received: string[] = [];
   const fakeFetch = async (_token: string, path: string) => {
     received.push(path);
-    if (path.endsWith(`/branches/${developmentBranch}`)) throw new GithubHttpError(404);
     return path.endsWith(`/branches/${stableBranch}`)
       ? { name: stableBranch, commit: { sha, commit: { tree: { sha } } } }
       : { default_branch: stableBranch };
@@ -151,21 +148,11 @@ test("task target SHA is resolved from central branch policy, never from caller 
   assert.deepEqual(received, [
     "repos/fongap-labs/ai-gateway",
     `repos/fongap-labs/ai-gateway/branches/${stableBranch}`,
-    `repos/fongap-labs/ai-gateway/branches/${developmentBranch}`,
   ]);
   await assert.rejects(() =>
     resolveTrustedTaskSource("fongap-labs/ai-gateway", "read-only", async () => ({
       default_branch: "release",
     }))
-  );
-  // Dev is retired organization-wide; a stale dev ref must be rejected instead of admitted.
-  const devFetch = async (token: string, path: string) =>
-    path.endsWith(`/branches/${developmentBranch}`)
-      ? { name: developmentBranch, commit: { sha, commit: { tree: { sha } } } }
-      : fakeFetch(token, path);
-  await assert.rejects(
-    resolveTrustedTaskSource("fongap-labs/ai-gateway", "read-only", devFetch),
-    /Existing development branch is disabled/
   );
   assert.throws(() =>
     agentDispatchPayload(

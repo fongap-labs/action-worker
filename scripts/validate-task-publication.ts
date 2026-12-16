@@ -1,7 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { branchRoleOf, readBranchPolicy, resolveOrdinaryDevelopmentBranch } from "./branch-publication-policy.ts";
+import { branchRoleOf, readBranchPolicy, resolveOrdinaryTargetBranch } from "./branch-publication-policy.ts";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
 import {
   parseRepositoryPolicy,
@@ -100,19 +100,13 @@ async function main(): Promise<void> {
       throw new CliError("Invalid publication target selection.", 64);
     }
     const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
-    const target = await resolveOrdinaryDevelopmentBranch(
+    const target = await resolveOrdinaryTargetBranch(
       (path) => reader.get(path),
       repository,
       readBranchPolicy()
     );
     const role = branchRoleOf(target.branch);
     if (!role) throw new CliError("Task publication target has no managed branch role.", 75);
-    if (role === "development") {
-      const metadata = await reader.get("repos/" + repository);
-      if (!isJsonRecord(metadata) || metadata.private !== false) {
-        throw new CliError("Private development publication is not yet admitted.", 77);
-      }
-    }
     console.log(JSON.stringify({ ...target, role }));
     return;
   }

@@ -507,60 +507,15 @@ test("retired Delta history target no longer grants main write authorization", a
   );
 });
 
-test("managed branch attribution never accepts a merge into the other branch", async () => {
+test("managed branch attribution only accepts the stable branch", async () => {
   const commit = { sha: mainSha, commit: { message: "fix: example (#44)" } };
-  const devPr = { ...goodPr, base: { ref: "dev" } };
-  for (const [target, pr] of [
-    ["main", goodPr],
-    ["dev", devPr],
-  ] as const) {
-    const { reader } = fixture("fix: example (#44)", [pr], pr);
-    assert.deepEqual(await resolveManagedBranchMerge(reader, repository, target, mainSha, commit), {
-      pr_number: 44,
-      pr_head_sha: headSha,
-    });
-    const other = target === "main" ? "dev" : "main";
-    await assert.rejects(
-      resolveManagedBranchMerge(reader, repository, other, mainSha, commit),
-      /not uniquely attributable/
-    );
-  }
-});
-
-test("dev attribution resolves the exact merged PR when associations only include another target branch", async () => {
-  const commit = { sha: mainSha, commit: { message: "fix: example (#44)" } };
-  const devPr = { ...goodPr, base: { ref: "dev" } };
-  const otherTargetPr = {
-    number: 246,
-    merged_at: null,
-    merge_commit_sha: "c".repeat(40),
-    base: { ref: "main" },
-    head: { sha: "d".repeat(40) },
-  };
-  const { reader, requests } = fixture("fix: example (#44)", [otherTargetPr], devPr);
-  assert.deepEqual(await resolveManagedBranchMerge(reader, repository, "dev", mainSha, commit), {
+  const { reader } = fixture("fix: example (#44)", [goodPr], goodPr);
+  assert.deepEqual(await resolveManagedBranchMerge(reader, repository, "main", mainSha, commit), {
     pr_number: 44,
     pr_head_sha: headSha,
   });
-  assert.equal(requests.filter((path) => path.endsWith("/pulls/44")).length, 1);
-});
-
-test("dev attribution rejects a main fallback and ambiguous dev merges", async () => {
-  const commit = { sha: mainSha, commit: { message: "fix: example (#44)" } };
-  const devPr = { ...goodPr, base: { ref: "dev" } };
-  const fallback = fixture("fix: example (#44)", [], goodPr);
   await assert.rejects(
-    resolveManagedBranchMerge(fallback.reader, repository, "dev", mainSha, commit),
-    /not uniquely attributable/
-  );
-  const ambiguous = fixture("fix: example (#44)", [devPr, devPr]);
-  await assert.rejects(
-    resolveManagedBranchMerge(ambiguous.reader, repository, "dev", mainSha, commit),
-    /not uniquely attributable/
-  );
-  const valid = fixture("fix: example (#44)", [], devPr);
-  assert.deepEqual(
-    await resolveManagedBranchMerge(valid.reader, repository, "dev", mainSha, commit),
-    { pr_number: 44, pr_head_sha: headSha }
+    resolveManagedBranchMerge(reader, repository, "next", mainSha, commit),
+    /Invalid managed branch merge attribution input/
   );
 });

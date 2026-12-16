@@ -1,17 +1,13 @@
 import { readFileSync } from "node:fs";
 import {
-  assertOrdinaryDevelopmentTarget,
+  assertOrdinaryTarget,
   branchNameForRole,
   branchRoleOf,
-  devMergeQueueRule,
-  isDevEnabled,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
 import { hasVerifiedCiEvidence, trustedControlRunId } from "./ci-evidence.ts";
 import {
-  devGovernanceReceipt,
   mergeGroupRunIdentity,
-  type PrCiScope,
   prCiScopeDescription,
   readCurrentPrCiScope,
   verifyMergeGroupRun,
@@ -22,8 +18,6 @@ import {
   resolveDependencyRepairFacts,
   selectDependencyRepair,
 } from "./dependency-repair.ts";
-import { devMergePolicyEnabled } from "./dev-merge-execution.ts";
-import { hasVerifiedDevWriteGuard } from "./dev-write-guard.ts";
 import {
   getGithubJsonIfExists,
   getJsonArray,
@@ -36,12 +30,9 @@ import { gateContextsForBranch, loadGateContract } from "./governance-gate-contr
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { postMergeQueueDispatch, scanMergeQueues } from "./intake-merge-queues.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
-import { findActiveIncidents } from "./main-write-incidents.ts";
-import { managedBranchWriteContext } from "./managed-branch-provenance.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import {
-  hasAdmittedPrivateDevCi,
   isApprovedPrivateCiCallerBootstrapPull,
 } from "./private-ci-evidence.ts";
 import { cacheImmutablePrivateEvidence } from "./private-ci-wait.ts";
@@ -50,7 +41,6 @@ import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
-  latestAttestedStatus,
   originalStatusDescription,
 } from "./status-attestation.ts";
 
@@ -513,142 +503,6 @@ async function repairState(
   return "dispatch";
 }
 
-/** Retry a failed dispatch or incomplete operational merge only after a different trusted control revision. */
-export async function shouldRetryDevOperation(
-  reader: GithubGet,
-  controlRepository: string,
-  runId: number,
-  run: unknown,
-  operation: "merge" | "dispatch" = "merge"
-): Promise<boolean> {
-  if (
-    !isJsonRecord(run) ||
-    run.id !== runId ||
-    getJsonString(run.repository, "full_name") !== controlRepository ||
-    run.head_branch !== branchNameForRole("stable") ||
-    run.path !== ".github/workflows/handle-pr-dispatch.yml" ||
-    run.status !== "completed" ||
-    !shaPattern.test(getJsonString(run, "head_sha"))
-  ) {
-    return false;
-  }
-  if (operation === "dispatch" && run.conclusion !== "failure") return false;
-  const current = await reader.get(
-    `repos/${controlRepository}/branches/${branchNameForRole("stable")}`
-  );
-  const head = isJsonRecord(current) ? getJsonString(current.commit, "sha") : "";
-  if (!shaPattern.test(head) || head === run.head_sha) return false;
-  const jobs = await reader.get(
-    `repos/${controlRepository}/actions/runs/${runId}/jobs?per_page=100`
-  );
-  return (
-    isJsonRecord(jobs) &&
-    Array.isArray(jobs.jobs) &&
-    jobs.jobs.some((job) => {
-      if (!isJsonRecord(job) || job.status !== "completed") return false;
-      if (operation === "dispatch") {
-        return (
-          job.name === "PR Governance" &&
-          job.conclusion === "failure" &&
-          Array.isArray(job.steps) &&
-          job.steps.some(
-            (step) =>
-              isJsonRecord(step) &&
-              step.name === "Dispatch centralized CI" &&
-              step.status === "completed" &&
-              step.conclusion === "failure"
-          )
-        );
-      }
-      return (
-        job.name === "Development squash merge (operational)" &&
-        ["skipped", "failure", "cancelled"].includes(getJsonString(job, "conclusion"))
-      );
-    })
-  );
-}
-
-/** New trusted base or repaired control revision can wake a green unmerged dev PR once. */
-export async function shouldResumeDevMerge(
-  reader: GithubGet,
-  rulesetPolicy: unknown,
-  scope: PrCiScope,
-  controlRepository: string,
-  governance: Pick<StatusFact, "run_id" | "updated_at">,
-  isPrivate = false,
-  repositoryPolicy?: unknown
-): Promise<boolean> {
-  if (
-    branchRoleOf(scope.targetBranch) !== "development" ||
-    !rulesetPolicy ||
-    !devMergePolicyEnabled(rulesetPolicy, scope.repository, controlRepository, repositoryPolicy)
-  ) {
-    return false;
-  }
-  const prior = Date.parse(governance.updated_at);
-  if (!Number.isFinite(prior)) return false;
-  const prefix = `repos/${scope.repository}`;
-  const statuses = await reader.get(`${prefix}/commits/${scope.baseSha}/status`);
-  const guard = latestAttestedStatus(statuses, {
-    repository: scope.repository,
-    sha: scope.baseSha,
-    context: managedBranchWriteContext(branchNameForRole("development")),
-  });
-  const guardAt = Date.parse(getJsonString(guard, "created_at"));
-  if (guard?.state !== "success" || !Number.isFinite(guardAt)) return false;
-  if (
-    !(await hasVerifiedDevWriteGuard(
-      reader,
-      scope.repository,
-      scope.baseSha,
-      statuses,
-      controlRepository
-    )) ||
-    (await findActiveIncidents(reader, scope.repository, branchNameForRole("development"))).length > 0
-  ) {
-    return false;
-  }
-  const run = await reader.get(`repos/${controlRepository}/actions/runs/${governance.run_id}`);
-  if (getJsonString(run, "status") !== "completed") return false;
-  // A new governance receipt consumes either wake-up reason; do not loop on the same revision.
-  if (
-    guardAt <= prior &&
-    !(await shouldRetryDevOperation(reader, controlRepository, governance.run_id, run))
-  ) {
-    return false;
-  }
-  // Wait for repository settings to apply the enrolled policy. The merge executor
-  // still performs its own privileged live protection and signed admission checks.
-  if (isPrivate) return true; // The merge executor verifies the exact live platform restriction.
-  const rules = await reader.get(`${prefix}/rules/branches/${branchNameForRole("development")}`);
-  if (!Array.isArray(rules)) return false;
-  const live = rules.filter(isJsonRecord);
-  if (live.some((rule) => rule.type === "update")) return false;
-  const queue = devMergeQueueRule(rulesetPolicy, scope.repository, repositoryPolicy);
-  if (queue && !live.some((rule) => isJsonRecord(rule) && rule.type === "merge_queue")) {
-    return false;
-  }
-  return (
-    live.some((rule) => rule.type === "pull_request") &&
-    live.some(
-      (rule) =>
-        rule.type === "required_status_checks" &&
-        isJsonRecord(rule.parameters) &&
-        rule.parameters.strict_required_status_checks_policy === (queue === undefined) &&
-        Array.isArray(rule.parameters.required_status_checks) &&
-        rule.parameters.required_status_checks.some(
-          (check) =>
-            isJsonRecord(check) &&
-            check.context === gateContextsForBranch(
-              loadGateContract(),
-              branchNameForRole("development")
-            ).merge_validation &&
-            check.integration_id === 5609149
-        )
-    )
-  );
-}
-
 export async function scanOpenPullRequests(
   policyValue: unknown,
   reader: GithubGet,
@@ -680,15 +534,13 @@ export async function scanOpenPullRequests(
 
   for (const repository of repositories) {
     const stableBranch = branchNameForRole("stable");
-    const developmentBranch = branchNameForRole("development");
     const betaBranch = branchNameForRole("beta");
     const stableContexts = gateContextsForBranch(loadGateContract(), stableBranch);
-    const developmentContexts = gateContextsForBranch(loadGateContract(), developmentBranch);
     const betaContexts = gateContextsForBranch(loadGateContract(), betaBranch);
     const pulls = (await openPullRequests(reader, repository)).filter((pull) => {
       if (repository !== controlRepository) return true;
-      const role = branchRoleOf(getJsonString(pull.pull.base, "ref"));
-      return role === "development" || role === "beta";
+      // The control repository governs its own stable pull requests in self CI.
+      return branchRoleOf(getJsonString(pull.pull.base, "ref")) === "beta";
     });
     result.open_pull_requests += pulls.length;
     for (const pull of pulls) {
@@ -780,131 +632,6 @@ export async function scanOpenPullRequests(
         }
         continue;
       }
-      if (
-        baseRef === developmentBranch &&
-        isDevEnabled(rulesetPolicy ?? readBranchPolicy(), repository, policyValue) &&
-        headRef !== "" &&
-        !isReservedMergeSourceRef(headRef) &&
-        isJsonRecord(baseRepo) &&
-        typeof baseRepo.private === "boolean" &&
-        baseRepo.full_name === repository &&
-        getJsonString(headRepo, "full_name") === repository &&
-        evaluatePrTrust(pull.pull, [], pull.headSha).trusted
-      ) {
-        if (
-          baseRepo.private === true &&
-          !(await hasAdmittedPrivateDevCi(
-            admissionReader,
-            repository,
-            pull.number,
-            getJsonString(pull.pull.base, "sha"),
-            pull.headSha
-          ))
-        ) {
-          result.blocked_unauthorized += 1;
-          continue;
-        }
-        const statuses = statusMap(
-          await reader.get(`repos/${repository}/commits/${pull.headSha}/status`),
-          controlRepository,
-          repository,
-          pull.headSha
-        );
-        const dispatchDecision = await needsDispatch(
-          statuses,
-          reader,
-          controlRepository,
-          getJsonString(pull.pull, "title"),
-          developmentBranch,
-          currentControlSha
-        );
-        let action = dispatchDecision.action;
-        const governance = statuses.get(developmentContexts.pr_governance);
-        const evidence = statuses.get(developmentContexts.ci_evidence);
-        const gate = statuses.get(developmentContexts.merge_validation);
-        if (
-          action === "processed" &&
-          governance?.state === "success" &&
-          evidence?.state === "success" &&
-          gate?.state === "success"
-        ) {
-          const scope = await readCurrentPrCiScope(
-            reader,
-            repository,
-            pull.number,
-            pull.headSha,
-            developmentBranch
-          );
-          if (scope) {
-            const expected = devGovernanceReceipt(
-              scope,
-              prTitleFingerprint(getJsonString(pull.pull, "title").replace(/[\r\n]/g, " "))
-            );
-            if (
-              governance.description !== expected ||
-              gate.description !== expected ||
-              gate.run_id !== governance.run_id ||
-              evidence.description !== prCiScopeDescription(scope)
-            ) {
-              action = "dispatch";
-            } else if (
-              pull.pull.draft === false &&
-              (await shouldResumeDevMerge(
-                reader,
-                rulesetPolicy,
-                scope,
-                controlRepository,
-                governance,
-                baseRepo.private === true,
-                policyValue
-              ))
-            ) {
-              action = "dispatch";
-            }
-          }
-        }
-        if (
-          action !== "in-flight" &&
-          !dispatchDecision.isStaleControlFailure &&
-          governance?.state === "failure"
-        ) {
-          action = "processed";
-          if (gate?.state === "failure" && gate.run_id === governance.run_id) {
-            const run = await reader.get(
-              `repos/${controlRepository}/actions/runs/${governance.run_id}`
-            );
-            if (
-              await shouldRetryDevOperation(
-                reader,
-                controlRepository,
-                governance.run_id,
-                run,
-                "dispatch"
-              )
-            ) {
-              action = "dispatch";
-            }
-          }
-        }
-        if (action === "in-flight") {
-          result.in_flight += 1;
-        } else if (action === "processed") {
-          result.already_processed += 1;
-        } else if (
-          await reserveOrBlock(
-            reserve,
-            result,
-            repository,
-            pull.headSha,
-            developmentContexts.pr_governance,
-            "Development PR governance queued by central intake"
-          )
-        ) {
-          await dispatch(repository, pull.number, pull.headSha, developmentBranch);
-          result.dispatched += 1;
-        }
-        continue;
-      }
       if (isReservedMergeSourceRef(headRef) || (baseRef !== "" && baseRef !== stableBranch)) {
         result.blocked_unauthorized += 1;
         console.warn(
@@ -925,7 +652,7 @@ export async function scanOpenPullRequests(
         }
         if (!callerBootstrap) {
           try {
-            await assertOrdinaryDevelopmentTarget(
+            await assertOrdinaryTarget(
               (path) => reader.get(path),
               repository,
               stableBranch,
@@ -1226,12 +953,11 @@ async function main(): Promise<void> {
     branchPolicy,
     process.env.GITHUB_SHA ?? "",
     async (repository, pulls) => {
-      if (!isDevEnabled(branchPolicy, repository, policy))
-        try {
-          await observeMergeGroups(reader, repository, pulls, controlRepository, approvedBridge);
-        } catch {
-          console.warn("::warning::Merge group observation unavailable; existing gates unchanged.");
-        }
+      try {
+        await observeMergeGroups(reader, repository, pulls, controlRepository, approvedBridge);
+      } catch {
+        console.warn("::warning::Merge group observation unavailable; existing gates unchanged.");
+      }
     }
   );
 

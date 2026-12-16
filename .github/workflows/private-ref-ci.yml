@@ -96,7 +96,7 @@ jobs:
           if [ "$role" = "unmanaged" ]; then
             echo "::notice::Private branch CI does not run for unmanaged branch $TARGET_BRANCH."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-          elif [[ "$role" =~ ^(stable|development|beta)$ ]]; then
+          elif [[ "$role" =~ ^(stable|beta)$ ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::error::Managed branch role resolution returned an invalid role." >&2

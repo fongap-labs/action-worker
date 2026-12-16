@@ -24,13 +24,13 @@
         "repository": "fongap-labs/delta",
         "agent_domain": "coding",
         "operation": "task",
-        "target_branch": "{{development}}"
+        "target_branch": "{{beta}}"
       },
       "ok": true,
       "result": {
         "agent_domain": "coding",
         "operation": "task",
-        "target_branch": "{{development}}"
+        "target_branch": "{{beta}}"
       }
     },
     {
@@ -142,10 +142,10 @@
         "project": "delta",
         "bootstrap_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "repository": "fongap-labs/delta",
-        "target_branch": "{{beta}}"
+        "target_branch": "dev"
       },
       "ok": false,
-      "message": "::error::Task target_branch must use the stable or development role.",
+      "message": "::error::Task target_branch must use the stable or beta role.",
       "exitCode": 64
     },
     {

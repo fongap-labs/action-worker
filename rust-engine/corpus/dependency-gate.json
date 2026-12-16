@@ -312,13 +312,6 @@
       "status": "range-review"
     },
     {
-      "repository": "fongap-labs/delta",
-      "branch": "dev",
-      "key": "npm:typescript",
-      "version": "^6.0.3",
-      "status": "excepted"
-    },
-    {
       "repository": "fongap-labs/action-worker",
       "branch": "main",
       "key": "runtime:node",
@@ -496,20 +489,20 @@
       }
     },
     {
-      "label": "dev-exception",
+      "label": "beta-exception",
       "policy": "test",
       "repository": "fongap-labs/example",
-      "branch": "dev",
+      "branch": "next",
       "today": "2026-11-27",
       "before": {},
       "after": {
         "package.json": {
-          "sha": "{\"engines\":{\"node\":\"22.0.0\"}}",
+          "sha": "{\"engines\":{\"node\":\"20.0.0\"}}",
           "size": 29
         }
       },
       "blobs": {
-        "{\"engines\":{\"node\":\"22.0.0\"}}": "{\"engines\":{\"node\":\"22.0.0\"}}"
+        "{\"engines\":{\"node\":\"20.0.0\"}}": "{\"engines\":{\"node\":\"20.0.0\"}}"
       },
       "ok": {
         "changed": 1,

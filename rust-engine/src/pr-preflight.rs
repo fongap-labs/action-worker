@@ -145,7 +145,7 @@ pub const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
 fn is_managed_branch(branch: &str, branch_policy: &Value) -> bool {
     branch_names(branch_policy)
-        .map(|names| matches!(names.role_of(branch), Some("stable" | "development")))
+        .map(|names| matches!(names.role_of(branch), Some("stable" | "beta")))
         .unwrap_or(false)
 }
 
@@ -319,7 +319,7 @@ mod tests {
     const PR: u64 = 21;
 
     fn policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({"branch_roles": {"stable": "main", "beta": "next"}})
     }
 
     fn pull(overrides: Value) -> Value {
@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn managed_branch_heads_cannot_enter_ordinary_preflight() {
-        for reference in ["main", "dev"] {
+        for reference in ["main", "next"] {
             for state in ["clean", "behind"] {
                 let candidate = pull(json!({
                     "head": {"sha": HEAD, "ref": reference, "repo": {"full_name": REPOSITORY}},
@@ -411,17 +411,8 @@ mod tests {
     }
 
     #[test]
-    fn dev_and_beta_behind_prs_proceed_to_merge_queue_ci() {
-        let candidate = pull(json!({
-            "base": {"sha": BASE, "ref": "dev", "repo": {"full_name": REPOSITORY}},
-            "head": {"sha": HEAD, "ref": "feat/example", "repo": {"full_name": REPOSITORY}}
-        }));
-        assert_eq!(
-            classify_pr_mergeability(&candidate, REPOSITORY, PR, HEAD, BASE, "dev", &policy())
-                .unwrap(),
-            MergePreflightResult::Ready
-        );
-        for branch in ["dev", "next"] {
+    fn beta_behind_prs_proceed_to_merge_queue_ci() {
+        for branch in ["next"] {
             let behind = pull(json!({
                 "mergeable_state": "behind",
                 "base": {"sha": BASE, "ref": branch, "repo": {"full_name": REPOSITORY}},
@@ -467,16 +458,16 @@ mod tests {
         let policy = policy();
         let repository = "fongap-labs/example";
         let staged = json!({
-            "base": {"ref": "main", "repo": {"full_name": repository}},
-            "head": {"ref": "aw-transfer/dev/12/1", "repo": {"full_name": repository}}
+            "base": {"ref": "next", "repo": {"full_name": repository}},
+            "head": {"ref": "aw-transfer/main/12/1", "repo": {"full_name": repository}}
         });
         assert!(is_staged_transfer_direction(&staged, repository, &policy));
         let mut wrong_source = staged.clone();
         wrong_source["head"]["ref"] = json!("aw-transfer/next/12/1");
         assert!(!is_staged_transfer_direction(&wrong_source, repository, &policy));
         let mut same = staged.clone();
-        same["base"]["ref"] = json!("dev");
-        same["head"]["ref"] = json!("dev");
+        same["base"]["ref"] = json!("main");
+        same["head"]["ref"] = json!("main");
         assert!(!is_staged_transfer_direction(&same, repository, &policy));
         let mut fork = staged;
         fork["head"]["repo"]["full_name"] = json!("outside/fork");
@@ -524,21 +515,21 @@ mod tests {
     #[test]
     fn unadmitted_directions_cannot_select_control() {
         for overrides in [
-            json!({"base": {"ref": "dev", "sha": "b".repeat(40)}}),
-            json!({"head": {"sha": HEAD, "ref": "dev"}}),
+            json!({"base": {"ref": "next", "sha": "b".repeat(40)}}),
+            json!({"head": {"sha": HEAD, "ref": "next"}}),
             json!({"head": {"sha": HEAD, "ref": "main"}}),
         ] {
             assert!(control(&control_pull(overrides), &[], "main").is_err());
         }
-        let dev = control_pull(json!({"base": {"ref": "dev", "sha": "b".repeat(40)}}));
-        assert_eq!(control(&dev, &[], "dev").unwrap().control_ref, "b".repeat(40));
+        let next = control_pull(json!({"base": {"ref": "next", "sha": "b".repeat(40)}}));
+        assert_eq!(control(&next, &[], "next").unwrap().control_ref, "b".repeat(40));
         for overrides in [
             json!({"base": {"ref": "main", "sha": "b".repeat(40)}}),
-            json!({"base": {"ref": "dev", "sha": "b".repeat(40)}, "head": {"sha": HEAD, "ref": "main"}}),
-            json!({"base": {"ref": "dev", "sha": "b".repeat(40)}, "head": {"sha": HEAD, "ref": "dev"}}),
-            json!({"base": {"ref": "dev", "sha": "b".repeat(40)}, "head": {"sha": HEAD, "ref": "x", "repo": {"full_name": "outside/fork"}}}),
+            json!({"base": {"ref": "next", "sha": "b".repeat(40)}, "head": {"sha": HEAD, "ref": "main"}}),
+            json!({"base": {"ref": "next", "sha": "b".repeat(40)}, "head": {"sha": HEAD, "ref": "next"}}),
+            json!({"base": {"ref": "next", "sha": "b".repeat(40)}, "head": {"sha": HEAD, "ref": "x", "repo": {"full_name": "outside/fork"}}}),
         ] {
-            assert!(control(&control_pull(overrides), &[], "dev").is_err());
+            assert!(control(&control_pull(overrides), &[], "next").is_err());
         }
     }
 

@@ -13,10 +13,6 @@ use aw_engine::branch_name_for_role;
 fn dispatch_payload_enforces_the_central_role_policy() {
     let raw = include_str!("../corpus/dispatch-payload.json")
         .replace("{{stable}}", &branch_name_for_role("stable").expect("stable role"))
-        .replace(
-            "{{development}}",
-            &branch_name_for_role("development").expect("development role"),
-        )
         .replace("{{beta}}", &branch_name_for_role("beta").expect("beta role"));
     let corpus: Value = serde_json::from_str(&raw).expect("corpus must be valid JSON");
 
@@ -39,7 +35,7 @@ fn dispatch_payload_enforces_the_central_role_policy() {
     }
 
     let stable = branch_name_for_role("stable").expect("stable role");
-    let development = branch_name_for_role("development").expect("development role");
+    let beta = branch_name_for_role("beta").expect("beta role");
     let stable_group = task_concurrency_group("fongap-labs/delta", "delta", &stable)
         .expect("valid stable identity");
     assert_eq!(
@@ -49,8 +45,7 @@ fn dispatch_payload_enforces_the_central_role_policy() {
     );
     assert_ne!(
         stable_group,
-        task_concurrency_group("fongap-labs/delta", "delta", &development)
-            .expect("valid development identity")
+        task_concurrency_group("fongap-labs/delta", "delta", &beta).expect("valid beta identity")
     );
 
     for case in corpus["modes"].as_array().expect("modes") {

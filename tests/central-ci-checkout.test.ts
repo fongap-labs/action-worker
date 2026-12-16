@@ -70,7 +70,7 @@ test("Central CI untrusted test sandboxes retain isolated checkout only", async 
   assert.equal(workflow.jobs.windows.secrets.app_private_key, expected);
 });
 
-test("controller dev dependency drift gate runs trusted main policy before candidate code", async () => {
+test("dependency drift gate uses trusted main policy without a controller dev path", async () => {
   const source = await readFile(".github/workflows/validate-ci.yml", "utf8");
   const workflow = parse(source) as { jobs: { static: { steps: Step[] } } };
   const steps = workflow.jobs.static.steps;
@@ -79,32 +79,17 @@ test("controller dev dependency drift gate runs trusted main policy before candi
     assert.ok(step, name);
     return step;
   };
-  const checkout = find("Checkout trusted dev runtime policy");
-  const gate = find("Enforce trusted dev dependency version drift gate");
-  const cleanup = find("Remove trusted dev runtime checkout");
+  assert.equal(
+    steps.some((step) => step.name === "Checkout trusted dev runtime policy"),
+    false
+  );
+  assert.equal(
+    steps.some((step) => step.name === "Enforce trusted dev dependency version drift gate"),
+    false
+  );
   const install = find("Install TypeScript toolchain");
   const mainGate = find("Enforce central dependency version drift gate");
-  assert.equal(checkout.if, "inputs.dev_merge_sha != ''");
-  assert.equal(checkout.with?.ref, "${{ github.sha }}");
-  assert.equal(checkout.with?.path, "runtime-control");
-  assert.equal(checkout.with?.["persist-credentials"], false);
-  assert.equal(gate.if, checkout.if);
-  assert.equal(gate["working-directory"], "runtime-control");
-  assert.deepEqual(gate.env, {
-    BASE_SHA: "${{ inputs.dev_base_sha }}",
-    MERGE_SHA: "${{ inputs.dev_merge_sha }}",
-    DEVELOPMENT_BRANCH: "${{ needs.change-governance.outputs.development_branch }}",
-  });
-  assert.match(
-    gate.run ?? "",
-    /aw-engine" validate-dependency-drift local "\$GITHUB_REPOSITORY" "\$DEVELOPMENT_BRANCH" "\$BASE_SHA" "\$MERGE_SHA" "\$GITHUB_WORKSPACE"/
-  );
-  assert.equal(cleanup.if, checkout.if);
-  assert.equal(cleanup.run, "rm -rf runtime-control");
-  const order = [checkout, gate, cleanup, install, mainGate].map((step) => steps.indexOf(step));
-  assert.deepEqual(
-    order,
-    [...order].sort((left, right) => left - right)
-  );
-  assert.equal(mainGate.if, "github.event_name == 'pull_request' && inputs.dev_merge_sha == ''");
+  assert.ok(steps.indexOf(install) < steps.indexOf(mainGate));
+  assert.equal(mainGate.if, "github.event_name == 'pull_request'");
+  assert.equal(source.includes("dev_merge_sha"), false);
 });

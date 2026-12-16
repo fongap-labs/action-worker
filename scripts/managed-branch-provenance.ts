@@ -5,10 +5,9 @@ import { CliError } from "./runtime-command.ts";
 
 export type ManagedBranch = string;
 
-export function managedBranchLabel(branch: ManagedBranch): "Main" | "Dev" {
+export function managedBranchLabel(branch: ManagedBranch): "Main" {
   const role = branchRoleOf(branch);
   if (role === "stable") return "Main";
-  if (role === "development") return "Dev";
   throw new CliError("Invalid managed branch.", 65);
 }
 
@@ -51,7 +50,7 @@ export async function resolveManagedBranchMerge(
 ): Promise<{ pr_number: number; pr_head_sha: string; managed_source?: ManagedBranch }> {
   if (
     !repositoryPattern.test(repository) ||
-    (branchRoleOf(targetBranch) !== "stable" && branchRoleOf(targetBranch) !== "development") ||
+    branchRoleOf(targetBranch) !== "stable" ||
     !shaPattern.test(writeSha) ||
     getJsonString(commit, "sha") !== writeSha
   ) {
@@ -118,7 +117,7 @@ export async function resolveManagedBranchMerge(
   const source = isJsonRecord(pr) ? getJsonString(pr.head, "ref") : "";
   const sourceRole = branchRoleOf(source);
   const managedSource =
-    sourceRole === "stable" || sourceRole === "development" ? source : stagedTransferSource(source);
+    sourceRole === "stable" ? source : stagedTransferSource(source);
   if (isReservedMergeSourceRef(source) && !managedSource) {
     throw new CliError(
       "Invalid reserved transfer source; ordinary write attribution is forbidden.",

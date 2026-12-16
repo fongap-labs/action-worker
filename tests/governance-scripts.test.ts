@@ -119,29 +119,16 @@ test("main branch ruleset requires fongap-bot to publish the merge gate", async 
   ]);
 });
 
-test("development remains locked while beta receives an independent signed PR gate", async () => {
+test("beta receives an independent signed PR gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
-  const developmentBranch = branchNameForRole("development", value);
   const betaBranch = branchNameForRole("beta", value);
   const rulesets = rulesetPayloads(value);
-  const dev = rulesets.find((ruleset) => ruleset.name === "Protect Development Branch");
-  assert.ok(dev);
-  assert.deepEqual(dev, {
-    name: "Protect Development Branch",
-    branch_role: "development",
-    target: "branch",
-    enforcement: "active",
-    bypass_actors: [],
-    conditions: { ref_name: { exclude: [], include: [`refs/heads/${developmentBranch}`] } },
-    rules: [
-      { type: "creation" },
-      { type: "deletion" },
-      { type: "non_fast_forward" },
-      { type: "update" },
-    ],
-  });
+  assert.equal(
+    rulesets.some((ruleset) => ruleset.name === "Protect Development Branch"),
+    false
+  );
   const repositoryPolicy = {
-    "fongap-labs/delta": ["pr", "dev"],
+    "fongap-labs/delta": ["pr"],
     "fongap-labs/action-worker": ["pr"],
   };
   const delta = managedRepositoryRulesets(
@@ -165,27 +152,12 @@ test("development remains locked while beta receives an independent signed PR ga
       ?.required_status_checks,
     [{ context: "validate-merge-next", integration_id: 5609149 }]
   );
-  const scoped = managedRepositoryRulesets(
-    value,
-    "fongap-labs/delta",
-    "fongap-labs/action-worker",
-    false,
-    repositoryPolicy
-  );
-  assert.deepEqual(
-    scoped.find((rule) => rule.name === "Protect Development Branch"),
-    dev
-  );
   const disabled = managedRepositoryRulesets(
     value,
     "fongap-labs/action-worker",
     "fongap-labs/action-worker",
     false,
     repositoryPolicy
-  );
-  assert.equal(
-    disabled.some((rule) => rule.name === "Protect Development Branch"),
-    true
   );
   assert.equal(
     disabled.some((rule) => rule.name === "Protect Reserved Branches"),
@@ -199,7 +171,7 @@ test("control repository keeps its original merge gate without a second approval
   const rulesets = rulesetPayloads(value);
   assert.deepEqual(
     rulesets.map((ruleset) => ruleset.name),
-    ["Protect Stable Branch", "Protect Legacy Branches", "Protect Development Branch", "Protect Beta Branch"]
+    ["Protect Stable Branch", "Protect Legacy Branches", "Protect Beta Branch"]
   );
   const control = rulesetsForRepository(
     rulesets,

@@ -1,5 +1,5 @@
 match	refs/heads/gh-readonly-queue/main/pr-1-0123456789abcdef0123456789abcdef01234567
-match	refs/heads/gh-readonly-queue/dev/pr-2485-abcdef0123456789abcdef0123456789abcdef01
+reject	refs/heads/gh-readonly-queue/dev/pr-2485-abcdef0123456789abcdef0123456789abcdef01
 match	refs/heads/gh-readonly-queue/next/pr-7-0000000000000000000000000000000000000000
 match	refs/heads/gh-readonly-queue/main/pr-9007199254740991-0123456789abcdef0123456789abcdef01234567
 match	refs/heads/gh-readonly-queue/main/pr-10-9999999999999999999999999999999999999999

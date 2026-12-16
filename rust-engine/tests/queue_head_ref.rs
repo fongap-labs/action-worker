@@ -22,7 +22,7 @@ fn library_matches_the_type_script_head_ref_rule() {
 
 #[test]
 fn cli_emits_structured_result_and_usage_exit_codes() {
-    let head_ref = format!("refs/heads/gh-readonly-queue/dev/pr-3-{SHA}");
+    let head_ref = format!("refs/heads/gh-readonly-queue/next/pr-3-{SHA}");
     let parsed = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
         .args(["parse-queue-head", &head_ref])
         .output()
@@ -30,7 +30,7 @@ fn cli_emits_structured_result_and_usage_exit_codes() {
     assert!(parsed.status.success());
     assert_eq!(
         String::from_utf8(parsed.stdout).unwrap().trim(),
-        format!("{{\"target_branch\":\"dev\",\"pr_number\":3,\"head_ref\":\"{head_ref}\"}}")
+        format!("{{\"target_branch\":\"next\",\"pr_number\":3,\"head_ref\":\"{head_ref}\"}}")
     );
 
     let unmatched = Command::new(env!("CARGO_BIN_EXE_aw-engine"))

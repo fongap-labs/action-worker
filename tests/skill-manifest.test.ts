@@ -378,7 +378,7 @@ test("task prompt loads central common rules and only target repository context"
   const target = join(tmpRoot, "target");
   const central =
     "# 智能体规范\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
-  const policy = { dev_merge_mode: "automatic" };
+  const policy = {};
   try {
     await mkdir(target);
     await mkdir(join(tmpRoot, "docs"));

@@ -16,7 +16,6 @@ import { signedStatusDescription } from "../scripts/status-attestation.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
 const betaBranch = branchNameForRole("beta");
 
 const repository = "fongap-labs/ai-gateway";
@@ -251,7 +250,7 @@ test("an advanced base refreshes the unchanged head even before GitHub reports b
 });
 
 test("managed branch transfers cannot reuse signed ordinary merge gates", () => {
-  for (const ref of [stableBranch, developmentBranch]) {
+  for (const ref of [stableBranch, betaBranch]) {
     const candidate = {
       ...pull(),
       mergeable_state: "behind",
@@ -711,7 +710,7 @@ test("final merge admission requires signed evidence for the live snapshot", asy
   await assert.doesNotReject(verifyScope(signedEvidence(prCiScopeDescription(scope))));
   for (const description of [
     "Central CI gate verdict",
-    prCiScopeDescription({ ...scope, targetBranch: developmentBranch }),
+    prCiScopeDescription({ ...scope, targetBranch: betaBranch }),
     prCiScopeDescription({ ...scope, prNumber: number + 1 }),
     prCiScopeDescription({ ...scope, baseSha: "d".repeat(40) }),
     prCiScopeDescription({ ...scope, mergeSha: "e".repeat(40) }),

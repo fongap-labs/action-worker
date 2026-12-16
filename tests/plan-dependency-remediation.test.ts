@@ -21,7 +21,7 @@ const policy = parseDependencyPolicy(
     exceptions: [
       {
         repository: repo,
-        branch: "dev",
+        branch: "next",
         dependency: "tool:node",
         declaration: "22.0.0",
         reason: "Temporary compatibility review",
@@ -67,9 +67,9 @@ test("remediation plans bind file locations and branch snapshots without writing
     ]
   );
   assert.equal(main.changes[0]?.blob_sha, blob);
-  const dev = planDependencyRemediation(policy, repo, "dev", sha, input, ["pnpm-lock.yaml"], date);
-  assert.equal(dev.branch, "dev");
-  assert.equal(dev.changes.length, main.changes.length - 1);
+  const beta = planDependencyRemediation(policy, repo, "next", sha, input, ["pnpm-lock.yaml"], date);
+  assert.equal(beta.branch, "next");
+  assert.equal(beta.changes.length, main.changes.length - 1);
   assert.throws(() => planDependencyRemediation(policy, repo, "main", "", input, [], date));
 });
 

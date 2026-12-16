@@ -164,8 +164,8 @@ mod tests {
             "schema_version": "1",
             "request_id": "queue-1-42-1",
             "repository": "fongap-labs/plugins",
-            "target_branch": "dev",
-            "head_ref": head_ref("dev"),
+            "target_branch": "next",
+            "head_ref": head_ref("next"),
             "head_sha": HEAD,
             "merge_group_base_sha": BASE
         })
@@ -174,8 +174,8 @@ mod tests {
     #[test]
     fn requests_bind_repository_queue_ref_base_and_combined_commit() {
         let request = parse_merge_group_ci_request(&payload()).unwrap();
-        assert_eq!(request.target_branch, "dev");
-        assert_eq!(request.head_ref, head_ref("dev"));
+        assert_eq!(request.target_branch, "next");
+        assert_eq!(request.head_ref, head_ref("next"));
         let mut beta = payload();
         beta["target_branch"] = json!("next");
         beta["head_ref"] = json!(head_ref("next"));
@@ -208,7 +208,7 @@ mod tests {
     fn live_queue_must_point_at_the_combined_commit() {
         let request = parse_merge_group_ci_request(&payload()).unwrap();
         let ref_path = format!(
-            "repos/fongap-labs/plugins/git/ref/heads/gh-readonly-queue/dev/pr-638-{PR_HEAD}"
+            "repos/fongap-labs/plugins/git/ref/heads/gh-readonly-queue/next/pr-638-{PR_HEAD}"
         );
         let commit_path = format!("repos/fongap-labs/plugins/git/commits/{HEAD}");
         let live = |reference: Value, commit: Value| {
@@ -217,15 +217,15 @@ mod tests {
             responses.insert(commit_path.clone(), commit);
             move |path: &str| Ok(responses.get(path).cloned())
         };
-        let reference = json!({"ref": head_ref("dev"), "object": {"type": "commit", "sha": HEAD}});
+        let reference = json!({"ref": head_ref("next"), "object": {"type": "commit", "sha": HEAD}});
         let commit = json!({"sha": HEAD, "parents": [{"sha": BASE}]});
         assert!(verify_live_merge_group(&mut live(reference.clone(), commit.clone()), &request).unwrap());
         // A later entry of a multi-PR queue is built on the previous entry.
         let later = json!({"sha": HEAD, "parents": [{"sha": BASE}, {"sha": PR_HEAD}]});
         assert!(verify_live_merge_group(&mut live(reference.clone(), later), &request).unwrap());
         for (reference, commit) in [
-            (json!({"ref": head_ref("dev"), "object": {"type": "commit", "sha": "e".repeat(40)}}), commit.clone()),
-            (json!({"ref": head_ref("dev"), "object": {"type": "tag", "sha": HEAD}}), commit.clone()),
+            (json!({"ref": head_ref("next"), "object": {"type": "commit", "sha": "e".repeat(40)}}), commit.clone()),
+            (json!({"ref": head_ref("next"), "object": {"type": "tag", "sha": HEAD}}), commit.clone()),
             (reference.clone(), json!({"sha": HEAD, "parents": [{"sha": "f".repeat(40)}]})),
             (reference.clone(), json!({"sha": HEAD, "parents": []})),
         ] {
@@ -238,7 +238,7 @@ mod tests {
             if path == ref_path {
                 reads += 1;
                 return Ok(Some(json!({
-                    "ref": head_ref("dev"),
+                    "ref": head_ref("next"),
                     "object": {"type": "commit", "sha": if reads == 1 { HEAD } else { rebuilt_sha.as_str() }}
                 })));
             }

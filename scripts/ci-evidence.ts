@@ -51,7 +51,6 @@ const stableCiEvidenceContext = gateContract.branch_status_contexts.stable.ci_ev
 const ciEvidenceContexts = branchRoles.map(
   (role) => gateContract.branch_status_contexts[role].ci_evidence
 );
-const developmentCiEvidenceContext = gateContract.branch_status_contexts.development.ci_evidence;
 const managedBranches = branchRoles.map((role) => branchNameForRole(role));
 export const ciEvidenceWorkflowPaths = gateContract.trusted_workflows.ci_evidence;
 export const ciFailureWorkflowPaths = gateContract.trusted_workflows.ci_failure;
@@ -311,14 +310,6 @@ export async function hasVerifiedControlStatus(
   } else if (originalStatusDescription(status).startsWith("queue-v1=")) {
     // Queue evidence proves only a combined queue commit; it never stands in for branch or PR CI.
     trace("merge-group-scope", { context });
-    return false;
-  }
-  if (
-    context === developmentCiEvidenceContext &&
-    !options.expectedPrScope &&
-    !queueScope
-  ) {
-    trace("pr-scope-mismatch", { context });
     return false;
   }
   if (options.expectedPrScope) {

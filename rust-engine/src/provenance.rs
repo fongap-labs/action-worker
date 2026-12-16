@@ -19,7 +19,6 @@ pub struct MergeAttribution {
 pub fn managed_branch_label(branch: &str, branch_policy: &Value) -> PolicyResult<&'static str> {
     match branch_names(branch_policy)?.role_of(branch) {
         Some("stable") => Ok("Main"),
-        Some("development") => Ok("Dev"),
         _ => Err(PolicyError::new("Invalid managed branch.", 65)),
     }
 }
@@ -83,7 +82,7 @@ pub fn staged_transfer_source(reference: &str, branch_policy: &Value) -> Option<
             && value.bytes().all(|byte| byte.is_ascii_digit())
     };
     if namespace == "aw-transfer"
-        && matches!(role, Some("stable" | "development"))
+        && matches!(role, Some("stable"))
         && positive(pr_number)
         && positive(attempt)
         && extra.is_none()
@@ -206,7 +205,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({"branch_roles": {"stable": "main", "beta": "next"}})
     }
 
     struct FakeReader(BTreeMap<String, Value>);
@@ -224,17 +223,17 @@ mod tests {
     fn labels_and_staged_transfer_sources_are_policy_driven() {
         let policy = branch_policy();
         assert_eq!(managed_branch_label("main", &policy).unwrap(), "Main");
-        assert_eq!(managed_branch_label("dev", &policy).unwrap(), "Dev");
+        assert!(managed_branch_label("dev", &policy).is_err());
         assert!(managed_branch_label("next", &policy).is_err());
         assert_eq!(
             managed_branch_write_context("main", &policy).unwrap(),
             "Main Write Guard"
         );
         assert_eq!(
-            staged_transfer_source("aw-transfer/dev/12/1", &policy),
-            Some("dev".to_string())
+            staged_transfer_source("aw-transfer/main/12/1", &policy),
+            Some("main".to_string())
         );
-        for invalid in ["aw-transfer/next/12/1", "aw-transfer/dev/0/1", "aw-transfer/dev/12/1/x"] {
+        for invalid in ["aw-transfer/next/12/1", "aw-transfer/dev/12/1", "aw-transfer/main/0/1", "aw-transfer/main/12/1/x"] {
             assert_eq!(staged_transfer_source(invalid, &policy), None, "{invalid}");
         }
     }

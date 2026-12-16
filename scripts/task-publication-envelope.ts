@@ -45,12 +45,12 @@ export type PublicationIdentity = {
 function aad(identity: PublicationIdentity): Buffer {
   const { target_branch, ...legacyIdentity } = identity;
   const actualBranch = target_branch ?? branchNameForRole("stable");
-  const role = taskStateBranch(actualBranch);
+  taskStateBranch(actualBranch);
   return Buffer.from(
     JSON.stringify({
       schema_version: "1",
       ...legacyIdentity,
-      ...(role === "development" ? { target_branch: actualBranch } : {}),
+
     })
   );
 }

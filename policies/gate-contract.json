@@ -6,11 +6,6 @@
       "ci_evidence": "CI Evidence",
       "merge_validation": "validate-merge"
     },
-    "development": {
-      "pr_governance": "Dev PR Governance",
-      "ci_evidence": "Dev CI Evidence",
-      "merge_validation": "validate-merge-dev"
-    },
     "beta": {
       "pr_governance": "Next PR Governance",
       "ci_evidence": "Next CI Evidence",

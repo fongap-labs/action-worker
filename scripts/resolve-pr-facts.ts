@@ -1,18 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  assertOrdinaryDevelopmentTarget,
+  assertOrdinaryTarget,
   branchNameForRole,
   branchRoleOf,
-  isDevEnabled,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
-import { mergeGroupBootstrapRequestMarker } from "./branch-transfer-protocol.ts";
 import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
-import {
-  hasAdmittedPrivateDevCi,
-  isApprovedPrivateCiCallerBootstrapPull,
-} from "./private-ci-evidence.ts";
+import { isApprovedPrivateCiCallerBootstrapPull } from "./private-ci-evidence.ts";
 import { appendLines, CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 type PullFacts = {
@@ -24,7 +19,7 @@ type PullFacts = {
 
 export function isManagedBranchRef(ref: string): boolean {
   const role = branchRoleOf(ref);
-  return role === "stable" || role === "development";
+  return role === "stable";
 }
 
 /** The entire namespace is excluded from ordinary CI and merge paths, including malformed names. */
@@ -42,7 +37,7 @@ export function stagedTransferSource(ref: string): string | undefined {
   const [namespace, source, prNumber, attempt, extra] = ref.split("/");
   const role = branchRoleOf(source ?? "");
   return namespace === "aw-transfer" &&
-    (role === "stable" || role === "development") &&
+    role === "stable" &&
     /^[1-9][0-9]*$/.test(prNumber ?? "") &&
     /^[1-9][0-9]*$/.test(attempt ?? "") &&
     extra === undefined
@@ -80,20 +75,6 @@ export function isManagedTransferDirection(pull: unknown, repository: string): b
   );
 }
 
-/** Explicit, narrowly scoped request to stage the approved merge-group bootstrap workflow. */
-export function isMergeGroupBootstrapRequest(pull: unknown, repository: string): boolean {
-  if (!isJsonRecord(pull) || pull.state !== "open" || pull.draft !== false) return false;
-  const base = isJsonRecord(pull.base) ? pull.base : {};
-  const head = isJsonRecord(pull.head) ? pull.head : {};
-  return (
-    getJsonString(head, "ref") === branchNameForRole("development") &&
-    getJsonString(base, "ref") === branchNameForRole("stable") &&
-    getJsonString(head.repo, "full_name") === repository &&
-    getJsonString(base.repo, "full_name") === repository &&
-    getJsonString(pull, "body").includes(mergeGroupBootstrapRequestMarker)
-  );
-}
-
 export function hasManagedPullHead(pull: unknown): boolean {
   return isJsonRecord(pull) && isReservedMergeSourceRef(getJsonString(pull.head, "ref"));
 }
@@ -119,26 +100,6 @@ export function isGovernedPullDirection(
 
 // Governance only works on open pull requests. The advisory AI review may also run for a pull
 // request that was merged while it waited, so its caller opts in.
-export function legacyDevIntakeWake(pull: unknown, repository: string): boolean {
-  const developmentBranch = branchNameForRole("development");
-  if (
-    !isJsonRecord(pull) ||
-    pull.state !== "open" ||
-    !isGovernedPullDirection(pull, developmentBranch)
-  ) {
-    return false;
-  }
-  const base = isJsonRecord(pull.base) ? pull.base : {};
-  const head = isJsonRecord(pull.head) ? pull.head : {};
-  return (
-    isJsonRecord(base.repo) &&
-    typeof base.repo.private === "boolean" &&
-    base.repo.full_name === repository &&
-    getJsonString(head.repo, "full_name") === repository &&
-    /^[a-f0-9]{40}$/.test(getJsonString(head, "sha"))
-  );
-}
-
 export function legacyNextGovernanceWake(pull: unknown, repository: string): boolean {
   const betaBranch = branchNameForRole("beta");
   if (
@@ -192,9 +153,6 @@ export async function fetchPullFacts(
 ): Promise<PullFacts> {
   const policy = readBranchPolicy();
   const role = branchRoleOf(targetBranch, policy);
-  if (role === "development" && !isDevEnabled(policy, repository)) {
-    throw new CliError("Dev PR governance is disabled for this repository.", 77);
-  }
   if (!role) {
     throw new CliError("PR governance target branch is invalid.", 65);
   }
@@ -225,23 +183,6 @@ export async function fetchPullFacts(
   if (role === "beta" && (!isJsonRecord(base.repo) || base.repo.private !== false)) {
     throw new CliError("Next CI needs a public repo.", 77);
   }
-  if (
-    role === "development" &&
-    isJsonRecord(base.repo) &&
-    base.repo.private === true &&
-    !(await hasAdmittedPrivateDevCi(
-      { get: (path) => getGithubJson(path, token) },
-      repository,
-      Number(prNumber),
-      baseSha,
-      getJsonString(head, "sha")
-    ))
-  ) {
-    throw new CliError(
-      "Private dev PR requires an approved source-owned CI caller or exact caller initialization.",
-      77
-    );
-  }
   if (pull.state === "open") {
     const callerBootstrap =
       role === "stable" &&
@@ -251,7 +192,7 @@ export async function fetchPullFacts(
         Number(prNumber)
       ));
     if (!callerBootstrap) {
-      await assertOrdinaryDevelopmentTarget(
+      await assertOrdinaryTarget(
         (path) => getGithubJson(path, token),
         repository,
         targetBranch,
@@ -296,18 +237,14 @@ async function main(): Promise<void> {
   }
   if (stage === "route-legacy") {
     const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
-    const wake =
-      isDevEnabled(readBranchPolicy(), repository) && legacyDevIntakeWake(pull, repository);
     const wakeNext = legacyNextGovernanceWake(pull, repository);
     const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : {};
     const base = isJsonRecord(pull) && isJsonRecord(pull.base) ? pull.base : {};
     await appendLines(process.env.GITHUB_OUTPUT, [
-      `wake_dev=${String(wake)}`,
       `wake_next=${String(wakeNext)}`,
       `target_branch=${getJsonString(base, "ref")}`,
       `head_sha=${getJsonString(head, "sha")}`,
       `managed_head=${String(hasManagedPullHead(pull))}`,
-      `bootstrap_transfer=${String(isMergeGroupBootstrapRequest(pull, repository))}`,
     ]);
     return;
   }
@@ -321,7 +258,7 @@ async function main(): Promise<void> {
         Number(prNumber)
       ));
     if (!callerBootstrap) {
-      await assertOrdinaryDevelopmentTarget(
+      await assertOrdinaryTarget(
         (path) => getGithubJson(path, token),
         repository,
         targetBranch,

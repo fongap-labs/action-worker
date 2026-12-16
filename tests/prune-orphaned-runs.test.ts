@@ -100,7 +100,7 @@ test("the prune workflow deletes runs only from the stable branch checkout", asy
     true
   );
   assert.equal(
-    isStableWorkflowRef({ GITHUB_REF: `refs/heads/${branchNameForRole("development")}` }),
+    isStableWorkflowRef({ GITHUB_REF: `refs/heads/${branchNameForRole("beta")}` }),
     false
   );
 });

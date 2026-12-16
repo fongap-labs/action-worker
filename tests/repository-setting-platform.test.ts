@@ -12,7 +12,6 @@ import {
 import { CliError } from "../scripts/runtime-command.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
-const developmentBranch = branchNameForRole("development");
 const betaBranch = branchNameForRole("beta");
 
 test("private GitHub Free repository may not support the native auto-merge toggle", () => {
@@ -31,13 +30,12 @@ test("public or unrelated mismatches remain hard errors", () => {
   );
 });
 
-test("private development settings preserve the managed source branch", () => {
+test("managed settings keep the configured branch merge behavior", () => {
   const policy = { schema_version: 1, delete_branch_on_merge: true, allow_squash_merge: true };
-  assert.deepEqual(settingsPayload(policy, true), {
-    delete_branch_on_merge: false,
+  assert.deepEqual(settingsPayload(policy), {
+    delete_branch_on_merge: true,
     allow_squash_merge: true,
   });
-  assert.equal(settingsPayload(policy).delete_branch_on_merge, true);
 });
 
 test("private ruleset exclusion requires a real plan restriction, never visibility alone", () => {
@@ -61,11 +59,11 @@ test("private ruleset exclusion requires a real plan restriction, never visibili
 test("ruleset writes are verified by an independent read before reporting success", async () => {
   const repository = "fongap-labs/example";
   const desired = {
-    name: "Protect Development Branch",
+    name: "Protect Beta Branch",
     target: "branch",
     enforcement: "active",
     bypass_actors: [],
-    conditions: { ref_name: { include: [`refs/heads/${developmentBranch}`], exclude: [] } },
+    conditions: { ref_name: { include: [`refs/heads/${betaBranch}`], exclude: [] } },
     rules: [{ type: "creation" }],
   };
   for (const isExisting of [true, false]) {
@@ -148,7 +146,7 @@ test("GitHub rule order alone does not trigger repeated writes or read-back fail
     },
     {
       ...reordered,
-      conditions: { ref_name: { include: [`refs/heads/${developmentBranch}`], exclude: [] } },
+      conditions: { ref_name: { include: [`refs/heads/${betaBranch}`], exclude: [] } },
     },
     { ...reordered, enforcement: "disabled" },
   ]) {
@@ -204,7 +202,6 @@ test("superseded legacy branch rulesets are removed only from the configured obs
     false,
     [desired],
     request,
-    undefined,
     ["Protect Main Branch"]
   );
   assert.equal(result.protectionApplied, true);
@@ -228,7 +225,6 @@ test("superseded legacy branch rulesets are removed only from the configured obs
         endpoint.includes("per_page=100")
           ? [...unexpected.entries()].map(([id, rule]) => ({ id, name: rule.name }))
           : unexpected.get(Number(/rulesets\/(\d+)/.exec(endpoint)?.[1])),
-      undefined,
       ["Protect Main Branch"]
     ),
     /unexpected configuration/

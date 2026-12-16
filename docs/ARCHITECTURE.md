@@ -127,7 +127,7 @@ Action Worker 接收到任务后必须：
 
 中央 CI 的沙箱作业位于 `central-ci-sandbox.yml`（一个可复用的工作流）。沙箱作业不直接引用任何中央密钥。
 
-main/dev 的 PR 控制引用均固定为本次合并快照的 base SHA，经过信任校验的控制文件变更则固定为 head SHA；分支 CI 固定为请求的 head SHA。Linux 与 Windows 沙箱从已下载的 Git 对象建立独立控制工作树，不再读取可变分支名或重复下载目标仓库。
+main 与 next 的 PR 控制引用均固定为本次合并快照的 base SHA，经过信任校验的控制文件变更则固定为 head SHA；分支 CI 固定为请求的 head SHA。Linux 与 Windows 沙箱从已下载的 Git 对象建立独立控制工作树，不再读取可变分支名或重复下载目标仓库。
 
 - 检出方式：公开目标使用本次运行的只读 `github.token`。只有私有目标，调用方才会传入 `checkout_token`，即只读的 `AW_CHECKOUT_TOKEN`（仅有 `Contents: Read` 权限，且仅限私有的受管仓库）。GitHub 在服务端评估该令牌，公开目标收到的值为空。
 - 执行目标源码的作业（沙箱与依赖修复的计算作业）不得引用 `AW_CONTROL_TOKEN` 或 `AW_ADMIN_TOKEN`。
@@ -696,7 +696,7 @@ validate-merge
 
 ## 16. 分支角色与发布
 
-中央策略在 `policies/rulesets.json` 中定义 stable、development、beta 三种角色：`main` 是正式发布分支，`dev` 与 `next` 是同级开发分支。`dev` 可通过受治理的 PR 推进正式发布；`next` 可独立发布 Beta，不能合并到 stable。仓库接入时读取实际默认分支和分支存在状态；没有 development 或 beta 分支的仓库不需要创建它们。
+中央策略在 `policies/rulesets.json` 中定义 stable 与 beta 两种角色：`main` 是正式发布分支，`next` 只用于独立发布 Beta，不能合并到 stable。仓库接入时读取实际默认分支和分支存在状态；没有 beta 分支的仓库不需要创建它。
 
 工作流和脚本通过 `branch-publication-policy.ts` 读取角色映射，并按目标仓库实际分支状态执行。不要在各调用方复制分支名称名单。
 

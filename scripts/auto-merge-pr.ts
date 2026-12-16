@@ -1,5 +1,5 @@
 import {
-  assertOrdinaryDevelopmentTarget,
+  assertOrdinaryTarget,
   branchNameForRole,
   branchRoleOf,
   mergeQueueRule,
@@ -599,7 +599,7 @@ async function main(): Promise<void> {
     targetRole === "stable" &&
     (await isApprovedPrivateCiCallerBootstrapPull(reader, repository, Number(number)));
   if (!callerBootstrap) {
-    await assertOrdinaryDevelopmentTarget(
+    await assertOrdinaryTarget(
       (path) => getGithubJson(path, readToken),
       repository,
       targetBranch,
@@ -686,7 +686,7 @@ async function main(): Promise<void> {
   // GitHub still applies protected branch rules. Matching the exact PR head
   // prevents a newer revision from being merged by this older governance run.
   if (!callerBootstrap) {
-    await assertOrdinaryDevelopmentTarget(
+    await assertOrdinaryTarget(
       (path) => getGithubJson(path, readToken),
       repository,
       targetBranch,
