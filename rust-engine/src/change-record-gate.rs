@@ -9,7 +9,7 @@ use std::process::Command;
 
 use serde_json::{json, Map, Value};
 
-use crate::change_record_validator::parse_title;
+use crate::change_record_validator::{assert_english_title, parse_title};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangelogEntry {
@@ -529,6 +529,7 @@ pub fn validate_change(
             "::error::PR title must include a supported change type and summary. Allowed types: {types}."
         )
     })?;
+    assert_english_title(title)?;
     let change_type = parsed.change_type;
     if !release.change_types.contains(&change_type) {
         return Err(format!("::error::Unsupported change type: {change_type}."));
