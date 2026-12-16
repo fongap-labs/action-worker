@@ -8,7 +8,7 @@ export function readBranchPolicy(): unknown {
   return JSON.parse(readFileSync(new URL("../policies/rulesets.json", import.meta.url), "utf8"));
 }
 
-export const branchRoles = ["stable", "development", "beta"] as const;
+export const branchRoles = ["stable", "beta"] as const;
 export type BranchRole = (typeof branchRoles)[number];
 
 function branchNames(policy: unknown = readBranchPolicy()): Record<BranchRole, string> {
@@ -17,7 +17,6 @@ function branchNames(policy: unknown = readBranchPolicy()): Record<BranchRole, s
   const roles = isJsonRecord(source) && isJsonRecord(source.branch_roles) ? source.branch_roles : {};
   const names = {
     stable: getJsonString(roles, "stable"),
-    development: getJsonString(roles, "development"),
     beta: getJsonString(roles, "beta"),
   };
   if (

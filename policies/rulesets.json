@@ -8,11 +8,9 @@
   },
   "branch_roles": {
     "stable": "main",
-    "development": "dev",
     "beta": "next",
     "legacy_prefix": "legacy/"
   },
-  "dev_merge_mode": "automatic",
   "merge_queue": {
     "parameters": {
       "check_response_timeout_minutes": 30,
@@ -97,33 +95,6 @@
         }
       },
       "rules": [
-        {
-          "type": "deletion"
-        },
-        {
-          "type": "non_fast_forward"
-        },
-        {
-          "type": "update"
-        }
-      ]
-    },
-    {
-      "name": "Protect Development Branch",
-      "branch_role": "development",
-      "target": "branch",
-      "enforcement": "active",
-      "bypass_actors": [],
-      "conditions": {
-        "ref_name": {
-          "exclude": [],
-          "include": []
-        }
-      },
-      "rules": [
-        {
-          "type": "creation"
-        },
         {
           "type": "deletion"
         },

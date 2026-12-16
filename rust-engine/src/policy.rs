@@ -9,18 +9,16 @@ use std::fmt;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const REPOSITORY_CAPABILITIES: [&str; 8] = [
+pub const REPOSITORY_CAPABILITIES: [&str; 6] = [
     "pr",
     "task",
-    "dev",
-    "dev-merge-queue",
     "merge-queue",
     "release-source",
     "release-target",
     "deploy",
 ];
 
-pub const BRANCH_ROLES: [&str; 3] = ["stable", "development", "beta"];
+pub const BRANCH_ROLES: [&str; 2] = ["stable", "beta"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyError {
@@ -108,7 +106,6 @@ fn is_capability(value: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchNames {
     pub stable: String,
-    pub development: String,
     pub beta: String,
 }
 
@@ -116,7 +113,6 @@ impl BranchNames {
     pub fn for_role(&self, role: &str) -> Option<&str> {
         match role {
             "stable" => Some(&self.stable),
-            "development" => Some(&self.development),
             "beta" => Some(&self.beta),
             _ => None,
         }
@@ -128,8 +124,8 @@ impl BranchNames {
             .find(|role| self.for_role(role) == Some(branch))
     }
 
-    pub fn all(&self) -> [&str; 3] {
-        [&self.stable, &self.development, &self.beta]
+    pub fn all(&self) -> [&str; 2] {
+        [&self.stable, &self.beta]
     }
 }
 
@@ -144,7 +140,6 @@ pub fn branch_names(policy: &Value) -> PolicyResult<BranchNames> {
     };
     let names = BranchNames {
         stable: name("stable"),
-        development: name("development"),
         beta: name("beta"),
     };
     let valid = names.all().iter().all(|value| {
@@ -153,7 +148,7 @@ pub fn branch_names(policy: &Value) -> PolicyResult<BranchNames> {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
     });
-    let unique = names.all().iter().collect::<BTreeSet<_>>().len() == 3;
+    let unique = names.all().iter().collect::<BTreeSet<_>>().len() == 2;
     if !valid || !unique {
         return Err(PolicyError::contract(
             "Managed branch role policy is invalid.",
