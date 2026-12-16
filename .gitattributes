@@ -1,3 +1,6 @@
+# Normalize repository text; the working tree keeps the platform's native ending.
+* text=auto
+
 # Keep shell scripts and GitHub Actions definitions executable on Linux runners.
 *.ts text eol=lf
 *.yml text eol=lf
