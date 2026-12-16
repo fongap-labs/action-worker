@@ -317,6 +317,17 @@ pub fn resolve_branch_ci_ref_facts(
             requested_sha,
         ));
     };
+    // A queued combined commit is validated by the merge-group request, whose evidence is bound
+    // to the queue scope. Running branch CI on the same commit duplicates the full test run and
+    // publishes branch-scoped statuses that no queue gate can consume.
+    if requested_branch.starts_with("gh-readonly-queue/") {
+        return Ok(BranchCiFacts::skipped(
+            repository,
+            requested_branch,
+            role,
+            requested_sha,
+        ));
+    }
     if is_revalidation && role != "stable" {
         return Err(PolicyError::new(
             "Historical CI revalidation is available only for the stable branch.",
@@ -655,7 +666,7 @@ mod tests {
             .unwrap();
             assert_eq!(facts.role, expected_role, "{branch}");
             assert_eq!(facts.branch, branch);
-            assert!(facts.should_run, "{branch}");
+            assert!(!facts.should_run, "merge-group request owns the queue commit: {branch}");
         }
     }
 
