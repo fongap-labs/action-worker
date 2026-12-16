@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      should_run: ${{ steps.role.outputs.should_run }}
       linux_shards: ${{ steps.plan.outputs.linux_shards }}
       has_windows: ${{ steps.plan.outputs.has_windows }}
       is_docs_only: ${{ steps.plan.outputs.is_docs_only }}
@@ -84,14 +85,25 @@ jobs:
       - name: Build pinned Rust CI engine
         run: cargo build --manifest-path "$GITHUB_WORKSPACE/aw/rust-engine/Cargo.toml"
       - name: Validate managed branch role
+        id: role
         env:
           TARGET_BRANCH: ${{ inputs.branch_name }}
         shell: bash
         run: |
           set -Eeuo pipefail
           "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$TARGET_BRANCH" "$GITHUB_WORKSPACE/aw/policies"
-          grep -Eq '^TARGET_ROLE=(stable|development|beta)$' "$GITHUB_OUTPUT"
+          role="$(sed -n 's/^TARGET_ROLE=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+          if [ "$role" = "unmanaged" ]; then
+            echo "::notice::Private branch CI does not run for unmanaged branch $TARGET_BRANCH."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$role" =~ ^(stable|development|beta)$ ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Managed branch role resolution returned an invalid role." >&2
+            exit 65
+          fi
       - name: Verify exact commit and parent
+        if: steps.role.outputs.should_run == 'true'
         shell: bash
         env:
           HEAD_SHA: ${{ inputs.ref_sha }}
@@ -108,6 +120,7 @@ jobs:
           }
       - name: Resolve protected private CI plan
         id: plan
+        if: steps.role.outputs.should_run == 'true'
         shell: bash
         run: |
           "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" private-ci-plan "$GITHUB_WORKSPACE/control"
@@ -147,7 +160,7 @@ jobs:
   linux:
     name: Private branch Linux (${{ matrix.shard }})
     needs: prepare
-    if: needs.prepare.result == 'success'
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.should_run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -216,7 +229,7 @@ jobs:
   security:
     name: Private branch security and dependencies
     needs: prepare
-    if: needs.prepare.result == 'success'
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -280,7 +293,7 @@ jobs:
   windows:
     name: Private branch Windows
     needs: prepare
-    if: needs.prepare.result == 'success' && needs.prepare.outputs.has_windows == 'true'
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.should_run == 'true' && needs.prepare.outputs.has_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
@@ -331,6 +344,7 @@ jobs:
       - name: Require complete private branch execution
         shell: bash
         env:
+          SHOULD_RUN: ${{ needs.prepare.outputs.should_run }}
           PREPARE: ${{ needs.prepare.result }}
           LINUX: ${{ needs.linux.result }}
           SECURITY: ${{ needs.security.result }}
@@ -338,6 +352,10 @@ jobs:
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
         run: |
           set -Eeuo pipefail
+          if [[ "$SHOULD_RUN" != "true" ]]; then
+            echo "Private branch CI skipped for an unmanaged branch."
+            exit 0
+          fi
           [[ "$PREPARE" == "success" && "$LINUX" == "success" && "$SECURITY" == "success" ]] || exit 65
           if [[ "$HAS_WINDOWS" == "true" ]]; then
             [[ "$WINDOWS" == "success" ]] || exit 65
