@@ -191,6 +191,37 @@ export function mustRefreshBehindBranch(
 }
 
 /**
+ * A base advance after CI invalidates the validated snapshot even when GitHub has not
+ * computed "behind" yet (mergeable_state may be null/unknown). Refreshing the unchanged
+ * head is a guarded branch update, never a merge of old CI.
+ */
+export function mustRefreshAdvancedBase(
+  pull: unknown,
+  headSha: string,
+  baseSha: string,
+  targetBranch = branchNameForRole("stable")
+): boolean {
+  if (
+    !isJsonRecord(pull) ||
+    pull.state !== "open" ||
+    pull.merged !== false ||
+    pull.draft !== false ||
+    !SHA.test(headSha) ||
+    !SHA.test(baseSha)
+  ) {
+    return false;
+  }
+  const head = isJsonRecord(pull.head) ? pull.head : {};
+  const base = isJsonRecord(pull.base) ? pull.base : {};
+  return (
+    getJsonString(head, "sha") === headSha &&
+    getJsonString(base, "ref") === targetBranch &&
+    getJsonString(base, "sha") !== baseSha &&
+    !isReservedMergeSourceRef(getJsonString(head, "ref"))
+  );
+}
+
+/**
  * A base advance after CI may turn a previously approved PR into "behind".
  * This authorizes only a guarded update-branch write, never a merge of old CI.
  * The resulting new head must go through CI and governance again.
@@ -620,6 +651,26 @@ async function main(): Promise<void> {
     );
     console.log(
       `Refreshed behind PR branch for ${repository}#${number}; awaiting fresh CI before merge.`
+    );
+    return;
+  }
+  // mergeable_state may still be unknown while the base has already advanced. A stale
+  // snapshot must never be merged: refresh the unchanged head and let CI run again.
+  const latestPull = await getGithubJson(pullPath, readToken);
+  if (mustRefreshAdvancedBase(latestPull, headSha, baseSha, targetBranch)) {
+    await runGithubCli(
+      [
+        "api",
+        "--method",
+        "PUT",
+        `repos/${repository}/pulls/${number}/update-branch`,
+        "-f",
+        `expected_head_sha=${headSha}`,
+      ],
+      writeToken
+    );
+    console.log(
+      `Base advanced for ${repository}#${number}; refreshed the unchanged head for fresh CI.`
     );
     return;
   }
