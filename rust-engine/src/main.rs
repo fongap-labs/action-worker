@@ -70,7 +70,7 @@ use aw_engine::{
     merge_group::{parse_merge_group_ci_request, verify_live_merge_group},
     lockfile::check_changed_npm_locks,
     ocr::{install_ocr, resolve_ocr_distribution, CurlFetcher},
-    pr_preflight::{classify_pr_mergeability, resolve_ci_control_decision, MergePreflightResult},
+    pr_preflight::{classify_pr_mergeability, resolve_ci_control_decision, MergePreflightResult, MERGEABILITY_RETRY_DELAYS_MS},
     pr_review::publish_review,
     pr_scope::is_current_central_ci_pr_scope,
     review::{active_run_owner, backoff_millis, queue_policy, MAX_QUEUE_ATTEMPTS, MAX_POLL_MILLIS},
@@ -3531,7 +3531,7 @@ fn pr_merge_preflight_command(args: &[String]) -> PolicyResult<()> {
     )?;
     let target_branch = std::env::var("AW_PR_TARGET_BRANCH")
         .unwrap_or(branch_name_for_role(&branch_policy, "stable")?);
-    for attempt in 1..=5 {
+    for attempt in 1..=MERGEABILITY_RETRY_DELAYS_MS.len() + 1 {
         let pull = github_json(&format!("repos/{repository}/pulls/{pr_number}"))
             .map_err(|error| PolicyError::new(error, 65))?;
         match classify_pr_mergeability(
@@ -3554,14 +3554,15 @@ fn pr_merge_preflight_command(args: &[String]) -> PolicyResult<()> {
                 return Ok(());
             }
             MergePreflightResult::Retry => {
-                if attempt < 5 {
-                    std::thread::sleep(Duration::from_secs(2));
+                if let Some(delay) = MERGEABILITY_RETRY_DELAYS_MS.get(attempt - 1)
+                {
+                    std::thread::sleep(Duration::from_millis(*delay));
                 }
             }
         }
     }
     Err(PolicyError::new(
-        "::error::GitHub mergeability remains unknown; expensive CI must not proceed.",
+        "::error::GitHub mergeability remains unknown after bounded waiting; re-dispatch once GitHub finishes computing it.",
         75,
     ))
 }

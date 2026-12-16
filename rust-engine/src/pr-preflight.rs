@@ -15,6 +15,10 @@ pub enum MergePreflightResult {
     Refresh,
 }
 
+/// GitHub computes mergeability asynchronously. A brand-new head can stay unknown for
+/// tens of seconds; waiting briefly is cheaper than a failed governance cycle.
+pub const MERGEABILITY_RETRY_DELAYS_MS: [u64; 6] = [2_000, 3_000, 5_000, 5_000, 10_000, 10_000];
+
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -549,5 +553,12 @@ mod tests {
         ] {
             assert!(classify(&candidate).is_err());
         }
+    }
+
+    #[test]
+    fn mergeability_retry_budget_is_bounded_and_meaningful() {
+        let total: u64 = MERGEABILITY_RETRY_DELAYS_MS.iter().sum();
+        assert!(MERGEABILITY_RETRY_DELAYS_MS.iter().all(|delay| *delay > 0));
+        assert_eq!(total, 35_000);
     }
 }
