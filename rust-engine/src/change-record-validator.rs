@@ -40,3 +40,21 @@ pub fn parse_title(title: &str) -> Result<ParsedTitle, String> {
         summary: summary.trim().to_string(),
     })
 }
+
+/// New PR titles must be English. This is a Han-character check, not semantic
+/// English validation; historical release classification keeps using parse_title.
+pub fn assert_english_title(title: &str) -> Result<(), String> {
+    let has_han = title.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F
+        )
+    });
+    if has_han {
+        return Err(
+            "::error::PR title must be English; put the Chinese explanation in the body."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
