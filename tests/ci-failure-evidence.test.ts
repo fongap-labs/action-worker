@@ -142,9 +142,11 @@ test("private CI uploads evidence only on failure and never changes the result",
     const upload = steps.find((step) => step.name === "Upload CI failure evidence");
     assert.ok(collect && upload, name);
     assert.equal(collect.if, "failure()", name);
-    assert.equal(collect["continue-on-error"], true, name);
     assert.equal(upload.if, "failure() && steps.failure_evidence.outcome == 'success'", name);
-    assert.equal(upload["continue-on-error"], true, name);
+    // A failure-only step cannot change an already failed job, and the private CI
+    // invariant forbids continue-on-error in these reusable workflows.
+    assert.equal(collect["continue-on-error"], undefined, name);
+    assert.equal(upload["continue-on-error"], undefined, name);
     assert.equal(
       upload.uses,
       "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",

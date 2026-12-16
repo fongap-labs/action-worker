@@ -156,7 +156,6 @@ jobs:
       - name: Collect CI failure evidence
         id: failure_evidence
         if: failure()
-        continue-on-error: true
         env:
           CI_JOB_STATUS: failure
           CI_FAILURE_STAGE: prepare
@@ -171,7 +170,6 @@ jobs:
         run: node aw/scripts/ci-failure-evidence.ts
       - name: Upload CI failure evidence
         if: failure() && steps.failure_evidence.outcome == 'success'
-        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-failure-${{ github.run_id }}-${{ github.run_attempt }}-prepare
