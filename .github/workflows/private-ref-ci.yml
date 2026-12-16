@@ -32,6 +32,7 @@ jobs:
       is_docs_only: ${{ steps.plan.outputs.is_docs_only }}
     steps:
       - name: Reject non-private or unpinned branch events
+        id: identity
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
@@ -110,6 +111,31 @@ jobs:
         shell: bash
         run: |
           "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" private-ci-plan "$GITHUB_WORKSPACE/control"
+      # Failure-only evidence: the job already failed, so nothing here can change its result.
+      - name: Collect CI failure evidence
+        id: failure_evidence
+        if: failure()
+        continue-on-error: true
+        env:
+          CI_JOB_STATUS: failure
+          CI_FAILURE_STAGE: prepare
+          CI_FAILED_STEP: ${{ steps.identity.outcome == 'failure' && 'Reject non-private or unpinned branch events' || steps.plan.outcome == 'failure' && 'Resolve protected private CI plan' || 'prepare' }}
+          PR_NUMBER: '0'
+          JOB_ID: ${{ job.check_run_id }}
+          AW_SHA: ${{ inputs.action_worker_sha }}
+          CI_WORKFLOW_PATH: .github/workflows/private-ref-ci.yml
+          AW_NODE_VERSION: ${{ steps.runtime.outputs.node }}
+          AW_RUST_VERSION: '1.100.1'
+          CI_FAILURE_EVIDENCE_DIR: ${{ runner.temp }}/ci-failure-evidence
+        run: node aw/scripts/ci-failure-evidence.ts
+      - name: Upload CI failure evidence
+        if: failure() && steps.failure_evidence.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-failure-${{ github.run_id }}-${{ github.run_attempt }}-prepare
+          path: ${{ runner.temp }}/ci-failure-evidence/ci-failure.json
+          if-no-files-found: ignore
 
   linux:
     name: Private branch Linux (${{ matrix.shard }})
