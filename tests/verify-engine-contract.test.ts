@@ -119,6 +119,10 @@ test("compatibility requires every declared role and context", () => {
   const unmanaged = new Map(expected);
   unmanaged.set("MANAGED_BRANCHES", JSON.stringify(["trunk", "preview"]));
   assert.throws(() => assertPolicyCompatibility(unmanaged, expected), /does not manage/);
+  unmanaged.set("MANAGED_BRANCHES", JSON.stringify(["trunk", "preview", "other"]));
+  assert.throws(() => assertPolicyCompatibility(unmanaged, expected), /does not manage/);
+  unmanaged.set("MANAGED_BRANCHES", "invalid");
+  assert.throws(() => assertPolicyCompatibility(unmanaged, expected), /does not manage/);
 });
 
 test("distribution source binds the run to the pinned SHA and workflow", () => {
