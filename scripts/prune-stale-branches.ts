@@ -102,7 +102,7 @@ export function mergedDevReceipt(
       getJsonString(base.repo, "full_name") !== repository ||
       getJsonString(head, "ref") !== branch ||
       getJsonString(head, "sha") !== headSha ||
-      getJsonString(base, "ref") !== branchNameForRole("development") ||
+      getJsonString(base, "ref") !== branchNameForRole("stable") ||
       !getJsonString(item, "merged_at")
     ) {
       continue;
@@ -122,7 +122,7 @@ async function hasMergedDevReceipt(
   const owner = repository.split("/")[0];
   const head = encodeURIComponent(`${owner}:${branch}`);
   const pulls = await reader.get(
-    `repos/${repository}/pulls?state=closed&base=${encodeURIComponent(branchNameForRole("development"))}&head=${head}&per_page=100`
+    `repos/${repository}/pulls?state=closed&base=${encodeURIComponent(branchNameForRole("stable"))}&head=${head}&per_page=100`
   );
   const mergeSha = mergedDevReceipt(pulls, repository, branch, headSha);
   if (!mergeSha) return false;
@@ -133,7 +133,7 @@ async function hasMergedDevReceipt(
       "merge-base",
       "--is-ancestor",
       mergeSha,
-      `refs/heads/${branchNameForRole("development")}`,
+      `refs/heads/${branchNameForRole("stable")}`,
     ]);
     return true;
   } catch {
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
       const branches = getJsonArray(await reader.get(`repos/${repository}/branches?per_page=100`));
       const openRefs = await openPullRefs(reader, repository);
       const hasDevelopment = branches.some(
-        (item) => isJsonRecord(item) && getJsonString(item, "name") === branchNameForRole("development")
+        (item) => isJsonRecord(item) && getJsonString(item, "name") === branchNameForRole("stable")
       );
       const candidates = branches
         .filter(isJsonRecord)

@@ -55,16 +55,6 @@ export function prCiScopeDescription(scope: PrCiScope): string {
   return `scope-v1=${digest}`;
 }
 
-export function devGovernanceReceipt(scope: PrCiScope, titleFingerprint: string): string {
-  if (branchRoleOf(scope.targetBranch) !== "development" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
-    throw new CliError("Invalid dev governance receipt scope.", 65);
-  }
-  const digest = createHash("sha256")
-    .update(JSON.stringify(["dev-governance-v1", prCiScopeDescription(scope), titleFingerprint]))
-    .digest("base64url");
-  return `dev-v1=${digest}`;
-}
-
 export function nextGovernanceReceipt(scope: PrCiScope, titleFingerprint: string): string {
   if (branchRoleOf(scope.targetBranch) !== "beta" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
     throw new CliError("Invalid next governance receipt scope.", 65);

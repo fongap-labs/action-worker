@@ -17,7 +17,7 @@ const sha = "a".repeat(40);
 const ownRun = "https://github.com/fongap-labs/action-worker/actions/runs/40331028617";
 const gateContract = loadGateContract();
 const stableContexts = gateContextsForRole(gateContract, "stable");
-const developmentContexts = gateContextsForRole(gateContract, "development");
+const betaContexts = gateContextsForRole(gateContract, "beta");
 
 test("the newest PR Governance status decides, and other contexts are ignored", () => {
   const combined = {
@@ -56,8 +56,8 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
 
 test("dev cleanup also fails an unfinished final merge-validation status", () => {
   assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("beta")), [
-    developmentContexts.pr_governance,
-    developmentContexts.merge_validation,
+    betaContexts.pr_governance,
+    betaContexts.merge_validation,
   ]);
   assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("stable")), [
     stableContexts.pr_governance,
@@ -66,7 +66,7 @@ test("dev cleanup also fails an unfinished final merge-validation status", () =>
     {
       statuses: [
         {
-          context: developmentContexts.merge_validation,
+          context: betaContexts.merge_validation,
           state: "pending",
           created_at: "2026-10-26T13:29:28Z",
           target_url: ownRun,
@@ -76,7 +76,7 @@ test("dev cleanup also fails an unfinished final merge-validation status", () =>
     repository,
     sha
   );
-  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, developmentContexts.merge_validation), {
+  assert.deepEqual(latestGovernanceStatus(pending, repository, sha, betaContexts.merge_validation), {
     state: "pending",
     target: ownRun,
   });

@@ -121,7 +121,7 @@ test("main branch ruleset requires fongap-bot to publish the merge gate", async 
 
 test("development remains locked while beta receives an independent signed PR gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
-  const developmentBranch = branchNameForRole("development", value);
+  const developmentBranch = branchNameForRole("beta", value);
   const betaBranch = branchNameForRole("beta", value);
   const rulesets = rulesetPayloads(value);
   const dev = rulesets.find((ruleset) => ruleset.name === "Protect Development Branch");
