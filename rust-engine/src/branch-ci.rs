@@ -302,7 +302,14 @@ pub fn resolve_branch_ci_ref_facts(
         return Err(PolicyError::new("Branch CI identity is invalid.", 64));
     }
     let names = branch_names(branch_policy)?;
-    let Some(role) = names.role_of(requested_branch) else {
+    // The native merge queue pushes a temporary copy of its base branch. That ref is
+    // the base branch's CI, not an unmanaged branch, so resolve the role from the
+    // first segment after the queue prefix while still reading the queue ref itself.
+    let role_branch = requested_branch
+        .strip_prefix("gh-readonly-queue/")
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or(requested_branch);
+    let Some(role) = names.role_of(role_branch) else {
         return Ok(BranchCiFacts::skipped(
             repository,
             "unmanaged",
@@ -603,6 +610,53 @@ mod tests {
         .unwrap();
         assert_eq!(beta.role, "beta");
         assert!(beta.should_run);
+    }
+
+    #[test]
+    fn merge_queue_refs_take_the_base_branch_role() {
+        let policy = branch_policy();
+        let grants = json!({"fongap-labs/delta": ["pr"]});
+        let sha = "a".repeat(40);
+        let queue = |base: &str| format!("gh-readonly-queue/{base}/pr-257-{}", "c".repeat(40));
+        for (base, expected_role) in [("main", "stable"), ("next", "beta")] {
+            let branch = queue(base);
+            let encoded = branch.replace('/', "%2F");
+            let entries = BTreeMap::from([
+                (
+                    "repos/fongap-labs/delta".to_string(),
+                    json!({"full_name": "fongap-labs/delta", "private": false, "default_branch": "main"}),
+                ),
+                (
+                    format!("repos/fongap-labs/delta/branches/{encoded}"),
+                    json!({"name": branch, "commit": {"sha": sha}}),
+                ),
+                (
+                    format!("repos/fongap-labs/delta/commits/{sha}"),
+                    json!({"sha": sha, "parents": [{"sha": "b".repeat(40)}]}),
+                ),
+                (
+                    format!("repos/fongap-labs/delta/commits/{sha}/status"),
+                    json!({"statuses": []}),
+                ),
+            ]);
+            let facts = resolve_branch_ci_ref_facts(
+                &FakeReader(entries),
+                "fongap-labs/delta",
+                &sha,
+                &branch,
+                &policy,
+                &grants,
+                &contract(),
+                &authority(),
+                false,
+                "fongap-labs/action-worker",
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(facts.role, expected_role, "{branch}");
+            assert_eq!(facts.branch, branch);
+            assert!(facts.should_run, "{branch}");
+        }
     }
 
     #[test]
