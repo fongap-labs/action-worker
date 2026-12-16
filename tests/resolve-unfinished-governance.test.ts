@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { gateContextsForRole, loadGateContract } from "../scripts/governance-gate-contract.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import {
   isUnfinished,
   latestGovernanceStatus,
   targetRunId,
   unfinishedGateContexts,
 } from "../scripts/resolve-unfinished-governance.ts";
-import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const control = "fongap-labs/action-worker";
 const repository = "fongap/example";
@@ -17,7 +16,6 @@ const sha = "a".repeat(40);
 const ownRun = "https://github.com/fongap-labs/action-worker/actions/runs/40331028617";
 const gateContract = loadGateContract();
 const stableContexts = gateContextsForRole(gateContract, "stable");
-const betaContexts = gateContextsForRole(gateContract, "beta");
 
 test("the newest PR Governance status decides, and other contexts are ignored", () => {
   const combined = {
