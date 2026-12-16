@@ -7,12 +7,12 @@ import { ADAPTIVE_429_COOLDOWN_STEPS_MS, __resetAdaptive429StateForTests, clearA
 import { KIND, classifyUpstreamStatus } from '#target/src/reliability/classify.ts';
 import { COOLDOWN_JITTER_FACTOR, jitterCooldownMs } from '#target/src/reliability/cooldown-jitter.ts';
 import { __resetAllStateForTests, acquireSlot } from '#target/src/reliability/node-state.ts';
-import { extractQuotaSignal } from '#target/src/reliability/quota-signal.ts';
+import { extractQuotaSignal } from '#target/packages/contracts/quota-signal.ts';
 import { TIER1_PROVIDER_MODEL_429_WINDOW_MS, __resetTier1HeatForTests, recordTier1ProviderModelRateLimit, recordTier1ProviderModelSuccess, tier1AffinityHeatFactor, tier1CanAcceptHedge, tier1ConcurrencyPressure, tier1ProviderModelHeatFactor, tier1ProviderModelRateLimitCount, tier1SelectionHeatFactor } from '#target/src/reliability/tier1-heat.ts';
 import { __resetTier1StateForTests, applyTier1Outcome, claimTier1Slot, classifyTier1Failure, getTier1ModelPerf, isTier1Eligible, makeTier1ReleaseToken, recordTier1QuotaReport, recordTier1QuotaSignal, releaseTier1Slot, settleTier1Quota, tier1BlockingWaitMs, tier1QuotaState } from '#target/src/reliability/tier1-state.ts';
-import { recordOutcome } from '#target/src/request/attempt/outcome.ts';
-import { buildModelFallbackPlan, buildModelFallbackRounds, hasModelFamilyFallback, modelFallbackCandidates } from '#target/src/request/model-fallback.ts';
-import { computeTierCaps, pickForTier } from '#target/src/request/tier-loop.ts';
+import { recordOutcome } from '#target/apps/gateway/attempt/outcome.ts';
+import { buildModelFallbackPlan, buildModelFallbackRounds, hasModelFamilyFallback, modelFallbackCandidates } from '#target/apps/gateway/policy/model-fallback.ts';
+import { computeTierCaps, pickForTier } from '#target/apps/gateway/scheduling/tier-policy.ts';
 import { pickCandidate } from '#target/src/scheduler/scheduler.ts';
 import { __resetTier1AffinityForTests, readTier1Affinity, shouldEvaluateAffinity, snapshotTier1Affinity, writeTier1Affinity } from '#target/src/scheduler/tier1-affinity.ts';
 import { pickTier1Candidate } from '#target/src/scheduler/tier1-scheduler.ts';

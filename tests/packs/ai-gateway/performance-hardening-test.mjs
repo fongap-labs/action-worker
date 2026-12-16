@@ -11,7 +11,7 @@ import { __resetAllStateForTests } from '#target/src/reliability/node-state.ts';
 import { RETRY_BUDGET_MIN, RetrySlot, __resetRetryBudgetForTests, isSpeculativeRetryAfter, snapshotRetryBudget } from '#target/src/reliability/retry-budget.ts';
 import { __resetTier1StateForTests } from '#target/src/reliability/tier1-state.ts';
 import * as isolateAdmission from '#target/src/ratelimit/isolate-concurrency.ts';
-import { authorize } from '#target/src/request/auth.ts';
+import { authorize } from '#target/apps/gateway/policy/auth.ts';
 import { __resetTier1AffinityForTests, readTier1Affinity, snapshotTier1Affinity } from '#target/src/scheduler/tier1-affinity.ts';
 import { ensureFirstSseEvent } from '#target/src/stream/guard.ts';
 import { trackStreamResponse } from '#target/src/stream/track.ts';

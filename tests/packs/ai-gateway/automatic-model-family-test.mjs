@@ -5,7 +5,7 @@ import { __resetAllStateForTests } from '#target/src/reliability/node-state.ts';
 import { __resetTier1StateForTests } from '#target/src/reliability/tier1-state.ts';
 import worker from '#target/src/index.ts';
 import { inferMirroredModelSiblings } from '#target/apps/gateway/policy/automatic-model-family.ts';
-import { buildModelFallbackRounds, buildModelFallbackPlan } from '#target/src/request/model-fallback.ts';
+import { buildModelFallbackRounds, buildModelFallbackPlan } from '#target/apps/gateway/policy/model-fallback.ts';
 
 const catalog = new Set([
   'Air', 'Pro', 'Max', 'Ultra',
