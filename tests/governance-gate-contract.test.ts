@@ -22,7 +22,7 @@ test("gate identities and trusted publishers are declared in one versioned polic
   assert.equal(contract.schema_version, 1);
   assert.deepEqual(
     requiredGateContexts(contract),
-    gateRoles.map((role) => contract.branch_status_contexts.stable[role])
+    gateRoles.map((role) => contract.branch_status_contexts.stable![role])
   );
   assert.equal(new Set(requiredGateContexts(contract)).size, gateRoles.length);
   for (const role of workflowTrustRoles) {
@@ -67,6 +67,44 @@ test("untrusted publisher paths and empty workflow trust sets are rejected", () 
   assert.throws(() => parseGateContract(duplicate), /untrusted or duplicate/);
 });
 
+test("gate contract accepts declared roles dynamically and rejects undeclared ones", () => {
+  const policy = { branch_roles: { stable: "trunk", canary: "canary" } };
+  const contract = {
+    schema_version: 1,
+    branch_status_contexts: {
+      stable: {
+        pr_governance: "PR Governance",
+        ci_evidence: "CI Evidence",
+        merge_validation: "validate-merge",
+      },
+      canary: {
+        pr_governance: "Canary PR Governance",
+        ci_evidence: "Canary CI Evidence",
+        merge_validation: "validate-merge-canary",
+      },
+    },
+    trusted_workflows: {
+      ci_evidence: [".github/workflows/central-ci-dispatch.yml"],
+      ci_failure: [".github/workflows/central-ci-dispatch.yml"],
+      pr_governance: [".github/workflows/handle-pr-dispatch.yml"],
+      main_write_guard: [".github/workflows/main-write-guard.yml"],
+    },
+    advisory: { merge_blocked_label: "merge-blocked" },
+  };
+  const parsed = parseGateContract(contract, policy);
+  assert.deepEqual(Object.keys(parsed.branch_status_contexts), ["stable", "canary"]);
+  assert.deepEqual(requiredGateContexts(parsed, "canary", policy), [
+    "Canary PR Governance",
+    "Canary CI Evidence",
+    "validate-merge-canary",
+  ]);
+  const undeclared = structuredClone(contract) as {
+    branch_status_contexts: Record<string, unknown>;
+  };
+  undeclared.branch_status_contexts.retired = undeclared.branch_status_contexts.stable;
+  assert.throws(() => parseGateContract(undeclared, policy), /missing or unsupported keys/);
+});
+
 test("branch gate identities are resolved from centralized roles", () => {
   const contract = loadGateContract();
   assert.deepEqual(requiredGateContexts(contract), [
@@ -85,7 +123,7 @@ test("branch gate identities are resolved from centralized roles", () => {
   for (const role of branchRoles) {
     assert.deepEqual(
       requiredGateContexts(contract, branchNameForRole(role)),
-      Object.values(contract.branch_status_contexts[role])
+      Object.values(contract.branch_status_contexts[role]!)
     );
   }
   assert.throws(() => gateContextsForBranch(contract, "other"), /Invalid gate target branch/);

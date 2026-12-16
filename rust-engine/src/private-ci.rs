@@ -214,7 +214,7 @@ pub fn is_approved_private_ci_bootstrap(
         Ok(names) => names,
         Err(_) => return false,
     };
-    let stable = names.stable.clone();
+    let stable = names.stable().to_string();
     let managed = names.all();
     let base_ref = text(base, "ref");
     let head_ref = text(head, "ref");
@@ -351,30 +351,6 @@ pub fn is_approved_private_ci_bootstrap(
             };
             has_approved_private_ci_caller(reader, repository, head_sha, &policy)
         }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn has_admitted_private_dev_ci(
-    reader: &dyn GithubRead,
-    repository: &str,
-    pr_number: u64,
-    base_sha: &str,
-    head_sha: &str,
-    branch_policy: &Value,
-    security_policy: &Value,
-    template: &str,
-) -> bool {
-    has_approved_private_ci_caller(reader, repository, base_sha, security_policy)
-        || is_approved_private_ci_bootstrap(
-            reader,
-            repository,
-            pr_number,
-            base_sha,
-            head_sha,
-            false,
-            branch_policy,
-            template,
-        )
 }
 
 #[cfg(test)]

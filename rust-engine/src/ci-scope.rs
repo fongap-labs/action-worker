@@ -80,27 +80,6 @@ pub fn pr_ci_scope_description(
     ))
 }
 
-pub fn dev_governance_receipt(
-    scope: &PrCiScope,
-    title_fingerprint: &str,
-    branch_policy: &Value,
-) -> PolicyResult<String> {
-    let names = branch_names(branch_policy)?;
-    if names.role_of(&scope.target_branch) != Some("development")
-        || !is_fingerprint(title_fingerprint)
-    {
-        return Err(invalid("Invalid dev governance receipt scope."));
-    }
-    Ok(format!(
-        "dev-v1={}",
-        digest(&json!([
-            "dev-governance-v1",
-            pr_ci_scope_description(scope, branch_policy)?,
-            title_fingerprint
-        ]))
-    ))
-}
-
 pub fn next_governance_receipt(
     scope: &PrCiScope,
     title_fingerprint: &str,
@@ -368,7 +347,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn is_managed_branch(branch: &str, branch_policy: &Value) -> bool {
     branch_names(branch_policy)
-        .map(|names| matches!(names.role_of(branch), Some("stable" | "development")))
+        .map(|names| names.role_of(branch).is_some())
         .unwrap_or(false)
 }
 
@@ -868,7 +847,7 @@ mod tests {
             &policy
         )
         .is_err());
-        assert!(dev_governance_receipt(&scope(), &"d".repeat(64), &policy).is_err());
+        assert!(next_governance_receipt(&scope(), &"d".repeat(64), &policy).is_err());
         assert!(next_governance_receipt(
             &PrCiScope {
                 target_branch: "dev".to_string(),

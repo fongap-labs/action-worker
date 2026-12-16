@@ -39,11 +39,9 @@ const REQUIRED_KEYS: [&str; 5] = [
 ];
 const OPTIONAL_KEYS: [&str; 3] = ["agent_domain", "operation", "target_branch"];
 const REPOSITORY_PATTERN: &str = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";
-const CAPABILITIES: [&str; 8] = [
+const CAPABILITIES: [&str; 6] = [
     "pr",
     "task",
-    "dev",
-    "dev-merge-queue",
     "merge-queue",
     "release-source",
     "release-target",
@@ -167,9 +165,9 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
     }
     let default_branch = branch_name_for_role("stable").unwrap_or_default();
     let target_branch = as_str(object.get("target_branch")).unwrap_or(&default_branch);
-    if !matches!(branch_role(target_branch), Some("stable" | "beta")) {
+    if branch_role(target_branch).is_none() {
         return Err(ValidationError::new(
-            "::error::Task target_branch must use the stable or beta role.",
+            "::error::Task target_branch must use a declared managed branch role.",
             64,
         ));
     }
@@ -195,14 +193,14 @@ pub fn task_concurrency_group(
             64,
         ));
     }
-    if !matches!(branch_role(target_branch), Some("stable" | "beta")) {
+    let Some(role) = branch_role(target_branch) else {
         return Err(ValidationError::new(
             "::error::Task concurrency target branch is invalid.",
             64,
         ));
-    }
+    };
     let mut identity = vec![repository.to_lowercase(), project.to_string()];
-    if branch_role(target_branch) == Some("beta") {
+    if role != "stable" {
         identity.push(target_branch.to_string());
     }
     let encoded = serde_json::to_string(&identity).unwrap_or_default();

@@ -22,14 +22,14 @@ pub fn setting_matches_platform(
 
 pub fn settings_payload(
     value: &Value,
-    should_preserve_managed_dev: bool,
+    preserve_managed_branches: bool,
 ) -> PolicyResult<Value> {
     let object = value.as_object().ok_or_else(|| {
         PolicyError::new("repository policy must be a JSON object", 2)
     })?;
     let mut payload = object.clone();
     payload.remove("schema_version");
-    if should_preserve_managed_dev {
+    if preserve_managed_branches {
         payload.insert("delete_branch_on_merge".to_string(), Value::Bool(false));
     }
     Ok(Value::Object(payload))
@@ -204,8 +204,7 @@ pub fn rulesets_for_repository(
     for ruleset in rulesets {
         match &ruleset.branch_role {
             Some(role) => {
-                let is_control_gate = repository == control_repository
-                    && (role == "stable" || role == "beta");
+                let is_control_gate = repository == control_repository;
                 result.push(with_branch_merge_gate(
                     ruleset,
                     &crate::policy::branch_names(branch_policy)?
@@ -226,7 +225,7 @@ pub fn rulesets_for_repository(
 pub fn merge_queue_rule(
     policy: &Value,
     repository: &str,
-    branch: &str,
+    _branch: &str,
     grants: &Value,
 ) -> PolicyResult<Option<Value>> {
     let Some(queue) = policy.get("merge_queue") else {
@@ -278,7 +277,7 @@ pub fn managed_repository_rulesets(
     let mut existing_names: std::collections::BTreeSet<String> =
         rulesets.iter().map(|rule| rule.name.clone()).collect();
     let mut refs: std::collections::BTreeSet<String> =
-        names.all().iter().map(|branch| format!("refs/heads/{branch}")).collect();
+        names.all().into_iter().map(|branch| format!("refs/heads/{branch}")).collect();
     for reserved in reserved {
         let name = reserved.get("name").and_then(Value::as_str).unwrap_or("");
         let reference = reserved.get("ref").and_then(Value::as_str).unwrap_or("");
@@ -301,7 +300,7 @@ pub fn managed_repository_rulesets(
         }
         existing_names.insert(name.to_string());
         refs.insert(reference.to_string());
-        let mut rule = RulesetPayload {
+        let rule = RulesetPayload {
             name: name.to_string(),
             target: "branch".to_string(),
             enforcement: "active".to_string(),
@@ -320,11 +319,11 @@ pub fn managed_repository_rulesets(
             return Ok(None);
         }
         match role {
-            Some("stable" | "beta") => {
-                let branch = names.for_role(role.unwrap_or("")).unwrap_or("");
+            Some(role) => {
+                let branch = names.for_role(role).unwrap_or("");
                 merge_queue_rule(policy, repository, branch, grants)
             }
-            _ => Ok(None),
+            None => Ok(None),
         }
     };
     let mut scoped = rulesets_for_repository(
@@ -374,9 +373,6 @@ pub fn protected_merge_ruleset(
     let Some(role) = names.role_of(branch) else {
         return Ok(false);
     };
-    if role != "stable" && role != "development" {
-        return Ok(false);
-    }
     let conditions = value.get("conditions").unwrap_or(&Value::Null);
     let ref_name = conditions.get("ref_name").unwrap_or(&Value::Null);
     let include = ref_name.get("include").and_then(Value::as_array);
@@ -411,9 +407,6 @@ pub fn protected_merge_ruleset(
         Some(queue) => queues.len() != 1 || *queues[0] != queue,
         None => !queues.is_empty(),
     } {
-        return Ok(false);
-    }
-    if role == "development" && !rules.iter().any(|rule| rule_type(rule) == "creation") {
         return Ok(false);
     }
     for required in ["deletion", "non_fast_forward", "required_linear_history"] {
@@ -485,11 +478,11 @@ pub fn require_live_protection(
     control_repository: &str,
     is_private: bool,
     stable_queue: Option<&Value>,
-    development_queue: Option<&Value>,
+    managed_queue: Option<&Value>,
     contract: &crate::ci_evidence::GateContract,
     branch_policy: &Value,
 ) -> PolicyResult<()> {
-    if is_private && (stable_queue.is_some() || development_queue.is_some()) {
+    if is_private && (stable_queue.is_some() || managed_queue.is_some()) {
         return Err(PolicyError::new(
             "The merge queue is only available for public repositories.",
             75,
@@ -509,11 +502,9 @@ pub fn require_live_protection(
     let rulesets = listing.as_array().ok_or_else(|| {
         PolicyError::new("GitHub API returned an invalid response.", 65)
     })?;
-    for role in ["stable", "development"] {
-        let branch = crate::policy::branch_names(branch_policy)?
-            .for_role(role)
-            .unwrap_or("")
-            .to_string();
+    let names = crate::policy::branch_names(branch_policy)?;
+    for role in names.roles() {
+        let branch = names.for_role(role).unwrap_or("").to_string();
         let name = branch_ruleset_name(role, branch_policy)?;
         let candidates: Vec<&Value> = rulesets
             .iter()
@@ -538,7 +529,7 @@ pub fn require_live_protection(
         let queue = if role == "stable" {
             stable_queue
         } else {
-            development_queue
+            managed_queue
         };
         if !protected_merge_ruleset(
             &detail,
@@ -716,11 +707,11 @@ mod tests {
         queued_ruleset["rules"].as_array_mut().unwrap().push(queue.clone());
         queued_ruleset["rules"][4]["parameters"]["strict_required_status_checks_policy"] = json!(false);
         assert!(protected_merge_ruleset(&queued_ruleset, "main", true, Some(&queue), &contract, &policy).unwrap());
-        let dev = json!({
+        let unmanaged = json!({
             "target": "branch",
             "enforcement": "active",
             "bypass_actors": [],
-            "conditions": {"ref_name": {"include": ["refs/heads/dev"], "exclude": []}},
+            "conditions": {"ref_name": {"include": ["refs/heads/feature"], "exclude": []}},
             "rules": [
                 {"type": "deletion"},
                 {"type": "non_fast_forward"},
@@ -732,7 +723,23 @@ mod tests {
                 }}
             ]
         });
-        assert!(!protected_merge_ruleset(&dev, "dev", false, None, &contract, &policy).unwrap());
+        assert!(!protected_merge_ruleset(&unmanaged, "feature", false, None, &contract, &policy).unwrap());
+        let mut extended = policy.clone();
+        extended["branch_roles"]["canary"] = json!("canary");
+        let mut extended_contract = contract.clone();
+        extended_contract.contexts.insert(
+            "canary".to_string(),
+            [("merge_validation".to_string(), "validate-merge-canary".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        let mut canary = unmanaged;
+        canary["conditions"]["ref_name"]["include"] = json!(["refs/heads/canary"]);
+        canary["rules"][4]["parameters"]["required_status_checks"][0] = json!({
+            "context": "validate-merge-canary",
+            "integration_id": 5609149
+        });
+        assert!(protected_merge_ruleset(&canary, "canary", false, None, &extended_contract, &extended).unwrap());
     }
 
     #[test]

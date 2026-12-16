@@ -193,7 +193,11 @@ pub fn run_package_release_build(
     let branch = std::env::var("RELEASE_SOURCE_BRANCH")
         .ok()
         .filter(|value| !value.is_empty())
-        .unwrap_or(crate::policy::branch_names(branch_policy)?.stable);
+        .unwrap_or_else(|| {
+            crate::policy::branch_names(branch_policy)
+                .map(|names| names.stable().to_string())
+                .unwrap_or_default()
+        });
     let role = crate::policy::branch_names(branch_policy)?
         .role_of(&branch)
         .map(str::to_string);

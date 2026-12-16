@@ -60,8 +60,8 @@ pub fn validate_transfer_intent(value: &Value) -> PolicyResult<TransferIntent> {
     let shas = ["baseSha", "sourceSha", "treeSha", "basisSha"]
         .iter()
         .all(|key| is_sha(text(value, key)));
-    // Transfers move between the stable and development branches only.
-    let target_managed = matches!(target_branch.as_str(), "main" | "dev");
+    // Authorized transfer intents target the declared stable branch only.
+    let target_managed = crate::branch_role(&target_branch) == Some("stable");
     let pr_number = value.get("prNumber").and_then(Value::as_u64).unwrap_or(0);
     if object.is_none()
         || !crate::is_repository_name(&repository)
@@ -475,7 +475,7 @@ pub fn cleanup_merged_staged_transfer_ref(
     if !crate::is_repository_name(repository)
         || pr_number < 1
         || !is_sha(head_sha)
-        || !matches!(names.role_of(target_branch), Some("stable" | "development"))
+        || names.role_of(target_branch) != Some("stable")
         || original_pr_number < 1
         || original_pr_number == pr_number
         || !is_sha(original_head_sha)
@@ -1006,7 +1006,9 @@ pub fn read_transfer_plan(
         return Err(PolicyError::new("Invalid managed transfer request.", 75));
     }
     let repo = read_required(reader, &prefix)?;
-    let stable = crate::policy::branch_names(branch_policy)?.stable;
+    let stable = crate::policy::branch_names(branch_policy)?
+        .stable()
+        .to_string();
     if !repo.is_object()
         || !repo.get("private").is_some_and(Value::is_boolean)
         || repo.get("default_branch").and_then(Value::as_str) != Some(stable.as_str())
@@ -1046,7 +1048,7 @@ pub fn read_transfer_plan(
         .to_string();
     let names = crate::policy::branch_names(branch_policy)?;
     let target_role = names.role_of(&target_branch);
-    if target_role != Some("stable") && target_role != Some("development") {
+    if target_role != Some("stable") {
         return Err(PolicyError::new("Invalid managed target branch.", 75));
     }
     let title = pull

@@ -96,7 +96,9 @@ pub fn has_verified_main_write_guard(
         .ok()
         .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
         .and_then(|value| value.parse::<u64>().ok());
-    let stable = crate::policy::branch_names(branch_policy)?.stable;
+    let stable = crate::policy::branch_names(branch_policy)?
+        .stable()
+        .to_string();
     let context = crate::provenance::managed_branch_write_context(&stable, branch_policy)?;
     let statuses = value
         .get("statuses")
@@ -185,11 +187,11 @@ pub fn validate_main_write_provenance(
     };
     let names = crate::policy::branch_names(branch_policy)?;
     let repository_value = read(format!("repos/{repository}"))?;
-    if text(&repository_value, "default_branch") != names.stable {
+    if text(&repository_value, "default_branch") != names.stable() {
         return Err(PolicyError::new(
             format!(
                 "::error::Managed repository default branch must use the stable role ({}): {repository}.",
-                names.stable
+                names.stable()
             ),
             65,
         ));
@@ -220,7 +222,7 @@ pub fn validate_main_write_provenance(
     let attribution = crate::provenance::resolve_managed_branch_merge(
         reader,
         repository,
-        &names.stable,
+        names.stable(),
         main_sha,
         &commit,
         branch_policy,

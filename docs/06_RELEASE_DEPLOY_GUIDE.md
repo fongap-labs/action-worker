@@ -113,10 +113,12 @@ Manifest 的非空 `release_notes` 可以作为发布说明；否则从目标仓
 `v`。同一仓库内的产品共享标签空间，已占用的版本不能用于另一产品。
 历史带产品前缀的标签和 Release 保留，补发仍可读取历史标签。
 
-Delta 的 main 和 next 使用独立的版本区间。在 `policies/rulesets.json` 的
-`release_routes` 中由维护者填写各路线的 `min_inclusive` 和
-`max_exclusive`，均为不带 `v` 的稳定版本。两个区间不得重叠。区间尚未设置时，
-中央入口拒绝 Delta 发布，普通开发和 CI 不受影响。Stable 和 Beta 均可在各自路线发布。
+Delta 的 Stable 和 Beta 渠道使用独立的版本区间。在 `policies/rulesets.json` 的
+`release_routes` 中按仓库和发布渠道角色（`stable`、`beta`）由维护者填写
+`min_inclusive` 和 `max_exclusive`，均为不带 `v` 的稳定版本；分支名称不进入
+发布路由。各角色区间不得重叠。区间尚未设置时，中央入口拒绝该渠道发布，
+普通开发和 CI 不受影响。未声明路由的仓库只允许 Stable 渠道发布。
+新引擎分发完成前，路由读取器兼容既有分支名键；分发验证完成后应切换为角色键。
 
 如果 Release Governance 已成功创建 GitHub Release，但 npm 发布因认证配置失败，可从 Actions → `手动 · 补发 npm 包` 重新发布既有产物。输入目标仓库与 Release 标签，例如：
 

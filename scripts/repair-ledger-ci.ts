@@ -71,7 +71,7 @@ export async function verifiedRepairCiDigest(
     throw new CliError("Repair PR base changed since the recorded CI snapshot.", 75);
   }
   const response = await reader.get(["repos", repository, "commits", headSha, "status"].join("/"));
-  const ciStatus = latestCiStatus(response, contract.branch_status_contexts.stable.ci_evidence);
+  const ciStatus = latestCiStatus(response, contract.branch_status_contexts.stable!.ci_evidence);
   const ciRunId = trustedControlRunId(getJsonString(ciStatus, "target_url"), controlRepository);
   if (ciRunId !== entry.ci_run_id) {
     throw new CliError("Repair CI run does not match the pending task run.", 75);
@@ -89,7 +89,7 @@ export async function verifiedRepairCiDigest(
   let governanceUrl: string | null = null;
   const gateIds: Array<{ context: string; id: number }> = [];
   for (const role of ["pr_governance", "merge_validation"] as const) {
-    const context = contract.branch_status_contexts.stable[role];
+    const context = contract.branch_status_contexts.stable![role];
     const status = latestCiStatus(response, context);
     if (
       !isJsonRecord(status) ||

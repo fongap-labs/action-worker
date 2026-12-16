@@ -170,25 +170,42 @@ pub mod privacy;
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
 const MAX_SAFE_PR_NUMBER: u64 = 9_007_199_254_740_991;
-const BRANCH_POLICY: &str = include_str!("../../policies/rulesets.json");
-
-fn branch_names() -> Option<serde_json::Map<String, serde_json::Value>> {
-    serde_json::from_str::<Value>(BRANCH_POLICY)
-        .ok()?
-        .get("branch_roles")?
-        .as_object()
-        .cloned()
+/// Branch roles are read from the runtime policy file so branch configuration
+/// changes never require rebuilding the engine.
+fn runtime_branch_policy() -> Option<&'static crate::policy::BranchNames> {
+    static POLICY: std::sync::OnceLock<Option<crate::policy::BranchNames>> =
+        std::sync::OnceLock::new();
+    POLICY
+        .get_or_init(|| {
+            let candidates = [
+                std::path::PathBuf::from("policies/rulesets.json"),
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../policies/rulesets.json"),
+            ];
+            for path in candidates {
+                let Ok(raw) = std::fs::read_to_string(path) else {
+                    continue;
+                };
+                let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+                    continue;
+                };
+                if let Ok(names) = crate::policy::branch_names(&value) {
+                    return Some(names);
+                }
+            }
+            None
+        })
+        .as_ref()
 }
 
 pub fn branch_role(value: &str) -> Option<&'static str> {
-    let roles = branch_names()?;
-    ["stable", "development", "beta"].into_iter().find(|role| {
-        roles.get(*role).and_then(Value::as_str) == Some(value)
-    })
+    runtime_branch_policy()?.role_of(value)
 }
 
 pub fn branch_name_for_role(role: &str) -> Option<String> {
-    branch_names()?.get(role)?.as_str().map(str::to_string)
+    runtime_branch_policy()?
+        .for_role(role)
+        .map(str::to_string)
 }
 
 #[derive(Debug, PartialEq, Eq)]

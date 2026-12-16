@@ -62,7 +62,7 @@ fn hex_sha256(bytes: &[u8]) -> String {
 
 fn stable_branch(branch_policy: &Value) -> Result<String, String> {
     let names = branch_names(branch_policy).map_err(|error| error.message)?;
-    Ok(names.stable)
+    Ok(names.stable().to_string())
 }
 
 pub fn read_installation_inventory(

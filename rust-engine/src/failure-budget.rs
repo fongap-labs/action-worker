@@ -201,7 +201,7 @@ pub fn has_active_ci_evidence_reservation(
             reader,
             &format!("repos/{control_repository}/actions/runs/{run_id}"),
         )?;
-        let stable = branch_names(branch_policy)?.stable;
+        let stable = branch_names(branch_policy)?.stable().to_string();
         if run
             .get("repository")
             .and_then(|repository| repository.get("full_name"))
@@ -283,7 +283,7 @@ pub fn has_stale_ci_evidence_failure(
     } else {
         run.clone()
     };
-    let stable = branch_names(branch_policy)?.stable;
+    let stable = branch_names(branch_policy)?.stable().to_string();
     Ok(failed_run.get("id").and_then(Value::as_f64) == Some(run_id as f64)
         && failed_run.get("run_attempt").and_then(Value::as_f64) == Some(attempt as f64)
         && text(&failed_run, "head_sha") == text(&run, "head_sha")
@@ -345,7 +345,7 @@ pub fn has_unresolved_ci_evidence_failure(
     let has_started_ci = workflow == ".github/workflows/central-ci-dispatch.yml"
         && StatusAuthority::original_status_description(&latest)
             == "Central CI running; awaiting test verdict";
-    let stable = branch_names(branch_policy)?.stable;
+    let stable = branch_names(branch_policy)?.stable().to_string();
     let head_sha = text(&run, "head_sha");
     let is_sha = |value: &str| {
         value.len() == 40
