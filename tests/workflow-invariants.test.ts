@@ -11,6 +11,7 @@ type Step = {
   run?: string;
   env?: Record<string, unknown>;
   with?: Record<string, unknown>;
+  "continue-on-error"?: boolean;
 };
 type Job = {
   needs?: string | string[];
@@ -487,4 +488,23 @@ test("every Rust toolchain setup pins the repository toolchain", async () => {
       }
     }
   }
+});
+
+test("superseded PR heads are cancelled through their own Central CI group", async () => {
+  const dispatch = await workflow("handle-pr-dispatch.yml");
+  const cancel = dispatch.jobs["cancel-superseded"];
+  assert.ok(cancel, "the superseded cancellation job must exist");
+  assert.equal(
+    cancel.concurrency?.group,
+    "central-ci-${{ github.event.client_payload.repository }}-${{ matrix.head }}-${{ needs.govern.outputs.target_branch }}"
+  );
+  assert.equal(cancel.concurrency?.["cancel-in-progress"], true);
+  assert.deepEqual(cancel.permissions, {});
+  const discover = dispatch.jobs.govern?.steps?.find(
+    (step) => step.name === "Discover superseded PR heads"
+  );
+  assert.ok(discover, "governance must discover superseded heads");
+  assert.equal(discover["continue-on-error"], true);
+  assert.match(String(discover.env?.HEAD_SHA), /steps\.resolved\.outputs\.head_sha/);
+  assert.match(String(discover.env?.AW_CONTROL_TOKEN), /steps\.app_read\.outputs\.token/);
 });
