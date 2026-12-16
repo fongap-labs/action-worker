@@ -5,10 +5,12 @@ import { parse } from "yaml";
 import {
   completedDevMergePublisher,
   matchesCompletedDevMerge,
+  readDevelopmentBranch,
   requiresDevBootstrapAudit,
 } from "../scripts/audit-dev-writes.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { GithubHttpError } from "../scripts/github-api.ts";
 
 const stableBranch = branchNameForRole("stable");
 const developmentBranch = branchNameForRole("development");
@@ -28,6 +30,63 @@ const run = {
   conclusion: "success",
   run_attempt: 1,
 };
+
+test("a default-branch response is not audited as the development branch", async () => {
+  const paths: string[] = [];
+  const mainSha = "c".repeat(40);
+  const reader = {
+    async get(path: string) {
+      paths.push(path);
+      return { name: stableBranch, commit: { sha: mainSha } };
+    },
+  };
+  assert.equal(await readDevelopmentBranch(reader, repository), undefined);
+  assert.deepEqual(paths, [`repos/${repository}/branches/${developmentBranch}`]);
+});
+
+test("a real development branch reads status for its own commit", async () => {
+  const devSha = "d".repeat(40);
+  const paths: string[] = [];
+  const reader = {
+    async get(path: string) {
+      paths.push(path);
+      if (path.endsWith(`/branches/${developmentBranch}`)) {
+        return { name: developmentBranch, commit: { sha: devSha } };
+      }
+      return { statuses: [] };
+    },
+  };
+  assert.deepEqual(await readDevelopmentBranch(reader, repository), {
+    sha: devSha,
+    statuses: { statuses: [] },
+  });
+  assert.deepEqual(paths, [
+    `repos/${repository}/branches/${developmentBranch}`,
+    `repos/${repository}/commits/${devSha}/status`,
+  ]);
+});
+
+test("development branch read failures are never treated as an absent branch", async () => {
+  for (const value of [
+    null,
+    {},
+    { name: developmentBranch },
+    { name: developmentBranch, commit: { sha: "short" } },
+  ]) {
+    await assert.rejects(readDevelopmentBranch({ get: async () => value }, repository));
+  }
+  await assert.rejects(
+    readDevelopmentBranch(
+      {
+        get: async () => {
+          throw new GithubHttpError(403);
+        },
+      },
+      repository
+    ),
+    (error: unknown) => error instanceof GithubHttpError && error.status === 403
+  );
+});
 
 test("only a trusted completed PR publisher can select a dev audit", async () => {
   assert.equal(await completedDevMergePublisher({ get: async () => run }, control, 42), url);

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { JsonRecord } from "./github-api.ts";
 import { getGithubJsonIfExists, getJsonString, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { CliError } from "./runtime-command.ts";
@@ -142,6 +143,25 @@ export function devMergeQueueRule(
   );
 }
 
+/**
+ * GitHub may answer a missing branch request with the default branch object. Only a
+ * matching-named snapshot with a commit identity is the managed development branch;
+ * 404 stays absent, while malformed, incomplete or unauthorized responses propagate.
+ */
+export function existingDevelopmentBranch(
+  value: unknown,
+  developmentBranch: string = branchNameForRole("development")
+): JsonRecord | undefined {
+  if (value === undefined) return undefined;
+  if (!isJsonRecord(value) || typeof value.name !== "string") {
+    throw new CliError("Managed branch snapshot is invalid.", 75);
+  }
+  if (value.name !== developmentBranch) return undefined;
+  const sha = isJsonRecord(value.commit) ? getJsonString(value.commit, "sha") : "";
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new CliError("Managed branch snapshot is invalid.", 75);
+  return value;
+}
+
 export async function resolveOrdinaryDevelopmentBranch(
   get: (path: string) => Promise<unknown>,
   repository: string,
@@ -154,16 +174,7 @@ export async function resolveOrdinaryDevelopmentBranch(
   const developmentBranch = branchNameForRole("development", policy);
   const stable = await get(`${prefix}${stableBranch}`);
   const rawDevelopment = await getGithubJsonIfExists(`${prefix}${developmentBranch}`, get);
-  // GitHub may answer a missing branch request with the default branch object. Only a
-  // matching-named response is an existing development branch; a stale or rewritten ref
-  // must not block retired-dev repositories from resolving their stable source.
-  if (rawDevelopment !== undefined && !isJsonRecord(rawDevelopment)) {
-    throw new CliError("Managed branch snapshot is invalid.", 75);
-  }
-  const development =
-    isJsonRecord(rawDevelopment) && rawDevelopment.name === developmentBranch
-      ? rawDevelopment
-      : undefined;
+  const development = existingDevelopmentBranch(rawDevelopment, developmentBranch);
   function snapshot(value: unknown, branch: string) {
     if (!isJsonRecord(value) || value.name !== branch || !isJsonRecord(value.commit)) {
       throw new CliError("Managed branch snapshot is unavailable.", 75);
