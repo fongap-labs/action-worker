@@ -3,16 +3,12 @@ import { test } from "node:test";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
 const betaBranch = branchNameForRole("beta");
-import { mergeGroupBootstrapRequestMarker } from "../scripts/branch-transfer-protocol.ts";
 import {
   hasManagedPullHead,
   isGovernedPullDirection,
   isManagedTransferDirection,
-  isMergeGroupBootstrapRequest,
   isStagedTransferDirection,
-  legacyDevIntakeWake,
   legacyNextGovernanceWake,
   resolvePullDiffBaseSha,
 } from "../scripts/resolve-pr-facts.ts";
@@ -23,12 +19,6 @@ test("PR governance only attests feature branches targeting the stable role", ()
   const valid = { base: { ref: stableBranch }, head: { ref: "fix/issue" } };
   assert.equal(isGovernedPullDirection(valid), true);
   assert.equal(isGovernedPullDirection({ base: { ref: stableBranch }, head: { ref: stableBranch } }), false);
-  assert.equal(isGovernedPullDirection({ base: { ref: stableBranch }, head: { ref: developmentBranch } }), false);
-  assert.equal(isGovernedPullDirection({ base: { ref: developmentBranch }, head: { ref: stableBranch } }), false);
-  assert.equal(
-    isGovernedPullDirection({ base: { ref: developmentBranch }, head: { ref: "feat/example" } }),
-    false
-  );
   assert.equal(
     isGovernedPullDirection({ base: { ref: "fix/issue" }, head: { ref: stableBranch } }),
     false
@@ -71,50 +61,6 @@ test("PR diff base rejects an invalid SHA", () => {
   );
 });
 
-test("development CI direction is explicit and cannot authorize branch transfers", () => {
-  const dev = { base: { ref: developmentBranch }, head: { ref: "feat/example" } };
-  assert.equal(isGovernedPullDirection(dev), false);
-  assert.equal(isGovernedPullDirection(dev, developmentBranch), true);
-  for (const ref of [stableBranch, developmentBranch, ""]) {
-    assert.equal(isGovernedPullDirection({ ...dev, head: { ref } }, developmentBranch), false);
-  }
-});
-
-test("legacy bridge notifications can only wake intake for open same-repository development PRs", () => {
-  const pull = {
-    state: "open",
-    base: { ref: developmentBranch, repo: { private: false, full_name: repository } },
-    head: { ref: "fix/issue", sha: "a".repeat(40), repo: { full_name: repository } },
-  };
-  assert.equal(legacyDevIntakeWake(pull, repository), true);
-  assert.equal(legacyDevIntakeWake({ ...pull, state: "closed" }, repository), false);
-  assert.equal(
-    legacyDevIntakeWake({ ...pull, base: { ...pull.base, ref: stableBranch } }, repository),
-    false
-  );
-  assert.equal(
-    legacyDevIntakeWake(
-      { ...pull, base: { ...pull.base, repo: { ...pull.base.repo, private: true } } },
-      repository
-    ),
-    true
-  );
-  for (const ref of [stableBranch, developmentBranch, ""]) {
-    assert.equal(legacyDevIntakeWake({ ...pull, head: { ...pull.head, ref } }, repository), false);
-  }
-  assert.equal(
-    legacyDevIntakeWake(
-      { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } },
-      repository
-    ),
-    false
-  );
-  assert.equal(
-    legacyDevIntakeWake({ ...pull, head: { ...pull.head, sha: "invalid" } }, repository),
-    false
-  );
-});
-
 test("legacy bridge notifications wake Next governance only for public same-repo PRs", () => {
   const pull = {
     state: "open",
@@ -124,7 +70,7 @@ test("legacy bridge notifications wake Next governance only for public same-repo
   assert.equal(legacyNextGovernanceWake(pull, repository), true);
   assert.equal(legacyNextGovernanceWake({ ...pull, state: "closed" }, repository), false);
   assert.equal(
-    legacyNextGovernanceWake({ ...pull, base: { ...pull.base, ref: developmentBranch } }, repository),
+    legacyNextGovernanceWake({ ...pull, base: { ...pull.base, ref: stableBranch } }, repository),
     false
   );
   assert.equal(
@@ -145,27 +91,8 @@ test("legacy bridge notifications wake Next governance only for public same-repo
 
 test("managed transfers never enter ordinary governance", () => {
   const repo = { full_name: repository };
-  for (const [source, target] of [
-    [developmentBranch, stableBranch],
-    [stableBranch, developmentBranch],
-  ]) {
-    const pull = {
-      head: { ref: source, repo },
-      base: { ref: target, repo },
-    };
-    assert.equal(hasManagedPullHead(pull), true);
-    assert.equal(isManagedTransferDirection(pull, repository), true);
-    assert.equal(isGovernedPullDirection(pull, target), false);
-    assert.equal(
-      isManagedTransferDirection(
-        { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } },
-        repository
-      ),
-      false
-    );
-  }
   assert.equal(hasManagedPullHead({ head: { ref: "fix/example" } }), false);
-  for (const target of [stableBranch, developmentBranch, betaBranch]) {
+  for (const target of [stableBranch, betaBranch]) {
     const pull = { head: { ref: betaBranch, repo }, base: { ref: target, repo } };
     assert.equal(hasManagedPullHead(pull), true);
     assert.equal(isManagedTransferDirection(pull, repository), false);
@@ -181,10 +108,14 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
   const repo = { full_name: repository };
   const pull = {
     state: "open",
-    head: { ref: `aw-transfer/${developmentBranch}/103/42`, repo },
+    head: { ref: `aw-transfer/${stableBranch}/103/42`, repo },
     base: { ref: stableBranch, repo },
   };
-  assert.equal(isStagedTransferDirection(pull, repository), true);
+  assert.equal(
+    isStagedTransferDirection(pull, repository),
+    false,
+    "no managed transfer pair exists without a development branch"
+  );
   assert.equal(isManagedTransferDirection(pull, repository), false);
   for (const ref of [
     "aw-transfer",
@@ -196,50 +127,14 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
     const candidate = { ...pull, head: { ...pull.head, ref } };
     assert.equal(hasManagedPullHead(candidate), true);
     assert.equal(isGovernedPullDirection(candidate), false);
-    assert.equal(legacyDevIntakeWake(candidate, repository), false);
   }
   assert.equal(
-    isStagedTransferDirection({ ...pull, base: { ref: developmentBranch, repo } }, repository),
+    isStagedTransferDirection({ ...pull, base: { ref: stableBranch, repo } }, repository),
     false
   );
   assert.equal(
     isStagedTransferDirection(
       { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } },
-      repository
-    ),
-    false
-  );
-});
-
-test("bootstrap transfer auto-route requires the explicit marker and development-to-stable source", () => {
-  const repo = { full_name: repository };
-  const pull = {
-    state: "open",
-    draft: false,
-    body: mergeGroupBootstrapRequestMarker,
-    head: { ref: developmentBranch, repo },
-    base: { ref: stableBranch, repo },
-  };
-  assert.equal(isMergeGroupBootstrapRequest(pull, repository), true);
-  assert.equal(isMergeGroupBootstrapRequest({ ...pull, state: "closed" }, repository), false);
-  assert.equal(isMergeGroupBootstrapRequest({ ...pull, draft: true }, repository), false);
-  assert.equal(isMergeGroupBootstrapRequest({ ...pull, body: "ordinary PR" }, repository), false);
-  assert.equal(
-    isMergeGroupBootstrapRequest(
-      {
-        ...pull,
-        head: { ...pull.head, repo: { full_name: "other/repo" } },
-      },
-      repository
-    ),
-    false
-  );
-  assert.equal(
-    isMergeGroupBootstrapRequest(
-      {
-        ...pull,
-        base: { ...pull.base, ref: developmentBranch },
-      },
       repository
     ),
     false

@@ -7,7 +7,6 @@ import {
   branchRulesetName,
   mergeQueueRule,
 } from "../scripts/branch-publication-policy.ts";
-import { protectedMergeRuleset } from "../scripts/dev-merge-execution.ts";
 
 const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
 const grants = (
@@ -17,8 +16,14 @@ const grants = (
 ).grants;
 const control = "fongap-labs/action-worker";
 const stableBranch = branchNameForRole("stable", policy);
-const developmentBranch = branchNameForRole("development", policy);
 const betaBranch = branchNameForRole("beta", policy);
+
+function strictRequiredChecks(rule: { rules?: unknown } | undefined): unknown {
+  const rules = Array.isArray(rule?.rules) ? rule.rules : [];
+  return rules.find(
+    (item: { type?: string }) => item.type === "required_status_checks"
+  )?.parameters?.strict_required_status_checks_policy;
+}
 
 test("stable merge queue follows the explicit capability for each branch role", () => {
   const pilot = {
@@ -28,21 +33,15 @@ test("stable merge queue follows the explicit capability for each branch role", 
     "fongap-labs/dev-only": ["pr", "dev", "dev-merge-queue"],
   };
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", stableBranch, pilot)?.type, "merge_queue");
-  assert.equal(mergeQueueRule(policy, "fongap-labs/example", developmentBranch, pilot), undefined);
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", betaBranch, pilot)?.type, "merge_queue");
-  for (const branch of [stableBranch, developmentBranch, betaBranch]) {
+  for (const branch of [stableBranch, betaBranch]) {
     assert.ok(mergeQueueRule(policy, "fongap-labs/dev-example", branch, pilot));
   }
   assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", stableBranch, pilot), undefined);
   assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", betaBranch, pilot), undefined);
-  assert.ok(mergeQueueRule(policy, "fongap-labs/dev-only", developmentBranch, pilot));
   for (const branch of [stableBranch, betaBranch]) {
     assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", branch, pilot), branch);
   }
-  assert.equal(
-    mergeQueueRule(policy, "fongap-labs/plugins", developmentBranch, pilot),
-    undefined
-  );
   assert.equal(mergeQueueRule(policy, "fongap-labs/internal-vault", stableBranch, pilot), undefined);
   assert.equal(mergeQueueRule(policy, control, stableBranch, pilot), undefined);
   assert.equal(grants[control]?.includes("merge-queue"), false);
@@ -53,10 +52,9 @@ test("only the stable and beta rulesets of a queued repository carry the native 
   const queue = mergeQueueRule(policy, repository, stableBranch, grants);
   assert.ok(queue);
   assert.deepEqual(mergeQueueRule(policy, repository, betaBranch, grants), queue);
-  const rules = managedRepositoryRulesets(policy, repository, control, true, grants);
+  const rules = managedRepositoryRulesets(policy, repository, control, grants);
   const stable = rules.find((rule) => rule.name === branchRulesetName("stable", policy));
-  assert.equal(protectedMergeRuleset(stable, stableBranch, false, queue), true);
-  assert.equal(protectedMergeRuleset(stable, stableBranch), false);
+  assert.equal(strictRequiredChecks(stable), false);
   const beta = rules.find((rule) => rule.name === branchRulesetName("beta", policy));
   const betaQueues = (beta?.rules ?? []).filter(
     (rule) => (rule as { type?: string }).type === "merge_queue"
@@ -71,15 +69,14 @@ test("only the stable and beta rulesets of a queued repository carry the native 
     policy,
     "fongap-labs/internal-vault",
     control,
-    true,
     grants
   );
   const plain = unqueued.find((rule) => rule.name === branchRulesetName("stable", policy));
-  assert.equal(protectedMergeRuleset(plain, stableBranch), true);
+  assert.equal(strictRequiredChecks(plain), true);
   for (const rule of unqueued) {
     assert.equal(JSON.stringify(rule.rules).includes("merge_queue"), false, rule.name);
   }
-  const controller = managedRepositoryRulesets(policy, control, control, true, {
+  const controller = managedRepositoryRulesets(policy, control, control, {
     ...grants,
     [control]: [...(grants[control] ?? []), "merge-queue"],
   });
