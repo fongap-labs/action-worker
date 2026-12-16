@@ -36,27 +36,21 @@ export type FailureEvidence = {
   evidence_status: "verified" | "step_name" | "insufficient";
 };
 
-const categories = new Set<FailureCategory>([
-  "central_governance_defect",
-  "downstream_code_defect",
-  "compile_failure",
-  "test_failure",
-  "configuration_error",
-  "permission_error",
-  "dependency_error",
-  "runner_platform_error",
-  "external_service_error",
-  "insufficient_evidence",
-]);
-
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 const stagePattern = /^[a-z][a-z0-9-]{0,40}$/;
-const labelPattern = /^[A-Za-z0-9 _().:,\/-]{1,140}$/;
+const labelPattern = /^[A-Za-z0-9 _().:,/-]{1,140}$/;
 const workflowPattern = /^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/;
 const versionPattern = /^\d+\.\d+(?:\.\d+)?$/;
 // Defence in depth: every accepted string is already enum- or pattern-bounded.
 const sensitivePattern = /(gh[pousr]_|github_pat_|Bearer\s|-----BEGIN|AKIA[0-9A-Z]{16})/i;
+
+function hasControlCharacters(value: string): boolean {
+  return [...value].some((ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f;
+  });
+}
 
 function safeText(value: string, pattern: RegExp, field: string, max = 200): string {
   if (
@@ -64,7 +58,7 @@ function safeText(value: string, pattern: RegExp, field: string, max = 200): str
     value.length > max ||
     !pattern.test(value) ||
     sensitivePattern.test(value) ||
-    /[\u0000-\u001f\u007f]/.test(value)
+    hasControlCharacters(value)
   ) {
     throw new CliError(`Invalid ${field} in CI failure evidence.`, 65);
   }
@@ -230,7 +224,7 @@ export function writeFailureEvidence(
 
 function main(): void {
   const directory = process.env.CI_FAILURE_EVIDENCE_DIR ?? "";
-  if (!/^[^\u0000-\u001f]+$/.test(directory)) {
+  if (!directory || hasControlCharacters(directory)) {
     throw new CliError("CI failure evidence directory is required.", 65);
   }
   const path = writeFailureEvidence(process.env, directory);
