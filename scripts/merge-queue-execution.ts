@@ -54,22 +54,24 @@ type QueueTransport = {
 
 /** Never interpret admission to a queue as a completed merge. */
 export async function completeQueuedMerge(transport: QueueTransport, attempts = 60) {
-  const entry = (await transport.entry()) || (await transport.enqueue());
+  let entry = (await transport.entry()) || (await transport.enqueue());
   if (!entry) throw new CliError("Merge queue did not return an entry.", 75);
-  let isApproved = false;
+  // GitHub rebuilds a group when the base advances or the queue is reordered. A verdict for the
+  // previous group never carries over: the rebuilt entry must be verified again.
+  let approvedEntry = "";
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const result = await transport.result();
     if (result) {
-      if (!isApproved) throw new CliError("Queue merged before central approval.", 75);
+      if (approvedEntry !== entry) throw new CliError("Queue merged before central approval.", 75);
       return result;
     }
-    if (!isApproved) {
-      if ((await transport.entry()) !== entry) {
-        throw new CliError("Merge queue entry changed or was removed.", 75);
-      }
+    const current = await transport.entry();
+    if (!current) throw new CliError("Merge queue entry was removed.", 75);
+    entry = current;
+    if (approvedEntry !== entry) {
       for (const run of await transport.runs()) {
         if (await transport.approve(run)) {
-          isApproved = true;
+          approvedEntry = entry;
           break;
         }
       }
@@ -105,9 +107,6 @@ export async function executeVerifiedQueue(
   const centralEvidence = Symbol("central queue CI evidence");
   const entry = async () => {
     const current = await readManagedQueueEntry(nodeId, scope.headSha, branch, writeToken);
-    if (queueEntry && current !== queueEntry) {
-      throw new CliError("Merge queue entry changed.", 75);
-    }
     if (current) queueEntry = current;
     return current;
   };

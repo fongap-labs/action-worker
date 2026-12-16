@@ -375,3 +375,26 @@ test("queue admission is not merge success and unverified groups cannot pass", a
   isMerged = true;
   await assert.rejects(completeQueuedMerge(transport, 2), /before central approval/);
 });
+
+test("a rebuilt merge queue group requires a fresh verdict instead of failing", async () => {
+  let entry = "entry-1";
+  let isMerged = false;
+  let approvals = 0;
+  const sha = "e".repeat(40);
+  const transport = {
+    enqueue: async () => entry,
+    entry: async () => entry,
+    runs: async () => ["verified"],
+    approve: async () => {
+      approvals += 1;
+      return true;
+    },
+    result: async () => (isMerged ? { merged: true as const, sha } : undefined),
+    wait: async () => {
+      if (approvals === 1) entry = "entry-2";
+      else if (approvals >= 2) isMerged = true;
+    },
+  };
+  assert.deepEqual(await completeQueuedMerge(transport, 5), { merged: true, sha });
+  assert.equal(approvals, 2);
+});
