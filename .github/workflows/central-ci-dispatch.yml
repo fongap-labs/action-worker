@@ -295,7 +295,12 @@ jobs:
           merge_sha=""
           merge_base_sha=""
           merge_head_sha=""
-          for attempt in 1 2 3 4 5 6; do
+          # GitHub rebuilds the synthetic merge ref lazily after the base branch moves.
+          # A short window left the PR blocked with a stale snapshot; back off longer
+          # but stay bounded so the prepare runner is never held indefinitely.
+          snapshot_delays=(3 3 5 5 10 10 15 15 20)
+          attempts=$((${#snapshot_delays[@]} + 1))
+          for attempt in $(seq 1 "$attempts"); do
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
             base_ref="$(jq -r '.base.ref // empty' <<< "$pull")"
             current_head_sha="$(jq -r '.head.sha // empty' <<< "$pull")"
@@ -329,12 +334,13 @@ jobs:
               merge_head_sha="$(jq -r '.parents[1].sha // empty' <<< "$merge_commit")"
             fi
             if [[ "$merge_base_sha" != "$current_base_sha" || "$merge_head_sha" != "$EXPECTED_HEAD_SHA" ]]; then
-              if [[ "$attempt" -eq 6 ]]; then
-                echo "::error::GitHub PR merge snapshot remains stale after six attempts; expected base=$current_base_sha head=$EXPECTED_HEAD_SHA; actual base=$merge_base_sha head=$merge_head_sha" >&2
+              if [[ "$attempt" -eq "$attempts" ]]; then
+                echo "::error::GitHub PR merge snapshot remains stale after $attempts attempts; expected base=$current_base_sha head=$EXPECTED_HEAD_SHA; actual base=$merge_base_sha head=$merge_head_sha. Update the pull request branch to rebuild it." >&2
                 exit 75
               fi
-              echo "::notice::GitHub PR merge snapshot is updating (attempt $attempt/6); retrying with current base/head."
-              sleep 3
+              delay="${snapshot_delays[$((attempt - 1))]:-20}"
+              echo "::notice::GitHub PR merge snapshot is updating (attempt $attempt/$attempts); retrying in ${delay}s with current base/head."
+              sleep "$delay"
               continue
             fi
             break
