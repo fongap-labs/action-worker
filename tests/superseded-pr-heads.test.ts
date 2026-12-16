@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { supersededHeadShas } from "../scripts/superseded-pr-heads.ts";
 
 const CONTROL = "fongap-labs/action-worker";
-const REPOSITORY = "fongap-labs/delta";
 const OLD_HEAD = "a".repeat(40);
 const BASE_PARENT = "b".repeat(40);
 const TIP = "c".repeat(40);
