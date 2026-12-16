@@ -121,7 +121,7 @@ async function api(method: string, path: string, body?: unknown): Promise<ApiRes
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
+      "X-GitHub-Api-Version": "2026-03-10",
       "User-Agent": "fongap-labs-actions-policy",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -233,7 +233,7 @@ async function reconcileScope(
         console.log(`${scope}: policy identity is missing; cannot update.`);
         return "unverified";
       }
-      const written = await api("PATCH", `${listPath}/${policy.id}`, policyPayload(updated));
+      const written = await api("PUT", `${listPath}/${policy.id}`, policyPayload(updated));
       console.log(
         `${scope}: update ${policy.id} (+${added.join("|")}) HTTP ${written.status} ${describe(written.value)}.`
       );
