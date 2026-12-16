@@ -135,7 +135,7 @@ test("policy disabled and unauthorized callers always fail closed", () => {
   );
 });
 
-test("task target SHA must be obtained from the active development branch, never from caller input", async () => {
+test("task target SHA is resolved from central branch policy, never from caller input", async () => {
   const received: string[] = [];
   const fakeFetch = async (_token: string, path: string) => {
     received.push(path);
@@ -158,23 +158,14 @@ test("task target SHA must be obtained from the active development branch, never
       default_branch: "release",
     }))
   );
+  // Dev is retired organization-wide; a stale dev ref must be rejected instead of admitted.
   const devFetch = async (token: string, path: string) =>
     path.endsWith(`/branches/${developmentBranch}`)
       ? { name: developmentBranch, commit: { sha, commit: { tree: { sha } } } }
-      : path.endsWith("/delta")
-        ? { default_branch: stableBranch, private: false }
-        : fakeFetch(token, path);
-  assert.deepEqual(await resolveTrustedTaskSource("fongap-labs/delta", "read-only", devFetch), {
-    branch: developmentBranch,
-    sha,
-  });
+      : fakeFetch(token, path);
   await assert.rejects(
-    resolveTrustedTaskSource("fongap-labs/delta", "read-only", async (token, path) =>
-      path.endsWith("/delta")
-        ? { default_branch: stableBranch, private: true }
-        : devFetch(token, path)
-    ),
-    /Private dev task execution/
+    resolveTrustedTaskSource("fongap-labs/ai-gateway", "read-only", devFetch),
+    /Existing development branch is disabled/
   );
   assert.throws(() =>
     agentDispatchPayload(
