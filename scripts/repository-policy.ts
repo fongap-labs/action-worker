@@ -5,8 +5,6 @@ import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts
 export const repositoryCapabilities = [
   "pr",
   "task",
-  "dev",
-  "dev-merge-queue",
   "merge-queue",
   "release-source",
   "release-target",

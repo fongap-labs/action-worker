@@ -9,7 +9,7 @@ import {
   branchRoleOf,
   isStableWorkflowRef,
   readBranchPolicy,
-  resolveOrdinaryDevelopmentBranch,
+  resolveOrdinaryTargetBranch,
 } from "./branch-publication-policy.ts";
 import { assertManualBranchAuthorization } from "./manual-branch-authorization.ts";
 import { inspectNpmLock } from "./dependency-lock-integrity.ts";
@@ -252,7 +252,7 @@ async function readHead(
   isPrivate = false
 ): Promise<{ sha: string; tree: string }> {
   await assertScope(reader, repository, isPrivate);
-  const target = await resolveOrdinaryDevelopmentBranch(
+  const target = await resolveOrdinaryTargetBranch(
     (path) => reader.get(path),
     repository,
     readBranchPolicy()
@@ -824,7 +824,7 @@ async function getScopes(
       !policy[repo.full_name]?.includes("pr")
     )
       continue;
-    const { branch } = await resolveOrdinaryDevelopmentBranch(
+    const { branch } = await resolveOrdinaryTargetBranch(
       (path) => reader.get(path),
       repo.full_name,
       branchPolicy

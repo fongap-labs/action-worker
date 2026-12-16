@@ -114,7 +114,7 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
   assert.equal(
     isStagedTransferDirection(pull, repository),
     false,
-    "no managed transfer pair exists without a development branch"
+    "no managed transfer pair exists without a second managed branch"
   );
   assert.equal(isManagedTransferDirection(pull, repository), false);
   for (const ref of [

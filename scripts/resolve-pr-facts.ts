@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  assertOrdinaryDevelopmentTarget,
+  assertOrdinaryTarget,
   branchNameForRole,
   branchRoleOf,
   readBranchPolicy,
@@ -192,7 +192,7 @@ export async function fetchPullFacts(
         Number(prNumber)
       ));
     if (!callerBootstrap) {
-      await assertOrdinaryDevelopmentTarget(
+      await assertOrdinaryTarget(
         (path) => getGithubJson(path, token),
         repository,
         targetBranch,
@@ -237,17 +237,14 @@ async function main(): Promise<void> {
   }
   if (stage === "route-legacy") {
     const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
-    const wake = false;
     const wakeNext = legacyNextGovernanceWake(pull, repository);
     const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : {};
     const base = isJsonRecord(pull) && isJsonRecord(pull.base) ? pull.base : {};
     await appendLines(process.env.GITHUB_OUTPUT, [
-      `wake_dev=${String(wake)}`,
       `wake_next=${String(wakeNext)}`,
       `target_branch=${getJsonString(base, "ref")}`,
       `head_sha=${getJsonString(head, "sha")}`,
       `managed_head=${String(hasManagedPullHead(pull))}`,
-      "bootstrap_transfer=false",
     ]);
     return;
   }
@@ -261,7 +258,7 @@ async function main(): Promise<void> {
         Number(prNumber)
       ));
     if (!callerBootstrap) {
-      await assertOrdinaryDevelopmentTarget(
+      await assertOrdinaryTarget(
         (path) => getGithubJson(path, token),
         repository,
         targetBranch,

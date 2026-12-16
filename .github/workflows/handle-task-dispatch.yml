@@ -133,7 +133,7 @@ jobs:
 
       - name: Gate explicit stateless public isolation pilot
         id: isolation
-        if: steps.payload.outputs.target_role == 'development' || (vars.AW_TASK_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_TASK_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group)
+        if: vars.AW_TASK_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_TASK_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group
         env:
           AW_CONTROL_TOKEN: ${{ steps.task_read_app.outputs.token }}
           TASK_SOURCE_REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -1348,12 +1348,8 @@ jobs:
 
           selected="$(node scripts/validate-task-publication.ts select-target "$TARGET_REPOSITORY")"
           target_branch="$(jq -er '.branch' <<< "$selected")"
-          target_role="$(jq -er '.role' <<< "$selected")"
           target_sha="$(jq -er '.sha' <<< "$selected")"
           merge_context="validate-merge"
-          if [ "$target_role" = "development" ]; then
-              merge_context="validate-merge-dev"
-          fi
           rm -rf "$WORK_DIR/target"
           gh repo clone "$TARGET_REPOSITORY" "$WORK_DIR/target" -- --depth 1 --branch "$target_branch"
           test "$(git -C "$WORK_DIR/target" rev-parse HEAD)" = "$target_sha"
@@ -1458,10 +1454,6 @@ jobs:
               if [ "$merge_state" = "DIRTY" ]; then
                   echo "::error::Publication pull request #${pr_number} conflicts with $TARGET_REPOSITORY/$target_branch; a concurrent change touched $DEST_DIR." >&2
                   exit 1
-              fi
-              if [ "$merge_state" = "BEHIND" ] && [ "$target_role" = "development" ]; then
-                  echo "::error::Development publication branch needs refresh; inspect the open PR." >&2
-                  exit 75
               fi
 
               check_state="$(jq -r --arg context "$merge_context" '[.statusCheckRollup[] | select((.name // .context) == $context)] | if length == 0 then "missing" elif any(.conclusion? == "FAILURE" or .state? == "FAILURE") then "failure" elif any(.conclusion? == "SUCCESS" or .state? == "SUCCESS") then "success" else "pending" end' <<< "$pr_state")"

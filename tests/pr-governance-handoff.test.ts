@@ -96,7 +96,7 @@ test("CI failure and prepare failure reopen a red gate only after status publica
   assert.ok(failureSteps.indexOf(failed) < failureSteps.indexOf(recover));
 });
 
-test("development governance validates but cannot invoke stable merge or refresh", () => {
+test("only stable governance may refresh or approve the stable merge gate", () => {
   const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const steps = workflow(".github/workflows/handle-pr-dispatch.yml").jobs.govern!.steps;
   assert.match(content, /approved:.*target_role == 'stable'/);
@@ -104,58 +104,40 @@ test("development governance validates but cannot invoke stable merge or refresh
     step(steps, "Refresh behind branch before expensive CI").if ?? "",
     /target_role == 'stable'/
   );
-  assert.match(
-    step(steps, "Verify current dev governance scope").run ?? "",
-    /verify-dev-governance/
+  assert.equal(
+    steps.some((item) => item.name === "Verify current dev governance scope"),
+    false
   );
 });
 
-test("dev merge admission has read-only credentials and is never the automatic merge job", () => {
-  const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
-  const steps = workflow(".github/workflows/handle-pr-dispatch.yml").jobs.govern!.steps;
-  const check = step(steps, "Verify dev merge admission without write access");
-  assert.match(check.if ?? "", /target_role == 'development'/);
-  assert.equal(check.run, "node scripts/dev-merge-admission.ts");
-  assert.match(content, /approved:.*target_role == 'stable'/);
-  assert.equal(content.split("AW_DEV_GOVERNANCE_RECEIPT:").length - 1, 2);
-});
-
-test("dev write credential follows the reviewed protection boundary", () => {
-  const steps = workflow(".github/workflows/handle-pr-dispatch.yml").jobs["dev-merge"]!.steps;
-  const authorize = step(steps, "Verify protected dev execution boundary");
-  const mint = step(steps, "Mint automatic merge token");
-  const execute = step(steps, "Execute admitted development merge");
-  assert.match(authorize.run ?? "", /dev-merge-execution\.ts authorize/);
-  assert.match(mint.if ?? "", /steps\.dev_execution\.outputs\.enabled == 'true'/);
-  assert.equal(execute.if, "steps.dev_execution.outputs.enabled == 'true'");
-  assert.ok(steps.indexOf(authorize) < steps.indexOf(mint));
-  assert.ok(steps.indexOf(mint) < steps.indexOf(execute));
-  const audit = workflow(".github/workflows/intake.yml").jobs["dev-writes"]!.steps;
-  assert.equal(step(audit, "Audit managed dev branches").run, "node scripts/audit-dev-writes.ts");
-});
-
-test("dev merge reads the already validated immutable event head instead of masked job output", () => {
-  const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
-  assert.doesNotMatch(content, /needs\.govern\.outputs\.dev_head/);
-  assert.doesNotMatch(content, /\bdev_head:/);
-  const merge = content.slice(content.indexOf("  dev-merge:"));
-  assert.equal(merge.split("HEAD_SHA: ${{ github.event.client_payload.head_sha }}").length - 1, 2);
-  assert.match(content, /run: test "\$REQUESTED_HEAD" = "\$RESOLVED_HEAD"/);
-});
-
-test("both merge jobs explicitly handle a skipped legacy ancestor without bypassing governance", () => {
+test("retired development merge and audit paths are absent", () => {
   const jobs = workflow(".github/workflows/handle-pr-dispatch.yml").jobs;
-  for (const name of ["auto-merge", "dev-merge"]) {
-    assert.match(jobs[name]?.if ?? "", /!cancelled\(\)/);
-    assert.match(jobs[name]?.if ?? "", /needs\.govern\.result == 'success'/);
-  }
-  assert.match(jobs["dev-merge"]?.if ?? "", /needs\.govern\.outputs\.dev_approved == 'true'/);
-  const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
-  assert.doesNotMatch(content, /needs\.govern\.outputs\.dev_base|\bdev_base:/);
-  const steps = jobs["dev-merge"]!.steps;
-  const facts = step(steps, "Fetch current development PR identity");
-  assert.equal(facts.run, "node scripts/resolve-pr-facts.ts fetch");
-  assert.ok(
-    steps.indexOf(facts) < steps.indexOf(step(steps, "Verify protected dev execution boundary"))
+  assert.equal(jobs["dev-merge"], undefined);
+  const steps = jobs.govern!.steps;
+  assert.equal(
+    steps.some((item) => item.name === "Verify dev merge admission without write access"),
+    false
   );
+  const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
+  assert.match(content, /approved:.*target_role == 'stable'/);
+  assert.doesNotMatch(content, /AW_DEV_GOVERNANCE_RECEIPT:/);
+  assert.doesNotMatch(content, /dev-merge-(?:admission|execution)\.ts/);
+  const intake = readFileSync(".github/workflows/intake.yml", "utf8");
+  assert.doesNotMatch(intake, /audit-dev-writes\.ts/);
+  assert.doesNotMatch(intake, /^  dev-(?:writes|merge-check|merge-audit):$/m);
+});
+
+test("retired development merge scripts and masked outputs stay absent", () => {
+  const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
+  assert.doesNotMatch(content, /needs\.govern\.outputs\.dev_head|\bdev_head:/);
+  assert.doesNotMatch(content, /dev-merge-execution\.ts|dev-merge-admission\.ts/);
+  assert.doesNotMatch(content, /run: test "\$REQUESTED_HEAD" = "\$RESOLVED_HEAD"/);
+});
+
+test("automatic merge handles a skipped legacy ancestor without bypassing governance", () => {
+  const jobs = workflow(".github/workflows/handle-pr-dispatch.yml").jobs;
+  const merge = jobs["auto-merge"];
+  assert.match(merge?.if ?? "", /!cancelled\(\)/);
+  assert.match(merge?.if ?? "", /needs\.govern\.result == 'success'/);
+  assert.equal(jobs["dev-merge"], undefined);
 });

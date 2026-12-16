@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
-  assertOrdinaryDevelopmentTarget,
+  assertOrdinaryTarget,
   branchNameForRole,
   branchRoleOf,
   readBranchPolicy,
@@ -503,62 +503,6 @@ async function repairState(
   return "dispatch";
 }
 
-/** Retry a failed dispatch or incomplete operational merge only after a different trusted control revision. */
-export async function shouldRetryDevOperation(
-  reader: GithubGet,
-  controlRepository: string,
-  runId: number,
-  run: unknown,
-  operation: "merge" | "dispatch" = "merge"
-): Promise<boolean> {
-  if (
-    !isJsonRecord(run) ||
-    run.id !== runId ||
-    getJsonString(run.repository, "full_name") !== controlRepository ||
-    run.head_branch !== branchNameForRole("stable") ||
-    run.path !== ".github/workflows/handle-pr-dispatch.yml" ||
-    run.status !== "completed" ||
-    !shaPattern.test(getJsonString(run, "head_sha"))
-  ) {
-    return false;
-  }
-  if (operation === "dispatch" && run.conclusion !== "failure") return false;
-  const current = await reader.get(
-    `repos/${controlRepository}/branches/${branchNameForRole("stable")}`
-  );
-  const head = isJsonRecord(current) ? getJsonString(current.commit, "sha") : "";
-  if (!shaPattern.test(head) || head === run.head_sha) return false;
-  const jobs = await reader.get(
-    `repos/${controlRepository}/actions/runs/${runId}/jobs?per_page=100`
-  );
-  return (
-    isJsonRecord(jobs) &&
-    Array.isArray(jobs.jobs) &&
-    jobs.jobs.some((job) => {
-      if (!isJsonRecord(job) || job.status !== "completed") return false;
-      if (operation === "dispatch") {
-        return (
-          job.name === "PR Governance" &&
-          job.conclusion === "failure" &&
-          Array.isArray(job.steps) &&
-          job.steps.some(
-            (step) =>
-              isJsonRecord(step) &&
-              step.name === "Dispatch centralized CI" &&
-              step.status === "completed" &&
-              step.conclusion === "failure"
-          )
-        );
-      }
-      return (
-        job.name === "Development squash merge (operational)" &&
-        ["skipped", "failure", "cancelled"].includes(getJsonString(job, "conclusion"))
-      );
-    })
-  );
-}
-
-
 export async function scanOpenPullRequests(
   policyValue: unknown,
   reader: GithubGet,
@@ -708,7 +652,7 @@ export async function scanOpenPullRequests(
         }
         if (!callerBootstrap) {
           try {
-            await assertOrdinaryDevelopmentTarget(
+            await assertOrdinaryTarget(
               (path) => reader.get(path),
               repository,
               stableBranch,

@@ -1,7 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { branchRoleOf, readBranchPolicy, resolveOrdinaryDevelopmentBranch } from "./branch-publication-policy.ts";
+import { branchRoleOf, readBranchPolicy, resolveOrdinaryTargetBranch } from "./branch-publication-policy.ts";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
 import {
   parseRepositoryPolicy,
@@ -100,7 +100,7 @@ async function main(): Promise<void> {
       throw new CliError("Invalid publication target selection.", 64);
     }
     const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
-    const target = await resolveOrdinaryDevelopmentBranch(
+    const target = await resolveOrdinaryTargetBranch(
       (path) => reader.get(path),
       repository,
       readBranchPolicy()

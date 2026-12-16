@@ -23,7 +23,7 @@ test("trusted planning and security remain in the fast CI path", () => {
   assert.ok(plan?.run?.includes('"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan'));
   assert.ok(plan?.env?.FORCE_FULL_VALIDATION);
   assert.ok(jobs.security?.if?.includes("github.event.repository.default_branch"));
-  assert.ok(jobs.security?.if?.includes("inputs.dev_merge_sha != ''"));
+  assert.equal(jobs.security?.if?.includes("inputs.dev_merge_sha"), false);
   const fastSteps = jobs.security?.steps ?? [];
   assert.ok(fastSteps.some((step) => step.name === "Validate security gate"));
 });

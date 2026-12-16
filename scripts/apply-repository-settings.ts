@@ -44,15 +44,11 @@ export function settingMatchesPlatform(
   return isPrivateRepository && key === "allow_auto_merge" && expected === true && actual === false;
 }
 
-export function settingsPayload(
-  value: unknown,
-  shouldPreserveManagedDev = false
-): Record<string, unknown> {
+export function settingsPayload(value: unknown): Record<string, unknown> {
   if (!isJsonRecord(value)) {
     throw new CliError("repository policy must be a JSON object", 2);
   }
   const { schema_version: _schema, ...payload } = value;
-  if (shouldPreserveManagedDev) payload.delete_branch_on_merge = false;
   return payload;
 }
 

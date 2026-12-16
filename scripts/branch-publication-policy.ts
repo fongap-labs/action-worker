@@ -33,10 +33,10 @@ export function branchNameForRole(role: BranchRole, policy: unknown = readBranch
 }
 
 /**
- * Ordinary pull requests target the stable branch. A managed development branch
- * no longer exists, so this never returns another branch.
+ * Ordinary pull requests target the stable branch. Only stable and beta roles
+ * exist, so managed task and dependency work always resolves to stable here.
  */
-export async function resolveOrdinaryDevelopmentBranch(
+export async function resolveOrdinaryTargetBranch(
   get: (path: string) => Promise<unknown>,
   repository: string,
   policy: unknown = readBranchPolicy(),
@@ -130,7 +130,7 @@ export function mergeQueueRule(
     : undefined;
 }
 
-export async function assertOrdinaryDevelopmentTarget(
+export async function assertOrdinaryTarget(
   get: (path: string) => Promise<unknown>,
   repository: string,
   targetBranch: string,

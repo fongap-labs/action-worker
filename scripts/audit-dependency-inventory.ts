@@ -22,7 +22,7 @@ import {
 } from "./plan-dependency-remediation.ts";
 import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import { branchNameForRole } from "./branch-publication-policy.ts";
 import { type InventoryRepo, readInstallationInventory } from "./security-coverage-audit.ts";
 
 type Reader = Pick<GithubReader, "get">;
@@ -223,7 +223,7 @@ export async function inspectRef(
       reader.get(path)
     );
     if (ref === undefined) {
-
+      result.state = "absent";
       return result;
     }
     if (!isJsonRecord(ref) || ref.name !== branch || !isJsonRecord(ref.commit)) return result;

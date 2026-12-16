@@ -12,24 +12,24 @@ const repository = "fongap-labs/plugins";
 const baseSha = "a".repeat(40);
 const headSha = "b".repeat(40);
 const prHeadSha = "c".repeat(40);
-const developmentBranch = branchNameForRole("beta");
+const betaBranch = branchNameForRole("beta");
 const stableBranch = branchNameForRole("stable");
-const headRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-${prHeadSha}`;
+const headRef = `refs/heads/gh-readonly-queue/${betaBranch}/pr-638-${prHeadSha}`;
 test("merge gate on a queue commit carries the same queue scope as its CI Evidence", () => {
   const env = {
     AW_CI_SCOPE_MERGE_GROUP_REF: headRef,
     AW_CI_SCOPE_PR_NUMBER: "0",
-    AW_CI_SCOPE_BRANCH: "dev",
+    AW_CI_SCOPE_BRANCH: betaBranch,
     AW_CI_SCOPE_BASE_SHA: baseSha,
   };
   const expected = mergeGroupCiScopeDescription({
     repository,
-    targetBranch: "dev",
+    targetBranch: betaBranch,
     headRef,
     baseSha,
     headSha,
   });
-  for (const context of ["Dev CI Evidence", "validate-merge-dev"]) {
+  for (const context of ["Next CI Evidence", "validate-merge-next"]) {
     assert.equal(
       resolveCiSuccessDescription(repository, headSha, context, "passed", env),
       expected
@@ -41,7 +41,7 @@ test("merge gate on a queue commit carries the same queue scope as its CI Eviden
   );
   assert.throws(
     () =>
-      resolveCiSuccessDescription(repository, headSha, "validate-merge-dev", "passed", {
+      resolveCiSuccessDescription(repository, headSha, "validate-merge-next", "passed", {
         ...env,
         AW_CI_SCOPE_PR_NUMBER: "638",
       }),
@@ -49,7 +49,7 @@ test("merge gate on a queue commit carries the same queue scope as its CI Eviden
   );
   // PR and branch gates keep their own receipts; only queue commits get the queue scope.
   assert.equal(
-    resolveCiSuccessDescription(repository, headSha, "validate-merge-dev", "receipt", {}),
+    resolveCiSuccessDescription(repository, headSha, "validate-merge-next", "receipt", {}),
     "receipt"
   );
 });

@@ -3,7 +3,7 @@ import {
   branchNameForRole,
   branchRoleOf,
   readBranchPolicy,
-  resolveOrdinaryDevelopmentBranch,
+  resolveOrdinaryTargetBranch,
 } from "./branch-publication-policy.ts";
 import { GithubHttpError, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
@@ -170,7 +170,7 @@ export async function resolveTrustedTaskSource(
   ) {
     throw new CliError("Target repository is not an active main-branch project.", 77);
   }
-  const target = await resolveOrdinaryDevelopmentBranch(
+  const target = await resolveOrdinaryTargetBranch(
     (path) => fetcher(token, path),
     repository,
     readBranchPolicy()

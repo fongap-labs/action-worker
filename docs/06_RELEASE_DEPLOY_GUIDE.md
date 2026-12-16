@@ -160,7 +160,7 @@ tag: dsh-ui-delta-v0.1.0-beta.2
 
 ## 5. 部署流程详解
 
-中央正式发布及部署入口必须验证实际默认分支与 stable 角色一致，正式部署逻辑目标只能选择 `production`。development 与 beta 分支只允许手动 Beta 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验该分支当前 HEAD 及可信 CI 证据、源清单中的 Beta 环境以及带人工审核的专属 Beta 凭据环境。Beta 不申请 stable 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库能力仍由 `repository-access.json` 限制；正式环境由 Action Worker Environment grant 唯一授权。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
+中央正式发布及部署入口必须验证实际默认分支与 stable 角色一致，正式部署逻辑目标只能选择 `production`。beta 分支只允许手动 Beta 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验该分支当前 HEAD 及可信 CI 证据、源清单中的 Beta 环境以及带人工审核的专属 Beta 凭据环境。Beta 不申请 stable 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库能力仍由 `repository-access.json` 限制；正式环境由 Action Worker Environment grant 唯一授权。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
 
 ```
 不可变源码

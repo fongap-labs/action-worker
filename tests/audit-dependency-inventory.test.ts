@@ -7,6 +7,7 @@ import {
   inspectRef,
   inventoryDependencies,
 } from "../scripts/audit-dependency-inventory.ts";
+import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 import { parseDependencyPolicy } from "../scripts/dependency-version-policy.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 
@@ -107,7 +108,7 @@ function fixtureReader(truncated = false, moved = false, count = 1) {
     calls,
     async get(path: string): Promise<unknown> {
       calls.push(path);
-      if (path.endsWith("/branches/dev")) throw new GithubHttpError(404);
+      if (path.endsWith("/branches/next")) throw new GithubHttpError(404);
       const content = JSON.stringify({
         dependencies: { react: path.includes("/two/") ? "19.0.0" : "18.0.0" },
       });
@@ -150,7 +151,7 @@ test("branch inventory uses immutable Git objects and marks truncation and movem
   assert.equal(result.locks, 1);
   assert.equal(result.baseSha, sha);
   assert.equal(result.located[0]?.blob_sha, blob);
-  assert.equal((await inspectRef(reader, "example/one", "dev")).state, "absent");
+  assert.equal((await inspectRef(reader, "example/one", branchNameForRole("beta"))).state, "absent");
   assert.equal((await inspectRef(fixtureReader(true), "example/one", "main")).state, "incomplete");
   assert.equal(
     (await inspectRef(fixtureReader(false, true), "example/one", "main")).state,

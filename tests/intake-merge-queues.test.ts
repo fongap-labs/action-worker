@@ -17,7 +17,7 @@ const headSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const prHeadSha = "cccccccccccccccccccccccccccccccccccccccc";
 const mergeSha = "dddddddddddddddddddddddddddddddddddddddd";
 const treeSha = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-const headRef = `refs/heads/gh-readonly-queue/dev/pr-638-${prHeadSha}`;
+const headRef = `refs/heads/gh-readonly-queue/next/pr-638-${prHeadSha}`;
 const runUrl = `https://github.com/${controlRepository}/actions/runs/55`;
 
 type Fixture = {
@@ -40,16 +40,16 @@ function reader(fixture: Fixture = {}) {
         return (
           fixture.refs ?? [
             { ref: headRef, object: { type: "commit", sha: headSha } },
-            { ref: "refs/heads/gh-readonly-queue/dev/not-a-queue", object: { type: "commit" } },
+            { ref: "refs/heads/gh-readonly-queue/next/not-a-queue", object: { type: "commit" } },
           ]
         );
       }
       if (
-        path === `repos/${repository}/git/matching-refs/heads/gh-readonly-queue/dev/pr-638-`
+        path === `repos/${repository}/git/matching-refs/heads/gh-readonly-queue/next/pr-638-`
       ) {
         return [{ ref: headRef, object: { type: "commit", sha: headSha } }];
       }
-      if (path === `repos/${repository}/git/ref/heads/gh-readonly-queue/dev/pr-638-${prHeadSha}`) {
+      if (path === `repos/${repository}/git/ref/heads/gh-readonly-queue/next/pr-638-${prHeadSha}`) {
         return { ref: headRef, object: { type: "commit", sha: headSha } };
       }
       if (path === `repos/${repository}/git/commits/${headSha}`) {
@@ -83,11 +83,11 @@ function reader(fixture: Fixture = {}) {
           state: "open",
           draft: false,
           mergeable: true,
-          base: { ref: "dev", sha: baseSha, repo: { full_name: repository, private: false } },
+          base: { ref: "next", sha: baseSha, repo: { full_name: repository, private: false } },
           head: { ref: "task/example", sha: prHeadSha, repo: { full_name: repository } },
         };
       }
-      if (fixture.reusePrCi && path === `repos/${repository}/branches/dev`) {
+      if (fixture.reusePrCi && path === `repos/${repository}/branches/next`) {
         return { commit: { sha: baseSha } };
       }
       if (fixture.reusePrCi && path === `repos/${repository}/git/ref/pull/638/merge`) {
@@ -104,7 +104,7 @@ function reader(fixture: Fixture = {}) {
         const scope: PrCiScope = {
           repository,
           prNumber: 638,
-          targetBranch: "dev",
+          targetBranch: "next",
           baseSha,
           headSha: prHeadSha,
           mergeSha,
@@ -112,7 +112,7 @@ function reader(fixture: Fixture = {}) {
         return attestFixtureResponseForPath(path, {
           statuses: [
             {
-              context: "Dev CI Evidence",
+              context: "Next CI Evidence",
               state: "success",
               description: prCiScopeDescription(scope),
               target_url: runUrl,
@@ -143,12 +143,12 @@ test("merge queue intake dispatches a queued commit that has no central verdict"
   assert.equal(result.repositories, 1);
   assert.equal(result.queued_commits, 1);
   assert.equal(result.dispatched, 1);
-  assert.deepEqual(reserved, [`${repository}@${headSha}:Dev CI Evidence`]);
+  assert.deepEqual(reserved, [`${repository}@${headSha}:Next CI Evidence`]);
   assert.deepEqual(dispatched, [
-    { repository, targetBranch: "dev", prNumber: 638, headRef, headSha, baseSha },
+    { repository, targetBranch: "next", prNumber: 638, headRef, headSha, baseSha },
   ]);
   const payload = mergeQueueDispatchPayload(dispatched[0]!);
-  assert.equal(payload.target_branch, "dev");
+  assert.equal(payload.target_branch, "next");
   assert.equal(payload.head_ref, headRef);
   assert.equal(payload.merge_group_base_sha, baseSha);
   assert.equal(payload.head_sha, headSha);
@@ -160,8 +160,8 @@ test("merge queue intake leaves a queued commit with a merge gate verdict alone"
     { [repository]: ["pr"] },
     reader({
       statuses: [
-        { context: "validate-merge-dev", state: "failure", target_url: runUrl },
-        { context: "Dev CI Evidence", state: "failure", target_url: runUrl },
+        { context: "validate-merge-next", state: "failure", target_url: runUrl },
+        { context: "Next CI Evidence", state: "failure", target_url: runUrl },
       ],
     }),
     async () => {
@@ -214,7 +214,7 @@ test("merge queue intake never repeats CI after central queue evidence succeeds"
       runStatus: "completed",
       statuses: [
         {
-          context: "Dev CI Evidence",
+          context: "Next CI Evidence",
           state: "success",
           description: "queue-v1=verified",
           target_url: runUrl,
@@ -244,7 +244,7 @@ test("merge queue intake waits while a central run holds the queued commit lease
       runStatus: "in_progress",
       statuses: [
         {
-          context: "Dev CI Evidence",
+          context: "Next CI Evidence",
           state: "pending",
           target_url: runUrl,
           updated_at: "2026-01-01T00:00:00Z",
@@ -264,7 +264,7 @@ test("merge queue intake retries an expired lease whose run has finished", async
   const updatedAt = "2026-01-01T00:00:00Z";
   const fixture = reader({
     statuses: [
-      { context: "Dev CI Evidence", state: "pending", target_url: runUrl, updated_at: updatedAt },
+      { context: "Next CI Evidence", state: "pending", target_url: runUrl, updated_at: updatedAt },
     ],
   });
   const fresh = await scanMergeQueues(
@@ -291,7 +291,7 @@ test("merge queue intake retries an expired lease whose run has finished", async
 
 test("merge queue intake ignores unsigned statuses and private repositories", async () => {
   const unsigned = reader({
-    statuses: [{ context: "validate-merge-dev", state: "success", target_url: runUrl }],
+    statuses: [{ context: "validate-merge-next", state: "success", target_url: runUrl }],
   });
   // Strip the fixture signature so the forged verdict cannot count as processed.
   const forged = {
@@ -299,7 +299,7 @@ test("merge queue intake ignores unsigned statuses and private repositories", as
     async get(path: string): Promise<unknown> {
       if (path.endsWith(`/commits/${headSha}/status`)) {
         return {
-          statuses: [{ context: "validate-merge-dev", state: "success", target_url: runUrl }],
+          statuses: [{ context: "validate-merge-next", state: "success", target_url: runUrl }],
         };
       }
       return unsigned.get(path);

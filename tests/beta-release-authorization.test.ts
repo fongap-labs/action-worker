@@ -16,7 +16,6 @@ const control = "fongap-labs/action-worker";
 const grants = { [repository]: ["pr", "release-source", "release-target"] };
 const stableBranch = branchNameForRole("stable");
 const betaBranch = branchNameForRole("beta");
-const developmentBranch = branchNameForRole("beta");
 
 test("Beta publication uses existing grants; closed policy denies before source reads", async () => {
   assert.equal(betaReleaseEnabled(readBetaReleasePolicy(), repository, grants, control), true);
@@ -70,7 +69,7 @@ test("Beta producer must be the exact completed central manual build", () => {
   };
   assert.doesNotThrow(() => assertBetaProducer(request, run, control));
   for (const invalid of [
-    { head_branch: developmentBranch },
+    { head_branch: betaBranch },
     { run_attempt: 2 },
     { path: ".github/workflows/ci.yml" },
     { event: "repository_dispatch" },

@@ -21,7 +21,6 @@ import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("beta");
 const betaBranch = branchNameForRole("beta");
 
 const controlRepository = "fongap-labs/action-worker";
@@ -29,7 +28,7 @@ const repository = "fongap-labs/plugins";
 const approved: PrCiScope = {
   repository,
   prNumber: 638,
-  targetBranch: developmentBranch,
+  targetBranch: betaBranch,
   baseSha: "a".repeat(40),
   headSha: "c".repeat(40),
   mergeSha: "d".repeat(40),
@@ -37,15 +36,15 @@ const approved: PrCiScope = {
 const queueSha = "b".repeat(40);
 const otherSha = "e".repeat(40);
 const tree = "f".repeat(40);
-const headRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-${approved.headSha}`;
+const headRef = `refs/heads/gh-readonly-queue/${betaBranch}/pr-638-${approved.headSha}`;
 const prefix = `repos/${repository}`;
 const matchingPath =
-  `${prefix}/git/matching-refs/heads/gh-readonly-queue/${developmentBranch}/pr-638-`;
+  `${prefix}/git/matching-refs/heads/gh-readonly-queue/${betaBranch}/pr-638-`;
 const refPath = `${prefix}/git/ref/${headRef.slice("refs/".length)}`;
 const statusPath = `${prefix}/commits/${queueSha}/status`;
 const queueScope = {
   repository,
-  targetBranch: developmentBranch,
+  targetBranch: betaBranch,
   headRef,
   baseSha: approved.baseSha,
   headSha: queueSha,
@@ -68,7 +67,7 @@ function evidence(
   const raw = {
     statuses: [
       {
-        context: options.context ?? "Dev CI Evidence",
+        context: options.context ?? "Next CI Evidence",
         state: "success",
         description,
         target_url: `https://github.com/${controlRepository}/actions/runs/42`,
@@ -113,7 +112,7 @@ const current = async () => approved;
 
 test("central queue evidence approves only the combined commit still queued for the PR", async () => {
   const expected = {
-    baseRef: `refs/heads/${developmentBranch}`,
+    baseRef: `refs/heads/${betaBranch}`,
     baseSha: approved.baseSha,
     headRef,
     headSha: queueSha,
@@ -127,7 +126,7 @@ test("central queue evidence approves only the combined commit still queued for 
 
 test("central queue evidence rejects PR scope, unsigned, foreign and stale queue proofs", async () => {
   const queueDescription = mergeGroupCiScopeDescription(queueScope);
-  const otherPrRef = `refs/heads/gh-readonly-queue/${developmentBranch}/pr-639-${approved.headSha}`;
+  const otherPrRef = `refs/heads/gh-readonly-queue/${betaBranch}/pr-639-${approved.headSha}`;
   for (const overrides of [
     { [statusPath]: evidence(prCiScopeDescription(approved)) },
     { [statusPath]: evidence(queueDescription, { signed: false }) },
@@ -164,7 +163,7 @@ test("central queue evidence rejects PR scope, unsigned, foreign and stale queue
 test("verified PR CI is reusable only for a queued commit with the identical tree", async () => {
   const headStatusPath = `${prefix}/commits/${approved.headSha}/status`;
   const expected = {
-    baseRef: `refs/heads/${developmentBranch}`,
+    baseRef: `refs/heads/${betaBranch}`,
     baseSha: approved.baseSha,
     headRef,
     headSha: queueSha,
@@ -225,7 +224,7 @@ test("queue-scoped Dev CI Evidence counts only when the caller names the verifie
     retryDelayMs: 0,
   };
   const verify = (extra: Record<string, unknown>) =>
-    hasVerifiedControlStatus(reader, statuses, "Dev CI Evidence", { ...options, ...extra });
+    hasVerifiedControlStatus(reader, statuses, "Next CI Evidence", { ...options, ...extra });
   assert.equal(await verify({ expectedMergeGroupScope: queueScope }), true);
   assert.equal(await verify({}), false);
   assert.equal(
@@ -240,33 +239,20 @@ test("queue-scoped Dev CI Evidence counts only when the caller names the verifie
     await verify({
       expectedMergeGroupScope: {
         ...queueScope,
-        targetBranch: betaBranch,
-        headRef: headRef.replace(`/${developmentBranch}/`, `/${betaBranch}/`),
+        targetBranch: stableBranch,
+        headRef: headRef.replace(`/${betaBranch}/`, `/${stableBranch}/`),
       },
     }),
     false
   );
 });
 
-test("dev queue waits cover the 30-minute check response window", () => {
+test("merge queue waits cover the 30-minute check response window", () => {
   const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
     merge_queue: { parameters: Record<string, unknown> };
   };
   assert.equal(policy.merge_queue.parameters.check_response_timeout_minutes, 30);
   assert.ok(queueValidationAttempts * (queueValidationDelayMs / 1000) >= 30 * 60);
   const dispatch = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
-  const merge = dispatch.slice(dispatch.indexOf("  dev-merge:"));
-  assert.match(merge, /^ {4}timeout-minutes: 40$/m);
-  const wake = merge.indexOf("- name: Mint scoped intake wake token");
-  const execute = merge.indexOf("- name: Execute admitted development merge");
-  assert.ok(wake > 0 && wake < execute);
-  assert.match(
-    merge.slice(execute),
-    /AW_DISPATCH_API_TOKEN: \$\{\{ steps\.wake_app\.outputs\.token \}\}/
-  );
-  const transfer = readFileSync(".github/workflows/authorize-branch-transfer.yml", "utf8");
-  assert.match(
-    transfer.slice(transfer.indexOf("  transfer-execute:")),
-    /^ {4}timeout-minutes: 40$/m
-  );
+  assert.doesNotMatch(dispatch, /^  dev-merge:$/m);
 });

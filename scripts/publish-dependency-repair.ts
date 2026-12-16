@@ -1,6 +1,6 @@
 import { copyFile, lstat, readdir, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import { assertOrdinaryDevelopmentTarget, readBranchPolicy } from "./branch-publication-policy.ts";
+import { assertOrdinaryTarget, readBranchPolicy } from "./branch-publication-policy.ts";
 import {
   type DependencyRepairRequest,
   decodeGithubContent,
@@ -125,7 +125,7 @@ async function main(): Promise<void> {
   };
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const facts = await resolveDependencyRepairFacts(reader, request);
-  await assertOrdinaryDevelopmentTarget(
+  await assertOrdinaryTarget(
     (path) => reader.get(path),
     facts.repository,
     facts.base_ref ?? "",
@@ -210,7 +210,7 @@ async function main(): Promise<void> {
   ) {
     throw new CliError("Dependency repair PR moved before push.", 75);
   }
-  await assertOrdinaryDevelopmentTarget(
+  await assertOrdinaryTarget(
     (path) => reader.get(path),
     repository,
     latest.base_ref ?? "",

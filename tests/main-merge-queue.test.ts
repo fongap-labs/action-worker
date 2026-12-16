@@ -29,16 +29,12 @@ test("stable merge queue follows the explicit capability for each branch role", 
   const pilot = {
     ...grants,
     "fongap-labs/example": ["pr", "merge-queue"],
-    "fongap-labs/dev-example": ["pr", "dev", "merge-queue"],
-    "fongap-labs/dev-only": ["pr", "dev", "dev-merge-queue"],
+    "fongap-labs/plain-example": ["pr"],
   };
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", stableBranch, pilot)?.type, "merge_queue");
   assert.equal(mergeQueueRule(policy, "fongap-labs/example", betaBranch, pilot)?.type, "merge_queue");
-  for (const branch of [stableBranch, betaBranch]) {
-    assert.ok(mergeQueueRule(policy, "fongap-labs/dev-example", branch, pilot));
-  }
-  assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", stableBranch, pilot), undefined);
-  assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", betaBranch, pilot), undefined);
+  assert.equal(mergeQueueRule(policy, "fongap-labs/plain-example", stableBranch, pilot), undefined);
+  assert.equal(mergeQueueRule(policy, "fongap-labs/plain-example", betaBranch, pilot), undefined);
   for (const branch of [stableBranch, betaBranch]) {
     assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", branch, pilot), branch);
   }
@@ -89,7 +85,7 @@ test("stable and beta queue credential steps are limited to their branch roles",
   const workflow = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const job = workflow.slice(
     workflow.indexOf("\n  auto-merge:\n"),
-    workflow.indexOf("\n  dev-merge:\n")
+    workflow.indexOf("\n  # Control domain.")
   );
   assert.match(job, /timeout-minutes: 40/);
   assert.match(job, /AW_STATUS_API_TOKEN: \$\{\{ steps\.queue_status_app\.outputs\.token \}\}/);

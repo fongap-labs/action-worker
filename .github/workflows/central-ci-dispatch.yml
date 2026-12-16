@@ -34,16 +34,12 @@ jobs:
       target_branch: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
       branch_role: ${{ steps.payload.outputs.target_role || steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || 'stable' }}
       stable_branch: ${{ steps.branch_policy.outputs.STABLE_BRANCH }}
-      development_branch: ${{ steps.branch_policy.outputs.DEVELOPMENT_BRANCH }}
       beta_branch: ${{ steps.branch_policy.outputs.BETA_BRANCH }}
       managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
       stable_ci_context: ${{ steps.branch_policy.outputs.STABLE_CI_EVIDENCE }}
-      development_ci_context: ${{ steps.branch_policy.outputs.DEVELOPMENT_CI_EVIDENCE }}
       beta_ci_context: ${{ steps.branch_policy.outputs.BETA_CI_EVIDENCE }}
       stable_merge_context: ${{ steps.branch_policy.outputs.STABLE_MERGE_GATE }}
-      development_merge_context: ${{ steps.branch_policy.outputs.DEVELOPMENT_MERGE_GATE }}
       beta_merge_context: ${{ steps.branch_policy.outputs.BETA_MERGE_GATE }}
-      controller_dev: ${{ steps.api_scope.outputs.is_control_repository == 'true' && (steps.payload.outputs.target_role == 'development' || steps.ref_facts.outputs.branch_role == 'development') }}
       pr_title: ${{ steps.facts.outputs.title }}
       base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
       diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
@@ -241,12 +237,6 @@ jobs:
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" native-ci-enrollment "$REPOSITORY" "$IS_PRIVATE" "$EVENT_ACTION" "$PR_NUMBER" "$TARGET_BRANCH"
-
-      - name: Require source-owned private development CI
-        if: steps.payload.outputs.target_role == 'development' && steps.visibility.outputs.is_private == 'true'
-        env:
-          NATIVE_PRIVATE: ${{ steps.native_pilot.outputs.enabled }}
-        run: test "$NATIVE_PRIVATE" = "true"
 
       - name: Require public Beta CI
         if: steps.payload.outputs.target_role == 'beta' || steps.ref_facts.outputs.branch_role == 'beta'
@@ -597,26 +587,10 @@ jobs:
           set -Eeuo pipefail
           node scripts/private-ref-gate.ts "$REPOSITORY" "$BASE_SHA" "$HEAD_SHA" "$LINUX_SHARDS" "$HAS_WINDOWS" "$TARGET_BRANCH"
 
-  controller-dev-ci:
-    name: Central CI / Controller dev
-    needs: prepare
-    if: needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.controller_dev == 'true'
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    uses: ./.github/workflows/validate-ci.yml
-    with:
-      dev_merge_sha: ${{ needs.prepare.outputs.merge_sha }}
-      dev_base_sha: ${{ needs.prepare.outputs.base_sha }}
-      dev_head_sha: ${{ needs.prepare.outputs.head_sha }}
-      dev_title: ${{ needs.prepare.outputs.pr_title }}
-      development_branch: ${{ needs.prepare.outputs.development_branch }}
-
   linux:
     name: Central CI / Linux (${{ matrix.shard }})
     needs: [prepare, security]
-    if: needs.prepare.outputs.controller_dev != 'true' && needs.security.outputs.run_linux == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
+    if: needs.security.outputs.run_linux == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -771,10 +745,9 @@ jobs:
           BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
-          FORCE_FULL_VALIDATION: ${{ needs.prepare.outputs.controller_dev }}
           AW_SHARED_CHANGE_SET_OUTPUT: ${{ runner.temp }}/action-worker-change-set.json
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" "$FORCE_FULL_VALIDATION"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" false
 
       - name: Fast source syntax screen
         env:
@@ -818,7 +791,7 @@ jobs:
   windows:
     name: Central CI / Windows
     needs: [prepare, security]
-    if: needs.prepare.outputs.controller_dev != 'true' && needs.security.outputs.run_windows == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.has_windows == 'true' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
+    if: needs.security.outputs.run_windows == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.has_windows == 'true' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     uses: ./.github/workflows/central-ci-sandbox.yml
     with:
       platform: windows
@@ -849,7 +822,6 @@ jobs:
     needs:
       - prepare
       - linux
-      - controller-dev-ci
       - security
       - windows
       - native-private-pilot
@@ -967,8 +939,6 @@ jobs:
           AW_CI_SCOPE_MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
           QUEUE_READ_TOKEN: ${{ steps.queue_read_app.outputs.token }}
           LINUX_RESULT: ${{ needs.linux.result }}
-          CONTROLLER_DEV: ${{ needs.prepare.outputs.controller_dev }}
-          CONTROLLER_DEV_RESULT: ${{ needs['controller-dev-ci'].result }}
           SECURITY_RESULT: ${{ needs.security.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
@@ -1019,16 +989,6 @@ jobs:
               echo "::error::Unable to validate the current PR CI scope." >&2
               exit 75
             fi
-          fi
-
-          # Controller dev uses the complete self-CI job suite, not the reduced business sandbox.
-          if [[ "$CONTROLLER_DEV" == "true" ]]; then
-            if [[ "$LINUX_RESULT" != "skipped" || "$WINDOWS_RESULT" != "skipped" || "$HAS_WINDOWS" != "false" || "$NATIVE_PRIVATE_PILOT" == "true" || "$NATIVE_PRIVATE_REF" == "true" ]]; then
-              echo "::error::Controller dev CI routing contract violated." >&2
-              exit 75
-            fi
-            if [[ "$CONTROLLER_DEV_RESULT" == "cancelled" ]]; then exit 0; fi
-            LINUX_RESULT="$CONTROLLER_DEV_RESULT"
           fi
 
           state=failure

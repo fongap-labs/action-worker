@@ -218,7 +218,6 @@ test("policy-reading jobs use scoped environments without admin-ops access", asy
     assert.equal(intake.jobs[name]?.env?.AW_REPOSITORY_POLICY, "${{ vars.AW_REPOSITORY_POLICY }}");
   }
   for (const name of [
-    "dev-merge-audit",
     "task-sources",
     "task-schedules",
     "deploy-schedules",

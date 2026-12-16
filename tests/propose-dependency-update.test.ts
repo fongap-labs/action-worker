@@ -13,7 +13,7 @@ import {
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("beta");
+const betaBranch = branchNameForRole("beta");
 
 const repo = "fongap-labs/example";
 const date = "2026-11-27";
@@ -166,9 +166,9 @@ test("a closed exact proposal is not recreated, and unverifiable history blocks 
           if (path.includes("state=open")) return [];
           const query = new URL("https://api.github.com/" + path).searchParams;
           assert.equal(query.get("state"), "closed");
-          assert.equal(query.get("base"), developmentBranch);
+          assert.equal(query.get("base"), betaBranch);
           const head = query.get("head") ?? "";
-          assert.match(head, /^fongap-labs:chore\/dependency-baseline-dev-[a-f0-9]{24}$/);
+          assert.match(head, /^fongap-labs:chore\/dependency-baseline-next-[a-f0-9]{24}$/);
           return [
             {
               number: 42,
@@ -177,7 +177,7 @@ test("a closed exact proposal is not recreated, and unverifiable history blocks 
                 repo: { full_name: repo },
                 ref: isValid ? head.split(":")[1] : "unrelated",
               },
-              base: { ref: developmentBranch },
+              base: { ref: betaBranch },
             },
           ];
         },
@@ -186,7 +186,7 @@ test("a closed exact proposal is not recreated, and unverifiable history blocks 
       repo,
       snapshot,
       changes,
-      developmentBranch
+      betaBranch
     );
     if (isValid) assert.equal(await result, null);
     else await assert.rejects(result, /Closed proposal identity is invalid/);
@@ -217,7 +217,7 @@ test("engineering proposal resolves only catalogued dev dependencies", () => {
   const publicResult = buildEngineeringProposal(
     policy,
     repo,
-    developmentBranch,
+    betaBranch,
     snapshot,
     date,
     true
@@ -267,7 +267,7 @@ test("known compatibility declarations require review after expiry rather than a
       ["CHANGELOG.md", record],
     ]),
   };
-  for (const branch of [stableBranch, developmentBranch] as const) {
+  for (const branch of [stableBranch] as const) {
     for (const day of [date, "2027-01-01"]) {
       const result = buildEngineeringProposal(
         policy,

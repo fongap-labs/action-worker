@@ -6,10 +6,10 @@ import {
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
   assertStablePublicationBranch,
-  assertOrdinaryDevelopmentTarget,
+  assertOrdinaryTarget,
   branchNameForRole,
   branchReleaseArtifactName,
-  resolveOrdinaryDevelopmentBranch,
+  resolveOrdinaryTargetBranch,
 } from "../scripts/branch-publication-policy.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 
@@ -48,9 +48,9 @@ test("Beta build artifacts cannot use the formal artifact namespace", () => {
   assert.throws(() => branchReleaseArtifactName(betaBranch, "x".repeat(128)));
 });
 
-test("next PR admission is independent of dev and requires an existing public branch", async () => {
+test("next PR admission accepts only stable and beta and requires an existing public beta branch", async () => {
   const repository = "fongap-labs/example";
-  const policy = { dev_merge_mode: "automatic" };
+  const policy = {};
   const grants = { "fongap-labs/example": ["pr"] };
   const reader = async (path: string) => {
     if (path === `repos/${repository}`) return { full_name: repository, private: false };
@@ -58,10 +58,10 @@ test("next PR admission is independent of dev and requires an existing public br
     return { name: betaBranch, commit: { sha: "a".repeat(40) } };
   };
   await assert.doesNotReject(
-    assertOrdinaryDevelopmentTarget(reader, repository, betaBranch, policy, grants)
+    assertOrdinaryTarget(reader, repository, betaBranch, policy, grants)
   );
   await assert.rejects(
-    assertOrdinaryDevelopmentTarget(
+    assertOrdinaryTarget(
       async (path) =>
         path === `repos/${repository}` ? { full_name: repository, private: true } : undefined,
       repository,
