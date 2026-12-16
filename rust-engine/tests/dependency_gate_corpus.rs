@@ -26,9 +26,9 @@ fn test_policy() -> aw_engine::dependency_gate::DependencyPolicy {
       "exceptions": [
         {
           "repository": "fongap-labs/example",
-          "branch": "dev",
+          "branch": "next",
           "dependency": "tool:node",
-          "declaration": "22.0.0",
+          "declaration": "20.0.0",
           "reason": "Temporary migration",
           "expires_on": "2026-11-27"
         }

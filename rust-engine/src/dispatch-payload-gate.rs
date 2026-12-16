@@ -167,9 +167,9 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
     }
     let default_branch = branch_name_for_role("stable").unwrap_or_default();
     let target_branch = as_str(object.get("target_branch")).unwrap_or(&default_branch);
-    if !matches!(branch_role(target_branch), Some("stable" | "development")) {
+    if !matches!(branch_role(target_branch), Some("stable" | "beta")) {
         return Err(ValidationError::new(
-            "::error::Task target_branch must use the stable or development role.",
+            "::error::Task target_branch must use the stable or beta role.",
             64,
         ));
     }
@@ -181,7 +181,7 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
     })
 }
 
-/// Returns an opaque task key, separating development work from stable work.
+/// Returns an opaque task key, separating beta work from stable work.
 pub fn task_concurrency_group(
     repository: &str,
     project: &str,
@@ -195,14 +195,14 @@ pub fn task_concurrency_group(
             64,
         ));
     }
-    if !matches!(branch_role(target_branch), Some("stable" | "development")) {
+    if !matches!(branch_role(target_branch), Some("stable" | "beta")) {
         return Err(ValidationError::new(
             "::error::Task concurrency target branch is invalid.",
             64,
         ));
     }
     let mut identity = vec![repository.to_lowercase(), project.to_string()];
-    if branch_role(target_branch) == Some("development") {
+    if branch_role(target_branch) == Some("beta") {
         identity.push(target_branch.to_string());
     }
     let encoded = serde_json::to_string(&identity).unwrap_or_default();
