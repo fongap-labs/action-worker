@@ -3,7 +3,12 @@ import {
   parseBetaDeployTargets,
   readBetaDeployPolicy,
 } from "./beta-deploy-authorization.ts";
-import { branchNameForRole, isDevEnabled, readBranchPolicy } from "./branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  existingDevelopmentBranch,
+  isDevEnabled,
+  readBranchPolicy,
+} from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { requireToken } from "./control-token.ts";
 import { deleteTemporaryDevGuard } from "./create-protected-dev.ts";
@@ -51,8 +56,6 @@ import {
   signedStatusDescription,
 } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
-
-const shaPattern = /^[0-9a-f]{40}$/;
 
 /** A completion event selects audit subjects, never grants write authorization. */
 export async function completedDevMergePublisher(
@@ -125,6 +128,23 @@ export async function requiresDevBootstrapAudit(
   return isJsonRecord(stable) && getJsonString(stable.commit, "sha") === sha;
 }
 
+/** Reads one managed development branch and its exact commit status, if that branch exists. */
+export async function readDevelopmentBranch(
+  reader: JsonReader,
+  repository: string
+): Promise<{ sha: string; statuses: unknown } | undefined> {
+  const developmentBranch = branchNameForRole("development");
+  const branch = await getGithubJsonIfExists(
+    `repos/${repository}/branches/${developmentBranch}`,
+    (path) => reader.get(path)
+  );
+  const development = existingDevelopmentBranch(branch, developmentBranch);
+  if (development === undefined) return undefined;
+  const sha = getJsonString(development.commit, "sha");
+  const statuses = await reader.get(`repos/${repository}/commits/${sha}/status`);
+  return { sha, statuses };
+}
+
 async function main(): Promise<void> {
   const protectionToken = takeProtectionReadToken();
   const trigger = process.env.DEV_WRITE_AUDIT_TRIGGER_RUN_ID ?? "";
@@ -166,13 +186,9 @@ async function main(): Promise<void> {
       throw new CliError("Development audit repository identity is invalid.", 65);
     }
     const developmentBranch = branchNameForRole("development");
-    const branch = await getGithubJsonIfExists(`repos/${repository}/branches/${developmentBranch}`, (path) =>
-      reader.get(path)
-    );
-    if (branch === undefined) continue;
-    const sha = isJsonRecord(branch) ? getJsonString(branch.commit, "sha") : "";
-    if (!shaPattern.test(sha)) throw new CliError("Invalid development branch identity.", 65);
-    const statuses = await reader.get(`repos/${repository}/commits/${sha}/status`);
+    const development = await readDevelopmentBranch(reader, repository);
+    if (development === undefined) continue;
+    const { sha, statuses } = development;
     if (publisher && !matchesCompletedDevMerge(statuses, repository, sha, publisher)) continue;
     const canWakeBeta =
       publisher !== "" &&

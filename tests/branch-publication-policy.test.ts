@@ -9,6 +9,7 @@ import {
   assertOrdinaryDevelopmentTarget,
   branchNameForRole,
   branchReleaseArtifactName,
+  existingDevelopmentBranch,
   resolveOrdinaryDevelopmentBranch,
 } from "../scripts/branch-publication-policy.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
@@ -138,6 +139,23 @@ test("ordinary development selects the live development branch and never falls b
     }),
     /Existing development branch is disabled/
   );
+});
+
+test("only a matching-named development snapshot is accepted as that branch", () => {
+  const snapshot = (name: string) => ({ name, commit: { sha: "a".repeat(40) } });
+  assert.equal(existingDevelopmentBranch(undefined), undefined);
+  assert.equal(existingDevelopmentBranch(snapshot(stableBranch)), undefined);
+  assert.equal(existingDevelopmentBranch(snapshot("wrong")), undefined);
+  assert.equal(existingDevelopmentBranch(snapshot(developmentBranch))?.name, developmentBranch);
+  for (const value of [
+    null,
+    {},
+    { name: developmentBranch },
+    { name: developmentBranch, commit: {} },
+    { name: developmentBranch, commit: { sha: "short" } },
+  ]) {
+    assert.throws(() => existingDevelopmentBranch(value), /Managed branch snapshot is invalid/);
+  }
 });
 
 test("release channels are independent of managed branches", () => {
