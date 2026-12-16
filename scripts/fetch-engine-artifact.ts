@@ -87,6 +87,41 @@ export function verifyDigest(
 
 const MAX_ENGINE_ARCHIVE_BYTES = 128 * 1024 * 1024;
 
+export type RetryOptions = {
+  attempts?: number;
+  delaysMs?: readonly number[];
+  sleep?: (milliseconds: number) => void;
+  onRetry?: (attempt: number, error: unknown) => void;
+};
+
+/**
+ * Retry one transient operation with bounded attempts and backoff.
+ *
+ * Only network-shaped operations (artifact inventory and download) use this; a
+ * deterministic rejection such as a digest mismatch is never retried.
+ */
+export function runWithRetries<T>(operation: () => T, options: RetryOptions = {}): T {
+  const attempts = options.attempts ?? 3;
+  const delays = options.delaysMs ?? [1000, 3000];
+  const sleep =
+    options.sleep ??
+    ((milliseconds: number): void => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+    });
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return operation();
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts) break;
+      options.onRetry?.(attempt, error);
+      sleep(delays[Math.min(attempt - 1, delays.length - 1)] ?? 1000);
+    }
+  }
+  throw lastError;
+}
+
 function run(command: string, args: readonly string[]): string {
   return execFileSync(command, [...args], {
     encoding: "utf8",
@@ -114,7 +149,10 @@ function main(): void {
   }
 
   const artifacts: unknown = parseJson(
-    run("gh", ["api", `repos/${policy.source_repository}/actions/runs/${runId}/artifacts`]),
+    runWithRetries(
+      () => run("gh", ["api", `repos/${policy.source_repository}/actions/runs/${runId}/artifacts`]),
+      { onRetry: (attempt) => console.error(`Artifact inventory retry ${attempt}.`) }
+    ),
     "Artifact inventory is not valid JSON.",
     65
   );
@@ -136,10 +174,14 @@ function main(): void {
   }
   mkdirSync(outputDir, { recursive: true });
   const archive = join(outputDir, `${artifact.name}.zip`);
-  const archiveBytes = execFileSync("gh", ["api", artifact.archive_download_url], {
-    maxBuffer: MAX_ENGINE_ARCHIVE_BYTES,
-    timeout: 180_000,
-  });
+  const archiveBytes = runWithRetries(
+    () =>
+      execFileSync("gh", ["api", artifact.archive_download_url], {
+        maxBuffer: MAX_ENGINE_ARCHIVE_BYTES,
+        timeout: 180_000,
+      }),
+    { onRetry: (attempt) => console.error(`Artifact download retry ${attempt}.`) }
+  );
   if (archiveBytes.length === 0) throw new CliError("Artifact download is empty.", 65);
   writeFileSync(archive, archiveBytes);
   const extracted = join(outputDir, artifact.name);

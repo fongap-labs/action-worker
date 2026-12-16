@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   parseDistributionPolicy,
+  runWithRetries,
   selectArtifact,
   selectEngineBinary,
   verifyDigest,
@@ -89,4 +90,43 @@ test("digest verification rejects tampered binaries, wrong versions and malforme
   assert.throws(() => verifyDigest(bytes, { ...manifest, version: "0.2.0" }, policy), /invalid/);
   assert.throws(() => verifyDigest(bytes, { ...manifest, name: "other" }, policy), /invalid/);
   assert.throws(() => verifyDigest(bytes, { ...manifest, bytes: 999 }, policy), /invalid/);
+});
+
+test("transient engine distribution operations retry with bounded backoff", () => {
+  let calls = 0;
+  const sleeps: number[] = [];
+  const retries: number[] = [];
+  const result = runWithRetries(
+    () => {
+      calls += 1;
+      if (calls < 3) throw new Error("transient");
+      return "downloaded";
+    },
+    {
+      sleep: (milliseconds) => sleeps.push(milliseconds),
+      onRetry: (attempt) => retries.push(attempt),
+    }
+  );
+  assert.equal(result, "downloaded");
+  assert.equal(calls, 3);
+  assert.deepEqual(retries, [1, 2]);
+  assert.deepEqual(sleeps, [1000, 3000]);
+});
+
+test("engine distribution retries stop after the bounded attempt count", () => {
+  let calls = 0;
+  const sleeps: number[] = [];
+  assert.throws(
+    () =>
+      runWithRetries(
+        () => {
+          calls += 1;
+          throw new Error("still unavailable");
+        },
+        { sleep: (milliseconds) => sleeps.push(milliseconds) }
+      ),
+    /still unavailable/
+  );
+  assert.equal(calls, 3);
+  assert.deepEqual(sleeps, [1000, 3000]);
 });
