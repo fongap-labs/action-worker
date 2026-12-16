@@ -7,7 +7,6 @@
 
 import {
   GithubReader,
-  getJsonArray,
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
@@ -20,6 +19,8 @@ const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // compare(base, parent): only these relations prove the parent is not on the base branch.
 const prOnlyRelations = new Set(["ahead", "diverged"]);
+// The chain is scanned newest-first; a longer superseded chain is already inactive.
+const SUPERSEDED_SCAN_LIMIT = 5;
 
 export type SupersededInputs = {
   parents: readonly string[];
@@ -63,6 +64,7 @@ export function supersededHeadShas(input: SupersededInputs): string[] {
 async function main(): Promise<void> {
   const repository = process.env.REPOSITORY ?? "";
   const headSha = process.env.HEAD_SHA ?? "";
+  const prNumber = Number(process.env.PR_NUMBER ?? "");
   const targetBranch = process.env.TARGET_BRANCH ?? "";
   const controlRepository = process.env.AW_CONTROL_REPOSITORY ?? "";
   const token = process.env.AW_CONTROL_TOKEN ?? "";
@@ -70,19 +72,26 @@ async function main(): Promise<void> {
     !repositoryPattern.test(repository) ||
     !repositoryPattern.test(controlRepository) ||
     !shaPattern.test(headSha) ||
+    !Number.isSafeInteger(prNumber) ||
+    prNumber < 1 ||
     !targetBranch ||
     !token
   ) {
     throw new CliError(
-      "Superseded head discovery requires repository, head, target branch and token.",
+      "Superseded head discovery requires repository, pull request, head, target branch and token.",
       64
     );
   }
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
-  const commit = await reader.get(`repos/${repository}/git/commits/${headSha}`);
-  const parents = (isJsonRecord(commit) ? getJsonArray(commit, "parents") : [])
-    .map((parent) => getJsonString(parent, "sha"))
-    .filter((parent) => shaPattern.test(parent));
+  // The pull request commit list is the authoritative superseded chain: it still contains
+  // revisions that a force push or a rebuilt queue removed from the current head ancestry.
+  const commitsValue = await reader.get(
+    `repos/${repository}/pulls/${prNumber}/commits?per_page=100`
+  );
+  const parents = (Array.isArray(commitsValue) ? commitsValue : [])
+    .map((commit) => getJsonString(commit, "sha"))
+    .filter((sha) => shaPattern.test(sha) && sha !== headSha)
+    .slice(-SUPERSEDED_SCAN_LIMIT);
   if (parents.length === 0) {
     await appendLines(process.env.GITHUB_OUTPUT, ["heads=[]"]);
     return;

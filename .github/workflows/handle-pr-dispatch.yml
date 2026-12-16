@@ -312,6 +312,7 @@ jobs:
         continue-on-error: true
         env:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
+          PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
