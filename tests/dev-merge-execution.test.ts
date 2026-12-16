@@ -28,6 +28,7 @@ const repositoryPolicy = {
     }
   ).grants,
   "fongap-labs/example": ["pr", "dev"],
+  "fongap-labs/queue-example": ["pr", "dev", "dev-merge-queue"],
 };
 const closedPolicy = { ...policy, dev_merge_mode: "closed" };
 const identity = {
@@ -132,11 +133,7 @@ test("development protection requires strict independent status and no bypass", 
 });
 
 test("automatic dev policy follows explicit repository capabilities", () => {
-  for (const repository of [
-    "fongap-labs/example",
-    "fongap-labs/delta",
-    "fongap-labs/plugins",
-  ]) {
+  for (const repository of ["fongap-labs/example"]) {
     const selected = managedRepositoryRulesets(
       policy,
       repository,
@@ -168,7 +165,12 @@ test("automatic dev policy follows explicit repository capabilities", () => {
       true
     );
   }
-  for (const repository of ["fongap-labs/app-source", "fongap-labs/delta-suite"]) {
+  for (const repository of [
+    "fongap-labs/app-source",
+    "fongap-labs/delta-suite",
+    "fongap-labs/delta",
+    "fongap-labs/plugins",
+  ]) {
     assert.equal(
       devMergePolicyEnabled(policy, repository, identity.controlRepository, repositoryPolicy),
       false
@@ -287,24 +289,24 @@ test("merge queue requires an explicit repository capability and retains native 
   const queuePolicy = policy.merge_queue as Record<string, unknown>;
   const withoutQueueGrant = {
     ...repositoryPolicy,
-    "fongap-labs/plugins": ["pr", "dev"],
+    "fongap-labs/queue-example": ["pr", "dev"],
   };
-  assert.equal(devMergeQueueRule(policy, "fongap-labs/plugins", withoutQueueGrant), undefined);
-  assert.equal(devMergeQueueRule(closedPolicy, "fongap-labs/plugins", repositoryPolicy), undefined);
+  assert.equal(devMergeQueueRule(policy, "fongap-labs/queue-example", withoutQueueGrant), undefined);
+  assert.equal(devMergeQueueRule(closedPolicy, "fongap-labs/queue-example", repositoryPolicy), undefined);
   assert.equal(
     devMergePolicyEnabled(
       closedPolicy,
-      "fongap-labs/plugins",
+      "fongap-labs/queue-example",
       identity.controlRepository,
       repositoryPolicy
     ),
     false
   );
   assert.deepEqual(Object.keys(queuePolicy), ["parameters"]);
-  const queue = devMergeQueueRule(policy, "fongap-labs/plugins", repositoryPolicy);
+  const queue = devMergeQueueRule(policy, "fongap-labs/queue-example", repositoryPolicy);
   const rules = managedRepositoryRulesets(
     policy,
-    "fongap-labs/plugins",
+    "fongap-labs/queue-example",
     identity.controlRepository,
     true,
     repositoryPolicy
@@ -319,18 +321,18 @@ test("merge queue requires an explicit repository capability and retains native 
   ).find((rule) => rule.type === "required_status_checks");
   assert.equal(devCheck?.parameters?.strict_required_status_checks_policy, false);
   // The shared merge-queue capability also enrolls an enabled dev branch.
-  assert.ok(devMergeQueueRule(policy, "fongap-labs/delta", repositoryPolicy));
+  assert.ok(devMergeQueueRule(policy, "fongap-labs/queue-example", repositoryPolicy));
   assert.equal(
-    devMergeQueueRule(policy, "fongap-labs/delta", {
+    devMergeQueueRule(policy, "fongap-labs/queue-example", {
       ...repositoryPolicy,
-      "fongap-labs/delta": ["pr", "task", "dev"],
+      "fongap-labs/queue-example": ["pr", "dev"],
     }),
     undefined
   );
   assert.equal(
     devMergePolicyEnabled(
       policy,
-      "fongap-labs/plugins",
+      "fongap-labs/queue-example",
       identity.controlRepository,
       repositoryPolicy
     ),

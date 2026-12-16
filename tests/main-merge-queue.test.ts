@@ -36,9 +36,13 @@ test("stable merge queue follows the explicit capability for each branch role", 
   assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", stableBranch, pilot), undefined);
   assert.equal(mergeQueueRule(policy, "fongap-labs/dev-only", betaBranch, pilot), undefined);
   assert.ok(mergeQueueRule(policy, "fongap-labs/dev-only", developmentBranch, pilot));
-  for (const branch of [stableBranch, developmentBranch, betaBranch]) {
+  for (const branch of [stableBranch, betaBranch]) {
     assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", branch, pilot), branch);
   }
+  assert.equal(
+    mergeQueueRule(policy, "fongap-labs/plugins", developmentBranch, pilot),
+    undefined
+  );
   assert.equal(mergeQueueRule(policy, "fongap-labs/internal-vault", stableBranch, pilot), undefined);
   assert.equal(mergeQueueRule(policy, control, stableBranch, pilot), undefined);
   assert.equal(grants[control]?.includes("merge-queue"), false);
