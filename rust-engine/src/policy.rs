@@ -171,23 +171,6 @@ pub fn branch_names(policy: &Value) -> PolicyResult<BranchNames> {
     let mut seen = BTreeSet::new();
     for (role, value) in roles {
         let branch = value.as_str().unwrap_or("");
-        // Older policy documents carry the frozen-prefix declaration beside roles.
-        // It is not a managed branch role and is ignored after validation.
-        if role == "legacy_prefix" {
-            let prefix = branch.strip_suffix('/').unwrap_or("");
-            if !prefix.is_empty()
-                && !prefix.starts_with('/')
-                && !prefix.contains("//")
-                && prefix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/'))
-            {
-                continue;
-            }
-            return Err(PolicyError::contract(
-                "Managed branch role policy is invalid.",
-            ));
-        }
         if !valid_role_name(role) || !valid_branch_name(branch) || !seen.insert(branch.to_string()) {
             return Err(PolicyError::contract(
                 "Managed branch role policy is invalid.",
@@ -644,15 +627,11 @@ pub fn assert_release_route_version(
         a.iter().zip(b).map(|(x,y)| x.len().cmp(&y.len()).then_with(|| x.cmp(y)))
             .find(|order| !order.is_eq()).unwrap_or(std::cmp::Ordering::Equal)
     };
-    // Role keys are the current contract. Branch-name keys remain readable
-    // only while the previously distributed engine is being replaced.
+    if routes.keys().any(|key| !BranchNames::is_release_role(key) || names.for_role(key).is_none()) {
+        return Err(invalid());
+    }
     let bounds = |role: &str| -> PolicyResult<(Vec<String>, Vec<String>)> {
-        let configured = routes.get(role).or_else(|| {
-            names
-                .for_role(role)
-                .and_then(|branch| routes.get(branch))
-        });
-        let range = configured.and_then(Value::as_object).ok_or_else(invalid)?;
+        let range = routes.get(role).and_then(Value::as_object).ok_or_else(invalid)?;
         if range.len() != 2 { return Err(invalid()); }
         let min = range.get("min_inclusive").and_then(Value::as_str).and_then(parse).ok_or_else(invalid)?;
         let max = range.get("max_exclusive").and_then(Value::as_str).and_then(parse).ok_or_else(invalid)?;
@@ -1038,7 +1017,7 @@ mod tests {
         assert!(branch_names(&json!({"branch_roles": {}})).is_err());
         assert!(branch_names(&json!({"branch_roles": {"stable": "bad/branch"}})).is_err());
         let with_prefix = json!({"branch_roles": {"stable": "main", "beta": "next", "legacy_prefix": "legacy/"}});
-        assert_eq!(branch_names(&with_prefix).unwrap().roles(), vec!["stable", "beta"]);
+        assert!(branch_names(&with_prefix).is_err());
         assert!(branch_names(&json!({"branch_roles": {"stable": "main", "legacy_prefix": "../legacy"}})).is_err());
         let mut bad = contract();
         bad["branch_status_contexts"]["beta"]["merge_validation"] = json!("validate-merge");
@@ -1119,7 +1098,7 @@ mod tests {
         assert!(assert_release_route_version(&no_routes, "fongap-labs/delta", "main", "1.0.0").is_ok());
         assert!(assert_release_route_version(&no_routes, "fongap-labs/delta", "next", "2.0.0-beta.1").is_err());
         assert!(assert_release_route_version(&json!({}), "fongap-labs/delta", "main", "1.0.0").is_err());
-        // Branch-name route keys still validate during the engine rollout window.
+        // Branch names cannot authorize release routes.
         let legacy_routes = json!({
             "branch_roles": {"stable": "trunk", "beta": "preview"},
             "release_routes": {"fongap-labs/delta": {
@@ -1127,8 +1106,12 @@ mod tests {
                 "preview": {"min_inclusive": "2.0.0", "max_exclusive": "3.0.0"}
             }}
         });
-        assert!(assert_release_route_version(&legacy_routes, "fongap-labs/delta", "trunk", "1.2.3").is_ok());
-        assert!(assert_release_route_version(&legacy_routes, "fongap-labs/delta", "preview", "2.0.0-beta.1").is_ok());
+        assert!(assert_release_route_version(&legacy_routes, "fongap-labs/delta", "trunk", "1.2.3").is_err());
+        assert!(assert_release_route_version(&legacy_routes, "fongap-labs/delta", "preview", "2.0.0-beta.1").is_err());
+        let mut mixed_routes = policy.clone();
+        mixed_routes["release_routes"]["fongap-labs/delta"]["main"] =
+            json!({"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"});
+        assert!(assert_release_route_version(&mixed_routes, "fongap-labs/delta", "main", "1.2.3").is_err());
         let extra_role = json!({
             "branch_roles": {"stable": "main", "beta": "next", "canary": "canary"},
             "release_routes": {"fongap-labs/delta": {
