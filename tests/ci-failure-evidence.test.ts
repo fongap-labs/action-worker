@@ -138,10 +138,16 @@ test("private CI uploads evidence only on failure and never changes the result",
     const prepare = workflow.jobs.prepare;
     assert.ok(prepare, name);
     const steps = prepare.steps;
+    const checkout = steps.find((step) => step.name === "Checkout failure evidence tooling");
     const collect = steps.find((step) => step.name === "Collect CI failure evidence");
     const upload = steps.find((step) => step.name === "Upload CI failure evidence");
-    assert.ok(collect && upload, name);
-    assert.equal(collect.if, "failure()", name);
+    assert.ok(checkout && collect && upload, name);
+    assert.equal(checkout.if, "failure()", name);
+    assert.equal(
+      collect.if,
+      "failure() && steps.evidence_checkout.outcome == 'success'",
+      name
+    );
     assert.equal(upload.if, "failure() && steps.failure_evidence.outcome == 'success'", name);
     // A failure-only step cannot change an already failed job, and the private CI
     // invariant forbids continue-on-error in these reusable workflows.

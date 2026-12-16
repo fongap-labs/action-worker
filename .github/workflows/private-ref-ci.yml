@@ -112,9 +112,18 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" private-ci-plan "$GITHUB_WORKSPACE/control"
       # Failure-only evidence: the job already failed, so nothing here can change its result.
+      - name: Checkout failure evidence tooling
+        id: evidence_checkout
+        if: failure()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: fongap-labs/action-worker
+          ref: ${{ inputs.action_worker_sha }}
+          path: aw-evidence
+          persist-credentials: false
       - name: Collect CI failure evidence
         id: failure_evidence
-        if: failure()
+        if: failure() && steps.evidence_checkout.outcome == 'success'
         env:
           CI_JOB_STATUS: failure
           CI_FAILURE_STAGE: prepare
@@ -126,7 +135,7 @@ jobs:
           AW_NODE_VERSION: ${{ steps.runtime.outputs.node }}
           AW_RUST_VERSION: '1.100.1'
           CI_FAILURE_EVIDENCE_DIR: ${{ runner.temp }}/ci-failure-evidence
-        run: node aw/scripts/ci-failure-evidence.ts
+        run: node aw-evidence/scripts/ci-failure-evidence.ts
       - name: Upload CI failure evidence
         if: failure() && steps.failure_evidence.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
