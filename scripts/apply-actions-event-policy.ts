@@ -7,6 +7,7 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const BRIDGE_WORKFLOW = ".github/workflows/notify-action-worker.yml";
+export const POLICY_NAME = "Allow the approved Action Worker bridge events";
 const TOKEN_ENV = ["AW_ADMIN_TOKEN", "GH_TOKEN"] as const;
 
 export type ActionsEventPolicy = {
@@ -98,7 +99,7 @@ export function allowEvents(
 export function policyPayload(policy: ActionsEventPolicy): Record<string, unknown> {
   const paths = policy.conditions?.workflow_path;
   return {
-    name: policy.name || "Allow the approved Action Worker bridge events",
+    name: policy.name || POLICY_NAME,
     enforcement: policy.enforcement || "active",
     conditions: {
       workflow_path: {
@@ -156,20 +157,60 @@ function describe(value: unknown): string {
   return typeof message === "string" ? message.slice(0, 200) : JSON.stringify(value).slice(0, 200);
 }
 
+/** The policy list is paginated; a created policy may not be on page one. */
+async function listPolicies(listPath: string): Promise<{
+  policies: ActionsEventPolicy[];
+  status: number;
+  totalCount?: number;
+}> {
+  const policies: ActionsEventPolicy[] = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const listed = await api("GET", `${listPath}?per_page=100&page=${page}`);
+    if (listed.status !== 200) return { policies, status: listed.status };
+    const pageItems = policiesFrom(listed.value);
+    policies.push(...pageItems);
+    if (pageItems.length < 100) {
+      const totalCount =
+        isJsonRecord(listed.value) && typeof listed.value.total_count === "number"
+          ? listed.value.total_count
+          : undefined;
+      return { policies, status: 200, totalCount };
+    }
+  }
+  return { policies, status: 200 };
+}
+
+async function readPolicy(
+  listPath: string,
+  id: number
+): Promise<ActionsEventPolicy | undefined> {
+  const read = await api("GET", `${listPath}/${id}`);
+  if (read.status !== 200) {
+    console.log(`${listPath}/${id}: read-back HTTP ${read.status}.`);
+    return undefined;
+  }
+  return isJsonRecord(read.value) ? (read.value as ActionsEventPolicy) : undefined;
+}
+
 async function reconcileScope(
   scope: string,
   listPath: string,
   events: readonly string[]
 ): Promise<ScopeResult> {
-  const listed = await api("GET", listPath);
-  if (unavailable(listed)) return "unavailable";
+  const listed = await listPolicies(listPath);
+  if (unavailable({ status: listed.status, value: null })) return "unavailable";
   if (listed.status !== 200) {
     throw new CliError(`Actions policy read failed for ${scope}: HTTP ${listed.status}.`, 75);
   }
-  let policies = policiesFrom(listed.value).filter((policy) =>
-    targetsWorkflow(policy, BRIDGE_WORKFLOW)
+  const policies = listed.policies.filter(
+    (policy) => targetsWorkflow(policy, BRIDGE_WORKFLOW) || policy.name === POLICY_NAME
   );
-  console.log(`${scope}: ${policies.map(summarize).join("; ") || "no bridge policy"}.`);
+  console.log(
+    `${scope}: ${listed.policies.length}/${listed.totalCount ?? "?"} policies, bridge: ${
+      policies.map(summarize).join("; ") || "none"
+    }.`
+  );
+  const ids = new Set<number>(policies.flatMap((policy) => (policy.id === undefined ? [] : [policy.id])));
   let changed = false;
   if (policies.length === 0) {
     const created = await api("POST", listPath, policyPayload({}));
@@ -177,6 +218,12 @@ async function reconcileScope(
     if (created.status !== 200 && created.status !== 201) {
       return unavailable(created) ? "unavailable" : "unverified";
     }
+    const id = isJsonRecord(created.value) ? created.value.id : undefined;
+    if (typeof id !== "number" || !Number.isSafeInteger(id)) {
+      console.log(`${scope}: created policy has no identity.`);
+      return "unverified";
+    }
+    ids.add(id);
     changed = true;
   } else {
     for (const policy of policies) {
@@ -196,25 +243,17 @@ async function reconcileScope(
       changed = true;
     }
   }
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (attempt > 0) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+  if (ids.size === 0) return "unverified";
+  let complete = true;
+  for (const id of ids) {
+    const policy = await readPolicy(listPath, id);
+    console.log(`${scope}: policy ${id} read-back ${policy ? summarize(policy) : "missing"}.`);
+    if (!policy || !events.every((event) => allowedEvents(policy).includes(event))) {
+      complete = false;
     }
-    const verified = await api("GET", listPath);
-    if (verified.status !== 200) {
-      console.log(`${scope}: read-back HTTP ${verified.status}.`);
-      continue;
-    }
-    policies = policiesFrom(verified.value).filter((policy) =>
-      targetsWorkflow(policy, BRIDGE_WORKFLOW)
-    );
-    const complete =
-      policies.length > 0 &&
-      policies.every((policy) => events.every((event) => allowedEvents(policy).includes(event)));
-    console.log(`${scope}: read-back ${policies.map(summarize).join("; ") || "none"}.`);
-    if (complete) return changed ? "updated" : "verified";
   }
-  return "unverified";
+  if (!complete) return "unverified";
+  return changed ? "updated" : "verified";
 }
 
 function managedRepositories(): string[] {
