@@ -37,6 +37,21 @@ test("fast-only runs require a successful security gate and intentionally skippe
   }
 });
 
+test("TypeScript and Rust share one required-CI-jobs expectation corpus", () => {
+  const corpus = readFileSync(
+    new URL("../rust-engine/corpus/required-ci-jobs-cases.txt", import.meta.url),
+    "utf8"
+  );
+  for (const row of corpus.split("\n").filter((line) => line.trim() !== "")) {
+    const [linux, security, windows, hasWindows, full, expected] = row.split("\t");
+    assert.equal(
+      requiredCiJobsPassed(linux!, security!, windows!, hasWindows!, full),
+      expected === "1",
+      row
+    );
+  }
+});
+
 test("CI finalization actually invokes the strict verdict helper", () => {
   const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
   const finalize = workflow.slice(

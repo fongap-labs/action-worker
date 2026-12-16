@@ -1,0 +1,20 @@
+success	success	success	true	true	1
+success	success	skipped	false	true	1
+skipped	success	skipped	false	false	1
+success	success	skipped	false	false	0
+success	failure	success	true	true	0
+skipped	success	skipped	false	true	0
+success	success	skipped	true	true	0
+success	success	success	false	true	0
+success	success	success	false	false	0
+failure	success	success	true	true	0
+success	pending	success	true	true	0
+success	success	failure	true	true	0
+success	success	success	true	false	0
+success	success	skipped	true	false	0
+skipped	success	skipped	false		0
+success	success	skipped	maybe	true	0
+success	success	skipped	false	TRUE	0
+cancelled	success	skipped	false	false	0
+success	success	cancelled	true	true	0
+success	success	skipped	false	unknown	0
