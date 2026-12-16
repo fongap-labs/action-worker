@@ -7,6 +7,7 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const BRIDGE_WORKFLOW = ".github/workflows/notify-action-worker.yml";
+export const POLICY_NAME = "Allow the approved Action Worker bridge events";
 const TOKEN_ENV = ["AW_ADMIN_TOKEN", "GH_TOKEN"] as const;
 
 export type ActionsEventPolicy = {
@@ -98,7 +99,7 @@ export function allowEvents(
 export function policyPayload(policy: ActionsEventPolicy): Record<string, unknown> {
   const paths = policy.conditions?.workflow_path;
   return {
-    name: policy.name || "Allow the approved Action Worker bridge events",
+    name: policy.name || POLICY_NAME,
     enforcement: policy.enforcement || "active",
     conditions: {
       workflow_path: {
@@ -120,7 +121,7 @@ async function api(method: string, path: string, body?: unknown): Promise<ApiRes
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
+      "X-GitHub-Api-Version": "2026-03-10",
       "User-Agent": "fongap-labs-actions-policy",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -140,55 +141,118 @@ function unavailable(result: ApiResult): boolean {
   return result.status === 403 || result.status === 404;
 }
 
+type ScopeResult = "verified" | "updated" | "unavailable" | "unverified";
+
+function summarize(policy: ActionsEventPolicy): string {
+  return [
+    `id=${policy.id ?? "missing"}`,
+    `enforcement=${policy.enforcement ?? "missing"}`,
+    `events=${allowedEvents(policy).join("|") || "none"}`,
+  ].join(" ");
+}
+
+function describe(value: unknown): string {
+  if (!isJsonRecord(value)) return "{}";
+  const message = value.message;
+  return typeof message === "string" ? message.slice(0, 200) : JSON.stringify(value).slice(0, 200);
+}
+
+/** The policy list is paginated; a created policy may not be on page one. */
+async function listPolicies(listPath: string): Promise<{
+  policies: ActionsEventPolicy[];
+  status: number;
+  totalCount?: number;
+}> {
+  const policies: ActionsEventPolicy[] = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const listed = await api("GET", `${listPath}?per_page=100&page=${page}`);
+    if (listed.status !== 200) return { policies, status: listed.status };
+    const pageItems = policiesFrom(listed.value);
+    policies.push(...pageItems);
+    if (pageItems.length < 100) {
+      const totalCount =
+        isJsonRecord(listed.value) && typeof listed.value.total_count === "number"
+          ? listed.value.total_count
+          : undefined;
+      return { policies, status: 200, totalCount };
+    }
+  }
+  return { policies, status: 200 };
+}
+
+async function readPolicy(
+  listPath: string,
+  id: number
+): Promise<ActionsEventPolicy | undefined> {
+  const read = await api("GET", `${listPath}/${id}`);
+  if (read.status !== 200) {
+    console.log(`${listPath}/${id}: read-back HTTP ${read.status}.`);
+    return undefined;
+  }
+  return isJsonRecord(read.value) ? (read.value as ActionsEventPolicy) : undefined;
+}
+
 async function reconcileScope(
   scope: string,
   listPath: string,
   events: readonly string[]
-): Promise<"verified" | "updated" | "unavailable"> {
-  const listed = await api("GET", listPath);
-  if (unavailable(listed)) return "unavailable";
+): Promise<ScopeResult> {
+  const listed = await listPolicies(listPath);
+  if (unavailable({ status: listed.status, value: null })) return "unavailable";
   if (listed.status !== 200) {
     throw new CliError(`Actions policy read failed for ${scope}: HTTP ${listed.status}.`, 75);
   }
-  const policies = policiesFrom(listed.value).filter((policy) =>
-    targetsWorkflow(policy, BRIDGE_WORKFLOW)
+  const policies = listed.policies.filter(
+    (policy) => targetsWorkflow(policy, BRIDGE_WORKFLOW) || policy.name === POLICY_NAME
   );
+  console.log(
+    `${scope}: ${listed.policies.length}/${listed.totalCount ?? "?"} policies, bridge: ${
+      policies.map(summarize).join("; ") || "none"
+    }.`
+  );
+  const ids = new Set<number>(policies.flatMap((policy) => (policy.id === undefined ? [] : [policy.id])));
   let changed = false;
   if (policies.length === 0) {
     const created = await api("POST", listPath, policyPayload({}));
+    console.log(`${scope}: create HTTP ${created.status} ${describe(created.value)}.`);
     if (created.status !== 200 && created.status !== 201) {
-      if (unavailable(created)) return "unavailable";
-      throw new CliError(`Actions policy creation failed for ${scope}: HTTP ${created.status}.`, 75);
+      return unavailable(created) ? "unavailable" : "unverified";
     }
+    const id = isJsonRecord(created.value) ? created.value.id : undefined;
+    if (typeof id !== "number" || !Number.isSafeInteger(id)) {
+      console.log(`${scope}: created policy has no identity.`);
+      return "unverified";
+    }
+    ids.add(id);
     changed = true;
   } else {
     for (const policy of policies) {
       const { policy: updated, added } = allowEvents(policy, events);
       if (added.length === 0) continue;
       if (policy.id === undefined) {
-        throw new CliError(`Actions policy identity is missing for ${scope}.`, 65);
+        console.log(`${scope}: policy identity is missing; cannot update.`);
+        return "unverified";
       }
-      const written = await api("PATCH", `${listPath}/${policy.id}`, policyPayload(updated));
+      const written = await api("PUT", `${listPath}/${policy.id}`, policyPayload(updated));
+      console.log(
+        `${scope}: update ${policy.id} (+${added.join("|")}) HTTP ${written.status} ${describe(written.value)}.`
+      );
       if (written.status !== 200) {
-        if (unavailable(written)) return "unavailable";
-        throw new CliError(`Actions policy update failed for ${scope}: HTTP ${written.status}.`, 75);
+        return unavailable(written) ? "unavailable" : "unverified";
       }
       changed = true;
     }
   }
-  const verified = await api("GET", listPath);
-  if (verified.status !== 200) {
-    throw new CliError(`Actions policy read-back failed for ${scope}: HTTP ${verified.status}.`, 75);
+  if (ids.size === 0) return "unverified";
+  let complete = true;
+  for (const id of ids) {
+    const policy = await readPolicy(listPath, id);
+    console.log(`${scope}: policy ${id} read-back ${policy ? summarize(policy) : "missing"}.`);
+    if (!policy || !events.every((event) => allowedEvents(policy).includes(event))) {
+      complete = false;
+    }
   }
-  const target = policiesFrom(verified.value).filter((policy) =>
-    targetsWorkflow(policy, BRIDGE_WORKFLOW)
-  );
-  const complete =
-    target.length > 0 &&
-    target.every((policy) => events.every((event) => allowedEvents(policy).includes(event)));
-  if (!complete) {
-    throw new CliError(`Actions policy read-back does not allow the bridge events for ${scope}.`, 75);
-  }
+  if (!complete) return "unverified";
   return changed ? "updated" : "verified";
 }
 
@@ -224,32 +288,29 @@ async function main(): Promise<void> {
   if (!organization || !/^[A-Za-z0-9_.-]+$/.test(organization)) {
     throw new CliError("Organization identity is unavailable.", 65);
   }
+  const results: string[] = [];
   const organizationResult = await reconcileScope(
     `organization ${organization}`,
     `orgs/${organization}/actions/policies`,
     events
   );
-  if (organizationResult !== "unavailable") {
-    console.log(
-      `Actions event policy ${organizationResult} for ${BRIDGE_WORKFLOW}: ${events.join(", ")}.`
-    );
-    return;
-  }
-  console.log("Organization Actions policy is not readable; reconciling repository policies.");
-  const results: string[] = [];
-  for (const repository of managedRepositories()) {
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
-      throw new CliError("Managed repository identity is invalid.", 65);
+  results.push(`organization=${organizationResult}`);
+  if (organizationResult === "unavailable" || organizationResult === "unverified") {
+    console.log("Organization Actions policy is not authoritative; reconciling repository policies.");
+    for (const repository of managedRepositories()) {
+      if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+        throw new CliError("Managed repository identity is invalid.", 65);
+      }
+      const result = await reconcileScope(
+        `repository ${repository}`,
+        `repos/${repository}/actions/policies`,
+        events
+      );
+      results.push(`${repository}=${result}`);
     }
-    const result = await reconcileScope(
-      `repository ${repository}`,
-      `repos/${repository}/actions/policies`,
-      events
-    );
-    results.push(`${repository}=${result}`);
   }
   console.log(`Actions event policy: ${results.join(", ")}.`);
-  if (results.every((result) => result.endsWith("=unavailable"))) {
+  if (!results.some((result) => result.endsWith("=verified") || result.endsWith("=updated"))) {
     throw new CliError(
       "No Actions event policy could be verified. An organization administrator must allow " +
         `these events for ${BRIDGE_WORKFLOW}: ${events.join(", ")}.`,
