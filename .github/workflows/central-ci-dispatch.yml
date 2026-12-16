@@ -25,7 +25,7 @@ jobs:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Prepare Central CI
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       repository: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
       owner: ${{ steps.api_scope.outputs.owner }}
@@ -51,6 +51,9 @@ jobs:
       has_windows: ${{ steps.capabilities.outputs.has_windows }}
       linux_shards: ${{ steps.capabilities.outputs.linux_shards }}
       private_windows_numeric_diagnostic: ${{ steps.capabilities.outputs.private_windows_numeric_diagnostic }}
+      full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
+      run_linux: ${{ steps.execution_plan.outputs.run_linux }}
+      run_windows: ${{ steps.execution_plan.outputs.run_windows }}
       should_run: ${{ steps.ref_facts.outputs.should_run || steps.queue_facts.outputs.should_run || 'true' }}
       revalidation: ${{ steps.ref_facts.outputs.revalidation || 'false' }}
       historical: ${{ steps.ref_facts.outputs.historical || 'false' }}
@@ -451,6 +454,50 @@ jobs:
           node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" pending \
             ci_evidence "Central CI running; awaiting test verdict" "$RUN_URL"
 
+      # Plan before launching independent security and platform jobs.
+      # Private source remains on this runner and credentials are never persisted.
+      - name: Require target checkout credentials
+        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
+        env:
+          CONTROL_REPOSITORY: ${{ steps.api_scope.outputs.is_control_repository }}
+          TARGET_TOKEN: ${{ steps.app_read.outputs.token }}
+        run: |
+          if [[ "$CONTROL_REPOSITORY" != "true" && -z "$TARGET_TOKEN" ]]; then
+            echo "::error::Scoped target read token is unavailable."
+            exit 77
+          fi
+
+      - name: Checkout target for CI planning
+        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ format('{0}/{1}', steps.api_scope.outputs.owner, steps.api_scope.outputs.repository_name) }}
+          ref: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
+          token: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+          path: target
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve trusted CI execution plan
+        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
+        id: execution_plan
+        env:
+          BASE_SHA: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
+          HAS_WINDOWS: ${{ steps.capabilities.outputs.has_windows }}
+          TARGET_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && -n "$TARGET_TOKEN" ]] || exit 65
+          if ! git -C "$GITHUB_WORKSPACE/target" cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            auth="$(printf 'x-access-token:%s' "$TARGET_TOKEN" | base64 -w 0)"
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='http.https://github.com/.extraheader' \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              git -C "$GITHUB_WORKSPACE/target" fetch --no-tags --depth=1 origin "$BASE_SHA"
+          fi
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" false
+
   native-private-pilot:
     name: Verify native private CI evidence (pilot)
     needs: prepare
@@ -589,8 +636,8 @@ jobs:
 
   linux:
     name: Central CI / Linux (${{ matrix.shard }})
-    needs: [prepare, security]
-    if: needs.security.outputs.run_linux == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
+    needs: prepare
+    if: needs.prepare.outputs.run_linux == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -626,12 +673,6 @@ jobs:
     if: needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    outputs:
-      full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
-      run_linux: ${{ steps.execution_plan.outputs.run_linux }}
-      run_windows: ${{ steps.execution_plan.outputs.run_windows }}
-      tier: ${{ steps.execution_plan.outputs.tier }}
-
     steps:
       - name: Mask target repository and commit identities
         shell: bash
@@ -739,22 +780,11 @@ jobs:
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
 
-      - name: Resolve trusted CI execution plan
-        id: execution_plan
-        env:
-          BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
-          HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
-          AW_SHARED_CHANGE_SET_OUTPUT: ${{ runner.temp }}/action-worker-change-set.json
-        run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" false
-
       - name: Fast source syntax screen
         env:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
           BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
           HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
-          AW_SHARED_CHANGE_SET: ${{ runner.temp }}/action-worker-change-set.json
         run: node scripts/fast-screen-target.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA" "$TARGET_PRIVATE"
 
       - name: Scan the change for secrets
@@ -790,8 +820,8 @@ jobs:
 
   windows:
     name: Central CI / Windows
-    needs: [prepare, security]
-    if: needs.security.outputs.run_windows == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.has_windows == 'true' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
+    needs: prepare
+    if: needs.prepare.outputs.run_windows == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.has_windows == 'true' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     uses: ./.github/workflows/central-ci-sandbox.yml
     with:
       platform: windows
@@ -942,7 +972,7 @@ jobs:
           SECURITY_RESULT: ${{ needs.security.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
-          FULL_CI_REQUIRED: ${{ needs.security.outputs.full_ci_required }}
+          FULL_CI_REQUIRED: ${{ needs.prepare.outputs.full_ci_required }}
           WINDOWS_DIAGNOSTIC: ${{ needs.windows.outputs.windows_diagnostic || '' }}
           NATIVE_PRIVATE_PILOT: ${{ needs.prepare.outputs.native_private_pilot }}
           NATIVE_PRIVATE_RESULT: ${{ needs['native-private-pilot'].result }}

@@ -36,7 +36,7 @@ test("Central CI skips expensive jobs when current evidence can be reused", () =
   );
   assert.match(
     workflow,
-    /Central CI \/ Linux[\s\S]*?needs\.security\.outputs\.run_linux == 'true'[\s\S]*?needs\.prepare\.outputs\.should_run != 'false'/
+    /Central CI \/ Linux[\s\S]*?needs\.prepare\.outputs\.run_linux == 'true'[\s\S]*?needs\.prepare\.outputs\.should_run != 'false'/
   );
   assert.match(
     workflow,
@@ -48,35 +48,29 @@ test("Central CI skips expensive jobs when current evidence can be reused", () =
   );
 });
 
-test("fast source screening and security gates must pass before platform CI starts", () => {
+test("platform CI starts after planning while security remains mandatory for publication", () => {
+  const prepare = workflow.slice(workflow.indexOf("  prepare:\n"), workflow.indexOf("\n  linux:"));
   const security = workflow.slice(
     workflow.indexOf("  security:"),
     workflow.indexOf("\n  windows:")
   );
-  assert.match(security, /- name: Resolve trusted CI execution plan/);
-  assert.match(
-    security,
-    /AW_SHARED_CHANGE_SET_OUTPUT: \$\{\{ runner\.temp \}\}\/action-worker-change-set\.json/
-  );
+  assert.match(prepare, /- name: Resolve trusted CI execution plan/);
+  assert.match(prepare, /run_linux: \$\{\{ steps\.execution_plan\.outputs\.run_linux \}\}/);
+  assert.match(prepare, /full_ci_required: \$\{\{ steps\.execution_plan\.outputs\.full_ci_required \}\}/);
   assert.doesNotMatch(security, /controller_dev/);
-  assert.match(security, /central-ci-plan/);
+  assert.match(prepare, /central-ci-plan/);
   assert.match(security, /- name: Fast source syntax screen/);
-  assert.ok(
-    security.indexOf("Resolve trusted CI execution plan") <
-      security.indexOf("Fast source syntax screen")
-  );
   assert.match(security, /node scripts\/fast-screen-target\.ts/);
-  assert.ok(
-    security.indexOf("Resolve trusted CI execution plan") <
-      security.indexOf("Fast source syntax screen")
-  );
   assert.match(security, /- name: Scan the change for secrets/);
   assert.match(security, /- name: Check dependency lockfile integrity/);
   for (const job of ["linux", "windows"]) {
     const start = workflow.indexOf(`  ${job}:\n`);
     const end = workflow.indexOf(job === "linux" ? "\n  security:" : "\n  finalize:", start);
-    assert.match(workflow.slice(start, end), /needs: \[prepare, security\]/);
+    assert.match(workflow.slice(start, end), /needs: prepare/);
   }
+  const finalize = workflow.slice(workflow.indexOf("  finalize:"), workflow.indexOf("  prepare-failure:"));
+  assert.match(finalize, /- security/);
+  assert.match(finalize, /SECURITY_RESULT: \$\{\{ needs\.security\.result \}\}/);
 });
 
 test("Linux CI fans out over the shards resolved from the trusted manifest", () => {
@@ -125,7 +119,7 @@ test("fast-only change plans are published and validated by the final gate", () 
     workflow.indexOf("  finalize:"),
     workflow.indexOf("  prepare-failure:")
   );
-  assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.security.outputs.full_ci_required }}"));
+  assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.prepare.outputs.full_ci_required }}"));
   assert.ok(finalize.includes('"$HAS_WINDOWS" "$FULL_CI_REQUIRED"'));
   assert.ok(finalize.includes('description="Central CI passed (fast-only)"'));
 });
@@ -172,7 +166,7 @@ test("CI follow-ups are dispatched independently when Windows is skipped", () =>
   );
   assert.match(
     windows,
-    /needs\.security\.outputs\.run_windows == 'true'/,
+    /needs\.prepare\.outputs\.run_windows == 'true'/,
     "the execution plan controls Windows scheduling"
   );
   assert.match(
