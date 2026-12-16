@@ -12,7 +12,7 @@ import { KIND, classifyClientAbort, classifyFirstEventFailure, classifyHedgeRace
 import { CIRCUIT_FAILURE_THRESHOLD, CIRCUIT_OPEN_MS, __resetAllStateForTests, acquireSlot, applyHealthPenalty, getCooldownRemainingMs, getNodeState, peekAvailability, recordFailure, recordNeutralEnd, recordSuccess, recordTtft } from '#target/src/reliability/node-state.ts';
 import { nodeRuntimeStateStore, runtimeStateStoreFor, tier1RuntimeStateStore } from '#target/src/reliability/runtime-state-store.ts';
 import { __resetTier1StateForTests, claimTier1Slot, makeTier1ReleaseToken, recordTier1QuotaReport, recordTier1Success, recordTier1Ttft, releaseTier1Slot, settleTier1Quota } from '#target/src/reliability/tier1-state.ts';
-import { computeTierCaps } from '#target/src/request/tier-loop.ts';
+import { computeTierCaps } from '#target/apps/gateway/scheduling/tier-policy.ts';
 import { countDispatchableNodes } from '#target/src/scheduler/scheduler.ts';
 import { __resetTier1AffinityForTests } from '#target/src/scheduler/tier1-affinity.ts';
 import { pickTier1Candidate } from '#target/src/scheduler/tier1-scheduler.ts';

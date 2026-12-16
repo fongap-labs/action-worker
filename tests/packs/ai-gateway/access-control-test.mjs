@@ -1,8 +1,8 @@
 
 import { __resetAccessKeysCacheForTests, collectKnownModels, keyAllowsModel, loadAccessKeysConfig } from '#target/src/config/access-keys.ts';
 import { __resetKeyRpmForTests, admitKeyRequest, getKeyRpmSnapshot } from '#target/src/ratelimit/key-rpm.ts';
-import { authorize } from '#target/src/request/auth.ts';
-import { filterVisibleModels } from '#target/src/request/model-authz.ts';
+import { authorize } from '#target/apps/gateway/policy/auth.ts';
+import { filterVisibleModels } from '#target/apps/gateway/policy/model-authz.ts';
 import assert from 'node:assert/strict';
 
 try {
