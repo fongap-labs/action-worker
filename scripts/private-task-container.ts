@@ -102,7 +102,7 @@ export function privateTaskDockerArguments(settings: PrivateTaskContainerSetting
     `PROJECT=${settings.project}`,
     "-e",
     `BOOTSTRAP_REF=${settings.bootstrapRef}`,
-    ...(branchRole === "development" ? ["-e", `AW_TASK_TARGET_BRANCH=${targetBranch}`] : []),
+
     "-e",
     `REQUEST_ID=${settings.requestId}`,
     "-e",

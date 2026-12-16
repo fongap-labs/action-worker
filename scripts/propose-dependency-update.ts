@@ -1102,7 +1102,7 @@ async function main(): Promise<void> {
     repository === control ||
     exclusions.includes(repository) ||
     !branch ||
-    (branchRoleOf(branch) !== "stable" && branchRoleOf(branch) !== "development")
+    branchRoleOf(branch) !== "stable"
   )
     throw new CliError("Dependency proposal target or stage is invalid.", 65);
   validateRepositoryCapability(repository, grants, "pr");

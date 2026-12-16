@@ -50,7 +50,7 @@ function aad(identity: PublicationIdentity): Buffer {
     JSON.stringify({
       schema_version: "1",
       ...legacyIdentity,
-      ...(role === "development" ? { target_branch: actualBranch } : {}),
+
     })
   );
 }

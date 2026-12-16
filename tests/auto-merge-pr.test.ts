@@ -16,7 +16,7 @@ import { signedStatusDescription } from "../scripts/status-attestation.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
+const developmentBranch = branchNameForRole("beta");
 const betaBranch = branchNameForRole("beta");
 
 const repository = "fongap-labs/ai-gateway";

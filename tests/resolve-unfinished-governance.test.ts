@@ -55,7 +55,7 @@ test("the newest PR Governance status decides, and other contexts are ignored", 
 });
 
 test("dev cleanup also fails an unfinished final merge-validation status", () => {
-  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("development")), [
+  assert.deepEqual(unfinishedGateContexts(gateContract, branchNameForRole("beta")), [
     developmentContexts.pr_governance,
     developmentContexts.merge_validation,
   ]);

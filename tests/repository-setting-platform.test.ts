@@ -12,7 +12,7 @@ import {
 import { CliError } from "../scripts/runtime-command.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
-const developmentBranch = branchNameForRole("development");
+const developmentBranch = branchNameForRole("beta");
 const betaBranch = branchNameForRole("beta");
 
 test("private GitHub Free repository may not support the native auto-merge toggle", () => {

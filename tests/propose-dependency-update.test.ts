@@ -13,7 +13,7 @@ import {
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
+const developmentBranch = branchNameForRole("beta");
 
 const repo = "fongap-labs/example";
 const date = "2026-11-27";

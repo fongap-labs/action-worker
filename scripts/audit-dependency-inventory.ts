@@ -223,7 +223,7 @@ export async function inspectRef(
       reader.get(path)
     );
     if (ref === undefined) {
-      if (branchRoleOf(branch) === "development") result.state = "absent";
+
       return result;
     }
     if (!isJsonRecord(ref) || ref.name !== branch || !isJsonRecord(ref.commit)) return result;
@@ -364,7 +364,6 @@ export async function inventoryDependencies(
     if (repo.private) privateRepositories++;
     for (const branch of [
       branchNameForRole("stable"),
-      branchNameForRole("development"),
     ]) {
       const result = await inspectRef(reader, repo.full_name, branch);
       if (result.state === "incomplete") incomplete++;

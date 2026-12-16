@@ -30,7 +30,7 @@ import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
+const developmentBranch = branchNameForRole("beta");
 const betaBranch = branchNameForRole("beta");
 
 const controlRepository = "fongap-labs/action-worker";

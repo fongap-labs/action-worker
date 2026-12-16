@@ -23,9 +23,7 @@ const defaultPrGovernanceContext = gateContextsForRole(loadGateContract(), "stab
 // The newest status for the requested governance context, read from its combined status.
 export function unfinishedGateContexts(contract: GateContract, branch: string): readonly string[] {
   const contexts = gateContextsForBranch(contract, branch);
-  return branchRoleOf(branch) === "development"
-    ? [contexts.pr_governance, contexts.merge_validation]
-    : [contexts.pr_governance];
+  return [contexts.pr_governance];
 }
 export function latestGovernanceStatus(
   combined: unknown,
@@ -94,7 +92,7 @@ async function main(): Promise<void> {
   if (!/^[0-9a-f]{40}$/.test(head)) {
     throw new CliError(`::error::Pull request ${repository}#${prNumber} has no head commit.`, 65);
   }
-  if (branchRoleOf(branch) === "development" && head !== process.env.AW_EXPECTED_PR_HEAD) return;
+
   const combined = await getGithubJson(`repos/${repository}/commits/${head}/status`, statusToken);
   for (const context of contexts) {
     const status = latestGovernanceStatus(combined, repository, head, context);

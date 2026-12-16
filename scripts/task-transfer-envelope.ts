@@ -60,7 +60,7 @@ function authenticatedIdentity(identity: TransferIdentity): Buffer {
       run_id: identity.run_id,
       run_attempt: identity.run_attempt,
       purpose: identity.purpose,
-      ...(role === "development" ? { target_branch: actualBranch } : {}),
+
     }),
     "utf8"
   );

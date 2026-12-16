@@ -8,7 +8,7 @@ import {
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
 
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
+const developmentBranch = branchNameForRole("beta");
 
 const date = "2026-11-27";
 const repo = "example/project";

@@ -16,7 +16,7 @@ const control = "fongap-labs/action-worker";
 const grants = { [repository]: ["pr", "release-source", "release-target"] };
 const stableBranch = branchNameForRole("stable");
 const betaBranch = branchNameForRole("beta");
-const developmentBranch = branchNameForRole("development");
+const developmentBranch = branchNameForRole("beta");
 
 test("Beta publication uses existing grants; closed policy denies before source reads", async () => {
   assert.equal(betaReleaseEnabled(readBetaReleasePolicy(), repository, grants, control), true);
