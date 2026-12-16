@@ -6,6 +6,7 @@ import {
   authorizeAdvancedBaseRefresh,
   isApprovedCompletedMerge,
   isOpenDraftPull,
+  mustRefreshAdvancedBase,
   mustRefreshBehindBranch,
   waitForApprovedCompletedMerge,
 } from "../scripts/auto-merge-pr.ts";
@@ -214,6 +215,39 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
       ),
     /Next CI Evidence lacks/
   );
+});
+
+test("an advanced base refreshes the unchanged head even before GitHub reports behind", () => {
+  const candidate = {
+    ...pull(),
+    mergeable_state: "unknown",
+    head: { sha: headSha, ref: "feature/x", repo: { full_name: repository } },
+    base: { sha: "d".repeat(40), ref: stableBranch, repo: { full_name: repository } },
+  };
+  assert.equal(mustRefreshAdvancedBase(candidate, headSha, baseSha), true);
+  // The validated base is still current: nothing to refresh.
+  assert.equal(
+    mustRefreshAdvancedBase(
+      { ...candidate, base: { ...candidate.base, sha: baseSha } },
+      headSha,
+      baseSha
+    ),
+    false
+  );
+  // A moved head belongs to a newer snapshot and is never refreshed from this run.
+  assert.equal(mustRefreshAdvancedBase(candidate, "e".repeat(40), baseSha), false);
+  // Reserved transfer refs keep their separate human authorization.
+  assert.equal(
+    mustRefreshAdvancedBase(
+      { ...candidate, head: { ...candidate.head, ref: "aw-transfer/1" } },
+      headSha,
+      baseSha
+    ),
+    false
+  );
+  // Draft or closed pull requests are left alone.
+  assert.equal(mustRefreshAdvancedBase({ ...candidate, draft: true }, headSha, baseSha), false);
+  assert.equal(mustRefreshAdvancedBase({ ...candidate, state: "closed" }, headSha, baseSha), false);
 });
 
 test("managed branch transfers cannot reuse signed ordinary merge gates", () => {
