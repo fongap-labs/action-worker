@@ -98,6 +98,17 @@ test("all main CI intake entry points use separate App API and signing credentia
   );
 });
 
+test("closed pull request metadata never starts another heavy CI run", async () => {
+  const validate = await workflow("validate-ci.yml");
+  for (const name of ["change-governance", "security", "validate-merge"]) {
+    assert.match(
+      validate.jobs[name]?.if ?? "",
+      /github\.event_name == 'pull_request' && github\.event\.pull_request\.state == 'open'/,
+      `${name} must require an open pull request`
+    );
+  }
+});
+
 test("CI preserves main revisions and supersedes obsolete PR governance", async () => {
   const validate = await workflow("validate-ci.yml");
   assert.equal(
