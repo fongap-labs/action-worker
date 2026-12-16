@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 修复: dev 退役后，分支 API 对缺失 dev 的响应可能返回默认 main 对象；仅将名称匹配的响应视为现存开发分支，避免陈旧响应错误阻断 PR 治理与任务源解析。
 - 维护: 取消 plugins 与 delta 的 dev 及 dev-merge-queue 授权，完成全组织 dev 退役；原 dev 已替代 main，dev 不再参与分支治理，合并后自动删除临时分支。
 - 维护: 取消已迁移的 app-source 与 delta-suite 的 dev 授权，恢复合并后自动删除临时分支。
 

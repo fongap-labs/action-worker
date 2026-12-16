@@ -109,14 +109,27 @@ test("ordinary development selects the live development branch and never falls b
     ).branch,
     stableBranch
   );
-  for (const value of [
-    new GithubHttpError(403),
-    new GithubHttpError(429),
-    snapshot("wrong"),
-    null,
-  ]) {
+  for (const value of [new GithubHttpError(403), new GithubHttpError(429), null]) {
     await assert.rejects(
       resolveOrdinaryDevelopmentBranch(reader(value), repository, policy, grants)
+    );
+  }
+  // A missing dev branch may be answered with the default (main) branch object. It is not
+  // an existing development branch and must resolve to stable even when dev is retired.
+  for (const value of [snapshot(stableBranch), snapshot("wrong")]) {
+    assert.equal(
+      (
+        await resolveOrdinaryDevelopmentBranch(reader(value), repository, policy, grants)
+      ).branch,
+      stableBranch
+    );
+    assert.equal(
+      (
+        await resolveOrdinaryDevelopmentBranch(reader(value), repository, policy, {
+          "fongap-labs/example": ["pr"],
+        })
+      ).branch,
+      stableBranch
     );
   }
   await assert.rejects(

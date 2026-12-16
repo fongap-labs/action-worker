@@ -153,7 +153,17 @@ export async function resolveOrdinaryDevelopmentBranch(
   const stableBranch = branchNameForRole("stable", policy);
   const developmentBranch = branchNameForRole("development", policy);
   const stable = await get(`${prefix}${stableBranch}`);
-  const development = await getGithubJsonIfExists(`${prefix}${developmentBranch}`, get);
+  const rawDevelopment = await getGithubJsonIfExists(`${prefix}${developmentBranch}`, get);
+  // GitHub may answer a missing branch request with the default branch object. Only a
+  // matching-named response is an existing development branch; a stale or rewritten ref
+  // must not block retired-dev repositories from resolving their stable source.
+  if (rawDevelopment !== undefined && !isJsonRecord(rawDevelopment)) {
+    throw new CliError("Managed branch snapshot is invalid.", 75);
+  }
+  const development =
+    isJsonRecord(rawDevelopment) && rawDevelopment.name === developmentBranch
+      ? rawDevelopment
+      : undefined;
   function snapshot(value: unknown, branch: string) {
     if (!isJsonRecord(value) || value.name !== branch || !isJsonRecord(value.commit)) {
       throw new CliError("Managed branch snapshot is unavailable.", 75);
