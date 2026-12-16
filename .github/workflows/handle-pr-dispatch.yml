@@ -186,7 +186,7 @@ jobs:
     outputs:
       target_branch: ${{ steps.payload.outputs.target_branch }}
       target_role: ${{ steps.payload.outputs.target_role }}
-      superseded_heads: ${{ steps.superseded.outputs.heads }}
+      superseded_heads: ${{ steps.superseded.outputs.heads || '[]' }}
       approved: ${{ steps.payload.outputs.target_role == 'stable' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
       dev_approved: ${{ steps.dev_admission.outputs.admitted == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
       next_approved: ${{ steps.payload.outputs.target_role == 'beta' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.next_scope.outputs.receipt != '' && steps.cancellation.outputs.cancelled != 'true' }}
