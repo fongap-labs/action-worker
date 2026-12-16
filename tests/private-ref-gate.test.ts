@@ -9,7 +9,7 @@ const valid = [
   "b".repeat(40),
   '["checks","desktop"]',
   "true",
-  branchNameForRole("development"),
+  branchNameForRole("beta"),
 ];
 
 test("private branch evidence CLI requires immutable exact source identity", () => {
@@ -19,7 +19,7 @@ test("private branch evidence CLI requires immutable exact source identity", () 
     headSha: "b".repeat(40),
     linuxShards: ["checks", "desktop"],
     hasWindows: true,
-    branchName: branchNameForRole("development"),
+    branchName: branchNameForRole("beta"),
   });
 });
 

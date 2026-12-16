@@ -215,21 +215,18 @@ pub fn is_approved_private_ci_bootstrap(
         Err(_) => return false,
     };
     let stable = names.stable.clone();
-    let development = names.development.clone();
     let managed = names.all();
     let base_ref = text(base, "ref");
     let head_ref = text(head, "ref");
     let draft = pull.get("draft").and_then(Value::as_bool);
-    let direction_ok = if is_managed_transfer {
-        base_ref == stable && head_ref == development && draft == Some(false)
-    } else {
-        (base_ref == development || (base_ref == stable && draft == Some(false)))
-            && !head_ref.is_empty()
-            && !managed.contains(&head_ref)
-            && !regex::Regex::new(r"^aw-transfer(?:/.*)?$")
-                .expect("transfer ref")
-                .is_match(head_ref)
-    };
+    let direction_ok = !is_managed_transfer
+        && base_ref == stable
+        && draft == Some(false)
+        && !head_ref.is_empty()
+        && !managed.contains(&head_ref)
+        && !regex::Regex::new(r"^aw-transfer(?:/.*)?$")
+            .expect("transfer ref")
+            .is_match(head_ref);
     let pull_valid = pull.is_object()
         && text(&pull, "state") == "open"
         && pull.get("number").and_then(Value::as_f64) == Some(pr_number as f64)

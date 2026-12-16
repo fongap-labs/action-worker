@@ -1069,21 +1069,13 @@ mod tests {
         for invalid in [extra, json!({"schema_version": "2"}), json!({})] {
             assert!(parse_release_build_request(&invalid, &branch).is_err());
         }
-        let mut development = request.clone();
-        development["source_branch"] = json!("dev");
+        let mut unsupported = request.clone();
+        unsupported["source_branch"] = json!("dev");
         assert_eq!(
-            parse_release_build_request(&development, &branch)
+            parse_release_build_request(&unsupported, &branch)
                 .unwrap_err()
                 .code,
-            65
-        );
-        development["requested_version"] = json!("1.2.3-beta.1");
-        // Only stable and beta publish releases; development stays rejected.
-        assert_eq!(
-            parse_release_build_request(&development, &branch)
-                .unwrap_err()
-                .code,
-            65
+            64
         );
         let mut bad_product = request;
         bad_product["product"] = json!("-bad");

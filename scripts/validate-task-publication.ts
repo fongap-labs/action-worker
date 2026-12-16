@@ -107,12 +107,6 @@ async function main(): Promise<void> {
     );
     const role = branchRoleOf(target.branch);
     if (!role) throw new CliError("Task publication target has no managed branch role.", 75);
-    if (role === "development") {
-      const metadata = await reader.get("repos/" + repository);
-      if (!isJsonRecord(metadata) || metadata.private !== false) {
-        throw new CliError("Private development publication is not yet admitted.", 77);
-      }
-    }
     console.log(JSON.stringify({ ...target, role }));
     return;
   }

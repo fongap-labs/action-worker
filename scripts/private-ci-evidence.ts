@@ -277,14 +277,13 @@ export async function isApprovedPrivateCiBootstrap(
   const baseRef = getJsonString(pull.base, "ref");
   const headRef = getJsonString(pull.head, "ref");
   const stableBranch = branchNameForRole("stable");
-  const developmentBranch = branchNameForRole("development");
   if (
-    isManagedTransfer
-      ? baseRef !== stableBranch || headRef !== developmentBranch || pull.draft !== false
-      : (baseRef !== developmentBranch && (baseRef !== stableBranch || pull.draft !== false)) ||
-        !headRef ||
-        managedBranchNames().includes(headRef) ||
-        /^aw-transfer(?:\/.*)?$/.test(headRef)
+    isManagedTransfer ||
+    baseRef !== stableBranch ||
+    pull.draft !== false ||
+    !headRef ||
+    managedBranchNames().includes(headRef) ||
+    /^aw-transfer(?:\/.*)?$/.test(headRef)
   )
     return false;
   const commit = await reader.get(`${root}/git/commits/${headSha}`);
@@ -522,7 +521,7 @@ export async function fetchAndVerifyPrivateCiForPull(
   }
   const targetRole = branchRoleOf(request.targetBranch ?? branchNameForRole("stable"));
   if (
-    (targetRole === "development" || targetRole === "stable") &&
+    targetRole === "stable" &&
     (await isApprovedPrivateCiBootstrap(
       reader,
       repo,

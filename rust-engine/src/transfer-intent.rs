@@ -95,14 +95,16 @@ pub fn validate_transfer_intent(value: &Value) -> PolicyResult<TransferIntent> {
 
 pub fn source_branch_of(target: &str, branch_policy: &Value) -> PolicyResult<String> {
     let names = branch_names(branch_policy)?;
-    match names.role_of(target) {
-        Some("stable") => Ok(names.development),
-        Some("development") => Ok(names.stable),
-        _ => Err(PolicyError::new(
+    if names.role_of(target).is_none() {
+        return Err(PolicyError::new(
             "Invalid managed transfer target branch.",
             65,
-        )),
+        ));
     }
+    Err(PolicyError::new(
+        "Managed branch transfers are not supported.",
+        65,
+    ))
 }
 
 pub fn transfer_intent_description(
@@ -1250,9 +1252,9 @@ mod tests {
             transfer_intent_description(&intent, &policy()).unwrap(),
             "intent-v1=lE6rJ2QP7yH1O7NU3cnarHFBULv2RI8o31YcuZH1mmo"
         );
-        assert_eq!(
-            transfer_stage_ref(&intent, 42, &policy()).unwrap(),
-            "aw-transfer/dev/7/42"
+        assert!(
+            transfer_stage_ref(&intent, 42, &policy()).is_err(),
+            "no managed transfer staging exists without a development branch"
         );
         let message = transfer_stage_message(&intent).unwrap();
         assert!(message.contains("按已授权的分支流转意图生成验证快照。"));

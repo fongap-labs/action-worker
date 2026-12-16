@@ -175,8 +175,8 @@ export async function resolveTrustedTaskSource(
     repository,
     readBranchPolicy()
   );
-  if (branchRoleOf(target.branch) === "development" && metadata.private !== false) {
-    throw new CliError("Private dev task execution is not yet admitted.", 77);
+  if (metadata.private !== false && branchRoleOf(target.branch) === undefined) {
+    throw new CliError("Private task execution requires an admitted branch.", 77);
   }
   return { branch: target.branch, sha: target.sha };
 }
@@ -187,7 +187,7 @@ export function agentDispatchPayload(
 ): Record<string, unknown> {
   if (
     !SHA.test(source.sha) ||
-    (branchRoleOf(source.branch) !== "stable" && branchRoleOf(source.branch) !== "development")
+    branchRoleOf(source.branch) !== "stable"
   ) {
     throw new CliError("Invalid trusted source identity.", 64);
   }

@@ -799,7 +799,7 @@ fn is_sha(value: &str) -> bool {
 pub fn validate_pr_payload(
     value: &Value,
     branch_policy: &Value,
-    allow_dev_ci: bool,
+    allow_target_branch: bool,
     allow_next_ci: bool,
 ) -> PolicyResult<()> {
     let names = branch_names(branch_policy)?;
@@ -812,7 +812,7 @@ pub fn validate_pr_payload(
     let required = ["pr_number", "repository", "request_id", "schema_version"];
     let mut allowed: BTreeSet<&str> = required.into_iter().collect();
     allowed.insert("head_sha");
-    if allow_dev_ci {
+    if allow_target_branch {
         allowed.insert("target_branch");
     }
     if object.keys().any(|key| !allowed.contains(key.as_str()))
@@ -829,9 +829,8 @@ pub fn validate_pr_payload(
         .unwrap_or("");
     let target_role = names.role_of(target_branch);
     if object.contains_key("target_branch")
-        && (!allow_dev_ci
+        && (!allow_target_branch
             || !(target_role == Some("stable")
-                || target_role == Some("development")
                 || (allow_next_ci && target_role == Some("beta")))
             || object.get("head_sha").and_then(Value::as_str).is_none())
     {
@@ -898,7 +897,7 @@ mod tests {
     use serde_json::json;
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({"branch_roles": {"stable": "main", "beta": "next"}})
     }
 
     fn contract() -> Value {
@@ -906,7 +905,6 @@ mod tests {
             "schema_version": 1,
             "branch_status_contexts": {
                 "stable": {"pr_governance": "PR Governance", "ci_evidence": "CI Evidence", "merge_validation": "validate-merge"},
-                "development": {"pr_governance": "Dev PR Governance", "ci_evidence": "Dev CI Evidence", "merge_validation": "validate-merge-dev"},
                 "beta": {"pr_governance": "Next PR Governance", "ci_evidence": "Next CI Evidence", "merge_validation": "validate-merge-next"}
             }
         })
@@ -916,11 +914,11 @@ mod tests {
     fn branch_policy_emits_every_role_context() {
         let lines = resolve_branch_policy_output(&branch_policy(), &contract(), None).unwrap();
         assert!(lines.contains(&"STABLE_BRANCH=main".to_string()));
-        assert!(lines.contains(&"DEVELOPMENT_MERGE_GATE=validate-merge-dev".to_string()));
-        assert!(lines.contains(&"MANAGED_BRANCHES=[\"main\",\"dev\",\"next\"]".to_string()));
+        assert!(lines.contains(&"BETA_MERGE_GATE=validate-merge-next".to_string()));
+        assert!(lines.contains(&"MANAGED_BRANCHES=[\"main\",\"next\"]".to_string()));
         assert_eq!(
-            resolve_branch_policy_output(&branch_policy(), &contract(), Some("dev")).unwrap(),
-            vec!["TARGET_ROLE=development".to_string()]
+            resolve_branch_policy_output(&branch_policy(), &contract(), Some("next")).unwrap(),
+            vec!["TARGET_ROLE=beta".to_string()]
         );
         assert_eq!(
             resolve_branch_policy_output(&branch_policy(), &contract(), Some("feature")).unwrap(),
@@ -930,7 +928,7 @@ mod tests {
 
     #[test]
     fn branch_policy_rejects_duplicates_and_bad_contexts() {
-        let duplicate = json!({"branch_roles": {"stable": "main", "development": "main", "beta": "next"}});
+        let duplicate = json!({"branch_roles": {"stable": "main", "beta": "main"}});
         assert!(branch_names(&duplicate).is_err());
         let mut bad = contract();
         bad["branch_status_contexts"]["beta"]["merge_validation"] = json!("validate-merge");
@@ -939,7 +937,7 @@ mod tests {
 
     #[test]
     fn release_tags_bind_the_branch_key_and_version() {
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let policy = json!({"branch_roles": {"stable": "main", "beta": "next"}});
         assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "v1.2.3").is_ok());
         assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3-beta.1", true, "v1.2.3-beta.1").is_ok());
         assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "other-v1.2.3").is_err());
@@ -952,7 +950,7 @@ mod tests {
     #[test]
     fn release_routes_require_explicit_disjoint_bounds() {
         let policy = json!({
-            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
+            "branch_roles": {"stable": "main", "beta": "next"},
             "release_routes": {"fongap-labs/delta": {
                 "main": {"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"},
                 "next": {"min_inclusive": "2.0.0", "max_exclusive": "3.0.0"}
@@ -1059,12 +1057,16 @@ mod tests {
         });
         assert!(validate_pr_payload(&base, &branch_policy(), false, false).is_ok());
         let mut target_only = base.clone();
-        target_only["target_branch"] = json!("dev");
+        target_only["target_branch"] = json!("next");
         assert!(validate_pr_payload(&target_only, &branch_policy(), false, false).is_err());
         let mut with_head = base.clone();
-        with_head["target_branch"] = json!("dev");
+        with_head["target_branch"] = json!("next");
         with_head["head_sha"] = json!("0123456789abcdef0123456789abcdef01234567");
-        assert!(validate_pr_payload(&with_head, &branch_policy(), true, false).is_ok());
+        assert!(validate_pr_payload(&with_head, &branch_policy(), true, true).is_ok());
+        assert!(validate_pr_payload(&with_head, &branch_policy(), true, false).is_err());
+        let mut main_target = with_head.clone();
+        main_target["target_branch"] = json!("main");
+        assert!(validate_pr_payload(&main_target, &branch_policy(), true, false).is_ok());
         assert!(validate_pr_payload(&json!({"schema_version": "1"}), &branch_policy(), false, false).is_err());
     }
 

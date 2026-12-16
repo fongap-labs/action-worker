@@ -204,6 +204,7 @@ test("superseded legacy branch rulesets are removed only from the configured obs
     false,
     [desired],
     request,
+    undefined,
     ["Protect Main Branch"]
   );
   assert.equal(result.protectionApplied, true);
@@ -227,6 +228,7 @@ test("superseded legacy branch rulesets are removed only from the configured obs
         endpoint.includes("per_page=100")
           ? [...unexpected.entries()].map(([id, rule]) => ({ id, name: rule.name }))
           : unexpected.get(Number(/rulesets\/(\d+)/.exec(endpoint)?.[1])),
+      undefined,
       ["Protect Main Branch"]
     ),
     /unexpected configuration/

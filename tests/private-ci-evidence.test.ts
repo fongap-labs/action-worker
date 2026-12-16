@@ -24,7 +24,6 @@ const identity: PrivateCiIdentity = {
 const runHeadSha = "c".repeat(40);
 const defaultBranchSha = "d".repeat(40);
 const stableBranch = branchNameForRole("stable");
-const developmentBranch = branchNameForRole("development");
 
 function fixture() {
   const run = {
@@ -122,7 +121,7 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
       v.runs.workflow_runs[0]!.path = ".github/workflows/untrusted.yml";
     },
     (v) => {
-      v.runs.workflow_runs[0]!.path = `.github/workflows/private-source-ci.yml@${developmentBranch}`;
+      v.runs.workflow_runs[0]!.path = `.github/workflows/private-source-ci.yml@${branchNameForRole("beta")}`;
     },
     (v) => {
       v.runs.workflow_runs[0]!.pull_requests[0]!.head.sha = "d".repeat(40);
@@ -426,7 +425,7 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
   };
   const obsolete: Array<() => void> = [
     () => {
-      pull.base.ref = developmentBranch;
+      pull.base.ref = branchNameForRole("beta");
     },
     () => {
       pull.state = "closed";
@@ -471,141 +470,6 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
     Object.assign(pull, pullBefore);
     Object.assign(merge, mergeBefore);
   }
-});
-
-test("private dev run title cannot reuse a main result at identical SHAs", () => {
-  const { runs, jobs } = fixture();
-  const dev = { ...identity, targetBranch: developmentBranch };
-  assert.throws(() => verifyPrivateCiEvidence(dev, runs, jobs));
-  const run = runs.workflow_runs[0]!;
-  run.name = `private-ci-${identity.prNumber}-${developmentBranch}-${identity.baseSha}-${identity.headSha}`;
-  run.display_title = `private-ci-${identity.prNumber}-${developmentBranch}-${identity.baseSha}-${identity.headSha}`;
-  run.pull_requests[0]!.base.ref = developmentBranch;
-  assert.deepEqual(verifyPrivateCiEvidence(dev, runs, jobs), { runId: 99, runAttempt: 1 });
-  assert.throws(() => verifyPrivateCiEvidence(identity, runs, jobs));
-});
-
-test("private dev caller initialization admits only the exact metadata snapshot", async () => {
-  const { repository, prNumber, baseSha, headSha } = identity;
-  const root = `repos/${repository}`;
-  const caller = ".github/workflows/private-source-ci.yml";
-  const template = await readFile("templates/bridge/private-source-ci.yml", "utf8");
-  const mergeSha = "d".repeat(40);
-  const treeSha = "e".repeat(40);
-  const file = (path: string, content: string) => ({
-    path,
-    type: "file",
-    encoding: "base64",
-    content: Buffer.from(content).toString("base64"),
-  });
-  const pull = {
-    number: prNumber,
-    state: "open",
-    author_association: "OWNER",
-    base: { ref: developmentBranch, sha: baseSha, repo: { private: true, full_name: repository } },
-    head: { ref: "chore/private-ci", sha: headSha, repo: { full_name: repository } },
-  };
-  const compare = {
-    status: "ahead",
-    ahead_by: 1,
-    behind_by: 0,
-    merge_base_commit: { sha: baseSha },
-    files: [{ filename: caller, status: "added" }],
-  };
-  const values = new Map<string, unknown>([
-    [root, { private: true, full_name: repository }],
-    [`${root}/pulls/${prNumber}`, pull],
-    [`${root}/compare/${baseSha}...${headSha}`, compare],
-    [
-      `${root}/git/commits/${headSha}`,
-      { sha: headSha, tree: { sha: treeSha }, parents: [{ sha: baseSha }] },
-    ],
-    [
-      `${root}/git/commits/${mergeSha}`,
-      { sha: mergeSha, tree: { sha: treeSha }, parents: [{ sha: baseSha }, { sha: headSha }] },
-    ],
-    [
-      `${root}/git/trees/${headSha}?recursive=1`,
-      {
-        truncated: false,
-        tree: [{ path: caller, type: "blob", mode: "100644" }],
-      },
-    ],
-    [`${root}/contents/${caller}?ref=${headSha}`, file(caller, template)],
-  ]);
-  const reader = { get: async (path: string): Promise<unknown> => values.get(path) };
-  const verify = () => isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha);
-  const request = { ...identity, mergeSha, targetBranch: developmentBranch };
-  assert.equal(await verify(), true);
-  const verifyTransfer = () =>
-    isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha, true);
-  assert.equal(await verifyTransfer(), false);
-  values.set(`${root}/pulls/${prNumber}`, {
-    ...pull,
-    draft: false,
-    base: { ...pull.base, ref: stableBranch },
-    head: { ...pull.head, ref: developmentBranch },
-  });
-  assert.equal(await verifyTransfer(), true);
-  assert.equal(await verify(), false);
-  values.set(`${root}/contents/${caller}?ref=${headSha}`, file(caller, template + "# modified"));
-  assert.equal(await verifyTransfer(), false);
-  values.set(`${root}/contents/${caller}?ref=${headSha}`, file(caller, template));
-  values.set(`${root}/pulls/${prNumber}`, pull);
-  assert.deepEqual(await fetchAndVerifyPrivateCiForPull(reader, request), { bootstrap: true });
-  // Upgrading from any already approved base caller to the current template is
-  // a single-file, one-commit change and must not require pin-shape equality.
-  values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, template));
-  values.set(`${root}/compare/${baseSha}...${headSha}`, {
-    ...compare,
-    files: [{ filename: caller, status: "modified" }],
-  });
-  assert.equal(await verify(), true);
-  // The same one-file caller upgrade is also admissible on a non-draft stable PR.
-  values.set(`${root}/pulls/${prNumber}`, {
-    ...pull,
-    draft: false,
-    base: { ...pull.base, ref: stableBranch },
-  });
-  assert.equal(await verify(), true);
-  values.set(`${root}/pulls/${prNumber}`, pull);
-  values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
-  values.set(`${root}/compare/${baseSha}...${headSha}`, compare);
-  for (const [path, invalid] of [
-    [
-      `${root}/compare/${baseSha}...${headSha}`,
-      { ...compare, files: [...compare.files, { filename: "src/index.ts", status: "modified" }] },
-    ],
-    [`${root}/contents/${caller}?ref=${headSha}`, file(caller, template + "# modified")],
-    [`${root}/contents/${caller}?ref=${baseSha}`, file(caller, "unapproved")],
-    [`${root}/pulls/${prNumber}`, { ...pull, author_association: "NONE" }],
-    [`${root}/pulls/${prNumber}`, { ...pull, base: { ...pull.base, ref: stableBranch } }],
-  ] as const) {
-    const original = values.get(path);
-    values.set(path, invalid);
-    assert.equal(await verify(), false);
-    if (original === undefined) values.delete(path);
-    else values.set(path, original);
-  }
-  values.set(`${root}/pulls/${prNumber}`, pull);
-  values.set(`${root}/git/commits/${headSha}`, {
-    sha: headSha,
-    tree: { sha: treeSha },
-    parents: [{ sha: baseSha }],
-  });
-  values.set(`${root}/compare/${baseSha}...${headSha}`, compare);
-  values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
-
-  values.set(root, { private: false, full_name: repository });
-  values.set(root, { private: true, full_name: repository });
-  values.set(`${root}/contents/${caller}?ref=${baseSha}`, file(caller, template));
-  values.delete(`${root}/contents/${caller}?ref=${baseSha}`);
-  values.set(`${root}/git/commits/${mergeSha}`, {
-    sha: mergeSha,
-    tree: { sha: "f".repeat(40) },
-    parents: [{ sha: baseSha }, { sha: headSha }],
-  });
-  await assert.rejects(fetchAndVerifyPrivateCiForPull(reader, request));
 });
 
 test("private source CI caller template pin is approved for the repaired worker", async () => {

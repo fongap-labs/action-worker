@@ -225,33 +225,11 @@ pub fn validate_main_write_provenance(
         &commit,
         branch_policy,
     )?;
-    if let Some(source) = &attribution.managed_source {
-        if source != &names.development || !is_central_status_required {
-            return Err(PolicyError::new(
-                "Invalid protected main transfer source.",
-                65,
-            ));
-        }
-        let now = crate::branch_ci::current_time_ms();
-        match crate::transfer::verify_recorded_transfer_write(
-            reader,
-            repository,
-            &names.stable,
-            main_sha,
-            attribution.pr_number,
-            &attribution.pr_head_sha,
-            &crate::ci_evidence::control_repository_of(),
-            now,
-            contract,
-            branch_policy,
-            authority,
-        ) {
-            Ok(_) => {}
-            Err(crate::transfer::TransferWriteError::Pending(message)) => {
-                return Err(PolicyError::new(message, 75))
-            }
-            Err(crate::transfer::TransferWriteError::Fatal(error)) => return Err(error),
-        }
+    if attribution.managed_source.is_some() {
+        return Err(PolicyError::new(
+            "Invalid protected main transfer source.",
+            65,
+        ));
     } else if is_central_status_required {
         require_central_pr_evidence(
             reader,

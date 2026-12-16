@@ -235,7 +235,7 @@ mod tests {
     use super::*;
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({"branch_roles": {"stable": "main", "beta": "next"}})
     }
 
     #[test]
@@ -245,12 +245,9 @@ mod tests {
             incident_title(&"a".repeat(40), "main", &policy).unwrap(),
             "Main write incident: aaaaaaaaaaaa"
         );
-        assert_eq!(
-            incident_title(&"a".repeat(40), "dev", &policy).unwrap(),
-            "Dev write incident: aaaaaaaaaaaa"
-        );
         assert!(incident_title("main", "main", &policy).is_err());
         assert!(incident_title(&"a".repeat(40), "next", &policy).is_err());
+        assert!(incident_title(&"a".repeat(40), "dev", &policy).is_err());
     }
 
     #[test]

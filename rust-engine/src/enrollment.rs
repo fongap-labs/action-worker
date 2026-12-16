@@ -89,7 +89,7 @@ pub fn resolve_native_ci_pilot(
         && private_flag == "true"
         && event_action == "run-central-ci"
         && is_digits(pr_number, false)
-        && (role == Some("development") || seen.contains(repository)))
+        && seen.contains(repository))
 }
 
 pub fn resolve_native_ref_enrollment(
@@ -173,8 +173,6 @@ mod tests {
         assert!(!resolve("true", "run-central-ci-ref", "0", "main").unwrap());
         assert!(resolve("true", "run-central-ci", "491", "next").is_err());
         assert!(!resolve("true", "run-central-ci", "491", "codex/unmanaged").unwrap());
-        assert!(resolve("true", "run-central-ci", "7", "dev").unwrap());
-        assert!(!resolve("false", "run-central-ci", "7", "dev").unwrap());
         assert!(resolve_native_ci_pilot(
             &json!({"schema_version": 1, "repositories": []}),
             "fongap-labs/private-fixture",

@@ -32,6 +32,31 @@ export function branchNameForRole(role: BranchRole, policy: unknown = readBranch
   return branchNames(policy)[role];
 }
 
+/**
+ * Ordinary pull requests target the stable branch. A managed development branch
+ * no longer exists, so this never returns another branch.
+ */
+export async function resolveOrdinaryDevelopmentBranch(
+  get: (path: string) => Promise<unknown>,
+  repository: string,
+  policy: unknown = readBranchPolicy(),
+  _authorizationPolicy?: unknown
+): Promise<{ branch: string; sha: string; tree: string }> {
+  const branch = branchNameForRole("stable", policy);
+  const value = await get(`repos/${repository}/branches/${branch}`);
+  if (!isJsonRecord(value) || value.name !== branch || !isJsonRecord(value.commit)) {
+    throw new CliError("Managed branch snapshot is unavailable.", 75);
+  }
+  const sha = getJsonString(value.commit, "sha");
+  const tree = isJsonRecord(value.commit.commit)
+    ? getJsonString(value.commit.commit.tree, "sha")
+    : "";
+  if (!/^[a-f0-9]{40}$/.test(sha) || !/^[a-f0-9]{40}$/.test(tree)) {
+    throw new CliError("Managed branch snapshot is invalid.", 75);
+  }
+  return { branch, sha, tree };
+}
+
 export function branchRoleOf(branch: string, policy: unknown = readBranchPolicy()): BranchRole | undefined {
   return (Object.entries(branchNames(policy)) as [BranchRole, string][]).find(
     ([, name]) => name === branch
@@ -68,25 +93,6 @@ function repositoryGrants(value?: unknown): unknown {
   return JSON.parse(readRepositoryPolicyText()) as unknown;
 }
 
-export function isDevEnabled(
-  policy: unknown,
-  repository: string,
-  authorizationPolicy?: unknown
-): boolean {
-  if (
-    !isJsonRecord(policy) ||
-    (policy.dev_merge_mode !== "automatic" && policy.dev_merge_mode !== "closed") ||
-    Object.hasOwn(policy, "dev_disabled_repositories")
-  ) {
-    throw new CliError("Invalid development authorization policy.", 65);
-  }
-  if (!/^fongap-labs\/[A-Za-z0-9_.-]+$/.test(repository)) return false;
-  return (
-    policy.dev_merge_mode === "automatic" &&
-    hasRepositoryCapability(repository, repositoryGrants(authorizationPolicy), "dev")
-  );
-}
-
 export type MergeQueueRule = { type: "merge_queue"; parameters: Record<string, unknown> };
 
 /** Native queue rule for one managed branch, enabled only by an explicit repository capability. */
@@ -102,7 +108,6 @@ export function mergeQueueRule(
     throw new CliError("The merge queue policy is invalid.", 65);
   }
   const grants = repositoryGrants(authorizationPolicy);
-  const isEnabled = isDevEnabled(policy, repository, grants);
   const parameters = queue.parameters;
   if (
     !isJsonRecord(parameters) ||
@@ -118,79 +123,11 @@ export function mergeQueueRule(
   ) {
     throw new CliError("Merge queue policy requires single-PR squash and bounded checks.", 65);
   }
-  const has = (capability: "merge-queue" | "dev-merge-queue") =>
-    hasRepositoryCapability(repository, grants, capability);
-  if (branchRoleOf(branch, policy) === "development") {
-    return isEnabled && (has("dev-merge-queue") || has("merge-queue"))
-      ? { type: "merge_queue", parameters }
-      : undefined;
-  }
-  // Stable and beta PRs, and authorized transfers into stable, enter a granted queue.
-  return has("merge-queue") ? { type: "merge_queue", parameters } : undefined;
-}
-
-export function devMergeQueueRule(
-  policy: unknown,
-  repository: string,
-  authorizationPolicy?: unknown
-): MergeQueueRule | undefined {
-  return mergeQueueRule(
-    policy,
-    repository,
-    branchNameForRole("development", policy),
-    authorizationPolicy
-  );
-}
-
-/**
- * GitHub may answer a missing branch request with the default branch object. Only a
- * matching-named snapshot with a commit identity is the managed development branch;
- * 404 stays absent, while malformed, incomplete or unauthorized responses propagate.
- */
-export function existingDevelopmentBranch(
-  value: unknown,
-  developmentBranch: string = branchNameForRole("development")
-): JsonRecord | undefined {
-  if (value === undefined) return undefined;
-  if (!isJsonRecord(value) || typeof value.name !== "string") {
-    throw new CliError("Managed branch snapshot is invalid.", 75);
-  }
-  if (value.name !== developmentBranch) return undefined;
-  const sha = isJsonRecord(value.commit) ? getJsonString(value.commit, "sha") : "";
-  if (!/^[a-f0-9]{40}$/.test(sha)) throw new CliError("Managed branch snapshot is invalid.", 75);
-  return value;
-}
-
-export async function resolveOrdinaryDevelopmentBranch(
-  get: (path: string) => Promise<unknown>,
-  repository: string,
-  policy: unknown,
-  authorizationPolicy?: unknown
-): Promise<{ branch: string; sha: string; tree: string }> {
-  const isEnabled = isDevEnabled(policy, repository, authorizationPolicy);
-  const prefix = `repos/${repository}/branches/`;
-  const stableBranch = branchNameForRole("stable", policy);
-  const developmentBranch = branchNameForRole("development", policy);
-  const stable = await get(`${prefix}${stableBranch}`);
-  const rawDevelopment = await getGithubJsonIfExists(`${prefix}${developmentBranch}`, get);
-  const development = existingDevelopmentBranch(rawDevelopment, developmentBranch);
-  function snapshot(value: unknown, branch: string) {
-    if (!isJsonRecord(value) || value.name !== branch || !isJsonRecord(value.commit)) {
-      throw new CliError("Managed branch snapshot is unavailable.", 75);
-    }
-    const sha = getJsonString(value.commit, "sha");
-    const treeSha = isJsonRecord(value.commit.commit)
-      ? getJsonString(value.commit.commit.tree, "sha")
-      : "";
-    if (!/^[a-f0-9]{40}$/.test(sha) || !/^[a-f0-9]{40}$/.test(treeSha)) {
-      throw new CliError("Managed branch snapshot is invalid.", 75);
-    }
-    return { branch, sha, tree: treeSha };
-  }
-  const stableSnapshot = snapshot(stable, stableBranch);
-  if (development === undefined) return stableSnapshot;
-    if (!isEnabled) throw new CliError("Existing development branch is disabled; resolve branch policy first.", 77);
-  return snapshot(development, developmentBranch);
+  if (!branchRoleOf(branch, policy)) return undefined;
+  // Stable and Beta pull requests enter a queue only by an explicit repository grant.
+  return hasRepositoryCapability(repository, grants, "merge-queue")
+    ? { type: "merge_queue", parameters }
+    : undefined;
 }
 
 export async function assertOrdinaryDevelopmentTarget(
@@ -216,20 +153,8 @@ export async function assertOrdinaryDevelopmentTarget(
     }
     return;
   }
-  if (role !== "stable" && role !== "development") {
+  if (role !== "stable") {
     throw new CliError("Ordinary PR target branch is invalid.", 65);
-  }
-  const target = await resolveOrdinaryDevelopmentBranch(
-    get,
-    repository,
-    policy,
-    authorizationPolicy
-  );
-  if (target.branch !== targetBranch) {
-    throw new CliError(
-      `Ordinary PR must target ${target.branch}; stable requires an authorized development transfer.`,
-      77
-    );
   }
 }
 

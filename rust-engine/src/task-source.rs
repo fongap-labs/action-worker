@@ -1,8 +1,6 @@
 //! Task source admission.
 //!
-//! Stable tasks require current CI and trusted stable writes. Development
-//! tasks require protected development provenance and enter the isolated
-//! execution path.
+//! Tasks require current CI and a trusted stable write provenance.
 
 use serde_json::Value;
 
@@ -22,10 +20,6 @@ pub enum TaskSourceCheck {
         target_branch: String,
         main_write: MainWriteProvenance,
     },
-    Development {
-        default_branch: String,
-        target_branch: String,
-    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -35,10 +29,8 @@ pub fn validate_task_source(
     repository: &str,
     bootstrap_ref: &str,
     target_branch: &str,
-    is_ordinary_development: bool,
     contract: &GateContract,
     branch_policy: &Value,
-    grants: &Value,
     authority: &StatusAuthority,
     wait: &mut dyn FnMut(u64),
 ) -> PolicyResult<TaskSourceCheck> {
@@ -51,7 +43,7 @@ pub fn validate_task_source(
     }
     let names = branch_names(branch_policy)?;
     let role = names.role_of(target_branch);
-    if role != Some("stable") && (role != Some("development") || !is_ordinary_development) {
+    if role != Some("stable") {
         return Err(PolicyError::new(
             "::error::Task target branch is not admitted by the current control.",
             77,
@@ -70,23 +62,6 @@ pub fn validate_task_source(
             "::error::Task source default branch does not match the locked target.",
             65,
         ));
-    }
-    if role == Some("development")
-        && metadata.get("private").and_then(Value::as_bool) != Some(false)
-    {
-        return Err(PolicyError::new(
-            "Development task requires public isolated execution.",
-            77,
-        ));
-    }
-    if is_ordinary_development {
-        crate::branch_ci::assert_ordinary_development_target(
-            reader,
-            repository,
-            target_branch,
-            branch_policy,
-            grants,
-        )?;
     }
     let head = reader
         .get(&format!("repos/{repository}/commits/{target_branch}"))
@@ -107,22 +82,6 @@ pub fn validate_task_source(
         ));
     }
     let control_repository = crate::ci_evidence::control_repository_of();
-    if role == Some("development") {
-        crate::dev_write::assert_trusted_dev_write(
-            reader,
-            issue_client,
-            repository,
-            &reference,
-            &control_repository,
-            contract,
-            branch_policy,
-            authority,
-        )?;
-        return Ok(TaskSourceCheck::Development {
-            default_branch,
-            target_branch: target_branch.to_string(),
-        });
-    }
     let workflow_paths = contract
         .trusted_workflows
         .get("ci_evidence")
@@ -195,13 +154,12 @@ mod tests {
 
     #[test]
     fn identity_and_unadmitted_branches_fail_before_reads() {
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
-        let grants = json!({"fongap-labs/action-worker": ["pr"]});
-        for (repository, reference, branch, ordinary) in [
-            ("invalid", "a".repeat(40), "main", false),
-            ("fongap-labs/action-worker", "main".to_string(), "main", false),
-            ("fongap-labs/action-worker", "a".repeat(40), "next", false),
-            ("fongap-labs/action-worker", "a".repeat(40), "dev", false),
+        let policy = json!({"branch_roles": {"stable": "main", "beta": "next"}});
+        for (repository, reference, branch) in [
+            ("invalid", "a".repeat(40), "main"),
+            ("fongap-labs/action-worker", "main".to_string(), "main"),
+            ("fongap-labs/action-worker", "a".repeat(40), "next"),
+            ("fongap-labs/action-worker", "a".repeat(40), "dev"),
         ] {
             assert!(validate_task_source(
                 &Reader,
@@ -209,10 +167,8 @@ mod tests {
                 &repository,
                 &reference,
                 &branch,
-                ordinary,
                 &GateContract::default(),
                 &policy,
-                &grants,
                 &authority(),
                 &mut |_| {}
             )

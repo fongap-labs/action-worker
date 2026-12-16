@@ -53,16 +53,8 @@ export function resolveCiSuccessDescription(
   if (number === undefined || number === "0") {
     // A bare branch push has no PR snapshot. Stable head evidence attests the main write and
     // Beta head evidence is the release source proof, so both are consumed unscoped.
-    // Development evidence is only read with an explicit PR or merge-group scope; publishing
-    // an unscoped success would leave a pending status that no gate can ever accept.
     const targetBranch = env.AW_CI_SCOPE_BRANCH || branchNameForRole("stable");
     const targetRole = branchRoleOf(targetBranch);
-    if (
-      targetRole === "development" ||
-      context === gateContextsForRole(contract, "development").ci_evidence
-    ) {
-      throw new CliError("Dev CI success requires an explicit PR snapshot scope.", 65);
-    }
     if (!targetRole || context !== gateContextsForRole(contract, targetRole).ci_evidence) {
       throw new CliError("CI status context does not match the target branch.", 65);
     }

@@ -45,7 +45,6 @@ use aw_engine::{
     enrollment::{resolve_native_ci_pilot, resolve_native_ref_enrollment},
     ci_wait::wait_for_central_status,
     branch_ci::resolve_branch_ci_ref_facts,
-    branch_drift::summarize_branch_drift,
     control_access::validate_control_access,
     deploy::assert_existing_credential_environment,
     dispatch::run_dispatch_central_ci,
@@ -55,7 +54,7 @@ use aw_engine::{
     central_ci::run as run_central_ci_enrollment,
     github::GithubClient,
     governance::{
-        verify_dev_governance, verify_next_governance, GovernanceInputs, RoutingReader,
+        verify_next_governance, GovernanceInputs, RoutingReader,
     },
     ocr_review::run as run_ai_review,
     onboarding::{run as run_onboarding, CONTROL_REPOSITORY as ONBOARDING_CONTROL},
@@ -94,7 +93,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--role <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> | audit-branch-drift | isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | verify-next-governance | verify-dev-governance | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [main|dev|next] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--role <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> |  isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | verify-next-governance | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [main|dev|next] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -2424,68 +2423,6 @@ fn verify_next_governance_command() -> PolicyResult<()> {
         .map_err(|error| PolicyError::new(error, 65))
 }
 
-fn verify_dev_governance_command() -> PolicyResult<()> {
-    let repository = std::env::var("REPOSITORY").unwrap_or_default();
-    let pr_number: u64 = std::env::var("PR_NUMBER")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    if pr_number < 1 {
-        return Err(PolicyError::new("PR number is invalid.", 65));
-    }
-    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
-    let control_token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
-    let status_token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
-    if control_token.is_empty() || status_token.is_empty() {
-        return Err(PolicyError::new(
-            "AW_CONTROL_TOKEN and AW_STATUS_API_TOKEN are both required; no token fallback is permitted.",
-            77,
-        ));
-    }
-    let control = GithubClient::from_env(&control_token);
-    let status = GithubClient::from_env(&status_token);
-    let routing = RoutingReader {
-        control: &control,
-        status: &status,
-    };
-    let contract_value = read_policy_file(
-        "policies/gate-contract.json",
-        "Gate contract is unavailable or malformed.",
-    )?;
-    let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
-    let branch_policy = read_policy_file(
-        "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
-    )?;
-    let authority = StatusAuthority::from_env()?;
-    let security_policy = read_policy_file(
-        "policies/security.json",
-        "Central CI bridge approval policy is invalid.",
-    )?;
-    let bridge_template = read_to_string("templates/bridge/private-source-ci.yml")
-        .map_err(|_| PolicyError::new("Private CI bridge template is unavailable.", 65))?;
-    let inputs = GovernanceInputs {
-        repository,
-        pr_number,
-        head_sha: std::env::var("HEAD_SHA").unwrap_or_default(),
-        base_sha: std::env::var("BASE_SHA").unwrap_or_default(),
-        title_fingerprint: std::env::var("TITLE_FINGERPRINT").unwrap_or_default(),
-        control_repository,
-    };
-    let receipt = verify_dev_governance(
-        &routing,
-        &inputs,
-        &contract,
-        &branch_policy,
-        &authority,
-        &security_policy,
-        &bridge_template,
-        &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
-    )?;
-    append_github_output(&[format!("receipt={receipt}")])
-        .map_err(|error| PolicyError::new(error, 65))
-}
-
 fn dispatch_central_ci_command(args: &[String]) -> PolicyResult<()> {
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
@@ -2571,7 +2508,6 @@ fn resolve_branch_ci_ref_command(args: &[String]) -> PolicyResult<()> {
         ));
     }
     let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
-    let (_, grants) = repository_grants()?;
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
         "Managed branch role policy is unavailable.",
@@ -2595,7 +2531,6 @@ fn resolve_branch_ci_ref_command(args: &[String]) -> PolicyResult<()> {
         requested_sha,
         requested_branch,
         &branch_policy,
-        &grants,
         &contract,
         &authority,
         revalidation,
@@ -2608,34 +2543,6 @@ fn resolve_branch_ci_ref_command(args: &[String]) -> PolicyResult<()> {
         println!("Central CI admitted for {} branch request.", facts.role);
     } else {
         println!("Central CI skipped for {} branch request.", facts.role);
-    }
-    Ok(())
-}
-
-fn audit_branch_drift_command() -> PolicyResult<()> {
-    let token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
-    if token.is_empty() {
-        return Err(PolicyError::new(
-            "::error::Missing required AW_CONTROL_TOKEN. Grant the permissions required by the control-plane operation in the calling workflow. No token fallback is permitted.",
-            77,
-        ));
-    }
-    let (_, grants) = repository_grants()?;
-    let repositories = repositories_for_capability(&grants, "pr")?;
-    let branch_policy = read_policy_file(
-        "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
-    )?;
-    let names = branch_names(&branch_policy)?;
-    let client = GithubClient::from_env(&token);
-    let (lines, incomplete) =
-        summarize_branch_drift(&client, &repositories, &names.stable, &names.development);
-    append_text_file("GITHUB_STEP_SUMMARY", &lines).map_err(|error| PolicyError::new(error, 65))?;
-    if incomplete > 0 {
-        return Err(PolicyError::new(
-            "Managed branch comparison was incomplete; see the redacted summary.",
-            75,
-        ));
     }
     Ok(())
 }
@@ -4411,27 +4318,19 @@ fn validate_task_source_command(args: &[String]) -> PolicyResult<()> {
     let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
     let authority = StatusAuthority::from_env()?;
     let client = GithubClient::from_env(&token);
-    let is_ordinary_development = std::env::var("AGENT_DOMAIN").as_deref() == Ok("coding")
-        && matches!(
-            std::env::var("OPERATION").as_deref(),
-            Ok("task" | "scheduled")
-        );
     let check = validate_task_source(
         &client,
         None,
         repository,
         bootstrap_ref,
         &target_branch,
-        is_ordinary_development,
         &contract,
         &branch_policy,
-        &grants,
         &authority,
         &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
     )?;
     let target_branch = match &check {
         TaskSourceCheck::Stable { target_branch, .. } => target_branch,
-        TaskSourceCheck::Development { target_branch, .. } => target_branch,
     };
     let mut lines = vec![
         "## Task source gate".to_string(),
@@ -4439,9 +4338,6 @@ fn validate_task_source_command(args: &[String]) -> PolicyResult<()> {
         format!("- Source: current locked {target_branch} HEAD"),
     ];
     match check {
-        TaskSourceCheck::Development { .. } => {
-            lines.push("- Development Write Guard: verified".to_string());
-        }
         TaskSourceCheck::Stable { .. } => {
             lines.push("- CI Evidence: verified Action Worker success".to_string());
             lines.push("- Main Write Guard: success".to_string());
@@ -4916,16 +4812,12 @@ fn run() -> ExitCode {
         [command] if command == "verify-next-governance" => {
             policy_exit(verify_next_governance_command())
         }
-        [command] if command == "verify-dev-governance" => {
-            policy_exit(verify_dev_governance_command())
-        }
         [command, args @ ..] if command == "dispatch-central-ci" => {
             policy_exit(dispatch_central_ci_command(args))
         }
         [command, args @ ..] if command == "resolve-branch-ci-ref" => {
             policy_exit(resolve_branch_ci_ref_command(args))
         }
-        [command] if command == "audit-branch-drift" => policy_exit(audit_branch_drift_command()),
         [command] if command == "main-write-guard" => policy_exit(main_write_guard_command()),
         [command, args @ ..] if command == "business-preflight" => {
             policy_exit(business_preflight_command(args))
