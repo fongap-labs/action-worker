@@ -61,8 +61,25 @@ test("only signed central gate statuses justify a cancellation", () => {
   assert.deepEqual(discover({ statuses: new Map([[OLD_HEAD, { statuses: "invalid" }]]) }), []);
 });
 
-test("each superseded head is returned once across merge parents", () => {
-  assert.deepEqual(
+test("a status from another repository or a malformed run URL is ignored", () => {
+  for (const url of [
+    "https://github.com/fongap-labs/other/actions/runs/42",
+    "https://github.com/fongap-labs/action-worker/actions/runs/not-a-number",
+    "",
+  ]) {
+    assert.deepEqual(
+      discover({
+        statuses: new Map([
+          [OLD_HEAD, { statuses: [{ ...centralStatus(), target_url: url }] }],
+        ]),
+      }),
+      [],
+      url
+    );
+  }
+});
+
+test("each superseded head is returned once across merge parents", () => {  assert.deepEqual(
     discover({
       parents: [BASE_PARENT, OLD_HEAD, OLD_HEAD],
       comparisons: new Map([
