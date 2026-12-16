@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use crate::branch_ci::{assert_dev_ci_dispatch_source, is_private_ci_completion_wake};
+use crate::branch_ci::is_private_ci_completion_wake;
 use crate::ci_evidence::{has_verified_ci_evidence, latest_ci_status, GateContract, VerifiedCiEvidenceOptions};
 use crate::failure_budget::{
     decide_ci_failure_retry, has_active_ci_evidence_reservation, has_stale_ci_evidence_failure,
@@ -38,7 +38,7 @@ pub fn parse_dispatch_args(args: &[String], branch_policy: &Value) -> PolicyResu
     let policy_path = &args[5];
     let target_branch = match args.get(6) {
         Some(branch) => branch.clone(),
-        None => branch_names(branch_policy)?.stable,
+        None => branch_names(branch_policy)?.stable().to_string(),
     };
     if branch_names(branch_policy)?.role_of(&target_branch).is_none() {
         return Err(PolicyError::new(
@@ -174,18 +174,6 @@ pub fn run_dispatch_central_ci(
     } else {
         None
     };
-    if target_role == "development" {
-        let scope = expected_scope.as_ref().ok_or_else(|| {
-            PolicyError::new("Dev CI dispatch requires a current PR merge snapshot.", 75)
-        })?;
-        let security: Value = std::fs::read_to_string("policies/security.json")
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or(Value::Null);
-        let template = std::fs::read_to_string("templates/bridge/private-source-ci.yml")
-            .map_err(|_| PolicyError::new("Private CI bridge template is unavailable.", 65))?;
-        assert_dev_ci_dispatch_source(reader, scope, branch_policy, &security, &template)?;
-    }
     let workflow_paths = contract
         .trusted_workflows
         .get("ci_evidence")
@@ -279,21 +267,17 @@ pub fn run_dispatch_central_ci(
             inputs.repository, inputs.head_sha
         );
     } else {
-        let decision = if target_role == "development" {
-            CiFailureRetryDecision::Stop
-        } else {
-            decide_ci_failure_retry(
-                &current_status,
-                reader,
-                control_repository,
-                &inputs.repository,
-                &inputs.head_sha,
-                now_ms,
-                contract,
-                branch_policy,
-                authority,
-            )?
-        };
+        let decision = decide_ci_failure_retry(
+            &current_status,
+            reader,
+            control_repository,
+            &inputs.repository,
+            &inputs.head_sha,
+            now_ms,
+            contract,
+            branch_policy,
+            authority,
+        )?;
         if decision != CiFailureRetryDecision::Retry
             && current_status_has_failure(
                 &current_status,
@@ -313,6 +297,8 @@ pub fn run_dispatch_central_ci(
         }
     }
     if target_role != "stable" {
+        // Non-stable managed branches must keep their exact PR snapshot until
+        // the dispatch reservation is recorded.
         let fresh = crate::ci_scope::read_current_pr_ci_scope(
             reader,
             &inputs.repository,
@@ -330,7 +316,7 @@ pub fn run_dispatch_central_ci(
         };
         if !same {
             return Err(PolicyError::new(
-                "Dev CI dispatch scope changed before reservation.",
+                "Managed branch CI dispatch scope changed before reservation.",
                 75,
             ));
         }

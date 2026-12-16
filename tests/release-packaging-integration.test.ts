@@ -17,6 +17,21 @@ type IntegrationJob = {
   steps?: Array<{ name?: string; env?: Record<string, string>; run?: string }>;
 };
 
+test("packaging concurrency isolates main commits and cancels only superseded PR revisions", async () => {
+  const workflowText = await readFile(".github/workflows/packaging-native-integration.yml", "utf8");
+  const workflow = parse(workflowText) as {
+    concurrency?: { group?: string; "cancel-in-progress"?: unknown };
+  };
+  assert.match(
+    workflow.concurrency?.group ?? "",
+    /packaging-native-integration-\$\{\{ github\.event_name == 'pull_request' && format\('pr-\{0\}', github\.event\.pull_request\.number\) \|\| github\.sha \}\}/
+  );
+  assert.equal(
+    workflow.concurrency?.["cancel-in-progress"],
+    "${{ github.event_name == 'pull_request' }}"
+  );
+});
+
 test("native packaging integration covers every declared format and Linux/Windows architecture", async () => {
   const [contractText, workflowText, integrationScript] = await Promise.all([
     readFile("contracts/release-build.json", "utf8"),

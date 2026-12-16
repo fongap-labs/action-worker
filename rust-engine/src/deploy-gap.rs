@@ -276,7 +276,8 @@ pub fn run(args: &[String]) -> PolicyResult<()> {
     };
     let stable = branch_names(&branch_policy)
         .map_err(|error| error)?
-        .stable;
+        .stable()
+        .to_string();
     let client = GithubClient::from_env(token);
     let files = list_pull_request_files(&client, target, number)
         .map_err(|error| PolicyError::new(error, 65))?;

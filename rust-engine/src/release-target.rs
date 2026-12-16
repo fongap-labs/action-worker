@@ -33,7 +33,9 @@ pub fn release_target_from_artifact(
         })?;
     let release_key = manifest.get("release_key").and_then(Value::as_str).unwrap_or("");
     let version = manifest.get("version").and_then(Value::as_str).unwrap_or("");
-    let stable = crate::policy::branch_names(branch_policy)?.stable;
+    let stable = crate::policy::branch_names(branch_policy)?
+        .stable()
+        .to_string();
     let branch = request
         .get("source_branch")
         .and_then(Value::as_str)
@@ -130,7 +132,9 @@ pub fn assert_stable_publication(
     repository: &str,
     metadata: &Value,
 ) -> PolicyResult<()> {
-    let stable = crate::policy::branch_names(branch_policy)?.stable;
+    let stable = crate::policy::branch_names(branch_policy)?
+        .stable()
+        .to_string();
     if metadata.get("default_branch").and_then(Value::as_str) != Some(stable.as_str()) {
         return Err(PolicyError::new(
             format!("::error::{repository} must use the stable branch as its default branch."),

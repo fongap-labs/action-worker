@@ -124,10 +124,10 @@ pub fn resolve_ingress(
         })?;
         let request = parse_release_build_request(&payload, branch_policy)?;
         let names = branch_names(branch_policy)?;
-        assert_stable_publication_branch(branch_policy, &names.stable)?;
+        assert_stable_publication_branch(branch_policy, names.stable())?;
         assert_branch_release_version(
             branch_policy,
-            &names.stable,
+            names.stable(),
             &request.requested_version,
             request.requested_version.contains("-beta."),
         )?;
@@ -150,7 +150,7 @@ pub fn resolve_ingress(
         let branch = std::env::var("RELEASE_SOURCE_BRANCH")
             .ok()
             .filter(|value| !value.is_empty())
-            .unwrap_or(names.stable);
+            .unwrap_or_else(|| names.stable().to_string());
         return resolve_manual_release_build(
             &std::env::var("RELEASE_SOURCE_REPOSITORY").unwrap_or_default(),
             &std::env::var("RELEASE_REQUESTED_VERSION").unwrap_or_default(),

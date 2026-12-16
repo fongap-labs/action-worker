@@ -200,7 +200,7 @@ pub fn assert_no_open_main_write_incidents(
         reader,
         issue_client,
         repository,
-        &branch_names(branch_policy)?.stable,
+        branch_names(branch_policy)?.stable(),
         branch_policy,
     )
 }

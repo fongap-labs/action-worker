@@ -57,7 +57,7 @@ pub fn validate_task_source(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if default_branch != names.stable {
+    if default_branch != names.stable() {
         return Err(PolicyError::new(
             "::error::Task source default branch does not match the locked target.",
             65,

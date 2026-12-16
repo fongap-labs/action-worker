@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import {
-  branchRoles,
+  branchRolesFor,
   branchRoleOf,
   branchNameForRole,
+  readBranchPolicy,
   type BranchRole,
 } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
@@ -20,7 +21,7 @@ export type WorkflowTrustRole = (typeof workflowTrustRoles)[number];
 
 export type GateContract = {
   schema_version: 1;
-  branch_status_contexts: Record<BranchRole, Record<GateRole, string>>;
+  branch_status_contexts: Record<string, Record<GateRole, string>>;
   trusted_workflows: Record<WorkflowTrustRole, readonly string[]>;
   advisory: { merge_blocked_label: string };
 };
@@ -59,7 +60,7 @@ function nonemptyString(value: unknown, field: string): string {
   return value;
 }
 
-export function parseGateContract(raw: unknown): GateContract {
+export function parseGateContract(raw: unknown, policy: unknown = readBranchPolicy()): GateContract {
   const root = object(raw, "root");
   exactKeys(
     root,
@@ -76,9 +77,10 @@ export function parseGateContract(raw: unknown): GateContract {
   }
 
   const declaredContexts = object(root.branch_status_contexts, "branch_status_contexts");
-  exactKeys(declaredContexts, branchRoles, "branch_status_contexts");
-  const branchContexts = {} as Record<BranchRole, Record<GateRole, string>>;
-  for (const role of branchRoles) {
+  const roles = branchRolesFor(policy);
+  exactKeys(declaredContexts, roles, "branch_status_contexts");
+  const branchContexts: Record<string, Record<GateRole, string>> = {};
+  for (const role of roles) {
     const contexts = object(declaredContexts[role], `branch_status_contexts.${role}`);
     exactKeys(contexts, gateRoles, `branch_status_contexts.${role}`);
     const mapped = {} as Record<GateRole, string>;
@@ -139,7 +141,7 @@ export function parseGateContract(raw: unknown): GateContract {
 
 // The caller must use its trusted checkout of the control repository.
 // Never fetch a policy from a target PR branch or discover trusted publishers from a PR payload.
-export function loadGateContract(): GateContract {
+export function loadGateContract(policy?: unknown): GateContract {
   let parsed: unknown;
   try {
     parsed = JSON.parse(
@@ -148,29 +150,34 @@ export function loadGateContract(): GateContract {
   } catch {
     throw new CliError("Gate contract is unavailable or malformed.", 65);
   }
-  return parseGateContract(parsed);
+  return parseGateContract(parsed, policy);
 }
 
 export function gateContextsForBranch(
   contract: GateContract,
-  branch: string
+  branch: string,
+  policy?: unknown
 ): Record<GateRole, string> {
-  const role = branchRoleOf(branch);
-  if (!role) throw new CliError("Invalid gate target branch.", 65);
-  return contract.branch_status_contexts[role];
+  const role = branchRoleOf(branch, policy);
+  const contexts = role === undefined ? undefined : contract.branch_status_contexts[role];
+  if (!contexts) throw new CliError("Invalid gate target branch.", 65);
+  return contexts;
 }
 
 export function gateContextsForRole(
   contract: GateContract,
   role: BranchRole
 ): Record<GateRole, string> {
-  return contract.branch_status_contexts[role];
+  const contexts = contract.branch_status_contexts[role];
+  if (!contexts) throw new CliError("Invalid gate target branch.", 65);
+  return contexts;
 }
 
 export function requiredGateContexts(
   contract: GateContract,
-  branch = branchNameForRole("stable")
+  branch = branchNameForRole("stable"),
+  policy?: unknown
 ): readonly string[] {
-  const contexts = gateContextsForBranch(contract, branch);
+  const contexts = gateContextsForBranch(contract, branch, policy);
   return gateRoles.map((role) => contexts[role]);
 }

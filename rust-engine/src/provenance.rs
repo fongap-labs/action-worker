@@ -103,7 +103,7 @@ pub fn resolve_managed_branch_merge(
 ) -> PolicyResult<MergeAttribution> {
     let names = branch_names(branch_policy)?;
     if !crate::is_repository_name(repository)
-        || !matches!(names.role_of(target_branch), Some("stable" | "development"))
+        || names.role_of(target_branch) != Some("stable")
         || !crate::is_full_sha(write_sha)
         || commit.get("sha").and_then(Value::as_str) != Some(write_sha)
     {
@@ -179,7 +179,7 @@ pub fn resolve_managed_branch_merge(
         .map(|head| text(head, "ref"))
         .unwrap_or("");
     let source_role = names.role_of(source);
-    let managed_source = if matches!(source_role, Some("stable" | "development")) {
+    let managed_source = if matches!(source_role, Some("stable")) {
         Some(source.to_string())
     } else {
         staged_transfer_source(source, branch_policy)

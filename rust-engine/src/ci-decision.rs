@@ -93,7 +93,7 @@ pub fn is_trusted_intake_ci_handoff(
         reader,
         &format!("repos/{control_repository}/actions/runs/{run_id}"),
     )?;
-    let stable = branch_names(branch_policy)?.stable;
+    let stable = branch_names(branch_policy)?.stable().to_string();
     if !run.is_object()
         || run
             .get("repository")
@@ -147,7 +147,7 @@ pub fn wait_for_signed_intake_completion(
     ) else {
         return Ok(false);
     };
-    let stable = branch_names(branch_policy)?.stable;
+    let stable = branch_names(branch_policy)?.stable().to_string();
     for check in 0..max_checks {
         let run = read(
             reader,

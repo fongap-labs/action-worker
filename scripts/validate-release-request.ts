@@ -2,7 +2,8 @@ import {
   assertBranchReleaseVersion,
   branchNameForRole,
   branchRoleOf,
-  branchRoles,
+  isReleaseRole,
+  managedBranchNames,
 } from "./branch-publication-policy.ts";
 import { isJsonRecord } from "./github-api.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
@@ -75,7 +76,7 @@ export function validateRelease(
     ) ||
     (request.source_branch !== undefined &&
       (typeof request.source_branch !== "string" ||
-        !["stable", "beta"].includes(branchRoleOf(request.source_branch) ?? ""))) ||
+        !isReleaseRole(branchRoleOf(request.source_branch) ?? ""))) ||
     request.schema_version !== "2" ||
     typeof request.request_id !== "string" ||
     !requestPattern.test(request.request_id) ||
@@ -97,17 +98,17 @@ export function validateRelease(
   const artifactName = String(request.artifact_name);
   const branch = request.source_branch ?? branchNameForRole("stable");
   const role = branchRoleOf(branch);
-  if (role !== "stable" && role !== "beta") {
-    throw new CliError("Release source must be the stable or beta branch.", 65);
+  if (role === undefined || !isReleaseRole(role)) {
+    throw new CliError("Release source must use a declared release channel role.", 65);
   }
   const isBeta = role === "beta";
   const betaPrefix = `${branch}-beta-`;
   if (
     (isBeta && !artifactName.startsWith(betaPrefix)) ||
     (!isBeta &&
-      branchRoles
-        .filter((branchRole) => branchRole !== "stable")
-        .some((branchRole) => artifactName.startsWith(`${branchNameForRole(branchRole)}-beta-`)))
+      managedBranchNames()
+        .filter((managed) => managed !== branchNameForRole("stable"))
+        .some((managed) => artifactName.startsWith(`${managed}-beta-`)))
   ) {
     throw new CliError("Release artifact namespace does not match the source branch.", 65);
   }

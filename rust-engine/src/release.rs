@@ -59,7 +59,7 @@ pub fn validate_release_provenance(
     branch_policy: &Value,
 ) -> PolicyResult<()> {
     let names = branch_names(branch_policy)?;
-    let stable = names.stable.as_str();
+    let stable = names.stable();
     let invalid = || PolicyError::new("release provenance does not match the dispatch request.", 66);
     let (request_object, provenance_object) = match (request.as_object(), provenance.as_object()) {
         (Some(request), Some(provenance)) => (request, provenance),
@@ -158,7 +158,7 @@ pub fn validate_release(
     let branch = object
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or(&names.stable)
+        .unwrap_or_else(|| names.stable())
         .to_string();
     let role = names.role_of(&branch);
     if role != Some("stable") && role != Some("beta") {
@@ -172,7 +172,7 @@ pub fn validate_release(
     let reserved_prefix = names
         .all()
         .iter()
-        .filter(|name| **name != names.stable)
+        .filter(|name| **name != names.stable())
         .any(|name| artifact_name.starts_with(&format!("{name}-beta-")));
     if (is_beta && !artifact_name.starts_with(&beta_prefix)) || (!is_beta && reserved_prefix) {
         return Err(PolicyError::new(
@@ -335,7 +335,7 @@ pub fn parse_release_build_request(
     let branch = object
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or(&names.stable)
+        .unwrap_or_else(|| names.stable())
         .to_string();
     let role = names.role_of(&branch);
     if !exact_keys(
@@ -368,7 +368,9 @@ pub fn parse_release_build_request(
         || !crate::is_repository_name(source_repository)
         || !crate::is_full_sha(source_sha)
         || !version_pattern.is_match(requested_version.strip_prefix('v').unwrap_or(requested_version))
-        || source_branch_value.is_some_and(|v| v.as_str().is_none() || role.is_none())
+        || source_branch_value.is_some_and(|v| {
+            v.as_str().is_none() || role.is_none_or(|name| !matches!(name, "stable" | "beta"))
+        })
         || product.is_some_and(|v| {
             v.as_str().is_none_or(|name| !crate::policy::is_product_name(name))
         })

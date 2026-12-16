@@ -8,8 +8,7 @@
   },
   "branch_roles": {
     "stable": "main",
-    "beta": "next",
-    "legacy_prefix": "legacy/"
+    "beta": "next"
   },
   "merge_queue": {
     "parameters": {

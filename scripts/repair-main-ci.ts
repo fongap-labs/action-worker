@@ -139,7 +139,7 @@ export async function verifiedRepairPostMergeDigest(
   );
   const ciStatus = latestCiStatus(
     mainStatuses,
-    contract.branch_status_contexts.stable.ci_evidence
+    contract.branch_status_contexts.stable!.ci_evidence
   );
   let mainCiProof: string | null = null;
   if (ciStatus) {

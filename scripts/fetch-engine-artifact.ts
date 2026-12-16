@@ -5,7 +5,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
-type Artifact = { id: number; name: string; archive_download_url: string };
+export type Artifact = {
+  id: number;
+  name: string;
+  archive_download_url: string;
+  workflow_run?: { id?: number; head_sha?: string };
+};
 export type EngineDistribution = {
   schema_version: 1;
   name: string;
@@ -13,6 +18,9 @@ export type EngineDistribution = {
   distribution_run_id: number;
   source_repository: string;
   source_workflow: string;
+  source_sha: string;
+  contract_schema_version: number;
+  contract_sha256: string;
   artifact_prefix: string;
 };
 
@@ -34,6 +42,12 @@ export function parseDistributionPolicy(value: unknown): EngineDistribution {
     !/^fongap-labs\/[A-Za-z0-9_.-]+$/.test(policy.source_repository as string) ||
     !isText(policy.source_workflow) ||
     !/^[a-z][a-z0-9-]*\.ya?ml$/.test(policy.source_workflow as string) ||
+    !isText(policy.source_sha) ||
+    !/^[0-9a-f]{40}$/.test(policy.source_sha as string) ||
+    !Number.isSafeInteger(policy.contract_schema_version) ||
+    (policy.contract_schema_version as number) < 1 ||
+    !isText(policy.contract_sha256) ||
+    !/^[0-9a-f]{64}$/.test(policy.contract_sha256 as string) ||
     !isText(policy.artifact_prefix) ||
     !/^[a-z][a-z0-9-]*-$/.test(policy.artifact_prefix as string)
   ) {
@@ -55,6 +69,24 @@ export function selectArtifact(
   return matches[0]!;
 }
 
+/** The artifact inventory carries the producing run identity, so the pinned
+ * source SHA is verified without an additional API request. */
+export function verifyArtifactSource(
+  artifact: Artifact,
+  runId: number,
+  policy: EngineDistribution
+): void {
+  const run = artifact.workflow_run;
+  if (
+    typeof run !== "object" ||
+    run === null ||
+    run.id !== runId ||
+    run.head_sha !== policy.source_sha
+  ) {
+    throw new CliError("Engine artifact does not originate from the pinned source run.", 65);
+  }
+}
+
 export function selectEngineBinary(files: readonly string[], name: string): string | undefined {
   // Windows release artifacts carry the executable suffix, including when they are
   // downloaded on another platform for cross-platform packaging.
@@ -64,7 +96,8 @@ export function selectEngineBinary(files: readonly string[], name: string): stri
 export function verifyDigest(
   bytes: Uint8Array,
   manifest: unknown,
-  policy: EngineDistribution
+  policy: EngineDistribution,
+  expected: { target: string; binary: string } = { target: "", binary: "" }
 ): void {
   if (typeof manifest !== "object" || manifest === null) {
     throw new CliError("Engine artifact manifest is invalid.", 65);
@@ -73,6 +106,8 @@ export function verifyDigest(
   if (
     value.name !== policy.name ||
     value.version !== policy.version ||
+    (expected.target !== "" && value.target !== expected.target) ||
+    (expected.binary !== "" && value.binary !== expected.binary) ||
     typeof value.sha256 !== "string" ||
     !/^[0-9a-f]{64}$/.test(value.sha256) ||
     value.bytes !== bytes.length
@@ -169,6 +204,7 @@ function main(): void {
     target,
     policy.artifact_prefix
   );
+  verifyArtifactSource(artifact, runId, policy);
   if (typeof artifact.archive_download_url !== "string" || !artifact.archive_download_url) {
     throw new CliError("Artifact download source is invalid.", 65);
   }
@@ -216,7 +252,8 @@ function main(): void {
       "Manifest is not valid JSON.",
       65
     ),
-    policy
+    policy,
+    { target, binary: binaryName }
   );
   console.log(binary);
 }

@@ -166,6 +166,33 @@ test("beta receives an independent signed PR gate", async () => {
   assert.ok(disabled.some((rule) => rule.name === "Protect Beta Branch"));
 });
 
+test("managed rulesets resolve custom role branch names from policy", async () => {
+  const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as {
+    branch_roles: Record<string, string>;
+  };
+  const custom = {
+    ...value,
+    branch_roles: { ...value.branch_roles, stable: "trunk", beta: "preview" },
+  };
+  const rulesets = managedRepositoryRulesets(
+    custom,
+    "fongap-labs/delta",
+    "fongap-labs/action-worker",
+    false,
+    { "fongap-labs/delta": ["pr"] }
+  );
+  const stable = rulesets.find((rule) => rule.name === "Protect Stable Branch");
+  const beta = rulesets.find((rule) => rule.name === "Protect Beta Branch");
+  assert.ok(stable);
+  assert.ok(beta);
+  assert.deepEqual((stable.conditions.ref_name as { include: string[] }).include, [
+    "refs/heads/trunk",
+  ]);
+  assert.deepEqual((beta.conditions.ref_name as { include: string[] }).include, [
+    "refs/heads/preview",
+  ]);
+});
+
 test("control repository keeps its original merge gate without a second approval channel", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
   const rulesets = rulesetPayloads(value);

@@ -1,10 +1,6 @@
 import { mergeGroupCiScopeDescription, prCiScopeDescription } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
-import {
-  branchNameForRole,
-  branchRoleOf,
-  branchRoles,
-} from "./branch-publication-policy.ts";
+import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 import {
   gateContextsForBranch,
   gateContextsForRole,
@@ -23,13 +19,14 @@ export function resolveCiSuccessDescription(
   env: NodeJS.ProcessEnv
 ): string {
   const contract = loadGateContract();
-  const ciContexts = branchRoles.map(
+  const roles = Object.keys(contract.branch_status_contexts);
+  const ciContexts = roles.map(
     (role) => gateContextsForRole(contract, role).ci_evidence
   );
   const number = env.AW_CI_SCOPE_PR_NUMBER;
   const queueRef = env.AW_CI_SCOPE_MERGE_GROUP_REF ?? "";
   // A queue commit's merge gate is bound to the same queue scope as its CI Evidence.
-  const gates = branchRoles.map((role) => gateContextsForRole(contract, role).merge_validation);
+  const gates = roles.map((role) => gateContextsForRole(contract, role).merge_validation);
   if (!ciContexts.includes(context) && !(queueRef && gates.includes(context))) {
     return description;
   }
@@ -98,10 +95,11 @@ async function main(): Promise<void> {
   const targetBranch =
     process.env.AW_CI_SCOPE_BRANCH ?? process.env.TARGET_BRANCH ?? branchNameForRole("stable");
   const targetContexts = gateContextsForBranch(contract, targetBranch);
+  const contractRoles = Object.keys(contract.branch_status_contexts);
   const requestedRole = gateRoles.find(
     (role) =>
       context === role ||
-      branchRoles.some((branchRole) => gateContextsForRole(contract, branchRole)[role] === context)
+      contractRoles.some((branchRole) => gateContextsForRole(contract, branchRole)[role] === context)
   );
   const resolvedContext = requestedRole ? targetContexts[requestedRole] : context;
   const apiToken = requireToken("status");

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { formalTagProtection, readBetaReleasePolicy } from "./beta-release-authorization.ts";
 import {
   branchNameForRole,
-  branchRoles,
+  branchRolesFor,
   mergeQueueRule,
   type BranchRole,
 } from "./branch-publication-policy.ts";
@@ -90,7 +90,7 @@ export function rulesetPayloads(value: unknown): RulesetPayload[] {
       throw new CliError(`ruleset policy contains duplicate name: ${item.name}`, 2);
     }
     names.add(item.name);
-    const branchRole = branchRoles.find((role) => item.branch_role === role);
+    const branchRole = branchRolesFor(value).find((role) => item.branch_role === role);
     if (item.branch_role !== undefined && !branchRole) {
       throw new CliError("ruleset policy contains an unknown branch role", 2);
     }
@@ -136,12 +136,14 @@ function withNativeMergeQueue(
 
 function withBranchMergeGate(
   template: RulesetPayload,
-  branch: BranchRole,
-  integrationId?: number
+  role: BranchRole,
+  integrationId?: number,
+  policy?: unknown
 ): RulesetPayload {
   const context = gateContextsForBranch(
-    loadGateContract(),
-    branchNameForRole(branch)
+    loadGateContract(policy),
+    branchNameForRole(role, policy),
+    policy
   ).merge_validation;
   return {
     ...template,
@@ -175,7 +177,8 @@ function withBranchMergeGate(
 export function rulesetsForRepository(
   rulesets: readonly RulesetPayload[],
   repository: string,
-  controlRepository: string
+  controlRepository: string,
+  policy?: unknown
 ): RulesetPayload[] {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(controlRepository)) {
     throw new CliError("Trusted control repository is required for ruleset scoping.", 2);
@@ -185,10 +188,8 @@ export function rulesetsForRepository(
       ? withBranchMergeGate(
           ruleset,
           ruleset.branch_role,
-          repository === controlRepository &&
-            (ruleset.branch_role === "stable" || ruleset.branch_role === "beta")
-            ? 15368
-            : undefined
+          repository === controlRepository ? 15368 : undefined,
+          policy
         )
       : ruleset
   );
@@ -212,7 +213,7 @@ export function managedRepositoryRulesets(
   }
   const names = new Set(rulesets.map((rule) => rule.name));
   const refs = new Set(
-    branchRoles.map((role) => `refs/heads/${branchNameForRole(role, policy)}`)
+    branchRolesFor(policy).map((role) => `refs/heads/${branchNameForRole(role, policy)}`)
   );
   for (const reserved of policy.reserved_branch_rulesets) {
     if (
@@ -246,10 +247,10 @@ export function managedRepositoryRulesets(
   const branchQueue = (role: BranchRole | undefined) =>
     repository === controlRepository
       ? undefined
-      : role === "stable" || role === "beta"
-        ? mergeQueueRule(policy, repository, branchNameForRole(role, policy), repositoryPolicy)
-        : undefined;
-  return rulesetsForRepository(rulesets, repository, controlRepository).map((rule) => {
+      : role === undefined
+        ? undefined
+        : mergeQueueRule(policy, repository, branchNameForRole(role, policy), repositoryPolicy);
+  return rulesetsForRepository(rulesets, repository, controlRepository, policy).map((rule) => {
     const queued = branchQueue(rule.branch_role);
     return queued ? withNativeMergeQueue(rule, queued) : rule;
   });
@@ -403,7 +404,7 @@ export async function applyRulesets(
   }
   const obsoleteNames = obsoleteRulesets;
   const managedRefs = new Set(
-    branchRoles.map((role) => `refs/heads/${branchNameForRole(role)}`)
+    branchRolesFor().map((role) => `refs/heads/${branchNameForRole(role)}`)
   );
   for (const name of obsoleteNames) {
     if (rulesets.some((rule) => rule.name === name)) {

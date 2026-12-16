@@ -8,28 +8,58 @@ export function readBranchPolicy(): unknown {
   return JSON.parse(readFileSync(new URL("../policies/rulesets.json", import.meta.url), "utf8"));
 }
 
-export const branchRoles = ["stable", "beta"] as const;
-export type BranchRole = (typeof branchRoles)[number];
+/** Release channel roles are semantic; branch names never select a channel. */
+export const releaseRoles = ["stable", "beta"] as const;
+export type BranchRole = string;
 
 function branchNames(policy: unknown = readBranchPolicy()): Record<BranchRole, string> {
   const source =
     isJsonRecord(policy) && Object.hasOwn(policy, "branch_roles") ? policy : readBranchPolicy();
-  const roles = isJsonRecord(source) && isJsonRecord(source.branch_roles) ? source.branch_roles : {};
-  const names = {
-    stable: getJsonString(roles, "stable"),
-    beta: getJsonString(roles, "beta"),
-  };
-  if (
-    Object.values(names).some((name) => !/^[A-Za-z0-9._-]+$/.test(name)) ||
-    new Set(Object.values(names)).size !== Object.values(names).length
-  ) {
+  if (!isJsonRecord(source) || !isJsonRecord(source.branch_roles)) {
+    throw new CliError("Managed branch role policy is invalid.", 65);
+  }
+  const entries = Object.entries(source.branch_roles);
+  const names: Record<BranchRole, string> = {};
+  const seen = new Set<string>();
+  for (const [role, value] of entries) {
+    // Older policy documents carry this frozen-prefix declaration beside roles.
+    if (role === "legacy_prefix") {
+      if (typeof value === "string" && /^[A-Za-z0-9._-]+\/$/.test(value)) continue;
+      throw new CliError("Managed branch role policy is invalid.", 65);
+    }
+    if (
+      !/^[a-z][a-z0-9_]*$/.test(role) ||
+      typeof value !== "string" ||
+      !/^[A-Za-z0-9._-]+$/.test(value) ||
+      seen.has(value)
+    ) {
+      throw new CliError("Managed branch role policy is invalid.", 65);
+    }
+    seen.add(value);
+    names[role] = value;
+  }
+  if (Object.keys(names).length === 0 || !Object.hasOwn(names, "stable")) {
     throw new CliError("Managed branch role policy is invalid.", 65);
   }
   return names;
 }
 
-export function branchNameForRole(role: BranchRole, policy: unknown = readBranchPolicy()): string {
-  return branchNames(policy)[role];
+export function branchRolesFor(policy: unknown = readBranchPolicy()): string[] {
+  return Object.keys(branchNames(policy));
+}
+
+export const branchRoles: readonly string[] = branchRolesFor();
+
+export function isReleaseRole(role: string): boolean {
+  return (releaseRoles as readonly string[]).includes(role);
+}
+
+export function branchNameForRole(role: string, policy: unknown = readBranchPolicy()): string {
+  const names = branchNames(policy);
+  if (!Object.hasOwn(names, role)) {
+    throw new CliError("Managed branch role policy is invalid.", 65);
+  }
+  return names[role]!;
 }
 
 /**
@@ -58,13 +88,11 @@ export async function resolveOrdinaryTargetBranch(
 }
 
 export function branchRoleOf(branch: string, policy: unknown = readBranchPolicy()): BranchRole | undefined {
-  return (Object.entries(branchNames(policy)) as [BranchRole, string][]).find(
-    ([, name]) => name === branch
-  )?.[0];
+  return Object.entries(branchNames(policy)).find(([, name]) => name === branch)?.[0];
 }
 
 export function managedBranchNames(policy: unknown = readBranchPolicy()): string[] {
-  return branchRoles.map((role) => branchNameForRole(role, policy));
+  return Object.values(branchNames(policy));
 }
 
 export function isManagedBranch(branch: string, policy: unknown = readBranchPolicy()): boolean {
@@ -124,7 +152,7 @@ export function mergeQueueRule(
     throw new CliError("Merge queue policy requires single-PR squash and bounded checks.", 65);
   }
   if (!branchRoleOf(branch, policy)) return undefined;
-  // Stable and Beta pull requests enter a queue only by an explicit repository grant.
+  // Managed branch pull requests enter a queue only by an explicit repository grant.
   return hasRepositoryCapability(repository, grants, "merge-queue")
     ? { type: "merge_queue", parameters }
     : undefined;
@@ -135,26 +163,29 @@ export async function assertOrdinaryTarget(
   repository: string,
   targetBranch: string,
   policy: unknown,
-  authorizationPolicy?: unknown
+  _authorizationPolicy?: unknown
 ): Promise<void> {
   const role = branchRoleOf(targetBranch, policy);
-  if (role === "beta") {
-    const metadata = await get(`repos/${repository}`);
-    const beta = await getGithubJsonIfExists(`repos/${repository}/branches/${targetBranch}`, get);
-    if (
-      !isJsonRecord(metadata) ||
-      metadata.full_name !== repository ||
-      metadata.private !== false ||
-      !isJsonRecord(beta) ||
-      beta.name !== targetBranch ||
-      !/^[a-f0-9]{40}$/.test(getJsonString(beta.commit, "sha"))
-    ) {
-      throw new CliError("Beta CI requires an existing public beta branch.", 75);
-    }
-    return;
-  }
-  if (role !== "stable") {
+  if (role === undefined) {
     throw new CliError("Ordinary PR target branch is invalid.", 65);
+  }
+  if (role === "stable") return;
+  const metadata = await get(`repos/${repository}`);
+  const branch = await getGithubJsonIfExists(`repos/${repository}/branches/${targetBranch}`, get);
+  const valid =
+    isJsonRecord(metadata) &&
+    metadata.full_name === repository &&
+    (role !== "beta" || metadata.private === false) &&
+    isJsonRecord(branch) &&
+    branch.name === targetBranch &&
+    /^[a-f0-9]{40}$/.test(getJsonString(branch.commit, "sha"));
+  if (!valid) {
+    throw new CliError(
+      role === "beta"
+        ? "Beta CI requires an existing public beta branch."
+        : "Managed branch CI requires an existing declared branch.",
+      75
+    );
   }
 }
 
@@ -168,7 +199,7 @@ export function assertBranchReleaseVersion(
 ): void {
   const normalized = version.replace(/^v/, "");
   const role = branchRoleOf(branch);
-  if ((role === "stable" || role === "beta") &&
+  if (role !== undefined && isReleaseRole(role) &&
       (isPrerelease ? betaVersion : stableVersion).test(normalized)) return;
   throw new CliError(
     "Release version or channel does not match the requested publication.",
@@ -177,24 +208,28 @@ export function assertBranchReleaseVersion(
 }
 
 /** Validate configured route bounds without limiting SemVer numeric field sizes. */
+/**
+ * Route bounds are supplied by the organization per release channel. A
+ * repository without routes may publish from stable only; every other managed
+ * role needs an explicit range. Channel ranges never overlap.
+ */
 export function assertReleaseRouteVersion(
   repository: string,
   branch: string,
   version: string,
   policy: unknown = readBranchPolicy()
 ): void {
+  const invalid = () => new CliError("Release route version bounds are not configured or are invalid.", 65);
+  const names = branchNames(policy);
+  const role = branchRoleOf(branch, policy);
+  if (!role) throw new CliError("Release route branch is not managed.", 65);
   const routes = isJsonRecord(policy) && isJsonRecord(policy.release_routes)
     ? policy.release_routes[repository] : undefined;
-  if (routes === undefined && repository !== "fongap-labs/delta") {
-    if (isJsonRecord(policy) && isJsonRecord(policy.release_routes) &&
-        branch === branchNames(policy).beta) {
-      throw new CliError("This repository has no configured next release route.", 65);
-    }
-    return;
+  if (routes === undefined) {
+    if (role === "stable") return;
+    throw new CliError("This repository has no configured release route for the branch role.", 65);
   }
-  const invalid = () => new CliError("Release route version bounds are not configured or are invalid.", 65);
   if (!isJsonRecord(routes)) throw invalid();
-  const names = branchNames(policy);
   const parse = (value: string): bigint[] => {
     if (!stableVersion.test(value)) throw invalid();
     return value.split(".").map((part) => BigInt(part));
@@ -207,18 +242,28 @@ export function assertReleaseRouteVersion(
     }
     return 0;
   };
-  const bounds = (name: string) => {
-    const range = routes[name];
-    if (!isJsonRecord(range) || Object.keys(range).length !== 2) throw invalid();
-    const min = parse(getJsonString(range, "min_inclusive"));
-    const max = parse(getJsonString(range, "max_exclusive"));
+  // Role keys are authoritative. Branch-name keys are only a temporary
+  // compatibility path for the previously distributed engine.
+  const bounds = (candidateRole: string) => {
+    const configured = routes[candidateRole] ??
+      (names[candidateRole] === undefined ? undefined : routes[names[candidateRole]!]);
+    if (!isJsonRecord(configured) || Object.keys(configured).length !== 2) throw invalid();
+    const min = parse(getJsonString(configured, "min_inclusive"));
+    const max = parse(getJsonString(configured, "max_exclusive"));
     if (compare(min, max) >= 0) throw invalid();
     return { min, max };
   };
-  const stable = bounds(names.stable);
-  const next = bounds(names.beta);
-  if (compare(stable.max, next.min) > 0 && compare(next.max, stable.min) > 0) throw invalid();
-  const range = branch === names.stable ? stable : branch === names.beta ? next : undefined;
+  const releaseRoleNames = Object.keys(names).filter(isReleaseRole);
+  const ranges = releaseRoleNames.map((name) => [name, bounds(name)] as const);
+  for (const [index, [, left]] of ranges.entries()) {
+    for (const [, right] of ranges.slice(index + 1)) {
+      if (compare(left.max, right.min) > 0 && compare(right.max, left.min) > 0) throw invalid();
+    }
+  }
+  if (!isReleaseRole(role)) {
+    throw new CliError("Release route requires a declared release channel role.", 65);
+  }
+  const range = ranges.find(([name]) => name === role)?.[1];
   if (!range) throw invalid();
   const current = parse(version.replace(/^v/, "").split("-beta.")[0] ?? "");
   if (compare(current, range.min) < 0 || compare(current, range.max) >= 0) {

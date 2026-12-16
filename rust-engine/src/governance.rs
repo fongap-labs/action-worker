@@ -47,7 +47,7 @@ pub fn verify_next_governance(
     authority: &StatusAuthority,
     wait: &mut dyn FnMut(u64),
 ) -> PolicyResult<String> {
-    let beta = branch_names(branch_policy)?.beta;
+    let beta = branch_names(branch_policy)?.beta().to_string();
     let scope = read_current_pr_ci_scope(
         reader,
         &inputs.repository,

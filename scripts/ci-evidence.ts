@@ -12,7 +12,11 @@ import {
   type JsonRecord,
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
-import { branchNameForRole, branchRoleOf, branchRoles } from "./branch-publication-policy.ts";
+import {
+  branchNameForRole,
+  branchRoleOf,
+  managedBranchNames,
+} from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
@@ -47,11 +51,11 @@ export function controlRepositoryOf(): string {
 
 // Workflow provenance is configured by a trusted, versioned policy, never a target PR.
 const gateContract = loadGateContract();
-const stableCiEvidenceContext = gateContract.branch_status_contexts.stable.ci_evidence;
-const ciEvidenceContexts = branchRoles.map(
-  (role) => gateContract.branch_status_contexts[role].ci_evidence
+const stableCiEvidenceContext = gateContract.branch_status_contexts.stable!.ci_evidence;
+const ciEvidenceContexts = Object.values(gateContract.branch_status_contexts).map(
+  (contexts) => contexts.ci_evidence
 );
-const managedBranches = branchRoles.map((role) => branchNameForRole(role));
+const managedBranches = managedBranchNames();
 export const ciEvidenceWorkflowPaths = gateContract.trusted_workflows.ci_evidence;
 export const ciFailureWorkflowPaths = gateContract.trusted_workflows.ci_failure;
 export const prGateWorkflowPaths = gateContract.trusted_workflows.pr_governance;

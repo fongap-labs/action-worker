@@ -145,7 +145,7 @@ pub const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
 fn is_managed_branch(branch: &str, branch_policy: &Value) -> bool {
     branch_names(branch_policy)
-        .map(|names| matches!(names.role_of(branch), Some("stable" | "beta")))
+        .map(|names| names.role_of(branch).is_some())
         .unwrap_or(false)
 }
 

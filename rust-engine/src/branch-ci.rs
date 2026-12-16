@@ -7,9 +7,7 @@ use crate::ci_decision::{
 };
 use crate::ci_evidence::GateContract;
 use crate::github::GithubRead;
-use crate::policy::{
-    branch_names, has_repository_capability, PolicyError, PolicyResult,
-};
+use crate::policy::{branch_names, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,34 +98,6 @@ pub fn current_time_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub fn is_dev_enabled(
-    branch_policy: &Value,
-    repository: &str,
-    grants: &Value,
-) -> PolicyResult<bool> {
-    let mode = branch_policy.get("dev_merge_mode").and_then(Value::as_str);
-    if !matches!(mode, Some("automatic" | "closed"))
-        || branch_policy.get("dev_disabled_repositories").is_some()
-    {
-        return Err(PolicyError::new(
-            "Invalid development authorization policy.",
-            65,
-        ));
-    }
-    let is_managed = repository
-        .strip_prefix("fongap-labs/")
-        .is_some_and(|name| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-        });
-    if !is_managed {
-        return Ok(false);
-    }
-    Ok(mode == Some("automatic") && has_repository_capability(grants, repository, "dev"))
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn should_run_central_ci(
     reader: &dyn GithubRead,
@@ -169,40 +139,6 @@ pub fn should_run_central_ci(
         branch_policy,
         authority,
     )
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManagedBranchSnapshot {
-    pub branch: String,
-    pub sha: String,
-    pub tree: String,
-}
-
-fn branch_snapshot(value: &Value, branch: &str) -> PolicyResult<ManagedBranchSnapshot> {
-    let commit = value.get("commit").unwrap_or(&Value::Null);
-    let sha = text(commit, "sha");
-    let tree = commit
-        .get("commit")
-        .and_then(|details| details.get("tree"))
-        .and_then(|tree| tree.get("sha"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if !value.is_object()
-        || text(value, "name") != branch
-        || !commit.is_object()
-        || !is_sha(sha)
-        || !is_sha(tree)
-    {
-        return Err(PolicyError::new(
-            "Managed branch snapshot is invalid.",
-            75,
-        ));
-    }
-    Ok(ManagedBranchSnapshot {
-        branch: branch.to_string(),
-        sha: sha.to_string(),
-        tree: tree.to_string(),
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -261,7 +197,7 @@ pub fn resolve_branch_ci_ref_facts(
             75,
         ));
     }
-    if role == "stable" && text(&metadata, "default_branch") != names.stable {
+    if role == "stable" && text(&metadata, "default_branch") != names.stable() {
         return Err(PolicyError::new(
             "Formal CI requires the repository's stable default branch.",
             75,
@@ -358,45 +294,6 @@ pub fn is_private_ci_completion_wake(request_id: &str) -> bool {
     regex::Regex::new(r"^private-ci-completed-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*$")
         .expect("private completion request")
         .is_match(request_id)
-}
-
-pub fn assert_dev_ci_dispatch_source(
-    reader: &dyn GithubRead,
-    scope: &crate::ci_scope::PrCiScope,
-    branch_policy: &Value,
-    security_policy: &Value,
-    bridge_template: &str,
-) -> PolicyResult<()> {
-    let source = reader
-        .get(&format!("repos/{}", scope.repository))
-        .map_err(|error| PolicyError::new(error.message, 75))?;
-    if !source.is_object()
-        || !source.get("private").is_some_and(Value::is_boolean)
-        || source.get("full_name").and_then(Value::as_str) != Some(scope.repository.as_str())
-    {
-        return Err(PolicyError::new(
-            "Dev CI dispatch requires a verified repository with known visibility.",
-            75,
-        ));
-    }
-    if source.get("private").and_then(Value::as_bool) == Some(true)
-        && !crate::private_ci::has_admitted_private_dev_ci(
-            reader,
-            &scope.repository,
-            scope.pr_number,
-            &scope.base_sha,
-            &scope.head_sha,
-            branch_policy,
-            security_policy,
-            bridge_template,
-        )
-    {
-        return Err(PolicyError::new(
-            "Private dev CI dispatch requires an approved source-owned CI caller.",
-            75,
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

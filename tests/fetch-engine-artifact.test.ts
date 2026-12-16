@@ -7,6 +7,7 @@ import {
   runWithRetries,
   selectArtifact,
   selectEngineBinary,
+  verifyArtifactSource,
   verifyDigest,
 } from "../scripts/fetch-engine-artifact.ts";
 
@@ -17,6 +18,9 @@ const policyText = JSON.stringify({
   distribution_run_id: 49105426258,
   source_repository: "fongap-labs/action-worker",
   source_workflow: "packaging-native-integration.yml",
+  source_sha: "a".repeat(40),
+  contract_schema_version: 1,
+  contract_sha256: "b".repeat(64),
   artifact_prefix: "rust-engine-",
 });
 
@@ -36,6 +40,20 @@ test("distribution policy pins version and trusted source", () => {
   );
   assert.throws(
     () => parseDistributionPolicy({ ...JSON.parse(policyText), source_repository: "other/repo" }),
+    /invalid/
+  );
+  assert.throws(
+    () => parseDistributionPolicy({ ...JSON.parse(policyText), source_sha: "main" }),
+    /invalid/
+  );
+  const { source_sha: _sourceSha, ...withoutSource } = JSON.parse(policyText);
+  assert.throws(() => parseDistributionPolicy(withoutSource), /invalid/);
+  assert.throws(
+    () => parseDistributionPolicy({ ...JSON.parse(policyText), contract_sha256: "main" }),
+    /invalid/
+  );
+  assert.throws(
+    () => parseDistributionPolicy({ ...JSON.parse(policyText), contract_schema_version: 0 }),
     /invalid/
   );
 });
@@ -64,6 +82,38 @@ test("artifact selection requires exactly one trusted name", () => {
   );
 });
 
+test("artifact source must match the pinned run and source SHA", () => {
+  const policy = parseDistributionPolicy(JSON.parse(policyText));
+  const artifact = {
+    ...artifacts[0]!,
+    workflow_run: { id: policy.distribution_run_id, head_sha: policy.source_sha },
+  };
+  assert.doesNotThrow(() => verifyArtifactSource(artifact, policy.distribution_run_id, policy));
+  assert.throws(
+    () =>
+      verifyArtifactSource(
+        { ...artifact, workflow_run: { ...artifact.workflow_run, id: 1 } },
+        policy.distribution_run_id,
+        policy
+      ),
+    /pinned source run/
+  );
+  assert.throws(
+    () =>
+      verifyArtifactSource(
+        { ...artifact, workflow_run: { ...artifact.workflow_run, head_sha: "b".repeat(40) } },
+        policy.distribution_run_id,
+        policy
+      ),
+    /pinned source run/
+  );
+  const { workflow_run: _run, ...withoutRun } = artifact;
+  assert.throws(
+    () => verifyArtifactSource(withoutRun, policy.distribution_run_id, policy),
+    /pinned source run/
+  );
+});
+
 test("engine binary selection accepts the Windows executable suffix", () => {
   assert.equal(selectEngineBinary(["manifest.json", "aw-engine"], "aw-engine"), "aw-engine");
   assert.equal(
@@ -79,17 +129,28 @@ test("digest verification rejects tampered binaries, wrong versions and malforme
   const manifest = {
     name: "aw-engine",
     version: "0.1.0",
+    target: "x86_64-unknown-linux-gnu",
+    binary: "aw-engine",
     sha256: createHash("sha256").update(bytes).digest("hex"),
     bytes: bytes.length,
   };
-  assert.doesNotThrow(() => verifyDigest(bytes, manifest, policy));
+  const expected = { target: manifest.target, binary: manifest.binary };
+  assert.doesNotThrow(() => verifyDigest(bytes, manifest, policy, expected));
   assert.throws(
-    () => verifyDigest(new TextEncoder().encode("binarY"), manifest, policy),
+    () => verifyDigest(new TextEncoder().encode("binarY"), manifest, policy, expected),
     /does not match/
   );
   assert.throws(() => verifyDigest(bytes, { ...manifest, version: "0.2.0" }, policy), /invalid/);
   assert.throws(() => verifyDigest(bytes, { ...manifest, name: "other" }, policy), /invalid/);
   assert.throws(() => verifyDigest(bytes, { ...manifest, bytes: 999 }, policy), /invalid/);
+  assert.throws(
+    () => verifyDigest(bytes, manifest, policy, { target: "aarch64-apple-darwin", binary: "aw-engine" }),
+    /invalid/
+  );
+  assert.throws(
+    () => verifyDigest(bytes, manifest, policy, { target: manifest.target, binary: "aw-engine.exe" }),
+    /invalid/
+  );
 });
 
 test("transient engine distribution operations retry with bounded backoff", () => {

@@ -97,7 +97,7 @@ pub fn verify_current_beta_source(
     if !source.is_object()
         || (private != Some(false) && !(is_private_allowed && private == Some(true)))
         || source.get("full_name").and_then(Value::as_str) != Some(repository)
-        || source.get("default_branch").and_then(Value::as_str) != Some(names.stable.as_str())
+        || source.get("default_branch").and_then(Value::as_str) != Some(names.stable())
     {
         return Err(PolicyError::new(
             if is_private_allowed {
@@ -239,7 +239,7 @@ pub fn assert_beta_producer(
         || run_id != artifact_run_id
         || run.get("path").and_then(Value::as_str) != Some(".github/workflows/release-app.yml")
         || run.get("event").and_then(Value::as_str) != Some("workflow_dispatch")
-        || run.get("head_branch").and_then(Value::as_str) != Some(names.stable.as_str())
+        || run.get("head_branch").and_then(Value::as_str) != Some(names.stable())
         || run.get("status").and_then(Value::as_str) != Some("completed")
         || run.get("conclusion").and_then(Value::as_str) != Some("success")
         || run_attempt.is_none()
@@ -324,7 +324,7 @@ pub fn verify_beta_release_source(
             75,
         ));
     }
-    let branch = branch_names(branch_policy)?.beta;
+    let branch = branch_names(branch_policy)?.beta().to_string();
     let check_channel = || assert_formal_tag_protection(reader, target_repository);
     verify_current_beta_source(
         reader,
