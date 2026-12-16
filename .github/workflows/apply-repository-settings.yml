@@ -15,6 +15,7 @@ on:
       - scripts/beta-deploy-authorization.ts
       - scripts/audit-beta-readiness.ts
       - scripts/beta-release-authorization.ts
+      - scripts/apply-actions-event-policy.ts
       - scripts/apply-repository-settings.ts
       - scripts/status-signing-keys.ts
       - scripts/status-attestation.ts
@@ -218,6 +219,40 @@ jobs:
       - name: Resolve repository policy
         id: policy
         run: node scripts/repository-policy.ts list pr
+
+  apply-actions-event-policy:
+    needs: resolve-managed
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    name: Allow the approved bridge events
+    environment:
+      name: admin-ops
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out control plane
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Install production dependencies
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Reconcile the Actions event policy for the bridge
+        env:
+          AW_ADMIN_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
+          MANAGED_REPOSITORIES: ${{ needs.resolve-managed.outputs.repositories }}
+        run: node scripts/apply-actions-event-policy.ts
 
   apply-managed:
     needs: resolve-managed
