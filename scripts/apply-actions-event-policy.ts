@@ -1,0 +1,263 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+import { isJsonRecord } from "./github-api.ts";
+import { CliError, handleError, isMain } from "./runtime-command.ts";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const BRIDGE_WORKFLOW = ".github/workflows/notify-action-worker.yml";
+const TOKEN_ENV = ["AW_ADMIN_TOKEN", "GH_TOKEN"] as const;
+
+export type ActionsEventPolicy = {
+  id?: number;
+  name?: string;
+  enforcement?: string;
+  conditions?: { workflow_path?: { include?: unknown; exclude?: unknown } };
+  rules?: Array<{ type?: string; parameters?: { allowed_events?: unknown } }>;
+};
+
+export function policiesFrom(value: unknown): ActionsEventPolicy[] {
+  const list = Array.isArray(value)
+    ? value
+    : isJsonRecord(value) && Array.isArray(value.policies)
+      ? value.policies
+      : undefined;
+  if (!list) throw new CliError("GitHub Actions policy response is malformed.", 65);
+  return list.filter(isJsonRecord) as ActionsEventPolicy[];
+}
+
+export function targetsWorkflow(policy: ActionsEventPolicy, workflowPath: string): boolean {
+  const paths = policy.conditions?.workflow_path;
+  const include = paths?.include;
+  const exclude = paths?.exclude;
+  return (
+    Array.isArray(include) &&
+    include.includes(workflowPath) &&
+    !(Array.isArray(exclude) && exclude.includes(workflowPath))
+  );
+}
+
+/** The workflow's own `on:` keys are the required event set; no event is implied here. */
+export function requiredEvents(workflowText: string): string[] {
+  let workflow: unknown;
+  try {
+    workflow = parse(workflowText);
+  } catch {
+    throw new CliError("Bridge workflow is malformed.", 65);
+  }
+  if (!isJsonRecord(workflow)) throw new CliError("Bridge workflow is malformed.", 65);
+  const on = workflow.on;
+  const events = isJsonRecord(on)
+    ? Object.keys(on)
+    : typeof on === "string"
+      ? [on]
+      : Array.isArray(on)
+        ? on
+        : [];
+  if (
+    events.length === 0 ||
+    events.some((event) => typeof event !== "string" || !/^[a-z][a-z0-9_]*$/.test(event))
+  ) {
+    throw new CliError("Bridge workflow events are invalid.", 65);
+  }
+  return [...new Set(events as string[])].sort();
+}
+
+export function allowedEvents(policy: ActionsEventPolicy): string[] {
+  const rule = (policy.rules ?? []).find((item) => item.type === "restrict_action_events");
+  const events = rule?.parameters?.allowed_events;
+  return Array.isArray(events) ? events.filter((event): event is string => typeof event === "string") : [];
+}
+
+/**
+ * Adds only missing events to the existing allowlist. Other events and every
+ * other policy field are preserved: an allowlist is never narrowed here.
+ */
+export function allowEvents(
+  policy: ActionsEventPolicy,
+  events: readonly string[]
+): { policy: ActionsEventPolicy; added: string[] } {
+  const existing = allowedEvents(policy);
+  const added = events.filter((event) => !existing.includes(event));
+  if (added.length === 0) return { policy, added };
+  const rules = structuredClone(policy.rules ?? []);
+  const index = rules.findIndex((item) => item.type === "restrict_action_events");
+  if (index < 0) {
+    rules.push({ type: "restrict_action_events", parameters: { allowed_events: [...events] } });
+  } else {
+    const rule = rules[index]!;
+    rule.parameters = {
+      ...rule.parameters,
+      allowed_events: [...existing, ...added],
+    };
+  }
+  return { policy: { ...policy, rules }, added };
+}
+
+export function policyPayload(policy: ActionsEventPolicy): Record<string, unknown> {
+  const paths = policy.conditions?.workflow_path;
+  return {
+    name: policy.name || "Allow the approved Action Worker bridge events",
+    enforcement: policy.enforcement || "active",
+    conditions: {
+      workflow_path: {
+        include: Array.isArray(paths?.include) ? paths.include : [BRIDGE_WORKFLOW],
+        exclude: Array.isArray(paths?.exclude) ? paths.exclude : [],
+      },
+    },
+    rules: policy.rules ?? [],
+  };
+}
+
+type ApiResult = { status: number; value: unknown };
+
+async function api(method: string, path: string, body?: unknown): Promise<ApiResult> {
+  const token = TOKEN_ENV.map((name) => process.env[name] ?? "").find(Boolean) ?? "";
+  if (!token) throw new CliError("Administrative GitHub token is unavailable.", 77);
+  const response = await fetch(`https://api.github.com/${path}`, {
+    method,
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "fongap-labs-actions-policy",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
+  });
+  const text = await response.text();
+  let value: unknown = null;
+  try {
+    value = text ? (JSON.parse(text) as unknown) : null;
+  } catch {
+    value = null;
+  }
+  return { status: response.status, value };
+}
+
+function unavailable(result: ApiResult): boolean {
+  return result.status === 403 || result.status === 404;
+}
+
+async function reconcileScope(
+  scope: string,
+  listPath: string,
+  events: readonly string[]
+): Promise<"verified" | "updated" | "unavailable"> {
+  const listed = await api("GET", listPath);
+  if (unavailable(listed)) return "unavailable";
+  if (listed.status !== 200) {
+    throw new CliError(`Actions policy read failed for ${scope}: HTTP ${listed.status}.`, 75);
+  }
+  const policies = policiesFrom(listed.value).filter((policy) =>
+    targetsWorkflow(policy, BRIDGE_WORKFLOW)
+  );
+  let changed = false;
+  if (policies.length === 0) {
+    const created = await api("POST", listPath, policyPayload({}));
+    if (created.status !== 200 && created.status !== 201) {
+      if (unavailable(created)) return "unavailable";
+      throw new CliError(`Actions policy creation failed for ${scope}: HTTP ${created.status}.`, 75);
+    }
+    changed = true;
+  } else {
+    for (const policy of policies) {
+      const { policy: updated, added } = allowEvents(policy, events);
+      if (added.length === 0) continue;
+      if (policy.id === undefined) {
+        throw new CliError(`Actions policy identity is missing for ${scope}.`, 65);
+      }
+      const written = await api("PATCH", `${listPath}/${policy.id}`, policyPayload(updated));
+      if (written.status !== 200) {
+        if (unavailable(written)) return "unavailable";
+        throw new CliError(`Actions policy update failed for ${scope}: HTTP ${written.status}.`, 75);
+      }
+      changed = true;
+    }
+  }
+  const verified = await api("GET", listPath);
+  if (verified.status !== 200) {
+    throw new CliError(`Actions policy read-back failed for ${scope}: HTTP ${verified.status}.`, 75);
+  }
+  const target = policiesFrom(verified.value).filter((policy) =>
+    targetsWorkflow(policy, BRIDGE_WORKFLOW)
+  );
+  const complete =
+    target.length > 0 &&
+    target.every((policy) => events.every((event) => allowedEvents(policy).includes(event)));
+  if (!complete) {
+    throw new CliError(`Actions policy read-back does not allow the bridge events for ${scope}.`, 75);
+  }
+  return changed ? "updated" : "verified";
+}
+
+function managedRepositories(): string[] {
+  const configured = process.env.MANAGED_REPOSITORIES ?? "";
+  if (configured.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(configured);
+      if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string")) {
+        return parsed as string[];
+      }
+    } catch {
+      // Fall through to the versioned policy file.
+    }
+    throw new CliError("Managed repository list is malformed.", 65);
+  }
+  const access: unknown = JSON.parse(
+    readFileSync(join(ROOT, "policies/repository-access.json"), "utf8")
+  );
+  if (!isJsonRecord(access) || !isJsonRecord(access.grants)) {
+    throw new CliError("Repository access policy is malformed.", 65);
+  }
+  return Object.keys(access.grants);
+}
+
+async function main(): Promise<void> {
+  const events = requiredEvents(readFileSync(join(ROOT, "templates/bridge/notify-action-worker.yml"), "utf8"));
+  const organization = (
+    JSON.parse(readFileSync(join(ROOT, "policies/repository-access.json"), "utf8")) as {
+      organization?: string;
+    }
+  ).organization;
+  if (!organization || !/^[A-Za-z0-9_.-]+$/.test(organization)) {
+    throw new CliError("Organization identity is unavailable.", 65);
+  }
+  const organizationResult = await reconcileScope(
+    `organization ${organization}`,
+    `orgs/${organization}/actions/policies`,
+    events
+  );
+  if (organizationResult !== "unavailable") {
+    console.log(
+      `Actions event policy ${organizationResult} for ${BRIDGE_WORKFLOW}: ${events.join(", ")}.`
+    );
+    return;
+  }
+  console.log("Organization Actions policy is not readable; reconciling repository policies.");
+  const results: string[] = [];
+  for (const repository of managedRepositories()) {
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+      throw new CliError("Managed repository identity is invalid.", 65);
+    }
+    const result = await reconcileScope(
+      `repository ${repository}`,
+      `repos/${repository}/actions/policies`,
+      events
+    );
+    results.push(`${repository}=${result}`);
+  }
+  console.log(`Actions event policy: ${results.join(", ")}.`);
+  if (results.every((result) => result.endsWith("=unavailable"))) {
+    throw new CliError(
+      "No Actions event policy could be verified. An organization administrator must allow " +
+        `these events for ${BRIDGE_WORKFLOW}: ${events.join(", ")}.`,
+      77
+    );
+  }
+}
+
+if (isMain(import.meta.url)) {
+  main().catch(handleError);
+}
