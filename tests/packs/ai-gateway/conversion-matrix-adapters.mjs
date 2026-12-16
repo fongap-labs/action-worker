@@ -1,11 +1,8 @@
 
-import { ANTHROPIC_DEFAULT_MAX_TOKENS } from '#target/src/conversion/matrix/anthropic.ts';
-import {
-  convertMatrixRequest,
-  openMatrixStream,
-  replyFromNativeObject,
-  replyToObject,
-} from '#target/src/conversion/matrix/pipeline.ts';
+import { ANTHROPIC_DEFAULT_MAX_TOKENS } from '#target/packages/conversion-core/matrix/anthropic.ts';
+import { convertMatrixRequest } from '#target/packages/conversion-core/matrix/request.ts';
+import { replyFromNativeObject, replyToObject } from '#target/packages/conversion-core/matrix/response.ts';
+import { openMatrixStream } from '#target/packages/conversion-core/matrix/stream.ts';
 
 export { ConversionError } from '#target/src/conversion/validation.ts';
 

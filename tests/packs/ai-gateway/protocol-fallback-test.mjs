@@ -8,8 +8,8 @@ import { __resetAdaptive429StateForTests } from '#target/src/reliability/adaptiv
 import { KIND } from '#target/src/reliability/classify.ts';
 import { __resetAllStateForTests } from '#target/src/reliability/node-state.ts';
 import { __resetTier1StateForTests } from '#target/src/reliability/tier1-state.ts';
-import { terminalStatus } from '#target/src/request/errors.ts';
-import { failedDomainNodeIds, modelFailureDomainKey, rememberFailedDomains } from '#target/src/request/model-fallback.ts';
+import { terminalStatus } from '#target/apps/gateway/response/errors.ts';
+import { failedDomainNodeIds, modelFailureDomainKey, rememberFailedDomains } from '#target/apps/gateway/policy/model-fallback.ts';
 import { __resetTier1AffinityForTests } from '#target/src/scheduler/tier1-affinity.ts';
 import assert from 'node:assert/strict';
 

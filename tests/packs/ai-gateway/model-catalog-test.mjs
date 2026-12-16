@@ -10,8 +10,8 @@ import { flushUsageBuffer, queryRecentModelEvidence } from '#target/src/observab
 import { providerWire } from '#target/src/providers/registry.ts';
 import { __resetAllStateForTests } from '#target/src/reliability/node-state.ts';
 import { __resetTier1StateForTests, getTier1Model, recordTier1Ttft } from '#target/src/reliability/tier1-state.ts';
-import { authorizeModel, filterVisibleModels, resolveClientModel } from '#target/src/request/model-authz.ts';
-import { buildModelFallbackRounds } from '#target/src/request/model-fallback.ts';
+import { authorizeModel, filterVisibleModels, resolveClientModel } from '#target/apps/gateway/policy/model-authz.ts';
+import { buildModelFallbackRounds } from '#target/apps/gateway/policy/model-fallback.ts';
 import { MODEL_STATUS_HISTORICAL_WINDOW_MS, MODEL_STATUS_RECENT_WINDOW_MS, getPublicModelStatus } from '#target/src/runtime/model-status.ts';
 import { supportsRequest } from '#target/src/scheduler/scheduler.ts';
 import assert from 'node:assert/strict';

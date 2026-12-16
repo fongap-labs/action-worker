@@ -435,7 +435,7 @@ try {
 
   await test('Contract 16: one tier allocation model preserves Tier precedence', async () => {
     resetMock();
-    const { computeTierCaps } = await import('#target/src/request/tier-loop.ts');
+    const { computeTierCaps } = await import('#target/apps/gateway/scheduling/tier-policy.ts');
     const { __resetAllStateForTests: reset } = await import('#target/src/reliability/node-state.ts');
     reset();
     const runtimeNode = (id, tier) => ({

@@ -3,8 +3,8 @@ import { assert, test } from '#kit/harness.mjs';
 import { withMockFetch } from '#kit/fetch.mjs';
 import worker from '#target/src/index.ts';
 import { corsHeaders } from '#target/src/protocol/http.ts';
-import { gatewayError, buildBudgetExhaustedResponse, buildExhaustedResponse } from '#target/src/request/errors.ts';
-import { preflight } from '#target/src/request/preflight.ts';
+import { gatewayError, buildBudgetExhaustedResponse, buildExhaustedResponse } from '#target/apps/gateway/response/errors.ts';
+import { preflight } from '#target/apps/gateway/preflight.ts';
 import { buildWranglerConfig, DEFAULT_OPTIMAL_VARS } from '#target/scripts/github-deployment-config.ts';
 import { makeEnv, AIR_KEY } from './hardening-fixtures.mjs';
 

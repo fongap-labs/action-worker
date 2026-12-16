@@ -9,7 +9,7 @@ import { isWildcardNode, loadModelRegistry, modelRegistryEntry, servesModel } fr
 import { renderModels } from '#target/src/dashboard/model-status-view.ts';
 import { __resetAllStateForTests } from '#target/src/reliability/node-state.ts';
 import { __resetTier1StateForTests, recordTier1Ttft } from '#target/src/reliability/tier1-state.ts';
-import { computeTierCaps } from '#target/src/request/tier-loop.ts';
+import { computeTierCaps } from '#target/apps/gateway/scheduling/tier-policy.ts';
 import { getPublicModelStatus } from '#target/src/runtime/model-status.ts';
 import { supportsRequest } from '#target/src/scheduler/scheduler.ts';
 import assert from 'node:assert/strict';
