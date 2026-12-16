@@ -8,11 +8,7 @@ use crate::policy::{branch_names, PolicyError, PolicyResult};
 use crate::status::{StatusAuthority, Subject};
 
 pub const DEV_MERGE_RECEIPT_CONTEXT: &str = "Dev Merge Receipt";
-pub const AUDIT_WORKFLOWS: [&str; 2] = [
-    ".github/workflows/intake.yml",
-    ".github/workflows/recover-dev-write.yml",
-];
-pub const RECOVERY_WORKFLOW: &str = ".github/workflows/recover-dev-write.yml";
+pub const AUDIT_WORKFLOWS: [&str; 1] = [".github/workflows/intake.yml"];
 
 #[allow(clippy::too_many_arguments)]
 pub fn has_verified_dev_write_guard(
@@ -45,15 +41,10 @@ pub fn has_verified_dev_write_guard(
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
     let is_initialization = description == format!("init-v1={sha}");
-    let is_baseline = description == format!("baseline-v1={sha}");
-    if !is_scope_receipt && !is_initialization && !is_baseline {
+    if !is_scope_receipt && !is_initialization {
         return Ok(false);
     }
-    let workflow_paths: Vec<String> = if is_baseline {
-        vec![RECOVERY_WORKFLOW.to_string()]
-    } else {
-        AUDIT_WORKFLOWS.iter().map(|path| path.to_string()).collect()
-    };
+    let workflow_paths: Vec<String> = AUDIT_WORKFLOWS.iter().map(|path| path.to_string()).collect();
     let options = VerifiedCiEvidenceOptions {
         control_repository,
         target_repository: repository,

@@ -24,7 +24,7 @@ const developmentBranch = branchNameForRole("development");
 const stableBranch = branchNameForRole("stable");
 const context = managedBranchWriteContext(developmentBranch);
 const shaPattern = /^[0-9a-f]{40}$/;
-const auditWorkflows = [".github/workflows/intake.yml", ".github/workflows/recover-dev-write.yml"];
+const auditWorkflows = [".github/workflows/intake.yml"];
 
 export async function hasVerifiedDevWriteGuard(
   reader: JsonReader,
@@ -37,17 +37,14 @@ export async function hasVerifiedDevWriteGuard(
   const description = originalStatusDescription(status);
   const isScopeReceipt = /^scope-v1=[A-Za-z0-9_-]{43}$/.test(description);
   const isInitializationReceipt = description === `init-v1=${sha}`;
-  const isBaselineRecoveryReceipt = description === `baseline-v1=${sha}`;
-  if (!isScopeReceipt && !isInitializationReceipt && !isBaselineRecoveryReceipt) {
+  if (!isScopeReceipt && !isInitializationReceipt) {
     return false;
   }
   return hasVerifiedControlStatus(reader, statuses, context, {
     controlRepository,
     targetRepository: repository,
     targetSha: sha,
-    workflowPaths: isBaselineRecoveryReceipt
-      ? [".github/workflows/recover-dev-write.yml"]
-      : auditWorkflows,
+    workflowPaths: auditWorkflows,
     runAttempts: 1,
   });
 }
