@@ -61,7 +61,7 @@ export function taskStateArtifactName(
   requireText(repository, "repository");
   requireText(project, "project");
   const digest = createHash("sha256").update(`${repository}\0${project}`, "utf8").digest("hex");
-  const role = taskStateBranch(targetBranch);
+  taskStateBranch(targetBranch);
   const prefix = "task-state";
   return `${prefix}-${digest.slice(0, 32)}`;
 }
@@ -74,7 +74,7 @@ export function buildTaskStateManifest(
 ): TaskStateManifest {
   requireText(repository, "repository");
   requireText(project, "project");
-  const role = taskStateBranch(targetBranch);
+  taskStateBranch(targetBranch);
   return {
     repository,
     project,
@@ -90,7 +90,7 @@ export function taskStateManifestMatches(
   project: string,
   targetBranch = branchNameForRole("stable")
 ): boolean {
-  const role = taskStateBranch(targetBranch);
+  taskStateBranch(targetBranch);
   let value: unknown;
   try {
     value = JSON.parse(raw);

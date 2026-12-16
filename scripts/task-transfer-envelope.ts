@@ -49,7 +49,7 @@ function validateIdentity(identity: TransferIdentity): void {
 function authenticatedIdentity(identity: TransferIdentity): Buffer {
   validateIdentity(identity);
   const actualBranch = identity.target_branch ?? branchNameForRole("stable");
-  const role = taskStateBranch(actualBranch);
+  taskStateBranch(actualBranch);
   return Buffer.from(
     JSON.stringify({
       domain: "action-worker-task-transfer-v1",
