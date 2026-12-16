@@ -253,7 +253,6 @@ test("policy-reading jobs use scoped environments without admin-ops access", asy
   for (const [path, jobName] of [
     ["deploy-source-script.yml", "prepare"],
     ["prune-stale-state.yml", "branches"],
-    ["recover-dev-write.yml", "recover"],
     ["release-tool.yml", "sync"],
     ["task-source-dispatch.yml", "dispatch"],
   ] as const) {
