@@ -119,7 +119,7 @@ pub fn parse_gate_contract(value: &Value) -> PolicyResult<GateContract> {
             PolicyError::new("Invalid gate contract: branch_status_contexts.", 65)
         })?;
     let mut parsed_contexts = BTreeMap::new();
-    for role in ["stable", "development", "beta"] {
+    for role in crate::policy::BRANCH_ROLES {
         let entry = contexts
             .get(role)
             .and_then(Value::as_object)
@@ -362,22 +362,6 @@ pub fn has_verified_control_status(
     } else if description.starts_with("queue-v1=") {
         options.trace.trace(
             "merge-group-scope",
-            &serde_json::json!({"context": context}),
-        );
-        return Ok(false);
-    }
-    let development_context = contract
-        .contexts
-        .get("development")
-        .and_then(|contexts| contexts.get("ci_evidence"))
-        .cloned()
-        .unwrap_or_default();
-    if context == development_context
-        && options.expected_pr_scope.is_none()
-        && options.expected_merge_group_scope.is_none()
-    {
-        options.trace.trace(
-            "pr-scope-mismatch",
             &serde_json::json!({"context": context}),
         );
         return Ok(false);
