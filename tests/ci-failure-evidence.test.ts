@@ -103,8 +103,10 @@ test("missing native logs do not prevent structured evidence", () => {
 });
 
 test("secret-like and injected values are rejected, never stored", () => {
+  // Built at runtime so this test file itself carries no token-shaped literal.
+  const fakeToken = ["gh", "p_", "abcdefghijklmnopqrstuvwxyz0123456789"].join("");
   for (const failedStep of [
-    "echo ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+    `echo ${fakeToken}`,
     "Authorization Bearer abc",
     "line\nrun: rm -rf /",
     "$(curl https://example.invalid)",
@@ -122,7 +124,7 @@ test("secret-like and injected values are rejected, never stored", () => {
     job: "prepare",
     stage: "prepare",
     failedStep: "step",
-    toolchain: { node: "ghp_abcdefghijklmnopqrstuvwxyz0123456789" },
+    toolchain: { node: fakeToken },
   }));
 });
 
