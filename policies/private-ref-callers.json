@@ -4,17 +4,17 @@
     {
       "repository": "fongap-labs/internal-vault",
       "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "92be7a92e3de65ece738f0f272542e521502b07a83a342455f149ed597abb7e6"
+      "sha256": "525ed09f665b93644de1a19cee498a1a80bb18882f70aaadfa6dc59fa5702ff9"
     },
     {
       "repository": "fongap-labs/app-source",
       "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "92be7a92e3de65ece738f0f272542e521502b07a83a342455f149ed597abb7e6"
+      "sha256": "525ed09f665b93644de1a19cee498a1a80bb18882f70aaadfa6dc59fa5702ff9"
     },
     {
       "repository": "fongap-labs/delta-suite",
       "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "92be7a92e3de65ece738f0f272542e521502b07a83a342455f149ed597abb7e6"
+      "sha256": "525ed09f665b93644de1a19cee498a1a80bb18882f70aaadfa6dc59fa5702ff9"
     }
   ]
 }
