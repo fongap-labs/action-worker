@@ -263,11 +263,12 @@ test("synthetic PR merge ref lag is retried but a changed PR head still fails cl
     workflow.indexOf("- name: Pin PR merge snapshot"),
     workflow.indexOf("- name: Validate requested revision")
   );
-  assert.match(pinStep, /for attempt in 1 2 3 4 5 6/);
-  assert.match(pinStep, /sleep 3/);
+  assert.match(pinStep, /snapshot_delays=\(3 3 5 5 10 10 15 15 20\)/);
+  assert.match(pinStep, /attempts=\$\(\(\$\{#snapshot_delays\[@\]\} \+ 1\)\)/);
+  assert.match(pinStep, /sleep "\$delay"/);
   assert.match(pinStep, /PR target branch or head changed while preparing the CI snapshot/);
   assert.match(pinStep, /PR target branch changed during CI snapshot retry/);
-  assert.match(pinStep, /merge snapshot remains stale after six attempts/);
+  assert.match(pinStep, /merge snapshot remains stale after \$attempts attempts/);
   assert.match(pinStep, /exit 75/);
   assert.ok(
     pinStep.indexOf('echo "merge_sha=$merge_sha"') > pinStep.indexOf("merge snapshot remains stale")
