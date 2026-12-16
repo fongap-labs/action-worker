@@ -1,5 +1,20 @@
 {
   "schema_version": 1,
   "description": "Explicit, reviewable historical Main Write Guard re-attestation cases. Does not alter original CI conclusions or permit source release/deployment.",
-  "cases": []
+  "cases": [
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "ad86b47b5a8b7544b7c65141f7fe3eef5348b7fb",
+      "root_incident_sha": "ad86b47b5a8b7544b7c65141f7fe3eef5348b7fb",
+      "pr_number": 147,
+      "approval_issue": 148
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "66534b14c3aea4a57fac2f708ce1fca67137c0b4",
+      "root_incident_sha": "ad86b47b5a8b7544b7c65141f7fe3eef5348b7fb",
+      "pr_number": 149,
+      "approval_issue": 148
+    }
+  ]
 }
