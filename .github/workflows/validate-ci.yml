@@ -40,7 +40,7 @@ concurrency:
 jobs:
   change-governance:
     name: Change governance
-    if: ${{ inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch) }}
+    if: ${{ inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -220,7 +220,7 @@ jobs:
         run: rm -rf runtime-control
   security:
     name: Security checks
-    if: ${{ inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch) }}
+    if: ${{ inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -623,7 +623,7 @@ jobs:
       - contracts
       - private-sandbox-integration
       - downstream-compatibility
-    if: ${{ always() && (inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ always() && (inputs.dev_merge_sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -727,7 +727,7 @@ jobs:
     name: Automatic squash merge after CI
     needs: [change-governance, validate-merge]
     # Direct PR runs lack reusable inputs; require this workflow's own PR merge ref.
-    if: ${{ !inputs.dev_merge_sha && github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.workflow_ref, format('{0}/.github/workflows/validate-ci.yml@refs/pull/', github.repository)) }}
+    if: ${{ !inputs.dev_merge_sha && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == github.event.repository.default_branch && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.workflow_ref, format('{0}/.github/workflows/validate-ci.yml@refs/pull/', github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
