@@ -807,10 +807,35 @@ jobs:
             echo "::error::PR base, head, title, or draft state changed since successful CI." >&2
             exit 75
           }
+          # Strict required checks only merge an up-to-date head. Refreshing the branch is not a
+          # merge: it creates a new head that must pass CI again. Compare ancestry instead of
+          # mergeable_state, which GitHub may still be computing (null/unknown).
+          base_relation="$(gh api "repos/$REPOSITORY/compare/$BASE_SHA...$HEAD_SHA" --jq '.status' 2>/dev/null || true)"
+          if [[ "$base_relation" != "ahead" && "$base_relation" != "identical" ]]; then
+            if gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
+                 -f expected_head_sha="$HEAD_SHA" >/dev/null 2>&1; then
+              echo "PR branch was behind $STABLE_BRANCH; refreshed it and awaits fresh CI before merge."
+              exit 0
+            fi
+            echo "::error::PR branch does not contain the current base and cannot be refreshed automatically." >&2
+            exit 75
+          fi
           # Use the REST endpoint's required expected head SHA in the merge operation itself.
           # A PR update between validation and the merge must fail with HTTP 409.
           request="$(jq -nc --arg sha "$HEAD_SHA" '{sha:$sha,merge_method:"squash"}')"
           if ! result="$(gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/merge" --input - <<< "$request")"; then
+            # The base may have advanced between the ancestry check and the merge. Refresh the
+            # unchanged head instead of recording a governance failure for a transient race.
+            latest="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null || true)"
+            current_base="$(jq -r '.base.sha // empty' <<< "$latest" 2>/dev/null || true)"
+            if [[ "$current_base" =~ ^[0-9a-f]{40}$ && "$current_base" != "$BASE_SHA" ]] &&
+               jq -e --arg head "$HEAD_SHA" '.state == "open" and .head.sha == $head' <<< "$latest" >/dev/null 2>&1; then
+              if gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
+                   -f expected_head_sha="$HEAD_SHA" >/dev/null 2>&1; then
+                echo "Base advanced during the merge attempt; refreshed the unchanged head for fresh CI."
+                exit 0
+              fi
+            fi
             # The merge may have completed between the read and PUT.
             verify_existing_merge || {
               echo "::error::Merge failed or the checked PR revision diverged." >&2

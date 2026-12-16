@@ -395,6 +395,15 @@ test("automatic control PR merge atomically pins the validated head SHA", async 
   assert.match(merge.run, /merge_method:"squash"/);
   assert.match(merge.run, /\.head\.sha == \$head and \.merge_commit_sha == \$merged/);
   assert.doesNotMatch(merge.run, /gh pr merge/);
+  // Strict required checks need an up-to-date head: refresh instead of attempting a stale merge.
+  assert.match(merge.run, /compare\/\$BASE_SHA\.\.\.\$HEAD_SHA/);
+  assert.match(merge.run, /pulls\/\$PR_NUMBER\/update-branch/);
+  assert.match(merge.run, /expected_head_sha="\$HEAD_SHA"/);
+  assert.ok(
+    merge.run.indexOf("update-branch") < merge.run.indexOf("pulls/$PR_NUMBER/merge"),
+    "the ancestry refresh must precede the merge attempt"
+  );
+  assert.match(merge.run, /Base advanced during the merge attempt/);
 });
 
 test("dev merge validation is finalized only after read-only admission", async () => {
