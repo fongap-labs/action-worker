@@ -52,17 +52,22 @@ export function settingsPayload(value: unknown): Record<string, unknown> {
   return payload;
 }
 
-export function obsoleteRulesetNames(value: unknown): string[] {
+type ObsoleteRuleset = { name: string; ref: string };
+
+export function obsoleteRulesets(value: unknown): ObsoleteRuleset[] {
   if (!isJsonRecord(value) || value.obsolete_rulesets === undefined) return [];
-  const names = value.obsolete_rulesets;
+  const entries = value.obsolete_rulesets;
   if (
-    !Array.isArray(names) ||
-    names.some((name) => typeof name !== "string" || !name.trim()) ||
-    new Set(names).size !== names.length
+    !Array.isArray(entries) ||
+    entries.some((entry) =>
+      !isJsonRecord(entry) || typeof entry.name !== "string" || !entry.name.trim() ||
+      typeof entry.ref !== "string" || !/^refs\/heads\/[A-Za-z0-9_.-]+$/.test(entry.ref)
+    ) ||
+    new Set(entries.map((entry) => entry.name)).size !== entries.length
   ) {
     throw new CliError("ruleset policy contains invalid obsolete_rulesets", 2);
   }
-  return names as string[];
+  return entries as ObsoleteRuleset[];
 }
 
 export function rulesetPayloads(value: unknown): RulesetPayload[] {
@@ -329,7 +334,7 @@ export async function applyRulesets(
   isPrivate: boolean,
   rulesets: readonly RulesetPayload[],
   request: typeof ghJson = ghJson,
-  obsoleteRulesets: readonly string[] = []
+  obsoleteRulesets: readonly ObsoleteRuleset[] = []
 ): Promise<{ protectionApplied: boolean }> {
   let existingValue: unknown;
   try {
@@ -402,11 +407,10 @@ export async function applyRulesets(
       throw new CliError("repository ruleset read-back does not match the managed policy", 75);
     }
   }
-  const obsoleteNames = obsoleteRulesets;
   const managedRefs = new Set(
     branchRolesFor().map((role) => `refs/heads/${branchNameForRole(role)}`)
   );
-  for (const name of obsoleteNames) {
+  for (const { name, ref } of obsoleteRulesets) {
     if (rulesets.some((rule) => rule.name === name)) {
       throw new CliError(`Obsolete ruleset name collides with managed ruleset: ${name}`, 65);
     }
@@ -422,10 +426,27 @@ export async function applyRulesets(
       current.target !== "branch" ||
       !isJsonRecord(current.conditions) ||
       !isJsonRecord(refName) ||
-      !include.every((ref) => typeof ref === "string" && managedRefs.has(ref)) ||
-      include.length === 0
+      include.length !== 1 || include[0] !== ref ||
+      !Array.isArray(refName.exclude) || refName.exclude.length !== 0
     ) {
       throw new CliError(`Obsolete ruleset targets unexpected configuration; retained: ${name}`, 75);
+    }
+    if (managedRefs.has(ref)) {
+      const replacement = rulesets.some((rule) => {
+        const conditions = rule.conditions.ref_name;
+        return isJsonRecord(conditions) && Array.isArray(conditions.include) && conditions.include.includes(ref);
+      });
+      if (!replacement) throw new CliError(`Obsolete ruleset has no verified replacement: ${name}`, 75);
+    } else {
+      const branch = ref.slice("refs/heads/".length);
+      let exists = true;
+      try {
+        await request("GET", `repos/${repository}/branches/${encodeURIComponent(branch)}`, token);
+      } catch (error) {
+        if (!(error instanceof CliError) || !/\(HTTP 404\)/.test(error.message)) throw error;
+        exists = false;
+      }
+      if (exists) throw new CliError(`Obsolete ruleset still protects an existing branch: ${name}`, 75);
     }
     await request("DELETE", endpoint, token);
     const remaining = await request(
@@ -538,7 +559,7 @@ async function main(): Promise<void> {
     response.private === true,
     rulesets,
     ghJson,
-    obsoleteRulesetNames(rulesetPolicy)
+    obsoleteRulesets(rulesetPolicy)
   );
   await appendLines(process.env.GITHUB_OUTPUT, [
     `branch_protection_applied=${protectionApplied}`,
