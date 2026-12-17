@@ -327,6 +327,15 @@ jobs:
               merge_head_sha="$(jq -r '.parents[1].sha // empty' <<< "$merge_commit")"
             fi
             if [[ "$merge_base_sha" != "$current_base_sha" || "$merge_head_sha" != "$EXPECTED_HEAD_SHA" ]]; then
+              # An out-of-date head cannot satisfy the managed branch's strict checks.
+              # Waiting for a synthetic merge cannot update that head.
+              if [[ "$attempt" -eq 1 ]]; then
+                relation="$(gh api "repos/$REPOSITORY/compare/$current_base_sha...$EXPECTED_HEAD_SHA" --jq '.status')"
+                if [[ "$relation" == "behind" || "$relation" == "diverged" ]]; then
+                  echo "::error::PR head does not contain the current target branch. Update the PR branch before retrying CI." >&2
+                  exit 75
+                fi
+              fi
               if [[ "$attempt" -eq "$attempts" ]]; then
                 echo "::error::GitHub PR merge snapshot remains stale after $attempts attempts; expected base=$current_base_sha head=$EXPECTED_HEAD_SHA; actual base=$merge_base_sha head=$merge_head_sha. Update the pull request branch to rebuild it." >&2
                 exit 75

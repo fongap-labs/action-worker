@@ -397,7 +397,9 @@ test("automatic control PR merge atomically pins the validated head SHA", async 
   assert.match(merge.run, /\.head\.sha == \$head and \.merge_commit_sha == \$merged/);
   assert.doesNotMatch(merge.run, /gh pr merge/);
   // Strict required checks need an up-to-date head: refresh instead of attempting a stale merge.
-  assert.match(merge.run, /compare\/\$BASE_SHA\.\.\.\$HEAD_SHA/);
+  assert.match(merge.run, /git\/ref\/heads\/\$encoded_stable/);
+  assert.match(merge.run, /compare\/\$live_base\.\.\.\$HEAD_SHA/);
+  assert.match(merge.run, /"\$live_base" != "\$BASE_SHA"/);
   assert.match(merge.run, /pulls\/\$PR_NUMBER\/update-branch/);
   assert.match(merge.run, /expected_head_sha="\$HEAD_SHA"/);
   assert.ok(
