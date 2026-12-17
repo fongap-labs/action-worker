@@ -7,6 +7,7 @@ import {
   isJsonRecord,
 } from "./github-api.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
+import { parseStatusSigningKeys } from "./status-signing-keys.ts";
 import { openBytes, sealBytes, type SealKind } from "./task-state.ts";
 
 /**
@@ -165,6 +166,40 @@ function requireText(value: unknown, label: string, max = 512): string {
     throw new CliError(`State ledger ${label} is invalid.`, 65);
   }
   return value;
+}
+
+/** Parse a dedicated 32-byte base64 state ledger key. */
+export function parseStateLedgerKey(raw: string): Buffer {
+  const key = Buffer.from(raw.trim(), "base64");
+  if (key.length !== 32) {
+    throw new CliError("State ledger key must be 32 bytes encoded as base64.", 64);
+  }
+  return key;
+}
+
+/**
+ * Derive the state ledger key from the existing status signing keyring so no
+ * additional repository Secret is required. The lowest key id is stable across
+ * active-key rotation, so existing state remains readable after rotation.
+ */
+export function deriveStateLedgerKeyFromStatusKeyring(raw: string): Buffer {
+  const parsed = parseStatusSigningKeys(raw);
+  if (!parsed) {
+    throw new CliError("AW_STATUS_KEYRING is required to derive the state ledger key.", 77);
+  }
+  const stableId = Object.keys(parsed.keys).sort()[0];
+  const encoded = stableId === undefined ? undefined : parsed.keys[stableId];
+  if (!encoded) {
+    throw new CliError("AW_STATUS_KEYRING has no usable key for the state ledger.", 77);
+  }
+  const source = Buffer.from(encoded, "base64url");
+  if (source.length !== 32) {
+    throw new CliError("AW_STATUS_KEYRING key material is invalid.", 65);
+  }
+  return createHash("sha256")
+    .update("fongap-labs-state-ledger:v1\0", "utf8")
+    .update(source)
+    .digest();
 }
 
 export function stateShardForRepository(repositoryId: number): string {

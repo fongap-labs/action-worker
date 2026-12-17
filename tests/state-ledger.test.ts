@@ -11,7 +11,9 @@ import {
   createEmptyLedger,
   createTaskRecord,
   createGithubContentsTransport,
+  deriveStateLedgerKeyFromStatusKeyring,
   isCasConflictError,
+  parseStateLedgerKey,
   leaseIsActive,
   lookupDedupe,
   normalizeApiBudgetPool,
@@ -407,6 +409,23 @@ test("dedupe and recovery entries expire and remain bounded", () => {
     () => validateStateLedgerDocument({ ...document, tasks: { bad: document.tasks } }),
     /unsupported schema/
   );
+});
+
+test("state ledger key derives stably from the existing status keyring", () => {
+  const k1 = Buffer.alloc(32, 1).toString("base64url");
+  const k2 = Buffer.alloc(32, 2).toString("base64url");
+  const keyring = (active: string) =>
+    JSON.stringify({ schema_version: 1, active, keys: { k1, k2 }, legacy_tokens: [] });
+  const derived = deriveStateLedgerKeyFromStatusKeyring(keyring("k2"));
+  assert.equal(derived.length, 32);
+  assert.deepEqual(derived, deriveStateLedgerKeyFromStatusKeyring(keyring("k1")));
+  const rotated = deriveStateLedgerKeyFromStatusKeyring(
+    JSON.stringify({ schema_version: 1, active: "k2", keys: { k1, k2, k3: Buffer.alloc(32, 3).toString("base64url") }, legacy_tokens: [] })
+  );
+  assert.deepEqual(rotated, derived);
+  assert.deepEqual(parseStateLedgerKey(Buffer.alloc(32, 7).toString("base64")), key);
+  assert.throws(() => parseStateLedgerKey("invalid"), /32 bytes/);
+  assert.throws(() => deriveStateLedgerKeyFromStatusKeyring(""), /AW_STATUS_KEYRING is required/);
 });
 
 test("GitHub contents transport reads blobs by file SHA and classifies CAS conflicts", async () => {
