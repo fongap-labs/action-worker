@@ -93,7 +93,7 @@ export function isCommitStatusCapacityError(error: unknown): boolean {
 
 // A status-exhausted head cannot receive another trusted reservation. Do not dispatch
 // it without a lease, and do not let one permanently exhausted head block other PRs.
-async function reserveOrBlock(
+async function reserveStatusOrBlock(
   reserve: Reserve | undefined,
   result: IntakeResult,
   repository: string,
@@ -384,6 +384,41 @@ async function needsDispatch(
   return { action: "dispatch", isStaleControlFailure: false };
 }
 
+/** Retry one completed operational merge failure without repeating a broken gate indefinitely. */
+export async function shouldRetryOperationalMerge(
+  reader: GithubGet,
+  controlRepository: string,
+  repository: string,
+  headSha: string,
+  context: string,
+  gate: StatusFact | undefined
+): Promise<boolean> {
+  if (gate?.state !== "success") return false;
+  const run = await reader.get(`repos/${controlRepository}/actions/runs/${gate.run_id}`);
+  if (
+    !isJsonRecord(run) || run.id !== gate.run_id ||
+    getJsonString(run.repository, "full_name") !== controlRepository ||
+    run.path !== ".github/workflows/handle-pr-dispatch.yml" ||
+    run.event !== "repository_dispatch" || run.status !== "completed" ||
+    !["failure", "timed_out", "cancelled"].includes(getJsonString(run, "conclusion"))
+  ) return false;
+  const jobs = await reader.get(`repos/${controlRepository}/actions/runs/${gate.run_id}/jobs?per_page=100`);
+  if (!getJsonArray(jobs, "jobs").some((job) =>
+    isJsonRecord(job) && job.name === "Automatic squash merge (operational)" &&
+    job.status === "completed" && ["failure", "timed_out", "cancelled"].includes(getJsonString(job, "conclusion"))
+  )) return false;
+  const history = await reader.get(`repos/${repository}/commits/${headSha}/statuses?per_page=100`);
+  if (!Array.isArray(history) || history.length >= 100) return false;
+  const successfulRuns = new Set<number>();
+  for (const status of history) {
+    if (!isJsonRecord(status) || status.context !== context || status.state !== "success" ||
+      !hasValidStatusAttestation(status, { repository, sha: headSha, context })) continue;
+    const id = trustedControlRunId(getJsonString(status, "target_url"), controlRepository);
+    if (id) successfulRuns.add(id);
+  }
+  return successfulRuns.has(gate.run_id) && successfulRuns.size === 1;
+}
+
 function isMissingManifest(error: unknown): boolean {
   return error instanceof Error && /HTTP 404\b/.test(error.message);
 }
@@ -531,6 +566,23 @@ export async function scanOpenPullRequests(
     already_processed: 0,
     blocked_unauthorized: 0,
   };
+  // Avoid launching an unbounded burst of workflows against the shared App
+  // installation quota. Deferred heads have no reservation and are picked up
+  // by the next intake scan.
+  let reservedDispatches = 0;
+  let deferredDispatches = 0;
+  let activeForRepository = 0;
+  let reservedForRepository = 0;
+  const reserveOrBlock = async (...args: Parameters<typeof reserveStatusOrBlock>) => {
+    if (reservedDispatches >= 4 || activeForRepository + reservedForRepository >= 4) {
+      deferredDispatches += 1;
+      return false;
+    }
+    if (!(await reserveStatusOrBlock(...args))) return false;
+    reservedDispatches += 1;
+    reservedForRepository += 1;
+    return true;
+  };
 
   for (const repository of repositories) {
     const stableBranch = branchNameForRole("stable");
@@ -542,6 +594,30 @@ export async function scanOpenPullRequests(
       // The control repository governs its own stable pull requests in self CI.
       return branchRoleOf(getJsonString(pull.pull.base, "ref")) === "beta";
     });
+    activeForRepository = 0;
+    reservedForRepository = 0;
+    const cachedStatuses = new Map<string, Map<string, StatusFact>>();
+    for (const pull of pulls) {
+      const baseRef = getJsonString(pull.pull.base, "ref");
+      if (baseRef !== stableBranch || isReservedMergeSourceRef(getJsonString(pull.pull.head, "ref"))) continue;
+      const statuses = statusMap(
+        await reader.get(`repos/${repository}/commits/${pull.headSha}/status`),
+        controlRepository,
+        repository,
+        pull.headSha
+      );
+      cachedStatuses.set(pull.headSha, statuses);
+      const pending = statuses.get(stableContexts.pr_governance);
+      if (pending?.state !== "pending") continue;
+      if (pendingLeaseActive(pending)) {
+        activeForRepository += 1;
+        continue;
+      }
+      const run = await reader.get(`repos/${controlRepository}/actions/runs/${pending.run_id}`);
+      if (["queued", "in_progress", "pending", "waiting", "requested"].includes(getJsonString(run, "status"))) {
+        activeForRepository += 1;
+      }
+    }
     result.open_pull_requests += pulls.length;
     for (const pull of pulls) {
       const headRef = getJsonString(pull.pull.head, "ref");
@@ -668,7 +744,7 @@ export async function scanOpenPullRequests(
           }
         }
       }
-      const statuses = statusMap(
+      const statuses = cachedStatuses.get(pull.headSha) ?? statusMap(
         await reader.get(`repos/${repository}/commits/${pull.headSha}/status`),
         controlRepository,
         repository,
@@ -742,12 +818,16 @@ export async function scanOpenPullRequests(
             isJsonRecord(detail) &&
             detail.state === "open" &&
             detail.draft === false &&
-            detail.mergeable_state === "behind" &&
             head.sha === pull.headSha &&
             base.ref === stableBranch &&
             !isReservedMergeSourceRef(getJsonString(head, "ref")) &&
             headRepo.full_name === repository &&
-            baseRepo.full_name === repository
+            baseRepo.full_name === repository &&
+            (detail.mergeable_state === "behind" ||
+              (detail.mergeable_state !== "dirty" && await shouldRetryOperationalMerge(
+                reader, controlRepository, repository, pull.headSha,
+                stableContexts.merge_validation, statuses.get(stableContexts.merge_validation)
+              )))
           ) {
             if (
               !(await reserveOrBlock(
@@ -756,7 +836,7 @@ export async function scanOpenPullRequests(
                 repository,
                 pull.headSha,
                 "PR Governance",
-                "Retry signed CI-green PR branch refresh via central governance"
+                "Retry signed CI-green PR through central governance"
               ))
             )
               continue;
@@ -827,6 +907,9 @@ export async function scanOpenPullRequests(
     if (observe) await observe(repository, pulls);
   }
 
+  if (deferredDispatches > 0) {
+    console.log(`Deferred ${deferredDispatches} PR dispatches until the next intake scan.`);
+  }
   return result;
 }
 
