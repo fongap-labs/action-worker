@@ -16,13 +16,17 @@ test("optional scans defer when core API remaining reaches the reserved budget",
   assert.equal(decision.run, false);
   assert.equal(decision.remaining, 1000);
   assert.equal(decision.limit, 5000);
-  assert.equal(decision.reserve, 1000);
+  // The critical merge path keeps at least a quarter of the pool.
+  assert.equal(decision.reserve, 1250);
+  assert.equal(decision.reserve * 4 >= decision.limit, true);
   assert.equal(decision.reset_at, new Date(1800000000 * 1000).toISOString());
   assert.equal(evaluateGithubCoreBudget(quota(0)).run, false);
   assert.equal(evaluateGithubCoreBudget(quota(999)).run, false);
-  assert.equal(evaluateGithubCoreBudget(quota(1001)).run, true);
+  assert.equal(evaluateGithubCoreBudget(quota(1250)).run, false);
+  assert.equal(evaluateGithubCoreBudget(quota(1251)).run, true);
   assert.equal(evaluateGithubCoreBudget(quota(200, 1000)).run, false);
-  assert.equal(evaluateGithubCoreBudget(quota(201, 1000)).run, true);
+  assert.equal(evaluateGithubCoreBudget(quota(250, 1000)).run, false);
+  assert.equal(evaluateGithubCoreBudget(quota(251, 1000)).run, true);
   assert.equal(evaluateGithubCoreBudget(quota(300, 5000), 299).run, true);
 });
 

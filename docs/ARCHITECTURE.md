@@ -63,7 +63,7 @@ Action Worker 不保留项目目录、不保留项目专属的测试映射，也
 
 兜底入口是 `intake.yml` 的 `Pull requests` 作业。它扫描 `AW_REPOSITORY_POLICY` 中受管仓库的未关闭 PR，并为每个缺少结论的 PR 向 `handle-pr-dispatch.yml` 提交一个治理任务。业务仓库的 Actions 不是安全前提。
 
-实时入口是业务仓库中唯一的桥接 `notify-action-worker.yml`（模板见 `templates/bridge/`）：PR 变化时发送 `run-pr-governance`，PR 关闭时发送 `cancel-pr-work`，默认发布分支有 push 时发送 `run-intake`。它不保存中央策略、密钥或审查规则，也不执行重型任务。
+实时入口是业务仓库中唯一的桥接 `notify-action-worker.yml`（模板见 `templates/bridge/`）：PR 变化时发送 `run-pr-governance`，PR 关闭时发送 `cancel-pr-work`，Merge Group 创建时发送 `run-central-ci-merge-group`，默认发布分支有 push 时发送 `run-intake`。它不保存中央策略、密钥或审查规则，也不执行重型任务。
 
 ```text
 受管仓库的 PR

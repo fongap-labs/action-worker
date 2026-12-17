@@ -137,12 +137,15 @@ test("the bridge categorizes authorization errors without logging API response b
   );
 });
 
-test("merge group bridge records events without credentials or checkout", async () => {
+test("merge group bridge dispatches the queue identity without checkout", async () => {
   const queue = workflow.jobs["merge-group"];
   assert.ok(queue);
-  assert.deepEqual(queue.steps, [
-    { name: "Record merge group event", run: "echo 'Merge group event observed.'" },
-  ]);
+  const dispatch = queue.steps.find((step) => step.name === "Dispatch central merge-group CI");
+  assert.ok(dispatch?.run);
+  assert.match(dispatch.run, /event_type:"run-central-ci-merge-group"/);
+  assert.match(dispatch.run, /gh-readonly-queue/);
+  assert.match(dispatch.run, /merge_group_base_sha:\$base_sha/);
+  assert.equal(dispatch.run.includes("actions/checkout"), false);
   assert.match(source, /merge_group:\n {4}types: \[checks_requested\]/);
   const policy = JSON.parse(await readFile("policies/security.json", "utf8")) as {
     approved_workflows: { path: string; sha256: string }[];

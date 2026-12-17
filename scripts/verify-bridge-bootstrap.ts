@@ -29,8 +29,13 @@ export function assertBridgeBootstrap(
     throw new CliError("Trusted bootstrap accepts only the new approved bridge.", 65);
   }
   const digest = createHash("sha256").update(template).digest("hex");
-  const entries = approvalEntries.filter((entry) => entry.path === bridgePath);
-  if (entries.length !== 1 || entries[0]?.sha256 !== digest || candidate !== template) {
+  // Historical hashes stay approved while managed repositories migrate. The
+  // current template digest must be approved exactly once, and the candidate
+  // must be byte-identical to that template.
+  const matches = approvalEntries.filter(
+    (entry) => entry.path === bridgePath && entry.sha256 === digest
+  );
+  if (matches.length !== 1 || candidate !== template) {
     throw new CliError("Trusted bootstrap bridge differs from the security-approved template.", 65);
   }
 }

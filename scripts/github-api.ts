@@ -199,8 +199,9 @@ export function parseRetryAfter(value: string | null, now = Date.now()): number 
   return Number.isNaN(retryAt) ? undefined : Math.max(0, retryAt - now);
 }
 
+/** Keep at least a quarter of the REST core budget for the critical merge path. */
 export function githubCoreReserve(limit: number): number {
-  return Math.ceil(limit / 5);
+  return Math.ceil(limit / 4);
 }
 
 export function isRetryableStatus(status: number): boolean {
@@ -397,7 +398,9 @@ export class GithubReader {
         }
         if (attempt + 1 >= this.attemptLimit || retryDelay > 30_000) throw error;
         this.audit.retry();
-        await sleep(retryDelay);
+        // Spread wake-ups so concurrent jobs do not hit the pool at the same instant.
+        const jitter = retryDelay > 0 ? Math.floor(Math.random() * Math.min(1000, retryDelay)) : 0;
+        await sleep(retryDelay + jitter);
       } finally {
         clearTimeout(timer);
       }
