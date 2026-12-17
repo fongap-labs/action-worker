@@ -254,6 +254,112 @@ export class GithubReader {
     }
   }
 
+  /**
+   * Batched GraphQL reads share one HTTP request for many repository/PR/status facts.
+   * The endpoint is audited like REST and uses the reader's credential and retry policy.
+   */
+  async graphql<T = unknown>(
+    query: string,
+    variables: Record<string, unknown> = {}
+  ): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < this.attemptLimit; attempt += 1) {
+      for (const limit of [this.secondaryLimit, this.primaryLimit]) {
+        if (limit.cooldown && Date.now() < limit.cooldown.until) {
+          throw limit.cooldown.error;
+        }
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const headers: Record<string, string> = {
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        };
+        if (this.token) headers.Authorization = `Bearer ${this.token}`;
+        this.audit.fetchStart(false, "graphql", this.credential);
+        let response: Response;
+        try {
+          response = await fetch(`${this.apiUrl}/graphql`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ query, variables }),
+            signal: controller.signal,
+          });
+        } catch (error) {
+          this.audit.fetchTransportError();
+          throw error;
+        }
+        this.audit.fetchResponse(response.status, response.headers, this.credential);
+        if (!response.ok) {
+          const body = (await response.text().catch(() => "")).slice(0, 4096);
+          let githubMessage = "";
+          try {
+            const parsed: unknown = JSON.parse(body);
+            githubMessage = getJsonString(parsed, "message");
+          } catch {
+            // Headers alone can still identify primary/secondary rate limits.
+          }
+          const kind = classifyGithubFailure(response.status, response.headers, githubMessage);
+          if (kind === "primary-rate-limit" || kind === "secondary-rate-limit") {
+            this.audit.rateLimited(kind);
+          }
+          const resetAtMs =
+            kind === "primary-rate-limit" || response.headers.get("x-ratelimit-remaining") === "0"
+              ? rateLimitReset(response.headers)
+              : undefined;
+          throw new GithubHttpError(response.status, parseRetryAfter(response.headers.get("retry-after")), {
+            path: "/graphql",
+            kind,
+            resetAtMs,
+            requestId: response.headers.get("x-github-request-id") ?? undefined,
+          });
+        }
+        const payload = await response.json();
+        if (!isJsonRecord(payload)) {
+          throw new CliError("GitHub GraphQL response is invalid.", 65);
+        }
+        if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+          throw new CliError("GitHub GraphQL request returned errors.", 65);
+        }
+        return payload.data as T;
+      } catch (error) {
+        lastError = error;
+        let retryDelay = this.retryDelayMs * 2 ** attempt;
+        if (error instanceof GithubHttpError) {
+          if (error.kind === "primary-rate-limit" || error.kind === "secondary-rate-limit") {
+            const now = Date.now();
+            retryDelay =
+              error.kind === "primary-rate-limit"
+                ? Math.max(0, (error.resetAtMs ?? Number.POSITIVE_INFINITY) - now) + 250
+                : Math.max(
+                    error.retryAfterMs ?? 60_000,
+                    error.resetAtMs === undefined ? 0 : error.resetAtMs - now
+                  );
+            const until = now + retryDelay;
+            const limit =
+              error.kind === "primary-rate-limit" ? this.primaryLimit : this.secondaryLimit;
+            if (!limit.cooldown || limit.cooldown.until < until) {
+              limit.cooldown = { error, until };
+            }
+          } else if (!isRetryableStatus(error.status)) {
+            throw error;
+          } else {
+            retryDelay = error.retryAfterMs ?? retryDelay;
+          }
+        }
+        if (attempt + 1 >= this.attemptLimit || retryDelay > 30_000) throw error;
+        this.audit.retry();
+        const jitter = retryDelay > 0 ? Math.floor(Math.random() * Math.min(1000, retryDelay)) : 0;
+        await sleep(retryDelay + jitter);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw lastError;
+  }
+
   async get(path: string): Promise<unknown> {
     if (!immutableGithubPath(path)) {
       return await this.fetchJson(path, false);
