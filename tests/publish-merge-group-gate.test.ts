@@ -8,10 +8,10 @@ import {
 const prHead = "a".repeat(40);
 const base = "b".repeat(40);
 
-test("merge group queue identity binds branch, PR number and head SHA", () => {
+test("merge group queue identity binds branch, PR number and immutable suffix", () => {
   assert.deepEqual(
     parseQueueGateIdentity(`refs/heads/gh-readonly-queue/main/pr-318-${prHead}`),
-    { targetBranch: "main", prNumber: 318, prHeadSha: prHead }
+    { targetBranch: "main", prNumber: 318 }
   );
   for (const invalid of [
     `refs/heads/main/pr-318-${prHead}`,
@@ -67,7 +67,7 @@ test("merge group gate rejects a mismatched branch or missing PR scope before wr
           },
         }
       ),
-    /no longer matches|admitted pull request/
+    /head SHA is invalid|no longer matches|admitted pull request/
   );
   assert.equal(writes.length, 0);
 });

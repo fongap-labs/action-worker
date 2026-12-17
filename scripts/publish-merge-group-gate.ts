@@ -21,7 +21,6 @@ import { postGithubCommitStatus } from "./status-write-retry.ts";
 export type QueueGateIdentity = {
   targetBranch: string;
   prNumber: number;
-  prHeadSha: string;
 };
 
 /** Extract the PR identity from the immutable merge-group queue ref. */
@@ -36,7 +35,6 @@ export function parseQueueGateIdentity(mergeGroupRef: string): QueueGateIdentity
   return {
     targetBranch: match[1]!,
     prNumber: Number(match[2]),
-    prHeadSha: match[3]!,
   };
 }
 
@@ -89,28 +87,30 @@ export async function publishMergeGroupGate(
   }
   const repository = options.repository;
   const controlRepository = options.controlRepository ?? defaultControlRepository;
+  const pull = await reader.get(`repos/${repository}/pulls/${identity.prNumber}`);
+  if (!isJsonRecord(pull)) {
+    throw new CliError("Merge group pull request is unavailable.", 75);
+  }
+  const prHeadSha = isJsonRecord(pull.head) ? getJsonString(pull.head, "sha") : "";
+  if (!/^[0-9a-f]{40}$/.test(prHeadSha)) {
+    throw new CliError("Merge group pull request head SHA is invalid.", 75);
+  }
   const scope = await readCurrentPrCiScope(
     reader,
     repository,
     identity.prNumber,
-    identity.prHeadSha,
+    prHeadSha,
     options.targetBranch
   );
   if (!scope || scope.baseSha !== options.baseSha) {
     throw new CliError("Merge group PR CI snapshot is no longer current.", 75);
   }
-  const pull = await reader.get(`repos/${repository}/pulls/${identity.prNumber}`);
-  if (!isJsonRecord(pull)) {
-    throw new CliError("Merge group pull request is unavailable.", 75);
-  }
-  const statuses = await reader.get(
-    `repos/${repository}/commits/${identity.prHeadSha}/status`
-  );
+  const statuses = await reader.get(`repos/${repository}/commits/${prHeadSha}/status`);
   const contract = loadGateContract();
   const contexts = gateContextsForBranch(contract, options.targetBranch);
   const governanceStatus = latestAttestedStatus(statuses, {
     repository,
-    sha: identity.prHeadSha,
+    sha: prHeadSha,
     context: contexts.pr_governance,
   });
   const governanceRunUrl = getJsonString(governanceStatus, "target_url");
@@ -119,7 +119,7 @@ export async function publishMergeGroupGate(
   }
   const mergeGate = latestAttestedStatus(statuses, {
     repository,
-    sha: identity.prHeadSha,
+    sha: prHeadSha,
     context: contexts.merge_validation,
   });
   const description = originalStatusDescription(mergeGate);
@@ -131,7 +131,7 @@ export async function publishMergeGroupGate(
     statuses,
     repository,
     identity.prNumber,
-    identity.prHeadSha,
+    prHeadSha,
     options.baseSha,
     governanceRunUrl,
     controlRepository,
@@ -143,7 +143,7 @@ export async function publishMergeGroupGate(
     statuses,
     repository,
     identity.prNumber,
-    identity.prHeadSha,
+    prHeadSha,
     options.baseSha,
     options.targetBranch
   );
