@@ -28,6 +28,7 @@ import {
   statusAwareReader,
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { prefetchOpenPullRequests } from "./graphql-prefetch.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { postMergeQueueDispatch, scanMergeQueues } from "./intake-merge-queues.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
@@ -1015,7 +1016,19 @@ async function main(): Promise<void> {
 
   const policy = parseJson(policyRaw, "AW_REPOSITORY_POLICY must be valid JSON.", 65);
   const target = trustedIntakeTarget(policy, process.env.AW_INTAKE_TARGET_REPOSITORY ?? "");
-  const reader = statusAwareReader(apiUrl, controlToken, statusToken);
+  const baseReader = statusAwareReader(apiUrl, controlToken, statusToken);
+  let reader = baseReader;
+  try {
+    const prefetched = await prefetchOpenPullRequests(
+      baseReader,
+      repositoriesForCapability(policy, "pr").filter(
+        (repository) => !target || repository === target
+      )
+    );
+    reader = prefetched.reader;
+  } catch {
+    console.warn("::notice::GraphQL pull request prefetch unavailable; using REST reads.");
+  }
   const branchPolicy = readBranchPolicy();
   const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
   // Queue entries are found from their refs first: GitHub drops an entry whose gate stays silent.
