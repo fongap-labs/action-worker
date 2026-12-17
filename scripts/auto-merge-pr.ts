@@ -480,6 +480,26 @@ export async function assertCurrentMergeCiScope(
   }
 }
 
+/**
+ * Ordinary targets need no API read for stable branches. Only a rejected
+ * ordinary target needs the approved-bootstrap probe, so checking the probe
+ * first burned several requests on every merge in the control repository.
+ */
+export async function verifyAutomaticMergeTarget(
+  repository: string,
+  targetBranch: string,
+  get: (path: string) => Promise<unknown>,
+  approvedBootstrap: () => Promise<boolean>
+): Promise<"ordinary" | "approved-bootstrap"> {
+  try {
+    await assertOrdinaryTarget(get, repository, targetBranch, readBranchPolicy());
+    return "ordinary";
+  } catch (error) {
+    if (await approvedBootstrap()) return "approved-bootstrap";
+    throw error;
+  }
+}
+
 /** Central policy selects the queue; until central settings enable it, live protection decides. */
 async function usesMergeQueue(
   pull: unknown,
@@ -644,17 +664,15 @@ async function main(): Promise<void> {
     throw new CliError("Next merge admission requires the exact current CI snapshot.", 75);
   }
   const reader = { get: (path: string) => getGithubJson(path, readToken) };
-  const callerBootstrap =
-    targetRole === "stable" &&
-    (await isApprovedPrivateCiCallerBootstrapPull(reader, repository, Number(number)));
-  if (!callerBootstrap) {
-    await assertOrdinaryTarget(
-      (path) => getGithubJson(path, readToken),
-      repository,
-      targetBranch,
-      readBranchPolicy()
-    );
-  }
+  const targetApproval = await verifyAutomaticMergeTarget(
+    repository,
+    targetBranch,
+    (path) => getGithubJson(path, readToken),
+    async () =>
+      targetRole === "stable" &&
+      isApprovedPrivateCiCallerBootstrapPull(reader, repository, Number(number))
+  );
+  const callerBootstrap = targetApproval === "approved-bootstrap";
   const advancedBaseNeedsRefresh =
     targetRole === "stable" &&
     authorizeAdvancedBaseRefresh(
