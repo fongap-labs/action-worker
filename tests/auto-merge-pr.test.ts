@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import {
   armNativeAutoMerge,
+  verifyAutomaticMergeTarget,
   assertCurrentMergeCiScope,
   assertReadyForAutomaticMerge,
   authorizeAdvancedBaseRefresh,
@@ -773,6 +774,51 @@ test("final Next merge admission requires the exact signed next snapshot", async
       betaBranch
     ),
     /CI snapshot scope changed/
+  );
+});
+
+test("ordinary stable merge targets skip the approved-bootstrap probe", async () => {
+  let bootstrapCalls = 0;
+  const reads: string[] = [];
+  const result = await verifyAutomaticMergeTarget(
+    repository,
+    stableBranch,
+    async (path) => {
+      reads.push(path);
+      return {};
+    },
+    async () => {
+      bootstrapCalls += 1;
+      return false;
+    }
+  );
+  assert.equal(result, "ordinary");
+  assert.equal(bootstrapCalls, 0);
+  assert.deepEqual(reads, []);
+
+  let betaBootstrapCalls = 0;
+  assert.equal(
+    await verifyAutomaticMergeTarget(
+      repository,
+      betaBranch,
+      async () => ({}),
+      async () => {
+        betaBootstrapCalls += 1;
+        return true;
+      }
+    ),
+    "approved-bootstrap"
+  );
+  assert.equal(betaBootstrapCalls, 1);
+  await assert.rejects(
+    () =>
+      verifyAutomaticMergeTarget(
+        repository,
+        betaBranch,
+        async () => ({}),
+        async () => false
+      ),
+    /Beta CI requires/
   );
 });
 
