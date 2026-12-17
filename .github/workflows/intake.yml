@@ -8,6 +8,12 @@ name: 自动 · 总控调度
 on:
   push:
     branches: [main]
+    # Ordinary control-plane changes do not invalidate business PR verdicts.
+    # Only policy/contract changes need an immediate full reconciliation; the
+    # hourly schedule and targeted bridge events remain the fallback.
+    paths:
+      - "policies/**"
+      - "contracts/**"
   repository_dispatch:
     types: [run-intake, run-state-recovery]
   schedule:
