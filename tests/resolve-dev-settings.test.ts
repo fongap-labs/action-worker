@@ -29,8 +29,10 @@ test("retired dev protection wake path stays absent from settings reconciliation
     false
   );
   assert.doesNotMatch(workflow, /dev_protection_changed/);
-  const intake = parse(readFileSync(".github/workflows/intake.yml", "utf8"));
-  assert.match(intake.jobs["pull-requests"].if, /github\.event_name != 'workflow_run'/);
+  const intakeSource = readFileSync(".github/workflows/intake.yml", "utf8");
+  const intake = parse(intakeSource);
+  // Central reconciliation is event-driven with a low-frequency fallback; no run loop.
+  assert.doesNotMatch(intakeSource, /workflow_run/);
   assert.match(
     intake.jobs["pull-requests"].if,
     /github\.ref_name == github\.event\.repository\.default_branch/

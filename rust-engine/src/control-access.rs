@@ -10,6 +10,12 @@ use crate::github::{GithubError, GithubRead};
 use crate::policy::{PolicyError, PolicyResult};
 
 pub fn classify_control_error(error: &GithubError, permission_message: &str) -> PolicyError {
+    if error.is_rate_limited() {
+        return PolicyError::new(
+            "::error::GitHub API rate limit during control-read validation. Respect Retry-After.",
+            75,
+        );
+    }
     match error.status {
         Some(401) => PolicyError::new(
             "::error::Repository read credential rejected (HTTP 401).",
@@ -125,6 +131,17 @@ mod tests {
             assert!(error.message.contains(expected), "{status:?} {}", error.message);
             assert!(!error.message.contains("secret-placeholder"));
         }
+    }
+
+    #[test]
+    fn rate_limited_control_reads_are_retryable_not_permission_failures() {
+        let error = GithubError {
+            status: Some(403),
+            message: "GitHub API rate limit (HTTP 403); retry after 9s.".to_string(),
+        };
+        let classified = classify_control_error(&error, "Pull Requests Read");
+        assert_eq!(classified.code, 75);
+        assert!(classified.message.contains("rate limit"));
     }
 
     #[test]

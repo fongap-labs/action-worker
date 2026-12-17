@@ -48,6 +48,14 @@ test("the bridge tells Action Worker about every change it cannot see by itself"
   assert.ok(template.includes('workflows: ["Private source CI"]'));
   assert.ok(template.includes("types: [completed]"));
   assert.ok(template.includes("workflow_run.id"));
+  const mergeGroupJob = template.split("  merge-group:\n")[1]?.split("\n  pull-request:\n")[0] ?? "";
+  assert.ok(mergeGroupJob.length > 0);
+  assert.match(mergeGroupJob, /event_type:"run-central-ci-merge-group"/);
+  for (const field of ["repository", "target_branch", "head_ref", "head_sha", "base_sha"]) {
+    assert.match(mergeGroupJob, new RegExp(`--arg ${field} `), field);
+  }
+  assert.match(mergeGroupJob, /merge_group_base_sha:\$base_sha/);
+  assert.equal(mergeGroupJob.includes("actions/checkout"), false);
   const completionJob = template.split("  private-ci-completed:\n")[1] ?? "";
   assert.ok(completionJob.length > 0);
   assert.ok(completionJob.includes("private-ci-completed-"));
