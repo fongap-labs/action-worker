@@ -89,7 +89,7 @@ export function attestFixtureStatuses<T>(
 
 export function attestFixtureResponseForPath<T>(path: string, value: T, runAttempt = 1): T {
   const match =
-    /^repos\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:commits\/([0-9a-f]{40})\/status|statuses\/([0-9a-f]{40}))(?:\?|$)/.exec(
+    /^repos\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:commits\/([0-9a-f]{40})\/status(?:es)?|statuses\/([0-9a-f]{40}))(?:\?|$)/.exec(
       path
     );
   if (!match) return value;

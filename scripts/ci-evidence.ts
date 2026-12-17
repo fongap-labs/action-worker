@@ -164,15 +164,27 @@ export function latestCiStatus(response: unknown, context: string): JsonRecord |
     )[0];
 }
 
+/**
+ * The newest status for a context that claims a control-plane run. Any writer with commit
+ * status access can publish a newer status (for example the bridge's "dispatch pending"), but
+ * only a control run URL can lead to a signed attestation, so a later untrusted claim must not
+ * shadow an earlier governed one. A newer *trusted* status still wins, including pending or
+ * failure, so a fresh governance attempt always stays authoritative.
+ */
 export function trustedCiStatus(
   response: unknown,
   context: string,
   controlRepository: string
 ): JsonRecord | undefined {
-  const status = latestCiStatus(response, context);
-  if (!status) return undefined;
-  const targetUrl = getJsonString(status, "target_url");
-  return trustedControlRunId(targetUrl, controlRepository) ? status : undefined;
+  return getJsonArray(response, "statuses")
+    .filter(isJsonRecord)
+    .filter((item) => getJsonString(item, "context") === context)
+    .filter(
+      (item) => trustedControlRunId(getJsonString(item, "target_url"), controlRepository) !== null
+    )
+    .sort((left, right) =>
+      getJsonString(right, "created_at").localeCompare(getJsonString(left, "created_at"))
+    )[0];
 }
 
 export function hasTrustedSuccessfulCiEvidence(

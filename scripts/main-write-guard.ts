@@ -177,12 +177,36 @@ export async function hasVerifiedMainWriteGuard(
   return false;
 }
 
+/**
+ * The combined status exposes only the newest status per context, so a later untrusted
+ * "pending" write can hide an earlier successful governance attestation. Read the bounded
+ * status history instead; every candidate is still verified before it can count.
+ */
+async function commitStatusHistory(
+  reader: GithubReader,
+  repository: string,
+  sha: string
+): Promise<{ statuses: JsonRecord[] }> {
+  const statuses: JsonRecord[] = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const response = await reader.get(
+      `repos/${repository}/commits/${sha}/statuses?per_page=100&page=${page}`
+    );
+    if (!Array.isArray(response)) {
+      throw new CliError("::error::Invalid commit status history response.", 65);
+    }
+    statuses.push(...response.filter(isJsonRecord));
+    if (response.length < 100) return { statuses };
+  }
+  throw new CliError("::error::Commit status history exceeded supported pagination.", 65);
+}
+
 async function requireCentralPrEvidence(
   reader: GithubReader,
   repository: string,
   prHeadSha: string
 ): Promise<void> {
-  const status = await reader.get(`repos/${repository}/commits/${prHeadSha}/status`);
+  const status = await commitStatusHistory(reader, repository, prHeadSha);
   const controlRepository = getControlRepository();
   const runReader = completedPrRunReader(reader, controlRepository);
   const label = `${repository}@${prHeadSha.slice(0, 12)}`;
