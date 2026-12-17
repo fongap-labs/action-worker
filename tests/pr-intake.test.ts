@@ -4,6 +4,7 @@ import { GithubHttpError } from "../scripts/github-api.ts";
 import {
   scanOpenPullRequests,
   shouldRetryDependencyPublish,
+  shouldRetryOperationalMerge,
 } from "../scripts/intake-open-prs.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 
@@ -12,6 +13,96 @@ import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const shaC = "cccccccccccccccccccccccccccccccccccccccc";
+
+test("intake bounds dispatch bursts without reserving deferred heads", async () => {
+  const repository = "fongap-labs/example";
+  const heads = Array.from({ length: 6 }, (_, index) => String(index + 1).repeat(40));
+  const dispatched: number[] = [];
+  const reserved: string[] = [];
+  const result = await scanOpenPullRequests(
+    { [repository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        if (path.includes("/pulls?")) {
+          return heads.map((sha, index) => ({ number: index + 1, head: { sha } }));
+        }
+        if (path.endsWith("/status")) return { statuses: [] };
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async (_repository, number) => { dispatched.push(number); },
+    "fongap-labs/action-worker",
+    undefined,
+    async (_repository, sha) => { reserved.push(sha); }
+  );
+  assert.deepEqual(dispatched, [1, 2, 3, 4]);
+  assert.deepEqual(reserved, heads.slice(0, 4));
+  assert.equal(result.dispatched, 4);
+});
+
+test("intake counts existing governance before reserving new heads", async () => {
+  const repository = "fongap-labs/example";
+  const control = "fongap-labs/action-worker";
+  const heads = Array.from({ length: 6 }, (_, index) => String(index + 1).repeat(40));
+  const dispatched: number[] = [];
+  const result = await scanOpenPullRequests(
+    { [repository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        if (path.includes("/pulls?")) {
+          return heads.map((sha, index) => ({
+            number: index + 1, head: { sha, ref: `feature/${index}` }, base: { ref: "main" },
+          }));
+        }
+        if (path.includes("/commits/") && path.endsWith("/status")) {
+          const pending = heads.slice(0, 3).some((sha) => path.includes(sha));
+          return attestFixtureResponseForPath(path, { statuses: pending ? [{
+            context: "PR Governance", state: "pending", updated_at: new Date().toISOString(),
+            target_url: `https://github.com/${control}/actions/runs/55`,
+          }] : [] });
+        }
+        if (path.endsWith("/runs/55")) return { status: "in_progress" };
+        if (/\/pulls\/\d+$/.test(path)) return {};
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async (_repository, number) => { dispatched.push(number); },
+    control
+  );
+  assert.deepEqual(dispatched, [4]);
+  assert.equal(result.in_flight, 3);
+});
+
+test("operational merge retries once only for the verified failed merge job", async () => {
+  const repository = "fongap-labs/example";
+  const control = "fongap-labs/action-worker";
+  const gate = { state: "success", run_id: 55, updated_at: "", description: "" };
+  const status = (id: number) => ({
+    context: "validate-merge", state: "success",
+    target_url: `https://github.com/${control}/actions/runs/${id}`,
+  });
+  async function attempt(ids: number[], jobConclusion: string) {
+    return shouldRetryOperationalMerge({
+      async get(path: string): Promise<unknown> {
+        if (path.endsWith("/runs/55")) return {
+          id: 55, repository: { full_name: control }, path: ".github/workflows/handle-pr-dispatch.yml",
+          event: "repository_dispatch", status: "completed", conclusion: "failure",
+        };
+        if (path.endsWith("/jobs?per_page=100")) return { jobs: [{
+          name: "Automatic squash merge (operational)", status: "completed", conclusion: jobConclusion,
+        }] };
+        if (path.endsWith("/statuses?per_page=100")) {
+          return attestFixtureResponseForPath(path, ids.map(status));
+        }
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    }, control, repository, shaA, "validate-merge", gate);
+  }
+  assert.equal(await attempt([55], "failure"), true);
+  assert.equal(await attempt([55, 56], "failure"), false);
+  assert.equal(await attempt([55], "success"), false);
+  assert.equal(await attempt([56], "failure"), false);
+});
 
 test("central PR intake redispatches when the PR title no longer matches its successful verdict", async () => {
   const repository = "fongap-labs/example";
@@ -821,6 +912,7 @@ test("central intake retries a signed CI-green PR only when its same-repository 
               base: { ref: "main", repo: { full_name: repository } },
             };
           }
+          if (path.endsWith("/runs/123")) return { id: 123, status: "completed", conclusion: "success" };
           throw new Error(`unexpected API path: ${path}`);
         },
       },

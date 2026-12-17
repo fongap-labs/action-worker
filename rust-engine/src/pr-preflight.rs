@@ -133,6 +133,47 @@ pub fn classify_pr_mergeability(
     Ok(MergePreflightResult::Ready)
 }
 
+/// GitHub may leave mergeability unknown while its background calculation is
+/// backlogged. An immutable comparison can prove ancestry for preflight only.
+/// Diverged branches must still pass GitHub's guarded update and fresh CI.
+pub fn classify_unknown_with_comparison(
+    pull: &Value,
+    comparison: &Value,
+    repository: &str,
+    pr_number: u64,
+    head_sha: &str,
+    base_sha: &str,
+    target_branch: &str,
+    branch_policy: &Value,
+) -> PolicyResult<MergePreflightResult> {
+    let result = classify_pr_mergeability(
+        pull, repository, pr_number, head_sha, base_sha, target_branch, branch_policy,
+    )?;
+    if result != MergePreflightResult::Retry {
+        return Ok(result);
+    }
+    let head = object(pull, "head");
+    let base = object(pull, "base");
+    if branch_names(branch_policy)?.role_of(target_branch) != Some("stable")
+        || text(object(head, "repo"), "full_name") != repository
+        || text(object(base, "repo"), "full_name") != repository
+        || text(object(comparison, "base_commit"), "sha") != base_sha
+    {
+        return Ok(MergePreflightResult::Retry);
+    }
+    let ancestor = text(object(comparison, "merge_base_commit"), "sha");
+    if !is_sha(ancestor) {
+        return Ok(MergePreflightResult::Retry);
+    }
+    Ok(match text(comparison, "status") {
+        "identical" if head_sha == base_sha && ancestor == base_sha => MergePreflightResult::Ready,
+        "ahead" if head_sha != base_sha && ancestor == base_sha => MergePreflightResult::Ready,
+        "behind" if head_sha != base_sha && ancestor == head_sha => MergePreflightResult::Refresh,
+        "diverged" if ancestor != head_sha && ancestor != base_sha => MergePreflightResult::Refresh,
+        _ => MergePreflightResult::Retry,
+    })
+}
+
 pub const CONTROL_PATHS: [&str; 5] = [
     ".github/execution-manifest.json",
     ".github/scripts/central-ci.sh",
@@ -391,6 +432,28 @@ mod tests {
         ] {
             assert_eq!(classify(&pull(overrides)).unwrap(), MergePreflightResult::Retry);
         }
+    }
+
+    #[test]
+    fn unknown_mergeability_uses_only_exact_same_repository_ancestry() {
+        let unknown = pull(json!({"mergeable": null, "mergeable_state": "unknown"}));
+        let compare = |status: &str, base: &str, ancestor: &str| {
+            json!({"status": status, "base_commit": {"sha": base},
+                "merge_base_commit": {"sha": ancestor}})
+        };
+        let decide = |candidate: &Value, comparison: Value| {
+            classify_unknown_with_comparison(candidate, &comparison, REPOSITORY, PR, HEAD, BASE, "main", &policy()).unwrap()
+        };
+        assert_eq!(decide(&unknown, compare("ahead", BASE, BASE)), MergePreflightResult::Ready);
+        assert_eq!(decide(&unknown, compare("behind", BASE, HEAD)), MergePreflightResult::Refresh);
+        assert_eq!(decide(&unknown, compare("diverged", BASE, "cccccccccccccccccccccccccccccccccccccccc")), MergePreflightResult::Refresh);
+        assert_eq!(decide(&unknown, compare("ahead", HEAD, BASE)), MergePreflightResult::Retry);
+        assert_eq!(decide(&unknown, compare("ahead", BASE, HEAD)), MergePreflightResult::Retry);
+        let fork = pull(json!({"mergeable": null, "mergeable_state": "unknown",
+            "head": {"sha": HEAD, "repo": {"full_name": "someone/fork"}}}));
+        assert_eq!(decide(&fork, compare("behind", BASE, HEAD)), MergePreflightResult::Retry);
+        let conflict = pull(json!({"mergeable": false, "mergeable_state": "dirty"}));
+        assert!(classify_unknown_with_comparison(&conflict, &compare("ahead", BASE, BASE), REPOSITORY, PR, HEAD, BASE, "main", &policy()).is_err());
     }
 
     #[test]
