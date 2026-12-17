@@ -1,14 +1,153 @@
-import { hasVerifiedCiEvidence, hasVerifiedControlStatus, type JsonReader } from "./ci-evidence.ts";
 import {
+  hasVerifiedCiEvidence,
+  hasVerifiedControlStatus,
+  trustedCiStatus,
+  type JsonReader,
+} from "./ci-evidence.ts";
+import {
+  type MergeGroupCiScope,
   type MergeGroupSnapshot,
+  mergeGroupCiScopeDescription,
   parseManagedQueueHead,
   type PrCiScope,
   verifyMergeGroupSnapshot,
 } from "./ci-scope-receipt.ts";
 import { getGithubJsonIfExists, getJsonString, isJsonRecord } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { originalStatusDescription } from "./status-attestation.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
+const queueRefPattern =
+  /^refs\/heads\/gh-readonly-queue\/([^/]+)\/pr-([1-9][0-9]*)-([0-9a-f]{40})$/;
+
+export type LiveQueueGateEvidenceOptions = {
+  repository: string;
+  targetBranch: string;
+  prNumber: number;
+  prHeadSha: string;
+  baseSha: string;
+  headSha: string;
+  mergeGroupRef: string;
+  controlRepository: string;
+  activeControlRunUrl?: string;
+};
+
+/**
+ * Verify the exact live queue ref and combined commit, then accept only a signed
+ * queue-scoped CI Evidence status on that commit. Non-reusable queue entries
+ * (base advanced, or a combined multi-PR group) have no current PR snapshot
+ * bound to the new base, so GitHub's live queue ref is the authority that the
+ * tested commit is still queued for this PR.
+ */
+export async function verifyLiveQueuedMergeGroupEvidence(
+  reader: JsonReader,
+  options: LiveQueueGateEvidenceOptions
+): Promise<{ targetUrl: string } | undefined> {
+  const identity = queueRefPattern.exec(options.mergeGroupRef);
+  if (
+    !identity ||
+    identity[1] !== options.targetBranch ||
+    Number(identity[2]) !== options.prNumber ||
+    !shaPattern.test(options.prHeadSha) ||
+    !shaPattern.test(options.baseSha) ||
+    !shaPattern.test(options.headSha) ||
+    options.baseSha === options.headSha
+  ) {
+    return undefined;
+  }
+  const prefix = `repos/${options.repository}`;
+  const refPath = `${prefix}/git/ref/${options.mergeGroupRef.slice("refs/".length)}`;
+  const readLiveRef = async (): Promise<boolean> => {
+    const ref = await getGithubJsonIfExists(refPath, (path) => reader.get(path));
+    return (
+      isJsonRecord(ref) &&
+      ref.ref === options.mergeGroupRef &&
+      getJsonString(ref.object, "type") === "commit" &&
+      getJsonString(ref.object, "sha") === options.headSha
+    );
+  };
+  if (!(await readLiveRef())) return undefined;
+  const branchRef = await getGithubJsonIfExists(
+    `${prefix}/git/ref/heads/${options.targetBranch}`,
+    (path) => reader.get(path)
+  );
+  if (!isJsonRecord(branchRef) || getJsonString(branchRef.object, "sha") !== options.baseSha) {
+    return undefined;
+  }
+  const commit = await getGithubJsonIfExists(`${prefix}/git/commits/${options.headSha}`, (path) =>
+    reader.get(path)
+  );
+  if (
+    !isJsonRecord(commit) ||
+    commit.sha !== options.headSha ||
+    !Array.isArray(commit.parents) ||
+    commit.parents.length < 1 ||
+    commit.parents.length > 2
+  ) {
+    return undefined;
+  }
+  const firstParent = getJsonString(commit.parents[0], "sha");
+  if (!shaPattern.test(firstParent)) return undefined;
+  if (firstParent === options.baseSha) {
+    if (
+      commit.parents.length === 2 &&
+      getJsonString(commit.parents[1], "sha") !== options.prHeadSha
+    ) {
+      return undefined;
+    }
+  } else {
+    if (
+      commit.parents.length !== 2 ||
+      getJsonString(commit.parents[1], "sha") !== options.prHeadSha
+    ) {
+      return undefined;
+    }
+    const comparison = await getGithubJsonIfExists(
+      `${prefix}/compare/${options.baseSha}...${firstParent}`,
+      (path) => reader.get(path)
+    );
+    if (
+      !isJsonRecord(comparison) ||
+      comparison.status !== "ahead" ||
+      getJsonString(comparison.merge_base_commit, "sha") !== options.baseSha
+    ) {
+      return undefined;
+    }
+  }
+  if (!(await readLiveRef())) return undefined;
+  const statuses = await getGithubJsonIfExists(
+    `${prefix}/commits/${options.headSha}/status`,
+    (path) => reader.get(path)
+  );
+  if (statuses === undefined) return undefined;
+  const context = gateContextsForBranch(loadGateContract(), options.targetBranch).ci_evidence;
+  const queueScope: MergeGroupCiScope = {
+    repository: options.repository,
+    targetBranch: options.targetBranch,
+    headRef: options.mergeGroupRef,
+    baseSha: options.baseSha,
+    headSha: options.headSha,
+  };
+  const verified = await hasVerifiedControlStatus(reader, statuses, context, {
+    controlRepository: options.controlRepository,
+    targetRepository: options.repository,
+    targetSha: options.headSha,
+    expectedMergeGroupScope: queueScope,
+    runAttempts: 1,
+    retryDelayMs: 0,
+    activeControlRunUrl: options.activeControlRunUrl,
+  });
+  if (!verified) return undefined;
+  const status = trustedCiStatus(statuses, context, options.controlRepository);
+  const targetUrl = getJsonString(status, "target_url");
+  if (
+    !targetUrl ||
+    originalStatusDescription(status) !== mergeGroupCiScopeDescription(queueScope)
+  ) {
+    return undefined;
+  }
+  return { targetUrl };
+}
 
 /** Queue refs GitHub currently holds for one PR; a ref name alone proves nothing. */
 export async function listPullQueueRefs(

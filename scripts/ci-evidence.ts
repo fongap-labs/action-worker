@@ -119,6 +119,11 @@ export type VerifiedCiEvidenceOptions = {
   expectedPrScope?: PrCiScope;
   /** Set only by a caller that has itself verified the live queue ref and combined commit. */
   expectedMergeGroupScope?: MergeGroupCiScope;
+  /**
+   * The trusted control run currently executing the publisher. A signed status created during
+   * this run is valid evidence even though the run has not completed yet.
+   */
+  activeControlRunUrl?: string;
   approvedStatusFingerprint?: string;
   workflowPaths?: readonly string[];
   runAttempts?: number;
@@ -472,6 +477,17 @@ export async function hasVerifiedControlStatus(
       return true;
     }
     // The status is published before the last steps of the run finish; wait for the verdict.
+    // A trusted publisher verifying its own queue evidence cannot wait for its own run to end.
+    if (
+      options.activeControlRunUrl &&
+      getJsonString(status, "target_url") === options.activeControlRunUrl &&
+      runId === trustedControlRunId(options.activeControlRunUrl, controlRepository) &&
+      getJsonString(run, "status") === "in_progress" &&
+      runInsideWindow(run, createdAt)
+    ) {
+      trace("verified-active-run", { context, run_id: runId });
+      return true;
+    }
     if (attempt + 1 < runAttempts) await sleep(retryDelayMs);
   }
   trace("run-still-running", { context, run_id: runId, attempts: runAttempts });
