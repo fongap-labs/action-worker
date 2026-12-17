@@ -5,6 +5,7 @@ import {
   reconcileHistoricalMainGuards,
 } from "../scripts/historical-main-review.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
+import { mergeGroupCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
 
 const repository = "fongap-labs/example";
@@ -32,7 +33,7 @@ const review: HistoricalMainReview = {
   approval_issue: 8,
 };
 
-function status(sha: string, context: string, targetUrl: string, state: "failure" | "success") {
+function status(sha: string, context: string, targetUrl: string, state: "failure" | "success" | "pending") {
   const description =
     context === "Main Write Guard"
       ? "Untrusted main write"
@@ -219,6 +220,84 @@ test("no historic rewrite without a trusted resolution or exactly verified faile
     await assert.rejects(runReview(), /Historical main review denied/);
     assert.deepEqual(written, []);
   }
+});
+
+test("a later dispatch cannot replace the exact signed gate that landed", async () => {
+  const base = makeReader({ isCancelledGovernance: true });
+  const competing = governanceUrl + "1";
+  const later = {
+    ...status(headSha, "validate-merge", competing, "failure"),
+    created_at: "2026-11-19T00:30:09Z",
+  };
+  const history = [
+    later,
+    { ...status(headSha, "validate-merge", competing, "pending"), created_at: "2026-11-19T00:30:00Z" },
+    status(headSha, "PR Governance", governanceUrl, "success"),
+    status(headSha, "CI Evidence", evidenceUrl, "success"),
+    status(headSha, "validate-merge", governanceUrl, "success"),
+  ];
+  let jobConclusion = "success";
+  const reader = {
+    async get(path: string) {
+      if (path.endsWith(`/commits/${originalSha}/status`)) {
+        return { statuses: [
+          status(originalSha, "Main Write Guard", reviewUrl, "failure"),
+          status(originalSha, "validate-merge", governanceUrl, "success"),
+        ] };
+      }
+      if (path.endsWith(`/commits/${headSha}/status`)) return { statuses: [later] };
+      if (path.endsWith("/statuses?per_page=100&page=1")) return history;
+      if (path.endsWith("/runs/31")) return { ...run(31, "cancelled"), run_attempt: 1 };
+      if (path.endsWith("/runs/31/attempts/1/jobs?per_page=100&page=1")) {
+        return { jobs: [{ name: "PR Governance", status: "completed", conclusion: jobConclusion,
+          started_at: "2026-11-19T00:28:00Z", completed_at: "2026-11-19T00:30:00Z" }] };
+      }
+      return base.get(path);
+    },
+  };
+  const check = () => reconcileHistoricalMainGuards(reader, repository, currentMain,
+    controlRepository, "test", reviewUrl, [review], async () => {});
+  assert.deepEqual(await check(), [originalSha]);
+  jobConclusion = "cancelled";
+  await assert.rejects(check, /Historical main review denied/);
+  jobConclusion = "success";
+  history.unshift({ ...later, created_at: "2026-11-19T00:30:01Z" });
+  await assert.rejects(check, /Historical main review denied/);
+});
+
+test("historical queue evidence requires the exact parent and signed title digest", async () => {
+  const base = makeReader();
+  let parent = "e".repeat(40);
+  const scope = mergeGroupCiScopeDescription({
+    repository, targetBranch: "main", baseSha: parent, headSha: originalSha,
+    headRef: `refs/heads/gh-readonly-queue/main/pr-7-${parent}`,
+  });
+  let digest = `title-sha256=${prTitleFingerprint(originalTitle)}`;
+  function queueStatus(context: string, description: string) {
+    return { ...status(originalSha, context, evidenceUrl, "success"),
+      description: signedStatusDescription({ repository, sha: originalSha, context,
+        state: "success", targetUrl: evidenceUrl, description }) };
+  }
+  const reader = {
+    async get(path: string) {
+      if (path.endsWith(`/commits/${originalSha}/status`)) return { statuses: [
+        status(originalSha, "Main Write Guard", reviewUrl, "failure"),
+        queueStatus("CI Evidence", scope), queueStatus("validate-merge", digest),
+      ] };
+      if (path.endsWith(`/commits/${originalSha}`)) {
+        return { sha: originalSha, parents: [{ sha: parent }] };
+      }
+      return base.get(path);
+    },
+  };
+  const check = () => reconcileHistoricalMainGuards(reader, repository, currentMain,
+    controlRepository, "test", reviewUrl, [review], async () => {});
+  assert.deepEqual(await check(), [originalSha]);
+  digest += "0";
+  await assert.rejects(check, /Historical main review denied/);
+  digest = digest.slice(0, -1);
+  parent = "f".repeat(40);
+  await assert.rejects(check, /Historical main review denied/);
 });
 
 test("a previously signed success is never posted twice", async () => {

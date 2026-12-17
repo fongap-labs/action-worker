@@ -115,8 +115,9 @@ test("prefetched open pull requests map GraphQL facts into REST-shaped snapshots
   assert.equal(pulls.length, 1);
   assert.equal(pulls[0]?.number, 42);
   assert.equal(pulls[0]?.mergeable_state, "behind");
-  assert.equal((pulls[0]?.base as Record<string, unknown>).sha, base);
-  assert.equal((pulls[0]?.head as Record<string, unknown>).sha, head);
+  assert.ok(pulls[0]);
+  assert.equal((pulls[0].base as Record<string, unknown>).sha, base);
+  assert.equal((pulls[0].head as Record<string, unknown>).sha, head);
   const statuses = (await prefetched.reader.get(
     `repos/fongap-labs/mcp-hub/commits/${head}/status`
   )) as { statuses: Array<Record<string, unknown>> };
@@ -163,7 +164,8 @@ test("prefetch maps trusted automation incidents and live merge-queue refs", asy
     "repos/fongap-labs/mcp-hub/issues?state=open&per_page=100&page=1"
   )) as Array<Record<string, unknown>>;
   assert.equal(issues[0]?.number, 9);
-  assert.equal((issues[0]?.user as Record<string, unknown>).login, "fongap-bot[bot]");
+  assert.ok(issues[0]);
+  assert.equal((issues[0].user as Record<string, unknown>).login, "fongap-bot[bot]");
   const comments = (await prefetched.reader.get(
     "repos/fongap-labs/mcp-hub/issues/9/comments?per_page=100"
   )) as Array<Record<string, unknown>>;
@@ -173,7 +175,8 @@ test("prefetch maps trusted automation incidents and live merge-queue refs", asy
     "repos/fongap-labs/mcp-hub/git/matching-refs/heads/gh-readonly-queue"
   )) as Array<Record<string, unknown>>;
   assert.equal(refs[0]?.ref, queueRef);
-  assert.equal((refs[0]?.object as Record<string, unknown>).sha, head);
+  assert.ok(refs[0]);
+  assert.equal((refs[0].object as Record<string, unknown>).sha, head);
 });
 
 test("truncated pull request status contexts fall back to REST reads", async () => {
