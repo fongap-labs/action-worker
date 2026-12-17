@@ -16,6 +16,16 @@ import {
 } from "../scripts/verify-engine-contract.ts";
 import { parseDistributionPolicy } from "../scripts/fetch-engine-artifact.ts";
 
+test("engine distribution publishes only verified source-addressed public binaries", () => {
+  const workflow = readFileSync(".github/workflows/engine-distribution.yml", "utf8");
+  assert.match(workflow, /branches: \[main\]/);
+  assert.match(workflow, /needs: rust-engine-binaries/);
+  assert.match(workflow, /sha256sum --check --status/);
+  assert.match(workflow, /actual.*==.*GITHUB_SHA/);
+  assert.match(workflow, /tag="engine-\$GITHUB_SHA"/);
+  assert.doesNotMatch(workflow, /release (?:upload|delete)|--clobber/);
+});
+
 const rulesets = {
   branch_roles: { stable: "trunk", beta: "preview", canary: "canary" },
 };
