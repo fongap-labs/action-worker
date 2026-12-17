@@ -187,7 +187,7 @@ test("pinned private caller transports its actual target branch and matches the 
     caller,
     /github\.event\.pull_request\.title|github\.event\.inputs|workflow_dispatch/
   );
-  const approvedCodeSha = "addc2de907178f607d924ccbcd35c2d42443e1f9";
+  const approvedCodeSha = "d98b7ffbed01f3a2dda1bab42b73c7c68316c2e6";
   assert.ok(caller.includes(`private-source-ci.yml@${approvedCodeSha}`));
   assert.ok(caller.includes(`action_worker_sha: ${approvedCodeSha}`));
   assert.match(caller, /private-source-ci\.yml@[0-9a-f]{40}/);
