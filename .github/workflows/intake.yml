@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
   repository_dispatch:
-    types: [run-intake]
+    types: [run-intake, run-state-recovery]
   schedule:
     - cron: "17 * * * *"
     - cron: "17 3 * * 1"
@@ -797,7 +797,7 @@ jobs:
       name: governance-policy
       deployment: false
     name: Recover persisted governance tasks
-    if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
