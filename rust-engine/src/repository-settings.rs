@@ -227,11 +227,13 @@ pub fn merge_queue_rule(
     repository: &str,
     _branch: &str,
     grants: &Value,
+    is_private: bool,
+    supported: bool,
 ) -> PolicyResult<Option<Value>> {
     let Some(queue) = policy.get("merge_queue") else {
         return Ok(None);
     };
-    let queue = queue.as_object().filter(|object| object.len() == 1).ok_or_else(|| {
+    let queue = queue.as_object().filter(|object| object.len() == 3).ok_or_else(|| {
         PolicyError::new("The merge queue policy is invalid.", 65)
     })?;
     let parameters = queue.get("parameters").filter(|value| value.is_object()).ok_or_else(|| {
@@ -254,9 +256,35 @@ pub fn merge_queue_rule(
             65,
         ));
     }
-    let has = |capability: &str| crate::policy::has_repository_capability(grants, repository, capability);
-    let enabled = has("merge-queue");
-    Ok(enabled.then(|| serde_json::json!({"type": "merge_queue", "parameters": parameters})))
+    let invalid = || PolicyError::new("The merge queue visibility policy is invalid.", 65);
+    let public = queue.get("public_parameters").and_then(Value::as_object).ok_or_else(invalid)?;
+    let overrides = queue.get("repository_overrides").and_then(Value::as_object).ok_or_else(invalid)?;
+    let valid_sizes = |sizes: &serde_json::Map<String, Value>| {
+        !sizes.is_empty() && sizes.iter().all(|(key, value)| {
+            ["max_entries_to_build", "max_entries_to_merge"].contains(&key.as_str())
+                && value.as_u64().is_some_and(|size| (1..=100).contains(&size))
+        })
+    };
+    if public.len() != 2 || !valid_sizes(public) || overrides.iter().any(|(name, value)| {
+        !crate::is_repository_name(name) || !value.as_object().is_some_and(valid_sizes)
+    }) {
+        return Err(invalid());
+    }
+    let override_values = overrides.get(repository).and_then(Value::as_object);
+    if !supported || !crate::policy::has_repository_capability(grants, repository, "merge-queue") {
+        return Ok(None);
+    }
+    if is_private && override_values.is_some_and(|values| values.values().any(|v| v.as_i64() != Some(1))) {
+        return Err(PolicyError::new("Private merge queues require single-PR settings.", 65));
+    }
+    let mut selected = parameters.as_object().ok_or_else(invalid)?.clone();
+    if !is_private {
+        selected.extend(public.clone());
+    }
+    if let Some(values) = override_values {
+        selected.extend(values.clone());
+    }
+    Ok(Some(serde_json::json!({"type": "merge_queue", "parameters": selected})))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -267,6 +295,8 @@ pub fn managed_repository_rulesets(
     grants: &Value,
     contract: &crate::ci_evidence::GateContract,
     branch_policy: &Value,
+    is_private: bool,
+    queue_supported: bool,
 ) -> PolicyResult<Vec<RulesetPayload>> {
     let mut rulesets = ruleset_payloads(policy, branch_policy)?;
     let reserved = policy
@@ -321,7 +351,7 @@ pub fn managed_repository_rulesets(
         match role {
             Some(role) => {
                 let branch = names.for_role(role).unwrap_or("");
-                merge_queue_rule(policy, repository, branch, grants)
+                merge_queue_rule(policy, repository, branch, grants, is_private, queue_supported)
             }
             None => Ok(None),
         }
@@ -791,6 +821,25 @@ mod tests {
 
 
     #[test]
+    fn queue_parameters_follow_visibility_and_support() {
+        let mut policy: Value = serde_json::from_str(include_str!("../../policies/rulesets.json")).unwrap();
+        policy["merge_queue"]["public_parameters"] = json!({"max_entries_to_build": 3, "max_entries_to_merge": 5});
+        let grants = json!({"example/project": ["pr", "merge-queue"]});
+        let queue = |private, supported| {
+            merge_queue_rule(&policy, "example/project", "main", &grants, private, supported).unwrap()
+        };
+        assert_eq!(queue(false, true).unwrap()["parameters"]["max_entries_to_build"], 3);
+        assert_eq!(queue(false, true).unwrap()["parameters"]["max_entries_to_merge"], 5);
+        assert_eq!(queue(true, true).unwrap()["parameters"]["max_entries_to_build"], 1);
+        assert_eq!(queue(true, true).unwrap()["parameters"]["max_entries_to_merge"], 1);
+        assert!(queue(true, false).is_none());
+        let mut overrides = policy;
+        overrides["merge_queue"]["repository_overrides"] = json!({"example/project": {"max_entries_to_build": 2}});
+        assert_eq!(merge_queue_rule(&overrides, "example/project", "main", &grants, false, true).unwrap().unwrap()["parameters"]["max_entries_to_build"], 2);
+        assert!(merge_queue_rule(&overrides, "example/project", "main", &grants, true, true).is_err());
+    }
+
+    #[test]
     fn managed_rulesets_apply_reserved_branches_and_queue() {
         let branch_policy = json!({
             "branch_roles": {"stable": "main", "beta": "next"}
@@ -818,6 +867,8 @@ mod tests {
                 &json!({"fongap-labs/delta": ["merge-queue"]}),
                 &gate_contract(),
                 &branch_policy,
+                true,
+                true,
             )
         };
         assert_eq!(managed(&policy).unwrap().len(), 1);

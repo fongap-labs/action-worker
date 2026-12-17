@@ -11,6 +11,11 @@
     "beta": "next"
   },
   "merge_queue": {
+    "public_parameters": {
+      "max_entries_to_build": 1,
+      "max_entries_to_merge": 1
+    },
+    "repository_overrides": {},
     "parameters": {
       "check_response_timeout_minutes": 30,
       "grouping_strategy": "ALLGREEN",

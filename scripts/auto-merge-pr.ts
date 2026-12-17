@@ -2,7 +2,6 @@ import {
   assertOrdinaryTarget,
   branchNameForRole,
   branchRoleOf,
-  mergeQueueRule,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
 import { defaultControlRepository, type JsonReader } from "./ci-evidence.ts";
@@ -24,7 +23,7 @@ import { isPullMergeQueueEnabled, squashManagedPull } from "./managed-pr-squash.
 import { isApprovedPrivateCiCallerBootstrapPull } from "./private-ci-evidence.ts";
 import { executeVerifiedQueue } from "./merge-queue-execution.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
-import { readRepositoryPolicyText } from "./repository-policy.ts";
+import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
@@ -440,7 +439,7 @@ async function usesMergeQueue(
 ): Promise<boolean> {
   if (repository === defaultControlRepository) return false;
   const grants: unknown = JSON.parse(readRepositoryPolicyText());
-  if (!mergeQueueRule(readBranchPolicy(), repository, targetBranch, grants)) return false;
+  if (!hasRepositoryCapability(repository, grants, "merge-queue")) return false;
   if (!(await isPullMergeQueueEnabled(getJsonString(pull, "node_id"), readToken))) {
     console.warn(
       `::warning::The ${targetBranch} merge queue is not live yet; using the protected direct squash merge.`
