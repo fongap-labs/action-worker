@@ -8,6 +8,13 @@ import {
 import { CliError } from "./runtime-command.ts";
 import { branchRoleOf } from "./branch-publication-policy.ts";
 
+/** The PR changed or is ineligible for repair while intake was scanning it. */
+export class DependencyRepairUnavailable extends CliError {
+  constructor(message: string) {
+    super(message, 75);
+  }
+}
+
 export type DependencyRepairAdapter = "uv-lock" | "npm-lock" | "pnpm-lock";
 
 export type DependencyRepairRule = {
@@ -242,6 +249,9 @@ function pullFacts(
   value: unknown,
   request: DependencyRepairRequest
 ): Omit<DependencyRepairFacts, "changed_paths"> {
+  if (isJsonRecord(value) && getJsonString(value, "state") === "closed") {
+    throw new DependencyRepairUnavailable("Dependency repair requires an open pull request.");
+  }
   if (
     !isJsonRecord(value) ||
     getJsonString(value, "state") !== "open" ||
@@ -266,7 +276,7 @@ function pullFacts(
     !actor ||
     headRepo !== request.repository
   ) {
-    throw new CliError("Dependency repair request is stale or targets a forked PR.", 75);
+    throw new DependencyRepairUnavailable("Dependency repair request is stale or targets a forked PR.");
   }
 
   return {

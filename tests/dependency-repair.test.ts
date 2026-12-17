@@ -155,6 +155,25 @@ test("dependency repair refuses forked, stale, or untrusted PRs", async () => {
   assert.equal(selectDependencyRepair(parseDependencyRepairManifest(manifest), facts), null);
 });
 
+test("intake skips stale, closed and forked PRs during dependency repair discovery", async () => {
+  const pull = {
+    state: "open", user: { login: "someone" },
+    head: { sha, ref: "feature/test", repo: { full_name: "fongap-labs/example" } },
+    base: { sha: baseSha },
+  };
+  for (const candidate of [
+    { ...pull, state: "closed" },
+    { ...pull, head: { ...pull.head, sha: baseSha } },
+    { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } },
+  ]) {
+    const reader = { async get(path: string): Promise<unknown> {
+      assert.ok(path.endsWith("/pulls/7"));
+      return candidate;
+    } };
+    assert.equal(await needsDependencyRepair(reader, "fongap-labs/example", 7, sha), false);
+  }
+});
+
 test("intake treats a PR with an unsafe file name as not repairable instead of failing", async () => {
   const reader = (filename: string) => ({
     async get(path: string): Promise<unknown> {
