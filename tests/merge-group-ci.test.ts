@@ -128,6 +128,18 @@ test("central CI validates a merge group without release, deploy or PR evidence 
     /AW_CI_SCOPE_MERGE_GROUP_REF: \$\{\{ needs\.prepare\.outputs\.merge_group_ref \}\}/
   );
   assert.match(finalize, /no verdict for the stale queue commit\./);
+  // A queue commit that actually merged keeps its verdict: GitHub deletes the queue ref on
+  // merge, so the publish step distinguishes a landed commit from a rebuilt queue entry.
+  assert.match(
+    finalize,
+    /merged_pulls="\$\(GH_TOKEN="\$QUEUE_READ_TOKEN" gh api "repos\/\$REPOSITORY\/commits\/\$HEAD_SHA\/pulls"/
+  );
+  assert.match(finalize, /any\(\.\[\]\?; \.merge_commit_sha == \$sha/);
+  assert.match(finalize, /queue_gate=false/);
+  assert.match(
+    finalize,
+    /if \[\[ "\$queue_gate" == "true" \]\]; then\n\s+# The queue's required gate/
+  );
   assert.match(finalize, /gate=merge_validation/);
   // A green queue gate is released only after central CI re-verifies PR approval and evidence.
   assert.match(
