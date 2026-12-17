@@ -648,7 +648,8 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.run_linux == 'true' && needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot != 'true' && needs.prepare.outputs.native_private_ref != 'true'
     strategy:
-      fail-fast: true
+      # Shards are independent: retain their results even when another shard fails.
+      fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.prepare.outputs.linux_shards || '["all"]') }}
     uses: ./.github/workflows/central-ci-sandbox.yml
