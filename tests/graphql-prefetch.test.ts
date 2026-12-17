@@ -124,6 +124,58 @@ test("prefetched open pull requests map GraphQL facts into REST-shaped snapshots
   assert.equal(statuses.statuses[0]?.state, "failure");
 });
 
+test("prefetch maps trusted automation incidents and live merge-queue refs", async () => {
+  const queueRef = `refs/heads/gh-readonly-queue/main/pr-5-${base}`;
+  const reader = graphqlReader({
+    r0: {
+      nameWithOwner: "fongap-labs/mcp-hub",
+      isPrivate: false,
+      defaultBranchRef: { name: "main", target: { oid: head, statusCheckRollup: { contexts: { nodes: [] } } } },
+      incidents: {
+        totalCount: 1,
+        nodes: [
+          {
+            __typename: "Issue",
+            number: 9,
+            title: "Main write incident: abcdef123456",
+            authorAssociation: "CONTRIBUTOR",
+            author: { __typename: "Bot", login: "fongap-bot" },
+            comments: {
+              totalCount: 1,
+              nodes: [{ body: "/resolve", authorAssociation: "MEMBER" }],
+            },
+          },
+        ],
+      },
+      queueRefs: {
+        nodes: [
+          {
+            name: queueRef.replace("refs/heads/", ""),
+            prefix: "refs/heads/",
+            target: { oid: head },
+          },
+        ],
+      },
+    },
+  });
+  const prefetched = await prefetchRepositorySnapshots(reader, ["fongap-labs/mcp-hub"]);
+  const issues = (await prefetched.reader.get(
+    "repos/fongap-labs/mcp-hub/issues?state=open&per_page=100&page=1"
+  )) as Array<Record<string, unknown>>;
+  assert.equal(issues[0]?.number, 9);
+  assert.equal((issues[0]?.user as Record<string, unknown>).login, "fongap-bot[bot]");
+  const comments = (await prefetched.reader.get(
+    "repos/fongap-labs/mcp-hub/issues/9/comments?per_page=100"
+  )) as Array<Record<string, unknown>>;
+  assert.equal(comments[0]?.body, "/resolve");
+  const pullsPrefetched = await prefetchOpenPullRequests(reader, ["fongap-labs/mcp-hub"]);
+  const refs = (await pullsPrefetched.reader.get(
+    "repos/fongap-labs/mcp-hub/git/matching-refs/heads/gh-readonly-queue"
+  )) as Array<Record<string, unknown>>;
+  assert.equal(refs[0]?.ref, queueRef);
+  assert.equal((refs[0]?.object as Record<string, unknown>).sha, head);
+});
+
 test("truncated pull request status contexts fall back to REST reads", async () => {
   const reader = graphqlReader(
     {

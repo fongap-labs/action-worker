@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reconcileGovernanceEvent } from "../scripts/governance-reconcile.ts";
+import {
+  reconcileGovernanceEvent,
+  recoverGovernanceLedger,
+} from "../scripts/governance-reconcile.ts";
 import {
   createApiBudgetPool,
   createEmptyLedger,
@@ -144,3 +147,58 @@ test("50 deliveries deferred by rate-limit pause resume once after reset", () =>
   assert.equal(dispatched.document.tasks[taskIdForIdentity(current)]?.attempts, 1);
   assert.equal(dispatched.document.leases[taskIdForIdentity(current)]?.lease_id, "lease-resumed");
 });
+
+test("organization-scale burst across nine repositories deduplicates and recovers leases", () => {
+  const baseNow = Date.parse("2026-12-17T02:00:00.000Z");
+  const baseIso = new Date(baseNow).toISOString();
+  let totalTasks = 0;
+  let totalRecovered = 0;
+  for (let repoIndex = 0; repoIndex < 9; repoIndex += 1) {
+    const repositoryId = 2000 + repoIndex;
+    const currentShard = stateShardForRepository(repositoryId);
+    let document = createEmptyLedger(currentShard, baseIso);
+    const ids = new Set<string>();
+    for (let pr = 1; pr <= 12; pr += 1) {
+      const head = ((repoIndex + 1) * 100 + pr).toString(16).padStart(40, "0");
+      const current = validateTaskIdentity({
+        repository_id: repositoryId,
+        target_ref: "refs/heads/main",
+        pr_number: pr,
+        merge_group_id: null,
+        head_sha: head,
+        effective_merge_sha: head,
+        workflow_version: "org-stress-v1",
+        policy_digest: "org-stress-policy",
+        execution_scope: "pr-governance",
+      });
+      for (let delivery = 0; delivery < 3; delivery += 1) {
+        const result = reconcileGovernanceEvent(
+          document,
+          {
+            request_id: `repo-${repoIndex}-pr-${pr}`,
+            kind: "pr-event",
+            identity: current,
+            observed_at: baseIso,
+          },
+          {
+            owner: "controller",
+            lease_ttl_ms: 60_000,
+            now_ms: baseNow,
+            new_lease_id: () => `lease-${repoIndex}-${pr}`,
+          }
+        );
+        assert.equal(result.action, delivery === 0 ? "dispatch" : "duplicate");
+        ids.add(result.task_id);
+        document = result.document;
+      }
+    }
+    assert.equal(ids.size, 12);
+    const recovery = recoverGovernanceLedger(document, { now_ms: baseNow + 61_000 });
+    assert.equal(recovery.requeued_tasks.length, 12);
+    totalRecovered += recovery.requeued_tasks.length;
+    totalTasks += Object.keys(document.tasks).length;
+  }
+  assert.equal(totalTasks, 108);
+  assert.equal(totalRecovered, 108);
+});
+
