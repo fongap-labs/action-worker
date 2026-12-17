@@ -44,6 +44,38 @@ test("status writes never retry permission failures or malformed requests", asyn
   assert.equal(isRetryableStatusWriteError(new Error("HTTP 404")), false);
   assert.equal(isRetryableStatusWriteError(new Error("HTTP 502")), true);
   assert.equal(isRetryableStatusWriteError(new Error("ECONNRESET")), true);
+  // A 403 rate limit is throttling, not a permission failure: retry it with the reset delay.
+  assert.equal(
+    isRetryableStatusWriteError(
+      new Error("HTTP 403; GitHub: API rate limit exceeded for installation ID 1.")
+    ),
+    true
+  );
+});
+
+test("status writes retry a rate-limited 403 after the server reset delay", async () => {
+  let calls = 0;
+  const waits: number[] = [];
+  const result = await retryTransientStatusWrite(
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw Object.assign(
+          new Error("HTTP 403; GitHub: API rate limit exceeded for installation ID 1."),
+          { retryAfterMs: 2_000 }
+        );
+      }
+      return "written";
+    },
+    async (milliseconds) => {
+      waits.push(milliseconds);
+    },
+    3,
+    () => 0
+  );
+  assert.equal(result, "written");
+  assert.equal(calls, 2);
+  assert.deepEqual(waits, [2_000]);
 });
 
 test("status writes stop after the bounded retry budget", async () => {
