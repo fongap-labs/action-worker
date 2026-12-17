@@ -37,7 +37,11 @@ import {
   isApprovedPrivateCiCallerBootstrapPull,
 } from "./private-ci-evidence.ts";
 import { cacheImmutablePrivateEvidence } from "./private-ci-wait.ts";
-import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
+import {
+  hasRepositoryCapability,
+  readRepositoryPolicyText,
+  repositoriesForCapability,
+} from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
@@ -736,26 +740,33 @@ export async function scanOpenPullRequests(
         continue;
       }
       if (baseRef === stableBranch) {
-        let callerBootstrap = false;
+        // The ordinary stable target resolves without any API read. Only when
+        // it is rejected is the expensive approved-bootstrap evidence needed;
+        // checking bootstrap first burned several requests per open PR.
+        let ordinaryTarget = true;
         try {
-          callerBootstrap = await isApprovedPrivateCiCallerBootstrapPull(
-            admissionReader,
+          await assertOrdinaryTarget(
+            (path) => reader.get(path),
             repository,
-            pull.number
+            stableBranch,
+            rulesetPolicy ?? readBranchPolicy(),
+            policyValue
           );
         } catch {
-          callerBootstrap = false;
+          ordinaryTarget = false;
         }
-        if (!callerBootstrap) {
+        if (!ordinaryTarget) {
+          let callerBootstrap = false;
           try {
-            await assertOrdinaryTarget(
-              (path) => reader.get(path),
+            callerBootstrap = await isApprovedPrivateCiCallerBootstrapPull(
+              admissionReader,
               repository,
-              stableBranch,
-              rulesetPolicy ?? readBranchPolicy(),
-              policyValue
+              pull.number
             );
           } catch {
+            callerBootstrap = false;
+          }
+          if (!callerBootstrap) {
             result.blocked_unauthorized += 1;
             console.warn(
               `::warning::PR ${repository}#${pull.number} has no verified ordinary main target; dispatch withheld.`
@@ -1059,6 +1070,8 @@ async function main(): Promise<void> {
     branchPolicy,
     process.env.GITHUB_SHA ?? "",
     async (repository, pulls) => {
+      // Only repositories granted queue governance can own queue refs.
+      if (!hasRepositoryCapability(repository, policy, "merge-queue")) return;
       try {
         await observeMergeGroups(reader, repository, pulls, controlRepository, approvedBridge);
       } catch {
