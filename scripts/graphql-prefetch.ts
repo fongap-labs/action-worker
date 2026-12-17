@@ -385,7 +385,7 @@ export async function prefetchOpenPullRequests(
         const baseRepoName = getJsonString(node.baseRepository, "nameWithOwner");
         const headRepoName = getJsonString(node.headRepository, "nameWithOwner");
         const mergeState = getJsonString(node, "mergeStateStatus");
-        pulls.push({
+        const pull: JsonRecord = {
           number,
           title: getJsonString(node, "title"),
           state: getJsonString(node, "state").toLowerCase(),
@@ -407,7 +407,9 @@ export async function prefetchOpenPullRequests(
             },
           },
           mergeable_state: restMergeableState[mergeState] ?? mergeState.toLowerCase(),
-        });
+        };
+        pulls.push(pull);
+        overrides.set(`repos/${repository}/pulls/${number}`, pull);
       }
       overrides.set(`repos/${repository}/pulls?state=open&per_page=100&page=1`, pulls);
       openCounts.set(repository, pulls.length);

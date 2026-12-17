@@ -291,13 +291,13 @@ if (process.env.AW_GITHUB_API_METRICS === "1") {
         (stats.primary_limit + stats.secondary_limit)
     );
     console.log(
-      `GitHub API credentials: native=${stats.credential_counts.native.fetch} app=${stats.credential_counts.app.fetch} unclassified=${stats.credential_counts.unclassified.fetch} fallbacks=${stats.native_fallbacks}`
-    );
-    console.log(
       "GitHub API endpoint categories: " +
         githubApiEndpointCategories
           .map((category) => category + "=" + stats.endpoint_counts[category])
           .join(" ")
+    );
+    console.log(
+      `GitHub API credentials: native=${stats.credential_counts.native.fetch} app=${stats.credential_counts.app.fetch} unclassified=${stats.credential_counts.unclassified.fetch} fallbacks=${stats.native_fallbacks}`
     );
     const path = process.env.GITHUB_STEP_SUMMARY;
     if (path) {

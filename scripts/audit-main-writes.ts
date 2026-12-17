@@ -156,7 +156,8 @@ export async function auditRepositoryMain(
   repository: string,
   isCentralStatusRequired = true,
   onMainSha?: (sha: string) => void,
-  issueToken?: string
+  issueToken?: string,
+  skipIncidentCheck = false
 ): Promise<{
   main_sha: string;
   pr_number: number;
@@ -185,7 +186,9 @@ export async function auditRepositoryMain(
     isCentralStatusRequired,
     { repositoryValue, mainCommit }
   );
-  await assertNoOpenMainWriteIncidents(reader, repository, issueToken);
+  if (!skipIncidentCheck) {
+    await assertNoOpenMainWriteIncidents(reader, repository, issueToken);
+  }
   return {
     main_sha: mainSha,
     pr_number: provenance.pr_number,
@@ -292,6 +295,7 @@ async function main(): Promise<void> {
         throw new CliError(`::error::Managed repository main SHA is invalid: ${repository}.`, 65);
       }
       mainSha = prefetchedMainSha;
+      await assertNoOpenMainWriteIncidents(reader, repository, issueToken);
       const prefetchedStatuses = await reader.get(
         `repos/${repository}/commits/${prefetchedMainSha}/status`
       );
@@ -321,7 +325,8 @@ async function main(): Promise<void> {
         (sha) => {
           mainSha = sha;
         },
-        issueToken
+        issueToken,
+        true
       );
       hasVerifiedProvenance = true;
       if (!(await hasReusableSuccessfulMainGuard(reader, repository, mainSha))) {
