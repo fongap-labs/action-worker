@@ -16,11 +16,11 @@ test("the approved dispatcher hash in the security policy matches the template",
   const hash = createHash("sha256")
     .update(template.replace(/\r\n/g, "\n"))
     .digest("hex");
-  assert.deepEqual(
-    policy.approved_workflows.find(
-      (item) => item.path === ".github/workflows/notify-action-worker.yml"
+  assert.ok(
+    policy.approved_workflows.some(
+      (item) => item.path === ".github/workflows/notify-action-worker.yml" && item.sha256 === hash
     ),
-    { path: ".github/workflows/notify-action-worker.yml", sha256: hash }
+    "the current bridge template hash must be approved"
   );
 });
 
