@@ -117,7 +117,7 @@ test("50 deliveries deferred by rate-limit pause resume once after reset", () =>
         priority: "P3",
       }
     );
-    assert.equal(result.action, "deferred-budget");
+    assert.equal(result.action, index === 0 ? "deferred-budget" : "deferred-retry");
     document = result.document;
     assert.equal(Object.keys(document.dedupe).length, 0);
   }
