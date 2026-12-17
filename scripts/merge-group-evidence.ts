@@ -71,8 +71,22 @@ export async function verifyLiveQueuedMergeGroupEvidence(
     `${prefix}/git/ref/heads/${options.targetBranch}`,
     (path) => reader.get(path)
   );
-  if (!isJsonRecord(branchRef) || getJsonString(branchRef.object, "sha") !== options.baseSha) {
-    return undefined;
+  const branchHead = isJsonRecord(branchRef) ? getJsonString(branchRef.object, "sha") : "";
+  if (!shaPattern.test(branchHead)) return undefined;
+  if (branchHead !== options.baseSha) {
+    // In a multi-PR merge queue group, base_sha may be the previous queue commit,
+    // which must be built on top of the live target branch (branch head ancestor).
+    const comparison = await getGithubJsonIfExists(
+      `${prefix}/compare/${branchHead}...${options.baseSha}`,
+      (path) => reader.get(path)
+    );
+    if (
+      !isJsonRecord(comparison) ||
+      comparison.status !== "ahead" ||
+      getJsonString(comparison.merge_base_commit, "sha") !== branchHead
+    ) {
+      return undefined;
+    }
   }
   const commit = await getGithubJsonIfExists(`${prefix}/git/commits/${options.headSha}`, (path) =>
     reader.get(path)

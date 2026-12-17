@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 修复: 非可复用 Merge Queue 门禁在多 PR 队列组中接受 `base_sha` 为基于当前目标分支的先前队列提交，仍校验 live queue ref、合并提交拓扑与签名 queue-v1 证据，修复第二顺位队列 PR 无法发布门禁。
 - 维护: 新增治理与 CI 重构验收报告，汇总根因、修复清单、架构对比、API/CI/Merge Queue/恢复/压力/积压证据；补充 GraphQL 预取事故与队列 refs 回归测试。
 - 维护: Intake 中需要生产依赖的四个作业启用 lockfile 作用域的 npm 下载缓存，缩短重复安装时间并保持 `npm ci` 校验不变。
 - 修复: 总控 GraphQL 预取事故查询改用 GraphQL Issue.author 并归一化 Bot 登录名，恢复 Main Write Audit 与 Main CI 的批量预取，避免退化为逐仓库 REST 扫描。
