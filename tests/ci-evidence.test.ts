@@ -295,6 +295,70 @@ test("a run cancelled after its gate job published the signed success still veri
   }
 });
 
+test("a signed attempt cancelled after its gate job published success verifies over a later successful attempt", async () => {
+  const identity = { head_sha: "b".repeat(40), event: "repository_dispatch" };
+  const original = controlRun({
+    ...identity,
+    run_attempt: 1,
+    conclusion: "cancelled",
+    updated_at: "2026-10-02T13:20:00Z",
+  });
+  const latest = controlRun({
+    ...identity,
+    run_attempt: 3,
+    run_started_at: "2026-10-02T14:00:00Z",
+    updated_at: "2026-10-02T14:05:00Z",
+  });
+  const gate = {
+    name: "CI Evidence",
+    status: "completed",
+    conclusion: "success",
+    started_at: "2026-10-02T13:10:20Z",
+    completed_at: "2026-10-02T13:11:50Z",
+  };
+  const jobsPath =
+    "repos/fongap-labs/action-worker/actions/runs/42/attempts/1/jobs?per_page=100&page=1";
+  const readerWith = (jobs: unknown[]) => {
+    const requested: string[] = [];
+    return {
+      requested,
+      async get(path: string): Promise<unknown> {
+        requested.push(path);
+        if (path === jobsPath) return { jobs };
+        if (path === "repos/fongap-labs/action-worker/actions/runs/42/attempts/1")
+          return original;
+        return latest;
+      },
+    };
+  };
+
+  // The signed status (13:11:43) was created while the gate job of attempt 1 was running.
+  // Attempt 1 was cancelled by a newer dispatch, and attempt 3 finished successfully.
+  const accepted = readerWith([gate]);
+  assert.equal(
+    await hasVerifiedControlStatus(accepted, evidenceStatus(), "CI Evidence", noDelay),
+    true
+  );
+  assert.deepEqual(accepted.requested, [
+    "repos/fongap-labs/action-worker/actions/runs/42",
+    "repos/fongap-labs/action-worker/actions/runs/42/attempts/1",
+    jobsPath,
+  ]);
+
+  for (const jobs of [
+    [],
+    [{ ...gate, conclusion: "cancelled" }],
+    [{ ...gate, completed_at: "2026-10-02T13:11:00Z" }],
+    [{ ...gate, status: "in_progress", completed_at: null }],
+  ]) {
+    assert.equal(
+      await hasVerifiedControlStatus(readerWith(jobs), evidenceStatus(), "CI Evidence", noDelay),
+      false,
+      JSON.stringify(jobs)
+    );
+  }
+});
+
 test("signed no-CI success is a gate verdict, not proof that CI ran", async () => {
   const noCi = attestFixtureStatuses(
     {
