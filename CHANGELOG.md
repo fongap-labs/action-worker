@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 维护: 总控 Pull requests 扫描在 GraphQL 预取中同时读取开放事故与评论、合并队列 refs，提前按规则筛选依赖修复候选再读取文件列表，并在扫描调度预算耗尽时跳过重复控制运行与操作重试查询，进一步降低单轮 API 请求。
 - 修复: Main Write Guard 识别 Merge Queue 合并提交：当已合并 PR 的 head 治理状态因 base 前进失效时，改为校验合并提交上的签名 queue-v1 CI Evidence 与绑定 PR 标题的签名合并门禁。
 - 修复: Main Write Audit 先检查未解决主线写入事故再复用或审计来源，避免已阻塞仓库重复执行昂贵来源扫描；GraphQL 预取失败回退 REST。
 - 维护: Pull requests 扫描缓存 GraphQL 预取的 PR 详情与扫描内重复控制运行/比较/依赖修复清单读取，并在 API 指标日志中输出端点分类，便于持续验收 API 降幅。

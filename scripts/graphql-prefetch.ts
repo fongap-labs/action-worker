@@ -54,6 +54,18 @@ type GraphqlStatusContext = {
   createdAt?: string;
 };
 
+type GraphqlIssue = {
+  __typename?: string;
+  number?: number;
+  title?: string;
+  authorAssociation?: string;
+  user?: { __typename?: string; login?: string } | null;
+  comments?: {
+    totalCount?: number;
+    nodes?: Array<{ body?: string; authorAssociation?: string }>;
+  };
+};
+
 type GraphqlRepository = {
   nameWithOwner?: string;
   isPrivate?: boolean;
@@ -66,6 +78,7 @@ type GraphqlRepository = {
       };
     };
   } | null;
+  incidents?: { totalCount?: number; nodes?: GraphqlIssue[] } | null;
 };
 
 function restStatus(item: GraphqlStatusContext): JsonRecord | undefined {
@@ -121,6 +134,20 @@ function snapshotsQuery(names: readonly string[]): string {
                 }
               }
             }
+          }
+        }
+      }
+      incidents: issues(states: OPEN, first: 100) {
+        totalCount
+        nodes {
+          __typename
+          number
+          title
+          authorAssociation
+          user { __typename login }
+          comments(first: 100) {
+            totalCount
+            nodes { body authorAssociation }
           }
         }
       }
@@ -209,6 +236,56 @@ export async function prefetchRepositorySnapshots(
         state: combinedState(statuses),
         statuses,
       });
+      const incidentConnection = isJsonRecord(raw.incidents) ? raw.incidents : undefined;
+      if (
+        incidentConnection &&
+        typeof incidentConnection.totalCount === "number" &&
+        incidentConnection.totalCount <= 100 &&
+        Array.isArray(incidentConnection.nodes)
+      ) {
+        const issueNodes = incidentConnection.nodes.filter(
+          (issue) =>
+            isJsonRecord(issue) &&
+            issue.__typename !== "PullRequest" &&
+            typeof issue.number === "number"
+        ) as GraphqlIssue[];
+        overrides.set(
+          `repos/${repository}/issues?state=open&per_page=100&page=1`,
+          issueNodes.map((issue) => ({
+            number: issue.number,
+            title: typeof issue.title === "string" ? issue.title : "",
+            author_association:
+              typeof issue.authorAssociation === "string" ? issue.authorAssociation : "",
+            user:
+              issue.user && typeof issue.user.login === "string"
+                ? { login: issue.user.login, type: issue.user.__typename ?? "" }
+                : null,
+          }))
+        );
+        for (const issue of issueNodes) {
+          const comments = issue.comments;
+          if (
+            !comments ||
+            typeof comments.totalCount !== "number" ||
+            comments.totalCount > 100 ||
+            !Array.isArray(comments.nodes)
+          ) {
+            continue;
+          }
+          overrides.set(
+            `repos/${repository}/issues/${issue.number}/comments?per_page=100`,
+            comments.nodes
+              .filter(isJsonRecord)
+              .map((comment) => ({
+                body: typeof comment.body === "string" ? comment.body : "",
+                author_association:
+                  typeof comment.authorAssociation === "string"
+                    ? comment.authorAssociation
+                    : "",
+              }))
+          );
+        }
+      }
     });
   }
   if (overrides.size === 0) return { reader, snapshots };
@@ -250,6 +327,9 @@ function pullsQuery(names: readonly string[]): string {
       nameWithOwner
       isPrivate
       defaultBranchRef { name target { oid } }
+      queueRefs: refs(refPrefix: "refs/heads/gh-readonly-queue/", first: 100) {
+        nodes { name prefix target { oid } }
+      }
       pullRequests(states: OPEN, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) {
         pageInfo { hasNextPage }
         nodes {
@@ -339,6 +419,33 @@ export async function prefetchOpenPullRequests(
           repositoryOverride(repository, isPrivate, defaultBranch)
         );
       }
+      const queueNodes =
+        isJsonRecord(raw.queueRefs) && Array.isArray(raw.queueRefs.nodes)
+          ? raw.queueRefs.nodes
+          : [];
+      if (queueNodes.length < 100) {
+        const queueRefs = queueNodes.flatMap((node) => {
+          if (
+            !isJsonRecord(node) ||
+            typeof node.name !== "string" ||
+            typeof node.prefix !== "string" ||
+            !isJsonRecord(node.target) ||
+            typeof node.target.oid !== "string"
+          ) {
+            return [];
+          }
+          return [
+            {
+              ref: `${node.prefix}${node.name}`,
+              object: { type: "commit", sha: node.target.oid },
+            },
+          ];
+        });
+        overrides.set(
+          `repos/${repository}/git/matching-refs/heads/gh-readonly-queue`,
+          queueRefs
+        );
+      }
       const connection = isJsonRecord(raw.pullRequests) ? raw.pullRequests : {};
       const pageInfo = isJsonRecord(connection.pageInfo) ? connection.pageInfo : {};
       if (pageInfo.hasNextPage === true) return;
@@ -405,6 +512,10 @@ export async function prefetchOpenPullRequests(
               private: isPrivate,
               visibility: isPrivate ? "private" : "public",
             },
+            current_base_sha: getJsonString(
+              isJsonRecord(defaultBranchRef.target) ? defaultBranchRef.target : null,
+              "oid"
+            ),
           },
           mergeable_state: restMergeableState[mergeState] ?? mergeState.toLowerCase(),
         };

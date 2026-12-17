@@ -245,7 +245,7 @@ export function parseDependencyRepairRequest(value: unknown): DependencyRepairRe
   return value as DependencyRepairRequest;
 }
 
-function pullFacts(
+export function resolveDependencyRepairCandidate(
   value: unknown,
   request: DependencyRepairRequest
 ): Omit<DependencyRepairFacts, "changed_paths"> {
@@ -295,7 +295,7 @@ function pullFacts(
   };
 }
 
-async function changedPaths(
+export async function readDependencyRepairChangedPaths(
   reader: GithubGet,
   repository: string,
   prNumber: number
@@ -317,15 +317,33 @@ async function changedPaths(
   return [...new Set(paths)].sort();
 }
 
+export function hasPotentialDependencyRepair(
+  manifest: DependencyRepairManifest,
+  facts: Omit<DependencyRepairFacts, "changed_paths">
+): boolean {
+  return manifest.repairs.some(
+    (repair) =>
+      (repair.adapter === "uv-lock" ||
+        (branchRoleOf(facts.base_ref ?? "") === "stable" && facts.is_public === true)) &&
+      branchRoleOf(facts.head_ref) === undefined &&
+      repair.trusted_actor === facts.actor &&
+      facts.head_ref.startsWith(repair.head_prefix)
+  );
+}
+
 export async function resolveDependencyRepairFacts(
   reader: GithubGet,
   request: DependencyRepairRequest
 ): Promise<DependencyRepairFacts> {
   const pull = await reader.get(`repos/${request.repository}/pulls/${request.pr_number}`);
-  const facts = pullFacts(pull, request);
+  const facts = resolveDependencyRepairCandidate(pull, request);
   return {
     ...facts,
-    changed_paths: await changedPaths(reader, request.repository, request.pr_number),
+    changed_paths: await readDependencyRepairChangedPaths(
+      reader,
+      request.repository,
+      request.pr_number
+    ),
   };
 }
 
