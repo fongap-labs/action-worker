@@ -122,11 +122,13 @@ export function mergeQueueRule(
   policy: unknown,
   repository: string,
   branch: string,
-  authorizationPolicy?: unknown
+  authorizationPolicy?: unknown,
+  visibility: "public" | "private" | "internal" = "private",
+  supported = true
 ): MergeQueueRule | undefined {
   if (!isJsonRecord(policy) || policy.merge_queue === undefined) return undefined;
   const queue = policy.merge_queue;
-  if (!isJsonRecord(queue) || Object.keys(queue).length !== 1) {
+  if (!isJsonRecord(queue) || Object.keys(queue).length !== 3) {
     throw new CliError("The merge queue policy is invalid.", 65);
   }
   const grants = repositoryGrants(authorizationPolicy);
@@ -143,13 +145,32 @@ export function mergeQueueRule(
     // Queue CI is found by central intake, so the window must cover one intake cycle plus CI.
     parameters.check_response_timeout_minutes !== 30
   ) {
-    throw new CliError("Merge queue policy requires single-PR squash and bounded checks.", 65);
+    throw new CliError("Merge queue policy requires bounded squash checks.", 65);
   }
-  if (!branchRoleOf(branch, policy)) return undefined;
+  const publicParameters = queue.public_parameters;
+  const overrides = queue.repository_overrides;
+  const sizeKeys = ["max_entries_to_build", "max_entries_to_merge"];
+  const validSizes = (value: unknown): value is Record<string, number> =>
+    isJsonRecord(value) && Object.keys(value).length > 0 && Object.entries(value).every(
+      ([key, size]) => sizeKeys.includes(key) && Number.isInteger(size) && Number(size) >= 1 && Number(size) <= 100
+    );
+  if (
+    !validSizes(publicParameters) || Object.keys(publicParameters).length !== 2 ||
+    !isJsonRecord(overrides) || Object.entries(overrides).some(([name, value]) =>
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name) || !validSizes(value)
+    )
+  ) throw new CliError("The merge queue visibility policy is invalid.", 65);
+  const override = overrides[repository];
+  if (!supported || !branchRoleOf(branch, policy) || !hasRepositoryCapability(repository, grants, "merge-queue")) return undefined;
+  if (visibility !== "public" && isJsonRecord(override) && Object.values(override).some((size) => size !== 1)) {
+    throw new CliError("Private merge queues require single-PR settings.", 65);
+  }
   // Managed branch pull requests enter a queue only by an explicit repository grant.
-  return hasRepositoryCapability(repository, grants, "merge-queue")
-    ? { type: "merge_queue", parameters }
-    : undefined;
+  return { type: "merge_queue", parameters: {
+      ...parameters,
+      ...(visibility === "public" ? publicParameters : {}),
+      ...(isJsonRecord(override) ? override : {}),
+    } };
 }
 
 export async function assertOrdinaryTarget(
