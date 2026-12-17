@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "changelog_file": "CHANGELOG.md",
-  "change_types": ["feat", "fix", "chore", "refactor", "ci", "test", "build", "docs", "style"],
+  "change_types": ["feat", "fix", "chore", "refactor", "ci", "test", "build", "docs", "style", "perf", "revert"],
   "change_attributes": ["breaking", "security", "migration"],
   "changelog_required_types": [],
   "changelog_categories": ["新增", "修复", "维护"],

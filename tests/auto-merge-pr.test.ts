@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import {
+  armNativeAutoMerge,
   assertCurrentMergeCiScope,
   assertReadyForAutomaticMerge,
   authorizeAdvancedBaseRefresh,
@@ -14,6 +15,7 @@ import { nextGovernanceReceipt, prCiScopeDescription } from "../scripts/ci-scope
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { CliError } from "../scripts/runtime-command.ts";
 
 const stableBranch = branchNameForRole("stable");
 const betaBranch = branchNameForRole("beta");
@@ -771,6 +773,82 @@ test("final Next merge admission requires the exact signed next snapshot", async
       betaBranch
     ),
     /CI snapshot scope changed/
+  );
+});
+
+test("native auto-merge arms once and reports completed or existing requests", async () => {
+  const calls: string[][] = [];
+  const run = async (args: readonly string[], _token: string) => {
+    calls.push([...args]);
+    return "";
+  };
+  assert.equal(
+    await armNativeAutoMerge(
+      { node_id: "PR_1", merged: false, auto_merge: null },
+      run,
+      "token",
+      async () => ({})
+    ),
+    "armed"
+  );
+  assert.equal(calls.length, 1);
+  assert.match(calls[0]!.join(" "), /enablePullRequestAutoMerge/);
+  assert.match(calls[0]!.join(" "), /method=SQUASH/);
+  assert.equal(
+    await armNativeAutoMerge(
+      { node_id: "PR_1", merged: false, auto_merge: { enabled_by: {} } },
+      run,
+      "token",
+      async () => ({})
+    ),
+    "already-armed"
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(
+    await armNativeAutoMerge({ node_id: "PR_1", merged: true }, run, "token", async () => ({})),
+    "already-merged"
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("native auto-merge failures never mask a completed merge and keep limits recoverable", async () => {
+  const limited = async () => {
+    throw new Error("gh: API rate limit exceeded for installation 1 (HTTP 403)");
+  };
+  await assert.rejects(
+    () =>
+      armNativeAutoMerge({ node_id: "PR_1", merged: false }, limited, "token", async () => ({
+        merged: false,
+      })),
+    (error: unknown) => error instanceof CliError && error.exitCode === 75
+  );
+  assert.equal(
+    await armNativeAutoMerge({ node_id: "PR_1", merged: false }, limited, "token", async () => ({
+      merged: true,
+    })),
+    "already-merged"
+  );
+  assert.equal(
+    await armNativeAutoMerge(
+      { node_id: "PR_1", merged: false },
+      async () => {
+        throw new Error("Auto merge is not allowed");
+      },
+      "token",
+      async () => ({ merged: false })
+    ),
+    "unsupported"
+  );
+  assert.equal(
+    await armNativeAutoMerge(
+      { merged: false },
+      async () => {
+        throw new Error("never called");
+      },
+      "token",
+      async () => ({})
+    ),
+    "unsupported"
   );
 });
 
