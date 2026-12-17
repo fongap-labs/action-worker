@@ -41,6 +41,26 @@ test("only expensive controller validation jobs are conditional on the trusted p
   }
 });
 
+test("downstream compatibility is scoped to contract-affecting changes", () => {
+  assert.equal(
+    jobs["change-governance"]?.outputs?.downstream_required,
+    "${{ steps.downstream_scope.outputs.required }}"
+  );
+  assert.ok(
+    jobs["downstream-compatibility"]?.if?.includes(
+      "needs.change-governance.outputs.downstream_required == 'true'"
+    )
+  );
+  const aggregate = jobs["validate-merge"]?.steps?.find(
+    (step) => step.name === "Aggregate merge gate"
+  );
+  assert.equal(
+    aggregate?.env?.DOWNSTREAM_REQUIRED,
+    "${{ needs.change-governance.outputs.downstream_required }}"
+  );
+  assert.ok(aggregate?.run?.includes('downstream_expected="skipped"'));
+});
+
 test("final merge gate accepts only full success or deliberate fast-tier skips", () => {
   const gate = jobs["validate-merge"];
   assert.ok(gate?.if?.includes("always()"));
