@@ -14,6 +14,7 @@ import {
 } from "./ci-scope-receipt.ts";
 import {
   decodeGithubContent,
+  DependencyRepairUnavailable,
   parseDependencyRepairManifest,
   resolveDependencyRepairFacts,
   selectDependencyRepair,
@@ -440,6 +441,8 @@ export async function needsDependencyRepair(
   try {
     facts = await resolveDependencyRepairFacts(reader, request);
   } catch (error) {
+    // A PR may close, advance or be a fork between the intake listing and this read.
+    if (error instanceof DependencyRepairUnavailable) return false;
     // A PR that touches a path outside the safe alphabet (for example a non-ASCII file name)
     // can never be repaired automatically. It must not abort reconciliation of every other PR.
     if (
