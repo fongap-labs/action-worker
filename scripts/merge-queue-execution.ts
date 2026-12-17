@@ -16,9 +16,16 @@ import { branchRoleOf } from "./branch-publication-policy.ts";
 const shaPattern = /^[0-9a-f]{40}$/;
 
 // Central queue CI needs one intake cycle plus a full run; GitHub's queue timeout is 30 minutes.
-export const queueValidationAttempts = 60;
+export const queueValidationAttempts = 64;
 export const queueValidationDelayMs = 30_000;
 export const queueWaitingDelayMs = 60_000;
+
+/** Poll quickly while GitHub creates the first group, then back off. */
+export function queuePollDelayMs(hasGroup: boolean, attempt: number, justApproved: boolean): number {
+  if (justApproved) return 5_000;
+  if (hasGroup) return queueValidationDelayMs;
+  return [5_000, 10_000, 20_000][attempt] ?? queueWaitingDelayMs;
+}
 
 /** Starts central intake as soon as the queue ref exists; the schedule remains the fallback. */
 async function wakeQueueIntake(repository: string): Promise<void> {
@@ -49,7 +56,7 @@ type QueueTransport = {
   runs: () => Promise<unknown[]>;
   approve: (run: unknown) => Promise<boolean>;
   result: () => Promise<{ merged: true; sha: string } | undefined>;
-  wait: () => Promise<void>;
+  wait: (attempt: number, justApproved: boolean) => Promise<void>;
 };
 
 /** Never interpret admission to a queue as a completed merge. */
@@ -68,15 +75,17 @@ export async function completeQueuedMerge(transport: QueueTransport, attempts = 
     const current = await transport.entry();
     if (!current) throw new CliError("Merge queue entry was removed.", 75);
     entry = current;
+    let justApproved = false;
     if (approvedEntry !== entry) {
       for (const run of await transport.runs()) {
         if (await transport.approve(run)) {
           approvedEntry = entry;
+          justApproved = true;
           break;
         }
       }
     }
-    if (attempt + 1 < attempts) await transport.wait();
+    if (attempt + 1 < attempts) await transport.wait(attempt, justApproved);
   }
   throw new CliError("Merge queue did not complete within the bounded validation window.", 75);
 }
@@ -98,6 +107,9 @@ export async function executeVerifiedQueue(
   const pullPath = `${prefix}/pulls/${scope.prNumber}`;
   const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
   const pull = await reader.get(pullPath);
+  const publicRepository =
+    isJsonRecord(pull) && isJsonRecord(pull.base) && isJsonRecord(pull.base.repo) &&
+    pull.base.repo.private === false;
   const nodeId = getJsonString(pull, "node_id");
   if (!nodeId) throw new CliError("Queue PR identity is unavailable.", 75);
   await requireCurrent();
@@ -195,8 +207,11 @@ export async function executeVerifiedQueue(
         }
         return undefined;
       },
-      wait: () => sleep(hasQueuedGroup ? queueValidationDelayMs : queueWaitingDelayMs),
+      wait: (attempt, justApproved) =>
+        sleep(publicRepository
+          ? queuePollDelayMs(hasQueuedGroup, attempt, justApproved)
+          : hasQueuedGroup ? queueValidationDelayMs : queueWaitingDelayMs),
     },
-    queueValidationAttempts
+    publicRepository ? queueValidationAttempts : 60
   );
 }
