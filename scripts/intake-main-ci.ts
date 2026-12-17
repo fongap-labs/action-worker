@@ -326,7 +326,15 @@ async function main(): Promise<void> {
     (repository) =>
       repository !== controlRepository && (!scanScope || repository === scanScope)
   );
-  const prefetched = await prefetchRepositorySnapshots(baseReader, prefetchRepositories);
+  let prefetched: Awaited<ReturnType<typeof prefetchRepositorySnapshots>> = {
+    reader: baseReader,
+    snapshots: new Map(),
+  };
+  try {
+    prefetched = await prefetchRepositorySnapshots(baseReader, prefetchRepositories);
+  } catch {
+    console.warn("::notice::GraphQL main-ci prefetch unavailable; using REST reads.");
+  }
   const reader = prefetched.reader;
   const controlSha = process.env.GITHUB_SHA ?? "";
   const shouldRevalidate = process.env.GITHUB_EVENT_NAME === "push" || Boolean(target);

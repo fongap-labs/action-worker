@@ -249,14 +249,20 @@ async function main(): Promise<void> {
   // One GraphQL batch resolves repository metadata, main head and signed status
   // contexts for every managed repository; only repositories without a reusable
   // signed Main Write Guard fall through to the full provenance audit below.
-  const prefetched = await prefetchRepositorySnapshots(
-    statusAwareReader(
-      process.env.GITHUB_API_URL ?? "https://api.github.com",
-      controlToken,
-      statusToken
-    ),
-    repositories
+  const baseReader = statusAwareReader(
+    process.env.GITHUB_API_URL ?? "https://api.github.com",
+    controlToken,
+    statusToken
   );
+  let prefetched: Awaited<ReturnType<typeof prefetchRepositorySnapshots>> = {
+    reader: baseReader,
+    snapshots: new Map(),
+  };
+  try {
+    prefetched = await prefetchRepositorySnapshots(baseReader, repositories);
+  } catch {
+    console.warn("::notice::GraphQL main-write prefetch unavailable; using REST reads.");
+  }
   const reader = prefetched.reader;
   const results: AuditResult[] = [];
   const statusPublicationErrors: string[] = [];

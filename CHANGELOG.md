@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 修复: Intake 的 GraphQL 预取为 scoped App 读令牌补充 checks 只读权限，并在预取不可用时回退 REST，避免主写入审计与 Main CI 因预取失败报错。
 - 维护: 任务源、定时任务与定时部署扫描通过 GraphQL 批量预取仓库元数据、默认分支 HEAD、签名状态与任务/产品清单内容；缺失或非常规清单自动回退 REST，减少每个调度 Job 的逐仓库 API 读取。
 - 维护: 总控 Pull requests 扫描通过一次 GraphQL 批量查询获取受管仓库开放 PR、合并状态、签名状态上下文与仓库元数据，替代逐仓库分页列表与逐 PR 状态读取；不完整或截断结果自动回退 REST。
 - 维护: Main Write Audit 与 Main CI intake 通过一次 GraphQL 批量读取仓库元数据、默认分支 HEAD 与签名状态上下文；已有签名 Main Write Guard 的仓库跳过重复来源审计，显著减少全组织扫描的 GitHub API 请求。
