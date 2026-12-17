@@ -22,11 +22,6 @@ function branchNames(policy: unknown = readBranchPolicy()): Record<BranchRole, s
   const names: Record<BranchRole, string> = {};
   const seen = new Set<string>();
   for (const [role, value] of entries) {
-    // Older policy documents carry this frozen-prefix declaration beside roles.
-    if (role === "legacy_prefix") {
-      if (typeof value === "string" && /^[A-Za-z0-9._-]+\/$/.test(value)) continue;
-      throw new CliError("Managed branch role policy is invalid.", 65);
-    }
     if (
       !/^[a-z][a-z0-9_]*$/.test(role) ||
       typeof value !== "string" ||
@@ -242,11 +237,11 @@ export function assertReleaseRouteVersion(
     }
     return 0;
   };
-  // Role keys are authoritative. Branch-name keys are only a temporary
-  // compatibility path for the previously distributed engine.
+  if (Object.keys(routes).some((key) => !isReleaseRole(key) || !Object.hasOwn(names, key))) {
+    throw invalid();
+  }
   const bounds = (candidateRole: string) => {
-    const configured = routes[candidateRole] ??
-      (names[candidateRole] === undefined ? undefined : routes[names[candidateRole]!]);
+    const configured = routes[candidateRole];
     if (!isJsonRecord(configured) || Object.keys(configured).length !== 2) throw invalid();
     const min = parse(getJsonString(configured, "min_inclusive"));
     const max = parse(getJsonString(configured, "max_exclusive"));
