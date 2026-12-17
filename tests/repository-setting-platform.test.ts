@@ -239,19 +239,22 @@ test("retired rulesets are removed only when their declared branch is absent", a
     rules: [{ type: "update" }],
   };
   const entry = [{ name: "Retired", ref: "refs/heads/retired" }];
-  for (const outcome of ["exists", "forbidden", "missing"] as const) {
+  for (const outcome of ["exists", "forbidden", "missing", "prefix", "invalid"] as const) {
     let removed = false;
     const request = async (method: string, endpoint: string): Promise<unknown> => {
-      if (endpoint.includes("/branches/")) {
-        if (outcome === "exists") return { name: "retired" };
-        throw new CliError(`GitHub request failed (HTTP ${outcome === "missing" ? 404 : 403})`);
+      if (endpoint.includes("/git/matching-refs/heads/retired")) {
+        if (outcome === "exists") return [{ ref: "refs/heads/retired" }];
+        if (outcome === "missing") return [];
+        if (outcome === "prefix") return [{ ref: "refs/heads/retired-other" }];
+        if (outcome === "invalid") return [{}];
+        throw new CliError("GitHub request failed (HTTP 403)");
       }
       if (endpoint.includes("per_page=100")) return removed ? [] : [{ id: 2, name: "Retired" }];
       if (method === "DELETE") { removed = true; return {}; }
       return retired;
     };
     const operation = applyRulesets(repository, "token", false, [], request, entry);
-    if (outcome === "missing") {
+    if (outcome === "missing" || outcome === "prefix") {
       await operation;
       assert.equal(removed, true);
     } else {

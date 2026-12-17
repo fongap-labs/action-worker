@@ -438,15 +438,16 @@ export async function applyRulesets(
       });
       if (!replacement) throw new CliError(`Obsolete ruleset has no verified replacement: ${name}`, 75);
     } else {
+      // The branches endpoint redirects renamed branches to their new names.
+      // Git refs establish whether the exact protected ref still exists.
       const branch = ref.slice("refs/heads/".length);
-      let exists = true;
-      try {
-        await request("GET", `repos/${repository}/branches/${encodeURIComponent(branch)}`, token);
-      } catch (error) {
-        if (!(error instanceof CliError) || !/\(HTTP 404\)/.test(error.message)) throw error;
-        exists = false;
+      const matches = await request("GET", `repos/${repository}/git/matching-refs/heads/${encodeURIComponent(branch)}`, token);
+      if (!Array.isArray(matches) || matches.some((item) => !isJsonRecord(item) || typeof item.ref !== "string")) {
+        throw new CliError(`Cannot verify obsolete ruleset branch: ${name}`, 75);
       }
-      if (exists) throw new CliError(`Obsolete ruleset still protects an existing branch: ${name}`, 75);
+      if (matches.some((item) => item.ref === ref)) {
+        throw new CliError(`Obsolete ruleset still protects an existing branch: ${name}`, 75);
+      }
     }
     await request("DELETE", endpoint, token);
     const remaining = await request(
