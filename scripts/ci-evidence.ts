@@ -414,8 +414,27 @@ export async function hasVerifiedControlStatus(
           getJsonString(previous, "head_branch") !== branchNameForRole("stable") ||
           getJsonString(previous, "head_sha") !== getJsonString(run, "head_sha") ||
           getJsonString(previous, "event") !== getJsonString(run, "event") ||
-          getJsonString(previous, "status") !== "completed" ||
-          getJsonString(previous, "conclusion") !== "success"
+          getJsonString(previous, "status") !== "completed"
+        ) {
+          trace("run-attempt-mismatch", { context, run_id: runId, signedAttempt, currentAttempt });
+          return false;
+        }
+        // A newer dispatch can cancel the signed attempt after its gate job published the
+        // status, and the run may then succeed in a later attempt. The signed attempt stays
+        // trustworthy only when one of its jobs succeeded while the status was written.
+        const previousConclusion = getJsonString(previous, "conclusion");
+        if (
+          previousConclusion !== "success" &&
+          !(
+            previousConclusion === "cancelled" &&
+            (await cancelledRunHasSuccessfulPublisher(
+              reader,
+              controlRepository,
+              runId,
+              signedAttempt,
+              createdAt
+            ))
+          )
         ) {
           trace("run-attempt-mismatch", { context, run_id: runId, signedAttempt, currentAttempt });
           return false;
