@@ -150,11 +150,11 @@
     },
     {
       "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "dad93c257319fd7bac1eece394b1877dc06cfac77de52fee781e0a19ed04b345"
+      "sha256": "4f6cf777c5a85b672f200bdc2cbaf20cd698595269ff4cbf7103d07e91b79550"
     },
     {
       "path": ".github/workflows/private-source-ci.yml",
-      "sha256": "4f6cf777c5a85b672f200bdc2cbaf20cd698595269ff4cbf7103d07e91b79550"
+      "sha256": "dad93c257319fd7bac1eece394b1877dc06cfac77de52fee781e0a19ed04b345"
     },
     {
       "path": ".github/workflows/private-ref-ci.yml",
@@ -477,24 +477,70 @@
       "rule": "privacy-email-address",
       "source": "LibreOffice kit 0.2.3 official Windows x64 runtime executable (pnpm lock integrity verified)",
       "distribution_sha256": "c9597966fe8db459e2d1cc0fefe5c070f10957349c4dd3daab211219eb75f933",
-      "r…1283 tokens truncated…ent.pull_request.base.sha }}-${{ github.event.pull_request.head.sha }}
-on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
-
-permissions:
-  contents: read
-
-concurrency:
-  group: private-source-ci-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-  cancel-in-progress: false
-
-jobs:
-  verify-private-source:
-    name: Private source verification
-    uses: fongap-labs/action-worker/.github/workflows/private-source-ci.yml@d98b7ffbed01f3a2dda1bab42b73c7c68316c2e6
-    with:
-      base_branch: ${{ github.event.pull_request.base.ref }}
-      base_sha: ${{ github.event.pull_request.base.sha }}
-      head_sha: ${{ github.event.pull_request.head.sha }}
-      action_worker_sha: d98b7ffbed01f3a2dda1bab42b73c7c68316c2e6
+      "reason": "Upstream email-shaped literals embedded in the pinned runtime executable, not Delta build or user metadata. Preserve the unchanged runtime; approve only these exact contexts in this exact binary digest.",
+      "context_sha256": [
+        "031d08db39ab1e4f28e745a25bf3ecf420319f57407b47e920c336e684bf53a7",
+        "20bf15c4d0c12cd600393ee5818b34421a4c153f33167c843e4b67cf10a2d69c",
+        "2b9b5780c4222edce387cb7b43fc037ad714d1307a5ef8718e3f25b0c56e7809",
+        "32db56f642ed5e77d826d47a6bbf6910721f39a563c7ad5d9f164aec698c4972",
+        "33393f75d9589190ef4b93e53ccc80b3ea3bef1ca2ad2180b1c4bbc84854901a",
+        "3f0562551c0639f856913161254899991b741beddac2c1d10a3b462b015129b5",
+        "4868da29bfd4038abb892d3da1e6df488db003965923742652527abd763ca3a8",
+        "62fd03f91d5740a6136f865ff84c87af76a7b0a985b337a431cfa61b94224453",
+        "68b9263b9fcf047d4c491e284d19b2d72ac7ec8dd47184f73d69cdda1c410046",
+        "bf1f7b5b3fdb9414d8c3a30163e6ac14eac21645a6701e8ed5252d4ca1d2b13b",
+        "d5abe6504890477af05774154f9ec4d6fa254be9d4d2b71c4193a74743112bbc",
+        "fa407be52661ad7b511a294e7610b5320a845b85a45d757349fdfc9c5c88d7a7"
+      ]
+    },
+    {
+      "rule": "private-key",
+      "source": "LibreOffice kit 0.2.3 official Windows x64 runtime executable (pnpm lock integrity verified)",
+      "distribution_sha256": "c9597966fe8db459e2d1cc0fefe5c070f10957349c4dd3daab211219eb75f933",
+      "reason": "The exact marker is followed by no key body and is not a private key. Preserve the unchanged runtime; approve only this exact marker context in this exact binary digest.",
+      "context_sha256": [
+        "44d6a37a5d73258e0bacc92e715f3b4afe39317a046d67efd1ede4293cff76f3"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "sharp 0.35.5 official @img/sharp-win32-x64 bundled libvips runtime library (pnpm lock integrity verified)",
+      "distribution_sha256": "06dab07cc386748513337a31672b1d5269fbc770a14ff403080575665bf0813f",
+      "reason": "Public upstream bug-report address embedded in the pinned libvips runtime library, not Delta build or user metadata. Preserve the unchanged runtime; approve only this exact context in this exact binary digest.",
+      "context_sha256": [
+        "96bd508a2a139ba6ae08446de36a9c4f54b3f75b56052634e3e9bf50ef271a52"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "@vscode/ripgrep-win32-x64 1.18.0 official rg.exe distribution (pnpm lock integrity verified)",
+      "distribution_sha256": "f9dde63498b3193f098355dbec97af99dc4f6b8fa0df5ed04114a03012c042cb",
+      "reason": "Public upstream author and contributor addresses embedded in the pinned ripgrep executable, not Delta build or user metadata. Preserve the unchanged executable; approve only these exact contexts in this exact binary digest.",
+      "context_sha256": [
+        "07055154776a0fcdf208b22d542f6b2461f9c020d5bb943a0383e85e87caae6e",
+        "1e6aff25c4d160637c8fcd99bc5b42af7e9189533517733ebb6c8d586a7bbe5e",
+        "50fc4b0894d33f03295fcf278c22302f2457ed9249532bb6c8cb2688e4f6567c",
+        "7d550f26117e90868da3a1dc81f0103bbed58ab450b645a02d40cb5b9c085dc9",
+        "7fa45aec4de97003aa8e2d58192d8ee6c3b7b7e5745c738323bca578ba5319fd"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "lxml 6.1.3 official cp312 win_amd64 wheel etree extension module (primary-runtime lock sha256 verified)",
+      "distribution_sha256": "b42ee5cb764ab38afb290d5aa62fa4c81ee0bdbe09b1bf06d906b02d9a56e170",
+      "reason": "Compiled machine-code bytes in the pinned upstream extension module that happen to match the email pattern; not an address and not Delta build or user metadata. Preserve the unchanged module; approve only this exact context in this exact binary digest.",
+      "context_sha256": [
+        "75d4c04ed650b447f56b4c4dd22564622dacc53ec62f63f6ad3fd252fda65947"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "lxml 6.1.3 official cp312 win_amd64 wheel objectify extension module (primary-runtime lock sha256 verified)",
+      "distribution_sha256": "5b982fc392ca4873adf97eb6c22df0b76402be9bae680e441ce99ea9723ff790",
+      "reason": "Compiled machine-code bytes in the pinned upstream extension module that happen to match the email pattern; not an address and not Delta build or user metadata. Preserve the unchanged module; approve only this exact context in this exact binary digest.",
+      "context_sha256": [
+        "75d4c04ed650b447f56b4c4dd22564622dacc53ec62f63f6ad3fd252fda65947"
+      ]
+    }
+  ]
+}
