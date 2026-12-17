@@ -202,7 +202,7 @@ test("superseded legacy branch rulesets are removed only from the configured obs
     false,
     [desired],
     request,
-    ["Protect Main Branch"]
+    [{ name: "Protect Main Branch", ref: "refs/heads/main" }]
   );
   assert.equal(result.protectionApplied, true);
   assert.deepEqual(deleted, [2]);
@@ -225,10 +225,43 @@ test("superseded legacy branch rulesets are removed only from the configured obs
         endpoint.includes("per_page=100")
           ? [...unexpected.entries()].map(([id, rule]) => ({ id, name: rule.name }))
           : unexpected.get(Number(/rulesets\/(\d+)/.exec(endpoint)?.[1])),
-      ["Protect Main Branch"]
+      [{ name: "Protect Main Branch", ref: "refs/heads/main" }]
     ),
     /unexpected configuration/
   );
+});
+
+test("retired rulesets are removed only when their declared branch is absent", async () => {
+  const repository = "fongap-labs/example";
+  const retired = {
+    id: 2, name: "Retired", target: "branch", enforcement: "active", bypass_actors: [],
+    conditions: { ref_name: { include: ["refs/heads/retired"], exclude: [] } },
+    rules: [{ type: "update" }],
+  };
+  const entry = [{ name: "Retired", ref: "refs/heads/retired" }];
+  for (const outcome of ["exists", "forbidden", "missing", "prefix", "invalid"] as const) {
+    let removed = false;
+    const request = async (method: string, endpoint: string): Promise<unknown> => {
+      if (endpoint.includes("/git/matching-refs/heads/retired")) {
+        if (outcome === "exists") return [{ ref: "refs/heads/retired" }];
+        if (outcome === "missing") return [];
+        if (outcome === "prefix") return [{ ref: "refs/heads/retired-other" }];
+        if (outcome === "invalid") return [{}];
+        throw new CliError("GitHub request failed (HTTP 403)");
+      }
+      if (endpoint.includes("per_page=100")) return removed ? [] : [{ id: 2, name: "Retired" }];
+      if (method === "DELETE") { removed = true; return {}; }
+      return retired;
+    };
+    const operation = applyRulesets(repository, "token", false, [], request, entry);
+    if (outcome === "missing" || outcome === "prefix") {
+      await operation;
+      assert.equal(removed, true);
+    } else {
+      await assert.rejects(operation);
+      assert.equal(removed, false);
+    }
+  }
 });
 
 test("reserved branch reconciliation never closes or removes the open next ruleset", async () => {

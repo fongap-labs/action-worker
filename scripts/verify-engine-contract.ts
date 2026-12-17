@@ -95,10 +95,6 @@ export function rolePolicy(rulesets: unknown, gateContract: unknown): RolePolicy
   const branches: Record<string, string> = {};
   const seen = new Set<string>();
   for (const [role, value] of Object.entries(declared)) {
-    if (role === "legacy_prefix") {
-      if (typeof value === "string" && /^[A-Za-z0-9._-]+\/$/.test(value)) continue;
-      throw new CliError("Managed branch role policy is invalid.", 65);
-    }
     if (!/^[a-z][a-z0-9_]*$/.test(role)) {
       throw new CliError(`Managed branch role name is invalid: ${role}.`, 65);
     }
