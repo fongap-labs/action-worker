@@ -150,6 +150,10 @@
     },
     {
       "path": ".github/workflows/private-source-ci.yml",
+      "sha256": "4f6cf777c5a85b672f200bdc2cbaf20cd698595269ff4cbf7103d07e91b79550"
+    },
+    {
+      "path": ".github/workflows/private-source-ci.yml",
       "sha256": "dad93c257319fd7bac1eece394b1877dc06cfac77de52fee781e0a19ed04b345"
     },
     {
