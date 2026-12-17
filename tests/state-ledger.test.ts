@@ -1,0 +1,447 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  acquireDocumentLease,
+  acquireLease,
+  apiBudgetReserve,
+  appendRecovery,
+  budgetAllows,
+  cleanupExpiredLeases,
+  createApiBudgetPool,
+  createEmptyLedger,
+  createTaskRecord,
+  createGithubContentsTransport,
+  isCasConflictError,
+  leaseIsActive,
+  lookupDedupe,
+  normalizeApiBudgetPool,
+  openStateLedger,
+  pauseApiBudgetPool,
+  recordApiUsage,
+  recordDedupe,
+  releaseDocumentLease,
+  releaseLease,
+  renewDocumentLease,
+  renewLease,
+  sealStateLedger,
+  StateBudgetExhaustedError,
+  StateLeaseError,
+  StateLedgerConflictError,
+  StateLedgerStore,
+  StateTransitionError,
+  stateShardForRepository,
+  taskIdForIdentity,
+  transitionTaskRecord,
+  upsertTask,
+  validateApiBudgetPool,
+  validateStateLedgerDocument,
+  validateTaskIdentity,
+  type StateLedgerDocument,
+  type StateLedgerTransport,
+} from "../scripts/state-ledger.ts";
+import { CliError } from "../scripts/runtime-command.ts";
+
+const key = Buffer.alloc(32, 7);
+const namespace = "fongap-labs/action-worker";
+const shard = stateShardForRepository(1810);
+const nowIso = "2026-12-17T00:00:00.000Z";
+const headSha = "a".repeat(40);
+const mergeSha = "b".repeat(40);
+
+function identity(overrides: Record<string, unknown> = {}) {
+  return validateTaskIdentity({
+    repository_id: 1810,
+    target_ref: "refs/heads/main",
+    pr_number: 2712,
+    merge_group_id: null,
+    head_sha: headSha,
+    effective_merge_sha: mergeSha,
+    workflow_version: "v1",
+    policy_digest: "sha256:policy",
+    execution_scope: "ci",
+    ...overrides,
+  });
+}
+
+function baseDocument(now = nowIso): StateLedgerDocument {
+  return createEmptyLedger(shard, now);
+}
+
+class MemoryTransport implements StateLedgerTransport {
+  readonly files = new Map<string, { content: string; version: string }>();
+  conflictNext = false;
+  writes = 0;
+  private counter = 0;
+
+  async read(path: string) {
+    return this.files.get(path) ?? null;
+  }
+
+  async write(path: string, content: string, expectedVersion: string | null) {
+    if (this.conflictNext) {
+      this.conflictNext = false;
+      throw new StateLedgerConflictError();
+    }
+    const existing = this.files.get(path);
+    if ((existing?.version ?? null) !== expectedVersion) {
+      throw new StateLedgerConflictError();
+    }
+    this.writes += 1;
+    this.counter += 1;
+    const version = `v${this.counter}`;
+    this.files.set(path, { content, version });
+    return { version };
+  }
+}
+
+test("task identity is canonical, scoped, and validated", () => {
+  const first = identity();
+  const second = identity({ pr_number: null, merge_group_id: "mg-1" });
+  const scopeChanged = identity({ execution_scope: "security" });
+  assert.equal(taskIdForIdentity(first), taskIdForIdentity(identity()));
+  assert.notEqual(taskIdForIdentity(first), taskIdForIdentity(second));
+  assert.notEqual(taskIdForIdentity(first), taskIdForIdentity(scopeChanged));
+  assert.match(taskIdForIdentity(first), /^task-[0-9a-f]{64}$/);
+  for (const invalid of [
+    { ...first, repository_id: 0 },
+    { ...first, pr_number: null, merge_group_id: null },
+    { ...first, head_sha: "not-a-sha" },
+    { ...first, extra: true },
+  ]) {
+    assert.throws(() => validateTaskIdentity(invalid), /State ledger/);
+  }
+});
+
+test("task state machine enforces legal transitions and failure classes", () => {
+  let record = createTaskRecord(identity(), nowIso);
+  assert.equal(record.state, "Pending");
+  record = transitionTaskRecord(record, "Running", { now: nowIso });
+  assert.equal(record.attempts, 1);
+  record = transitionTaskRecord(record, "Passed", { now: nowIso });
+  assert.throws(
+    () => transitionTaskRecord(record, "Merged", { now: nowIso }),
+    StateTransitionError
+  );
+  record = transitionTaskRecord(record, "Queued", { now: nowIso });
+  record = transitionTaskRecord(record, "Merged", { now: nowIso });
+  assert.equal(record.state, "Merged");
+  assert.throws(
+    () => transitionTaskRecord(record, "Running", { now: nowIso }),
+    StateTransitionError
+  );
+
+  let running = transitionTaskRecord(
+    createTaskRecord(identity(), nowIso),
+    "Running",
+    { now: nowIso }
+  );
+  assert.throws(
+    () => transitionTaskRecord(running, "Retryable", { now: nowIso }),
+    StateTransitionError
+  );
+  const retryable = transitionTaskRecord(running, "Retryable", {
+    now: nowIso,
+    failureClass: "infrastructure",
+    lastError: "rate limited",
+    resumeAt: "2026-12-17T01:00:00.000Z",
+  });
+  assert.equal(retryable.failure_class, "infrastructure");
+  assert.equal(retryable.resume_at, "2026-12-17T01:00:00.000Z");
+  const pending = transitionTaskRecord(retryable, "Pending", { now: nowIso });
+  assert.equal(pending.failure_class, null);
+  assert.equal(pending.resume_at, null);
+
+  running = transitionTaskRecord(pending, "Running", { now: nowIso });
+  const failed = transitionTaskRecord(running, "Failed", {
+    now: nowIso,
+    failureClass: "code",
+    lastError: "compile error",
+  });
+  assert.equal(failed.failure_class, "code");
+  assert.throws(
+    () => transitionTaskRecord(failed, "Pending", { now: nowIso }),
+    /changed effective input/
+  );
+  assert.equal(
+    transitionTaskRecord(failed, "Pending", { now: nowIso, validInputChanged: true }).state,
+    "Pending"
+  );
+
+  let superseded = transitionTaskRecord(
+    createTaskRecord(identity(), nowIso),
+    "Superseded",
+    { now: nowIso }
+  );
+  assert.equal(superseded.state, "Superseded");
+  assert.throws(
+    () => transitionTaskRecord(superseded, "Pending", { now: nowIso }),
+    StateTransitionError
+  );
+  superseded = transitionTaskRecord(
+    createTaskRecord(identity(), nowIso),
+    "Running",
+    { now: nowIso }
+  );
+  assert.equal(
+    transitionTaskRecord(superseded, "Superseded", { now: nowIso }).state,
+    "Superseded"
+  );
+});
+
+test("leases isolate owners, renew before expiry, and allow expired takeover", () => {
+  const at = Date.parse(nowIso);
+  const first = acquireLease(null, "task-1", "runner-a", 60_000, at, () => "lease-a");
+  assert.equal(first.lease_id, "lease-a");
+  assert.equal(leaseIsActive(first, at + 59_999), true);
+  assert.equal(leaseIsActive(first, at + 60_000), false);
+  assert.throws(
+    () => acquireLease(first, "task-1", "runner-b", 60_000, at + 1000, () => "lease-b"),
+    StateLeaseError
+  );
+  assert.equal(
+    acquireLease(first, "task-1", "runner-a", 60_000, at + 1000, () => "lease-b").lease_id,
+    "lease-a"
+  );
+  const renewed = renewLease(first, "lease-a", "runner-a", 120_000, at + 30_000);
+  assert.equal(renewed.expires_at, new Date(at + 150_000).toISOString());
+  assert.throws(() => renewLease(first, "lease-a", "runner-b", 1000, at + 1000), StateLeaseError);
+  assert.throws(() => renewLease(first, "lease-a", "runner-a", 1000, at + 60_000), StateLeaseError);
+  const takeover = acquireLease(first, "task-1", "runner-b", 60_000, at + 60_000, () => "lease-b");
+  assert.equal(takeover.owner, "runner-b");
+  assert.equal(takeover.lease_id, "lease-b");
+  assert.throws(() => releaseLease(takeover, "lease-b", "runner-a"), StateLeaseError);
+  assert.equal(releaseLease(takeover, "lease-b", "runner-b"), null);
+});
+
+test("document leases acquire, renew, release and prune expired entries", () => {
+  const at = Date.parse(nowIso);
+  let document = baseDocument();
+  const first = acquireDocumentLease(document, "task-a", "runner-a", 60_000, at, () => "la");
+  document = first.document;
+  const second = acquireDocumentLease(document, "task-b", "runner-b", 60_000, at, () => "lb");
+  document = second.document;
+  assert.equal(Object.keys(document.leases).length, 2);
+  document = renewDocumentLease(document, "task-a", "la", "runner-a", 120_000, at + 1000).document;
+  document = releaseDocumentLease(document, "task-b", "lb", "runner-b");
+  assert.equal(document.leases["task-b"], undefined);
+  assert.equal(
+    Object.keys(cleanupExpiredLeases(document, at + 200_000).leases).length,
+    0
+  );
+});
+
+test("budget pools protect a quarter reserve for the critical merge path", () => {
+  const at = Date.parse(nowIso);
+  assert.equal(apiBudgetReserve(1000), 250);
+  assert.equal(apiBudgetReserve(5000), 1250);
+  let pool = createApiBudgetPool("app-installation-core", 1000, 3600, at);
+  assert.equal(budgetAllows(pool, "P4", at), true);
+  for (let index = 0; index < 750; index += 1) {
+    pool = recordApiUsage(pool, "P3", at);
+  }
+  assert.equal(pool.used, 750);
+  assert.equal(pool.requests.P3, 750);
+  assert.equal(budgetAllows(pool, "P3", at), false);
+  assert.equal(budgetAllows(pool, "P2", at), false);
+  assert.equal(budgetAllows(pool, "P0", at), true);
+  pool = recordApiUsage(pool, "P0", at);
+  assert.equal(budgetAllows(pool, "P1", at), true);
+  assert.throws(() => recordApiUsage(pool, "P2", at), StateBudgetExhaustedError);
+  const paused = pauseApiBudgetPool(pool, new Date(at + 60_000).toISOString(), "secondary", at);
+  assert.equal(budgetAllows(paused, "P0", at + 1000), false);
+  assert.throws(() => recordApiUsage(paused, "P0", at + 1000), StateBudgetExhaustedError);
+  const resumed = normalizeApiBudgetPool(paused, at + 61_000);
+  assert.equal(resumed.paused_until, null);
+  assert.equal(budgetAllows(resumed, "P0", at + 61_000), true);
+  const reset = normalizeApiBudgetPool(pool, at + 3600 * 1000);
+  assert.equal(reset.used, 0);
+  assert.equal(reset.requests.P0, 0);
+  assert.equal(budgetAllows(reset, "P4", at + 3600 * 1000), true);
+  assert.throws(
+    () => validateApiBudgetPool({ ...pool, requests: { ...pool.requests, P0: 99 } }),
+    /do not match total usage/
+  );
+});
+
+test("sealed ledger round-trips per shard and rejects cross-boundary envelopes", () => {
+  const document = upsertTask(
+    baseDocument(),
+    createTaskRecord(identity(), nowIso)
+  );
+  const sealed = sealStateLedger(key, namespace, shard, document);
+  assert.equal(sealed.includes(namespace), false);
+  const opened = openStateLedger(key, namespace, shard, sealed);
+  assert.deepEqual(opened, document);
+  assert.throws(
+    () => openStateLedger(Buffer.alloc(32, 9), namespace, shard, sealed),
+    CliError
+  );
+  assert.throws(() => openStateLedger(key, namespace, "repo-other", sealed), /different shard|envelope/);
+  const otherNamespace = sealStateLedger(key, "fongap-labs/other", shard, document);
+  assert.throws(() => openStateLedger(key, namespace, shard, otherNamespace), CliError);
+  const envelope = JSON.parse(sealed) as { sealed: string; shard: string; schema_version: string };
+  const tampered = Buffer.from(envelope.sealed, "base64");
+  const lastByte = tampered.length - 1;
+  tampered[lastByte] = (tampered[lastByte] ?? 0) ^ 0xff;
+  assert.throws(
+    () => openStateLedger(key, namespace, shard, JSON.stringify({ ...envelope, sealed: tampered.toString("base64") })),
+    CliError
+  );
+  assert.throws(() => openStateLedger(key, namespace, shard, "{"), /not valid JSON/);
+});
+
+test("store updates increment revisions and retry CAS conflicts", async () => {
+  const transport = new MemoryTransport();
+  let clock = Date.parse(nowIso);
+  const store = new StateLedgerStore({
+    key,
+    namespace,
+    transport,
+    now: () => new Date(clock),
+  });
+  assert.equal(await store.read(shard), null);
+  const first = await store.update(shard, (current, now) => {
+    const base = current ?? createEmptyLedger(shard, now.toISOString());
+    return upsertTask(base, createTaskRecord(identity(), now.toISOString()));
+  });
+  assert.equal(first.document.revision, 1);
+  assert.equal(first.version, "v1");
+  assert.equal(await transport.read(store.pathFor(shard)) !== null, true);
+  assert.equal(first.document.tasks[taskIdForIdentity(identity())]?.state, "Pending");
+
+  clock += 1000;
+  transport.conflictNext = true;
+  let calls = 0;
+  const second = await store.update(shard, (current, now) => {
+    calls += 1;
+    const base = current ?? createEmptyLedger(shard, now.toISOString());
+    return {
+      ...base,
+      budgets: {
+        ...base.budgets,
+        "app-core": createApiBudgetPool("app-core", 100, 60, now.getTime()),
+      },
+    };
+  });
+  assert.equal(calls, 2);
+  assert.equal(second.retries, 1);
+  assert.equal(second.document.revision, 2);
+  assert.equal(second.document.budgets["app-core"]?.limit, 100);
+  const loaded = await store.read(shard);
+  assert.equal(loaded?.document.revision, 2);
+  assert.equal(loaded?.version, "v2");
+
+  let exhausted = 0;
+  transport.conflictNext = true;
+  const conflictingStore = new StateLedgerStore({
+    key,
+    namespace,
+    transport: {
+      read: () => transport.read(store.pathFor(shard)),
+      write: async (_path, _content, _expected) => {
+        if (exhausted++ === 0) {
+          transport.conflictNext = false;
+        }
+        // Always report a CAS conflict for this bounded test.
+        throw new StateLedgerConflictError();
+      },
+    },
+    maxRetries: 2,
+    now: () => new Date(clock),
+  });
+  await assert.rejects(
+    () => conflictingStore.update(shard, (current) => current ?? baseDocument()),
+    StateLedgerConflictError
+  );
+  assert.equal(exhausted, 2);
+  assert.throws(() => store.pathFor("../escape"), /shard name is invalid/);
+});
+
+test("oversized ledger documents fail before sealing", () => {
+  const tasks: Record<string, ReturnType<typeof createTaskRecord>> = {};
+  for (let index = 0; index < 400; index += 1) {
+    const sha = index.toString(16).padStart(40, "0");
+    const record = createTaskRecord(identity({ head_sha: sha, effective_merge_sha: sha }), nowIso);
+    tasks[record.task_id] = { ...record, last_error: "x".repeat(512) };
+  }
+  const document = validateStateLedgerDocument({
+    ...baseDocument(),
+    tasks,
+  });
+  assert.throws(
+    () => sealStateLedger(key, namespace, shard, document),
+    /exceeds its size bound/
+  );
+});
+
+test("dedupe and recovery entries expire and remain bounded", () => {
+  const at = Date.parse(nowIso);
+  let document = recordDedupe(
+    baseDocument(),
+    "event-1",
+    taskIdForIdentity(identity()),
+    new Date(at + 5000).toISOString(),
+    at
+  );
+  assert.equal(lookupDedupe(document, "event-1", at + 1000)?.task_id, taskIdForIdentity(identity()));
+  assert.equal(lookupDedupe(document, "event-1", at + 5000), null);
+  document = recordDedupe(
+    document,
+    "event-2",
+    "task-2",
+    new Date(at + 9000).toISOString(),
+    at + 6000
+  );
+  assert.deepEqual(Object.keys(document.dedupe), ["event-2"]);
+  assert.throws(
+    () => recordDedupe(document, "event-3", "task-3", new Date(at).toISOString(), at),
+    /must be in the future/
+  );
+  document = appendRecovery(document, "task-1", "lease-expired", nowIso);
+  document = appendRecovery(document, "task-1", "requeued", nowIso);
+  assert.deepEqual(
+    document.recovery.map((entry) => entry.event),
+    ["lease-expired", "requeued"]
+  );
+  assert.throws(
+    () => validateStateLedgerDocument({ ...document, tasks: { bad: document.tasks } }),
+    /unsupported schema/
+  );
+});
+
+test("GitHub contents transport reads blobs by file SHA and classifies CAS conflicts", async () => {
+  const originalFetch = globalThis.fetch;
+  const content = "encrypted-state";
+  const calls: string[] = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("missing.json")) {
+      return new Response("not found", { status: 404 });
+    }
+    return Response.json({
+      type: "file",
+      encoding: "base64",
+      content: Buffer.from(content, "utf8").toString("base64"),
+      sha: "c".repeat(40),
+    });
+  };
+  try {
+    const transport = createGithubContentsTransport({
+      repository: "fongap-labs/action-worker",
+      readToken: "read-token",
+      writeToken: "write-token",
+    });
+    assert.deepEqual(await transport.read("state/v1/repo-a.json"), {
+      content,
+      version: "c".repeat(40),
+    });
+    assert.equal(await transport.read("state/v1/missing.json"), null);
+    assert.match(calls[0] ?? "", /ref=aw-state/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(isCasConflictError(new StateLedgerConflictError()), true);
+  assert.equal(isCasConflictError(new Error("gh: HTTP 409 Conflict")), true);
+  assert.equal(isCasConflictError(new Error('gh: "sha" wasn\'t supplied')), true);
+  assert.equal(isCasConflictError(new Error("gh: HTTP 500")), false);
+});
