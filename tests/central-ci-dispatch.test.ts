@@ -5,6 +5,18 @@ import { test } from "node:test";
 const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
 const sandbox = readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8");
 
+test("PR preflight refreshes a stable head missing the current base even when GitHub reports it mergeable", () => {
+  const governance = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
+  const preflight = governance.slice(
+    governance.indexOf("- name: Check PR mergeability before expensive CI"),
+    governance.indexOf("- name: Mint PR branch refresh token")
+  );
+  assert.match(preflight, /pr-merge-preflight[\s\S]*compare\/\$BASE_SHA\.\.\.\$HEAD_SHA/);
+  assert.match(preflight, /behind\|diverged\) echo 'needs_refresh=true'/);
+  assert.match(preflight, /\.head\.sha == \$head[\s\S]*\.base\.sha == \$base/);
+  assert.match(preflight, /\.draft == false and \.head\.repo\.full_name == \$repo/);
+});
+
 test("Central CI never cancels an active test for the same head SHA", () => {
   assert.match(
     workflow,

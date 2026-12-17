@@ -322,8 +322,29 @@ jobs:
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
+          TARGET_ROLE: ${{ steps.payload.outputs.target_role }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" pr-merge-preflight "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" "$BASE_SHA"
+          # GitHub's mergeable_state can be clean or blocked even when the
+          # head lacks the base required by the CI snapshot contract.
+          if [[ "$TARGET_ROLE" == stable ]]; then
+            pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+            jq -e --arg repo "$REPOSITORY" --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg branch "$AW_PR_TARGET_BRANCH" --argjson number "$PR_NUMBER" '
+              .number == $number and .state == "open" and .head.sha == $head and
+              .base.sha == $base and .base.ref == $branch and .base.repo.full_name == $repo
+            ' <<< "$pull" >/dev/null || {
+              echo "::error::PR snapshot changed before ancestry verification." >&2
+              exit 75
+            }
+            if jq -e --arg repo "$REPOSITORY" '.draft == false and .head.repo.full_name == $repo' <<< "$pull" >/dev/null; then
+              relation="$(gh api "repos/$REPOSITORY/compare/$BASE_SHA...$HEAD_SHA" --jq '.status')"
+              case "$relation" in
+                ahead|identical) ;;
+                behind|diverged) echo 'needs_refresh=true' >> "$GITHUB_OUTPUT" ;;
+                *) echo '::error::Cannot verify PR ancestry.' >&2; exit 75 ;;
+              esac
+            fi
+          fi
 
       - name: Mint PR branch refresh token
         if: steps.payload.outputs.target_role == 'stable' && steps.merge_preflight.outputs.needs_refresh == 'true'
