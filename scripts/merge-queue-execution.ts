@@ -90,6 +90,73 @@ export async function completeQueuedMerge(transport: QueueTransport, attempts = 
   throw new CliError("Merge queue did not complete within the bounded validation window.", 75);
 }
 
+/**
+ * Bounded wake-up after enqueue: wait briefly for GitHub to materialize the
+ * queue ref, then ask central intake to start merge-group verification. The
+ * Runner is never held for the whole queue validation window.
+ */
+export async function wakeQueueIntakeAfterEnqueue(
+  readGroups: () => Promise<unknown[]>,
+  wake: () => Promise<void>,
+  wait: (milliseconds: number) => Promise<void> = sleep,
+  attempts = 5,
+  delayMs = 3_000
+): Promise<boolean> {
+  if (
+    !Number.isSafeInteger(attempts) ||
+    attempts < 1 ||
+    attempts > 20 ||
+    !Number.isSafeInteger(delayMs) ||
+    delayMs < 0
+  ) {
+    throw new CliError("Queue intake wake-up bounds are invalid.", 64);
+  }
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if ((await readGroups()).length > 0) {
+      await wake();
+      return true;
+    }
+    if (attempt + 1 < attempts) await wait(delayMs);
+  }
+  return false;
+}
+
+/**
+ * Enqueue an already approved PR snapshot and return immediately. Central CI
+ * publishes the merge-group gate from its event-driven run; this job no longer
+ * waits for the queue to finish.
+ */
+export async function enqueueVerifiedQueue(
+  reader: JsonReader,
+  scope: PrCiScope,
+  writeToken: string,
+  requireCurrent: () => Promise<PrCiScope>
+): Promise<string> {
+  const branch = scope.targetBranch;
+  if (!branchRoleOf(branch)) {
+    throw new CliError("Only managed branch roles are enrolled for queue execution.", 75);
+  }
+  const pull = await reader.get(`repos/${scope.repository}/pulls/${scope.prNumber}`);
+  const nodeId = isJsonRecord(pull) ? getJsonString(pull, "node_id") : "";
+  if (!nodeId) throw new CliError("Queue PR identity is unavailable.", 75);
+  await requireCurrent();
+  const existing = await readManagedQueueEntry(nodeId, scope.headSha, branch, writeToken);
+  if (existing) return existing;
+  const entry = await enqueueManagedPull(nodeId, scope.headSha, writeToken);
+  if (!entry) throw new CliError("GitHub did not confirm the queue entry.", 75);
+  try {
+    await wakeQueueIntakeAfterEnqueue(
+      async () => listPullQueueRefs(reader, scope),
+      async () => {
+        await wakeQueueIntake(scope.repository);
+      }
+    );
+  } catch {
+    console.warn("::warning::Queue intake wake-up failed; scheduled intake still finds the queue.");
+  }
+  return entry;
+}
+
 /** Queue transport is shared by every managed role and explicitly authorized transfer PRs.
  * Callers must independently revalidate their branch-specific admission before publication. */
 export async function executeVerifiedQueue(
