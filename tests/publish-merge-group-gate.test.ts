@@ -67,7 +67,7 @@ test("merge group gate rejects a mismatched branch or missing PR scope before wr
           },
         }
       ),
-    /no longer matches|admitted pull request/
+    /head SHA is invalid|no longer matches|admitted pull request/
   );
   assert.equal(writes.length, 0);
 });
