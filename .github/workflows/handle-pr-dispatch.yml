@@ -772,8 +772,8 @@ jobs:
     if: ${{ !cancelled() && needs.govern.result == 'success' && (needs.govern.outputs.approved == 'true' || needs.govern.outputs.next_approved == 'true') }}
     continue-on-error: true
     runs-on: ubuntu-24.04
-    # Covers the 30-minute queue validation window of a queued main merge.
-    timeout-minutes: 40
+    # Enqueues into the native merge queue; central CI publishes the merge-group gate.
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
