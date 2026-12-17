@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   assertContractBinding,
-  assertDistributionArtifacts,
+  assertDistributionAssets,
   assertDistributionSource,
   assertPolicyCompatibility,
   contractDigest,
@@ -146,19 +146,21 @@ test("distribution source binds the run to the pinned SHA and workflow", () => {
     source_sha: "a".repeat(40),
     contract_schema_version: 1,
     contract_sha256: "b".repeat(64),
-    artifact_prefix: "rust-engine-",
+    binary_sha256: Object.fromEntries(REQUIRED_ENGINE_TARGETS.map((target) => [target, "b".repeat(64)])),
   });
   const run = {
     head_sha: policy.source_sha,
     path: ".github/workflows/packaging-native-integration.yml",
     repository: { full_name: policy.source_repository },
     status: "completed",
+    conclusion: "success",
   };
   assert.doesNotThrow(() => assertDistributionSource(run, policy));
   assert.throws(() => assertDistributionSource({ ...run, head_sha: "b".repeat(40) }, policy), /source SHA/);
   assert.throws(() => assertDistributionSource({ ...run, path: ".github/workflows/other.yml" }, policy), /source workflow/);
   assert.throws(() => assertDistributionSource({ ...run, repository: { full_name: "other/repo" } }, policy), /source repository/);
-  assert.throws(() => assertDistributionSource({ ...run, status: "in_progress" }, policy), /not complete/);
+  assert.throws(() => assertDistributionSource({ ...run, status: "in_progress" }, policy), /successfully/);
+  assert.throws(() => assertDistributionSource({ ...run, conclusion: "failure" }, policy), /successfully/);
 });
 
 test("checked-in engine distribution binds the current gate contract", () => {
@@ -184,7 +186,7 @@ test("distribution binds the gate contract version and canonical digest", () => 
     source_sha: "a".repeat(40),
     contract_schema_version: 1,
     contract_sha256: contractDigest(contract),
-    artifact_prefix: "rust-engine-",
+    binary_sha256: Object.fromEntries(REQUIRED_ENGINE_TARGETS.map((target) => [target, "b".repeat(64)])),
   });
   assert.doesNotThrow(() => assertContractBinding(policy, contract));
   assert.throws(() => assertContractBinding(policy, { ...contract, schema_version: 2 }), /does not bind/);
@@ -194,33 +196,17 @@ test("distribution binds the gate contract version and canonical digest", () => 
   );
 });
 
-test("distribution inventory must contain every required platform artifact from the pinned run", () => {
-  const policy = parseDistributionPolicy({
-    schema_version: 1,
-    name: "aw-engine",
-    version: "0.1.0",
-    distribution_run_id: 77,
-    source_repository: "fongap-labs/action-worker",
-    source_workflow: "packaging-native-integration.yml",
-    source_sha: "a".repeat(40),
-    contract_schema_version: 1,
-    contract_sha256: "b".repeat(64),
-    artifact_prefix: "rust-engine-",
-  });
-  const artifacts = REQUIRED_ENGINE_TARGETS.map((target, index) => ({
-    id: index + 1,
-    name: `rust-engine-${target}`,
-    archive_download_url: "url",
-    workflow_run: { id: 77, head_sha: policy.source_sha },
+test("distribution release must contain every pinned binary digest", () => {
+  const policy = loadDistributionPolicy();
+  const assets = REQUIRED_ENGINE_TARGETS.map((target) => ({
+    name: policy.name + "-" + target + (target.includes("windows") ? ".exe" : ""),
+    digest: "sha256:" + policy.binary_sha256[target],
   }));
-  assert.doesNotThrow(() => assertDistributionArtifacts(artifacts, policy));
-  assert.throws(
-    () => assertDistributionArtifacts(artifacts.slice(1), policy),
-    /missing or ambiguous/
-  );
-  const wrongSource = artifacts.map((artifact, index) =>
-    index === 0 ? { ...artifact, workflow_run: { id: 77, head_sha: "c".repeat(40) } } : artifact
-  );
-  assert.throws(() => assertDistributionArtifacts(wrongSource, policy), /pinned source run/);
-  assert.throws(() => assertDistributionArtifacts({}, policy), /malformed/);
+  const release = { tag_name: "engine-" + policy.source_sha, assets };
+  assert.doesNotThrow(() => assertDistributionAssets(release, policy));
+  assert.throws(() => assertDistributionAssets({ ...release, assets: assets.slice(1) }, policy), /pinned digest/);
+  assert.throws(() => assertDistributionAssets({ ...release, tag_name: "other" }, policy), /malformed/);
+  assert.throws(() => assertDistributionAssets({
+    ...release, assets: [...assets, assets[0]],
+  }, policy), /pinned digest/);
 });

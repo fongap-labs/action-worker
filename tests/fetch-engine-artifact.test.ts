@@ -5,9 +5,8 @@ import test from "node:test";
 import {
   parseDistributionPolicy,
   runWithRetries,
-  selectArtifact,
-  selectEngineBinary,
-  verifyArtifactSource,
+  engineBinaryName,
+  ENGINE_TARGETS,
   verifyDigest,
 } from "../scripts/fetch-engine-artifact.ts";
 
@@ -21,13 +20,8 @@ const policyText = JSON.stringify({
   source_sha: "a".repeat(40),
   contract_schema_version: 1,
   contract_sha256: "b".repeat(64),
-  artifact_prefix: "rust-engine-",
+  binary_sha256: Object.fromEntries(ENGINE_TARGETS.map((target) => [target, createHash("sha256").update("binary").digest("hex")])),
 });
-
-const artifacts = [
-  { id: 1, name: "rust-engine-x86_64-unknown-linux-gnu", archive_download_url: "a" },
-  { id: 2, name: "rust-engine-x86_64-pc-windows-msvc", archive_download_url: "b" },
-];
 
 test("distribution policy pins version and trusted source", () => {
   const policy = parseDistributionPolicy(JSON.parse(policyText));
@@ -64,63 +58,10 @@ test("pinned version matches the Rust package manifest", () => {
   assert.equal(policy.version, /^version\s*=\s*"([^"]+)"/m.exec(cargo)?.[1]);
 });
 
-test("artifact selection requires exactly one trusted name", () => {
+test("engine binary names match the target platform", () => {
   const policy = parseDistributionPolicy(JSON.parse(policyText));
-  assert.equal(selectArtifact(artifacts, "x86_64-unknown-linux-gnu", policy.artifact_prefix).id, 1);
-  assert.throws(
-    () => selectArtifact(artifacts, "aarch64-apple-darwin", policy.artifact_prefix),
-    /missing or ambiguous/
-  );
-  assert.throws(
-    () =>
-      selectArtifact(
-        [...artifacts, artifacts[0]!],
-        "x86_64-unknown-linux-gnu",
-        policy.artifact_prefix
-      ),
-    /missing or ambiguous/
-  );
-});
-
-test("artifact source must match the pinned run and source SHA", () => {
-  const policy = parseDistributionPolicy(JSON.parse(policyText));
-  const artifact = {
-    ...artifacts[0]!,
-    workflow_run: { id: policy.distribution_run_id, head_sha: policy.source_sha },
-  };
-  assert.doesNotThrow(() => verifyArtifactSource(artifact, policy.distribution_run_id, policy));
-  assert.throws(
-    () =>
-      verifyArtifactSource(
-        { ...artifact, workflow_run: { ...artifact.workflow_run, id: 1 } },
-        policy.distribution_run_id,
-        policy
-      ),
-    /pinned source run/
-  );
-  assert.throws(
-    () =>
-      verifyArtifactSource(
-        { ...artifact, workflow_run: { ...artifact.workflow_run, head_sha: "b".repeat(40) } },
-        policy.distribution_run_id,
-        policy
-      ),
-    /pinned source run/
-  );
-  const { workflow_run: _run, ...withoutRun } = artifact;
-  assert.throws(
-    () => verifyArtifactSource(withoutRun, policy.distribution_run_id, policy),
-    /pinned source run/
-  );
-});
-
-test("engine binary selection accepts the Windows executable suffix", () => {
-  assert.equal(selectEngineBinary(["manifest.json", "aw-engine"], "aw-engine"), "aw-engine");
-  assert.equal(
-    selectEngineBinary(["manifest.json", "aw-engine.exe"], "aw-engine"),
-    "aw-engine.exe"
-  );
-  assert.equal(selectEngineBinary(["manifest.json"], "aw-engine"), undefined);
+  assert.equal(engineBinaryName(policy, "x86_64-pc-windows-msvc"), "aw-engine.exe");
+  assert.equal(engineBinaryName(policy, "x86_64-unknown-linux-gnu"), "aw-engine");
 });
 
 test("digest verification rejects tampered binaries, wrong versions and malformed manifests", () => {
@@ -135,6 +76,12 @@ test("digest verification rejects tampered binaries, wrong versions and malforme
     bytes: bytes.length,
   };
   const expected = { target: manifest.target, binary: manifest.binary };
+  const altered = new TextEncoder().encode("altered");
+  assert.throws(
+    () => verifyDigest(altered, { ...manifest, bytes: altered.length,
+      sha256: createHash("sha256").update(altered).digest("hex") }, policy, expected),
+    /does not match/
+  );
   assert.doesNotThrow(() => verifyDigest(bytes, manifest, policy, expected));
   assert.throws(
     () => verifyDigest(new TextEncoder().encode("binarY"), manifest, policy, expected),

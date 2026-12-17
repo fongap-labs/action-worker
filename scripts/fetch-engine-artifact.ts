@@ -1,16 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
-export type Artifact = {
-  id: number;
-  name: string;
-  archive_download_url: string;
-  workflow_run?: { id?: number; head_sha?: string };
-};
+export const ENGINE_TARGETS = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-apple-darwin",
+] as const;
 export type EngineDistribution = {
   schema_version: 1;
   name: string;
@@ -21,7 +20,7 @@ export type EngineDistribution = {
   source_sha: string;
   contract_schema_version: number;
   contract_sha256: string;
-  artifact_prefix: string;
+  binary_sha256: Record<string, string>;
 };
 
 export function parseDistributionPolicy(value: unknown): EngineDistribution {
@@ -48,49 +47,22 @@ export function parseDistributionPolicy(value: unknown): EngineDistribution {
     (policy.contract_schema_version as number) < 1 ||
     !isText(policy.contract_sha256) ||
     !/^[0-9a-f]{64}$/.test(policy.contract_sha256 as string) ||
-    !isText(policy.artifact_prefix) ||
-    !/^[a-z][a-z0-9-]*-$/.test(policy.artifact_prefix as string)
+    typeof policy.binary_sha256 !== "object" ||
+    policy.binary_sha256 === null ||
+    Array.isArray(policy.binary_sha256) ||
+    Object.keys(policy.binary_sha256).length !== ENGINE_TARGETS.length ||
+    !ENGINE_TARGETS.every((target) => {
+      const digest = (policy.binary_sha256 as Record<string, unknown>)[target];
+      return typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest);
+    })
   ) {
     throw new CliError("Engine distribution policy is invalid.", 65);
   }
   return policy as unknown as EngineDistribution;
 }
 
-export function selectArtifact(
-  artifacts: readonly Artifact[],
-  target: string,
-  prefix: string
-): Artifact {
-  const name = `${prefix}${target}`;
-  const matches = artifacts.filter((artifact) => artifact.name === name);
-  if (matches.length !== 1 || !Number.isSafeInteger(matches[0]?.id)) {
-    throw new CliError(`Trusted engine artifact is missing or ambiguous: ${name}.`, 65);
-  }
-  return matches[0]!;
-}
-
-/** The artifact inventory carries the producing run identity, so the pinned
- * source SHA is verified without an additional API request. */
-export function verifyArtifactSource(
-  artifact: Artifact,
-  runId: number,
-  policy: EngineDistribution
-): void {
-  const run = artifact.workflow_run;
-  if (
-    typeof run !== "object" ||
-    run === null ||
-    run.id !== runId ||
-    run.head_sha !== policy.source_sha
-  ) {
-    throw new CliError("Engine artifact does not originate from the pinned source run.", 65);
-  }
-}
-
-export function selectEngineBinary(files: readonly string[], name: string): string | undefined {
-  // Windows release artifacts carry the executable suffix, including when they are
-  // downloaded on another platform for cross-platform packaging.
-  return files.find((file) => file === name || file === `${name}.exe`);
+export function engineBinaryName(policy: EngineDistribution, target: string): string {
+  return policy.name + (target === "x86_64-pc-windows-msvc" ? ".exe" : "");
 }
 
 export function verifyDigest(
@@ -115,12 +87,10 @@ export function verifyDigest(
     throw new CliError("Engine artifact manifest is invalid.", 65);
   }
   const digest = createHash("sha256").update(bytes).digest("hex");
-  if (digest !== value.sha256) {
+  if (digest !== value.sha256 || typeof value.target !== "string" || digest !== policy.binary_sha256[value.target]) {
     throw new CliError("Engine artifact digest does not match the binary.", 65);
   }
 }
-
-const MAX_ENGINE_ARCHIVE_BYTES = 128 * 1024 * 1024;
 
 export type RetryOptions = {
   attempts?: number;
@@ -166,9 +136,9 @@ function run(command: string, args: readonly string[]): string {
 }
 
 function main(): void {
-  const [target = "", outputDir = "", runIdText = ""] = process.argv.slice(2);
-  if (!target || !outputDir || (!/^\d+$/.test(runIdText) && runIdText !== "pinned")) {
-    throw new CliError("Usage: fetch-engine-artifact.ts <target> <output-dir> <run-id|pinned>", 64);
+  const [target = "", outputDir = ""] = process.argv.slice(2);
+  if (!target || !outputDir) {
+    throw new CliError("Usage: fetch-engine-artifact.ts <target> <output-dir>", 64);
   }
 
   const policyPath = join(
@@ -178,83 +148,37 @@ function main(): void {
   const policy = parseDistributionPolicy(
     parseJson(readFileSync(policyPath, "utf8"), "Engine distribution policy is not valid JSON.", 65)
   );
-  const runId = runIdText === "pinned" ? policy.distribution_run_id : Number(runIdText);
-  if (!Number.isSafeInteger(runId) || runId < 1) {
-    throw new CliError("Artifact run id is invalid.", 64);
+  if (!ENGINE_TARGETS.some((supported) => supported === target)) {
+    throw new CliError("Unsupported engine target.", 65);
   }
-
-  const artifacts: unknown = parseJson(
+  const binaryName = engineBinaryName(policy, target);
+  const assetName = policy.name + "-" + target + (binaryName.endsWith(".exe") ? ".exe" : "");
+  const base = "https://github.com/" + policy.source_repository +
+    "/releases/download/engine-" + policy.source_sha + "/";
+  const directory = join(outputDir, target);
+  mkdirSync(directory, { recursive: true });
+  const binary = join(directory, binaryName);
+  const manifestPath = join(directory, "manifest.json");
+  const download = (name: string, destination: string): void => {
     runWithRetries(
-      () => run("gh", ["api", `repos/${policy.source_repository}/actions/runs/${runId}/artifacts`]),
-      { onRetry: (attempt) => console.error(`Artifact inventory retry ${attempt}.`) }
-    ),
-    "Artifact inventory is not valid JSON.",
-    65
-  );
-  if (
-    typeof artifacts !== "object" ||
-    artifacts === null ||
-    !("artifacts" in artifacts) ||
-    !Array.isArray(artifacts.artifacts)
-  ) {
-    throw new CliError("Artifact inventory is malformed.", 65);
-  }
-  const artifact = selectArtifact(
-    artifacts.artifacts as Artifact[],
-    target,
-    policy.artifact_prefix
-  );
-  verifyArtifactSource(artifact, runId, policy);
-  if (typeof artifact.archive_download_url !== "string" || !artifact.archive_download_url) {
-    throw new CliError("Artifact download source is invalid.", 65);
-  }
-  mkdirSync(outputDir, { recursive: true });
-  const archive = join(outputDir, `${artifact.name}.zip`);
-  const archiveBytes = runWithRetries(
-    () =>
-      execFileSync("gh", ["api", artifact.archive_download_url], {
-        maxBuffer: MAX_ENGINE_ARCHIVE_BYTES,
-        timeout: 180_000,
-      }),
-    { onRetry: (attempt) => console.error(`Artifact download retry ${attempt}.`) }
-  );
-  if (archiveBytes.length === 0) throw new CliError("Artifact download is empty.", 65);
-  writeFileSync(archive, archiveBytes);
-  const extracted = join(outputDir, artifact.name);
-  mkdirSync(extracted, { recursive: true });
-  let isArchiveExtracted = false;
-  for (const command of ["python", "python3", "py"]) {
-    const args =
-      command === "py"
-        ? ["-3", "-m", "zipfile", "-e", archive, extracted]
-        : ["-m", "zipfile", "-e", archive, extracted];
-    try {
-      run(command, args);
-      isArchiveExtracted = true;
-      break;
-    } catch {
-      // Try the next available Python entry point.
-    }
-  }
-  if (!isArchiveExtracted) throw new CliError("No Python zip extractor is available.", 65);
-
-  const files = readdirSync(extracted);
-  const manifestName = files.find((name) => name === "manifest.json");
-  const binaryName = selectEngineBinary(files, policy.name);
-  if (!manifestName || !binaryName) throw new CliError("Artifact contents are incomplete.", 65);
-  const binary = join(extracted, binaryName);
-  // Archive extraction does not preserve the executable bit on all platforms.
-  chmodSync(binary, 0o755);
+      () => run("curl", [
+        "--fail", "--location", "--silent", "--show-error",
+        "--proto", "=https", "--proto-redir", "=https",
+        "--max-filesize", "134217728", "--max-time", "180",
+        "--output", destination, base + name,
+      ]),
+      { onRetry: (attempt) => console.error("Engine download retry " + attempt + ".") }
+    );
+  };
+  download(assetName, binary);
+  download("manifest-" + target + ".json", manifestPath);
   verifyDigest(
     readFileSync(binary),
-    parseJson(
-      readFileSync(join(extracted, manifestName), "utf8"),
-      "Manifest is not valid JSON.",
-      65
-    ),
+    parseJson(readFileSync(manifestPath, "utf8"), "Manifest is not valid JSON.", 65),
     policy,
     { target, binary: binaryName }
   );
+  chmodSync(binary, 0o755);
   console.log(binary);
 }
 
