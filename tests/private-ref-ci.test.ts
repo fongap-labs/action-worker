@@ -109,12 +109,13 @@ test("private managed branch security and complete result remain fail-closed", a
   assert.match(securityInvocation, /rust-engine.*aw-engine/);
   assert.match(securityInvocation, /validate-security/);
   assert.match(JSON.stringify(security.steps), /dependency-lock-integrity/);
-  const policy = security.steps.find(
-    (s) => s.name === "Checkout protected current security policy"
-  );
-  assert.equal(policy?.with?.repository, "fongap-labs/action-worker");
-  assert.equal(policy?.with?.ref, "${{ inputs.action_worker_sha }}");
-  assert.equal(policy?.with?.["persist-credentials"], false);
+  const tools = security.steps.find((s) => s.name === "Checkout pinned public security tools");
+  assert.equal(tools?.with?.repository, "fongap-labs/action-worker");
+  assert.equal(tools?.with?.ref, "${{ inputs.action_worker_sha }}");
+  assert.equal(tools?.with?.["persist-credentials"], false);
+  assert.match(securityInvocation, /aw\/policies\/security\.json/);
+  assert.doesNotMatch(source, /cargo build|rust-toolchain@/);
+  assert.equal(source.match(/uses: \.\/aw\/\.github\/actions\/fetch-engine/g)?.length, 3);
   const run = verify.steps.find((s) => s.name === "Require complete private branch execution")?.run;
   assert.ok(run);
   assert.match(run, /"\$PREPARE" == "success"/);

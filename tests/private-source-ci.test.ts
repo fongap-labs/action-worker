@@ -89,14 +89,8 @@ test("private caller pins PR merge parents and executes mandatory private securi
   const pinned = security.steps.find(
     (step) => step.name === "Checkout pinned public security tools"
   );
-  const policy = security.steps.find(
-    (step) => step.name === "Checkout protected current security policy"
-  );
   assert.equal(pinned?.with?.ref, "${{ inputs.action_worker_sha }}");
   assert.equal(pinned?.with?.["persist-credentials"], false);
-  assert.equal(policy?.with?.repository, "fongap-labs/action-worker");
-  assert.equal(policy?.with?.ref, "${{ inputs.action_worker_sha }}");
-  assert.equal(policy?.with?.["persist-credentials"], false);
   const verification = security.steps.find(
     (step) => step.name === "Verify immutable security inputs"
   );
@@ -104,8 +98,15 @@ test("private caller pins PR merge parents and executes mandatory private securi
     (step) => step.name === "Validate source security and dependency locks"
   );
   assert.match(JSON.stringify(verification), /Trusted security policy commit:/);
-  assert.ok(JSON.stringify(gate).includes("GITHUB_WORKSPACE/policy/policies/security.json"));
-  assert.ok(!JSON.stringify(gate).includes("GITHUB_WORKSPACE/aw/policies/security.json"));
+  assert.ok(JSON.stringify(gate).includes("GITHUB_WORKSPACE/aw/policies/security.json"));
+});
+
+test("private CI installs the pinned engine without compiling it", async () => {
+  const source = await readFile(".github/workflows/private-source-ci.yml", "utf8");
+  assert.doesNotMatch(source, /cargo build|rust-toolchain@/);
+  assert.equal(source.match(/uses: \.\/aw\/\.github\/actions\/fetch-engine/g)?.length, 3);
+  const action = await readFile(".github/actions/fetch-engine/action.yml", "utf8");
+  assert.match(action, /GITHUB_ACTION_PATH\/\.\.\/\.\.\/\.\.\/scripts\/fetch-engine-artifact\.ts/);
 });
 
 test("private source changes are screened before security and platform suites", async () => {

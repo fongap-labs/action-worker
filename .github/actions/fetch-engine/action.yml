@@ -38,7 +38,7 @@ runs:
             exit 65
             ;;
         esac
-        binary="$(node scripts/fetch-engine-artifact.ts "$target" "$RUNNER_TEMP/aw-engine" pinned)"
+        binary="$(node "$GITHUB_ACTION_PATH/../../../scripts/fetch-engine-artifact.ts" "$target" "$RUNNER_TEMP/aw-engine" pinned)"
         output="$ENGINE_OUTPUT"
         if [[ "$output" != /* ]]; then
           output="$GITHUB_WORKSPACE/$output"

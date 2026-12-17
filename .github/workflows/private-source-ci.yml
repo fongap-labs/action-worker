@@ -91,12 +91,10 @@ jobs:
           set -Eeuo pipefail
           test "$(git -C control rev-parse HEAD)" = "$BASE"
           test "$(git -C aw rev-parse HEAD)" = "$AW_SHA"
-      - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+      - name: Install verified governance engine
+        uses: ./aw/.github/actions/fetch-engine
         with:
-          toolchain: 1.100.1
-      - name: Build trusted Rust CI engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/aw/rust-engine/Cargo.toml"
+          output: aw/rust-engine/target/debug/aw-engine
       - name: Validate managed PR target branch
         env:
           TARGET_BRANCH: ${{ inputs.base_branch }}
@@ -228,12 +226,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
-      - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+      - name: Install verified governance engine
+        uses: ./aw/.github/actions/fetch-engine
         with:
-          toolchain: 1.100.1
-      - name: Build Rust governance engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/aw/rust-engine/Cargo.toml"
+          output: aw/rust-engine/target/debug/aw-engine
 
       - name: Execute trusted private Linux CI
         shell: bash
@@ -283,27 +279,18 @@ jobs:
           ref: ${{ inputs.action_worker_sha }}
           path: aw
           persist-credentials: false
-      - name: Checkout protected current security policy
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: fongap-labs/action-worker
-          ref: ${{ inputs.action_worker_sha }}
-          path: policy
-          persist-credentials: false
       - name: Resolve central runtime versions
         id: runtime
-        run: node policy/scripts/resolve-runtime-versions.mjs --github-output policy
+        run: node aw/scripts/resolve-runtime-versions.mjs --github-output aw
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
-      - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+      - name: Install verified governance engine
+        uses: ./aw/.github/actions/fetch-engine
         with:
-          toolchain: 1.100.1
-      - name: Build trusted Rust security engine
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/aw/rust-engine/Cargo.toml"
+          output: aw/rust-engine/target/debug/aw-engine
       - name: Verify immutable security inputs
         shell: bash
         env:
@@ -313,10 +300,9 @@ jobs:
           set -Eeuo pipefail
           test "$(git -C target rev-parse HEAD)" = "$MERGE_SHA"
           test "$(git -C aw rev-parse HEAD)" = "$AW_SHA"
-          test "$(git -C policy rev-parse HEAD)" = "$AW_SHA"
-          policy_sha="$(git -C policy rev-parse HEAD)"
+          policy_sha="$(git -C aw rev-parse HEAD)"
           [[ "$policy_sha" =~ ^[0-9a-f]{40}$ ]] || exit 65
-          test -f policy/policies/security.json
+          test -f aw/policies/security.json
           echo "Trusted security policy commit: $policy_sha"
       - name: Validate source security and dependency locks
         shell: bash
@@ -326,7 +312,7 @@ jobs:
           HEAD_SHA: ${{ inputs.head_sha }}
         run: |
           set -Eeuo pipefail
-          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policy/policies/security.json"
+          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/aw/policies/security.json"
           "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" dependency-lock-integrity "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA"
 
   windows:
