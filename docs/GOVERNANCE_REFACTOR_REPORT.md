@@ -154,7 +154,7 @@ PR/队列事件 ──► 去重/租约状态账本 (aw-state 加密分片, Cont
 
 ## 9. 测试与压力验证
 
-- PR #2726 合并的压力回归 `tests/governance-stress.test.ts`：3/3 通过（100 次重复事件幂等、同一 PR 10 次连续修订、50 次限流延迟后恢复）。
+- PR #2726 合并的压力回归 `tests/governance-stress.test.ts` 已扩展为 4/4 通过：除 100 次重复事件幂等、同一 PR 10 次连续修订、50 次限流延迟恢复外，新增组织级 9 仓库 × 12 PR × 3 次重复投递（324 次事件）与 108 个过期租约回收验证。
 - 各 PR 在 GitHub Actions 合约测试（Linux）均通过：例如 Run `50144204648` 的 `Contract tests`、`Real private sandbox integration`、`Static analysis`、`Security checks`、`Change governance`、`validate-merge` 全部 success。
 - 本次新增 `tests/graphql-prefetch.test.ts` 覆盖批量快照/PR/事故/queue refs 映射与截断回退，4/4 通过。
 - 本地 Windows：`npm run typecheck` 通过；相关 Node `--test` 分组多次通过（`pr-intake`、`main-write-provenance`、`graphql-prefetch`、`dependency-repair`、`intake-merge-queues` 等；Windows 缺 bash/符号链接的既有平台测试以 Linux CI 为准）。
