@@ -544,6 +544,41 @@ test("central PR intake reserves governance before dispatch", async () => {
   assert.equal(result.dispatched, 1);
 });
 
+test("ordinary stable intake skips the approved-bootstrap probe", async () => {
+  const repository = "fongap-labs/example";
+  const reads: string[] = [];
+
+  const result = await scanOpenPullRequests(
+    { [repository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        reads.push(path);
+        if (path.includes("/pulls?")) {
+          return [
+            { number: 41, head: { sha: shaA, ref: "fix/example" }, base: { ref: "main" } },
+          ];
+        }
+        if (path.endsWith(`/commits/${shaA}/status`)) return { statuses: [] };
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async () => {},
+    "fongap-labs/action-worker"
+  );
+
+  assert.equal(result.dispatched, 1);
+  // The ordinary stable target needs no API read, so bridge-bootstrap evidence
+  // (base bridge contents, PR detail, combined commit) must not be fetched.
+  assert.equal(
+    reads.some(
+      (path) =>
+        path.includes("notify-action-worker.yml") || path.includes("/git/commits/")
+    ),
+    false,
+    reads.join("\n")
+  );
+});
+
 test("central PR intake re-dispatches completed failures from an older control revision", async () => {
   const repository = "fongap-labs/example";
   const controlRepository = "fongap-labs/action-worker";
