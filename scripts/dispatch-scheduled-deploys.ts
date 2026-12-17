@@ -30,6 +30,7 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
+import { prefetchDeployRepositories } from "./graphql-prefetch.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { type ContentReader, discoverProducts } from "./product-discovery.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
@@ -409,13 +410,23 @@ async function main(): Promise<void> {
   }
 
   const now = new Date();
-  const reader = statusAwareReader(
+  const baseReader = statusAwareReader(
     process.env.GITHUB_API_URL ?? "https://api.github.com",
     controlToken,
     statusToken
   );
   const policy = parseJson(policyRaw, "AW_REPOSITORY_POLICY must be valid JSON.", 65);
   const target = trustedIntakeTarget(policy, process.env.AW_INTAKE_TARGET_REPOSITORY ?? "");
+  let reader = baseReader;
+  try {
+    const scoped = repositoriesForCapability(policy, "deploy").filter(
+      (repository) =>
+        repository !== controlRepository && (!target || repository === target)
+    );
+    reader = (await prefetchDeployRepositories(baseReader, scoped)).reader;
+  } catch {
+    console.warn("::notice::GraphQL deploy prefetch unavailable; using REST reads.");
+  }
   const eventType = deployEventType(
     parseDeployPolicy(await readJson("policies/deploy.json")),
     "source-script"
