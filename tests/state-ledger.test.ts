@@ -11,7 +11,9 @@ import {
   createEmptyLedger,
   createTaskRecord,
   createGithubContentsTransport,
+  deriveStateLedgerKeyFromStatusKeyring,
   isCasConflictError,
+  parseStateLedgerKey,
   leaseIsActive,
   lookupDedupe,
   normalizeApiBudgetPool,
@@ -409,6 +411,23 @@ test("dedupe and recovery entries expire and remain bounded", () => {
   );
 });
 
+test("state ledger key derives stably from the existing status keyring", () => {
+  const k1 = Buffer.alloc(32, 1).toString("base64url");
+  const k2 = Buffer.alloc(32, 2).toString("base64url");
+  const keyring = (active: string) =>
+    JSON.stringify({ schema_version: 1, active, keys: { k1, k2 }, legacy_tokens: [] });
+  const derived = deriveStateLedgerKeyFromStatusKeyring(keyring("k2"));
+  assert.equal(derived.length, 32);
+  assert.deepEqual(derived, deriveStateLedgerKeyFromStatusKeyring(keyring("k1")));
+  const rotated = deriveStateLedgerKeyFromStatusKeyring(
+    JSON.stringify({ schema_version: 1, active: "k2", keys: { k1, k2, k3: Buffer.alloc(32, 3).toString("base64url") }, legacy_tokens: [] })
+  );
+  assert.deepEqual(rotated, derived);
+  assert.deepEqual(parseStateLedgerKey(Buffer.alloc(32, 7).toString("base64")), key);
+  assert.throws(() => parseStateLedgerKey("invalid"), /32 bytes/);
+  assert.throws(() => deriveStateLedgerKeyFromStatusKeyring(""), /AW_STATUS_KEYRING is required/);
+});
+
 test("GitHub contents transport reads blobs by file SHA and classifies CAS conflicts", async () => {
   const originalFetch = globalThis.fetch;
   const content = "encrypted-state";
@@ -440,6 +459,19 @@ test("GitHub contents transport reads blobs by file SHA and classifies CAS confl
   } finally {
     globalThis.fetch = originalFetch;
   }
+  const listingTransport: StateLedgerTransport = {
+    read: async () => null,
+    write: async () => ({ version: "v1" }),
+    listPaths: async () => [
+      "state/v1/repo-a.json",
+      "state/v1/repo-a.json",
+      "state/v1/ignored.txt",
+      "state/v1/../escape.json",
+      "other/repo-b.json",
+    ],
+  };
+  const listingStore = new StateLedgerStore({ key, namespace, transport: listingTransport });
+  assert.deepEqual(await listingStore.listShards(), ["repo-a"]);
   assert.equal(isCasConflictError(new StateLedgerConflictError()), true);
   assert.equal(isCasConflictError(new Error("gh: HTTP 409 Conflict")), true);
   assert.equal(isCasConflictError(new Error('gh: "sha" wasn\'t supplied')), true);

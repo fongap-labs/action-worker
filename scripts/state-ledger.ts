@@ -7,6 +7,7 @@ import {
   isJsonRecord,
 } from "./github-api.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
+import { parseStatusSigningKeys } from "./status-signing-keys.ts";
 import { openBytes, sealBytes, type SealKind } from "./task-state.ts";
 
 /**
@@ -165,6 +166,40 @@ function requireText(value: unknown, label: string, max = 512): string {
     throw new CliError(`State ledger ${label} is invalid.`, 65);
   }
   return value;
+}
+
+/** Parse a dedicated 32-byte base64 state ledger key. */
+export function parseStateLedgerKey(raw: string): Buffer {
+  const key = Buffer.from(raw.trim(), "base64");
+  if (key.length !== 32) {
+    throw new CliError("State ledger key must be 32 bytes encoded as base64.", 64);
+  }
+  return key;
+}
+
+/**
+ * Derive the state ledger key from the existing status signing keyring so no
+ * additional repository Secret is required. The lowest key id is stable across
+ * active-key rotation, so existing state remains readable after rotation.
+ */
+export function deriveStateLedgerKeyFromStatusKeyring(raw: string): Buffer {
+  const parsed = parseStatusSigningKeys(raw);
+  if (!parsed) {
+    throw new CliError("AW_STATUS_KEYRING is required to derive the state ledger key.", 77);
+  }
+  const stableId = Object.keys(parsed.keys).sort()[0];
+  const encoded = stableId === undefined ? undefined : parsed.keys[stableId];
+  if (!encoded) {
+    throw new CliError("AW_STATUS_KEYRING has no usable key for the state ledger.", 77);
+  }
+  const source = Buffer.from(encoded, "base64url");
+  if (source.length !== 32) {
+    throw new CliError("AW_STATUS_KEYRING key material is invalid.", 65);
+  }
+  return createHash("sha256")
+    .update("fongap-labs-state-ledger:v1\0", "utf8")
+    .update(source)
+    .digest();
 }
 
 export function stateShardForRepository(repositoryId: number): string {
@@ -966,6 +1001,7 @@ export interface StateLedgerTransport {
     expectedVersion: string | null,
     message: string
   ): Promise<{ version: string }>;
+  listPaths?(): Promise<string[]>;
 }
 
 export type StateLedgerStoreOptions = {
@@ -1006,6 +1042,22 @@ export class StateLedgerStore {
 
   pathFor(shard: string): string {
     return `${this.pathPrefix}/${validateShard(shard)}.json`;
+  }
+
+  async listShards(): Promise<string[]> {
+    if (!this.transport.listPaths) {
+      throw new CliError("State ledger transport cannot list shards.", 65);
+    }
+    const prefix = `${this.pathPrefix}/`;
+    const shards = new Set<string>();
+    for (const path of await this.transport.listPaths()) {
+      if (typeof path !== "string" || !path.startsWith(prefix) || !path.endsWith(".json")) {
+        continue;
+      }
+      const shard = path.slice(prefix.length, -".json".length);
+      if (SHARD.test(shard)) shards.add(shard);
+    }
+    return [...shards].sort();
   }
 
   async read(shard: string): Promise<
@@ -1182,6 +1234,28 @@ export function createGithubContentsTransport(
         throw new CliError("State ledger GitHub write did not return a file SHA.", 65);
       }
       return { version };
+    },
+    async listPaths() {
+      const response = await reader.get(
+        `repos/${options.repository}/git/trees/${encodeURIComponent(branch)}?recursive=1`
+      );
+      if (!isJsonRecord(response) || response.truncated === true || !Array.isArray(response.tree)) {
+        throw new CliError("State ledger GitHub tree response is invalid or truncated.", 65);
+      }
+      if (response.tree.length > 5000) {
+        throw new CliError("State ledger GitHub tree is too large.", 65);
+      }
+      const paths: string[] = [];
+      for (const item of response.tree) {
+        if (
+          isJsonRecord(item) &&
+          item.type === "blob" &&
+          typeof item.path === "string"
+        ) {
+          paths.push(item.path);
+        }
+      }
+      return paths;
     },
   };
 }
