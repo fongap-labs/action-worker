@@ -59,7 +59,7 @@ type GraphqlIssue = {
   number?: number;
   title?: string;
   authorAssociation?: string;
-  user?: { __typename?: string; login?: string } | null;
+  author?: { __typename?: string; login?: string } | null;
   comments?: {
     totalCount?: number;
     nodes?: Array<{ body?: string; authorAssociation?: string }>;
@@ -144,7 +144,7 @@ function snapshotsQuery(names: readonly string[]): string {
           number
           title
           authorAssociation
-          user { __typename login }
+          author { __typename login }
           comments(first: 100) {
             totalCount
             nodes { body authorAssociation }
@@ -256,10 +256,7 @@ export async function prefetchRepositorySnapshots(
             title: typeof issue.title === "string" ? issue.title : "",
             author_association:
               typeof issue.authorAssociation === "string" ? issue.authorAssociation : "",
-            user:
-              issue.user && typeof issue.user.login === "string"
-                ? { login: issue.user.login, type: issue.user.__typename ?? "" }
-                : null,
+            user: actorOf(issue.author),
           }))
         );
         for (const issue of issueNodes) {
