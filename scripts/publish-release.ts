@@ -11,7 +11,6 @@ import {
 import {
   assertBranchReleaseTag,
   assertBranchReleaseVersion,
-  assertReleaseRouteVersion,
   assertStablePublicationBranch,
   branchNameForRole,
   branchRoleOf,
@@ -617,7 +616,15 @@ async function main(): Promise<void> {
 
     const manifest = asManifest(await readJson(manifestPath));
     assertBranchReleaseVersion(sourceBranch, manifest.version, manifest.prerelease ?? false);
-    assertReleaseRouteVersion(sourceRepository, sourceBranch, manifest.version);
+    const controlRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const engine = join(
+      controlRoot, "rust-engine", "target", "debug",
+      process.platform === "win32" ? "aw-engine.exe" : "aw-engine"
+    );
+    await runCommand(engine, [
+      "validate-release-route", join(controlRoot, "policies", "rulesets.json"),
+      sourceRepository, sourceBranch, manifest.version,
+    ]);
     const actualFiles = await listRootFiles(artifactDir, [
       "release-manifest.json",
       "release-provenance.json",

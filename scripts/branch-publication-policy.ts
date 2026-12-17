@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import type { JsonRecord } from "./github-api.ts";
 import { getGithubJsonIfExists, getJsonString, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { CliError } from "./runtime-command.ts";
@@ -200,70 +199,6 @@ export function assertBranchReleaseVersion(
     "Release version or channel does not match the requested publication.",
     65
   );
-}
-
-/** Validate configured route bounds without limiting SemVer numeric field sizes. */
-/**
- * Route bounds are supplied by the organization per release channel. A
- * repository without routes may publish from stable only; every other managed
- * role needs an explicit range. Channel ranges never overlap.
- */
-export function assertReleaseRouteVersion(
-  repository: string,
-  branch: string,
-  version: string,
-  policy: unknown = readBranchPolicy()
-): void {
-  const invalid = () => new CliError("Release route version bounds are not configured or are invalid.", 65);
-  const names = branchNames(policy);
-  const role = branchRoleOf(branch, policy);
-  if (!role) throw new CliError("Release route branch is not managed.", 65);
-  const routes = isJsonRecord(policy) && isJsonRecord(policy.release_routes)
-    ? policy.release_routes[repository] : undefined;
-  if (routes === undefined) {
-    if (role === "stable") return;
-    throw new CliError("This repository has no configured release route for the branch role.", 65);
-  }
-  if (!isJsonRecord(routes)) throw invalid();
-  const parse = (value: string): bigint[] => {
-    if (!stableVersion.test(value)) throw invalid();
-    return value.split(".").map((part) => BigInt(part));
-  };
-  const compare = (a: bigint[], b: bigint[]) => {
-    for (let index = 0; index < 3; index += 1) {
-      const left = a[index] ?? 0n;
-      const right = b[index] ?? 0n;
-      if (left !== right) return left < right ? -1 : 1;
-    }
-    return 0;
-  };
-  if (Object.keys(routes).some((key) => !isReleaseRole(key) || !Object.hasOwn(names, key))) {
-    throw invalid();
-  }
-  const bounds = (candidateRole: string) => {
-    const configured = routes[candidateRole];
-    if (!isJsonRecord(configured) || Object.keys(configured).length !== 2) throw invalid();
-    const min = parse(getJsonString(configured, "min_inclusive"));
-    const max = parse(getJsonString(configured, "max_exclusive"));
-    if (compare(min, max) >= 0) throw invalid();
-    return { min, max };
-  };
-  const releaseRoleNames = Object.keys(names).filter(isReleaseRole);
-  const ranges = releaseRoleNames.map((name) => [name, bounds(name)] as const);
-  for (const [index, [, left]] of ranges.entries()) {
-    for (const [, right] of ranges.slice(index + 1)) {
-      if (compare(left.max, right.min) > 0 && compare(right.max, left.min) > 0) throw invalid();
-    }
-  }
-  if (!isReleaseRole(role)) {
-    throw new CliError("Release route requires a declared release channel role.", 65);
-  }
-  const range = ranges.find(([name]) => name === role)?.[1];
-  if (!range) throw invalid();
-  const current = parse(version.replace(/^v/, "").split("-beta.")[0] ?? "");
-  if (compare(current, range.min) < 0 || compare(current, range.max) >= 0) {
-    throw new CliError("Release version is outside the configured route range.", 65);
-  }
 }
 
 /** Validate the actual Git tag, not just the manifest's claimed version or channel. */
