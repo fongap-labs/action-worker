@@ -135,7 +135,13 @@ test("central CI validates a merge group without release, deploy or PR evidence 
     /merged_pulls="\$\(GH_TOKEN="\$QUEUE_READ_TOKEN" gh api "repos\/\$REPOSITORY\/commits\/\$HEAD_SHA\/pulls"/
   );
   assert.match(finalize, /any\(\.\[\]\?; \.merge_commit_sha == \$sha/);
-  assert.match(finalize, /queue_gate=false/);
+  // The queue gate is published only while the queue still holds the commit; a landed or
+  // ordinary branch run publishes CI Evidence alone.
+  assert.match(
+    finalize,
+    /queue_gate=false\n\s+if \[\[ -n "\$AW_CI_SCOPE_MERGE_GROUP_REF" \]\]; then/
+  );
+  assert.match(finalize, /if \[\[ "\$queue_head" == "\$HEAD_SHA" \]\]; then\n\s+queue_gate=true/);
   assert.match(
     finalize,
     /if \[\[ "\$queue_gate" == "true" \]\]; then\n\s+# The queue's required gate/
