@@ -420,6 +420,23 @@ export async function shouldRetryOperationalMerge(
   return successfulRuns.has(gate.run_id) && successfulRuns.size === 1;
 }
 
+/** GitHub's mergeable state can be clean while the head still lacks the current base. */
+export async function isHeadMissingCurrentBase(
+  reader: GithubGet,
+  repository: string,
+  headSha: string,
+  baseSha: string
+): Promise<boolean> {
+  if (!shaPattern.test(headSha) || !shaPattern.test(baseSha) || headSha === baseSha) return false;
+  const comparison = await reader.get(`repos/${repository}/compare/${baseSha}...${headSha}`);
+  if (!isJsonRecord(comparison) || getJsonString(comparison.base_commit, "sha") !== baseSha) return false;
+  const ancestor = getJsonString(comparison.merge_base_commit, "sha");
+  return shaPattern.test(ancestor) && (
+    (comparison.status === "behind" && ancestor === headSha) ||
+    (comparison.status === "diverged" && ancestor !== headSha && ancestor !== baseSha)
+  );
+}
+
 function isMissingManifest(error: unknown): boolean {
   return error instanceof Error && /HTTP 404\b/.test(error.message);
 }
@@ -827,9 +844,12 @@ export async function scanOpenPullRequests(
             headRepo.full_name === repository &&
             baseRepo.full_name === repository &&
             (detail.mergeable_state === "behind" ||
-              (detail.mergeable_state !== "dirty" && await shouldRetryOperationalMerge(
-                reader, controlRepository, repository, pull.headSha,
-                stableContexts.merge_validation, statuses.get(stableContexts.merge_validation)
+              (detail.mergeable_state !== "dirty" && (
+                await isHeadMissingCurrentBase(reader, repository, pull.headSha, getJsonString(base, "sha")) ||
+                await shouldRetryOperationalMerge(
+                  reader, controlRepository, repository, pull.headSha,
+                  stableContexts.merge_validation, statuses.get(stableContexts.merge_validation)
+                )
               )))
           ) {
             if (

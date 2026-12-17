@@ -892,7 +892,7 @@ test("central intake retries a signed CI-green PR only when its same-repository 
     target_url: "https://github.com/fongap-labs/action-worker/actions/runs/123",
   }));
 
-  async function scan(mergeState: string, headRepository = repository) {
+  async function scan(mergeState: string, headRepository = repository, baseShaValue = "") {
     const dispatched: number[] = [];
     const result = await scanOpenPullRequests(
       { [repository]: ["pr"] },
@@ -909,9 +909,12 @@ test("central intake retries a signed CI-green PR only when its same-repository 
               draft: false,
               mergeable_state: mergeState,
               head: { sha: shaA, repo: { full_name: headRepository } },
-              base: { ref: "main", repo: { full_name: repository } },
+              base: { sha: baseShaValue, ref: "main", repo: { full_name: repository } },
             };
           }
+          if (path.endsWith(`/compare/${shaB}...${shaA}`)) return {
+            status: "diverged", base_commit: { sha: shaB }, merge_base_commit: { sha: shaC },
+          };
           if (path.endsWith("/runs/123")) return { id: 123, status: "completed", conclusion: "success" };
           throw new Error(`unexpected API path: ${path}`);
         },
@@ -928,6 +931,10 @@ test("central intake retries a signed CI-green PR only when its same-repository 
   assert.deepEqual(behind.dispatched, [173]);
   assert.equal(behind.result.dispatched, 1);
   assert.equal(behind.result.already_processed, 0);
+
+  const cleanButOutdated = await scan("clean", repository, shaB);
+  assert.deepEqual(cleanButOutdated.dispatched, [173]);
+  assert.equal(cleanButOutdated.result.dispatched, 1);
 
   for (const [mergeState, headRepository] of [
     ["clean", repository],
