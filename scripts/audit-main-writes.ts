@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { latestCiStatus } from "./ci-evidence.ts";
+import { prefetchRepositorySnapshots } from "./graphql-prefetch.ts";
 import {
   GithubHttpError,
   type GithubReader,
@@ -31,7 +32,11 @@ import {
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { branchNameForRole } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
-import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
+import {
+  hasValidStatusAttestation,
+  originalStatusDescription,
+  signedStatusDescription,
+} from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
 
 export type AuditResult = {
@@ -241,20 +246,68 @@ async function main(): Promise<void> {
   }
   const historicalCases = historicalFile.cases as HistoricalMainReview[];
 
-  // Reads span pull requests, commit statuses and issues, so the reader keeps the control token.
-  // Writes are scoped: statuses use the status token, incidents use the issue token.
-  const reader = statusAwareReader(
-    process.env.GITHUB_API_URL ?? "https://api.github.com",
-    controlToken,
-    statusToken
+  // One GraphQL batch resolves repository metadata, main head and signed status
+  // contexts for every managed repository; only repositories without a reusable
+  // signed Main Write Guard fall through to the full provenance audit below.
+  const prefetched = await prefetchRepositorySnapshots(
+    statusAwareReader(
+      process.env.GITHUB_API_URL ?? "https://api.github.com",
+      controlToken,
+      statusToken
+    ),
+    repositories
   );
+  const reader = prefetched.reader;
   const results: AuditResult[] = [];
   const statusPublicationErrors: string[] = [];
+  const stableBranch = branchNameForRole("stable");
 
   for (const repository of repositories) {
     let mainSha = "";
     let hasVerifiedProvenance = false;
     try {
+      const repositoryValue = await reader.get(`repos/${repository}`);
+      if (
+        !isJsonRecord(repositoryValue) ||
+        getJsonString(repositoryValue, "default_branch") !== stableBranch
+      ) {
+        throw new CliError(
+          `::error::Managed repository default branch must be main: ${repository}.`,
+          65
+        );
+      }
+      const snapshot = prefetched.snapshots.get(repository);
+      let prefetchedMainSha = snapshot?.headSha ?? "";
+      if (!shaPattern.test(prefetchedMainSha)) {
+        const mainCommit = await reader.get(`repos/${repository}/commits/${stableBranch}`);
+        prefetchedMainSha = getJsonString(mainCommit, "sha");
+      }
+      if (!shaPattern.test(prefetchedMainSha)) {
+        throw new CliError(`::error::Managed repository main SHA is invalid: ${repository}.`, 65);
+      }
+      mainSha = prefetchedMainSha;
+      const prefetchedStatuses = await reader.get(
+        `repos/${repository}/commits/${prefetchedMainSha}/status`
+      );
+      const guard = latestCiStatus(prefetchedStatuses, "Main Write Guard");
+      if (
+        guard?.state === "success" &&
+        hasValidStatusAttestation(guard, {
+          repository,
+          sha: prefetchedMainSha,
+          context: "Main Write Guard",
+        }) &&
+        (await hasReusableSuccessfulMainGuard(reader, repository, prefetchedMainSha))
+      ) {
+        results.push({
+          repository,
+          main_sha: prefetchedMainSha,
+          state: "success",
+          detail:
+            originalStatusDescription(guard) || "Reused existing signed Main Write Guard",
+        });
+        continue;
+      }
       const provenance = await auditRepositoryMain(
         reader,
         repository,

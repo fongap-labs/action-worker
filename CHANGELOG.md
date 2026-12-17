@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 维护: Main Write Audit 与 Main CI intake 通过一次 GraphQL 批量读取仓库元数据、默认分支 HEAD 与签名状态上下文；已有签名 Main Write Guard 的仓库跳过重复来源审计，显著减少全组织扫描的 GitHub API 请求。
 - 修复: 非可复用 Merge Queue 门禁改以 live 队列 ref、合并提交拓扑和本轮已签名 queue-v1 CI Evidence 为准，支持 base 前进或合并组重建后的门禁发布，不再要求过期 PR 快照仍绑定最新 base。
 - 修复: 合并组门禁发布从队列 ref 解析 PR 编号后读取当前 PR 的真实 head SHA，不再把 ref 中的 base SHA 误当作 head；恢复非可复用 Merge Queue 路径的门禁发布。
 - 维护: Intake 的 push 触发限定为 policies/contracts 路径，普通控制面合并不再触发全组织全量扫描；小时调度与定向桥接事件继续兜底。

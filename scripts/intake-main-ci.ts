@@ -13,6 +13,7 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
+import { prefetchRepositorySnapshots } from "./graphql-prefetch.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { canRevalidateMainCi } from "./main-ci-revalidation.ts";
@@ -319,7 +320,14 @@ async function main(): Promise<void> {
 
   const policy = parseJson(policyRaw, "AW_REPOSITORY_POLICY must be valid JSON.", 65);
   const target = trustedIntakeTarget(policy, process.env.AW_INTAKE_TARGET_REPOSITORY ?? "");
-  const reader = statusAwareReader(apiUrl, controlToken, statusToken);
+  const baseReader = statusAwareReader(apiUrl, controlToken, statusToken);
+  const scanScope = onlyRepository || target;
+  const prefetchRepositories = repositoriesForCapability(policy, "pr").filter(
+    (repository) =>
+      repository !== controlRepository && (!scanScope || repository === scanScope)
+  );
+  const prefetched = await prefetchRepositorySnapshots(baseReader, prefetchRepositories);
+  const reader = prefetched.reader;
   const controlSha = process.env.GITHUB_SHA ?? "";
   const shouldRevalidate = process.env.GITHUB_EVENT_NAME === "push" || Boolean(target);
   const result = await scanMainCi(
