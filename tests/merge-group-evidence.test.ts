@@ -12,10 +12,6 @@ import {
   verifyCentralMergeGroupEvidence,
   verifyReusablePrCiForQueue,
 } from "../scripts/merge-group-evidence.ts";
-import {
-  queueValidationAttempts,
-  queueValidationDelayMs,
-} from "../scripts/merge-queue-execution.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
@@ -268,12 +264,14 @@ test("queue-scoped Dev CI Evidence counts only when the caller names the verifie
   );
 });
 
-test("merge queue waits cover the 30-minute check response window", () => {
+test("merge queue gate is published event-driven without runner polling", () => {
   const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
     merge_queue: { parameters: Record<string, unknown> };
   };
   assert.equal(policy.merge_queue.parameters.check_response_timeout_minutes, 30);
-  assert.ok(queueValidationAttempts * (queueValidationDelayMs / 1000) >= 30 * 60);
   const dispatch = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   assert.doesNotMatch(dispatch, /^  dev-merge:$/m);
+  assert.match(dispatch, /timeout-minutes: 10/);
+  const central = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
+  assert.match(central, /node scripts\/publish-merge-group-gate\.ts/);
 });
