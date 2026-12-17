@@ -15,8 +15,10 @@ import {
 import {
   decodeGithubContent,
   DependencyRepairUnavailable,
+  hasPotentialDependencyRepair,
   parseDependencyRepairManifest,
-  resolveDependencyRepairFacts,
+  readDependencyRepairChangedPaths,
+  resolveDependencyRepairCandidate,
   selectDependencyRepair,
 } from "./dependency-repair.ts";
 import {
@@ -314,9 +316,10 @@ async function needsDispatch(
   controlRepository: string,
   currentTitle: string,
   targetBranch = branchNameForRole("stable"),
-  currentControlSha = ""
+  currentControlSha = "",
+  hasDispatchCapacity = true
 ): Promise<{
-  action: "dispatch" | "in-flight" | "processed";
+  action: "dispatch" | "in-flight" | "processed" | "deferred";
   isStaleControlFailure: boolean;
 }> {
   const contract = loadGateContract();
@@ -383,28 +386,34 @@ async function needsDispatch(
       { fact: evidence, paths: contract.trusted_workflows.ci_evidence },
       { fact: mergeGate, paths: contract.trusted_workflows.pr_governance },
     ].filter(({ fact }) => fact.state === "failure");
-    if (
-      failed.length > 0 &&
-      (
-        await Promise.all(
-          failed.map(async ({ fact, paths }) => {
-            let run = controlRuns.get(fact.run_id);
-            if (!run) {
-              run = reader.get(`repos/${controlRepository}/actions/runs/${fact.run_id}`);
-              controlRuns.set(fact.run_id, run);
-            }
-            return isStaleControlFailure(
-              await run,
-              fact,
-              paths,
-              controlRepository,
-              currentControlSha
-            );
-          })
-        )
-      ).every(Boolean)
-    ) {
-      return { action: "dispatch", isStaleControlFailure: true };
+    if (failed.length > 0) {
+      // When the dispatch budget for this scan is already exhausted, do not spend one
+      // control-run read per failed PR just to decide stale-revision revalidation.
+      if (!hasDispatchCapacity) {
+        return { action: "deferred", isStaleControlFailure: false };
+      }
+      if (
+        (
+          await Promise.all(
+            failed.map(async ({ fact, paths }) => {
+              let run = controlRuns.get(fact.run_id);
+              if (!run) {
+                run = reader.get(`repos/${controlRepository}/actions/runs/${fact.run_id}`);
+                controlRuns.set(fact.run_id, run);
+              }
+              return isStaleControlFailure(
+                await run,
+                fact,
+                paths,
+                controlRepository,
+                currentControlSha
+              );
+            })
+          )
+        ).every(Boolean)
+      ) {
+        return { action: "dispatch", isStaleControlFailure: true };
+      }
     }
   }
 
@@ -483,9 +492,12 @@ export async function needsDependencyRepair(
     pr_number: prNumber,
     head_sha: headSha,
   };
-  let facts: Awaited<ReturnType<typeof resolveDependencyRepairFacts>>;
+  let facts: ReturnType<typeof resolveDependencyRepairCandidate>;
   try {
-    facts = await resolveDependencyRepairFacts(reader, request);
+    facts = resolveDependencyRepairCandidate(
+      await reader.get(`repos/${repository}/pulls/${prNumber}`),
+      request
+    );
   } catch (error) {
     // A PR may close, advance or be a fork between the intake listing and this read.
     if (error instanceof DependencyRepairUnavailable) return false;
@@ -516,7 +528,11 @@ export async function needsDependencyRepair(
       65
     )
   );
-  return selectDependencyRepair(manifest, facts) !== null;
+  // Most PRs cannot match a rule by actor/head prefix/adapter; only then read the
+  // changed file list. This avoids per-PR file API calls for ordinary PRs.
+  if (!hasPotentialDependencyRepair(manifest, facts)) return false;
+  const changedPaths = await readDependencyRepairChangedPaths(reader, repository, prNumber);
+  return selectDependencyRepair(manifest, { ...facts, changed_paths: changedPaths }) !== null;
 }
 
 export async function shouldRetryDependencyPublish(
@@ -622,8 +638,10 @@ export async function scanOpenPullRequests(
   let deferredDispatches = 0;
   let activeForRepository = 0;
   let reservedForRepository = 0;
+  const dispatchCapacityAvailable = () =>
+    reservedDispatches < 4 && activeForRepository + reservedForRepository < 4;
   const reserveOrBlock = async (...args: Parameters<typeof reserveStatusOrBlock>) => {
-    if (reservedDispatches >= 4 || activeForRepository + reservedForRepository >= 4) {
+    if (!dispatchCapacityAvailable()) {
       deferredDispatches += 1;
       return false;
     }
@@ -812,11 +830,16 @@ export async function scanOpenPullRequests(
         controlRepository,
         typeof pull.pull.title === "string" ? pull.pull.title : "",
         stableBranch,
-        currentControlSha
+        currentControlSha,
+        dispatchCapacityAvailable()
       );
       const governanceAction = dispatchDecision.action;
       if (governanceAction === "in-flight") {
         result.in_flight += 1;
+        continue;
+      }
+      if (governanceAction === "deferred") {
+        deferredDispatches += 1;
         continue;
       }
       if (
@@ -865,11 +888,21 @@ export async function scanOpenPullRequests(
           (context) => statuses.get(context)?.state === "success"
         );
         if (isGreen && pull.pull.draft === false) {
+          if (!dispatchCapacityAvailable()) {
+            deferredDispatches += 1;
+            continue;
+          }
           const detail = await reader.get(`repos/${repository}/pulls/${pull.number}`);
           const head = isJsonRecord(detail) && isJsonRecord(detail.head) ? detail.head : {};
           const base = isJsonRecord(detail) && isJsonRecord(detail.base) ? detail.base : {};
           const headRepo = isJsonRecord(head.repo) ? head.repo : {};
           const baseRepo = isJsonRecord(base.repo) ? base.repo : {};
+          const baseSha = getJsonString(base, "sha");
+          const currentBaseSha = getJsonString(base, "current_base_sha");
+          const missingCurrentBase =
+            currentBaseSha && currentBaseSha === baseSha
+              ? false
+              : await isHeadMissingCurrentBase(reader, repository, pull.headSha, baseSha);
           if (
             isJsonRecord(detail) &&
             detail.state === "open" &&
@@ -881,7 +914,7 @@ export async function scanOpenPullRequests(
             baseRepo.full_name === repository &&
             (detail.mergeable_state === "behind" ||
               (detail.mergeable_state !== "dirty" && (
-                await isHeadMissingCurrentBase(reader, repository, pull.headSha, getJsonString(base, "sha")) ||
+                missingCurrentBase ||
                 await shouldRetryOperationalMerge(
                   reader, controlRepository, repository, pull.headSha,
                   stableContexts.merge_validation, statuses.get(stableContexts.merge_validation)
@@ -918,6 +951,10 @@ export async function scanOpenPullRequests(
         continue;
       }
 
+      if (!dispatchCapacityAvailable()) {
+        deferredDispatches += 1;
+        continue;
+      }
       if (
         dispatchRepair &&
         (await needsDependencyRepair(reader, repository, pull.number, pull.headSha))

@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 维护: 总控 Pull requests 扫描在 GraphQL 预取中同时读取开放事故与评论、合并队列 refs，提前按规则筛选依赖修复候选再读取文件列表，并在扫描调度预算耗尽时跳过重复控制运行与操作重试查询，进一步降低单轮 API 请求。
 - 维护: 桥接模板在默认分支 push 的 `run-intake` 负载中携带 `repository` 范围提示，使事件触发只扫描受影响仓库；该字段仅缩小冗余扫描而非授权，旧模板哈希继续在迁移期受批准。
 - 修复: Main Write Guard 识别 Merge Queue 合并提交：当已合并 PR 的 head 治理状态因 base 前进失效时，改为校验合并提交上的签名 queue-v1 CI Evidence 与绑定 PR 标题的签名合并门禁。
 - 修复: Main Write Audit 先检查未解决主线写入事故再复用或审计来源，避免已阻塞仓库重复执行昂贵来源扫描；GraphQL 预取失败回退 REST。
