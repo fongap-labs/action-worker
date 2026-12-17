@@ -245,6 +245,58 @@ jobs:
 
       # Best effort: a failure here never blocks governance, it only leaves an older
       # revision running to completion.
+      - name: Mint state ledger token
+        id: state_app
+        continue-on-error: true
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Record governance event in durable state ledger
+        continue-on-error: true
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_STATE_OWNER: run-${{ github.run_id }}-${{ github.run_attempt }}
+          AW_STATE_LEASE_TTL_MS: "600000"
+          AW_STATE_PRIORITY: P2
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          REPOSITORY_ID: ${{ steps.facts.outputs.repository_id }}
+          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
+          PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          WORKFLOW_VERSION: handle-pr-dispatch:${{ github.sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${AW_STATE_WRITE_TOKEN:-}" || -z "${AW_STATUS_KEYRING:-}" ]]; then
+            echo "::notice::State ledger event skipped: token or keyring unavailable."
+            exit 0
+          fi
+          if [[ ! "$REPOSITORY_ID" =~ ^[1-9][0-9]*$ || ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning::State ledger event skipped: immutable PR identity is incomplete."
+            exit 0
+          fi
+          request_id="${REQUEST_ID:-pr-$REPOSITORY_ID-$PR_NUMBER-$HEAD_SHA}"
+          observed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          AW_STATE_EVENT_JSON="$(jq -cn \
+            --arg request_id "$request_id" \
+            --argjson repository_id "$REPOSITORY_ID" \
+            --arg target_ref "refs/heads/$TARGET_BRANCH" \
+            --argjson pr_number "$PR_NUMBER" \
+            --arg head_sha "$HEAD_SHA" \
+            --arg workflow_version "$WORKFLOW_VERSION" \
+            --arg observed_at "$observed_at" \
+            '{request_id:$request_id,kind:"pr-event",observed_at:$observed_at,identity:{repository_id:$repository_id,target_ref:$target_ref,pr_number:$pr_number,merge_group_id:null,head_sha:$head_sha,effective_merge_sha:$head_sha,workflow_version:$workflow_version,policy_digest:"gate-contract-v1",execution_scope:"pr-governance"}}')"
+          export AW_STATE_EVENT_JSON
+          node scripts/governance-ledger-cli.ts reconcile-event
+
       - name: Discover superseded PR heads
         id: superseded
         continue-on-error: true

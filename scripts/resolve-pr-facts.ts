@@ -15,7 +15,25 @@ type PullFacts = {
   headSha: string;
   title: string;
   body: string;
+  repositoryId?: number;
 };
+
+/** Stable numeric repository identity used by the durable governance ledger. */
+export function pullRepositoryId(pull: unknown): number | undefined {
+  if (!isJsonRecord(pull)) return undefined;
+  for (const side of [pull.base, pull.head]) {
+    if (
+      isJsonRecord(side) &&
+      isJsonRecord(side.repo) &&
+      typeof side.repo.id === "number" &&
+      Number.isSafeInteger(side.repo.id) &&
+      side.repo.id > 0
+    ) {
+      return side.repo.id;
+    }
+  }
+  return undefined;
+}
 
 export function isManagedBranchRef(ref: string): boolean {
   const role = branchRoleOf(ref);
@@ -204,11 +222,13 @@ export async function fetchPullFacts(
   if (!/^[0-9a-f]{40}$/.test(headSha)) {
     throw new CliError("::error::PR head SHA is invalid.", 65);
   }
+  const repositoryId = pullRepositoryId(pull);
   return {
     baseSha,
     headSha,
     title: getJsonString(pull, "title").replace(/[\r\n]/g, " "),
     body: getJsonString(pull, "body"),
+    ...(repositoryId === undefined ? {} : { repositoryId }),
   };
 }
 
@@ -224,6 +244,7 @@ async function writeFacts(facts: PullFacts): Promise<void> {
     "head_sha=" + facts.headSha,
     "title=" + facts.title,
     "body_path=" + bodyPath,
+    "repository_id=" + (facts.repositoryId === undefined ? "" : String(facts.repositoryId)),
   ]);
 }
 
