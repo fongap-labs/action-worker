@@ -27,6 +27,7 @@ type Fixture = {
   refs?: unknown;
   reusePrCi?: boolean;
   queueTree?: string;
+  previousQueueSha?: string;
 };
 
 function reader(fixture: Fixture = {}) {
@@ -36,6 +37,9 @@ function reader(fixture: Fixture = {}) {
     async get(path: string): Promise<unknown> {
       paths.push(path);
       if (path === `repos/${repository}`) return { private: fixture.isPrivate ?? false };
+      if (path === `repos/${repository}/branches/next`) {
+        return { name: "next", commit: { sha: baseSha } };
+      }
       if (path === `repos/${repository}/git/matching-refs/heads/gh-readonly-queue`) {
         return (
           fixture.refs ?? [
@@ -55,7 +59,7 @@ function reader(fixture: Fixture = {}) {
       if (path === `repos/${repository}/git/commits/${headSha}`) {
         return {
           sha: headSha,
-          parents: [{ sha: baseSha }],
+          parents: fixture.previousQueueSha ? [{ sha: fixture.previousQueueSha }, { sha: prHeadSha }] : [{ sha: baseSha }],
           tree: { sha: fixture.queueTree ?? treeSha },
         };
       }
@@ -86,9 +90,6 @@ function reader(fixture: Fixture = {}) {
           base: { ref: "next", sha: baseSha, repo: { full_name: repository, private: false } },
           head: { ref: "task/example", sha: prHeadSha, repo: { full_name: repository } },
         };
-      }
-      if (fixture.reusePrCi && path === `repos/${repository}/branches/next`) {
-        return { commit: { sha: baseSha } };
       }
       if (fixture.reusePrCi && path === `repos/${repository}/git/ref/pull/638/merge`) {
         return { ref: "refs/pull/638/merge", object: { type: "commit", sha: mergeSha } };
@@ -152,6 +153,15 @@ test("merge queue intake dispatches a queued commit that has no central verdict"
   assert.equal(payload.head_ref, headRef);
   assert.equal(payload.merge_group_base_sha, baseSha);
   assert.equal(payload.head_sha, headSha);
+});
+
+test("later queue entries retain the target branch base rather than the previous queue commit", async () => {
+  const dispatched: MergeQueueEntry[] = [];
+  await scanMergeQueues(
+    { [repository]: ["pr"] }, reader({ previousQueueSha: treeSha }),
+    async (entry) => { dispatched.push(entry); }, controlRepository
+  );
+  assert.equal(dispatched[0]?.baseSha, baseSha);
 });
 
 test("merge queue intake leaves a queued commit with a merge gate verdict alone", async () => {

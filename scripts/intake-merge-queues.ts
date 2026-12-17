@@ -83,6 +83,7 @@ async function listQueueEntries(reader: Reader, repository: string): Promise<Mer
     throw new CliError("GitHub matching refs response is invalid.", 65);
   }
   const entries: MergeQueueEntry[] = [];
+  const bases = new Map<string, string>();
   for (const item of refs) {
     if (!isJsonRecord(item)) continue;
     const headRef = getJsonString(item, "ref");
@@ -110,8 +111,17 @@ async function listQueueEntries(reader: Reader, repository: string): Promise<Mer
     ) {
       continue;
     }
-    const baseSha = getJsonString(commit.parents[0], "sha");
-    if (!shaPattern.test(baseSha) || baseSha === headSha) continue;
+    let baseSha = bases.get(targetBranch);
+    if (!baseSha) {
+      const branch = await getGithubJsonIfExists(
+        `${prefix}/branches/${encodeURIComponent(targetBranch)}`, (path) => reader.get(path)
+      );
+      if (!isJsonRecord(branch) || branch.name !== targetBranch) continue;
+      baseSha = getJsonString(branch.commit, "sha");
+      if (!shaPattern.test(baseSha)) continue;
+      bases.set(targetBranch, baseSha);
+    }
+    if (baseSha === headSha) continue;
     entries.push({ repository, targetBranch, prNumber, headRef, headSha, baseSha });
   }
   return entries;

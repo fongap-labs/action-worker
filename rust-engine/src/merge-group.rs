@@ -29,6 +29,11 @@ fn is_sha(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+pub fn is_base_ancestor_comparison(value: &Value, base: &str) -> bool {
+    value.get("status").and_then(Value::as_str) == Some("ahead")
+        && value.get("merge_base_commit").and_then(|v| v.get("sha")).and_then(Value::as_str) == Some(base)
+}
+
 fn is_request_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 200
@@ -132,13 +137,16 @@ pub fn verify_live_merge_group(
         return Ok(false);
     };
     let parents = commit.get("parents").and_then(Value::as_array);
-    let valid = commit.get("sha").and_then(Value::as_str) == Some(&request.head_sha)
+    let first = parents.and_then(|items| items.first()).and_then(|parent| parent.get("sha"))
+        .and_then(Value::as_str).unwrap_or("");
+    let mut valid = commit.get("sha").and_then(Value::as_str) == Some(&request.head_sha)
         && parents.is_some_and(|items| (1..=2).contains(&items.len()))
-        && parents
-            .and_then(|items| items.first())
-            .and_then(|parent| parent.get("sha"))
-            .and_then(Value::as_str)
-            == Some(&request.base_sha);
+        && is_sha(first);
+    if valid && first != request.base_sha {
+        valid = parents.is_some_and(|items| items.len() == 2)
+            && get(&format!("{prefix}/compare/{}...{first}", request.base_sha))?
+                .is_some_and(|comparison| is_base_ancestor_comparison(&comparison, &request.base_sha));
+    }
     if !valid {
         return Ok(false);
     }
@@ -245,5 +253,23 @@ mod tests {
             Ok(Some(commit.clone()))
         };
         assert!(!verify_live_merge_group(&mut rebuilt, &request).unwrap());
+    }
+
+    #[test]
+    fn later_queue_entry_requires_the_base_to_be_an_ancestor() {
+        let request = parse_merge_group_ci_request(&payload()).unwrap();
+        let previous = "e".repeat(40);
+        let reference = json!({"ref": head_ref("next"), "object": {"type": "commit", "sha": HEAD}});
+        let commit = json!({"sha": HEAD, "parents": [{"sha": previous}, {"sha": PR_HEAD}]});
+        for (status, ancestor, expected) in [("ahead", BASE, true), ("diverged", BASE, false), ("ahead", PR_HEAD, false)] {
+            let mut read = |path: &str| Ok(if path.contains("/git/ref/") {
+                Some(reference.clone())
+            } else if path.contains("/git/commits/") {
+                Some(commit.clone())
+            } else if path.ends_with(&format!("/compare/{BASE}...{previous}")) {
+                Some(json!({"status": status, "merge_base_commit": {"sha": ancestor}}))
+            } else { None });
+            assert_eq!(verify_live_merge_group(&mut read, &request).unwrap(), expected);
+        }
     }
 }
