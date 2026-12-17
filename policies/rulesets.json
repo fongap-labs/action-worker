@@ -23,9 +23,10 @@
   },
   "reserved_branch_rulesets": [],
   "obsolete_rulesets": [
-    "Protect Main Branch",
-    "Protect Dev Branch",
-    "Protect Next Branch"
+    { "name": "Protect Main Branch", "ref": "refs/heads/main" },
+    { "name": "Protect Dev Branch", "ref": "refs/heads/dev" },
+    { "name": "Protect Development Branch", "ref": "refs/heads/dev" },
+    { "name": "Protect Next Branch", "ref": "refs/heads/next" }
   ],
   "rulesets": [
     {
