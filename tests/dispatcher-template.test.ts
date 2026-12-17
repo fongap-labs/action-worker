@@ -72,6 +72,7 @@ test("the bridge tells Action Worker about every change it cannot see by itself"
   const pushJob = template.split("  push:\n")[2] ?? "";
   assert.match(pushJob, /repository\.default_branch/);
   assert.match(pushJob, /GITHUB_REF_NAME" == "\$default_branch/);
+  assert.match(pushJob, /event_type:"run-intake",client_payload:\{repository:\$repository\}/);
   assert.match(pushJob, /event_type:"run-central-ci-ref"/);
   assert.match(template, /^permissions: \{\}$/m);
   assert.equal([...template.matchAll(/statuses: write/g)].length, 1);
