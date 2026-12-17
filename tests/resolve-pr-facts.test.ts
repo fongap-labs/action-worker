@@ -10,6 +10,7 @@ import {
   isManagedTransferDirection,
   isStagedTransferDirection,
   legacyNextGovernanceWake,
+  pullRepositoryId,
   resolvePullDiffBaseSha,
 } from "../scripts/resolve-pr-facts.ts";
 
@@ -29,6 +30,17 @@ test("PR governance only attests feature branches targeting the stable role", ()
   );
   assert.equal(isGovernedPullDirection({ base: { ref: stableBranch }, head: {} }), false);
   assert.equal(isGovernedPullDirection(null), false);
+});
+
+test("repository identity is read from PR repository metadata without extra requests", () => {
+  assert.equal(
+    pullRepositoryId({ base: { repo: { id: 1810 } }, head: { repo: { full_name: repository } } }),
+    1810
+  );
+  assert.equal(pullRepositoryId({ head: { repo: { id: 42 } } }), 42);
+  assert.equal(pullRepositoryId({ base: { repo: { id: "42" } } }), undefined);
+  assert.equal(pullRepositoryId({ base: { repo: { id: 0 } } }), undefined);
+  assert.equal(pullRepositoryId(null), undefined);
 });
 
 test("PR scope keeps the reviewed base when stable moves before CI dispatch", () => {

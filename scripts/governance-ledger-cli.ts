@@ -14,7 +14,9 @@ import {
   parseStateLedgerKey,
   STATE_LEDGER_BRANCH,
   StateLedgerStore,
+  stateShardForRepository,
   validateApiBudgetPool,
+  validateTaskIdentity,
   type ApiPriority,
 } from "./state-ledger.ts";
 
@@ -71,17 +73,28 @@ function parsePriority(): ApiPriority {
 }
 
 async function main(): Promise<void> {
-  const [command = "", shard = ""] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  let command = args[0] ?? "";
+  let shard = args[1] ?? "";
   const singleShard = command === "reconcile" || command === "recover";
   const valid =
-    command === "recover-all"
-      ? process.argv.length === 3
-      : singleShard && Boolean(shard) && process.argv.length === 4;
+    command === "recover-all" || command === "reconcile-event"
+      ? args.length === 1
+      : singleShard && Boolean(shard) && args.length === 2;
   if (!valid) {
     throw new CliError(
-      "Usage: governance-ledger-cli.ts <reconcile|recover> <shard> | recover-all",
+      "Usage: governance-ledger-cli.ts <reconcile|recover> <shard> | reconcile-event | recover-all",
       64
     );
+  }
+  let providedEvent: GovernanceEvent | null = null;
+  if (command === "reconcile-event") {
+    providedEvent = parseEvent(process.env.AW_STATE_EVENT_JSON ?? "");
+    const identity = validateTaskIdentity(
+      (providedEvent as unknown as { identity?: unknown }).identity
+    );
+    shard = stateShardForRepository(identity.repository_id);
+    command = "reconcile";
   }
   const namespace = process.env.AW_STATE_NAMESPACE || process.env.GITHUB_REPOSITORY || "";
   if (!REPOSITORY.test(namespace)) {
@@ -153,7 +166,7 @@ async function main(): Promise<void> {
   }
 
   if (command === "reconcile") {
-    const event = parseEvent(process.env.AW_STATE_EVENT_JSON ?? "");
+    const event = providedEvent ?? parseEvent(process.env.AW_STATE_EVENT_JSON ?? "");
     const owner =
       process.env.AW_STATE_OWNER ||
       `run-${process.env.GITHUB_RUN_ID ?? "local"}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}`;
