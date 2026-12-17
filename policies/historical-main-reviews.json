@@ -64,6 +64,69 @@
       "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
       "pr_number": 198,
       "approval_issue": 215
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 336,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "3bf94e81a6e2755fef17745d14d412ef8f4d076e",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 338,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "8de9b71a2cff7ea9977bbe93e43b589649d8d683",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 339,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "9cfe097d2703b7b0268d71fee4b98ee5ba18978a",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 343,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "5d0eb7303891a61435ea4b61fcbcce9678a681af",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 347,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "b68974e7128b3c62c551421511a308d53026b8c2",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 363,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "e714f15ccf9877912b894dadbf1f2acdab517672",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 365,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "895b59995ae9ba6d4d55cb1626b2e5a1dd7232d6",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 367,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "ddb2ab462c0a6e0665422eb102f61eb9d839c0a9",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 369,
+      "approval_issue": 341
     }
   ]
 }
