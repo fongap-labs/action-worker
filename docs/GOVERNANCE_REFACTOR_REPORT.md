@@ -57,6 +57,8 @@
 - `c521c25f` #2735：GraphQL 事故/评论/queue refs 预取；依赖修复先筛选再读文件；预算耗尽跳过多余控制运行/重试查询。
 - `eec37051` #2736：GraphQL 事故查询改用 `Issue.author` 并归一化 Bot 登录名。
 - `9fa9d00b` #2737：intake 四个 `npm ci` 作业启用 lockfile npm 缓存。
+- `a3103c41` #2738：治理重构验证报告 + GraphQL 事故/queue 预取回归测试 + 组织级 9 仓库压力测试（4/4）。
+- `9b606f06` #2739：多 PR Merge Queue 组接受基于当前目标分支的先前队列提交作为 `base_sha`（验证目标分支 head 是 base 祖先，保持 live ref/拓扑/签名证据校验）；真实修复 `mcp-hub#240` 非可复用队列门禁发布。
 
 ## 4. 架构对比
 
@@ -141,6 +143,10 @@ PR/队列事件 ──► 去重/租约状态账本 (aw-state 加密分片, Cont
     - `{"gate":"merge_validation","result":"published"}`
     - `Published signed queue gate for the live merge group.`
   - GitHub 结果：`mcp-hub#238` 于 `2026-12-17T18:42:18Z` MERGED，合并提交/主线 SHA `000bf472…`。
+- 多 PR 队列重建非可复用路径：Run `50149087320`（20:22Z，修复 #2739 后）：
+  - `Publish Central CI` 日志 `{"gate":"merge_validation","result":"published"}` + `Published signed queue gate for the live merge group.`
+  - GitHub 结果：`mcp-hub#240`（队列提交 `3101e1ce…`，base `a0767b2…`）于 `2026-12-17T20:23:45Z` MERGED。
+  - 同队列第二顺位 `mcp-hub#239` 的中央 CI Run `50148454350` 完成 Linux/Windows/Security 全成功；发布时 GitHub 已重建队列，正确输出 `Merge group was rebuilt or removed; no verdict for the stale queue commit.`，未给过期提交发布门禁。
 - 此前 Run `50125662731` 验证了旧快照保护分支（返回 75 且未误发布门禁），作为负向证据保留。
 
 ## 8. 状态账本与恢复证据
@@ -171,9 +177,11 @@ PR/队列事件 ──► 去重/租约状态账本 (aw-state 加密分片, Cont
   - `delta#381`（`19:34:01Z`）
 - 其余 3 个私有业务仓库（`app-source#265`、`delta-suite#130`、`internal-vault#221`）已创建同步 PR，但私有仓库 Actions Job 在步骤开始前失败（`steps=[]`，与私有限额/账单类外部资源不可用一致），PR 处于 `UNSTABLE/UNKNOWN`；需要私有 Actions 恢复或人工安全审批后才能完成。
 
-### 公开仓库积压清理（历史清理中）
-- 已通过修复冲突/进度账本后合并：`mcp-hub#238/#241/#242/#245/#248/#249`、`delta#377/#380` 等。
-- 公开仓库仍待处理：`delta#379/#378/#376/#375`（合并冲突逐个更新）、`delta#374/#373`（目标 `next` 分支，单独处理）、`mcp-hub#239/#240/#246`（依赖 base 更新与验证）。
+### 公开仓库积压清理
+- 已通过修复冲突/进度账本后合并：`mcp-hub#238/#240/#241/#242/#245/#248/#249`、`delta#377/#379/#380` 等。
+- `mcp-hub#239` 已完成中央 CI 全平台成功，发布时队列已被重建（旧队列提交拒绝写入门禁），由 GitHub 队列自动重建继续处理。
+- `mcp-hub#246` 的中央 CI 在 Linux 测试 `tool search p95 6.166ms exceeds 5ms` 失败（产品仓库真实性能测试阈值/抖动问题），按“真实代码问题”保留为需要代码修复。
+- `delta#378/#376/#375`（合并冲突逐个更新）与 `delta#374/#373`（目标 `next` 分支）仍在清理队列中。
 - 私有仓库 11 个开放 PR 受上述外部 Actions 故障与安全审批阻塞。
 - 安全遗留：多个仓库存在历史 Main Write Incident（例如 mcp-hub `#224/#244/#250/#251`、app-source `#261/#263`、delta-suite `#123/#124/#126/#128`、internal-vault `#217/#219`）；按策略必须由维护者复核并 `/resolve`，本轮不绕过。
 
@@ -183,4 +191,4 @@ PR/队列事件 ──► 去重/租约状态账本 (aw-state 加密分片, Cont
 - API 验收 Run：`50141165314`（67）；基线 `50120735104`（371）、`50103200728`（398）、`50063068417`（355）。
 - 非可复用 Merge Queue 成功 Run：`50128806633`（mcp-hub#238，合并提交 `000bf472…`）。
 - 状态恢复 Run：`50102095438`。
-- 24h 观察：已从重构后时间窗开始持续采集运行/恢复/合并日志；完整 24 小时窗口为时间相关验收项，仍在进行中，不由单次运行伪造。
+- 24h 观察：已从重构后时间窗开始持续采集运行/恢复/合并日志，并创建一次性 24h 观察自动化 `aut_285a253cf001kPM23S4nd481NV`（2026-12-18T20:15:00Z 触发复核，写入同一会话）；完整 24 小时窗口为时间相关验收项，仍在进行中，不由单次运行伪造。
