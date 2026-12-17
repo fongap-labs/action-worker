@@ -1,0 +1,390 @@
+import { CliError } from "./runtime-command.ts";
+import {
+  acquireDocumentLease,
+  appendRecovery,
+  budgetAllows,
+  createTaskRecord,
+  leaseIsActive,
+  lookupDedupe,
+  normalizeApiBudgetPool,
+  recordDedupe,
+  releaseDocumentLease,
+  StateLeaseError,
+  taskIdForIdentity,
+  transitionTaskRecord,
+  upsertTask,
+  validateStateLedgerDocument,
+  validateTaskIdentity,
+  type ApiBudgetPool,
+  type ApiPriority,
+  type StateLedgerDocument,
+  type TaskIdentity,
+  type TaskRecord,
+} from "./state-ledger.ts";
+
+/**
+ * Single control-plane decision over the durable state ledger. One event is
+ * reconciled into exactly one action: reuse a valid verdict, report an
+ * in-flight task, defer on budget/backoff, or acquire a lease and dispatch.
+ * Callers persist the returned document with StateLedgerStore.update.
+ */
+
+export const governanceEventKinds = [
+  "pr-event",
+  "ci-completed",
+  "merge-group",
+  "manual-retry",
+  "recovery",
+] as const;
+export type GovernanceEventKind = (typeof governanceEventKinds)[number];
+
+export type GovernanceEvent = {
+  request_id: string;
+  kind: GovernanceEventKind;
+  identity: TaskIdentity;
+  observed_at: string;
+  valid_input_changed?: boolean;
+  priority?: ApiPriority;
+};
+
+export type ReconcileAction =
+  | "dispatch"
+  | "in-flight"
+  | "reuse-evidence"
+  | "already-merged"
+  | "superseded"
+  | "duplicate"
+  | "deferred-budget"
+  | "deferred-retry"
+  | "blocked-failed";
+
+export type ReconcileResult = {
+  document: StateLedgerDocument;
+  action: ReconcileAction;
+  task_id: string;
+  lease_id?: string;
+  resume_at?: string | null;
+  reason?: string;
+};
+
+export type ReconcileOptions = {
+  owner: string;
+  lease_ttl_ms: number;
+  now_ms: number;
+  budget?: ApiBudgetPool;
+  priority?: ApiPriority;
+  dedupe_ttl_ms?: number;
+  new_lease_id?: () => string;
+};
+
+const shaTime = (ms: number): string => new Date(ms).toISOString();
+
+function requireText(value: unknown, label: string, max = 256): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > max ||
+    value.includes("\0")
+  ) {
+    throw new CliError(`Governance reconciliation ${label} is invalid.`, 65);
+  }
+  return value;
+}
+
+function validateEvent(event: GovernanceEvent): void {
+  requireText(event.request_id, "request id", 256);
+  if (!governanceEventKinds.includes(event.kind)) {
+    throw new CliError("Governance reconciliation event kind is invalid.", 65);
+  }
+  validateTaskIdentity(event.identity);
+  if (
+    typeof event.observed_at !== "string" ||
+    !Number.isFinite(Date.parse(event.observed_at))
+  ) {
+    throw new CliError("Governance reconciliation observed time is invalid.", 65);
+  }
+}
+
+function taskFor(ledger: StateLedgerDocument, taskId: string): TaskRecord {
+  const task = ledger.tasks[taskId];
+  if (!task) throw new CliError("Governance reconciliation task is missing.", 65);
+  return task;
+}
+
+export function reconcileGovernanceEvent(
+  document: StateLedgerDocument,
+  event: GovernanceEvent,
+  options: ReconcileOptions
+): ReconcileResult {
+  validateEvent(event);
+  requireText(options.owner, "owner", 256);
+  if (!Number.isSafeInteger(options.lease_ttl_ms) || options.lease_ttl_ms <= 0) {
+    throw new CliError("Governance reconciliation lease duration is invalid.", 65);
+  }
+  if (!Number.isFinite(options.now_ms)) {
+    throw new CliError("Governance reconciliation time is invalid.", 65);
+  }
+  const dedupeTtl = options.dedupe_ttl_ms ?? 10 * 60 * 1000;
+  if (!Number.isSafeInteger(dedupeTtl) || dedupeTtl <= 0) {
+    throw new CliError("Governance reconciliation dedupe duration is invalid.", 65);
+  }
+  let ledger = validateStateLedgerDocument(document);
+  const identity = validateTaskIdentity(event.identity);
+  const taskId = taskIdForIdentity(identity);
+  const nowIso = shaTime(options.now_ms);
+
+  if (event.kind !== "recovery") {
+    const duplicate = lookupDedupe(ledger, event.request_id, options.now_ms);
+    if (duplicate) {
+      return {
+        document: ledger,
+        action: "duplicate",
+        task_id: duplicate.task_id,
+        reason: "request already dispatched",
+      };
+    }
+  }
+
+  let task = ledger.tasks[taskId];
+  if (!task) {
+    ledger = upsertTask(ledger, createTaskRecord(identity, nowIso));
+    task = taskFor(ledger, taskId);
+  }
+
+  if (task.state === "Merged") {
+    return { document: ledger, action: "already-merged", task_id: taskId };
+  }
+  if (task.state === "Superseded") {
+    return { document: ledger, action: "superseded", task_id: taskId };
+  }
+  if (task.state === "Passed" || task.state === "Queued") {
+    return { document: ledger, action: "reuse-evidence", task_id: taskId };
+  }
+  if (task.state === "Failed") {
+    if (event.valid_input_changed !== true) {
+      return {
+        document: ledger,
+        action: "blocked-failed",
+        task_id: taskId,
+        reason: task.last_error ?? "deterministic failure",
+      };
+    }
+    ledger = upsertTask(
+      ledger,
+      transitionTaskRecord(task, "Pending", {
+        now: nowIso,
+        validInputChanged: true,
+      })
+    );
+    task = taskFor(ledger, taskId);
+  } else if (task.state === "Retryable") {
+    if (task.resume_at !== null && Date.parse(task.resume_at) > options.now_ms) {
+      return {
+        document: ledger,
+        action: "deferred-retry",
+        task_id: taskId,
+        resume_at: task.resume_at,
+        reason: task.last_error ?? "retry backoff",
+      };
+    }
+    ledger = upsertTask(ledger, transitionTaskRecord(task, "Pending", { now: nowIso }));
+    task = taskFor(ledger, taskId);
+  } else if (task.state === "Running") {
+    const lease = ledger.leases[taskId];
+    if (lease && leaseIsActive(lease, options.now_ms)) {
+      return {
+        document: ledger,
+        action: "in-flight",
+        task_id: taskId,
+        lease_id: lease.lease_id,
+      };
+    }
+    if (lease) {
+      ledger = releaseDocumentLease(ledger, taskId, lease.lease_id, lease.owner);
+    }
+    const retryable = transitionTaskRecord(task, "Retryable", {
+      now: nowIso,
+      failureClass: "infrastructure",
+      lastError: "lease expired before the task completed",
+      resumeAt: nowIso,
+    });
+    ledger = appendRecovery(ledger, taskId, "lease-expired", nowIso);
+    ledger = upsertTask(ledger, retryable);
+    ledger = upsertTask(
+      ledger,
+      transitionTaskRecord(retryable, "Pending", { now: nowIso })
+    );
+    task = taskFor(ledger, taskId);
+  }
+
+  if (task.state !== "Pending") {
+    throw new CliError("Governance reconciliation reached an unexpected task state.", 65);
+  }
+  if (task.resume_at !== null && Date.parse(task.resume_at) > options.now_ms) {
+    return {
+      document: ledger,
+      action: "deferred-retry",
+      task_id: taskId,
+      resume_at: task.resume_at,
+      reason: "task resume time has not arrived",
+    };
+  }
+  const existingLease = ledger.leases[taskId];
+  if (existingLease && leaseIsActive(existingLease, options.now_ms)) {
+    return {
+      document: ledger,
+      action: "in-flight",
+      task_id: taskId,
+      lease_id: existingLease.lease_id,
+    };
+  }
+  const priority = options.priority ?? "P2";
+  if (options.budget && !budgetAllows(options.budget, priority, options.now_ms)) {
+    const normalized = normalizeApiBudgetPool(options.budget, options.now_ms);
+    const resumeAt = normalized.paused_until ?? normalized.window_resets_at;
+    ledger = upsertTask(ledger, {
+      ...task,
+      resume_at: resumeAt,
+      updated_at: nowIso,
+    });
+    return {
+      document: ledger,
+      action: "deferred-budget",
+      task_id: taskId,
+      resume_at: resumeAt,
+      reason: normalized.paused_until ? "api budget paused" : "api budget reserve",
+    };
+  }
+  let acquired: ReturnType<typeof acquireDocumentLease>;
+  try {
+    acquired = acquireDocumentLease(
+      ledger,
+      taskId,
+      options.owner,
+      options.lease_ttl_ms,
+      options.now_ms,
+      options.new_lease_id
+    );
+  } catch (error) {
+    if (error instanceof StateLeaseError) {
+      const lease = ledger.leases[taskId];
+      return {
+        document: ledger,
+        action: "in-flight",
+        task_id: taskId,
+        ...(lease ? { lease_id: lease.lease_id } : {}),
+      };
+    }
+    throw error;
+  }
+  ledger = acquired.document;
+  ledger = upsertTask(
+    ledger,
+    transitionTaskRecord(taskFor(ledger, taskId), "Running", { now: nowIso })
+  );
+  if (event.kind !== "recovery") {
+    ledger = recordDedupe(
+      ledger,
+      event.request_id,
+      taskId,
+      shaTime(options.now_ms + dedupeTtl),
+      options.now_ms
+    );
+  }
+  return {
+    document: ledger,
+    action: "dispatch",
+    task_id: taskId,
+    lease_id: acquired.lease.lease_id,
+  };
+}
+
+export type RecoveryTask = {
+  task_id: string;
+  state: "Pending";
+  resume_at: string | null;
+};
+
+export type RecoverySummary = {
+  document: StateLedgerDocument;
+  expired_leases: string[];
+  requeued_tasks: string[];
+  due_tasks: RecoveryTask[];
+  awaiting_merge: string[];
+  events: { task_id: string; event: string }[];
+};
+
+/**
+ * Incremental recovery sweep for the low-frequency fallback path. It only
+ * inspects persisted tasks: expired leases are removed, orphaned Running tasks
+ * and due Retryable tasks return to Pending, and ready-to-merge tasks are
+ * reported without touching their evidence.
+ */
+export function recoverGovernanceLedger(
+  document: StateLedgerDocument,
+  options: { now_ms: number }
+): RecoverySummary {
+  if (!Number.isFinite(options.now_ms)) {
+    throw new CliError("Governance recovery time is invalid.", 65);
+  }
+  const nowIso = shaTime(options.now_ms);
+  let ledger = validateStateLedgerDocument(document);
+  const expiredLeases: string[] = [];
+  for (const [key, lease] of Object.entries(ledger.leases)) {
+    if (!leaseIsActive(lease, options.now_ms)) expiredLeases.push(key);
+  }
+  for (const key of expiredLeases) {
+    const lease = ledger.leases[key];
+    if (lease) ledger = releaseDocumentLease(ledger, key, lease.lease_id, lease.owner);
+  }
+  const requeued: string[] = [];
+  const awaitingMerge: string[] = [];
+  const events: { task_id: string; event: string }[] = [];
+  const taskIds = Object.keys(ledger.tasks).sort();
+  for (const taskId of taskIds) {
+    const task = taskFor(ledger, taskId);
+    if (task.state === "Running") {
+      const lease = ledger.leases[taskId];
+      if (lease && leaseIsActive(lease, options.now_ms)) continue;
+      let recovered = transitionTaskRecord(task, "Retryable", {
+        now: nowIso,
+        failureClass: "infrastructure",
+        lastError: "runner or controller interrupted before completion",
+        resumeAt: nowIso,
+      });
+      ledger = appendRecovery(ledger, taskId, "orphaned-running", nowIso);
+      recovered = transitionTaskRecord(recovered, "Pending", { now: nowIso });
+      ledger = upsertTask(ledger, recovered);
+      requeued.push(taskId);
+      events.push({ task_id: taskId, event: "orphaned-running" });
+    } else if (task.state === "Retryable") {
+      if (task.resume_at !== null && Date.parse(task.resume_at) > options.now_ms) {
+        continue;
+      }
+      ledger = upsertTask(
+        ledger,
+        transitionTaskRecord(task, "Pending", { now: nowIso })
+      );
+      ledger = appendRecovery(ledger, taskId, "retry-due", nowIso);
+      requeued.push(taskId);
+      events.push({ task_id: taskId, event: "retry-due" });
+    } else if (task.state === "Passed" || task.state === "Queued") {
+      awaitingMerge.push(taskId);
+    }
+  }
+  const dueTasks: RecoveryTask[] = [];
+  for (const taskId of Object.keys(ledger.tasks).sort()) {
+    const task = taskFor(ledger, taskId);
+    if (task.state !== "Pending") continue;
+    if (task.resume_at !== null && Date.parse(task.resume_at) > options.now_ms) continue;
+    dueTasks.push({ task_id: taskId, state: "Pending", resume_at: task.resume_at });
+  }
+  return {
+    document: ledger,
+    expired_leases: expiredLeases.sort(),
+    requeued_tasks: requeued,
+    due_tasks: dueTasks,
+    awaiting_merge: awaitingMerge,
+    events,
+  };
+}
