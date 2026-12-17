@@ -1009,7 +1009,8 @@ jobs:
           # the commit that queue actually merged: GitHub deletes the queue ref on merge and the
           # combined commit becomes the target branch write, which must not stay pending forever.
           # A rebuilt queue entry never lands, so its discarded commit still gets no verdict.
-          queue_gate=true
+          # The queue gate is published only while the queue still holds the commit.
+          queue_gate=false
           if [[ -n "$AW_CI_SCOPE_MERGE_GROUP_REF" ]]; then
             queue_path="${AW_CI_SCOPE_MERGE_GROUP_REF#refs/heads/gh-readonly-queue/}"
             queue_branch="${queue_path%%/*}"
@@ -1018,14 +1019,15 @@ jobs:
             [[ "$queue_path" != "$AW_CI_SCOPE_MERGE_GROUP_REF" && "$queue_id" =~ ^pr-[1-9][0-9]*-[0-9a-f]{40}$ ]] || exit 75
             [[ "$queue_branch" == "$AW_CI_SCOPE_BRANCH" && "$PR_NUMBER" == "0" && -n "$QUEUE_READ_TOKEN" ]] || exit 75
             queue_head="$(GH_TOKEN="$QUEUE_READ_TOKEN" gh api "repos/$REPOSITORY/git/ref/${AW_CI_SCOPE_MERGE_GROUP_REF#refs/}" --jq '.object.sha' 2>/dev/null || true)"
-            if [[ "$queue_head" != "$HEAD_SHA" ]]; then
+            if [[ "$queue_head" == "$HEAD_SHA" ]]; then
+              queue_gate=true
+            else
               # Same predicate as mergedStableQueueScope: only the commit a merged pull request
               # records as its merge commit may reuse this queue-scoped result.
               merged_pulls="$(GH_TOKEN="$QUEUE_READ_TOKEN" gh api "repos/$REPOSITORY/commits/$HEAD_SHA/pulls" 2>/dev/null || true)"
               if jq -e --arg sha "$HEAD_SHA" --arg branch "$AW_CI_SCOPE_BRANCH" --arg repo "$REPOSITORY" \
                 'any(.[]?; .merge_commit_sha == $sha and ((.merged_at // "") != "") and .base.ref == $branch and .base.repo.full_name == $repo)' \
                 <<< "$merged_pulls" >/dev/null 2>&1; then
-                queue_gate=false
                 echo "Merge group landed on $AW_CI_SCOPE_BRANCH as $HEAD_SHA; publishing its CI verdict without a queue gate."
               else
                 echo "Merge group was rebuilt or removed; no verdict for the stale queue commit."
