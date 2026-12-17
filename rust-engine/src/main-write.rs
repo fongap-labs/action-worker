@@ -253,6 +253,35 @@ pub fn validate_main_write_provenance(
     })
 }
 
+/// The combined status exposes only the newest status per context, so a later untrusted
+/// "pending" write can hide an earlier successful governance attestation. Read the bounded
+/// status history instead; every candidate is still verified before it can count.
+fn commit_status_history(
+    reader: &dyn crate::github::GithubRead,
+    repository: &str,
+    sha: &str,
+) -> PolicyResult<Value> {
+    let mut statuses: Vec<Value> = Vec::new();
+    for page in 1..=10 {
+        let response = reader
+            .get(&format!(
+                "repos/{repository}/commits/{sha}/statuses?per_page=100&page={page}"
+            ))
+            .map_err(|error| PolicyError::new(error.message, 65))?;
+        let items = response.as_array().ok_or_else(|| {
+            PolicyError::new("::error::Invalid commit status history response.", 65)
+        })?;
+        statuses.extend(items.iter().filter(|item| item.is_object()).cloned());
+        if items.len() < 100 {
+            return Ok(serde_json::json!({ "statuses": statuses }));
+        }
+    }
+    Err(PolicyError::new(
+        "::error::Commit status history exceeded supported pagination.",
+        65,
+    ))
+}
+
 fn require_central_pr_evidence(
     reader: &dyn crate::github::GithubRead,
     repository: &str,
@@ -262,9 +291,7 @@ fn require_central_pr_evidence(
     authority: &crate::status::StatusAuthority,
 ) -> PolicyResult<()> {
     use crate::ci_evidence::{has_verified_ci_evidence, VerificationRecorder};
-    let status = reader
-        .get(&format!("repos/{repository}/commits/{pr_head_sha}/status"))
-        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let status = commit_status_history(reader, repository, pr_head_sha)?;
     let control = crate::ci_evidence::control_repository_of();
     let label = format!("{repository}@{}", &pr_head_sha[..pr_head_sha.len().min(12)]);
     let gate_paths = contract

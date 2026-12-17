@@ -358,29 +358,27 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap/example/commits/${prHeadSha}/status`,
-      {
-        statuses: [
-          {
-            context: "PR Governance",
-            state: "success",
-            target_url: "https://github.com/fongap-labs/action-worker/actions/runs/1",
-            created_at: "2026-09-25T00:00:20Z",
-          },
-          {
-            context: "CI Evidence",
-            state: "success",
-            target_url: "https://github.com/fongap-labs/action-worker/actions/runs/2",
-            created_at: "2026-09-25T00:00:30Z",
-          },
-          {
-            context: "validate-merge",
-            state: "success",
-            target_url: "https://github.com/fongap-labs/action-worker/actions/runs/1",
-            created_at: "2026-09-25T00:00:40Z",
-          },
-        ],
-      },
+      `repos/fongap/example/commits/${prHeadSha}/statuses?per_page=100&page=1`,
+      [
+        {
+          context: "PR Governance",
+          state: "success",
+          target_url: "https://github.com/fongap-labs/action-worker/actions/runs/1",
+          created_at: "2026-09-25T00:00:20Z",
+        },
+        {
+          context: "CI Evidence",
+          state: "success",
+          target_url: "https://github.com/fongap-labs/action-worker/actions/runs/2",
+          created_at: "2026-09-25T00:00:30Z",
+        },
+        {
+          context: "validate-merge",
+          state: "success",
+          target_url: "https://github.com/fongap-labs/action-worker/actions/runs/1",
+          created_at: "2026-09-25T00:00:40Z",
+        },
+      ],
     ],
     [
       "repos/fongap-labs/action-worker/actions/runs/1",

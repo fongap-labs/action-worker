@@ -56,13 +56,26 @@ pub fn latest_ci_status(response: &Value, context: &str) -> Option<Value> {
     matching.first().map(|item| (*item).clone())
 }
 
+/// The newest status for a context that claims a control-plane run. Any writer with commit
+/// status access can publish a newer status (for example the bridge's "dispatch pending"), but
+/// only a control run URL can lead to a signed attestation, so a later untrusted claim must not
+/// shadow an earlier governed one. A newer *trusted* status still wins, including pending or
+/// failure, so a fresh governance attempt always stays authoritative.
 pub fn trusted_ci_status(
     response: &Value,
     context: &str,
     control_repository: &str,
 ) -> Option<Value> {
-    let status = latest_ci_status(response, context)?;
-    trusted_control_run_id(text(&status, "target_url"), control_repository).map(|_| status)
+    let statuses = response.get("statuses").and_then(Value::as_array)?;
+    let mut matching: Vec<&Value> = statuses
+        .iter()
+        .filter(|item| item.is_object() && text(item, "context") == context)
+        .filter(|item| {
+            trusted_control_run_id(text(item, "target_url"), control_repository).is_some()
+        })
+        .collect();
+    matching.sort_by(|left, right| text(right, "created_at").cmp(text(left, "created_at")));
+    matching.first().map(|item| (*item).clone())
 }
 
 pub fn has_trusted_successful_ci_evidence(
@@ -864,6 +877,29 @@ mod tests {
         ]});
         assert_eq!(latest_ci_status(&response, "CI Evidence").unwrap()["state"], "success");
         assert!(latest_ci_status(&json!({}), "CI Evidence").is_none());
+    }
+
+    #[test]
+    fn a_later_untrusted_status_does_not_shadow_the_newest_trusted_status() {
+        let response = json!({"statuses": [
+            {"context": "CI Evidence", "state": "pending", "created_at": "2026-01-03T00:00:00Z",
+             "target_url": "https://github.com/fongap-labs/mcp-hub/actions/runs/9"},
+            {"context": "CI Evidence", "state": "success", "created_at": "2026-01-02T00:00:00Z",
+             "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/8"}
+        ]});
+        assert_eq!(latest_ci_status(&response, "CI Evidence").unwrap()["state"], "pending");
+        assert_eq!(trusted_ci_status(&response, "CI Evidence", CONTROL).unwrap()["state"], "success");
+        // A newer trusted status still wins over an older success.
+        let trusted_pending = json!({"statuses": [
+            {"context": "CI Evidence", "state": "pending", "created_at": "2026-01-04T00:00:00Z",
+             "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/10"},
+            {"context": "CI Evidence", "state": "success", "created_at": "2026-01-02T00:00:00Z",
+             "target_url": "https://github.com/fongap-labs/action-worker/actions/runs/8"}
+        ]});
+        assert_eq!(
+            trusted_ci_status(&trusted_pending, "CI Evidence", CONTROL).unwrap()["state"],
+            "pending"
+        );
     }
 
     struct FakeReader(std::collections::BTreeMap<String, Value>);

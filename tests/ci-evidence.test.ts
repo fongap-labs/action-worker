@@ -58,23 +58,25 @@ test("trusted control run URLs are exact and repository-scoped", () => {
   );
 });
 
-test("only the latest matching trusted CI status can satisfy the gate", () => {
+test("a later untrusted status does not shadow the newest trusted CI status", () => {
   const response = {
     statuses: [
       {
         context: "CI Evidence",
-        state: "success",
-        target_url: "https://github.com/attacker/repo/actions/runs/9",
+        state: "pending",
+        target_url: "https://github.com/fongap-labs/mcp-hub/actions/runs/9",
+        created_at: "2026-10-02T13:12:00Z",
       },
       {
         context: "CI Evidence",
         state: "success",
         target_url: "https://github.com/fongap-labs/action-worker/actions/runs/8",
+        created_at: "2026-10-02T13:11:43Z",
       },
     ],
   };
-  assert.equal(latestCiStatus(response, "CI Evidence")?.state, "success");
-  assert.equal(trustedCiStatus(response, "CI Evidence", controlRepository), undefined);
+  assert.equal(latestCiStatus(response, "CI Evidence")?.state, "pending");
+  assert.equal(trustedCiStatus(response, "CI Evidence", controlRepository)?.state, "success");
   assert.equal(
     hasTrustedSuccessfulCiEvidence(
       response,
@@ -83,7 +85,8 @@ test("only the latest matching trusted CI status can satisfy the gate", () => {
       targetRepository,
       targetSha
     ),
-    false
+    false,
+    "the selected status still needs a signed attestation"
   );
 });
 
@@ -179,6 +182,37 @@ test("verified CI evidence needs a successful control run of a publishing workfl
     ),
     true
   );
+});
+
+test("a newer untrusted pending status does not hide a governed success", async () => {
+  const bridgePending = {
+    context: "CI Evidence",
+    state: "pending",
+    target_url: "https://github.com/fongap-labs/mcp-hub/actions/runs/9",
+    created_at: "2026-10-02T13:12:00Z",
+  };
+  const response = { statuses: [bridgePending, ...evidenceStatus().statuses] };
+  assert.equal(latestCiStatus(response, "CI Evidence")?.state, "pending");
+  const reader = runReader([controlRun()]);
+  assert.equal(await hasVerifiedCiEvidence(reader, response, { ...noDelay, ...verified }), true);
+  assert.deepEqual(reader.requested, ["repos/fongap-labs/action-worker/actions/runs/42"]);
+});
+
+test("a newer trusted pending status still blocks the gate", async () => {
+  const pending = attestFixtureStatuses(
+    {
+      context: "CI Evidence",
+      state: "pending",
+      target_url: evidenceRunUrl,
+      created_at: "2026-10-02T13:12:00Z",
+    },
+    targetRepository,
+    targetSha
+  );
+  const response = { statuses: [pending, ...evidenceStatus().statuses] };
+  const reader = runReader([controlRun()]);
+  assert.equal(await hasVerifiedCiEvidence(reader, response, { ...noDelay, ...verified }), false);
+  assert.deepEqual(reader.requested, []);
 });
 
 test("a rerun verifies the original signed successful attempt, not the latest time window", async () => {
