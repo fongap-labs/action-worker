@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 修复: 控制仓库 PR 的自动 squash 合并允许同仓库 PR 分支 ref 形式的工作流引用，在完整通过 validate-merge 后自动合并，不再依赖人工 REST 合并。
 - 维护: 更新治理重构验收报告，补充 #2738/#2739、多 PR Merge Queue 真实成功证据、公开积压清理进展与 24 小时观察自动化记录。
 - 修复: 非可复用 Merge Queue 门禁在多 PR 队列组中接受 `base_sha` 为基于当前目标分支的先前队列提交，仍校验 live queue ref、合并提交拓扑与签名 queue-v1 证据，修复第二顺位队列 PR 无法发布门禁。
 - 维护: 新增治理与 CI 重构验收报告，汇总根因、修复清单、架构对比、API/CI/Merge Queue/恢复/压力/积压证据；补充 GraphQL 预取事故与队列 refs 回归测试。
