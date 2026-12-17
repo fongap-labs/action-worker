@@ -24,6 +24,7 @@ import {
   getJsonArray,
   getJsonString,
   githubEnvironment,
+  type GithubReader,
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
@@ -80,6 +81,29 @@ export type IntakeResult = {
 };
 
 const shaPattern = /^[0-9a-f]{40}$/;
+const memoizableScanPath =
+  /^repos\/[^/]+\/[^/]+\/(?:actions\/runs\/[1-9]\d*|pulls\/[1-9]\d*(?:\/files)?(?:\?.*)?|contents\/\.github\/dependency-repair\.json\?ref=[0-9a-f]{40}|compare\/[^?]+)$/;
+
+function memoizedScanReader(reader: GithubReader): GithubReader {
+  const requests = new Map<string, Promise<unknown>>();
+  return new Proxy(reader, {
+    get(target, property, receiver) {
+      if (property === "get") {
+        return async (path: string): Promise<unknown> => {
+          if (!memoizableScanPath.test(path)) return await target.get(path);
+          let pending = requests.get(path);
+          if (!pending) {
+            pending = target.get(path);
+            requests.set(path, pending);
+          }
+          return await pending;
+        };
+      }
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 type StatusFact = {
   state: string;
@@ -1029,6 +1053,7 @@ async function main(): Promise<void> {
   } catch {
     console.warn("::notice::GraphQL pull request prefetch unavailable; using REST reads.");
   }
+  reader = memoizedScanReader(reader);
   const branchPolicy = readBranchPolicy();
   const approvedBridge = readFileSync("templates/bridge/notify-action-worker.yml", "utf8");
   // Queue entries are found from their refs first: GitHub drops an entry whose gate stays silent.
