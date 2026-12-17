@@ -2,10 +2,6 @@ name: Fetch trusted engine
 description: Download, verify and install the pinned aw-engine binary for this runner.
 
 inputs:
-  token:
-    description: Token with read access to the pinned engine artifact.
-    required: false
-    default: ${{ github.token }}
   output:
     description: Destination path for the executable.
     required: false
@@ -23,7 +19,6 @@ runs:
       id: install
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.token }}
         ENGINE_OUTPUT: ${{ inputs.output }}
       run: |
         set -Eeuo pipefail
@@ -38,7 +33,7 @@ runs:
             exit 65
             ;;
         esac
-        binary="$(node "$GITHUB_ACTION_PATH/../../../scripts/fetch-engine-artifact.ts" "$target" "$RUNNER_TEMP/aw-engine" pinned)"
+        binary="$(node "$GITHUB_ACTION_PATH/../../../scripts/fetch-engine-artifact.ts" "$target" "$RUNNER_TEMP/aw-engine")"
         output="$ENGINE_OUTPUT"
         if [[ "$output" != /* ]]; then
           output="$GITHUB_WORKSPACE/$output"

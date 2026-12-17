@@ -5,20 +5,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
 import {
-  type Artifact,
+  ENGINE_TARGETS,
+  engineBinaryName,
   parseDistributionPolicy,
-  selectArtifact,
-  verifyArtifactSource,
   type EngineDistribution,
 } from "./fetch-engine-artifact.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const REQUIRED_ENGINE_TARGETS = [
-  "x86_64-unknown-linux-gnu",
-  "x86_64-pc-windows-msvc",
-  "aarch64-apple-darwin",
-] as const;
+export const REQUIRED_ENGINE_TARGETS = ENGINE_TARGETS;
 
 export function contractDigest(contract: unknown): string {
   return createHash("sha256").update(JSON.stringify(contract)).digest("hex");
@@ -37,16 +32,25 @@ export function assertContractBinding(policy: EngineDistribution, contract: unkn
   }
 }
 
-export function assertDistributionArtifacts(
-  artifacts: unknown,
+export function assertDistributionAssets(
+  release: unknown,
   policy: EngineDistribution
 ): void {
-  if (!Array.isArray(artifacts)) {
-    throw new CliError("Engine artifact inventory is malformed.", 65);
+  if (typeof release !== "object" || release === null || Array.isArray(release)) {
+    throw new CliError("Engine release is malformed.", 65);
   }
+  const value = release as Record<string, unknown>;
+  if (value.tag_name !== "engine-" + policy.source_sha || !Array.isArray(value.assets)) {
+    throw new CliError("Engine release is malformed.", 65);
+  }
+  const assets = value.assets as Array<Record<string, unknown>>;
   for (const target of REQUIRED_ENGINE_TARGETS) {
-    const selected = selectArtifact(artifacts as Artifact[], target, policy.artifact_prefix);
-    verifyArtifactSource(selected, policy.distribution_run_id, policy);
+    const name = policy.name + "-" + target +
+      (engineBinaryName(policy, target).endsWith(".exe") ? ".exe" : "");
+    const matches = assets.filter((asset) => asset && asset.name === name);
+    if (matches.length !== 1 || matches[0]?.digest !== "sha256:" + policy.binary_sha256[target]) {
+      throw new CliError("Engine release asset does not match the pinned digest: " + target, 65);
+    }
   }
 }
 
@@ -238,17 +242,17 @@ export function assertDistributionSource(run: unknown, policy: EngineDistributio
   ) {
     throw new CliError("Engine distribution run does not match the pinned source repository.", 65);
   }
-  if (value.status !== "completed") {
-    throw new CliError("Engine distribution run is not complete.", 65);
+  if (value.status !== "completed" || value.conclusion !== "success") {
+    throw new CliError("Engine distribution run did not complete successfully.", 65);
   }
 }
 
-async function fetchPinnedEngine(policy: EngineDistribution, target: string): Promise<string> {
+async function fetchPinnedEngine(target: string): Promise<string> {
   const outputDir = mkdtempSync(join(tmpdir(), "aw-engine-contract-"));
   try {
     const binary = await runText(
       process.execPath,
-      ["scripts/fetch-engine-artifact.ts", target, outputDir, "pinned"],
+      ["scripts/fetch-engine-artifact.ts", target, outputDir],
       { cwd: ROOT }
     );
     if (!binary) throw new CliError("Pinned engine download returned no path.", 65);
@@ -296,19 +300,24 @@ async function main(): Promise<void> {
     readFileSync(join(ROOT, "policies/gate-contract.json"), "utf8")
   );
   assertContractBinding(policy, gateContract);
-  const inventory: unknown = JSON.parse(
+  const release: unknown = JSON.parse(
     await runText("gh", [
       "api",
-      `repos/${policy.source_repository}/actions/runs/${policy.distribution_run_id}/artifacts`,
+      `repos/${policy.source_repository}/releases/tags/engine-${policy.source_sha}`,
     ])
   );
-  assertDistributionArtifacts(
-    typeof inventory === "object" && inventory !== null && !Array.isArray(inventory)
-      ? (inventory as Record<string, unknown>).artifacts
-      : undefined,
-    policy
+  assertDistributionAssets(release, policy);
+  const tag: unknown = JSON.parse(
+    await runText("gh", [
+      "api",
+      `repos/${policy.source_repository}/git/ref/tags/engine-${policy.source_sha}`,
+    ])
   );
-  const binary = process.env.AW_ENGINE_BINARY ?? (await fetchPinnedEngine(policy, target));
+  if (typeof tag !== "object" || tag === null ||
+      (tag as { object?: { sha?: string } }).object?.sha !== policy.source_sha) {
+    throw new CliError("Engine release tag does not match the pinned source SHA.", 65);
+  }
+  const binary = process.env.AW_ENGINE_BINARY ?? (await fetchPinnedEngine(target));
   const expected = expectedBranchPolicyOutput(rolePolicy(rulesets, gateContract));
   const actual = parseEngineOutput(await resolvePinnedEnginePolicy(binary));
   assertPolicyCompatibility(actual, expected);
