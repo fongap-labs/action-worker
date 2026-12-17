@@ -138,7 +138,7 @@ export async function verifyCentralMergeGroupEvidence(
         item.description.includes("queue-v1=")
     );
     if (!queueReady) continue;
-    if (!(await verifyMergeGroupSnapshot(reader, approved, group, readCurrent))) continue;
+    if (!(await verifyMergeGroupSnapshot(reader, approved, group, readCurrent, true))) continue;
     const verified = await hasVerifiedControlStatus(reader, statuses, context, {
       controlRepository,
       targetRepository: approved.repository,

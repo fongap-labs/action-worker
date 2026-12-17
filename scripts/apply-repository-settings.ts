@@ -205,7 +205,9 @@ export function managedRepositoryRulesets(
   repository: string,
   controlRepository: string,
   isDevReadyOrPolicy?: unknown,
-  maybePolicy?: unknown
+  maybePolicy?: unknown,
+  visibility: "public" | "private" | "internal" = "private",
+  enabledQueueBranches?: ReadonlySet<string>
 ): RulesetPayload[] {
   // Legacy callers passed (isDevReady, repositoryPolicy); the current policy is the fourth.
   const repositoryPolicy =
@@ -254,7 +256,10 @@ export function managedRepositoryRulesets(
       ? undefined
       : role === undefined
         ? undefined
-        : mergeQueueRule(policy, repository, branchNameForRole(role, policy), repositoryPolicy);
+        : mergeQueueRule(
+            policy, repository, branchNameForRole(role, policy), repositoryPolicy, visibility,
+            enabledQueueBranches === undefined || enabledQueueBranches.has(branchNameForRole(role, policy))
+          );
   return rulesetsForRepository(rulesets, repository, controlRepository, policy).map((rule) => {
     const queued = branchQueue(rule.branch_role);
     return queued ? withNativeMergeQueue(rule, queued) : rule;
@@ -315,6 +320,51 @@ async function ghJson(
     env: { ...process.env, GH_TOKEN: token },
   });
   return output ? (JSON.parse(output) as unknown) : {};
+}
+
+/** Only an active, existing native queue proves that this branch supports one. */
+export async function readQueueConfiguration(
+  repository: string,
+  token: string,
+  managed: readonly RulesetPayload[],
+  request: typeof ghJson = ghJson
+): Promise<{ visibility: "public" | "private" | "internal"; branches: Set<string> }> {
+  const metadata = await request("GET", `repos/${repository}`, token);
+  if (!isJsonRecord(metadata) || metadata.full_name !== repository || typeof metadata.private !== "boolean" ||
+    (metadata.visibility !== undefined && !["public", "private", "internal"].includes(String(metadata.visibility))) ||
+    (metadata.visibility === "public" && metadata.private) ||
+    (!metadata.private && metadata.visibility !== undefined && metadata.visibility !== "public")) {
+    throw new CliError("Repository visibility could not be verified.", 75);
+  }
+  const visibility = metadata.private ? (metadata.visibility === "internal" ? "internal" : "private") : "public";
+  const branches = new Set<string>();
+  let list: unknown;
+  try {
+    list = await request("GET", `repos/${repository}/rulesets?includes_parents=false&per_page=100`, token);
+  } catch (error) {
+    if (isUnsupportedPrivateRuleset(error, metadata.private)) return { visibility, branches };
+    throw error;
+  }
+  if (!Array.isArray(list) || list.length >= 100) throw new CliError("Repository ruleset list is invalid.", 75);
+  for (const rule of managed) {
+    if (!rule.branch_role) continue;
+    const matches = list.filter((item) => isJsonRecord(item) && item.name === rule.name);
+    if (matches.length > 1) throw new CliError("Repository ruleset names are ambiguous.", 75);
+    if (matches.length === 0) continue;
+    const id = isJsonRecord(matches[0]) ? matches[0].id : undefined;
+    if (!Number.isSafeInteger(id) || Number(id) <= 0) throw new CliError("Repository ruleset identity is invalid.", 75);
+    const current = await request("GET", `repos/${repository}/rulesets/${id}?includes_parents=false`, token);
+    if (!isJsonRecord(current) || !Array.isArray(current.rules)) throw new CliError("Repository ruleset is invalid.", 75);
+    if (!current.rules.some((item) => isJsonRecord(item) && item.type === "merge_queue")) continue;
+    const refs = isJsonRecord(current.conditions) && isJsonRecord(current.conditions.ref_name)
+      ? current.conditions.ref_name.include : undefined;
+    const branch = branchNameForRole(rule.branch_role);
+    if (current.enforcement !== "active" || !Array.isArray(refs) || refs.length !== 1 || refs[0] !== `refs/heads/${branch}`) {
+      throw new CliError("Existing merge queue scope could not be verified.", 75);
+    }
+    branches.add(branch);
+  }
+  return { visibility, branches };
 }
 
 /** Only the explicit GitHub plan restriction permits an unenforceable private repository. */
@@ -492,7 +542,7 @@ async function main(): Promise<void> {
       rulesetPolicy,
       repository,
       controlRepository,
-      repositoryPolicy
+      repositoryPolicy, undefined, "private", new Set()
     );
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
@@ -504,12 +554,21 @@ async function main(): Promise<void> {
     throw error;
   }
 
+  const token = process.env.GH_TOKEN ?? "";
+  if (token) {
+    validateRepositoryCapability(repository, repositoryPolicy, "pr");
+    const queue = await readQueueConfiguration(repository, token, rulesets);
+    rulesets = managedRepositoryRulesets(
+      rulesetPolicy, repository, controlRepository, repositoryPolicy, undefined, queue.visibility, queue.branches
+    );
+  }
   if (dryValue === "true") {
     console.log(
       JSON.stringify(
         {
           repository: payload,
           rulesets,
+          queue_configuration_verified: Boolean(token),
         },
         null,
         2
@@ -519,7 +578,6 @@ async function main(): Promise<void> {
   }
 
 
-  const token = process.env.GH_TOKEN ?? "";
   if (!token) {
     throw new CliError("GH_TOKEN is required", 2);
   }

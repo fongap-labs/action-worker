@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { managedRepositoryRulesets } from "../scripts/apply-repository-settings.ts";
+import { managedRepositoryRulesets, readQueueConfiguration } from "../scripts/apply-repository-settings.ts";
 import {
   branchNameForRole,
   branchRulesetName,
@@ -17,6 +17,49 @@ const grants = (
 const control = "fongap-labs/action-worker";
 const stableBranch = branchNameForRole("stable", policy);
 const betaBranch = branchNameForRole("beta", policy);
+
+test("queue parameters follow visibility, explicit overrides and platform support", () => {
+  const repository = "fongap-labs/example";
+  const authorization = { [repository]: ["pr", "merge-queue"] };
+  const configured = structuredClone(policy) as { merge_queue: { public_parameters: Record<string, number>; repository_overrides: Record<string, unknown> } };
+  configured.merge_queue.public_parameters = { max_entries_to_build: 3, max_entries_to_merge: 5 };
+  const publicQueue = mergeQueueRule(configured, repository, stableBranch, authorization, "public");
+  assert.equal(publicQueue?.parameters.max_entries_to_build, 3);
+  assert.equal(publicQueue?.parameters.max_entries_to_merge, 5);
+  for (const visibility of ["private", "internal"] as const) {
+    const queue = mergeQueueRule(configured, repository, stableBranch, authorization, visibility);
+    assert.equal(queue?.parameters.max_entries_to_build, 1);
+    assert.equal(queue?.parameters.max_entries_to_merge, 1);
+  }
+  assert.equal(mergeQueueRule(policy, repository, stableBranch, authorization, "public", false), undefined);
+  const override = structuredClone(configured);
+  override.merge_queue.repository_overrides[repository] = { max_entries_to_build: 2 };
+  assert.equal(mergeQueueRule(override, repository, stableBranch, authorization, "public")?.parameters.max_entries_to_build, 2);
+  assert.throws(() => mergeQueueRule(override, repository, stableBranch, authorization, "private"));
+  override.merge_queue.repository_overrides[repository] = { max_entries_to_build: 0 };
+  assert.throws(() => mergeQueueRule(override, repository, stableBranch, authorization, "public"));
+});
+
+test("synchronization only selects existing active queues on the matching branch", async () => {
+  const repository = "fongap-labs/example";
+  const managed = managedRepositoryRulesets(policy, repository, control, { [repository]: ["pr", "merge-queue"] });
+  const stable = managed.find((rule) => rule.branch_role === "stable")!;
+  const request = async (_method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string): Promise<unknown> => {
+    if (path === `repos/${repository}`) return { full_name: repository, private: false, visibility: "public" };
+    if (path.includes("/rulesets?")) return [{ id: 1, name: stable.name }];
+    if (path.includes("/rulesets/1?")) return {
+      enforcement: "active", conditions: { ref_name: { include: [`refs/heads/${stableBranch}`] } },
+      rules: [{ type: "merge_queue" }],
+    };
+    throw new Error(`Unexpected path ${path}`);
+  };
+  const queue = await readQueueConfiguration(repository, "test", managed, request);
+  assert.equal(queue.visibility, "public");
+  assert.deepEqual([...queue.branches], [stableBranch]);
+  const rules = managedRepositoryRulesets(policy, repository, control, { [repository]: ["pr", "merge-queue"] }, undefined, queue.visibility, queue.branches);
+  assert.ok(rules.find((rule) => rule.branch_role === "stable")?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"));
+  assert.equal(rules.find((rule) => rule.branch_role === "beta")?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"), false);
+});
 
 function strictRequiredChecks(rule: { rules?: unknown } | undefined): unknown {
   const rules = Array.isArray(rule?.rules) ? rule.rules : [];
