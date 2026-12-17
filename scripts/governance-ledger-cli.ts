@@ -72,8 +72,16 @@ function parsePriority(): ApiPriority {
 
 async function main(): Promise<void> {
   const [command = "", shard = ""] = process.argv.slice(2);
-  if ((command !== "reconcile" && command !== "recover") || !shard || process.argv.length !== 4) {
-    throw new CliError("Usage: governance-ledger-cli.ts <reconcile|recover> <shard>", 64);
+  const singleShard = command === "reconcile" || command === "recover";
+  const valid =
+    command === "recover-all"
+      ? process.argv.length === 3
+      : singleShard && Boolean(shard) && process.argv.length === 4;
+  if (!valid) {
+    throw new CliError(
+      "Usage: governance-ledger-cli.ts <reconcile|recover> <shard> | recover-all",
+      64
+    );
   }
   const namespace = process.env.AW_STATE_NAMESPACE || process.env.GITHUB_REPOSITORY || "";
   if (!REPOSITORY.test(namespace)) {
@@ -98,6 +106,51 @@ async function main(): Promise<void> {
     namespace,
     transport,
   });
+
+  if (command === "recover-all") {
+    const shards = await store.listShards();
+    const results: unknown[] = [];
+    for (const shardName of shards) {
+      const loaded = await store.read(shardName);
+      if (!loaded) continue;
+      const preview = recoverGovernanceLedger(loaded.document, { now_ms: Date.now() });
+      if (JSON.stringify(preview.document) === JSON.stringify(loaded.document)) {
+        results.push({
+          shard: shardName,
+          skipped: true,
+          expired_leases: [],
+          requeued_tasks: [],
+          due_tasks: preview.due_tasks.length,
+          awaiting_merge: preview.awaiting_merge.length,
+        });
+        continue;
+      }
+      let summary: RecoverySummary | null = null;
+      const updated = await store.update(
+        shardName,
+        (current, now) => {
+          const ledger = current ?? createEmptyLedger(shardName, now.toISOString());
+          const result = recoverGovernanceLedger(ledger, { now_ms: now.getTime() });
+          summary = result;
+          return result.document;
+        },
+        "Recover Action Worker governance tasks"
+      );
+      if (!summary) throw new CliError("State ledger recovery produced no summary.", 65);
+      const result = summary as RecoverySummary;
+      results.push({
+        shard: shardName,
+        skipped: false,
+        expired_leases: result.expired_leases,
+        requeued_tasks: result.requeued_tasks,
+        due_tasks: result.due_tasks.length,
+        awaiting_merge: result.awaiting_merge.length,
+        revision: updated.document.revision,
+      });
+    }
+    console.log(JSON.stringify({ shards: shards.length, results }));
+    return;
+  }
 
   if (command === "reconcile") {
     const event = parseEvent(process.env.AW_STATE_EVENT_JSON ?? "");

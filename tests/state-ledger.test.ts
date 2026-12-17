@@ -459,6 +459,19 @@ test("GitHub contents transport reads blobs by file SHA and classifies CAS confl
   } finally {
     globalThis.fetch = originalFetch;
   }
+  const listingTransport: StateLedgerTransport = {
+    read: async () => null,
+    write: async () => ({ version: "v1" }),
+    listPaths: async () => [
+      "state/v1/repo-a.json",
+      "state/v1/repo-a.json",
+      "state/v1/ignored.txt",
+      "state/v1/../escape.json",
+      "other/repo-b.json",
+    ],
+  };
+  const listingStore = new StateLedgerStore({ key, namespace, transport: listingTransport });
+  assert.deepEqual(await listingStore.listShards(), ["repo-a"]);
   assert.equal(isCasConflictError(new StateLedgerConflictError()), true);
   assert.equal(isCasConflictError(new Error("gh: HTTP 409 Conflict")), true);
   assert.equal(isCasConflictError(new Error('gh: "sha" wasn\'t supplied')), true);

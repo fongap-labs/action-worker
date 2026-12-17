@@ -1001,6 +1001,7 @@ export interface StateLedgerTransport {
     expectedVersion: string | null,
     message: string
   ): Promise<{ version: string }>;
+  listPaths?(): Promise<string[]>;
 }
 
 export type StateLedgerStoreOptions = {
@@ -1041,6 +1042,22 @@ export class StateLedgerStore {
 
   pathFor(shard: string): string {
     return `${this.pathPrefix}/${validateShard(shard)}.json`;
+  }
+
+  async listShards(): Promise<string[]> {
+    if (!this.transport.listPaths) {
+      throw new CliError("State ledger transport cannot list shards.", 65);
+    }
+    const prefix = `${this.pathPrefix}/`;
+    const shards = new Set<string>();
+    for (const path of await this.transport.listPaths()) {
+      if (typeof path !== "string" || !path.startsWith(prefix) || !path.endsWith(".json")) {
+        continue;
+      }
+      const shard = path.slice(prefix.length, -".json".length);
+      if (SHARD.test(shard)) shards.add(shard);
+    }
+    return [...shards].sort();
   }
 
   async read(shard: string): Promise<
@@ -1217,6 +1234,28 @@ export function createGithubContentsTransport(
         throw new CliError("State ledger GitHub write did not return a file SHA.", 65);
       }
       return { version };
+    },
+    async listPaths() {
+      const response = await reader.get(
+        `repos/${options.repository}/git/trees/${encodeURIComponent(branch)}?recursive=1`
+      );
+      if (!isJsonRecord(response) || response.truncated === true || !Array.isArray(response.tree)) {
+        throw new CliError("State ledger GitHub tree response is invalid or truncated.", 65);
+      }
+      if (response.tree.length > 5000) {
+        throw new CliError("State ledger GitHub tree is too large.", 65);
+      }
+      const paths: string[] = [];
+      for (const item of response.tree) {
+        if (
+          isJsonRecord(item) &&
+          item.type === "blob" &&
+          typeof item.path === "string"
+        ) {
+          paths.push(item.path);
+        }
+      }
+      return paths;
     },
   };
 }
