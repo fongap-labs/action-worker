@@ -124,6 +124,27 @@ test("central queue evidence approves only the combined commit still queued for 
   );
 });
 
+test("later queue entries require full signed group CI and an ancestor of the current base", async () => {
+  const commitPath = `${prefix}/git/commits/${queueSha}`;
+  const comparisonPath = `${prefix}/compare/${approved.baseSha}...${otherSha}`;
+  const combined = { sha: queueSha, parents: [{ sha: otherSha }, { sha: approved.headSha }], tree: { sha: otherSha } };
+  const overrides = {
+    [commitPath]: combined,
+    [comparisonPath]: { status: "ahead", merge_base_commit: { sha: approved.baseSha } },
+    [`${prefix}/commits/${approved.headSha}/status`]: evidence(prCiScopeDescription(approved), { sha: approved.headSha }),
+  };
+  assert.ok(await verifyCentralMergeGroupEvidence(queue(overrides), approved, controlRepository, current));
+  assert.equal(await verifyReusablePrCiForQueue(queue(overrides), approved, controlRepository), undefined);
+  for (const change of [
+    { [comparisonPath]: { status: "diverged", merge_base_commit: { sha: approved.baseSha } } },
+    { [comparisonPath]: { status: "ahead", merge_base_commit: { sha: otherSha } } },
+    { [commitPath]: { ...combined, parents: [{ sha: otherSha }, { sha: otherSha }] } },
+    { [statusPath]: evidence(prCiScopeDescription(approved)) },
+  ]) {
+    assert.equal(await verifyCentralMergeGroupEvidence(queue({ ...overrides, ...change }), approved, controlRepository, current), undefined);
+  }
+});
+
 test("central queue evidence rejects PR scope, unsigned, foreign and stale queue proofs", async () => {
   const queueDescription = mergeGroupCiScopeDescription(queueScope);
   const otherPrRef = `refs/heads/gh-readonly-queue/${betaBranch}/pr-639-${approved.headSha}`;

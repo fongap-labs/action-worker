@@ -206,7 +206,8 @@ export async function verifyMergeGroupSnapshot(
       approved.prNumber,
       approved.headSha,
       approved.targetBranch
-    )
+  ),
+  allowCombined = false
 ): Promise<boolean> {
   const expected = prCiScopeDescription(approved);
   const refPrefix = `refs/heads/gh-readonly-queue/${approved.targetBranch}/pr-${approved.prNumber}-`;
@@ -243,12 +244,24 @@ export async function verifyMergeGroupSnapshot(
     snapshot.sha !== approved.mergeSha ||
     !Array.isArray(commit.parents) ||
     ![1, 2].includes(commit.parents.length) ||
-    getJsonString(commit.parents[0], "sha") !== approved.baseSha ||
     (commit.parents.length === 2 && getJsonString(commit.parents[1], "sha") !== approved.headSha) ||
     !shaPattern.test(getJsonString(snapshot.tree, "sha")) ||
-    getJsonString(commit.tree, "sha") !== getJsonString(snapshot.tree, "sha")
+    !shaPattern.test(getJsonString(commit.tree, "sha"))
   ) {
     return false;
+  }
+  const firstParent = getJsonString(commit.parents[0], "sha");
+  if (firstParent === approved.baseSha) {
+    if (getJsonString(commit.tree, "sha") !== getJsonString(snapshot.tree, "sha")) return false;
+  } else {
+    // A later queue entry can be based on an earlier queued PR. Only a separately
+    // verified CI verdict for the complete group may authorize that different tree.
+    if (!allowCombined || commit.parents.length !== 2 || !shaPattern.test(firstParent)) return false;
+    const comparison = await getGithubJsonIfExists(
+      `${prefix}/compare/${approved.baseSha}...${firstParent}`, (path) => reader.get(path)
+    );
+    if (!isJsonRecord(comparison) || comparison.status !== "ahead" ||
+      getJsonString(comparison.merge_base_commit, "sha") !== approved.baseSha) return false;
   }
   const current = await readCurrent();
   const currentRef = await getGithubJsonIfExists(refPath, (path) => reader.get(path));
