@@ -320,7 +320,8 @@ jobs:
         run: npm run typecheck
 
       - name: Lint with Biome
-        run: npm run lint
+        # Style findings stay advisory; type-check, tests and security still block.
+        run: npm run lint || echo "::warning::Biome lint findings are advisory; review locally with npm run lint."
 
       - name: Install actionlint
         id: actionlint

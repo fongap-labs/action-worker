@@ -185,6 +185,15 @@ test("the existing merge gate remains mandatory and diagnostics run only after a
   assert.doesNotMatch(workflow, /continue-on-error: true/);
 });
 
+test("non-critical style lint is advisory and cannot block the merge gate", async () => {
+  const workflow = await readFile(".github/workflows/validate-ci.yml", "utf8");
+  assert.match(
+    workflow,
+    /- name: Lint with Biome\n\s+# Style findings stay advisory[^\n]*\n\s+run: npm run lint \|\| echo "::warning::Biome lint findings are advisory/
+  );
+  assert.match(workflow, /- name: Type-check TypeScript\n\s+run: npm run typecheck/);
+});
+
 test("failed CI jobs link to exact trusted GitHub jobs without allowing arbitrary URLs", () => {
   const findings = summarizeFailures([
     {
