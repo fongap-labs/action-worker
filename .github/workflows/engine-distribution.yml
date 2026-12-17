@@ -87,3 +87,51 @@ jobs:
             rust-engine/target/${{ matrix.target }}/release/manifest.json
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    name: Publish public engine binaries
+    needs: rust-engine-binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rust-engine-*
+          path: dist
+      - name: Publish immutable source-addressed distribution
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          mkdir publish
+          for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            binary=aw-engine
+            suffix=""
+            if [[ "$target" == "x86_64-pc-windows-msvc" ]]; then
+              binary=aw-engine.exe
+              suffix=".exe"
+            fi
+            directory="dist/rust-engine-$target"
+            jq -e --arg target "$target" --arg binary "$binary" \
+              '.name == "aw-engine" and .target == $target and .binary == $binary and (.sha256 | test("^[0-9a-f]{64}$"))' \
+              "$directory/manifest.json" >/dev/null
+            digest="$(jq -r '.sha256' "$directory/manifest.json")"
+            echo "$digest  $directory/$binary" | sha256sum --check --status
+            cp "$directory/$binary" "publish/aw-engine-$target$suffix"
+            cp "$directory/manifest.json" "publish/manifest-$target.json"
+          done
+          tag="engine-$GITHUB_SHA"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release download "$tag" --dir "$RUNNER_TEMP/existing-engine" --pattern '*'
+            diff -r publish "$RUNNER_TEMP/existing-engine"
+          else
+            gh release create "$tag" publish/* --target "$GITHUB_SHA" --prerelease \
+              --title "Engine $GITHUB_SHA" --notes "Public engine distribution for $GITHUB_SHA."
+          fi
+          actual="$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha')"
+          [[ "$actual" == "$GITHUB_SHA" ]]
