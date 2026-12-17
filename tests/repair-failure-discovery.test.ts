@@ -5,7 +5,10 @@ import {
   type FailedRunCandidate,
   findPublicRepairIssueLinks,
   publicRepairIssueSummary,
+  safeDiscoveryFailure,
 } from "../scripts/repair-failure-discovery.ts";
+import { GithubHttpError } from "../scripts/github-api.ts";
+import { CliError } from "../scripts/runtime-command.ts";
 
 const since = "2026-11-20T00:00:00Z";
 const head = "a".repeat(40);
@@ -31,6 +34,22 @@ function run(id: number, repository: string, conclusion = "failure") {
     path: ".github/workflows/test.yml",
   };
 }
+
+test("discovery failures report only a fixed safe classification", () => {
+  const limited = safeDiscoveryFailure(
+    new GithubHttpError(403, undefined, { kind: "primary-rate-limit" })
+  );
+  assert.match(limited, /HTTP 403, primary-rate-limit/);
+  const permission = safeDiscoveryFailure(
+    new GithubHttpError(403, undefined, { kind: "permission", path: "/repos/secret/private" })
+  );
+  assert.match(permission, /HTTP 403, permission/);
+  assert.doesNotMatch(permission, /secret\/private/);
+  const contract = safeDiscoveryFailure(new CliError("fongap-labs/private-name", 77));
+  assert.match(contract, /exit 77/);
+  assert.doesNotMatch(contract, /fongap-labs\/private-name/);
+  assert.match(safeDiscoveryFailure(new Error("boom")), /did not complete/);
+});
 
 test("enumerates both public and private installation repositories without a hardcoded list", async () => {
   const paths: string[] = [];

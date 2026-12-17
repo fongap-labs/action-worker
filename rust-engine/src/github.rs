@@ -85,8 +85,8 @@ fn retry_wait(headers: &str) -> Option<Duration> {
         }
     }
     if header_value(headers, "x-ratelimit-remaining").as_deref() == Some("0") {
-        if let Some(reset) = header_value(headers, "x-ratelimit-reset")
-            .and_then(|value| value.parse::<u64>().ok())
+        if let Some(reset) =
+            header_value(headers, "x-ratelimit-reset").and_then(|value| value.parse::<u64>().ok())
         {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -250,15 +250,13 @@ impl GithubClient {
                 .arg(format!("@{}", body_path.display()));
         }
         command
-            .arg(format!(
-                "{}/{}",
-                self.api_url,
-                path.trim_start_matches('/')
-            ))
+            .arg(format!("{}/{}", self.api_url, path.trim_start_matches('/')))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|_| Failure::Fatal(transport_error()))?;
+        let mut child = command
+            .spawn()
+            .map_err(|_| Failure::Fatal(transport_error()))?;
         if let Some(mut stdin) = child.stdin.take() {
             let _ = writeln!(stdin, "header = \"Authorization: Bearer {}\"", self.token);
         }
