@@ -364,7 +364,9 @@ jobs:
           }
 
           if [[ "$GITHUB_REF_NAME" == "$default_branch" ]]; then
-            payload='{"event_type":"run-intake"}'
+            payload="$(jq -cn \
+              --arg repository "$GITHUB_REPOSITORY" \
+              '{event_type:"run-intake",client_payload:{repository:$repository}}')"
           else
             payload="$(jq -cn \
               --arg request_id "push-${GITHUB_REPOSITORY_ID}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
