@@ -404,6 +404,56 @@ export function isOpenDraftPull(pull: unknown, prNumber: number): boolean {
   );
 }
 
+export type NativeAutoMergeArm = "armed" | "already-armed" | "already-merged" | "unsupported";
+
+const AUTO_MERGE_MUTATION =
+  "mutation($id:ID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method}){pullRequest{number}}}";
+
+/**
+ * Arms GitHub's server-side auto-merge so the merge survives API quota
+ * exhaustion: GitHub performs it once the required checks pass. The exact head
+ * is still enforced by the required signed gate on that head. A completed or
+ * already-armed request is reported without another write.
+ */
+export async function armNativeAutoMerge(
+  pull: unknown,
+  run: (args: readonly string[], token: string) => Promise<string>,
+  token: string,
+  readPull: () => Promise<unknown>
+): Promise<NativeAutoMergeArm> {
+  if (!isJsonRecord(pull)) return "unsupported";
+  if (pull.merged === true) return "already-merged";
+  const nodeId = getJsonString(pull, "node_id");
+  if (!/^PR_[A-Za-z0-9_]+$/.test(nodeId)) return "unsupported";
+  if (pull.auto_merge !== null && pull.auto_merge !== undefined) return "already-armed";
+  try {
+    await run(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${AUTO_MERGE_MUTATION}`,
+        "-f",
+        `id=${nodeId}`,
+        "-f",
+        "method=SQUASH",
+      ],
+      token
+    );
+    return "armed";
+  } catch (error) {
+    const latest = await readPull();
+    if (isJsonRecord(latest) && latest.merged === true) return "already-merged";
+    if (isJsonRecord(latest) && latest.auto_merge !== null && latest.auto_merge !== undefined) {
+      return "already-armed";
+    }
+    if (error instanceof Error && /rate limit|abuse detection/i.test(error.message)) {
+      throw new CliError(`Native auto-merge could not be armed: ${error.message}`, 75);
+    }
+    return "unsupported";
+  }
+}
+
 /** Final write admission: a signed head alone is never sufficient for a new merge. */
 export async function assertCurrentMergeCiScope(
   reader: JsonReader,
@@ -709,6 +759,65 @@ async function main(): Promise<void> {
       throw new CliError("GitHub did not confirm the queued immutable-head merge.", 75);
     }
     console.log(`Verified queued squash merge: ${repository}#${number}@${headSha}.`);
+    return;
+  }
+  // Arm server-side auto-merge before any direct merge attempt. If this run
+  // then loses the API quota, GitHub still completes the merge once the
+  // required checks pass; the armed request is the durable recovery marker.
+  const autoMergePull = await getGithubJson(pullPath, readToken);
+  const armed = await armNativeAutoMerge(
+    autoMergePull,
+    (args, token) => runGithubCli(args, token),
+    writeToken,
+    () => getGithubJson(pullPath, readToken)
+  );
+  if (armed === "already-merged") {
+    if (
+      !isApprovedCompletedMerge(
+        autoMergePull,
+        statuses,
+        repository,
+        Number(number),
+        headSha,
+        baseSha,
+        governanceRunUrl,
+        defaultControlRepository,
+        targetBranch,
+        scope
+      )
+    ) {
+      throw new CliError(
+        "Native auto-merge merged a revision that does not match the approved head.",
+        75
+      );
+    }
+    console.log(`Verified server-side merge: ${repository}#${number}@${headSha}.`);
+    return;
+  }
+  if (armed === "armed" || armed === "already-armed") {
+    if (
+      await waitForApprovedCompletedMerge(
+        () => getGithubJson(pullPath, readToken),
+        statuses,
+        {
+          repository,
+          prNumber: Number(number),
+          headSha,
+          baseSha,
+          governanceRunUrl,
+          targetBranch,
+          scope,
+        },
+        sleep,
+        3
+      )
+    ) {
+      console.log(`Verified server-side merge: ${repository}#${number}@${headSha}.`);
+      return;
+    }
+    console.log(
+      `Armed GitHub native auto-merge for ${repository}#${number}; GitHub merges it when required checks pass.`
+    );
     return;
   }
   try {
