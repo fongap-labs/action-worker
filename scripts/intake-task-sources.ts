@@ -8,6 +8,7 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
+import { prefetchTaskSourceRepositories } from "./graphql-prefetch.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
@@ -210,7 +211,17 @@ async function main(): Promise<void> {
 
   const policy = parseJson(policyRaw, "AW_REPOSITORY_POLICY must be valid JSON.", 65);
   const target = trustedIntakeTarget(policy, process.env.AW_INTAKE_TARGET_REPOSITORY ?? "");
-  const reader = statusAwareReader(apiUrl, controlToken, statusToken);
+  const baseReader = statusAwareReader(apiUrl, controlToken, statusToken);
+  let reader = baseReader;
+  try {
+    const scoped = repositoriesForCapability(policy, "task").filter(
+      (repository) =>
+        repository !== controlRepository && (!target || repository === target)
+    );
+    reader = (await prefetchTaskSourceRepositories(baseReader, scoped)).reader;
+  } catch {
+    console.warn("::notice::GraphQL task-source prefetch unavailable; using REST reads.");
+  }
   const result = await scanTaskSources(
     policy,
     {

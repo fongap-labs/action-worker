@@ -40,6 +40,7 @@ test("all seven intake jobs use policy-scoped App reads without personal control
         ["permission-actions", "read"],
         ["permission-pull-requests", "read"],
         ["permission-statuses", "read"],
+        ["permission-checks", "read"],
         ["permission-issues", "read"],
         ...(job === "deploy-schedules" ? [["permission-environments", "read"]] : []),
       ],
