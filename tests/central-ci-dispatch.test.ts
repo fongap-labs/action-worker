@@ -259,6 +259,9 @@ test("synthetic PR merge ref lag is retried but a changed PR head still fails cl
   assert.match(pinStep, /sleep "\$delay"/);
   assert.match(pinStep, /PR target branch or head changed while preparing the CI snapshot/);
   assert.match(pinStep, /PR target branch changed during CI snapshot retry/);
+  assert.match(pinStep, /compare\/\$current_base_sha\.\.\.\$EXPECTED_HEAD_SHA/);
+  assert.match(pinStep, /PR head does not contain the current target branch/);
+  assert.ok(pinStep.indexOf("PR head does not contain") < pinStep.indexOf('sleep "$delay"'));
   assert.match(pinStep, /merge snapshot remains stale after \$attempts attempts/);
   assert.match(pinStep, /exit 75/);
   assert.ok(

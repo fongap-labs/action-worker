@@ -2,10 +2,10 @@
   "schema_version": 1,
   "name": "aw-engine",
   "version": "0.1.0",
-  "distribution_run_id": 49866679303,
+  "distribution_run_id": 49940282229,
   "source_repository": "fongap-labs/action-worker",
   "source_workflow": "engine-distribution.yml",
-  "source_sha": "06ac837089a172f1a0cc80865729437124dd1b6c",
+  "source_sha": "e3c320bae28b287c9f4d2e62cd88376be6b75b6d",
   "contract_schema_version": 1,
   "contract_sha256": "147ee9187db79bb8aa5457a5e1aaa84cfc63087bf31071dc5a3f9cbf4824101c",
   "artifact_prefix": "rust-engine-"
