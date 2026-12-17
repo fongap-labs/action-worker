@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { isJsonRecord } from "./github-api.ts";
@@ -28,15 +28,20 @@ export function policiesFrom(value: unknown): ActionsEventPolicy[] {
   return list.filter(isJsonRecord) as ActionsEventPolicy[];
 }
 
+function matchesPath(patterns: unknown, workflowPath: string): boolean {
+  return (
+    Array.isArray(patterns) &&
+    patterns.some(
+      (pattern) =>
+        typeof pattern === "string" &&
+        (pattern === "~ALL" || pattern === workflowPath || matchesGlob(workflowPath, pattern))
+    )
+  );
+}
+
 export function targetsWorkflow(policy: ActionsEventPolicy, workflowPath: string): boolean {
   const paths = policy.conditions?.workflow_path;
-  const include = paths?.include;
-  const exclude = paths?.exclude;
-  return (
-    Array.isArray(include) &&
-    include.includes(workflowPath) &&
-    !(Array.isArray(exclude) && exclude.includes(workflowPath))
-  );
+  return matchesPath(paths?.include, workflowPath) && !matchesPath(paths?.exclude, workflowPath);
 }
 
 /** The workflow's own `on:` keys are the required event set; no event is implied here. */
@@ -205,10 +210,15 @@ async function reconcileScope(
   const policies = listed.policies.filter(
     (policy) => targetsWorkflow(policy, BRIDGE_WORKFLOW) || policy.name === POLICY_NAME
   );
+  const paths = (policy: ActionsEventPolicy): string => {
+    const workflow = policy.conditions?.workflow_path;
+    const include = Array.isArray(workflow?.include) ? workflow.include.join("|") : "";
+    return include || "all";
+  };
   console.log(
-    `${scope}: ${listed.policies.length}/${listed.totalCount ?? "?"} policies, bridge: ${
-      policies.map(summarize).join("; ") || "none"
-    }.`
+    `${scope}: ${listed.policies.length}/${listed.totalCount ?? "?"} policies: ${listed.policies
+      .map((policy) => `${summarize(policy)} paths=${paths(policy)}`)
+      .join("; ") || "none"}.`
   );
   const ids = new Set<number>(policies.flatMap((policy) => (policy.id === undefined ? [] : [policy.id])));
   let changed = false;

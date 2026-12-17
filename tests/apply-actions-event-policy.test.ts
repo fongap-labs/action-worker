@@ -37,6 +37,31 @@ test("only policies that include the bridge workflow are targeted", () => {
     false
   );
   assert.equal(targetsWorkflow({}, BRIDGE_WORKFLOW), false);
+  assert.equal(
+    targetsWorkflow(
+      { conditions: { workflow_path: { include: ["~ALL"], exclude: [] } } },
+      BRIDGE_WORKFLOW
+    ),
+    true
+  );
+  assert.equal(
+    targetsWorkflow(
+      { conditions: { workflow_path: { include: [".github/workflows/*.yml"], exclude: [] } } },
+      BRIDGE_WORKFLOW
+    ),
+    true
+  );
+  assert.equal(
+    targetsWorkflow(
+      {
+        conditions: {
+          workflow_path: { include: ["~ALL"], exclude: [".github/workflows/*.yml"] },
+        },
+      },
+      BRIDGE_WORKFLOW
+    ),
+    false
+  );
 });
 
 test("allowing events only widens the allowlist and is idempotent", () => {
