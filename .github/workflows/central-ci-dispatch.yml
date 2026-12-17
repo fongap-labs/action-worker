@@ -940,6 +940,8 @@ jobs:
           owner: ${{ steps.status_scope.outputs.owner }}
           repositories: ${{ steps.status_scope.outputs.repository_name }}
           permission-contents: read
+          permission-pull-requests: read
+          permission-statuses: read
 
       - name: Fetch trusted engine
         if: always() && (needs.prepare.outputs.target_branch == needs.prepare.outputs.stable_branch || needs.prepare.outputs.merge_group_ref != '' || needs.prepare.outputs.pr_number != '0')
@@ -990,6 +992,7 @@ jobs:
           NATIVE_PRIVATE_REF: ${{ needs.prepare.outputs.native_private_ref }}
           NATIVE_PRIVATE_REF_RESULT: ${{ needs['native-private-ref'].result }}
           HISTORICAL: ${{ needs.prepare.outputs.historical }}
+          AW_CONTROL_REPOSITORY: ${{ github.repository }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
@@ -1086,10 +1089,21 @@ jobs:
           if [[ -n "$AW_CI_SCOPE_MERGE_GROUP_REF" ]]; then
             # The queue's required gate receives its own verdict on the combined commit only.
             gate=merge_validation
-            # Only the merge executor releases a green queue gate, after it rechecks the current
-            # PR approval and merge scope. A failure still dequeues the combined commit at once.
+            # A successful group run releases the gate only after re-verifying the current PR
+            # approval, scope and queue evidence; this is event-driven and needs no Runner polling.
             if [[ "$state" == "success" ]]; then
-              echo "Queue gate is left to the merge executor."
+              set +e
+              node scripts/publish-merge-group-gate.ts
+              gate_code=$?
+              set -e
+              if [[ "$gate_code" -eq 0 ]]; then
+                echo "Published signed queue gate for the live merge group."
+              elif [[ "$gate_code" -eq 75 ]]; then
+                echo "::warning::Queue gate was not released; the merge group may be rebuilt or need recovery."
+              else
+                echo "::error::Merge group gate publication failed." >&2
+                exit 1
+              fi
             else
               node scripts/write-commit-status.ts "$REPOSITORY" "$HEAD_SHA" "$state" \
                 "$gate" "$description" "$RUN_URL"

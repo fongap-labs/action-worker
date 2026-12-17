@@ -129,11 +129,14 @@ test("central CI validates a merge group without release, deploy or PR evidence 
   );
   assert.match(finalize, /no verdict for the stale queue commit\./);
   assert.match(finalize, /gate=merge_validation/);
-  // Only the merge executor may release a green queue gate, after rechecking the PR approval.
+  // A green queue gate is released only after central CI re-verifies PR approval and evidence.
   assert.match(
     finalize,
-    /if \[\[ "\$state" == "success" \]\]; then\n\s+echo "Queue gate is left to the merge executor\."\n\s+else\n\s+node scripts\/write-commit-status\.ts "\$REPOSITORY" "\$HEAD_SHA" "\$state" \\\n\s+"\$gate"/
+    /if \[\[ "\$state" == "success" \]\]; then\n\s+set \+e\n\s+node scripts\/publish-merge-group-gate\.ts\n\s+gate_code=\$\?\n\s+set -e/
   );
+  assert.match(finalize, /publish-merge-group-gate\.ts/);
+  assert.match(finalize, /Merge group gate publication failed/);
+  assert.doesNotMatch(finalize, /Queue gate is left to the merge executor/);
   for (const name of [
     "Classify failed CI evidence",
     "Dispatch asynchronous CI follow-ups",

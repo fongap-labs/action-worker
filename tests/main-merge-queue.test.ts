@@ -130,7 +130,7 @@ test("stable and beta queue credential steps are limited to their branch roles",
     workflow.indexOf("\n  auto-merge:\n"),
     workflow.indexOf("\n  # Control domain.")
   );
-  assert.match(job, /timeout-minutes: 40/);
+  assert.match(job, /timeout-minutes: 10/);
   assert.match(job, /AW_STATUS_API_TOKEN: \$\{\{ steps\.queue_status_app\.outputs\.token \}\}/);
   assert.match(job, /AW_DISPATCH_API_TOKEN: \$\{\{ steps\.wake_app\.outputs\.token \}\}/);
   for (const id of ["queue_status_app", "wake_app"]) {
