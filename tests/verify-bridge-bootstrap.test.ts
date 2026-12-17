@@ -27,6 +27,13 @@ test("bootstrap rejects source files, build scripts and renamed changes", () => 
   assert.throws(() => assertBridgeBootstrap([bridge], [], template, template, policy));
 });
 
+test("historical approved hashes do not block bootstrap during bridge migration", () => {
+  const historical = [{ path: bridge, sha256: "a".repeat(64) }, ...policy];
+  assert.doesNotThrow(() =>
+    assertBridgeBootstrap([bridge], [bridge], template, template, historical)
+  );
+});
+
 test("bootstrap rejects changes to the approved template or approval policy", () => {
   assert.throws(() =>
     assertBridgeBootstrap([bridge], [bridge], template, `${template} `, policy)

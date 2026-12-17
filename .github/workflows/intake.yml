@@ -10,18 +10,14 @@ on:
     branches: [main]
   repository_dispatch:
     types: [run-intake]
-  workflow_run:
-    workflows: ["自动 · PR 分发"]
-    types: [completed]
   schedule:
     - cron: "17 * * * *"
-    - cron: "2,32,47 * * * *"
     - cron: "17 3 * * 1"
 
 permissions: {}
 
 concurrency:
-  group: intake-${{ github.event_name }}-${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || github.event_name == 'workflow_run' && github.event.workflow_run.id || github.ref }}
+  group: intake-${{ github.event_name }}-${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -35,7 +31,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     # Control policy changes can unblock an unchanged business PR head.
     name: Pull requests
     runs-on: ubuntu-24.04
@@ -134,7 +130,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: github.event.schedule != '2,32,47 * * * *' && github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     name: Main CI
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -228,7 +224,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: github.event.schedule != '2,32,47 * * * *' && github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     name: Main write audit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -314,7 +310,7 @@ jobs:
 
   task-sources:
     # Task-source changes arrive through repository_dispatch or periodic reconciliation.
-    if: github.event.schedule != '2,32,47 * * * *' && github.event_name != 'push' && github.event_name != 'workflow_run'
+    if: github.event_name != 'push'
     name: Changed task projects
     environment:
       name: governance-policy
@@ -409,7 +405,7 @@ jobs:
         run: node scripts/intake-task-sources.ts
 
   task-schedules:
-    if: github.event.schedule != '2,32,47 * * * *' && github.event_name != 'push' && github.event_name != 'workflow_run'
+    if: github.event_name != 'push'
     name: Scheduled task projects
     environment:
       name: governance-policy
@@ -507,7 +503,7 @@ jobs:
         run: node scripts/dispatch-scheduled-tasks.ts
 
   deploy-schedules:
-    if: github.event.schedule != '2,32,47 * * * *' && github.event_name != 'push' && github.event_name != 'workflow_run'
+    if: github.event_name != 'push'
     name: Scheduled deploys
     environment:
       name: governance-policy
@@ -605,7 +601,7 @@ jobs:
         run: node scripts/dispatch-scheduled-deploys.ts
 
   skill-admissions:
-    if: github.event.schedule != '2,32,47 * * * *' && github.event_name != 'workflow_run' && (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     name: CI-gated Skill admission continuation
     environment:
       name: governance-policy

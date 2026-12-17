@@ -1,7 +1,13 @@
 import { isStableWorkflowRef } from "./branch-publication-policy.ts";
 import { appendFileSync } from "node:fs";
 import type { JsonReader } from "./ci-evidence.ts";
-import { GithubReader, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import {
+  GithubHttpError,
+  GithubReader,
+  getJsonNumber,
+  getJsonString,
+  isJsonRecord,
+} from "./github-api.ts";
 import { type RepairIssueLink, resolveRepairIssueLinks } from "./repair-issue-binding.ts";
 import { CliError, isMain } from "./runtime-command.ts";
 
@@ -341,11 +347,24 @@ async function main(): Promise<void> {
   );
 }
 
+/**
+ * Public control logs must not include private repository or run paths, even
+ * when the API reports a 403 or times out. Only a fixed classification is
+ * printed so a live failure stays diagnosable without leaking identities.
+ */
+export function safeDiscoveryFailure(error: unknown): string {
+  if (error instanceof GithubHttpError) {
+    return `::error::Repair discovery did not complete (HTTP ${error.status}, ${error.kind}); no inventory is certified.`;
+  }
+  if (error instanceof CliError) {
+    return `::error::Repair discovery did not complete (exit ${error.exitCode}); no inventory is certified.`;
+  }
+  return "::error::Repair discovery did not complete; no inventory is certified.";
+}
+
 if (isMain(import.meta.url)) {
-  main().catch(() => {
-    // Public control logs must not include private repository or run paths,
-    // even when the API reports a 403 or times out.
-    console.error("::error::Repair discovery did not complete; no inventory is certified.");
+  main().catch((error: unknown) => {
+    console.error(safeDiscoveryFailure(error));
     process.exitCode = 1;
   });
 }
