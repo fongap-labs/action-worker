@@ -342,6 +342,25 @@ test("live queue gate evidence accepts an active-run status on the exact rebuilt
   assert.equal(await verifyLiveQueuedMergeGroupEvidence(reader, { ...options, baseSha: oldBase }), undefined);
   live.set(branchPath, { ref: `refs/heads/${mainBranch}`, object: { type: "commit", sha: oldBase } });
   assert.equal(await verifyLiveQueuedMergeGroupEvidence(reader, options), undefined);
+  const liveMainHead = "5".repeat(40);
+  const branchAdvanceCompare = `${prefix}/compare/${liveMainHead}...${currentBase}`;
+  live.set(branchPath, { ref: `refs/heads/${mainBranch}`, object: { type: "commit", sha: liveMainHead } });
+  live.set(branchAdvanceCompare, {
+    status: "ahead",
+    merge_base_commit: { sha: liveMainHead },
+  });
+  live.set(
+    `${prefix}/git/commits/${queueHead}`,
+    { sha: queueHead, parents: [{ sha: currentBase }] }
+  );
+  assert.deepEqual(await verifyLiveQueuedMergeGroupEvidence(reader, options), {
+    targetUrl: runUrl,
+  });
+  live.set(branchAdvanceCompare, {
+    status: "diverged",
+    merge_base_commit: { sha: liveMainHead },
+  });
+  assert.equal(await verifyLiveQueuedMergeGroupEvidence(reader, options), undefined);
 });
 
 test("merge queue gate is published event-driven without runner polling", () => {
