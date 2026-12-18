@@ -70,7 +70,7 @@ test('MCP refuses tool operations on unapproved owner, even when a client has re
 });
 
 test('Admin requires a valid Access identity and a single-use TOTP',async()=>{
-  const {accessFixture,accessIssuer,accessAud}=await import('#target/tests/helpers/access.js');
+  const {accessFixture,accessIssuer,accessAud}=await import('#target/tests/helpers/access.ts');
   const {totpAt}=await import('#target/src/totp.ts');
   const {webcrypto}=await import('node:crypto');
   if(!globalThis.crypto)globalThis.crypto=webcrypto;

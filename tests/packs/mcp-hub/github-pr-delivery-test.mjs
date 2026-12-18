@@ -5,11 +5,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSyn
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { RuntimeTaskJournal } from '#target/runtime/sqlite-task-journal.mjs';
-import { createAuthorizedGithubDelivery } from '#target/runtime/github-pr-delivery.mjs';
-import { collectApprovedWorktreeChanges } from '#target/runtime/worktree-change-collector.mjs';
-import { worktreeKey } from '#target/runtime/git-worktree-preparer.mjs';
-import { startLoopbackRuntimeTaskService } from '#target/runtime/authenticated-task-service.mjs';
+import { RuntimeTaskJournal } from '#target/runtime/sqlite-task-journal.ts';
+import { createAuthorizedGithubDelivery } from '#target/runtime/github-pr-delivery.ts';
+import { collectApprovedWorktreeChanges } from '#target/runtime/worktree-change-collector.ts';
+import { worktreeKey } from '#target/runtime/git-worktree-preparer.ts';
+import { startLoopbackRuntimeTaskService } from '#target/runtime/authenticated-task-service.ts';
 
 const repository = 'fongap-labs/example';
 const taskRef = 'task_' + 'a'.repeat(64);
