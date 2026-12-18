@@ -35,6 +35,13 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
     workflow,
     /manifest_actual="\$\(sha256sum "\$RUNNER_TEMP\/engine-manifest-\$target\.json"/
   );
+  assert.match(workflow, /for _ in \{1\.\.30\}; do/);
+  assert.match(
+    workflow,
+    /tag_sha="\$\(gh api "repos\/\$REPOSITORY\/git\/ref\/tags\/\$tag" --jq '\.object\.sha' 2>\/dev\/null\)"/
+  );
+  assert.match(workflow, /Engine release tag was not found/);
+  assert.match(workflow, /sleep 2/);
 });
 
 test("engine fetch verifies before use and never falls back to an older engine", () => {
