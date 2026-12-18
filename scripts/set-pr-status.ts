@@ -1,14 +1,61 @@
 import { requireToken } from "./control-token.ts";
 import { runGithubCli } from "./github-api.ts";
+import { defaultBranch, isDefaultBranch, isGovernedBranch } from "./branch-publication-policy.ts";
 import {
-  defaultBranch,
-  isDefaultBranch,
-  isGovernedBranch,
-} from "./branch-publication-policy.ts";
-import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+  type GateContract,
+  type GateRole,
+  gateContextsForBranch,
+  gateRoles,
+  loadGateContract,
+} from "./governance-gate-contract.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { signedStatusDescription } from "./status-attestation.ts";
 import { retryTransientStatusWrite } from "./status-write-retry.ts";
+
+/**
+ * The gate role this invocation publishes. The role vocabulary is the gate
+ * contract's own schema, never a branch or context name.
+ */
+function configuredRole(): GateRole {
+  const requested = process.env.PR_STATUS_ROLE ?? "";
+  if (!requested) return "pr_governance";
+  if (!(gateRoles as readonly string[]).includes(requested)) {
+    throw new CliError("Invalid PR status role.", 65);
+  }
+  return requested as GateRole;
+}
+
+/** The role that owns a context anywhere in the contract, if it is a gate context. */
+function roleForContext(contract: GateContract, context: string): GateRole | undefined {
+  for (const branches of Object.values(contract.branch_status_contexts)) {
+    for (const contexts of Object.values(branches)) {
+      const role = gateRoles.find((candidate) => contexts[candidate] === context);
+      if (role) return role;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolve the status context to publish. A gate role always resolves through
+ * the branch record of the target branch. An explicitly requested context is
+ * mapped through its role when it is a declared gate context; any other
+ * tool-specific context may be written verbatim on the default branch only.
+ */
+export function resolveStatusContext(
+  contract: GateContract,
+  repository: string,
+  branch: string,
+  role: GateRole,
+  requested = ""
+): string {
+  const contexts = gateContextsForBranch(contract, repository, branch);
+  if (!requested) return contexts[role];
+  const requestedRole = roleForContext(contract, requested);
+  if (requestedRole) return contexts[requestedRole];
+  if (isDefaultBranch(repository, branch)) return requested;
+  throw new CliError("Invalid PR status role.", 65);
+}
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -22,23 +69,17 @@ async function main(): Promise<void> {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
     throw new CliError(`::error::Invalid repository: ${repository}.`, 64);
   }
-  const contract = loadGateContract();
   const branch = process.env.AW_PR_TARGET_BRANCH ?? defaultBranch(repository);
   if (!isGovernedBranch(repository, branch)) {
     throw new CliError("Invalid PR target branch.", 65);
   }
-  const contexts = gateContextsForBranch(contract, repository, branch);
-  const defaultContexts = gateContextsForBranch(contract, repository, defaultBranch(repository));
-  const requested = process.env.PR_STATUS_CONTEXT ?? defaultContexts.pr_governance;
-  let context = requested;
-  if (!isDefaultBranch(repository, branch)) {
-    if (requested === defaultContexts.pr_governance) context = contexts.pr_governance;
-    else if (requested === defaultContexts.merge_validation) {
-      context = contexts.merge_validation;
-    } else {
-      throw new CliError("Invalid PR status role.", 65);
-    }
-  }
+  const context = resolveStatusContext(
+    loadGateContract(),
+    repository,
+    branch,
+    configuredRole(),
+    process.env.PR_STATUS_CONTEXT ?? ""
+  );
   if (!/^[0-9a-f]{40}$/.test(sha)) {
     throw new CliError("::error::Invalid commit SHA.", 64);
   }

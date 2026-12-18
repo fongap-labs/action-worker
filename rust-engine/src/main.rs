@@ -2304,7 +2304,6 @@ fn wait_ci_evidence_command(args: &[String]) -> PolicyResult<()> {
         &authority,
         &contract,
         &branch_policy,
-        &ci,
         repository,
         head_sha,
         &control_repository,
@@ -2421,7 +2420,9 @@ fn dispatch_central_ci_command(args: &[String]) -> PolicyResult<()> {
     let (_, grants) = repository_grants()?;
     let policy_text = read_to_string(&inputs.policy_path)
         .map_err(|_| PolicyError::new("Central CI execution policy is unavailable.", 65))?;
-    let policy: Value = serde_json::from_str(&policy_text)
+    // The execution policy still validates here; branch-specific gate names come
+    // from the gate contract, never from a default-branch override.
+    serde_json::from_str::<Value>(&policy_text)
         .map_err(|_| PolicyError::new("Central CI execution policy is invalid.", 65))?;
     let contract_value = read_policy_file(
         "policies/gate-contract.json",
@@ -2453,7 +2454,6 @@ fn dispatch_central_ci_command(args: &[String]) -> PolicyResult<()> {
         &routing,
         &status_client,
         &dispatch_client,
-        &policy,
         &contract,
         &branch_policy,
         &grants,

@@ -29,16 +29,17 @@ export async function decideCiFailureRetry(
   controlRepository: string,
   targetRepository: string,
   targetSha: string,
+  context: string,
   nowMs = Date.now()
 ): Promise<CiFailureRetryDecision> {
-  const latest = latestCiStatus(response, "CI Evidence");
+  const latest = latestCiStatus(response, context);
   if (
     !latest ||
     getJsonString(latest, "state") !== "failure" ||
     !hasValidStatusAttestation(latest, {
       repository: targetRepository,
       sha: targetSha,
-      context: "CI Evidence",
+      context,
     })
   ) {
     return "stop";
@@ -51,7 +52,7 @@ export async function decideCiFailureRetry(
     `repos/${targetRepository}/commits/${targetSha}/statuses?per_page=100&page=1`
   );
   if (!Array.isArray(history) || history.length >= 100) return "stop";
-  const latestHistorical = latestCiStatus({ statuses: history }, "CI Evidence");
+  const latestHistorical = latestCiStatus({ statuses: history }, context);
   if (
     !latestHistorical ||
     ["description", "target_url", "created_at", "state"].some(
@@ -65,12 +66,12 @@ export async function decideCiFailureRetry(
     .filter(isJsonRecord)
     .filter(
       (status) =>
-        getJsonString(status, "context") === "CI Evidence" &&
+        getJsonString(status, "context") === context &&
         getJsonString(status, "state") === "failure" &&
         hasValidStatusAttestation(status, {
           repository: targetRepository,
           sha: targetSha,
-          context: "CI Evidence",
+          context,
         })
     )
     .sort((left, right) =>
@@ -118,8 +119,8 @@ export async function hasActiveCiEvidenceReservation(
   controlRepository: string,
   targetRepository: string,
   targetSha: string,
-  nowMs = Date.now(),
-  context = "CI Evidence"
+  context: string,
+  nowMs = Date.now()
 ): Promise<boolean> {
   const latest = latestCiStatus(response, context);
   if (
@@ -163,7 +164,7 @@ export async function hasStaleCiEvidenceFailure(
   targetRepository: string,
   targetSha: string,
   currentControlHeadSha: string,
-  context = "CI Evidence"
+  context: string
 ): Promise<boolean> {
   const latest = latestCiStatus(response, context);
   if (
@@ -221,7 +222,7 @@ export async function hasUnresolvedCiEvidenceFailure(
   targetRepository: string,
   targetSha: string,
   currentControlHeadSha: string,
-  context = "CI Evidence"
+  context: string
 ): Promise<boolean> {
   const latest = latestCiStatus(response, context);
   if (

@@ -5,19 +5,19 @@ import {
   type JsonRecord,
   isJsonRecord,
 } from "./github-api.ts";
+import { loadGateContract } from "./governance-gate-contract.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 const missingResource = Symbol("prefetched-missing-resource");
 const supportedStates = new Set(["pending", "success", "failure", "error"]);
-const gateStatusContexts = new Set([
-  "PR Governance",
-  "CI Evidence",
-  "validate-merge",
-  "Next PR Governance",
-  "Next CI Evidence",
-  "validate-merge-next",
-]);
+
+/** Any context the gate contract declares for any governed branch. */
+function isGateStatusContext(context: string): boolean {
+  return Object.values(loadGateContract().branch_status_contexts).some((branches) =>
+    Object.values(branches).some((contexts) => Object.values(contexts).includes(context))
+  );
+}
 const restMergeableState: Record<string, string> = {
   BEHIND: "behind",
   BLOCKED: "blocked",
@@ -479,7 +479,7 @@ export async function prefetchOpenPullRequests(
         if (
           commitOid === headSha &&
           !truncated &&
-          mappedStatuses.some((item) => gateStatusContexts.has(getJsonString(item, "context")))
+          mappedStatuses.some((item) => isGateStatusContext(getJsonString(item, "context")))
         ) {
           overrides.set(`repos/${repository}/commits/${headSha}/status`, {
             state: combinedState(mappedStatuses),
