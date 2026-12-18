@@ -193,21 +193,6 @@ export function trustedCiStatus(
     )[0];
 }
 
-export function hasTrustedSuccessfulCiEvidence(
-  response: unknown,
-  context: string,
-  controlRepository: string,
-  targetRepository: string,
-  targetSha: string
-): boolean {
-  const status = trustedCiStatus(response, context, controlRepository);
-  return (
-    getJsonString(status, "state") === "success" &&
-    !isHistoricalCiRevalidation(originalStatusDescription(status)) &&
-    hasValidStatusAttestation(status, { repository: targetRepository, sha: targetSha, context })
-  );
-}
-
 function sleep(delayMs: number): Promise<void> {
   return delayMs > 0 ? new Promise((resolve) => setTimeout(resolve, delayMs)) : Promise.resolve();
 }
