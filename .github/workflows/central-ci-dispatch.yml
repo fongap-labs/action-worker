@@ -1096,7 +1096,7 @@ jobs:
               count="${BASH_REMATCH[3]}"
               description="Windows regression failed cases ${numbers//./,} ($count failures)"
             fi
-            if node scripts/ci-required-jobs.ts "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then
+            if "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" ci-required-jobs "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then
               state=success
               if [[ "$FULL_CI_REQUIRED" == "true" ]]; then
                 description="Central CI passed"

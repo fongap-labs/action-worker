@@ -118,7 +118,16 @@ test("an unsharded project keeps the exact target argument through the trusted C
 
 test("finalization waits for every Linux shard", () => {
   assert.match(workflow, /LINUX_RESULT: \$\{\{ needs\.linux\.result \}\}/);
-  assert.match(workflow, /if node scripts\/ci-required-jobs\.ts "\$LINUX_RESULT"/);
+  const finalize = workflow.slice(
+    workflow.indexOf("  finalize:"),
+    workflow.indexOf("  prepare-failure:")
+  );
+  assert.match(finalize, /HAS_WINDOWS: \$\{\{ needs\.prepare\.outputs\.has_windows \}\}/);
+  assert.match(
+    finalize,
+    /aw-engine" ci-required-jobs "\$LINUX_RESULT" "\$SECURITY_RESULT" "\$WINDOWS_RESULT" "\$HAS_WINDOWS" "\$FULL_CI_REQUIRED"/
+  );
+  assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.prepare.outputs.full_ci_required }}"));
 });
 
 test("both platform sandboxes receive the validated target branch", () => {
