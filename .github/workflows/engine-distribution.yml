@@ -203,12 +203,18 @@ jobs:
               exit 65
             fi
           fi
-          gh release create "$tag" --draft --prerelease --target "$BUILD_COMMIT" \
-            --title "Engine $FINGERPRINT" \
-            --notes "Fingerprint-addressed engine distribution for $BUILD_COMMIT."
-          release_id="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" \
-            | jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag and .draft == true) | .id')"
-          [[ "$release_id" =~ ^[0-9]+$ ]] || {
+          # Create the draft through the API and keep its ID from the response:
+          # a draft is not addressable by tag and the list endpoint can lag the
+          # write, so no second lookup is allowed to decide this run.
+          created="$(gh api --method POST "repos/$REPOSITORY/releases" \
+            -f tag_name="$tag" \
+            -f target_commitish="$BUILD_COMMIT" \
+            -F draft=true \
+            -F prerelease=true \
+            -f name="Engine $FINGERPRINT" \
+            -f body="Fingerprint-addressed engine distribution for $BUILD_COMMIT.")"
+          release_id="$(jq -r '.id' <<< "$created")"
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]] || {
             echo "::error::Cannot resolve the draft engine release for $tag." >&2
             exit 65
           }

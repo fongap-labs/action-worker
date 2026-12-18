@@ -10,7 +10,11 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
   assert.doesNotMatch(workflow, /tag="engine-\$GITHUB_SHA"/);
   assert.doesNotMatch(workflow, /releases\/latest/);
   assert.doesNotMatch(workflow, /--clobber/);
-  assert.match(workflow, /gh release create "\$tag" --draft --prerelease --target "\$BUILD_COMMIT"/);
+  // The draft is created through the API so its ID comes from the response;
+  // a second lookup is unnecessary and can miss a just-created release.
+  assert.match(workflow, /--method POST "repos\/\$REPOSITORY\/releases"/);
+  assert.match(workflow, /release_id="\$\(jq -r '\.id' <<< "\$created"\)"/);
+  assert.doesNotMatch(workflow, /gh release create/);
   // Draft releases are not addressable by tag, so assets are uploaded,
   // verified and published by release ID instead.
   assert.match(workflow, /releases\/\$release_id\/assets\?name=/);
