@@ -185,8 +185,8 @@ export async function hasVerifiedMainWriteGuard(
  * "pending" write can hide an earlier successful governance attestation. Read the bounded
  * status history instead; every candidate is still verified before it can count.
  */
-async function commitStatusHistory(
-  reader: GithubReader,
+export async function commitStatusHistory(
+  reader: Pick<GithubReader, "get">,
   repository: string,
   sha: string
 ): Promise<{ statuses: JsonRecord[] }> {
@@ -250,8 +250,8 @@ async function requireCentralPrEvidence(
   }
 }
 
-async function hasVerifiedMergeQueueMainWrite(
-  reader: GithubReader,
+export async function hasVerifiedMergeQueueMainWrite(
+  reader: Pick<GithubReader, "get">,
   repository: string,
   targetBranch: string,
   mainSha: string,
@@ -311,9 +311,9 @@ async function hasVerifiedMergeQueueMainWrite(
   ) {
     return false;
   }
-  return originalStatusDescription(gate).startsWith(
-    `title-sha256=${prTitleFingerprint(title)} `
-  );
+  // The queue publisher may sign just the digest, with no display suffix.
+  return originalStatusDescription(gate).split(" ", 1)[0] ===
+    `title-sha256=${prTitleFingerprint(title)}`;
 }
 
 // A merged PR head can carry more than one validate-merge run: the push-triggered
