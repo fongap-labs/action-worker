@@ -256,14 +256,19 @@ fn resolve_ci_range(root: &str) -> Result<(String, String), String> {
     }
     if event == "push" {
         let before = env("PUSH_BEFORE_SHA");
-        return Ok((
-            if before == "0".repeat(40) {
-                root_commit(&sha, root)?
-            } else {
-                before
-            },
-            sha,
-        ));
+        // A rewritten branch can expose a push base that is no longer present or
+        // no longer an ancestor of the head. Diffing against it would fail the
+        // change set (or report unrelated reversions), so validate the whole tree
+        // from the root commit instead, matching the new-branch case below.
+        let usable = is_full_sha(&before)
+            && before != "0".repeat(40)
+            && git_text(
+                root,
+                &["rev-parse", "--verify", "--quiet", &format!("{before}^{{commit}}")],
+            )
+            .is_ok()
+            && git_text(root, &["merge-base", "--is-ancestor", &before, &sha]).is_ok();
+        return Ok((if usable { before } else { root_commit(&sha, root)? }, sha));
     }
     let base = match git_text(root, &["rev-parse", &format!("{sha}^")]) {
         Ok(value) => value,
