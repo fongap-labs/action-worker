@@ -14,9 +14,8 @@ concurrency:
 jobs:
   verify-private-branch:
     name: Private branch source verification
-    uses: fongap-labs/action-worker/.github/workflows/private-ref-ci.yml@addc2de907178f607d924ccbcd35c2d42443e1f9
+    uses: fongap-labs/action-worker/.github/workflows/private-ref-ci.yml@main
     with:
       branch_name: ${{ github.ref_name }}
       ref_sha: ${{ github.sha }}
       before_sha: ${{ github.event.before }}
-      action_worker_sha: addc2de907178f607d924ccbcd35c2d42443e1f9

@@ -21,7 +21,6 @@ on:
       - scripts/status-attestation.ts
       - .github/actions/mint-app-token/action.yml
       - policies/review-models.json
-      - policies/engine-distribution.json
       - .github/actions/fetch-engine/action.yml
       - .github/workflows/apply-repository-settings.yml
   schedule:
@@ -64,6 +63,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Audit Beta deployment readiness
         env:
@@ -96,6 +98,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Validate Audit-Code endpoint access
         env:
@@ -132,6 +137,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Apply AI Review model with verified gateway access
         env:
@@ -158,6 +166,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve central runtime versions
         id: runtime

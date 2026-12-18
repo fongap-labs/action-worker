@@ -77,8 +77,8 @@ test("private managed branch Linux and Windows run pinned source code on caller 
     const checkout = steps.find((s) => s.name === "Checkout exact private branch commit");
     const pack = steps.find((s) => s.name === "Checkout pinned public test pack");
     assert.equal(checkout?.with?.ref, "${{ inputs.ref_sha }}");
-    assert.equal(pack?.with?.ref, "${{ inputs.action_worker_sha }}");
-    assert.equal(pack?.with?.repository, "fongap-labs/action-worker");
+    assert.equal(pack?.with?.ref, "${{ needs.prepare.outputs.central_sha }}");
+    assert.equal(pack?.with?.repository, "${{ job.workflow_repository }}");
     assert.equal(checkout?.with?.["persist-credentials"], false);
     assert.equal(pack?.with?.["persist-credentials"], false);
     assert.match(JSON.stringify(steps), /\.github\/scripts\/central-ci\.(?:sh|ps1)/);
@@ -110,8 +110,8 @@ test("private managed branch security and complete result remain fail-closed", a
   assert.match(securityInvocation, /validate-security/);
   assert.match(JSON.stringify(security.steps), /dependency-lock-integrity/);
   const tools = security.steps.find((s) => s.name === "Checkout pinned public security tools");
-  assert.equal(tools?.with?.repository, "fongap-labs/action-worker");
-  assert.equal(tools?.with?.ref, "${{ inputs.action_worker_sha }}");
+  assert.equal(tools?.with?.repository, "${{ job.workflow_repository }}");
+  assert.equal(tools?.with?.ref, "${{ needs.prepare.outputs.central_sha }}");
   assert.equal(tools?.with?.["persist-credentials"], false);
   assert.match(securityInvocation, /aw\/policies\/security\.json/);
   assert.doesNotMatch(source, /cargo build|rust-toolchain@/);

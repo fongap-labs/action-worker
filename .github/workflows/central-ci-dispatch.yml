@@ -106,6 +106,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve governed branches
         id: branch_policy
@@ -787,6 +790,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Fast source syntax screen
         env:
@@ -944,6 +950,9 @@ jobs:
       - name: Fetch trusted engine
         if: always() && (needs.prepare.outputs.target_branch == needs.prepare.outputs.default_branch || needs.prepare.outputs.merge_group_ref != '' || needs.prepare.outputs.pr_number != '0')
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Classify failed CI evidence
         if: >-
@@ -1257,6 +1266,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve central runtime versions
         id: runtime

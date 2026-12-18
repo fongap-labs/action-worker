@@ -37,8 +37,8 @@ export function renderBuildManifest(value: RustBuildManifest): string {
   ].join("\n");
 }
 
-function run(command: string, args: readonly string[]): string {
-  const result = spawnSync(command, [...args], { encoding: "utf8" });
+function run(command: string, args: readonly string[], cwd?: string): string {
+  const result = spawnSync(command, [...args], { encoding: "utf8", cwd });
   if (result.error || result.status !== 0) {
     throw new CliError(
       `${command} failed: ${(result.stderr ?? result.error?.message ?? "").trim()}`,
@@ -65,9 +65,10 @@ function main(): void {
     throw new CliError("Rust package identity is invalid.", 65);
   }
 
-  const buildArgs = ["build", "--release", "--manifest-path", CARGO_PATH];
+  const buildArgs = ["build", "--locked", "--release"];
   if (target) buildArgs.push("--target", target);
-  run("cargo", buildArgs);
+  // Run inside rust-engine so rustup selects the pinned rust-toolchain.toml.
+  run("cargo", buildArgs, "rust-engine");
 
   const sourceSha = run("git", ["rev-parse", "HEAD"]);
   if (!/^[0-9a-f]{40}$/.test(sourceSha)) {

@@ -1,30 +1,16 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  assertContractBinding,
-  assertDistributionAssets,
-  assertDistributionSource,
+  assertBuildCommitTree,
+  assertManifestAssets,
   assertPolicyCompatibility,
+  assertReleaseIdentity,
   branchPolicy,
-  contractDigest,
-  engineTarget,
   expectedBranchPolicyOutput,
-  loadDistributionPolicy,
   parseEngineOutput,
-  REQUIRED_ENGINE_TARGETS,
 } from "../scripts/verify-engine-contract.ts";
-import { parseDistributionPolicy } from "../scripts/fetch-engine-artifact.ts";
-
-test("engine distribution publishes only verified source-addressed public binaries", () => {
-  const workflow = readFileSync(".github/workflows/engine-distribution.yml", "utf8");
-  assert.match(workflow, /branches: \[main\]/);
-  assert.match(workflow, /needs: rust-engine-binaries/);
-  assert.match(workflow, /sha256sum --check --status/);
-  assert.match(workflow, /actual.*==.*GITHUB_SHA/);
-  assert.match(workflow, /tag="engine-\$GITHUB_SHA"/);
-  assert.doesNotMatch(workflow, /release (?:upload|delete)|--clobber/);
-});
+import { engineTarget } from "../scripts/fetch-engine-artifact.ts";
+import { parseEngineManifest, type EngineManifest } from "../scripts/engine-manifest.ts";
 
 const repository = "fongap-labs/example";
 const rulesets = {
@@ -234,89 +220,93 @@ test("compatibility requires every declared branch record and context", () => {
   assert.throws(() => assertPolicyCompatibility(unmanaged, expected), /does not manage/);
 });
 
-test("distribution source binds the run to the pinned SHA and workflow", () => {
-  const policy = parseDistributionPolicy({
+const fingerprint = "a".repeat(64);
+const buildCommit = "b".repeat(40);
+const sourceTree = "c".repeat(40);
+
+function manifest(target = "x86_64-unknown-linux-gnu"): EngineManifest {
+  return parseEngineManifest({
     schema_version: 1,
     name: "aw-engine",
     version: "0.1.0",
-    distribution_run_id: 1,
+    fingerprint,
     source_repository: "fongap-labs/action-worker",
-    source_workflow: "packaging-native-integration.yml",
-    source_sha: "a".repeat(40),
-    contract_schema_version: 1,
-    contract_sha256: "b".repeat(64),
-    binary_sha256: Object.fromEntries(REQUIRED_ENGINE_TARGETS.map((target) => [target, "b".repeat(64)])),
+    source_tree: sourceTree,
+    build_workflow: "engine-distribution.yml",
+    build_commit: buildCommit,
+    toolchain: "1.100.1",
+    target,
+    binary: target === "x86_64-pc-windows-msvc" ? "aw-engine.exe" : "aw-engine",
+    sha256: "d".repeat(64),
+    bytes: 1234,
+    contract_schema_version: 2,
   });
-  const run = {
-    head_sha: policy.source_sha,
-    path: ".github/workflows/packaging-native-integration.yml",
-    repository: { full_name: policy.source_repository },
-    status: "completed",
-    conclusion: "success",
-  };
-  assert.doesNotThrow(() => assertDistributionSource(run, policy));
-  assert.throws(() => assertDistributionSource({ ...run, head_sha: "b".repeat(40) }, policy), /source SHA/);
-  assert.throws(() => assertDistributionSource({ ...run, path: ".github/workflows/other.yml" }, policy), /source workflow/);
-  assert.throws(() => assertDistributionSource({ ...run, repository: { full_name: "other/repo" } }, policy), /source repository/);
-  assert.throws(() => assertDistributionSource({ ...run, status: "in_progress" }, policy), /successfully/);
-  assert.throws(() => assertDistributionSource({ ...run, conclusion: "failure" }, policy), /successfully/);
-});
+}
 
-test("checked-in engine distribution binds only its declared gate contract", () => {
-  const policy = loadDistributionPolicy();
-  const contract: unknown = JSON.parse(
-    readFileSync(new URL("../policies/gate-contract.json", import.meta.url), "utf8")
-  );
-  // The pin is immutable: it records the contract version and digest of the engine release.
-  assert.ok(Number.isSafeInteger(policy.contract_schema_version));
-  assert.match(policy.contract_sha256, /^[0-9a-f]{64}$/);
-  if (
-    (contract as { schema_version?: unknown }).schema_version === policy.contract_schema_version &&
-    contractDigest(contract) === policy.contract_sha256
-  ) {
-    assert.doesNotThrow(() => assertContractBinding(policy, contract));
-  } else {
-    // A newer checked-in contract is never silently accepted by an older distribution pin.
-    assert.throws(() => assertContractBinding(policy, contract), /does not bind/);
-  }
-});
-
-test("distribution binds the gate contract version and canonical digest", () => {
-  const contract = {
-    schema_version: 1,
-    branch_status_contexts: { stable: { ci_evidence: "CI Evidence" } },
-  };
-  const policy = parseDistributionPolicy({
-    schema_version: 1,
-    name: "aw-engine",
-    version: "0.1.0",
-    distribution_run_id: 1,
-    source_repository: "fongap-labs/action-worker",
-    source_workflow: "packaging-native-integration.yml",
-    source_sha: "a".repeat(40),
-    contract_schema_version: 1,
-    contract_sha256: contractDigest(contract),
-    binary_sha256: Object.fromEntries(REQUIRED_ENGINE_TARGETS.map((target) => [target, "b".repeat(64)])),
-  });
-  assert.doesNotThrow(() => assertContractBinding(policy, contract));
-  assert.throws(() => assertContractBinding(policy, { ...contract, schema_version: 2 }), /does not bind/);
+test("the engine release is identified by its fingerprint and is never latest", () => {
+  const release = { tag_name: `engine-${fingerprint}`, prerelease: true, draft: false };
+  const tag = { object: { sha: buildCommit, type: "commit" } };
+  assert.equal(assertReleaseIdentity(release, tag, fingerprint), buildCommit);
   assert.throws(
-    () => assertContractBinding(policy, { ...contract, branch_status_contexts: {} }),
-    /does not bind/
+    () => assertReleaseIdentity({ ...release, tag_name: "latest" }, tag, fingerprint),
+    /prerelease/
+  );
+  assert.throws(
+    () => assertReleaseIdentity({ ...release, prerelease: false }, tag, fingerprint),
+    /prerelease/
+  );
+  assert.throws(
+    () => assertReleaseIdentity({ ...release, draft: true }, tag, fingerprint),
+    /prerelease/
+  );
+  assert.throws(
+    () => assertReleaseIdentity(release, { object: { sha: "main" } }, fingerprint),
+    /commit/
   );
 });
 
-test("distribution release must contain every pinned binary digest", () => {
-  const policy = loadDistributionPolicy();
-  const assets = REQUIRED_ENGINE_TARGETS.map((target) => ({
-    name: policy.name + "-" + target + (target.includes("windows") ? ".exe" : ""),
-    digest: "sha256:" + policy.binary_sha256[target],
-  }));
-  const release = { tag_name: "engine-" + policy.source_sha, assets };
-  assert.doesNotThrow(() => assertDistributionAssets(release, policy));
-  assert.throws(() => assertDistributionAssets({ ...release, assets: assets.slice(1) }, policy), /pinned digest/);
-  assert.throws(() => assertDistributionAssets({ ...release, tag_name: "other" }, policy), /malformed/);
-  assert.throws(() => assertDistributionAssets({
-    ...release, assets: [...assets, assets[0]],
-  }, policy), /pinned digest/);
+test("published assets must match their manifests exactly", () => {
+  const linux = manifest();
+  const windows = manifest("x86_64-pc-windows-msvc");
+  const assets = [linux, windows].flatMap((item) => [
+    { name: item.binary, digest: `sha256:${item.sha256}`, size: item.bytes },
+    { name: `manifest-${item.target}.json`, digest: `sha256:${"e".repeat(64)}`, size: 300 },
+  ]);
+  const release = { tag_name: `engine-${fingerprint}`, assets };
+  assert.doesNotThrow(() => assertManifestAssets(release, [linux, windows]));
+  assert.throws(
+    () => assertManifestAssets({ ...release, assets: assets.slice(1) }, [linux, windows]),
+    /does not match/
+  );
+  assert.throws(
+    () =>
+      assertManifestAssets(
+        {
+          ...release,
+          assets: assets.map((asset) =>
+            asset.name === linux.binary ? { ...asset, digest: `sha256:${"f".repeat(64)}` } : asset
+          ),
+        },
+        [linux, windows]
+      ),
+    /does not match/
+  );
+  assert.throws(
+    () =>
+      assertManifestAssets(
+        { ...release, assets: [...assets, assets[0]] },
+        [linux, windows]
+      ),
+    /does not match/
+  );
+  assert.throws(() => assertManifestAssets(release, []), /missing/);
+});
+
+test("the tag commit must contain the fingerprinted source tree", () => {
+  assert.doesNotThrow(() => assertBuildCommitTree(buildCommit, sourceTree, sourceTree));
+  assert.throws(
+    () => assertBuildCommitTree(buildCommit, "e".repeat(40), sourceTree),
+    /fingerprinted source tree/
+  );
+  assert.throws(() => assertBuildCommitTree("main", sourceTree, sourceTree), /invalid/);
 });
