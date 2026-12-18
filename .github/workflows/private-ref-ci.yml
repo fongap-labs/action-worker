@@ -15,8 +15,10 @@ on:
         required: true
         type: string
       action_worker_sha:
-        required: true
+        description: Deprecated; the central workflow SHA resolved by GitHub is authoritative.
+        required: false
         type: string
+        default: ""
 
 permissions:
   contents: read
@@ -27,11 +29,33 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      central_sha: ${{ steps.central.outputs.sha }}
       should_run: ${{ steps.role.outputs.should_run }}
       linux_shards: ${{ steps.plan.outputs.linux_shards }}
       has_windows: ${{ steps.plan.outputs.has_windows }}
       is_docs_only: ${{ steps.plan.outputs.is_docs_only }}
     steps:
+      - name: Resolve central workflow identity
+        id: central
+        shell: bash
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          LEGACY_SHA: ${{ inputs.action_worker_sha }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$WORKFLOW_REPOSITORY" == "fongap-labs/action-worker" ]] || {
+            echo "::error::Central workflow is not the governance repository." >&2
+            exit 77
+          }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Central workflow commit SHA is unavailable." >&2
+            exit 65
+          }
+          if [[ -n "$LEGACY_SHA" ]]; then
+            echo "::notice::action_worker_sha is deprecated and ignored; the resolved central workflow SHA is authoritative."
+          fi
+          echo "sha=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
       - name: Reject non-private or unpinned branch events
         id: identity
         shell: bash
@@ -47,7 +71,7 @@ jobs:
           EVENT_AFTER: ${{ github.event.after }}
           BASE_SHA: ${{ inputs.before_sha }}
           EVENT_BEFORE: ${{ github.event.before }}
-          AW_SHA: ${{ inputs.action_worker_sha }}
+          AW_SHA: ${{ steps.central.outputs.sha }}
         run: |
           set -Eeuo pipefail
           [[ "$EVENT" == "push" && "$IS_PRIVATE" == "true" && "$REF" == "refs/heads/$BRANCH_NAME" && "$BRANCH_NAME" == "$EVENT_BRANCH_NAME" ]] || exit 77
@@ -66,8 +90,8 @@ jobs:
       - name: Checkout pinned public Action Worker
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: fongap-labs/action-worker
-          ref: ${{ inputs.action_worker_sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ steps.central.outputs.sha }}
           path: aw
           persist-credentials: false
       - name: Resolve central runtime versions
@@ -81,6 +105,8 @@ jobs:
       - name: Install verified governance engine
         uses: ./aw/.github/actions/fetch-engine
         with:
+          source_repository: ${{ job.workflow_repository }}
+          source_sha: ${{ steps.central.outputs.sha }}
           output: aw/rust-engine/target/debug/aw-engine
       - name: Validate governed branch
         id: role
@@ -105,7 +131,7 @@ jobs:
         env:
           HEAD_SHA: ${{ inputs.ref_sha }}
           BASE_SHA: ${{ inputs.before_sha }}
-          AW_SHA: ${{ inputs.action_worker_sha }}
+          AW_SHA: ${{ steps.central.outputs.sha }}
         run: |
           set -Eeuo pipefail
           test "$(git -C control rev-parse HEAD)" = "$HEAD_SHA"
@@ -127,8 +153,8 @@ jobs:
         if: failure()
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: fongap-labs/action-worker
-          ref: ${{ inputs.action_worker_sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ steps.central.outputs.sha }}
           path: aw-evidence
           persist-credentials: false
       - name: Collect CI failure evidence
@@ -140,7 +166,7 @@ jobs:
           CI_FAILED_STEP: ${{ steps.identity.outcome == 'failure' && 'Reject non-private or unpinned branch events' || steps.plan.outcome == 'failure' && 'Resolve protected private CI plan' || 'prepare' }}
           PR_NUMBER: '0'
           JOB_ID: ${{ job.check_run_id }}
-          AW_SHA: ${{ inputs.action_worker_sha }}
+          AW_SHA: ${{ steps.central.outputs.sha }}
           CI_WORKFLOW_PATH: .github/workflows/private-ref-ci.yml
           AW_NODE_VERSION: ${{ steps.runtime.outputs.node }}
           AW_RUST_VERSION: '1.100.1'
@@ -175,8 +201,8 @@ jobs:
       - name: Checkout pinned public test pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: fongap-labs/action-worker
-          ref: ${{ inputs.action_worker_sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ needs.prepare.outputs.central_sha }}
           path: aw
           persist-credentials: false
       - name: Resolve central runtime versions
@@ -194,6 +220,8 @@ jobs:
       - name: Install verified governance engine
         uses: ./aw/.github/actions/fetch-engine
         with:
+          source_repository: ${{ job.workflow_repository }}
+          source_sha: ${{ needs.prepare.outputs.central_sha }}
           output: aw/rust-engine/target/debug/aw-engine
 
       - name: Run private branch Linux CI
@@ -238,8 +266,8 @@ jobs:
       - name: Checkout pinned public security tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: fongap-labs/action-worker
-          ref: ${{ inputs.action_worker_sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ needs.prepare.outputs.central_sha }}
           path: aw
           persist-credentials: false
       - name: Resolve central runtime versions
@@ -253,12 +281,14 @@ jobs:
       - name: Install verified governance engine
         uses: ./aw/.github/actions/fetch-engine
         with:
+          source_repository: ${{ job.workflow_repository }}
+          source_sha: ${{ needs.prepare.outputs.central_sha }}
           output: aw/rust-engine/target/debug/aw-engine
       - name: Verify security input SHA
         shell: bash
         env:
           HEAD_SHA: ${{ inputs.ref_sha }}
-          AW_SHA: ${{ inputs.action_worker_sha }}
+          AW_SHA: ${{ needs.prepare.outputs.central_sha }}
         run: |
           set -Eeuo pipefail
           test "$(git -C target rev-parse HEAD)" = "$HEAD_SHA"
@@ -291,8 +321,8 @@ jobs:
       - name: Checkout pinned public test pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: fongap-labs/action-worker
-          ref: ${{ inputs.action_worker_sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ needs.prepare.outputs.central_sha }}
           path: aw
           persist-credentials: false
       - name: Resolve central runtime versions

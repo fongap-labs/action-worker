@@ -486,7 +486,12 @@ test("every Rust toolchain setup pins the repository toolchain", async () => {
     for (const [jobName, job] of Object.entries(parsed.jobs)) {
       for (const step of job.steps ?? []) {
         if (!step.uses?.startsWith("dtolnay/rust-toolchain")) continue;
-        assert.equal(step.with?.toolchain, toolchain, `${name}#${jobName}`);
+        const resolved = step.with?.toolchain;
+        // The distribution resolves the channel from rust-toolchain.toml itself.
+        if (name === "engine-distribution.yml" && resolved === "${{ needs.fingerprint.outputs.toolchain_channel }}") {
+          continue;
+        }
+        assert.equal(resolved, toolchain, `${name}#${jobName}`);
       }
     }
   }

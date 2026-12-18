@@ -41,6 +41,9 @@ jobs:
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Detect candidate engine changes
         id: engine_changes
@@ -243,6 +246,9 @@ jobs:
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve central runtime versions
         id: runtime
@@ -307,6 +313,9 @@ jobs:
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve central runtime versions
         id: runtime
@@ -399,6 +408,9 @@ jobs:
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve central runtime versions
         id: runtime
@@ -467,6 +479,9 @@ jobs:
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve central runtime versions
         id: runtime
@@ -513,6 +528,9 @@ jobs:
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Detect central CI contract changes
         id: ci_manifest_delta
@@ -655,6 +673,9 @@ jobs:
         if: failure()
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve central runtime versions
         if: failure()

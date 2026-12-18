@@ -80,6 +80,9 @@ jobs:
       - name: Fetch trusted engine
         if: steps.pr_scope.outputs.scan != 'false'
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Mint PR status write token
         if: steps.pr_scope.outputs.scan != 'false'

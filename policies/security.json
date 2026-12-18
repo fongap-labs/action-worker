@@ -167,6 +167,14 @@
     {
       "path": ".github/workflows/private-ref-ci.yml",
       "sha256": "525ed09f665b93644de1a19cee498a1a80bb18882f70aaadfa6dc59fa5702ff9"
+    },
+    {
+      "path": ".github/workflows/private-source-ci.yml",
+      "sha256": "62976f3044fa7e0e9aaaee0c0fe24b6dbd43d04c3dfeb7ff0770af4a442ddf70"
+    },
+    {
+      "path": ".github/workflows/private-ref-ci.yml",
+      "sha256": "db585983c18eae89b3185294d250583b0c4aa12479b59cc4cca30850883ed2b7"
     }
   ],
   "privacy_patterns": [
