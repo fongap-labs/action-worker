@@ -9,7 +9,7 @@ import {acquireRunnerLease,provisionRunner,releaseRunnerLease,renewRunnerLease} 
 import {getSession} from '#target/src/admin.ts';
 import {now} from '#target/src/util.ts';
 import {totpAt} from '#target/src/totp.ts';
-import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
+import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.ts';
 const migration=filename=>join(process.env.CENTRAL_TEST_TARGET_ROOT,'migrations',filename);
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 

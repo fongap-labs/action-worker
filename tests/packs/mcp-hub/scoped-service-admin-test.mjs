@@ -6,7 +6,7 @@ import {webcrypto} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import worker from '#target/src/index.ts';
 import {moduleForAdminPath} from '#target/src/gateway/registry.ts';
-import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
+import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.ts';
 
 const migration=filename=>join(process.env.CENTRAL_TEST_TARGET_ROOT,'migrations',filename);
 if(!globalThis.crypto)globalThis.crypto=webcrypto;

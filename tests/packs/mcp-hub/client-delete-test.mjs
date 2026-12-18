@@ -9,7 +9,7 @@ import {getSession} from '#target/src/admin.ts';
 import {sha,escapeHtml} from '#target/src/util.ts';
 import {renderClientRow} from '#target/src/admin-render.ts';
 import {getUiCopy} from '#target/src/ui-locale.ts';
-import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
+import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.ts';
 const migration=filename=>join(process.env.CENTRAL_TEST_TARGET_ROOT,'migrations',filename);
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 // Access signing keys are cached per issuer in the Worker. Share a fixture

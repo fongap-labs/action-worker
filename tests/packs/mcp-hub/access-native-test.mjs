@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import worker from '#target/src/index.ts';
 import {accessIdentity,accessIdentityFromWorker} from '#target/src/access.ts';
-import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
+import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.ts';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const origin='https://mcp.135468.xyz';

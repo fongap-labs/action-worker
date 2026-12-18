@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { RuntimeTaskJournal } from '#target/runtime/sqlite-task-journal.mjs';
-import { createAuthorizedTaskProducer, TaskSubmissionError } from '#target/runtime/authorized-task-producer.mjs';
-import { startLoopbackRuntimeTaskService } from '#target/runtime/authenticated-task-service.mjs';
+import { RuntimeTaskJournal } from '#target/runtime/sqlite-task-journal.ts';
+import { createAuthorizedTaskProducer, TaskSubmissionError } from '#target/runtime/authorized-task-producer.ts';
+import { startLoopbackRuntimeTaskService } from '#target/runtime/authenticated-task-service.ts';
 
 const REPO = 'fongap-labs/demo';
 const SOURCE = 'a'.repeat(40);
