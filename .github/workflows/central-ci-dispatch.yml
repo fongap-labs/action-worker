@@ -358,9 +358,11 @@ jobs:
           if [[ "$CI_CONTROL_REF" != "$expected_control_sha" ]]; then
             echo "::notice::CI control revision advanced from $CI_CONTROL_REF to $expected_control_sha before snapshot pinning; using the pinned snapshot."
           fi
-          echo "control_ref=$expected_control_sha" >> "$GITHUB_OUTPUT"
-          echo "base_sha=$merge_base_sha" >> "$GITHUB_OUTPUT"
-          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "control_ref=$expected_control_sha"
+            echo "base_sha=$merge_base_sha"
+            echo "merge_sha=$merge_sha"
+          } >> "$GITHUB_OUTPUT"
           echo "Pinned PR merge snapshot: $merge_sha (base: $merge_base_sha, head: $merge_head_sha)"
 
       - name: Validate requested revision
