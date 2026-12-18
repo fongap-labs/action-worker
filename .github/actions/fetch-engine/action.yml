@@ -20,6 +20,9 @@ outputs:
   fingerprint:
     description: Build fingerprint of the locked engine inputs.
     value: ${{ steps.inputs.outputs.fingerprint }}
+  toolchain:
+    description: Rust toolchain channel pinned by the resolved source tree.
+    value: ${{ steps.inputs.outputs.toolchain_channel }}
 
 runs:
   using: composite
