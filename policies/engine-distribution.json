@@ -2,15 +2,15 @@
   "schema_version": 1,
   "name": "aw-engine",
   "version": "0.1.0",
-  "distribution_run_id": 50007477693,
+  "distribution_run_id": 50254592811,
   "source_repository": "fongap-labs/action-worker",
   "source_workflow": "engine-distribution.yml",
-  "source_sha": "50ba16d9b78119c08c74caec8bea6038aea60e5a",
+  "source_sha": "6629d950dfb4b50ffe1b28c22e4c24aeb19a33e9",
   "contract_schema_version": 2,
   "contract_sha256": "7874dd1adf34ece96d718ec2aaa2be02c8299a02bf0a8373aa47e32f00662ac3",
   "binary_sha256": {
-    "x86_64-unknown-linux-gnu": "7c409324d7825fee252c8c00fbda629213832210f00c255a4cc12ea8a34ce655",
-    "x86_64-pc-windows-msvc": "d7635cd099bc55528e9679e289e750931a9cc29872de9fb44b827cb267c18dd5",
-    "aarch64-apple-darwin": "04cee3aa6847bc865785a8c9070cc63e9b50f00ad66eaca6449ff523c14ef5bf"
+    "x86_64-unknown-linux-gnu": "2f213c44c26ccad45225e169180414bced0390b610f7905cf42cd4f606111831",
+    "x86_64-pc-windows-msvc": "59bfc879d91d76e9fa34d17fba80b4347351243ea1823d7753708ad58385fe73",
+    "aarch64-apple-darwin": "2a8dcae1b9dbacaced44487750b73eed13493afd8de3f9af37c26b748cb1bf60"
   }
 }
