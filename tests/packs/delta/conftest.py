@@ -7,7 +7,9 @@ import os
 import pytest
 
 # Branches whose source tree does not carry the Delta main product layout.
-_BRANCHES_WITHOUT_MAIN_LAYOUT = frozenset({"next"})
+# Since the branch migration of 2026-12-18 the main product layout lives on
+# `custom` (the renamed former `main`); `main` carries the former `next` tree.
+_BRANCHES_WITHOUT_MAIN_LAYOUT = frozenset({"main"})
 
 
 def pytest_configure(config):
