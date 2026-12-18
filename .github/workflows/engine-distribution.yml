@@ -235,8 +235,10 @@ jobs:
               echo "::error::Uploaded engine asset does not match its manifest: $target" >&2
               exit 65
             }
-            grep -Fx "manifest-$target.json $(wc -c < "$manifest" | tr -d ' ')" <<< "$assets" | grep -q . || {
-              echo "::error::Uploaded engine manifest is missing: $target" >&2
+            manifest_sha="$(sha256sum "$manifest" | cut -d' ' -f1)"
+            manifest_bytes="$(wc -c < "$manifest" | tr -d ' ')"
+            grep -Fx "manifest-$target.json $manifest_bytes sha256:$manifest_sha" <<< "$assets" >/dev/null || {
+              echo "::error::Uploaded engine manifest does not match: $target" >&2
               exit 65
             }
           done

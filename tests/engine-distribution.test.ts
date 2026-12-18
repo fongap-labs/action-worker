@@ -26,6 +26,11 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
   assert.match(workflow, /cargo build --locked --release/);
   assert.match(workflow, /node scripts\/engine-fingerprint\.ts/);
   assert.match(workflow, /node scripts\/write-engine-manifest\.ts/);
+  assert.match(workflow, /sha256sum "\$manifest"/);
+  assert.match(
+    workflow,
+    /grep -Fx "manifest-\$target\.json \$manifest_bytes sha256:\$manifest_sha" <<< "\$assets"/
+  );
 });
 
 test("engine fetch verifies before use and never falls back to an older engine", () => {
