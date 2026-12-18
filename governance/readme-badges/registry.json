@@ -50,27 +50,6 @@
         { "type": "license", "value": "Apache 2.0", "link": "LICENSE" },
         { "type": "platform", "value": "Windows x64", "link": "#快速开始" }
       ]
-    },
-    {
-      "repo": "delta-suite",
-      "visibility": "private",
-      "badges": [
-        { "type": "license", "value": "Apache 2.0", "link": "LICENSE" }
-      ]
-    },
-    {
-      "repo": "app-source",
-      "visibility": "private",
-      "badges": [
-        { "type": "license", "value": "Apache 2.0", "link": "LICENSE" }
-      ]
-    },
-    {
-      "repo": "internal-vault",
-      "visibility": "private",
-      "badges": [
-        { "type": "license", "value": "Apache 2.0", "link": "LICENSE" }
-      ]
     }
   ]
 }

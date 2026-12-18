@@ -14,22 +14,23 @@ test('central config satisfies badge governance rules', () => {
   assert.deepEqual(validate(config), []);
 });
 
-test('org-wide coverage and badge ceiling', () => {
+test('public-repo coverage and unchanged badge counts', () => {
   assert.deepEqual(
     results.map(/** @param {GeneratedRepo} r */ (r) => r.repo).sort(),
-    [
-      'action-worker',
-      'ai-gateway',
-      'app-source',
-      'delta',
-      'delta-suite',
-      'external-vault',
-      'internal-vault',
-      'mcp-hub',
-      'plugins',
-    ],
+    ['action-worker', 'ai-gateway', 'delta', 'external-vault', 'mcp-hub', 'plugins'],
   );
+  /** @type {Record<string, number>} */
+  const currentCounts = {
+    'action-worker': 2,
+    'ai-gateway': 2,
+    'external-vault': 2,
+    plugins: 2,
+    'mcp-hub': 2,
+    delta: 3,
+  };
   for (const result of results) {
+    assert.equal(result.visibility, 'public', `${result.repo} is not in the public-only scope`);
+    assert.equal(result.badges.length, currentCounts[result.repo], `${result.repo} badge count changed`);
     assert.ok(result.badges.length <= config.categories.max_badges, `${result.repo} exceeds badge ceiling`);
   }
 });
