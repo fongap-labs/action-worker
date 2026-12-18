@@ -44,6 +44,7 @@ test("engine fetch verifies before use and never falls back to an older engine",
   assert.match(action, /--cached-dir/);
   assert.match(action, /source_repository/);
   assert.match(action, /source_sha/);
+  assert.match(action, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(action, /latest/);
 });
 

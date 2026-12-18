@@ -261,8 +261,6 @@ jobs:
               echo "::error::Uploaded engine manifest does not match: $target" >&2
               exit 65
             }
-              exit 65
-            }
           done
           release="$(gh api --method PATCH "repos/$REPOSITORY/releases/$release_id" -F draft=false)"
           jq -e '.prerelease == true and .draft == false' <<< "$release" >/dev/null
