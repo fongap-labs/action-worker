@@ -18,6 +18,7 @@ import {
 } from "./github-api.ts";
 import { isAncestor } from "./historical-main-review.ts";
 import { previousMainCommitSha } from "./main-status-reconcile.ts";
+import { defaultBranchCiContext, loadGateContract } from "./governance-gate-contract.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { originalStatusDescription, statusRunAttempt } from "./status-attestation.ts";
 
@@ -47,7 +48,8 @@ export async function canRevalidateMainCi(
   ) {
     return false;
   }
-  const status = latestCiStatus(response, "CI Evidence");
+  const ciContext = defaultBranchCiContext(loadGateContract(), repository, controlRepository);
+  const status = latestCiStatus(response, ciContext);
   const marker = parseCiFailureMarker(originalStatusDescription(status));
   if (getJsonString(status, "state") !== "failure" || !marker || marker.retryable) return false;
   const runId = trustedControlRunId(getJsonString(status, "target_url"), controlRepository);

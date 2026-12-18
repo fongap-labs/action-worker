@@ -15,6 +15,7 @@ import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { commitStatusHistory, hasVerifiedMergeQueueMainWrite } from "./main-write-guard.ts";
 import { CliError } from "./runtime-command.ts";
 import { findDefaultBranch } from "./branch-publication-policy.ts";
+import { defaultBranchGateContexts, loadGateContract } from "./governance-gate-contract.ts";
 import {
   hasValidStatusAttestation,
   latestAttestedStatus,
@@ -35,7 +36,18 @@ export type HistoricalMainReview = {
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const trustedApproval = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
-const gateContexts = ["PR Governance", "CI Evidence", "validate-merge"] as const;
+
+/** The three signed gates of a repository's default branch, read from the contract. */
+function defaultGateContexts(
+  repository: string,
+  controlRepository: string
+): {
+  pr_governance: string;
+  ci_evidence: string;
+  merge_validation: string;
+} {
+  return defaultBranchGateContexts(loadGateContract(), repository, controlRepository);
+}
 
 function requireFact(value: unknown, message: string): asserts value {
   if (!value) throw new CliError(`Historical main review denied: ${message}`, 65);
@@ -115,9 +127,10 @@ export async function verifyCompletedGovernance(
   );
   if (["success", "cancelled"].includes(getJsonString(run, "conclusion"))) {
     // The standard verifier requires a successful publisher job for a cancelled run.
+    const contexts = defaultGateContexts(repository, controlRepository);
     for (const [context, signed] of [
-      ["PR Governance", status],
-      ["validate-merge", validationStatus],
+      [contexts.pr_governance, status],
+      [contexts.merge_validation, validationStatus],
     ] as const) {
       requireFact(
         await hasVerifiedControlStatus(reader, { statuses: [signed] }, context, {
@@ -185,6 +198,7 @@ export async function reconcileHistoricalMainGuards(
   );
   const selected = cases.filter((item) => item.repository === repository);
   requireFact(selected.length <= 20, "historical review batch exceeds the bounded limit");
+  const contexts = defaultGateContexts(repository, controlRepository);
   const toPublish: Array<{ item: HistoricalMainReview; description: string }> = [];
   const seen = new Set<string>();
   for (const item of selected) {
@@ -242,10 +256,10 @@ export async function reconcileHistoricalMainGuards(
       "the exact merged PR and original head must be attributable to this main SHA"
     );
     const mergedGate = latestAttestedStatus(currentStatus, {
-      repository, sha: item.merge_sha, context: "validate-merge",
+      repository, sha: item.merge_sha, context: contexts.merge_validation,
     });
     const mergedCi = latestAttestedStatus(currentStatus, {
-      repository, sha: item.merge_sha, context: "CI Evidence",
+      repository, sha: item.merge_sha, context: contexts.ci_evidence,
     });
     if (originalStatusDescription(mergedCi).startsWith("queue-v1=")) {
       const commit = await reader.get(`repos/${repository}/commits/${item.merge_sha}`);
@@ -268,7 +282,7 @@ export async function reconcileHistoricalMainGuards(
     // Only an exact signed merge gate can identify which PR run landed when
     // a concurrent dispatch wrote its final status after the merge.
     if (getJsonArray(headStatuses, "statuses").some((entry) =>
-      gateContexts.some((context) => context === getJsonString(entry, "context")) &&
+      Object.values(contexts).some((context) => context === getJsonString(entry, "context")) &&
       asTimestamp(getJsonString(entry, "created_at")) > mergeTime
     )) {
       const publisher = getJsonString(mergedGate, "target_url");
@@ -287,7 +301,7 @@ export async function reconcileHistoricalMainGuards(
         // Ignore only a concurrent reservation whose signed attempt finished after merge.
         const context = getJsonString(entry, "context");
         const url = getJsonString(entry, "target_url");
-        if (getJsonString(entry, "state") !== "pending" || context === "CI Evidence" ||
+        if (getJsonString(entry, "state") !== "pending" || context === contexts.ci_evidence ||
             url === publisher) return true;
         const subject = { repository, sha: headSha, context };
         return !hasValidStatusAttestation(entry, subject) || !history.statuses.some((verdict) =>
@@ -300,11 +314,15 @@ export async function reconcileHistoricalMainGuards(
         );
       }) };
       requireFact(
-        getJsonString(latestCiStatus(headStatuses, "validate-merge"), "target_url") === publisher,
+        getJsonString(latestCiStatus(headStatuses, contexts.merge_validation), "target_url") === publisher,
         "the signed merge gate must match the original governance publisher"
       );
     }
-    const gates = gateContexts.map((context) =>
+    const gates = [
+      contexts.pr_governance,
+      contexts.ci_evidence,
+      contexts.merge_validation,
+    ].map((context) =>
       latestAttestedStatus(headStatuses, { repository, sha: headSha, context })
     );
     requireFact(

@@ -15,6 +15,7 @@ import {
 } from "./branch-publication-policy.ts";
 import { hasVerifiedCiEvidence, type JsonReader, latestCiStatus } from "./ci-evidence.ts";
 import { requireStatusToken } from "./control-token.ts";
+import { defaultBranchCiContext, loadGateContract } from "./governance-gate-contract.ts";
 import { latestCronSlot, minuteFloor, parseCronSchedule, slotKey } from "./cron-schedule.ts";
 import { parseDeployPlan } from "./deploy-manifest.ts";
 import { productPolicyKey } from "./deploy-policy-key.ts";
@@ -305,7 +306,8 @@ export async function mainCiVerdict(
   controlRepository: string
 ): Promise<{ passed: boolean; reason: string }> {
   const response = await reader.get(`repos/${repository}/commits/${sha}/status`);
-  const state = getJsonString(latestCiStatus(response, "CI Evidence"), "state") || "missing";
+  const context = defaultBranchCiContext(loadGateContract(), repository, controlRepository);
+  const state = getJsonString(latestCiStatus(response, context), "state") || "missing";
   if (state !== "success") {
     return { passed: false, reason: `main CI is ${state}` };
   }

@@ -4,6 +4,7 @@ import {
   trustedControlRunId,
 } from "./ci-evidence.ts";
 import { decideCiFailureRetry, hasUnresolvedCiEvidenceFailure } from "./ci-failure-budget.ts";
+import { defaultBranchCiContext, loadGateContract } from "./governance-gate-contract.ts";
 import { parseCiFailureMarker } from "./ci-failure-fingerprint.ts";
 import { readJobLog } from "./diagnose-ci-failure.ts";
 import {
@@ -75,6 +76,11 @@ function pendingLeaseActive(fact: StatusFact, nowMs = Date.now()): boolean {
   );
 }
 
+/** The main CI status context this repository's default branch is governed by. */
+function mainCiContext(repository: string, controlRepository: string): string {
+  return defaultBranchCiContext(loadGateContract(), repository, controlRepository);
+}
+
 async function ciState(
   value: unknown,
   reader: GithubGet,
@@ -83,7 +89,8 @@ async function ciState(
   sha: string,
   currentControlHeadSha = ""
 ): Promise<"dispatch" | "in-flight" | "processed"> {
-  const fact = latestStatus(value, "CI Evidence", repository, sha);
+  const context = mainCiContext(repository, controlRepository);
+  const fact = latestStatus(value, context, repository, sha);
   if (!fact) return "dispatch";
   // Main CI is required even when a signed PR gate is allowed to skip PR CI.
   if (fact.state === "success") {
@@ -101,7 +108,8 @@ async function ciState(
         reader,
         controlRepository,
         repository,
-        sha
+        sha,
+        context
       );
       return decision === "retry" ? "dispatch" : decision === "wait" ? "in-flight" : "processed";
     }
@@ -144,7 +152,8 @@ async function ciState(
         controlRepository,
         repository,
         sha,
-        currentControlHeadSha
+        currentControlHeadSha,
+        context
       )
     ) {
       return "processed";
@@ -260,7 +269,7 @@ async function reserveCiStatus(
     token,
     repository,
     headSha,
-    "CI Evidence",
+    mainCiContext(repository, controlRepository),
     "Central CI queued by central intake",
     targetUrl
   );

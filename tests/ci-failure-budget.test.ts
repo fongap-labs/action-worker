@@ -12,6 +12,7 @@ const controlRepository = "fongap-labs/action-worker";
 const sha = "a".repeat(40);
 const controlSha = "b".repeat(40);
 const statusPath = `repos/${repository}/commits/${sha}/status`;
+const context = "CI Evidence";
 
 test("a signed active central run deduplicates another same-SHA dispatch", async () => {
   const response = attestFixtureResponseForPath(statusPath, {
@@ -44,7 +45,8 @@ test("a signed active central run deduplicates another same-SHA dispatch", async
       activeReader,
       controlRepository,
       repository,
-      sha
+      sha,
+      context
     ),
     true
   );
@@ -76,7 +78,7 @@ test("a completed old reservation expires and does not block a fresh dispatch", 
     },
   };
   assert.equal(
-    await hasActiveCiEvidenceReservation(response, reader, controlRepository, repository, sha),
+    await hasActiveCiEvidenceReservation(response, reader, controlRepository, repository, sha, context),
     false
   );
 });
@@ -117,7 +119,8 @@ test("completed CI without a final verdict cannot loop on the same control revis
         controlRepository,
         repository,
         sha,
-        controlSha
+        controlSha,
+        context
       ),
       true,
       conclusion
@@ -129,7 +132,8 @@ test("completed CI without a final verdict cannot loop on the same control revis
         controlRepository,
         repository,
         sha,
-        "c".repeat(40)
+        "c".repeat(40),
+        context
       ),
       false,
       conclusion
@@ -176,7 +180,8 @@ test("only legacy failures permit fresh validation after a control revision chan
       controlRepository,
       repository,
       sha,
-      "c".repeat(40)
+      "c".repeat(40),
+      context
     ),
     true
   );
@@ -187,7 +192,8 @@ test("only legacy failures permit fresh validation after a control revision chan
       controlRepository,
       repository,
       sha,
-      controlSha
+      controlSha,
+      context
     ),
     false
   );
@@ -199,7 +205,8 @@ test("only legacy failures permit fresh validation after a control revision chan
       controlRepository,
       repository,
       sha,
-      "c".repeat(40)
+      "c".repeat(40),
+      context
     ),
     true
   );
@@ -214,7 +221,8 @@ test("only legacy failures permit fresh validation after a control revision chan
         controlRepository,
         repository,
         sha,
-        "c".repeat(40)
+        "c".repeat(40),
+        context
       ),
       false
     );
@@ -259,7 +267,8 @@ test("an intake failure blocks retry only when its Main CI job failed", async ()
       controlRepository,
       repository,
       sha,
-      controlSha
+      controlSha,
+      context
     ),
     true
   );
@@ -270,7 +279,8 @@ test("an intake failure blocks retry only when its Main CI job failed", async ()
       controlRepository,
       repository,
       sha,
-      controlSha
+      controlSha,
+      context
     ),
     false
   );
@@ -301,7 +311,15 @@ test("dev reservations and failed publishers never consume main status at the sa
     },
   };
   assert.equal(
-    await hasActiveCiEvidenceReservation(response, reader, controlRepository, repository, sha, now),
+    await hasActiveCiEvidenceReservation(
+      response,
+      reader,
+      controlRepository,
+      repository,
+      sha,
+      context,
+      now
+    ),
     false
   );
   assert.equal(
@@ -311,8 +329,8 @@ test("dev reservations and failed publishers never consume main status at the sa
       controlRepository,
       repository,
       sha,
-      now,
-      "Dev CI Evidence"
+      "Dev CI Evidence",
+      now
     ),
     true
   );
@@ -323,7 +341,8 @@ test("dev reservations and failed publishers never consume main status at the sa
       controlRepository,
       repository,
       sha,
-      controlSha
+      controlSha,
+      context
     ),
     false
   );
