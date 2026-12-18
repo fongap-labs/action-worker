@@ -182,11 +182,22 @@ jobs:
         run: |
           set -Eeuo pipefail
           tag="engine-$FINGERPRINT"
-          if gh api "repos/$REPOSITORY/releases/tags/$tag" >"$RUNNER_TEMP/existing.json" 2>/dev/null; then
-            draft="$(jq -r '.draft' "$RUNNER_TEMP/existing.json")"
-            if [[ "$draft" == "true" ]]; then
+          # Draft releases are invisible to the by-tag endpoint, so every release
+          # lookup here goes through the paginated list and addresses drafts by ID.
+          release_lines="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" \
+            | jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | [.id, .draft] | @tsv')"
+          if [[ -n "$release_lines" ]]; then
+            [[ "$(wc -l <<< "$release_lines" | tr -d ' ')" == "1" ]] || {
+              echo "::error::Multiple engine releases exist for $tag; inspect them instead of overwriting." >&2
+              exit 65
+            }
+            release_id="$(cut -f1 <<< "$release_lines")"
+            if [[ "$(cut -f2 <<< "$release_lines")" == "true" ]]; then
               # A draft is not a published artifact; recreate it from this verified build.
-              gh release delete "$tag" --yes --cleanup-tag
+              gh api --method DELETE "repos/$REPOSITORY/releases/$release_id" >/dev/null
+              if gh api "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+                gh api --method DELETE "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null
+              fi
             else
               echo "::error::Engine release $tag was published concurrently; inspect it instead of overwriting." >&2
               exit 65
@@ -195,9 +206,15 @@ jobs:
           gh release create "$tag" --draft --prerelease --target "$BUILD_COMMIT" \
             --title "Engine $FINGERPRINT" \
             --notes "Fingerprint-addressed engine distribution for $BUILD_COMMIT."
+          release_id="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" \
+            | jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag and .draft == true) | .id')"
+          [[ "$release_id" =~ ^[0-9]+$ ]] || {
+            echo "::error::Cannot resolve the draft engine release for $tag." >&2
+            exit 65
+          }
           gh release upload "$tag" publish/*
           # Verify every uploaded asset against the locally generated manifests.
-          assets="$(gh api "repos/$REPOSITORY/releases/tags/$tag" --jq '.assets[] | [.name, (.size|tostring), .digest] | join(" ")')"
+          assets="$(gh api "repos/$REPOSITORY/releases/$release_id" --jq '.assets[] | [.name, (.size|tostring), .digest] | join(" ")')"
           for manifest in publish/manifest-*.json; do
             target="$(jq -r '.target' "$manifest")"
             binary="$(jq -r '.binary' "$manifest")"
@@ -212,8 +229,7 @@ jobs:
               exit 65
             }
           done
-          gh release edit "$tag" --draft=false
-          release="$(gh api "repos/$REPOSITORY/releases/tags/$tag")"
+          release="$(gh api --method PATCH "repos/$REPOSITORY/releases/$release_id" -F draft=false)"
           jq -e '.prerelease == true and .draft == false' <<< "$release" >/dev/null
           tag_sha="$(gh api "repos/$REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')"
           [[ "$tag_sha" == "$BUILD_COMMIT" ]] || {
