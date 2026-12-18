@@ -78,25 +78,15 @@ jobs:
           path: runtime-control
           persist-credentials: false
 
-      # The distributed engine, not only the candidate source build, must accept
-      # the policy in this exact commit. A policy change therefore requires a
-      # matching engine pin in the same pull request.
-      - name: Verify engine accepts branch policy
+      # The deployed engine must still accept the deployed (base) policy, and the
+      # candidate engine must accept this commit's policy. A breaking policy change
+      # therefore ships together with the engine that implements it.
+      - name: Preserve trusted engine
         shell: bash
-        env:
-          TARGET_REPOSITORY: ${{ github.repository }}
         run: |
           set -Eeuo pipefail
-          GITHUB_OUTPUT="$RUNNER_TEMP/pinned-branch-policy.out" \
-            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" \
-            resolve-branch-policy --repository "$TARGET_REPOSITORY" "$GITHUB_WORKSPACE/policies"
-
-      - name: Verify engine distribution and contract compatibility
-        if: steps.engine_changes.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AW_ENGINE_BINARY: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
-        run: node "$GITHUB_WORKSPACE/scripts/verify-engine-contract.ts"
+          cp "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" "$RUNNER_TEMP/pinned-aw-engine"
+          chmod +x "$RUNNER_TEMP/pinned-aw-engine"
 
       - name: Install pinned Rust toolchain
         if: steps.engine_changes.outputs.changed == 'true'
@@ -107,6 +97,31 @@ jobs:
       - name: Build Rust governance engine
         if: steps.engine_changes.outputs.changed == 'true'
         run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
+      - name: Verify deployed engine accepts deployed policy
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [ -d runtime-control/policies ] || exit 0
+          GITHUB_OUTPUT="$RUNNER_TEMP/pinned-branch-policy.out" \
+            "$RUNNER_TEMP/pinned-aw-engine" resolve-branch-policy "$GITHUB_WORKSPACE/runtime-control/policies"
+
+      - name: Verify engine accepts branch policy
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          GITHUB_OUTPUT="$RUNNER_TEMP/candidate-branch-policy.out" \
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" \
+            resolve-branch-policy --repository "$TARGET_REPOSITORY" "$GITHUB_WORKSPACE/policies"
+
+      - name: Verify engine distribution and contract compatibility
+        if: steps.engine_changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AW_ENGINE_BINARY: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
+        run: node "$GITHUB_WORKSPACE/scripts/verify-engine-contract.ts"
 
       - name: Resolve governed branches
         id: branch_policy
