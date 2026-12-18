@@ -171,7 +171,7 @@ jobs:
           REPOSITORY: ${{ github.event.client_payload.repository }}
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           SCHEMA_VERSION: ${{ github.event.client_payload.schema_version }}
-          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
+          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
           REVALIDATION: ${{ github.event.client_payload.revalidation == true }}
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
         run: |
