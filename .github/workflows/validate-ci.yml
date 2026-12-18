@@ -38,23 +38,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Temporary diagnostic for the skipped automatic squash merge fallback.
-      # It records the exact context the merge job condition evaluates, so the
-      # skip can be reproduced from a real pull request run. Remove it together
-      # with the fix.
-      - name: Record automatic merge context
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          echo "workflow_ref=${GITHUB_WORKFLOW_REF:-}"
-          echo "workflow=${GITHUB_WORKFLOW:-} event=${GITHUB_EVENT_NAME:-} ref=${GITHUB_REF:-}"
-          jq -r '"pr_state=" + (.pull_request.state // ""),
-            "pr_draft=" + ((.pull_request.draft // false) | tostring),
-            "head_repo=" + (.pull_request.head.repo.full_name // ""),
-            "base_ref=" + (.pull_request.base.ref // ""),
-            "default_branch=" + (.repository.default_branch // "")' "$GITHUB_EVENT_PATH"
-
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
