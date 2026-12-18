@@ -339,10 +339,22 @@ test("private managed CI requires native evidence and resumes managed pull reque
   );
   assert.equal(workflow.includes("Require source-owned private development CI"), false);
   assert.ok(workflow.includes("Require public Beta CI"));
-  assert.ok(workflow.includes("CI control revision changed before snapshot pinning"));
+  assert.ok(workflow.includes("CI control revision advanced from"));
   assert.ok(workflow.includes('expected_control_sha="$merge_head_sha"'));
   assert.ok(workflow.includes('expected_control_sha="$merge_base_sha"'));
   assert.ok(workflow.includes('[[ "$CI_CONTROL_REF" != "$expected_control_sha" ]]'));
+  assert.ok(workflow.includes('echo "control_ref=$expected_control_sha"'));
+  assert.ok(
+    workflow.includes(
+      "control_ref: ${{ steps.merge_ref.outputs.control_ref || steps.ci_control.outputs.control_ref"
+    )
+  );
+  assert.ok(
+    workflow.includes(
+      "CONTROL_REF: ${{ steps.merge_ref.outputs.control_ref || steps.ci_control.outputs.control_ref"
+    )
+  );
+  assert.equal(workflow.includes("CI control revision changed before snapshot pinning"), false);
   assert.ok(
     workflow.indexOf("- name: Resolve CI capabilities") >
       workflow.indexOf("- name: Pin PR merge snapshot")
