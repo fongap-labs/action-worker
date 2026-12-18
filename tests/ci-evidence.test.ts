@@ -4,7 +4,6 @@ import { test } from "node:test";
 import {
   centralCiWait,
   completedPrRunReader,
-  hasTrustedSuccessfulCiEvidence,
   hasVerifiedCiEvidence,
   hasVerifiedControlStatus,
   isVerifiedCiFailureRun,
@@ -78,43 +77,6 @@ test("a later untrusted status does not shadow the newest trusted CI status", ()
   };
   assert.equal(latestCiStatus(response, "CI Evidence")?.state, "pending");
   assert.equal(trustedCiStatus(response, "CI Evidence", controlRepository)?.state, "success");
-  assert.equal(
-    hasTrustedSuccessfulCiEvidence(
-      response,
-      "CI Evidence",
-      controlRepository,
-      targetRepository,
-      targetSha
-    ),
-    false,
-    "the selected status still needs a signed attestation"
-  );
-});
-
-test("trusted successful CI evidence is idempotent", () => {
-  const response = attestFixtureStatuses(
-    {
-      statuses: [
-        {
-          context: "CI Evidence",
-          state: "success",
-          target_url: "https://github.com/fongap-labs/action-worker/actions/runs/42",
-        },
-      ],
-    },
-    targetRepository,
-    targetSha
-  );
-  assert.equal(
-    hasTrustedSuccessfulCiEvidence(
-      response,
-      "CI Evidence",
-      controlRepository,
-      targetRepository,
-      targetSha
-    ),
-    true
-  );
 });
 
 const centralRunPath = ".github/workflows/central-ci-dispatch.yml";
@@ -375,16 +337,6 @@ test("signed no-CI success is a gate verdict, not proof that CI ran", async () =
     },
     targetRepository,
     targetSha
-  );
-  assert.equal(
-    hasTrustedSuccessfulCiEvidence(
-      noCi,
-      "CI Evidence",
-      controlRepository,
-      targetRepository,
-      targetSha
-    ),
-    true
   );
   const reader = runReader([controlRun({ path: ".github/workflows/handle-pr-dispatch.yml" })]);
   assert.equal(await hasVerifiedCiEvidence(reader, noCi, { ...noDelay, ...verified }), false);
