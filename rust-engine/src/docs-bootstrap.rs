@@ -655,6 +655,87 @@ mod tests {
     }
 
     #[test]
+    fn private_docs_bridge_and_callers_follow_approved_shas() {
+        let old_bridge = "b".repeat(40);
+        let trusted_bridge = "c".repeat(40);
+        let base = vec![
+            entry("README.md", &"a".repeat(40)),
+            entry("CHANGELOG.md", &"a".repeat(40)),
+            entry(BRIDGE_PATH, &old_bridge),
+        ];
+        let head = vec![
+            entry("LICENSE", &"a".repeat(40)),
+            entry("README.md", &"a".repeat(40)),
+            entry("AGENTS.md", &"a".repeat(40)),
+            entry("CLAUDE.md", &"a".repeat(40)),
+            entry("CHANGELOG.md", &"a".repeat(40)),
+            entry(BRIDGE_PATH, &trusted_bridge),
+        ];
+        let bridge_change = [format!("M\t{BRIDGE_PATH}")];
+        // The previous bridge blob is only a valid baseline while it is approved.
+        assert!(verify_private_docs_trees(
+            &base,
+            &head,
+            &bridge_change,
+            &trusted_bridge,
+            false,
+            "",
+            &[],
+            &[],
+            std::slice::from_ref(&old_bridge),
+        )
+        .is_ok());
+        assert!(verify_private_docs_trees(
+            &base,
+            &head,
+            &bridge_change,
+            &trusted_bridge,
+            false,
+            "",
+            &[],
+            &[],
+            &[],
+        )
+        .is_err());
+
+        // A changed native caller must be the trusted template blob.
+        let trusted_caller = "d".repeat(40);
+        let old_caller = "e".repeat(40);
+        let mut base_with_caller = base.clone();
+        base_with_caller.push(entry(NATIVE_CALLER_PATH, &old_caller));
+        let mut head_with_caller = head.clone();
+        head_with_caller.push(entry(NATIVE_CALLER_PATH, &trusted_caller));
+        let caller_changes = [
+            format!("M\t{BRIDGE_PATH}"),
+            format!("M\t{NATIVE_CALLER_PATH}"),
+        ];
+        let caller_result = verify_private_docs_trees(
+            &base_with_caller,
+            &head_with_caller,
+            &caller_changes,
+            &trusted_bridge,
+            false,
+            &trusted_caller,
+            std::slice::from_ref(&old_caller),
+            &[],
+            std::slice::from_ref(&old_bridge),
+        );
+        assert!(caller_result.is_ok(), "{:?}", caller_result);
+        assert!(verify_private_docs_trees(
+            &base_with_caller,
+            &head_with_caller,
+            &caller_changes,
+            &trusted_bridge,
+            false,
+            &trusted_caller,
+            &[],
+            &[],
+            std::slice::from_ref(&old_bridge),
+        )
+        .is_err());
+    }
+
+    #[test]
     fn trust_anchor_binds_the_control_checkout_and_clean_root() {
         let control = "a".repeat(40);
         let other = "b".repeat(40);
