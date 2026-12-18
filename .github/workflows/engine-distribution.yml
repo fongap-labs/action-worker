@@ -212,7 +212,12 @@ jobs:
             echo "::error::Cannot resolve the draft engine release for $tag." >&2
             exit 65
           }
-          gh release upload "$tag" publish/*
+          for asset in publish/*; do
+            gh api --method POST \
+              --header "Content-Type: application/octet-stream" \
+              "repos/$REPOSITORY/releases/$release_id/assets?name=$(basename "$asset")" \
+              --input "$asset" >/dev/null
+          done
           # Verify every uploaded asset against the locally generated manifests.
           assets="$(gh api "repos/$REPOSITORY/releases/$release_id" --jq '.assets[] | [.name, (.size|tostring), .digest] | join(" ")')"
           for manifest in publish/manifest-*.json; do
