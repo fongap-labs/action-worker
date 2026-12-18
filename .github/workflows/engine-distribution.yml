@@ -182,40 +182,46 @@ jobs:
         run: |
           set -Eeuo pipefail
           tag="engine-$FINGERPRINT"
-          # Draft releases are invisible to the by-tag endpoint, so every release
-          # lookup here goes through the paginated list and addresses drafts by ID.
-          release_lines="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" \
+          # Draft releases are invisible to the by-tag endpoint and the release list
+          # can lag behind a fresh write, so stale drafts are reconciled through the
+          # list and the new draft ID is taken directly from the creation response.
+          existing_lines="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" \
             | jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | [.id, .draft] | @tsv')"
-          if [[ -n "$release_lines" ]]; then
-            [[ "$(wc -l <<< "$release_lines" | tr -d ' ')" == "1" ]] || {
-              echo "::error::Multiple engine releases exist for $tag; inspect them instead of overwriting." >&2
-              exit 65
-            }
-            release_id="$(cut -f1 <<< "$release_lines")"
-            if [[ "$(cut -f2 <<< "$release_lines")" == "true" ]]; then
-              # A draft is not a published artifact; recreate it from this verified build.
-              gh api --method DELETE "repos/$REPOSITORY/releases/$release_id" >/dev/null
-              if gh api "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-                gh api --method DELETE "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null
-              fi
-            else
+          if [[ -n "$existing_lines" ]]; then
+            if grep -q $'\tfalse$' <<< "$existing_lines"; then
               echo "::error::Engine release $tag was published concurrently; inspect it instead of overwriting." >&2
               exit 65
             fi
+            while IFS=$'\t' read -r existing_id existing_draft; do
+              [[ "$existing_id" =~ ^[1-9][0-9]*$ && "$existing_draft" == "true" ]] || {
+                echo "::error::Unexpected engine release record for $tag: $existing_id $existing_draft" >&2
+                exit 65
+              }
+              # A draft is not a published artifact; recreate it from this verified build.
+              gh api --method DELETE "repos/$REPOSITORY/releases/$existing_id" >/dev/null
+            done <<< "$existing_lines"
+            if gh api "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+              gh api --method DELETE "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null
+            fi
           fi
-          gh release create "$tag" --draft --prerelease --target "$BUILD_COMMIT" \
-            --title "Engine $FINGERPRINT" \
-            --notes "Fingerprint-addressed engine distribution for $BUILD_COMMIT."
-          release_id="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" \
-            | jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag and .draft == true) | .id')"
-          [[ "$release_id" =~ ^[0-9]+$ ]] || {
-            echo "::error::Cannot resolve the draft engine release for $tag." >&2
+          release="$(gh api --method POST "repos/$REPOSITORY/releases" \
+            -f tag_name="$tag" \
+            -f target_commitish="$BUILD_COMMIT" \
+            -f name="Engine $FINGERPRINT" \
+            -f body="Fingerprint-addressed engine distribution for $BUILD_COMMIT." \
+            -F draft=true \
+            -F prerelease=true)"
+          release_id="$(jq -r '.id' <<< "$release")"
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::Cannot resolve the created draft engine release for $tag." >&2
             exit 65
           }
+          jq -e --arg tag "$tag" '.tag_name == $tag and .draft == true and .prerelease == true' \
+            <<< "$release" >/dev/null
           for asset in publish/*; do
             gh api --method POST \
               --header "Content-Type: application/octet-stream" \
-              "repos/$REPOSITORY/releases/$release_id/assets?name=$(basename "$asset")" \
+              "https://uploads.github.com/repos/$REPOSITORY/releases/$release_id/assets?name=$(basename "$asset")" \
               --input "$asset" >/dev/null
           done
           # Verify every uploaded asset against the locally generated manifests.
