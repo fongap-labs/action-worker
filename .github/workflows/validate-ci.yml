@@ -194,7 +194,7 @@ jobs:
           if grep -Eq '^(policies/runner\.json|scripts/(validate-release-build-request|runner-policy|deploy-manifest)\.ts|rust-engine/(Cargo\.(toml|lock)|src/(downstream-compat-gate|main|runner-policy-gate)\.rs)|contracts/(release-manifest|deploy-manifest)\.json)$' <<< "$changed"; then
             needed=true
           fi
-          if grep -Eq '^((scripts/(ci-contract-compatibility|resolve-ci-capabilities|execution-contract)\.ts)|(contracts/execution-manifest\.json)|(\.github/workflows/(central-ci-dispatch|validate-ci)\.yml))$' <<< "$changed"; then
+          if grep -Eq '^((scripts/(resolve-ci-capabilities|execution-contract)\.ts)|(contracts/execution-manifest\.json)|(\.github/workflows/(central-ci-dispatch|validate-ci)\.yml))$' <<< "$changed"; then
             needed=true
           fi
           echo "required=$needed" >> "$GITHUB_OUTPUT"
@@ -557,7 +557,7 @@ jobs:
           else
             echo "release_required=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -Eq '^((scripts/(ci-contract-compatibility|resolve-ci-capabilities|execution-contract)\.ts)|(contracts/execution-manifest\.json)|(\.github/workflows/(central-ci-dispatch|validate-ci)\.yml))$' <<< "$changed"; then
+          if grep -Eq '^((scripts/(resolve-ci-capabilities|execution-contract)\.ts)|(contracts/execution-manifest\.json)|(\.github/workflows/(central-ci-dispatch|validate-ci)\.yml))$' <<< "$changed"; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           else
             echo "required=false" >> "$GITHUB_OUTPUT"
