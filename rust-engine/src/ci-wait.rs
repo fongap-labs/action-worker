@@ -135,7 +135,6 @@ pub fn wait_for_central_status(
     authority: &StatusAuthority,
     contract: &GateContract,
     branch_policy: &Value,
-    ci: &Value,
     repository: &str,
     head_sha: &str,
     control_repository: &str,
@@ -160,16 +159,9 @@ pub fn wait_for_central_status(
             65,
         ));
     }
-    let declared_context = ci.get("status_context").and_then(Value::as_str).unwrap_or("");
-    let context = if record.is_default() {
-        if declared_context.is_empty() {
-            branch_context
-        } else {
-            declared_context.to_string()
-        }
-    } else {
-        branch_context
-    };
+    // The branch record in the gate contract owns the status context for every
+    // branch, default or not. There is no separate default-branch override.
+    let context = branch_context;
     let deadline = Instant::now() + Duration::from_secs(timeout_minutes * 60);
     let initial = poll_seconds * 1000;
     let max_poll = 60_000u64;

@@ -13,6 +13,21 @@ const shaC = "cccccccccccccccccccccccccccccccccccccccc";
 const controlRepository = "fongap-labs/action-worker";
 const failureFingerprint = "f".repeat(62);
 
+// Unit fixtures use ungoverned repository names. A repository without a branch
+// record keeps the control plane's default record, so run every scan as the
+// control plane unless a test names another excluded repository.
+const scan = (...args: Parameters<typeof scanMainCi>): ReturnType<typeof scanMainCi> =>
+  scanMainCi(
+    args[0],
+    args[1],
+    args[2],
+    args[3] || controlRepository,
+    args[4],
+    args[5],
+    args[6],
+    args[7]
+  );
+
 function signedFailures(
   repository: string,
   sha: string,
@@ -80,7 +95,13 @@ test("central CI intake dispatches only default heads without evidence", async (
     [
       `repos/fongap-labs/two/commits/${shaB}/status`,
       {
-        statuses: [{ context: "CI Evidence", state: "pending" }],
+        statuses: [
+          {
+            context: "CI Evidence",
+            state: "pending",
+            updated_at: new Date().toISOString(),
+          },
+        ],
       },
     ],
     ["repos/fongap-labs/three/commits?per_page=1", [{ sha: shaC }]],
@@ -93,7 +114,7 @@ test("central CI intake dispatches only default heads without evidence", async (
   ]);
 
   const dispatched: Array<{ repository: string; sha: string }> = [];
-  const result = await scanMainCi(
+  const result = await scan(
     {
       "fongap-labs/one": ["pr"],
       "fongap-labs/two": ["pr"],
@@ -126,7 +147,7 @@ test("main CI intake redispatches when signed success says CI did not run", asyn
   const statusPath = `repos/${repository}/commits/${headSha}/status`;
   const requested: string[] = [];
   const dispatched: Array<{ repository: string; sha: string }> = [];
-  const result = await scanMainCi(
+  const result = await scan(
     { [repository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -162,7 +183,7 @@ test("main CI intake redispatches when signed success says CI did not run", asyn
 test("default head lookup rejects an empty or malformed default-branch commit list", async () => {
   const repository = "fongap-labs/example";
   for (const payload of [[], [{}], [{ sha: "not-a-commit-sha" }]]) {
-    const result = await scanMainCi(
+    const result = await scan(
       { [repository]: ["pr"] },
       {
         async get(path: string): Promise<unknown> {
@@ -182,7 +203,7 @@ test("one repository API failure does not prevent later repositories from being 
   const failedRepository = "fongap-labs/one";
   const healthyRepository = "fongap-labs/two";
   const dispatched: string[] = [];
-  const result = await scanMainCi(
+  const result = await scan(
     { [healthyRepository]: ["pr"], [failedRepository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -217,7 +238,7 @@ test("a failed dispatch is isolated and later repositories still dispatch", asyn
   const firstRepository = "fongap-labs/one";
   const secondRepository = "fongap-labs/two";
   const events: string[] = [];
-  const result = await scanMainCi(
+  const result = await scan(
     { [firstRepository]: ["pr"], [secondRepository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -252,7 +273,7 @@ test("a failed status reservation never dispatches that repository and does not 
   const firstRepository = "fongap-labs/one";
   const secondRepository = "fongap-labs/two";
   const events: string[] = [];
-  const result = await scanMainCi(
+  const result = await scan(
     { [firstRepository]: ["pr"], [secondRepository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -287,7 +308,7 @@ test("central CI intake reserves status before dispatch", async () => {
   const controlRepository = "fongap-labs/action-worker";
   const events: string[] = [];
 
-  const result = await scanMainCi(
+  const result = await scan(
     { [repository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -315,7 +336,7 @@ test("central CI intake honors a recent reservation after the intake run complet
   let dispatches = 0;
   const updatedAt = new Date().toISOString();
 
-  const result = await scanMainCi(
+  const result = await scan(
     { [repository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -355,7 +376,7 @@ test("central CI intake recovers an expired reservation but not an interrupted r
     let dispatches = 0;
     const updatedAt = new Date(Date.now() - 180_000).toISOString();
 
-    const result = await scanMainCi(
+    const result = await scan(
       { [repository]: ["pr"] },
       {
         async get(path: string): Promise<unknown> {
@@ -410,7 +431,7 @@ test("central CI intake recovers an expired reservation but not an interrupted r
 test("central CI intake rechecks legacy unsigned compatibility evidence", async () => {
   const repository = "fongap-labs/example";
   let dispatches = 0;
-  const result = await scanMainCi(
+  const result = await scan(
     { [repository]: ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -431,7 +452,7 @@ test("central CI intake excludes the control repository without hardcoded names"
   const controlRepository = "fongap-labs/control";
   const businessRepository = "fongap-labs/business";
   const dispatched: string[] = [];
-  const result = await scanMainCi(
+  const result = await scan(
     {
       [controlRepository]: ["pr"],
       [businessRepository]: ["pr"],
@@ -460,7 +481,7 @@ test("central CI intake can be limited to the repository of a task source reques
   ]);
 
   const dispatched: Array<{ repository: string; sha: string }> = [];
-  const result = await scanMainCi(
+  const result = await scan(
     { "fongap-labs/one": ["pr"], "fongap-labs/two": ["pr"] },
     {
       async get(path: string): Promise<unknown> {
@@ -520,7 +541,7 @@ test("main CI retries a signed old failure only after trusted control revision c
     },
   };
   const opts = { [repository]: ["pr"] };
-  const rerun = await scanMainCi(
+  const rerun = await scan(
     opts,
     reader,
     async (name) => {
@@ -535,7 +556,7 @@ test("main CI retries a signed old failure only after trusted control revision c
   assert.equal(rerun.dispatched, 1);
 
   seen.length = 0;
-  const unchanged = await scanMainCi(
+  const unchanged = await scan(
     opts,
     reader,
     async (name) => {
@@ -549,7 +570,7 @@ test("main CI retries a signed old failure only after trusted control revision c
   assert.deepEqual(seen, []);
   assert.equal(unchanged.already_processed, 1);
 
-  const missingTrustedVersion = await scanMainCi(
+  const missingTrustedVersion = await scan(
     opts,
     reader,
     async () => {
@@ -570,7 +591,7 @@ test("main CI will not retry a signed failure from an untrusted or unfinished ru
     { status: "completed", conclusion: "failure", event: "push", head_sha: shaA },
   ]) {
     let dispatches = 0;
-    const result = await scanMainCi(
+    const result = await scan(
       { [repository]: ["pr"] },
       {
         async get(path: string): Promise<unknown> {
@@ -623,7 +644,7 @@ test("central CI shares its three-run budget across transient fingerprints for t
     );
     const reader = ciFailureReader(repository, shaA, status);
     const runReads: string[] = [];
-    const result = await scanMainCi(
+    const result = await scan(
       { [repository]: ["pr"] },
       {
         async get(path) {
@@ -653,7 +674,7 @@ test("central CI waits for server Retry-After before retrying the same fingerpri
   const createdAt = new Date(Date.now() - 60_000).toISOString();
   const status = signedFailures(repository, shaA, [801], createdAt, 900);
   let dispatches = 0;
-  const result = await scanMainCi(
+  const result = await scan(
     { [repository]: ["pr"] },
     ciFailureReader(repository, shaA, status),
     async () => {
@@ -679,7 +700,7 @@ test("permanent failures stop, while a new source SHA gets a fresh evaluation", 
     ],
   });
   let permanentDispatches = 0;
-  const stopped = await scanMainCi(
+  const stopped = await scan(
     { [repository]: ["pr"] },
     ciFailureReader(repository, shaA, permanent),
     async () => {
@@ -691,7 +712,7 @@ test("permanent failures stop, while a new source SHA gets a fresh evaluation", 
   assert.equal(stopped.already_processed, 1);
 
   let newShaDispatches = 0;
-  const fresh = await scanMainCi(
+  const fresh = await scan(
     { [repository]: ["pr"] },
     ciFailureReader(repository, shaB, { statuses: [] }),
     async (target, sha) => {
@@ -736,7 +757,7 @@ test("intake reservation prevents a second same-SHA dispatch while the first run
     },
   };
   const policy = { [repository]: ["pr"] };
-  const first = await scanMainCi(
+  const first = await scan(
     policy,
     reader,
     async () => {
@@ -747,7 +768,7 @@ test("intake reservation prevents a second same-SHA dispatch while the first run
       reserved = true;
     }
   );
-  const concurrent = await scanMainCi(
+  const concurrent = await scan(
     policy,
     reader,
     async () => {

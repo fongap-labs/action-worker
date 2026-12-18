@@ -1,4 +1,4 @@
-//! Central CI dispatch admission and reservation.
+﻿//! Central CI dispatch admission and reservation.
 
 use serde_json::{json, Value};
 
@@ -119,7 +119,6 @@ pub fn run_dispatch_central_ci(
     reader: &dyn GithubRead,
     status_client: &GithubClient,
     dispatch_client: &GithubClient,
-    policy: &Value,
     contract: &GateContract,
     branch_policy: &Value,
     grants: &Value,
@@ -136,20 +135,12 @@ pub fn run_dispatch_central_ci(
             PolicyError::new("Central CI target is not a managed branch.", 65)
         })?;
     validate_repository_capability(&inputs.repository, grants, "pr")?;
-    let branch_context = contract
+    // The branch record in the gate contract owns the status context for every
+    // branch, default or not. There is no separate default-branch override.
+    let context = contract
         .context(&inputs.repository, &inputs.target_branch, "ci_evidence")
         .map(str::to_string)
         .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
-    let ci = policy.get("ci").filter(|value| value.is_object());
-    let context = if !target.is_default() {
-        branch_context.clone()
-    } else {
-        ci.and_then(|ci| ci.get("status_context"))
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .unwrap_or(branch_context.clone())
-    };
     if !crate::is_repository_name(control_repository) {
         return Err(PolicyError::new(
             "::error::Central CI control credentials are unavailable.",
@@ -216,7 +207,7 @@ pub fn run_dispatch_central_ci(
             &inputs.repository,
             &inputs.head_sha,
             now_ms,
-            &branch_context,
+            &context,
             branch_policy,
             authority,
         )?
@@ -242,7 +233,7 @@ pub fn run_dispatch_central_ci(
         &inputs.repository,
         &inputs.head_sha,
         control_sha,
-        &branch_context,
+        &context,
         branch_policy,
         authority,
     )? {
@@ -261,7 +252,7 @@ pub fn run_dispatch_central_ci(
         &inputs.repository,
         &inputs.head_sha,
         control_sha,
-        &branch_context,
+        &context,
         branch_policy,
         authority,
     )?;
@@ -287,7 +278,7 @@ pub fn run_dispatch_central_ci(
                 &current_status,
                 &inputs.repository,
                 &inputs.head_sha,
-                &branch_context,
+                &context,
                 authority,
             )
         {

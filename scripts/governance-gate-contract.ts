@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
+  findDefaultBranch,
   governedBranches,
   readBranchPolicy,
   repositoryBranches,
@@ -200,6 +201,41 @@ export function gateContextsForBranch(
   const contexts = findGateContextsForBranch(contract, repository, branch);
   if (!contexts) throw new CliError("Invalid gate target branch.", 65);
   return contexts;
+}
+
+/**
+ * The gate contexts of a repository's default branch. A repository without a
+ * governed branch record is not a managed target; it keeps the control plane's
+ * default record (or, when neither is governed, the contract's first declared
+ * record) so legacy grants behave exactly as before.
+ */
+export function defaultBranchGateContexts(
+  contract: GateContract,
+  repository: string,
+  controlRepository: string
+): BranchGateContexts {
+  const branch = findDefaultBranch(repository);
+  const target = branch ? findGateContextsForBranch(contract, repository, branch) : undefined;
+  if (target) return target;
+  const controlBranch = findDefaultBranch(controlRepository);
+  const control = controlBranch
+    ? findGateContextsForBranch(contract, controlRepository, controlBranch)
+    : undefined;
+  if (control) return control;
+  const first = Object.values(contract.branch_status_contexts).flatMap((branches) =>
+    Object.values(branches)
+  )[0];
+  if (!first) throw new CliError("Invalid gate contract: no branch records.", 65);
+  return first;
+}
+
+/** The CI evidence context of a repository's default branch. */
+export function defaultBranchCiContext(
+  contract: GateContract,
+  repository: string,
+  controlRepository: string
+): string {
+  return defaultBranchGateContexts(contract, repository, controlRepository).ci_evidence;
 }
 
 export function requiredGateContexts(
