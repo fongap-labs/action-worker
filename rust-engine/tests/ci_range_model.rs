@@ -1,8 +1,9 @@
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn git(root: &std::path::Path, args: &[&str]) -> String {
+fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .args(args)
         .current_dir(root)
@@ -12,12 +13,31 @@ fn git(root: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("git output must be UTF-8")
 }
 
-fn run(binary: &str, root: &std::path::Path, envs: &[(&str, &str)]) -> String {
-    let unique = SystemTime::now()
+fn unique() -> u128 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock must work")
-        .as_nanos();
-    let output = std::env::temp_dir().join(format!("aw-ci-range-{unique}.txt"));
+        .as_nanos()
+}
+
+fn repository(unique: u128) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("aw-ci-range-repo-{unique}"));
+    fs::create_dir_all(&root).expect("temp dir must be created");
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "user.email", "local-test"]);
+    root
+}
+
+fn commit(root: &Path, message: &str) -> String {
+    fs::write(root.join("README.md"), format!("{message}\n")).expect("file must be written");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", message]);
+    git(root, &["rev-parse", "HEAD"]).trim().to_string()
+}
+
+fn run(binary: &str, root: &Path, envs: &[(&str, &str)]) -> String {
+    let output = std::env::temp_dir().join(format!("aw-ci-range-{}.txt", unique()));
     let mut command = Command::new(binary);
     command
         .arg("resolve-ci-range")
@@ -37,7 +57,7 @@ fn merge_group_range_uses_the_validated_queue_base() {
     let head = "b".repeat(40);
     let text = run(
         env!("CARGO_BIN_EXE_aw-engine"),
-        std::path::Path::new("."),
+        Path::new("."),
         &[
             ("AW_CI_EVENT_NAME", "merge_group"),
             ("GITHUB_SHA", &head),
@@ -50,23 +70,9 @@ fn merge_group_range_uses_the_validated_queue_base() {
 
 #[test]
 fn default_range_falls_back_to_the_parent_commit() {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock must work")
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("aw-ci-range-repo-{unique}"));
-    fs::create_dir_all(&root).expect("temp dir must be created");
-    git(&root, &["init", "-q"]);
-    git(&root, &["config", "user.name", "Test"]);
-    git(&root, &["config", "user.email", "local-test"]);
-    fs::write(root.join("README.md"), "base\n").expect("file must be written");
-    git(&root, &["add", "."]);
-    git(&root, &["commit", "-qm", "base"]);
-    let base = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
-    fs::write(root.join("README.md"), "head\n").expect("file must be written");
-    git(&root, &["add", "."]);
-    git(&root, &["commit", "-qm", "head"]);
-    let head = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+    let root = repository(unique());
+    let base = commit(&root, "base");
+    let head = commit(&root, "head");
 
     let text = run(
         env!("CARGO_BIN_EXE_aw-engine"),
@@ -74,5 +80,49 @@ fn default_range_falls_back_to_the_parent_commit() {
         &[("GITHUB_EVENT_NAME", ""), ("GITHUB_SHA", &head)],
     );
     assert_eq!(text, format!("base={base}\nhead={head}\n"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn push_range_keeps_an_available_ancestor_base() {
+    let root = repository(unique());
+    let base = commit(&root, "base");
+    let head = commit(&root, "head");
+
+    let text = run(
+        env!("CARGO_BIN_EXE_aw-engine"),
+        &root,
+        &[
+            ("AW_CI_EVENT_NAME", "push"),
+            ("PUSH_BEFORE_SHA", &base),
+            ("GITHUB_SHA", &head),
+        ],
+    );
+    assert_eq!(text, format!("base={base}\nhead={head}\n"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn push_range_validates_the_whole_tree_when_the_base_is_missing_or_rewritten() {
+    let root = repository(unique());
+    let root_commit = commit(&root, "base");
+    let head = commit(&root, "head");
+    let tree = git(&root, &["rev-parse", "HEAD^{tree}"]);
+    let unrelated = git(&root, &["commit-tree", tree.trim(), "-m", "unrelated"])
+        .trim()
+        .to_string();
+
+    for base in ["c".repeat(40), unrelated] {
+        let text = run(
+            env!("CARGO_BIN_EXE_aw-engine"),
+            &root,
+            &[
+                ("AW_CI_EVENT_NAME", "push"),
+                ("PUSH_BEFORE_SHA", &base),
+                ("GITHUB_SHA", &head),
+            ],
+        );
+        assert_eq!(text, format!("base={root_commit}\nhead={head}\n"));
+    }
     let _ = fs::remove_dir_all(&root);
 }

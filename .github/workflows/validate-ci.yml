@@ -45,27 +45,33 @@ jobs:
           source_repository: ${{ github.repository }}
           source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Detect candidate engine changes
-        id: engine_changes
+      - name: Resolve change range
+        id: range
         shell: bash
         env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          AW_CI_EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
           set -Eeuo pipefail
-          if [[ "$EVENT" == "merge_group" ]]; then
-            base="$MERGE_GROUP_BASE_SHA"
-            head="$MERGE_GROUP_HEAD_SHA"
-          else
-            base="$BASE_SHA"
-            head="$HEAD_SHA"
-          fi
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-ci-range "$GITHUB_WORKSPACE"
+
+      - name: Detect candidate engine changes
+        id: engine_changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+        run: |
+          set -Eeuo pipefail
           changed=true
-          if [[ "$base" =~ ^[0-9a-f]{40}$ && ! "$base" =~ ^0+$ && "$head" =~ ^[0-9a-f]{40}$ ]]; then
-            if git diff --name-only --no-renames "$base" "$head" -- \
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && ! "$BASE_SHA" =~ ^0+$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            if git diff --name-only --no-renames "$BASE_SHA" "$HEAD_SHA" -- \
               rust-engine policies/rulesets.json policies/gate-contract.json | grep -q .; then
               changed=true
             else
@@ -148,22 +154,6 @@ jobs:
         run: |
           set -Eeuo pipefail
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" normalize-ci-event "$GITHUB_EVENT_PATH" "$GITHUB_WORKSPACE/policies/gate-contract.json"
-
-      - name: Resolve change range
-        id: range
-        env:
-          AW_CI_EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          GITHUB_SHA: ${{ github.sha }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-ci-range "$GITHUB_WORKSPACE"
 
       - name: Prepare trusted change set
         id: shared_change_set
@@ -532,12 +522,28 @@ jobs:
           source_repository: ${{ github.repository }}
           source_sha: ${{ github.sha }}
 
+      - name: Resolve change range
+        id: range
+        shell: bash
+        env:
+          AW_CI_EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -Eeuo pipefail
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-ci-range "$GITHUB_WORKSPACE"
+
       - name: Detect central CI contract changes
         id: ci_manifest_delta
         shell: bash
         env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
         run: |
           set -Eeuo pipefail
           if [[ ! "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
@@ -564,7 +570,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ENGINE_PATH: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
           AW_CI_EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ steps.range.outputs.base }}
         run: |
           "$ENGINE_PATH" validate-downstream-compatibility "$BASE_SHA"
 

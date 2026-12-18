@@ -125,9 +125,20 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
   const changeRangeSteps = Object.values(validate.jobs).flatMap((job) =>
     (job.steps ?? []).filter((step) => step.run?.includes("resolve-ci-range"))
   );
-  assert.equal(changeRangeSteps.length, 2);
+  assert.equal(changeRangeSteps.length, 3);
   for (const step of changeRangeSteps) {
     assert.equal(step.env?.PR_BASE_REF, "${{ github.event.pull_request.base.ref }}");
+  }
+  for (const job of Object.values(validate.jobs)) {
+    for (const step of job.steps ?? []) {
+      const base = step.env?.BASE_SHA;
+      if (typeof base !== "string") continue;
+      assert.doesNotMatch(
+        base,
+        /github\.event\.before/,
+        `${step.name ?? "step"} must resolve the push base through resolve-ci-range`
+      );
+    }
   }
   const dispatch = await workflow("handle-pr-dispatch.yml");
   assert.equal(
