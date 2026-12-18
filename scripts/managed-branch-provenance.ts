@@ -25,6 +25,50 @@ function headSha(value: unknown): string {
   return isJsonRecord(value) ? getJsonString(value.head, "sha") : "";
 }
 
+function commitTree(value: unknown): string {
+  const commit = isJsonRecord(value) ? value.commit : undefined;
+  const tree = isJsonRecord(commit) ? commit.tree : undefined;
+  return getJsonString(tree, "sha");
+}
+
+function commitParent(value: unknown): string {
+  const parents = isJsonRecord(value) ? getJsonArray(value, "parents") : [];
+  return getJsonString(parents[0], "sha");
+}
+
+function isMergedPull(value: unknown, prNumber: number, targetBranch: string): boolean {
+  return (
+    isJsonRecord(value) &&
+    getJsonString(value, "merged_at") !== "" &&
+    shaPattern.test(getJsonString(value, "merge_commit_sha")) &&
+    baseRef(value) === targetBranch &&
+    getJsonNumber(value, "number") === prNumber
+  );
+}
+
+/** A merge queue may replay a merged pull request onto a newer base, so the branch commit is not
+ * the pull request's recorded merge SHA. Accept the rewrite only when the tree transition is
+ * identical: the write and its parent have the same trees as the recorded merge and its parent. */
+async function rewrittenMergeMatches(
+  reader: { get(path: string): Promise<unknown> },
+  repository: string,
+  writeCommit: unknown,
+  mergedCommit: unknown
+): Promise<boolean> {
+  const writeTree = commitTree(writeCommit);
+  if (!writeTree || writeTree !== commitTree(mergedCommit)) return false;
+  const oneParent = (value: unknown) =>
+    isJsonRecord(value) && getJsonArray(value, "parents").length === 1;
+  if (!oneParent(writeCommit) || !oneParent(mergedCommit)) return false;
+  const writeParent = commitParent(writeCommit);
+  const mergedParent = commitParent(mergedCommit);
+  if (!shaPattern.test(writeParent) || !shaPattern.test(mergedParent)) return false;
+  const readTree = async (sha: string) =>
+    commitTree(await reader.get(`repos/${repository}/commits/${sha}`));
+  const writeParentTree = await readTree(writeParent);
+  return writeParentTree !== "" && writeParentTree === (await readTree(mergedParent));
+}
+
 /**
  * GitHub may omit a valid squash-merge commit from commits/{sha}/pulls.
  * The final "(#number)" in the signed commit subject is only a lookup hint.
@@ -70,6 +114,7 @@ export async function resolveManagedBranchMerge(
   // Never infer trust from the commit subject alone: verify the claimed PR via
   // its own endpoint and require an exact, immutable merge SHA match.
   let fallbackPr: unknown;
+  let isRewrittenMerge = false;
   if (candidates.length === 0) {
     // The association endpoint may return an open PR for another target branch
     // while omitting the already-merged PR. Only exact target-branch merges count.
@@ -92,6 +137,14 @@ export async function resolveManagedBranchMerge(
       }
       if (isExactMerge(fallbackPr) && getJsonNumber(fallbackPr, "number") === hint) {
         candidates.push(fallbackPr);
+      } else if (isMergedPull(fallbackPr, hint, targetBranch)) {
+        const mergedCommit = await reader.get(
+          `repos/${repository}/commits/${getJsonString(fallbackPr, "merge_commit_sha")}`
+        );
+        if (await rewrittenMergeMatches(reader, repository, commit, mergedCommit)) {
+          candidates.push(fallbackPr);
+          isRewrittenMerge = true;
+        }
       }
     }
   }
@@ -117,7 +170,7 @@ export async function resolveManagedBranchMerge(
   if (
     getJsonNumber(pr, "number") !== prNumber ||
     getJsonString(pr, "merged_at") === "" ||
-    getJsonString(pr, "merge_commit_sha") !== writeSha ||
+    (!isRewrittenMerge && getJsonString(pr, "merge_commit_sha") !== writeSha) ||
     baseRef(pr) !== targetBranch ||
     !shaPattern.test(prHeadSha)
   ) {

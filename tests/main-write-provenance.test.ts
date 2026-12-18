@@ -92,12 +92,80 @@ test("a fresh push waits for exact PR attribution when the first read still show
 });
 
 test("a forged PR number cannot substitute for an exact merge SHA", async () => {
-  const { reader } = fixture("fix: direct write pretending to be PR (#44)", [], {
-    ...goodPr,
-    merge_commit_sha: "c".repeat(40),
-  });
+  const forged = "c".repeat(40);
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path === `repos/${repository}`) return { default_branch: "main" };
+      if (path === `repos/${repository}/commits/${mainSha}`) {
+        return {
+          sha: mainSha,
+          commit: { message: "fix: forged merge (#44)", tree: { sha: "1".repeat(40) } },
+          parents: [{ sha: "7".repeat(40) }],
+        };
+      }
+      if (path === `repos/${repository}/commits/${mainSha}/pulls?per_page=100`) return [];
+      if (path === `repos/${repository}/pulls/44`) {
+        return { ...goodPr, state: "closed", merge_commit_sha: forged };
+      }
+      if (path === `repos/${repository}/commits/${forged}`) {
+        return {
+          sha: forged,
+          commit: { tree: { sha: "9".repeat(40) } },
+          parents: [{ sha: "8".repeat(40) }],
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    },
+  } as GithubReader;
   await assert.rejects(
     validateMainWriteProvenance(reader, repository, mainSha, false),
+    /not uniquely attributable/
+  );
+});
+
+test("a rewritten merge is attributed only when the tree transition matches", async () => {
+  const merged = "c".repeat(40);
+  const writeParent = "d".repeat(40);
+  const mergedParent = "e".repeat(40);
+  const tree = "1".repeat(40);
+  const parentTree = "2".repeat(40);
+  const commit = {
+    sha: mainSha,
+    commit: { message: "fix: queue replay (#44)", tree: { sha: tree } },
+    parents: [{ sha: writeParent }],
+  };
+  const responses = new Map<string, unknown>([
+    [`repos/${repository}/commits/${mainSha}/pulls?per_page=100`, []],
+    [`repos/${repository}/pulls/44`, { ...goodPr, state: "closed", merge_commit_sha: merged }],
+    [
+      `repos/${repository}/commits/${merged}`,
+      { sha: merged, commit: { tree: { sha: tree } }, parents: [{ sha: mergedParent }] },
+    ],
+    [
+      `repos/${repository}/commits/${writeParent}`,
+      { sha: writeParent, commit: { tree: { sha: parentTree } } },
+    ],
+    [
+      `repos/${repository}/commits/${mergedParent}`,
+      { sha: mergedParent, commit: { tree: { sha: parentTree } } },
+    ],
+  ]);
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (!responses.has(path)) throw new Error(`Unexpected API path: ${path}`);
+      return responses.get(path);
+    },
+  };
+  assert.deepEqual(await resolveManagedBranchMerge(reader, repository, "main", mainSha, commit), {
+    pr_number: 44,
+    pr_head_sha: headSha,
+  });
+  responses.set(`repos/${repository}/commits/${mergedParent}`, {
+    sha: mergedParent,
+    commit: { tree: { sha: "3".repeat(40) } },
+  });
+  await assert.rejects(
+    resolveManagedBranchMerge(reader, repository, "main", mainSha, commit),
     /not uniquely attributable/
   );
 });
