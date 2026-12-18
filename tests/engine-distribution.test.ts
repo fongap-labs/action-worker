@@ -20,6 +20,9 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
   assert.doesNotMatch(workflow, /gh release create/);
   assert.match(workflow, /uploads\.github\.com\/repos\/\$REPOSITORY\/releases\/\$release_id\/assets\?name=/);
   assert.match(workflow, /releases\/\$release_id/);
+  assert.match(workflow, /releases\/assets\/\$asset_id/);
+  assert.match(workflow, /sha256sum "\$RUNNER_TEMP\/engine-check-\$target"/);
+  assert.doesNotMatch(workflow, /\.digest/);
   assert.match(workflow, /-F draft=false/);
   assert.doesNotMatch(workflow, /gh release (upload|edit) "\$tag"/);
   assert.doesNotMatch(workflow, /releases\/tags\/\$tag/);
@@ -27,9 +30,10 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
   assert.match(workflow, /node scripts\/engine-fingerprint\.ts/);
   assert.match(workflow, /node scripts\/write-engine-manifest\.ts/);
   assert.match(workflow, /sha256sum "\$manifest"/);
+  assert.match(workflow, /engine-manifest-\$target\.json/);
   assert.match(
     workflow,
-    /grep -Fx "manifest-\$target\.json \$manifest_bytes sha256:\$manifest_sha" <<< "\$assets"/
+    /manifest_actual="\$\(sha256sum "\$RUNNER_TEMP\/engine-manifest-\$target\.json"/
   );
 });
 

@@ -225,20 +225,42 @@ jobs:
               --input "$asset" >/dev/null
           done
           # Verify every uploaded asset against the locally generated manifests.
-          assets="$(gh api "repos/$REPOSITORY/releases/$release_id" --jq '.assets[] | [.name, (.size|tostring), .digest] | join(" ")')"
+          # GitHub computes asset digests asynchronously, so a fresh upload is
+          # verified by downloading the exact uploaded bytes and hashing them.
+          release_json="$(gh api "repos/$REPOSITORY/releases/$release_id")"
           for manifest in publish/manifest-*.json; do
             target="$(jq -r '.target' "$manifest")"
             binary="$(jq -r '.binary' "$manifest")"
             sha="$(jq -r '.sha256' "$manifest")"
             bytes="$(jq -r '.bytes' "$manifest")"
-            grep -Fx "$binary $bytes sha256:$sha" <<< "$assets" >/dev/null || {
+            asset_id="$(jq -r --arg n "$binary" '.assets[] | select(.name == $n) | .id' <<< "$release_json")"
+            asset_size="$(jq -r --arg n "$binary" '.assets[] | select(.name == $n) | .size' <<< "$release_json")"
+            [[ "$asset_id" =~ ^[1-9][0-9]*$ && "$asset_size" == "$bytes" ]] || {
               echo "::error::Uploaded engine asset does not match its manifest: $target" >&2
               exit 65
             }
-            manifest_sha="$(sha256sum "$manifest" | cut -d' ' -f1)"
-            manifest_bytes="$(wc -c < "$manifest" | tr -d ' ')"
-            grep -Fx "manifest-$target.json $manifest_bytes sha256:$manifest_sha" <<< "$assets" >/dev/null || {
+            gh api "repos/$REPOSITORY/releases/assets/$asset_id" \
+              -H "Accept: application/octet-stream" > "$RUNNER_TEMP/engine-check-$target"
+            actual="$(sha256sum "$RUNNER_TEMP/engine-check-$target" | cut -d' ' -f1)"
+            rm -f "$RUNNER_TEMP/engine-check-$target"
+            [[ "$actual" == "$sha" ]] || {
+              echo "::error::Uploaded engine asset digest does not match its manifest: $target" >&2
+              exit 65
+            }
+            manifest_id="$(jq -r --arg n "manifest-$target.json" '.assets[] | select(.name == $n) | .id' <<< "$release_json")"
+            [[ "$manifest_id" =~ ^[1-9][0-9]*$ ]] || {
+              echo "::error::Uploaded engine manifest is missing: $target" >&2
+              exit 65
+            }
+            gh api "repos/$REPOSITORY/releases/assets/$manifest_id" \
+              -H "Accept: application/octet-stream" > "$RUNNER_TEMP/engine-manifest-$target.json"
+            manifest_actual="$(sha256sum "$RUNNER_TEMP/engine-manifest-$target.json" | cut -d' ' -f1)"
+            manifest_expected="$(sha256sum "$manifest" | cut -d' ' -f1)"
+            rm -f "$RUNNER_TEMP/engine-manifest-$target.json"
+            [[ "$manifest_actual" == "$manifest_expected" ]] || {
               echo "::error::Uploaded engine manifest does not match: $target" >&2
+              exit 65
+            }
               exit 65
             }
           done
