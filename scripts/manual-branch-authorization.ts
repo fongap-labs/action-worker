@@ -8,8 +8,6 @@ type Reader = { get(path: string): Promise<unknown> };
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const loginPattern = /^[A-Za-z0-9-]{1,39}$/;
-export const branchAuthorizationWorkflow = ".github/workflows/authorize-branch-transfer.yml";
-
 
 export async function assertManualBranchAuthorization(
   reader: Reader,
@@ -17,8 +15,8 @@ export async function assertManualBranchAuthorization(
   repository: string,
   runId: number,
   attempt: number,
-  canSelfBootstrap = false,
-  expectedWorkflow = branchAuthorizationWorkflow
+  canSelfBootstrap: boolean,
+  expectedWorkflow: string
 ): Promise<void> {
   if (
     !repositoryPattern.test(controlRepository) ||
