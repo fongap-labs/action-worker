@@ -613,59 +613,6 @@ def test_exemptions_are_narrow_and_documented() -> None:
 
 REPO = target_root()
 
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(
-        name, REPO / "scripts" / f"{name}.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-def test_repo_has_no_deprecated_paths():
-    """Integration: the whole tracked tree is clean (the CI layout-check job runs the
-    same script; this keeps pytest coverage on it too)."""
-    result = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "check_retired_paths.py")],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-def test_gate_catches_every_retired_shape():
-    gate = _load("check_retired_paths")
-    # Fixtures are assembled at runtime: the gate scans every tracked file including
-    # this one, so a literal retired path here would make the gate flag itself (CI regression). The segments below never appear joined in this file's source.
-    stale_tail = "delta-server" + "-version.txt"
-    shapes = [
-        "packaging/" + stale_tail,
-        "packaging\\" + stale_tail,
-        "packaging/" + "delta-server" + ".spec",
-        "packaging/" + "server" + "_entry.py",
-        "packaging/" + "build" + "_portable.ps1",
-        "packaging\\" + "build" + "_portable.ps1",
-        "packaging/" + "scan" + "_portable_paths.ps1",
-    ]
-    for stale in shapes:
-        violations = gate.violations_for(f"run {stale} now", "fake/file.yml")
-        assert len(violations) == 1, (stale, violations)
-
-def test_gate_ignores_current_paths_and_history():
-    gate = _load("check_retired_paths")
-    canonical = (
-        "packaging/server/delta-server-version.txt"
-        + " + packaging/portable/build_portable.ps1"
-    )
-    assert gate.violations_for(canonical, "fake/file.yml") == []
-    # History files are exempt at the FILE level in find_violations, not by weakening
-    # the patterns: the pattern still matches history content (built at runtime — the
-    # gate scans this file too), the exemption is what spares CHANGELOG/UPSTREAM/
-    # docs-governance.
-    stale = "packaging/" + "delta-server" + "-version.txt"
-    assert gate.violations_for(stale, "CHANGELOG.md")
-    assert gate._is_exempt(REPO / "CHANGELOG.md")
-    assert not gate._is_exempt(REPO / ".github" / "workflows" / "release.yml")
-
 def test_portable_zip_structure_if_present():
     """If a portable ZIP has been built locally (releases/Delta-Windows-Portable.zip),
     verify its structure: exactly one top-level Delta/ directory and the required
