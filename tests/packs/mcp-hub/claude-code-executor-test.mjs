@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createClaudeCodeExecutor } from '#target/runtime/claude-code-executor.mjs';
+import { createClaudeCodeExecutor } from '#target/runtime/claude-code-executor.ts';
 
 const repo = 'fongap-labs/example';
 const sha = 'b'.repeat(40);

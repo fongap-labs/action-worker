@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startCodingRunner } from '#target/runtime/start-coding-runner.mjs';
-import { startTrustedRuntime } from '#target/runtime/start-trusted-runtime.mjs';
+import { startCodingRunner } from '#target/runtime/start-coding-runner.ts';
+import { startTrustedRuntime } from '#target/runtime/start-trusted-runtime.ts';
 
 test('Runner startup refuses to inherit Runtime keys or CLI executable', async () => {
   for (const secret of [

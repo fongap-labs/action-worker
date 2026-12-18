@@ -5,7 +5,7 @@ import {BRAND_ICON,BRAND_NAME,BRAND_SOURCE,BRAND_VERSION} from '#target/src/bran
 import {getUiCopy} from '#target/src/ui-locale.ts';
 import {processMcp} from '#target/src/gateway/router.ts';
 import {MCP_SERVERS} from '#target/src/gateway/registry.ts';
-import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
+import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.ts';
 
 const origin='https://test.example';
 const brandedAccess=accessFixture();

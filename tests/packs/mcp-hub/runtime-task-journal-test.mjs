@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeTaskJournal } from '#target/runtime/sqlite-task-journal.mjs';
+import { RuntimeTaskJournal } from '#target/runtime/sqlite-task-journal.ts';
 import {
   createTrustedRuntimeTaskPort, flushRuntimeReconciliations,
-} from '#target/runtime/runtime-task-port.mjs';
+} from '#target/runtime/runtime-task-port.ts';
 import { RunnerDispatchClient, RuntimeDispatchClient, claimRunnerTask } from '#target/src/control/runner-runtime-client.ts';
 
 const taskRef = 'coding-task-42';
