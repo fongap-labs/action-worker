@@ -256,19 +256,33 @@ fn resolve_ci_range(root: &str) -> Result<(String, String), String> {
     }
     if event == "push" {
         let before = env("PUSH_BEFORE_SHA");
-        // A rewritten branch can expose a push base that is no longer present or
-        // no longer an ancestor of the head. Diffing against it would fail the
-        // change set (or report unrelated reversions), so validate the whole tree
-        // from the root commit instead, matching the new-branch case below.
-        let usable = is_full_sha(&before)
+        // A missing base (a new branch, or a commit the checkout no longer has)
+        // leaves nothing to diff against, so validate the whole tree from the
+        // root commit.
+        let known = is_full_sha(&before)
             && before != "0".repeat(40)
             && git_text(
                 root,
                 &["rev-parse", "--verify", "--quiet", &format!("{before}^{{commit}}")],
             )
-            .is_ok()
-            && git_text(root, &["merge-base", "--is-ancestor", &before, &sha]).is_ok();
-        return Ok((if usable { before } else { root_commit(&sha, root)? }, sha));
+            .is_ok();
+        if !known {
+            return Ok((root_commit(&sha, root)?, sha));
+        }
+        if git_text(root, &["merge-base", "--is-ancestor", &before, &sha]).is_ok() {
+            return Ok((before, sha));
+        }
+        // A rewritten branch cannot be diffed against its old tip: that would
+        // fail the change set or report unrelated reversions. The common
+        // ancestor is the last commit both histories share, so it is the
+        // correct base for the change set.
+        if let Ok(base) = git_text(root, &["merge-base", &before, &sha]) {
+            if is_full_sha(&base) {
+                return Ok((base, sha));
+            }
+        }
+        // Unrelated histories share no ancestor; fall back to the root commit.
+        return Ok((root_commit(&sha, root)?, sha));
     }
     let base = match git_text(root, &["rev-parse", &format!("{sha}^")]) {
         Ok(value) => value,

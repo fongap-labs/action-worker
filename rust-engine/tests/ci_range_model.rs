@@ -103,7 +103,33 @@ fn push_range_keeps_an_available_ancestor_base() {
 }
 
 #[test]
-fn push_range_validates_the_whole_tree_when_the_base_is_missing_or_rewritten() {
+fn push_range_uses_the_common_ancestor_for_a_rewritten_base() {
+    let root = repository(unique());
+    let base = commit(&root, "base");
+    let old_head = commit(&root, "old head");
+    let tree = git(&root, &["rev-parse", &format!("{old_head}^{{tree}}")]);
+    let rewritten = git(
+        &root,
+        &["commit-tree", tree.trim(), "-p", &base, "-m", "rewritten head"],
+    )
+    .trim()
+    .to_string();
+
+    let text = run(
+        env!("CARGO_BIN_EXE_aw-engine"),
+        &root,
+        &[
+            ("AW_CI_EVENT_NAME", "push"),
+            ("PUSH_BEFORE_SHA", &old_head),
+            ("GITHUB_SHA", &rewritten),
+        ],
+    );
+    assert_eq!(text, format!("base={base}\nhead={rewritten}\n"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn push_range_validates_the_whole_tree_when_the_base_is_missing_or_unrelated() {
     let root = repository(unique());
     let root_commit = commit(&root, "base");
     let head = commit(&root, "head");
