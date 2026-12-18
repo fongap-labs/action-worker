@@ -14,11 +14,6 @@ on:
       before_sha:
         required: true
         type: string
-      action_worker_sha:
-        description: Deprecated; the central workflow SHA resolved by GitHub is authoritative.
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -41,7 +36,6 @@ jobs:
         env:
           WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
-          LEGACY_SHA: ${{ inputs.action_worker_sha }}
         run: |
           set -Eeuo pipefail
           [[ "$WORKFLOW_REPOSITORY" == "fongap-labs/action-worker" ]] || {
@@ -52,9 +46,6 @@ jobs:
             echo "::error::Central workflow commit SHA is unavailable." >&2
             exit 65
           }
-          if [[ -n "$LEGACY_SHA" ]]; then
-            echo "::notice::action_worker_sha is deprecated and ignored; the resolved central workflow SHA is authoritative."
-          fi
           echo "sha=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
       - name: Reject non-private or unpinned branch events
         id: identity
