@@ -5,8 +5,8 @@ import {webcrypto} from 'node:crypto';
 import {seal,unseal,decryptIngested,ingestionPublicJwk} from '#target/src/crypto.ts';
 import {getOwnerToken,githubPath,redact,PublicError} from '#target/src/github.ts';
 import {getSession,adminLogin} from '#target/src/admin.ts';
-import {processMcp} from '#target/src/mcp.ts';
-import {MCP_SERVERS} from '#target/src/mcp-registry.ts';
+import {processMcp} from '#target/src/gateway/router.ts';
+import {MCP_SERVERS} from '#target/src/gateway/registry.ts';
 import {validateMcpToken} from '#target/src/oauth.ts';
 import {sha,b64} from '#target/src/util.ts';
 const migration=name=>join(process.env.CENTRAL_TEST_TARGET_ROOT,'migrations',name);
@@ -70,7 +70,7 @@ test('MCP refuses tool operations on unapproved owner, even when a client has re
 });
 
 test('Admin requires a valid Access identity and a single-use TOTP',async()=>{
-  const {accessFixture,accessIssuer,accessAud}=await import('#target/tests/helpers/access.js');
+  const {accessFixture,accessIssuer,accessAud}=await import('#target/tests/helpers/access.ts');
   const {totpAt}=await import('#target/src/totp.ts');
   const {webcrypto}=await import('node:crypto');
   if(!globalThis.crypto)globalThis.crypto=webcrypto;

@@ -6,7 +6,7 @@ import {accessIdentity} from '#target/src/access.ts';
 import {renderAccessDenied,renderLanguageSwitcher} from '#target/src/admin-render.ts';
 import {getUiCopy,getUiLocale,returnPath} from '#target/src/ui-locale.ts';
 import {escapeHtml} from '#target/src/util.ts';
-import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
+import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.ts';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const origin='https://mcp.135468.xyz';
