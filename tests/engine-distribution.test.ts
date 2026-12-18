@@ -97,3 +97,9 @@ test("downstream caller templates carry no central version", () => {
     assert.doesNotMatch(source, /@[0-9a-f]{40}|action_worker_sha/, name);
   }
 });
+
+test("private release preflight exposes the resolved central commit to its caller run", () => {
+  const source = read(".github/workflows/private-release-preflight.yml");
+  assert.match(source, /central_sha: \$\{\{ steps\.central\.outputs\.sha \}\}/);
+  assert.match(source, /value: \$\{\{ jobs\.preflight\.outputs\.central_sha \}\}/);
+});
