@@ -2,6 +2,8 @@
 fongap-labs 仓库 README 模板
 替换 {{...}}，删除不需要的章节与注释。版本、命令以仓库配置为准；
 链接使用相对路径；架构细节留在 docs/，不复制凭据配置。
+徽标配色与样式以 action-worker/governance/readme-badges 为唯一真源；{{CI语义色}} 必须是按真实状态选取的
+367A48（成功）/ B84242（失败）/ 8C682B（等待、运行中）/ 64748B（未知、未运行）之一，优先直接粘贴中央生成器输出。
 -->
 
 <div align="center">
@@ -10,7 +12,8 @@ fongap-labs 仓库 README 模板
 
 {{一句话定位：为谁解决什么问题}}
 
-[![CI](https://img.shields.io/github/actions/workflow/status/fongap-labs/{{仓库名}}/{{主工作流}}?style=flat-square&labelColor=1B2A41&label=CI)](https://github.com/fongap-labs/{{仓库名}}/actions/workflows/{{主工作流}}) [![License](https://img.shields.io/badge/License-{{许可证}}-0969DA?style=flat-square&labelColor=1B2A41)](LICENSE)
+<!-- README badges: generated centrally at fongap-labs/action-worker/governance/readme-badges. Do not edit colors locally. -->
+[![CI](https://img.shields.io/github/actions/workflow/status/fongap-labs/{{仓库名}}/{{主工作流}}?style=flat-square&labelColor=19283E&label=CI&color={{CI语义色}})](https://github.com/fongap-labs/{{仓库名}}/actions/workflows/{{主工作流}}) [![License](https://img.shields.io/badge/License-{{许可证}}-376D9C?style=flat-square&labelColor=19283E)](LICENSE)
 
 [快速开始](#快速开始) · [系统架构](#系统架构) · [文档导航](#文档导航) · [安全策略](SECURITY.md)
 
