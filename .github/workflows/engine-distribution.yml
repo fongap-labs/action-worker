@@ -244,7 +244,19 @@ jobs:
           done
           release="$(gh api --method PATCH "repos/$REPOSITORY/releases/$release_id" -F draft=false)"
           jq -e '.prerelease == true and .draft == false' <<< "$release" >/dev/null
-          tag_sha="$(gh api "repos/$REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')"
+          # Publishing creates the tag ref asynchronously; wait for it to appear
+          # before comparing it with the build commit.
+          tag_sha=""
+          for _ in {1..30}; do
+            if tag_sha="$(gh api "repos/$REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null)"; then
+              break
+            fi
+            sleep 2
+          done
+          if [[ -z "$tag_sha" ]]; then
+            echo "::error::Engine release tag was not found: $tag" >&2
+            exit 65
+          fi
           [[ "$tag_sha" == "$BUILD_COMMIT" ]] || {
             echo "::error::Engine release tag does not point at the build commit." >&2
             exit 65
