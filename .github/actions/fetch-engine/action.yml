@@ -66,6 +66,7 @@ runs:
         SOURCE_REPOSITORY: ${{ inputs.source_repository }}
         SOURCE_SHA: ${{ inputs.source_sha }}
         CACHE_DIR: ${{ runner.temp }}/aw-engine-cache
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -Eeuo pipefail
         binary="$(node "$ROOT/scripts/fetch-engine-artifact.ts" "$TARGET" "$RUNNER_TEMP/aw-engine-download" \
