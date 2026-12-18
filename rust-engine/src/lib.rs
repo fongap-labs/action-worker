@@ -84,12 +84,8 @@ pub mod signing;
 pub mod review_target;
 #[path = "control-access.rs"]
 pub mod control_access;
-#[path = "repository-settings.rs"]
-pub mod repository_settings;
 #[path = "protection.rs"]
 pub mod protection;
-#[path = "queue.rs"]
-pub mod queue;
 #[path = "dispatch.rs"]
 pub mod dispatch;
 #[path = "release.rs"]
