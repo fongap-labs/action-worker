@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import worker from '#target/src/index.ts';
 import {BRAND_ICON,BRAND_NAME,BRAND_SOURCE,BRAND_VERSION} from '#target/src/brand.ts';
 import {getUiCopy} from '#target/src/ui-locale.ts';
-import {processMcp} from '#target/src/mcp.ts';
-import {MCP_SERVERS} from '#target/src/mcp-registry.ts';
+import {processMcp} from '#target/src/gateway/router.ts';
+import {MCP_SERVERS} from '#target/src/gateway/registry.ts';
 import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
 
 const origin='https://test.example';
