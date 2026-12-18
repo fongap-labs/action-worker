@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "max_badges": 3,
   "order": ["ci", "license", "platform", "runtime", "release", "other"],
   "categories": {
@@ -34,11 +34,22 @@
       "paletteKey": "other"
     }
   },
+  "statusSemantics": {
+    "completed:success": "success",
+    "completed:*": "failure",
+    "in_progress": "waiting",
+    "queued": "waiting",
+    "waiting": "waiting",
+    "pending": "waiting",
+    "requested": "waiting",
+    "none": "unknown"
+  },
   "rules": {
     "adjacentStaticColorsMustDiffer": true,
     "sameCategorySameColor": true,
     "englishTextOnly": true,
     "noLogos": true,
-    "dynamicBadgesOnlyForPublicRepos": true
+    "dynamicBadgesOnlyForPublicRepos": true,
+    "dynamicColorMustComeFromRealState": true
   }
 }

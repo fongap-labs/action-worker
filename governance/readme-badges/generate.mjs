@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @property {string[]} order
  * @property {number} max_badges
  * @property {Record<string, {kind: string, label: string, paletteKey: string|null}>} categories
+ * @property {Record<string, string>} statusSemantics
  * @property {Record<string, boolean>} rules
  * @typedef {Object} Config
  * @property {Palette} palette
@@ -43,6 +44,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @property {'public'|'private'} visibility
  * @property {BuiltBadge[]} badges
  * @property {string} line
+ * @typedef {'success'|'failure'|'waiting'|'unknown'} Semantic
+ * @typedef {{status?: string|null, conclusion?: string|null}|null} WorkflowRun
+ * @typedef {(org: string, repo: string, workflow: string) => Promise<Semantic>} StatusResolver
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -62,28 +66,78 @@ export function loadConfig(baseDir = HERE) {
 const enc = (value) => encodeURIComponent(value);
 
 /**
+ * Map a real GitHub Actions run to one of the four legal dynamic semantics.
+ * @param {WorkflowRun} run
+ * @returns {Semantic}
+ */
+export function resolveSemantic(run) {
+  if (!run || !run.status) return 'unknown';
+  if (run.status === 'completed') {
+    return run.conclusion === 'success' ? 'success' : 'failure';
+  }
+  if (['in_progress', 'queued', 'waiting', 'pending', 'requested'].includes(run.status)) {
+    return 'waiting';
+  }
+  return 'unknown';
+}
+
+/**
+ * Fetch the latest run of a workflow on the default branch. Errors resolve to
+ * 'unknown' so a badge can never fall back to a non-approved color.
+ * @param {string} org
+ * @param {string} repo
+ * @param {string} workflow
+ * @returns {Promise<WorkflowRun>}
+ */
+export async function fetchLatestRun(org, repo, workflow) {
+  try {
+    /** @type {Record<string, string>} */
+    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'fongap-labs-badge-governance' };
+    const token = process.env.GITHUB_TOKEN;
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const url = `https://api.github.com/repos/${org}/${repo}/actions/workflows/${enc(workflow)}/runs?per_page=1`;
+    const response = await fetch(url, { headers });
+    if (!response.ok) return null;
+    const body = await response.json();
+    const run = body?.workflow_runs?.[0];
+    if (!run) return null;
+    return { status: run.status ?? null, conclusion: run.conclusion ?? null };
+  } catch {
+    return null;
+  }
+}
+
+/** @type {StatusResolver} */
+export const liveStatusResolver = async (org, repo, workflow) =>
+  resolveSemantic(await fetchLatestRun(org, repo, workflow));
+
+/**
  * @param {string} org
  * @param {string} repoName
  * @param {BadgeSpec} badge
  * @param {Palette} palette
  * @param {Categories} categories
+ * @param {string|null} [ciColor] exact palette color resolved from real state
  * @returns {BuiltBadge}
  */
-export function buildBadge(org, repoName, badge, palette, categories) {
+export function buildBadge(org, repoName, badge, palette, categories, ciColor = null) {
   const def = categories.categories[badge.type];
   if (!def) throw new Error(`Unknown badge type: ${badge.type}`);
   const params = `style=${palette.style}&labelColor=${palette.labelColor}`;
 
   if (badge.type === 'ci') {
     if (!badge.workflow) throw new Error(`${repoName}: ci badge requires workflow`);
-    const img = `https://img.shields.io/github/actions/workflow/status/${org}/${repoName}/${badge.workflow}?${params}&label=CI`;
+    if (!ciColor || !Object.values(palette.dynamic).includes(ciColor)) {
+      throw new Error(`${repoName}: CI color must come from the central dynamic palette`);
+    }
+    const img = `https://img.shields.io/github/actions/workflow/status/${org}/${repoName}/${badge.workflow}?${params}&label=CI&color=${ciColor}`;
     const link = `https://github.com/${org}/${repoName}/actions/workflows/${badge.workflow}`;
     return {
       type: 'ci',
       kind: 'dynamic',
       label: 'CI',
       value: null,
-      color: null,
+      color: ciColor,
       markdown: `[![CI](${img})](${link})`,
     };
   }
@@ -138,10 +192,13 @@ export function validate(config) {
   if (contrastRatio(palette.text, palette.labelColor) < 4.5) {
     issues.push('label text contrast below WCAG AA 4.5:1');
   }
-  for (const [key, color] of Object.entries(palette.static)) {
+  for (const [key, color] of Object.entries({ ...palette.static, ...palette.dynamic })) {
     if (contrastRatio(palette.text, color) < 4.5) {
-      issues.push(`static color ${key} contrast below WCAG AA 4.5:1`);
+      issues.push(`${key} contrast below WCAG AA 4.5:1`);
     }
+  }
+  if (new Set(Object.values(palette.dynamic)).size !== 4) {
+    issues.push('dynamic palette must contain exactly four distinct colors');
   }
 
   const seenRepos = new Set();
@@ -156,7 +213,7 @@ export function validate(config) {
       issues.push(`${entry.repo}: badges are not in canonical order`);
     }
     /** @type {BuiltBadge[]} */
-    const badges = entry.badges.map((b) => buildBadge(registry.org, entry.repo, b, palette, categories));
+    const badges = entry.badges.map((b) => buildBadge(registry.org, entry.repo, b, palette, categories, palette.dynamic.unknown));
     const statics = badges.filter((b) => b.kind === 'static');
     for (let i = 1; i < statics.length; i += 1) {
       const previous = statics[i - 1];
@@ -179,7 +236,7 @@ export function validate(config) {
   const colorByType = new Map();
   for (const entry of registry.repos) {
     for (const badge of entry.badges) {
-      const built = buildBadge(registry.org, entry.repo, badge, palette, categories);
+      const built = buildBadge(registry.org, entry.repo, badge, palette, categories, palette.dynamic.unknown);
       if (built.kind !== 'static' || !built.color) continue;
       const previous = colorByType.get(built.type);
       if (previous && previous !== built.color.toLowerCase()) {
@@ -191,16 +248,39 @@ export function validate(config) {
   return issues;
 }
 
-/** @param {Config} [config] @returns {GeneratedRepo[]} */
-export function generate(config = loadConfig()) {
+/**
+ * @param {Config} [config]
+ * @param {StatusResolver} [statusResolver]
+ * @returns {Promise<GeneratedRepo[]>}
+ */
+export async function generate(config = loadConfig(), statusResolver = liveStatusResolver) {
   const issues = validate(config);
   if (issues.length) throw new Error(`Invalid badge governance config:\n- ${issues.join('\n- ')}`);
+  const org = config.registry.org;
+  /** @type {Map<string, string>} */
+  const ciColors = new Map();
+  for (const entry of config.registry.repos) {
+    for (const badge of entry.badges) {
+      if (badge.type !== 'ci' || !badge.workflow) continue;
+      const semantic = await statusResolver(org, entry.repo, badge.workflow);
+      if (!(semantic in config.palette.dynamic)) {
+        throw new Error(`${entry.repo}: invalid dynamic semantic ${semantic}`);
+      }
+      const color = config.palette.dynamic[semantic];
+      if (!color) throw new Error(`${entry.repo}: missing palette color for ${semantic}`);
+      ciColors.set(`${entry.repo}/${badge.workflow}`, color);
+    }
+  }
   return config.registry.repos.map((entry) => ({
     repo: entry.repo,
     visibility: entry.visibility,
-    badges: entry.badges.map((b) => buildBadge(config.registry.org, entry.repo, b, config.palette, config.categories)),
+    badges: entry.badges.map((b) =>
+      buildBadge(org, entry.repo, b, config.palette, config.categories, ciColors.get(`${entry.repo}/${b.workflow}`) ?? null),
+    ),
     line: entry.badges
-      .map((b) => buildBadge(config.registry.org, entry.repo, b, config.palette, config.categories).markdown)
+      .map((b) =>
+        buildBadge(org, entry.repo, b, config.palette, config.categories, ciColors.get(`${entry.repo}/${b.workflow}`) ?? null).markdown,
+      )
       .join(' '),
   }));
 }
@@ -214,7 +294,16 @@ export function annotatedLine(result) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
   const args = process.argv.slice(2);
-  const results = generate(config);
+  let resolver = liveStatusResolver;
+  const statusIndex = args.indexOf('--status-json');
+  if (statusIndex >= 0) {
+    const statusPath = args[statusIndex + 1];
+    if (!statusPath) throw new Error('--status-json requires a file path');
+    const statuses = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    /** @type {StatusResolver} */
+    resolver = async (org, repo) => resolveSemantic(statuses[repo] ?? null);
+  }
+  const results = await generate(config, resolver);
   if (args[0] === '--repo') {
     const found = results.find((r) => r.repo === args[1]);
     if (!found) {

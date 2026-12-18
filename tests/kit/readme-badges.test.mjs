@@ -1,17 +1,45 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildBadge, contrastRatio, generate, loadConfig, validate } from '../../governance/readme-badges/generate.mjs';
+import {
+  buildBadge,
+  contrastRatio,
+  generate,
+  loadConfig,
+  resolveSemantic,
+  validate,
+} from '../../governance/readme-badges/generate.mjs';
 
 /** @typedef {{repo: string, visibility: string, badges: Array<{kind: string, type: string, color: string|null, markdown: string}>, line: string}} GeneratedRepo */
 /** @typedef {{type: string, value?: string, link?: string, workflow?: string}} BadgeSpec */
 /** @typedef {{repo: string, badges: BadgeSpec[]}} RegistryRepo */
 
 const config = loadConfig();
-const results = generate(config);
+/** @type {(org: string, repo: string, workflow: string) => Promise<'success'|'failure'|'waiting'|'unknown'>} */
+const successResolver = async () => 'success';
+const results = await generate(config, successResolver);
 
 test('central config satisfies badge governance rules', () => {
   assert.deepEqual(validate(config), []);
+});
+
+test('palette is exactly the mandated set', () => {
+  assert.equal(config.palette.style, 'flat-square');
+  assert.equal(config.palette.labelColor, '19283E');
+  assert.equal(config.palette.text, 'FFFFFF');
+  assert.deepEqual(config.palette.static, {
+    license: '376D9C',
+    platform: '286F78',
+    release: '70608F',
+    runtime: '89684D',
+    other: '54677D',
+  });
+  assert.deepEqual(config.palette.dynamic, {
+    success: '367A48',
+    failure: 'B84242',
+    waiting: '8C682B',
+    unknown: '64748B',
+  });
 });
 
 test('public-repo coverage and unchanged badge counts', () => {
@@ -72,15 +100,30 @@ test('style tokens and English text are uniform', () => {
   }
 });
 
-test('dynamic badges only appear on public repos and use real workflow links', () => {
+test('dynamic badges use only palette colors from real state', () => {
+  const legal = new Set(Object.values(config.palette.dynamic));
   for (const result of results) {
     const dynamic = result.badges.filter(/** @param {GeneratedRepo['badges'][number]} b */ (b) => b.kind === 'dynamic');
     if (result.visibility === 'private') assert.equal(dynamic.length, 0);
     for (const badge of dynamic) {
+      assert.ok(badge.color && legal.has(badge.color), `${result.repo} uses a non-palette CI color`);
+      assert.match(badge.markdown, /[?&]color=[0-9A-Fa-f]{6}/);
       assert.match(badge.markdown, /img\.shields\.io\/github\/actions\/workflow\/status\/fongap-labs\//);
       assert.ok(badge.markdown.includes(`https://github.com/fongap-labs/${result.repo}/actions/workflows/`));
-      assert.doesNotMatch(badge.markdown, /color=/);
     }
+  }
+});
+
+test('real workflow state maps to exactly one legal semantic color', () => {
+  assert.equal(resolveSemantic(null), 'unknown');
+  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'success' }), 'success');
+  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'failure' }), 'failure');
+  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'timed_out' }), 'failure');
+  assert.equal(resolveSemantic({ status: 'in_progress', conclusion: null }), 'waiting');
+  assert.equal(resolveSemantic({ status: 'queued', conclusion: null }), 'waiting');
+  assert.equal(resolveSemantic({ status: 'unknown-state', conclusion: null }), 'unknown');
+  for (const semantic of ['success', 'failure', 'waiting', 'unknown']) {
+    assert.match(config.palette.dynamic[semantic] ?? '', /^[0-9A-F]{6}$/);
   }
 });
 
@@ -94,7 +137,13 @@ test('all palette backgrounds meet WCAG AA against white text', () => {
 test('generator output matches a known canonical line', () => {
   const entry = config.registry.repos.find(/** @param {RegistryRepo} r */ (r) => r.repo === 'delta');
   if (!entry) throw new Error('delta missing from registry');
-  const badges = entry.badges.map(/** @param {BadgeSpec} b */ (b) => buildBadge('fongap-labs', entry.repo, b, config.palette, config.categories));
+  const badges = entry.badges.map(/** @param {BadgeSpec} b */ (b) =>
+    buildBadge('fongap-labs', entry.repo, b, config.palette, config.categories, config.palette.dynamic.success),
+  );
+  assert.equal(
+    badges[0]?.color,
+    '367A48',
+  );
   assert.equal(
     badges[1]?.markdown,
     '[![License](https://img.shields.io/badge/License-Apache%202.0-376D9C?style=flat-square&labelColor=19283E)](LICENSE)',
