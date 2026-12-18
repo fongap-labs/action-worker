@@ -25,6 +25,7 @@ function Invoke-Checked {
       'release-acceptance' { 900 }
       'release-privacy' { 900 }
       'release-archive-extraction' { 300 }
+      'engine-build' { 900 }
       default { throw 'Unrecognized Delta Windows CI command phase.' }
     }
     $trustedArguments = @()
@@ -123,7 +124,13 @@ try {
   $cliName = 'delta.cmd'
   if ($usesCentralAssembly) {
     $packagingTargetJson = ConvertTo-Json -InputObject $packagingDeclaration -Depth 8 -Compress
-    $nameLines = @(& node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/export-packaging-names.ts') $packagingTargetJson)
+    $centralEngine = Join-Path $env:CENTRAL_CI_AW_ROOT 'rust-engine/target/debug/aw-engine.exe'
+    if (-not (Test-Path -LiteralPath $centralEngine -PathType Leaf)) {
+      $stage = 'engine-build'
+      Write-Host "Delta Windows CI start stage=$stage"
+      Invoke-Checked 'cargo.exe' @('build', '--manifest-path', (Join-Path $env:CENTRAL_CI_AW_ROOT 'rust-engine/Cargo.toml'))
+    }
+    $nameLines = @(& $centralEngine 'export-packaging-names' $packagingTargetJson (Join-Path $env:CENTRAL_CI_AW_ROOT 'contracts/release-build.json'))
     if ($LASTEXITCODE -ne 0) {
       throw 'Central packaging name derivation failed.'
     }
