@@ -18,8 +18,9 @@ function Invoke-Checked {
 
 $root = [System.IO.Path]::GetFullPath($TargetRoot)
 $control = Join-Path $env:GITHUB_WORKSPACE 'ci-control'
-$product = Join-Path $root 'projects/delta'
-$controlProduct = Join-Path $control 'projects/delta'
+# Root layout: the product is the repository root. Projects layout: projects/delta.
+$product = if (Test-Path -LiteralPath (Join-Path $root 'projects/delta')) { Join-Path $root 'projects/delta' } else { $root }
+$controlProduct = if (Test-Path -LiteralPath (Join-Path $control 'projects/delta')) { Join-Path $control 'projects/delta' } else { $control }
 if ($env:CI -ne 'true' -or -not (Test-Path -LiteralPath (Join-Path $root '.git'))) {
   throw 'Delta Windows verification requires a pinned CI checkout.'
 }
@@ -37,7 +38,7 @@ if ($env:CENTRAL_CI_PR_NUMBER -ne '0') {
     $requiresRust = $rustFlags[0] -ceq 'rust=true'
     # Toolchain or native archive pin changes also need native verification.
     if (@($changed | Where-Object {
-      $_ -cmatch '^(projects/delta/rust-toolchain\.toml|\.github/sherpa-archives\.json|projects/delta/scripts/(detect-ci-path\.sh|fetch_sherpa_archive\.py))$'
+      $_ -cmatch '^(?:projects/delta/)?(?:rust-toolchain\.toml|scripts/(?:detect-ci-path\.sh|fetch_sherpa_archive\.py))$|^\.github/sherpa-archives\.json$'
     }).Count -gt 0) { $requiresRust = $true }
   }
   finally { Pop-Location }
