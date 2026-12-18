@@ -40,7 +40,7 @@ jobs:
       diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
       head_sha: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
       merge_sha: ${{ steps.merge_ref.outputs.merge_sha || '' }}
-      control_ref: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
+      control_ref: ${{ steps.merge_ref.outputs.control_ref || steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
       candidate_control: ${{ steps.ci_control.outputs.candidate_control || 'false' }}
       is_private: ${{ steps.visibility.outputs.is_private }}
       has_windows: ${{ steps.capabilities.outputs.has_windows }}
@@ -353,12 +353,16 @@ jobs:
           else
             expected_control_sha="$merge_base_sha"
           fi
+          # The PR base can advance after control resolution. The pinned merge
+          # snapshot is authoritative, so repin instead of failing the whole run.
           if [[ "$CI_CONTROL_REF" != "$expected_control_sha" ]]; then
-            echo "::error::CI control revision changed before snapshot pinning." >&2
-            exit 75
+            echo "::notice::CI control revision advanced from $CI_CONTROL_REF to $expected_control_sha before snapshot pinning; using the pinned snapshot."
           fi
-          echo "base_sha=$merge_base_sha" >> "$GITHUB_OUTPUT"
-          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "control_ref=$expected_control_sha"
+            echo "base_sha=$merge_base_sha"
+            echo "merge_sha=$merge_sha"
+          } >> "$GITHUB_OUTPUT"
           echo "Pinned PR merge snapshot: $merge_sha (base: $merge_base_sha, head: $merge_head_sha)"
 
       - name: Validate requested revision
@@ -380,7 +384,7 @@ jobs:
         env:
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
-          CONTROL_REF: ${{ steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
+          CONTROL_REF: ${{ steps.merge_ref.outputs.control_ref || steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
         run: node scripts/resolve-ci-capabilities.ts "$REPOSITORY" "$CONTROL_REF"
 

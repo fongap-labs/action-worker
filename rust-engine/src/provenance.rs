@@ -61,6 +61,23 @@ fn head_sha(value: &Value) -> &str {
         .unwrap_or("")
 }
 
+fn commit_tree(value: &Value) -> &str {
+    value
+        .get("commit")
+        .and_then(|commit| commit.get("tree"))
+        .map(|tree| text(tree, "sha"))
+        .unwrap_or("")
+}
+
+fn commit_parent(value: &Value) -> &str {
+    value
+        .get("parents")
+        .and_then(Value::as_array)
+        .and_then(|parents| parents.first())
+        .map(|parent| text(parent, "sha"))
+        .unwrap_or("")
+}
+
 fn merged_pr_number_hint(commit: &Value) -> Option<u64> {
     let details = commit.get("commit")?;
     let subject = text(details, "message")
@@ -70,6 +87,53 @@ fn merged_pr_number_hint(commit: &Value) -> Option<u64> {
     let pattern = regex::Regex::new(r"\(#([1-9][0-9]*)\)$").ok()?;
     let captures = pattern.captures(subject)?;
     captures.get(1)?.as_str().parse().ok()
+}
+
+fn is_merged_pull(value: &Value, pr_number: u64, target_branch: &str) -> bool {
+    value.is_object()
+        && !text(value, "merged_at").is_empty()
+        && crate::is_full_sha(text(value, "merge_commit_sha"))
+        && base_ref(value) == target_branch
+        && number(value, "number") == pr_number as f64
+}
+
+/// A merge queue may replay a merged pull request onto a newer base, so the
+/// commit on the branch is not the pull request's recorded merge SHA. Accept
+/// the rewrite only when the tree transition is identical: the write and its
+/// parent have the same trees as the recorded merge and its parent. That proves
+/// the write introduced exactly the merged change and did not roll anything back.
+fn rewritten_merge_matches(
+    reader: &dyn GithubRead,
+    repository: &str,
+    write_commit: &Value,
+    merged_commit: &Value,
+) -> PolicyResult<bool> {
+    let write_tree = commit_tree(write_commit);
+    if write_tree.is_empty() || write_tree != commit_tree(merged_commit) {
+        return Ok(false);
+    }
+    let has_one_parent = |value: &Value| {
+        value
+            .get("parents")
+            .and_then(Value::as_array)
+            .is_some_and(|parents| parents.len() == 1)
+    };
+    if !has_one_parent(write_commit) || !has_one_parent(merged_commit) {
+        return Ok(false);
+    }
+    let write_parent = commit_parent(write_commit);
+    let merged_parent = commit_parent(merged_commit);
+    if !crate::is_full_sha(write_parent) || !crate::is_full_sha(merged_parent) {
+        return Ok(false);
+    }
+    let read_tree = |sha: &str| -> PolicyResult<String> {
+        let commit = reader
+            .get(&format!("repos/{repository}/commits/{sha}"))
+            .map_err(|error| PolicyError::new(error.message, 65))?;
+        Ok(commit_tree(&commit).to_string())
+    };
+    let write_parent_tree = read_tree(write_parent)?;
+    Ok(!write_parent_tree.is_empty() && write_parent_tree == read_tree(merged_parent)?)
 }
 
 /// Parses an `aw-transfer/<source>/<pr>/<attempt>` staging ref.
@@ -143,6 +207,7 @@ pub fn resolve_managed_branch_merge(
         .cloned()
         .collect();
     let mut fallback: Option<Value> = None;
+    let mut is_rewritten_merge = false;
     if candidates.is_empty() {
         if let Some(hint) = merged_pr_number_hint(commit) {
             let pull = reader
@@ -151,6 +216,16 @@ pub fn resolve_managed_branch_merge(
             if is_exact_merge(&pull) && number(&pull, "number") == hint as f64 {
                 candidates.push(pull.clone());
                 fallback = Some(pull);
+            } else if is_merged_pull(&pull, hint, target_branch) {
+                let merged_sha = text(&pull, "merge_commit_sha");
+                let merged_commit = reader
+                    .get(&format!("repos/{repository}/commits/{merged_sha}"))
+                    .map_err(|error| PolicyError::new(error.message, 65))?;
+                if rewritten_merge_matches(reader, repository, commit, &merged_commit)? {
+                    candidates.push(pull.clone());
+                    fallback = Some(pull);
+                    is_rewritten_merge = true;
+                }
             }
         }
     }
@@ -175,7 +250,7 @@ pub fn resolve_managed_branch_merge(
     let pull_head = head_sha(&pull).to_string();
     if number(&pull, "number") as u64 != pr_number
         || text(&pull, "merged_at").is_empty()
-        || text(&pull, "merge_commit_sha") != write_sha
+        || (!is_rewritten_merge && text(&pull, "merge_commit_sha") != write_sha)
         || base_ref(&pull) != target_branch
         || !crate::is_full_sha(&pull_head)
     {
@@ -296,5 +371,78 @@ mod tests {
         assert_eq!(attribution.managed_source, None);
         let empty = FakeReader(BTreeMap::new());
         assert!(resolve_managed_branch_merge(&empty, repository, "main", &write, &commit, &policy).is_err());
+    }
+
+    #[test]
+    fn rewritten_merge_is_attributed_only_when_the_tree_transition_matches() {
+        let policy = branch_policy();
+        let write = "a".repeat(40);
+        let write_parent = "b".repeat(40);
+        let merged = "c".repeat(40);
+        let merged_parent = "d".repeat(40);
+        let head = "e".repeat(40);
+        let tree = "1".repeat(40);
+        let parent_tree = "2".repeat(40);
+        let pull = json!({
+            "number": 7,
+            "state": "closed",
+            "merged_at": "2026-01-01T00:00:00Z",
+            "merge_commit_sha": merged,
+            "base": {"ref": "main"},
+            "head": {"sha": head, "ref": "feat/x"}
+        });
+        let commit = json!({
+            "sha": write,
+            "commit": {"message": "feat: x (#7)", "tree": {"sha": tree}},
+            "parents": [{"sha": write_parent}]
+        });
+        let mut paths = BTreeMap::from([
+            (
+                format!("repos/{REPOSITORY}/commits/{write}/pulls?per_page=100"),
+                json!([]),
+            ),
+            (format!("repos/{REPOSITORY}/pulls/7"), pull),
+            (
+                format!("repos/{REPOSITORY}/commits/{merged}"),
+                json!({
+                    "sha": merged,
+                    "commit": {"tree": {"sha": tree}},
+                    "parents": [{"sha": merged_parent}]
+                }),
+            ),
+            (
+                format!("repos/{REPOSITORY}/commits/{write_parent}"),
+                json!({"sha": write_parent, "commit": {"tree": {"sha": parent_tree}}}),
+            ),
+            (
+                format!("repos/{REPOSITORY}/commits/{merged_parent}"),
+                json!({"sha": merged_parent, "commit": {"tree": {"sha": parent_tree}}}),
+            ),
+        ]);
+        let attribution = resolve_managed_branch_merge(
+            &FakeReader(paths.clone()),
+            REPOSITORY,
+            "main",
+            &write,
+            &commit,
+            &policy,
+        )
+        .unwrap();
+        assert_eq!(attribution.pr_number, 7);
+        assert_eq!(attribution.pr_head_sha, head);
+
+        paths.insert(
+            format!("repos/{REPOSITORY}/commits/{merged_parent}"),
+            json!({"sha": merged_parent, "commit": {"tree": {"sha": "3".repeat(40)}}}),
+        );
+        assert!(resolve_managed_branch_merge(
+            &FakeReader(paths),
+            REPOSITORY,
+            "main",
+            &write,
+            &commit,
+            &policy,
+        )
+        .is_err());
     }
 }
