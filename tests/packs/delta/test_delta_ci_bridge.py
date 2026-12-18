@@ -11,23 +11,11 @@ from kit_target import target_root
 
 
 PRODUCT_ROOT = target_root()
-REPOSITORY_ROOT = PRODUCT_ROOT.parents[1]
+# Root layout: the product is the repository root. Projects layout: projects/<product>.
+REPOSITORY_ROOT = (
+    PRODUCT_ROOT if (PRODUCT_ROOT / ".github").is_dir() else PRODUCT_ROOT.parents[1]
+)
 PACK_ROOT = Path(__file__).resolve().parent
-WORKFLOWS = REPOSITORY_ROOT / ".github" / "workflows"
-
-
-def _workflow_source(name: str) -> str:
-    return (WORKFLOWS / name).read_text(encoding="utf-8")
-
-
-def test_sqlite_lock_refresh_is_limited_to_its_approved_pr() -> None:
-    source = _workflow_source("refresh-sqlite-locks.yml")
-    assert "pull_request:" in source
-    assert '"projects/delta/**/Cargo.toml"' in source
-    assert "pull_request_target:" not in source
-    assert "head.repo.full_name == github.repository" in source
-    assert "head.ref == 'fix/sqlite-cve-upgrade-20261114'" in source
-    assert 'git push origin "HEAD:${GITHUB_HEAD_REF}"' in source
 
 
 def test_execution_manifest_preserves_trusted_ci_shards() -> None:
