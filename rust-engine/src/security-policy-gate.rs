@@ -31,6 +31,14 @@ pub struct ApprovedWorkflow {
     pub sha256: String,
 }
 
+/// A first-party reusable workflow that is intentionally called through a
+/// moving governance ref (the central main). Third-party actions never qualify.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedUnpinnedWorkflow {
+    pub repository: String,
+    pub reference: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct SecurityPolicy {
     pub path_allow: Vec<String>,
@@ -40,6 +48,7 @@ pub struct SecurityPolicy {
     pub secret_allowlist: Vec<SecretAllowance>,
     pub workflow_forbidden: Vec<NamedPattern>,
     pub approved_workflows: Vec<ApprovedWorkflow>,
+    pub trusted_unpinned_workflows: Vec<TrustedUnpinnedWorkflow>,
     pub require_pinned_actions: bool,
 }
 
@@ -164,6 +173,36 @@ pub fn load_policy(path: &Path) -> Result<SecurityPolicy, String> {
         }
     }
 
+    let mut trusted_unpinned_workflows = Vec::new();
+    if let Some(items) = value.get("trusted_unpinned_workflows") {
+        let items = items.as_array().ok_or(
+            "::error::Invalid security policy field: trusted_unpinned_workflows.".to_string(),
+        )?;
+        let repository_pattern = Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+            .expect("repository regex");
+        let reference_pattern = Regex::new(r"^[A-Za-z0-9._/-]+$").expect("reference regex");
+        for item in items {
+            let fields = item.as_object().ok_or(
+                "::error::Invalid security policy entry: trusted_unpinned_workflows.".to_string(),
+            )?;
+            let repository = fields.get("repository").and_then(Value::as_str).unwrap_or("");
+            let reference = fields.get("ref").and_then(Value::as_str).unwrap_or("");
+            if !repository_pattern.is_match(repository)
+                || !reference_pattern.is_match(reference)
+                || reference.contains("..")
+                || reference.ends_with('/')
+            {
+                return Err(
+                    "::error::Invalid security policy entry: trusted_unpinned_workflows.".to_string(),
+                );
+            }
+            trusted_unpinned_workflows.push(TrustedUnpinnedWorkflow {
+                repository: repository.to_string(),
+                reference: reference.to_string(),
+            });
+        }
+    }
+
     Ok(SecurityPolicy {
         path_allow: string_array(value.get("path_allow_patterns"), "path_allow_patterns")?,
         forbidden_path: string_array(
@@ -178,6 +217,7 @@ pub fn load_policy(path: &Path) -> Result<SecurityPolicy, String> {
             "workflow_forbidden_patterns",
         )?,
         approved_workflows,
+        trusted_unpinned_workflows,
         require_pinned_actions: value
             .get("require_pinned_actions")
             .and_then(Value::as_bool)
@@ -215,7 +255,35 @@ fn is_workflow_path(path: &str) -> bool {
     false
 }
 
-fn scan_pinned_actions(path: &str, content: &str) -> Vec<SecurityViolation> {
+/// A first-party reusable workflow may follow a moving governance ref only when
+/// the policy names its exact repository and ref. Everything else stays pinned.
+fn is_trusted_unpinned(
+    value: &str,
+    reference: &str,
+    trusted: &[TrustedUnpinnedWorkflow],
+) -> bool {
+    let Some((located, _)) = value.rsplit_once('@') else {
+        return false;
+    };
+    let mut parts = located.split('/');
+    let (Some(owner), Some(repository)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let path: Vec<&str> = parts.collect();
+    if path.len() < 2 || path[0] != ".github" {
+        return false;
+    }
+    let repository = format!("{owner}/{repository}");
+    trusted
+        .iter()
+        .any(|item| item.repository == repository && item.reference == reference)
+}
+
+fn scan_pinned_actions(
+    path: &str,
+    content: &str,
+    trusted: &[TrustedUnpinnedWorkflow],
+) -> Vec<SecurityViolation> {
     let mut violations = Vec::new();
     let line_pattern = Regex::new(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)(?:\s+#.*)?$").expect("line regex");
     let sha_pattern = Regex::new(r"(?i)^[0-9a-f]{40}$").expect("sha regex");
@@ -228,7 +296,7 @@ fn scan_pinned_actions(path: &str, content: &str) -> Vec<SecurityViolation> {
             continue;
         }
         let reference = value.rsplit_once('@').map(|(_, ref_)| ref_).unwrap_or("");
-        if !sha_pattern.is_match(reference) {
+        if !sha_pattern.is_match(reference) && !is_trusted_unpinned(value, reference, trusted) {
             violations.push(SecurityViolation {
                 rule: "unpinned-action".to_string(),
                 path: path.to_string(),
@@ -526,7 +594,11 @@ pub fn collect_security_violations(
                 }
             }
             if policy.require_pinned_actions {
-                violations.extend(scan_pinned_actions(path, &content));
+                violations.extend(scan_pinned_actions(
+                    path,
+                    &content,
+                    &policy.trusted_unpinned_workflows,
+                ));
             }
         }
     }
@@ -543,4 +615,58 @@ pub fn collect_security_violations(
         unique.insert(violation);
     }
     Ok(unique.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trusted() -> Vec<TrustedUnpinnedWorkflow> {
+        vec![TrustedUnpinnedWorkflow {
+            repository: "fongap-labs/action-worker".to_string(),
+            reference: "main".to_string(),
+        }]
+    }
+
+    #[test]
+    fn central_reusable_workflows_may_follow_the_governance_ref() {
+        let pinned = "a".repeat(40);
+        let content = format!(
+            "jobs:\n  a:\n    uses: fongap-labs/action-worker/.github/workflows/private-source-ci.yml@main\n  b:\n    uses: actions/checkout@v4\n  c:\n    uses: fongap-labs/action-worker/.github/workflows/private-source-ci.yml@{pinned}\n  d:\n    uses: other/repo/.github/workflows/x.yml@main\n"
+        );
+        let violations = scan_pinned_actions(".github/workflows/x.yml", &content, &trusted());
+        assert_eq!(violations.len(), 2);
+        assert!(violations.iter().all(|violation| violation.rule == "unpinned-action"));
+        assert_eq!(
+            violations.iter().map(|violation| violation.line.unwrap()).collect::<Vec<_>>(),
+            vec![5, 9]
+        );
+    }
+
+    #[test]
+    fn a_trusted_reference_never_covers_another_repository_or_ref() {
+        let content = "    uses: fongap-labs/action-worker/.github/workflows/x.yml@next\n    uses: evil/action-worker/.github/workflows/x.yml@main\n    uses: fongap-labs/action-worker/README.md@main\n";
+        assert_eq!(
+            scan_pinned_actions(".github/workflows/x.yml", content, &trusted()).len(),
+            3
+        );
+        assert_eq!(
+            scan_pinned_actions(
+                ".github/workflows/x.yml",
+                "    uses: fongap-labs/action-worker/.github/workflows/x.yml@main\n",
+                &trusted()
+            )
+            .len(),
+            0
+        );
+        assert_eq!(
+            scan_pinned_actions(
+                ".github/workflows/x.yml",
+                "    uses: fongap-labs/action-worker/.github/workflows/x.yml@main\n",
+                &[]
+            )
+            .len(),
+            1
+        );
+    }
 }
