@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { createGitWorktreePreparer } from '#target/runtime/git-worktree-preparer.mjs';
-import { createClaudeCodeExecutor } from '#target/runtime/claude-code-executor.mjs';
+import { createGitWorktreePreparer } from '#target/runtime/git-worktree-preparer.ts';
+import { createClaudeCodeExecutor } from '#target/runtime/claude-code-executor.ts';
 
 const REPO = 'fongap-labs/demo';
 const REF = 'task_' + 'a'.repeat(64);

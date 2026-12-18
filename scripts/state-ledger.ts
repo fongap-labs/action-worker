@@ -1,0 +1,1261 @@
+import { createHash, randomBytes } from "node:crypto";
+import {
+  GithubReader,
+  getJsonString,
+  githubEnvironment,
+  isGithubMissing,
+  isJsonRecord,
+} from "./github-api.ts";
+import { CliError, runCommand } from "./runtime-command.ts";
+import { parseStatusSigningKeys } from "./status-signing-keys.ts";
+import { openBytes, sealBytes, type SealKind } from "./task-state.ts";
+
+/**
+ * Durable control-plane state for task identities, leases, API budgets and
+ * recovery markers. The control repository holds one encrypted document per
+ * shard on a dedicated orphan branch; GitHub's file SHA provides the
+ * compare-and-swap token, so no external database or server is required.
+ */
+
+export const STATE_LEDGER_SCHEMA_VERSION = "1";
+export const STATE_LEDGER_BRANCH = "aw-state";
+export const STATE_LEDGER_PATH_PREFIX = "state/v1";
+export const STATE_LEDGER_MAX_PLAINTEXT_BYTES = 256 * 1024;
+export const STATE_LEDGER_MAX_RETRIES = 4;
+export const API_BUDGET_RESERVE_RATIO = 0.25;
+export const MAX_TASK_ATTEMPTS = 5;
+
+const sealKind: SealKind = "state-ledger";
+const SHA = /^[0-9a-f]{40}$/;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SHARD = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+
+export const taskStates = [
+  "Pending",
+  "Running",
+  "Passed",
+  "Retryable",
+  "Failed",
+  "Queued",
+  "Merged",
+  "Superseded",
+] as const;
+export type TaskState = (typeof taskStates)[number];
+
+export const failureClasses = ["code", "infrastructure", "merge"] as const;
+export type FailureClass = (typeof failureClasses)[number];
+
+export type TaskIdentity = {
+  repository_id: number;
+  target_ref: string;
+  pr_number: number | null;
+  merge_group_id: string | null;
+  head_sha: string;
+  effective_merge_sha: string;
+  workflow_version: string;
+  policy_digest: string;
+  execution_scope: string;
+};
+
+export type TaskRecord = {
+  task_id: string;
+  identity: TaskIdentity;
+  state: TaskState;
+  attempts: number;
+  failure_class: FailureClass | null;
+  last_error: string | null;
+  resume_at: string | null;
+  updated_at: string;
+};
+
+export type StateLease = {
+  key: string;
+  owner: string;
+  lease_id: string;
+  acquired_at: string;
+  expires_at: string;
+};
+
+export const apiPriorities = ["P0", "P1", "P2", "P3", "P4"] as const;
+export type ApiPriority = (typeof apiPriorities)[number];
+
+export type ApiBudgetPool = {
+  pool_id: string;
+  limit: number;
+  window_seconds: number;
+  window_resets_at: string;
+  used: number;
+  requests: Record<ApiPriority, number>;
+  paused_until: string | null;
+  paused_reason: string | null;
+};
+
+export type DedupeEntry = {
+  task_id: string;
+  expires_at: string;
+};
+
+export type RecoveryEntry = {
+  task_id: string;
+  at: string;
+  event: string;
+};
+
+export type StateLedgerDocument = {
+  schema_version: typeof STATE_LEDGER_SCHEMA_VERSION;
+  shard: string;
+  revision: number;
+  updated_at: string;
+  tasks: Record<string, TaskRecord>;
+  leases: Record<string, StateLease>;
+  budgets: Record<string, ApiBudgetPool>;
+  dedupe: Record<string, DedupeEntry>;
+  recovery: RecoveryEntry[];
+};
+
+export class StateLedgerConflictError extends Error {
+  readonly code = "STATE_LEDGER_CONFLICT";
+
+  constructor() {
+    super("State ledger changed concurrently; reload the current revision before retrying.");
+    this.name = "StateLedgerConflictError";
+  }
+}
+
+export class StateLeaseError extends Error {
+  readonly code = "STATE_LEASE_CONFLICT";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "StateLeaseError";
+  }
+}
+
+export class StateTransitionError extends Error {
+  readonly code = "STATE_TRANSITION";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "StateTransitionError";
+  }
+}
+
+export class StateBudgetExhaustedError extends Error {
+  readonly code = "STATE_BUDGET";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "StateBudgetExhaustedError";
+  }
+}
+
+export function isIsoTime(value: unknown): value is string {
+  return typeof value === "string" && ISO_TIME.test(value) && Number.isFinite(Date.parse(value));
+}
+
+function requireIsoTime(value: unknown, label: string): string {
+  if (!isIsoTime(value)) {
+    throw new CliError(`State ledger ${label} timestamp is invalid.`, 65);
+  }
+  return value;
+}
+
+function requireText(value: unknown, label: string, max = 512): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > max || value.includes("\0")) {
+    throw new CliError(`State ledger ${label} is invalid.`, 65);
+  }
+  return value;
+}
+
+/** Parse a dedicated 32-byte base64 state ledger key. */
+export function parseStateLedgerKey(raw: string): Buffer {
+  const key = Buffer.from(raw.trim(), "base64");
+  if (key.length !== 32) {
+    throw new CliError("State ledger key must be 32 bytes encoded as base64.", 64);
+  }
+  return key;
+}
+
+/**
+ * Derive the state ledger key from the existing status signing keyring so no
+ * additional repository Secret is required. The lowest key id is stable across
+ * active-key rotation, so existing state remains readable after rotation.
+ */
+export function deriveStateLedgerKeyFromStatusKeyring(raw: string): Buffer {
+  const parsed = parseStatusSigningKeys(raw);
+  if (!parsed) {
+    throw new CliError("AW_STATUS_KEYRING is required to derive the state ledger key.", 77);
+  }
+  const stableId = Object.keys(parsed.keys).sort()[0];
+  const encoded = stableId === undefined ? undefined : parsed.keys[stableId];
+  if (!encoded) {
+    throw new CliError("AW_STATUS_KEYRING has no usable key for the state ledger.", 77);
+  }
+  const source = Buffer.from(encoded, "base64url");
+  if (source.length !== 32) {
+    throw new CliError("AW_STATUS_KEYRING key material is invalid.", 65);
+  }
+  return createHash("sha256")
+    .update("fongap-labs-state-ledger:v1\0", "utf8")
+    .update(source)
+    .digest();
+}
+
+export function stateShardForRepository(repositoryId: number): string {
+  if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
+    throw new CliError("State ledger repository identity is invalid.", 65);
+  }
+  return `repo-${createHash("sha256").update(`repository:${repositoryId}`, "utf8").digest("hex").slice(0, 32)}`;
+}
+
+export function validateShard(shard: string): string {
+  if (!SHARD.test(shard)) {
+    throw new CliError("State ledger shard name is invalid.", 65);
+  }
+  return shard;
+}
+
+export function validateTaskIdentity(value: unknown): TaskIdentity {
+  if (!isJsonRecord(value)) {
+    throw new CliError("State ledger task identity is invalid.", 65);
+  }
+  const keys = Object.keys(value).sort().join(",");
+  if (
+    keys !==
+    "effective_merge_sha,execution_scope,head_sha,merge_group_id,policy_digest,pr_number,repository_id,target_ref,workflow_version"
+  ) {
+    throw new CliError("State ledger task identity has an unsupported schema.", 65);
+  }
+  if (!Number.isSafeInteger(value.repository_id) || (value.repository_id as number) <= 0) {
+    throw new CliError("State ledger repository identity is invalid.", 65);
+  }
+  const targetRef = requireText(value.target_ref, "target ref", 255);
+  if (/[\r\n]/.test(targetRef)) {
+    throw new CliError("State ledger target ref is invalid.", 65);
+  }
+  const prNumber = value.pr_number;
+  const mergeGroupId = value.merge_group_id;
+  if (prNumber !== null && (!Number.isSafeInteger(prNumber) || (prNumber as number) <= 0)) {
+    throw new CliError("State ledger PR identity is invalid.", 65);
+  }
+  if (mergeGroupId !== null) requireText(mergeGroupId, "merge group identity", 128);
+  if (prNumber === null && mergeGroupId === null) {
+    throw new CliError("State ledger task identity requires a PR or merge group.", 65);
+  }
+  const headSha = value.head_sha;
+  const mergeSha = value.effective_merge_sha;
+  if (typeof headSha !== "string" || !SHA.test(headSha)) {
+    throw new CliError("State ledger head SHA is invalid.", 65);
+  }
+  if (typeof mergeSha !== "string" || !SHA.test(mergeSha)) {
+    throw new CliError("State ledger effective merge SHA is invalid.", 65);
+  }
+  const identity: TaskIdentity = {
+    repository_id: value.repository_id as number,
+    target_ref: targetRef,
+    pr_number: prNumber as number | null,
+    merge_group_id: mergeGroupId as string | null,
+    head_sha: headSha,
+    effective_merge_sha: mergeSha,
+    workflow_version: requireText(value.workflow_version, "workflow version", 128),
+    policy_digest: requireText(value.policy_digest, "policy digest", 128),
+    execution_scope: requireText(value.execution_scope, "execution scope", 256),
+  };
+  return identity;
+}
+
+/** Stable canonical form used as the single task dedupe identity. */
+export function canonicalTaskIdentity(identity: TaskIdentity): string {
+  const valid = validateTaskIdentity(identity);
+  return JSON.stringify([
+    valid.repository_id,
+    valid.target_ref,
+    valid.pr_number,
+    valid.merge_group_id,
+    valid.head_sha,
+    valid.effective_merge_sha,
+    valid.workflow_version,
+    valid.policy_digest,
+    valid.execution_scope,
+  ]);
+}
+
+export function taskIdForIdentity(identity: TaskIdentity): string {
+  return `task-${createHash("sha256").update(canonicalTaskIdentity(identity), "utf8").digest("hex")}`;
+}
+
+export function createTaskRecord(identity: TaskIdentity, now: string): TaskRecord {
+  const valid = validateTaskIdentity(identity);
+  requireIsoTime(now, "task");
+  return {
+    task_id: taskIdForIdentity(valid),
+    identity: valid,
+    state: "Pending",
+    attempts: 0,
+    failure_class: null,
+    last_error: null,
+    resume_at: null,
+    updated_at: now,
+  };
+}
+
+const transitions: Record<TaskState, readonly TaskState[]> = {
+  Pending: ["Running", "Superseded"],
+  Running: ["Passed", "Retryable", "Failed", "Superseded"],
+  Passed: ["Queued"],
+  Retryable: ["Pending"],
+  Failed: ["Pending"],
+  Queued: ["Merged", "Retryable"],
+  Merged: [],
+  Superseded: [],
+};
+
+export function validateTaskRecord(value: unknown): TaskRecord {
+  if (!isJsonRecord(value)) throw new CliError("State ledger task record is invalid.", 65);
+  const keys = Object.keys(value).sort().join(",");
+  if (
+    keys !==
+    "attempts,failure_class,identity,last_error,resume_at,state,task_id,updated_at"
+  ) {
+    throw new CliError("State ledger task record has an unsupported schema.", 65);
+  }
+  const identity = validateTaskIdentity(value.identity);
+  if (value.task_id !== taskIdForIdentity(identity)) {
+    throw new CliError("State ledger task identity does not match its task id.", 65);
+  }
+  if (typeof value.state !== "string" || !taskStates.includes(value.state as TaskState)) {
+    throw new CliError("State ledger task state is invalid.", 65);
+  }
+  if (
+    typeof value.attempts !== "number" ||
+    !Number.isSafeInteger(value.attempts) ||
+    value.attempts < 0 ||
+    value.attempts > MAX_TASK_ATTEMPTS
+  ) {
+    throw new CliError("State ledger task attempts are invalid.", 65);
+  }
+  const failureClass = value.failure_class;
+  if (
+    failureClass !== null &&
+    (typeof failureClass !== "string" || !failureClasses.includes(failureClass as FailureClass))
+  ) {
+    throw new CliError("State ledger failure class is invalid.", 65);
+  }
+  if (failureClass !== null && !["Failed", "Retryable"].includes(value.state as string)) {
+    throw new CliError("State ledger failure class only belongs to failed or retryable tasks.", 65);
+  }
+  if (value.last_error !== null) requireText(value.last_error, "task error", 512);
+  if (value.resume_at !== null) requireIsoTime(value.resume_at, "task resume");
+  requireIsoTime(value.updated_at, "task");
+  return {
+    task_id: value.task_id,
+    identity,
+    state: value.state as TaskState,
+    attempts: value.attempts,
+    failure_class: failureClass as FailureClass | null,
+    last_error: (value.last_error as string | null) ?? null,
+    resume_at: (value.resume_at as string | null) ?? null,
+    updated_at: value.updated_at as string,
+  };
+}
+
+export type TaskTransitionOptions = {
+  now: string;
+  failureClass?: FailureClass;
+  lastError?: string | null;
+  resumeAt?: string | null;
+  validInputChanged?: boolean;
+};
+
+/**
+ * Applies the single task state machine. Deterministic failures may only
+ * return to Pending after the effective input actually changed; retryable
+ * infrastructure or merge failures return to Pending without that proof.
+ */
+export function transitionTaskRecord(
+  record: TaskRecord,
+  next: TaskState,
+  options: TaskTransitionOptions
+): TaskRecord {
+  const current = validateTaskRecord(record);
+  requireIsoTime(options.now, "task transition");
+  const allowed = transitions[current.state];
+  if (!allowed.includes(next)) {
+    throw new StateTransitionError(`Task ${current.task_id} cannot transition ${current.state} -> ${next}.`);
+  }
+  if (current.state === "Failed" && options.validInputChanged !== true) {
+    throw new StateTransitionError(
+      `Task ${current.task_id} failed deterministically; a changed effective input is required.`
+    );
+  }
+  const isFailureState = next === "Failed" || next === "Retryable";
+  let failureClass: FailureClass | null = null;
+  if (isFailureState) {
+    const candidate = options.failureClass ?? current.failure_class;
+    if (
+      candidate === null ||
+      candidate === undefined ||
+      !failureClasses.includes(candidate)
+    ) {
+      throw new StateTransitionError(`Task ${current.task_id} requires a failure classification.`);
+    }
+    failureClass = candidate;
+  }
+  const attempts = current.state === "Pending" && next === "Running"
+    ? current.attempts + 1
+    : current.attempts;
+  if (attempts > MAX_TASK_ATTEMPTS) {
+    throw new StateTransitionError(`Task ${current.task_id} exceeded its bounded retry attempts.`);
+  }
+  return validateTaskRecord({
+    ...current,
+    state: next,
+    attempts,
+    failure_class: failureClass,
+    last_error: isFailureState ? (options.lastError ?? null) : null,
+    resume_at: next === "Retryable" || next === "Pending" ? (options.resumeAt ?? null) : null,
+    updated_at: options.now,
+  });
+}
+
+export function validateStateLease(value: unknown): StateLease {
+  if (!isJsonRecord(value)) throw new CliError("State ledger lease is invalid.", 65);
+  const keys = Object.keys(value).sort().join(",");
+  if (keys !== "acquired_at,expires_at,key,lease_id,owner") {
+    throw new CliError("State ledger lease has an unsupported schema.", 65);
+  }
+  const acquiredAt = requireIsoTime(value.acquired_at, "lease");
+  const expiresAt = requireIsoTime(value.expires_at, "lease expiry");
+  if (Date.parse(expiresAt) <= Date.parse(acquiredAt)) {
+    throw new CliError("State ledger lease expiry must follow its acquisition.", 65);
+  }
+  return {
+    key: requireText(value.key, "lease key", 256),
+    owner: requireText(value.owner, "lease owner", 256),
+    lease_id: requireText(value.lease_id, "lease id", 128),
+    acquired_at: acquiredAt,
+    expires_at: expiresAt,
+  };
+}
+
+export function leaseIsActive(lease: StateLease, nowMs: number): boolean {
+  return Date.parse(lease.expires_at) > nowMs;
+}
+
+export function acquireLease(
+  existing: StateLease | null,
+  key: string,
+  owner: string,
+  ttlMs: number,
+  nowMs: number,
+  newLeaseId: () => string = () => randomBytes(16).toString("hex")
+): StateLease {
+  requireText(key, "lease key", 256);
+  requireText(owner, "lease owner", 256);
+  if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) {
+    throw new CliError("State ledger lease duration is invalid.", 65);
+  }
+  if (!Number.isFinite(nowMs)) throw new CliError("State ledger lease time is invalid.", 65);
+  if (existing) {
+    validateStateLease(existing);
+    if (existing.key !== key) throw new CliError("State ledger lease key does not match.", 65);
+    if (leaseIsActive(existing, nowMs)) {
+      if (existing.owner !== owner) {
+        throw new StateLeaseError(`Lease for ${key} is held by another owner until ${existing.expires_at}.`);
+      }
+      return existing;
+    }
+  }
+  const leaseId = requireText(newLeaseId(), "lease id", 128);
+  return validateStateLease({
+    key,
+    owner,
+    lease_id: leaseId,
+    acquired_at: new Date(nowMs).toISOString(),
+    expires_at: new Date(nowMs + ttlMs).toISOString(),
+  });
+}
+
+export function renewLease(
+  lease: StateLease,
+  leaseId: string,
+  owner: string,
+  ttlMs: number,
+  nowMs: number
+): StateLease {
+  const current = validateStateLease(lease);
+  if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || !Number.isFinite(nowMs)) {
+    throw new CliError("State ledger lease renewal is invalid.", 65);
+  }
+  if (current.lease_id !== leaseId || current.owner !== owner) {
+    throw new StateLeaseError(`Lease for ${current.key} is not owned by the caller.`);
+  }
+  if (!leaseIsActive(current, nowMs)) {
+    throw new StateLeaseError(`Lease for ${current.key} has expired.`);
+  }
+  return validateStateLease({
+    ...current,
+    expires_at: new Date(nowMs + ttlMs).toISOString(),
+  });
+}
+
+export function releaseLease(lease: StateLease, leaseId: string, owner: string): null {
+  const current = validateStateLease(lease);
+  if (current.lease_id !== leaseId || current.owner !== owner) {
+    throw new StateLeaseError(`Lease for ${current.key} is not owned by the caller.`);
+  }
+  return null;
+}
+
+export function createApiBudgetPool(
+  poolId: string,
+  limit: number,
+  windowSeconds: number,
+  nowMs: number
+): ApiBudgetPool {
+  requireText(poolId, "budget pool id", 128);
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
+    throw new CliError("State ledger budget limit is invalid.", 65);
+  }
+  if (!Number.isSafeInteger(windowSeconds) || windowSeconds <= 0) {
+    throw new CliError("State ledger budget window is invalid.", 65);
+  }
+  if (!Number.isFinite(nowMs)) throw new CliError("State ledger budget time is invalid.", 65);
+  return {
+    pool_id: poolId,
+    limit,
+    window_seconds: windowSeconds,
+    window_resets_at: new Date(nowMs + windowSeconds * 1000).toISOString(),
+    used: 0,
+    requests: { P0: 0, P1: 0, P2: 0, P3: 0, P4: 0 },
+    paused_until: null,
+    paused_reason: null,
+  };
+}
+
+export function validateApiBudgetPool(value: unknown): ApiBudgetPool {
+  if (!isJsonRecord(value)) throw new CliError("State ledger budget pool is invalid.", 65);
+  const keys = Object.keys(value).sort().join(",");
+  if (
+    keys !==
+    "limit,paused_reason,paused_until,pool_id,requests,used,window_resets_at,window_seconds"
+  ) {
+    throw new CliError("State ledger budget pool has an unsupported schema.", 65);
+  }
+  const poolId = requireText(value.pool_id, "budget pool id", 128);
+  if (!Number.isSafeInteger(value.limit) || (value.limit as number) <= 0) {
+    throw new CliError("State ledger budget limit is invalid.", 65);
+  }
+  if (!Number.isSafeInteger(value.window_seconds) || (value.window_seconds as number) <= 0) {
+    throw new CliError("State ledger budget window is invalid.", 65);
+  }
+  if (
+    typeof value.used !== "number" ||
+    !Number.isSafeInteger(value.used) ||
+    value.used < 0 ||
+    value.used > (value.limit as number)
+  ) {
+    throw new CliError("State ledger budget usage is invalid.", 65);
+  }
+  if (!isJsonRecord(value.requests)) {
+    throw new CliError("State ledger budget priority counts are invalid.", 65);
+  }
+  if (Object.keys(value.requests).sort().join(",") !== [...apiPriorities].sort().join(",")) {
+    throw new CliError("State ledger budget priority counts have an unsupported schema.", 65);
+  }
+  const requests = {} as Record<ApiPriority, number>;
+  let total = 0;
+  for (const priority of apiPriorities) {
+    const count = value.requests[priority];
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+      throw new CliError("State ledger budget priority count is invalid.", 65);
+    }
+    requests[priority] = count;
+    total += count;
+  }
+  if (total !== value.used) {
+    throw new CliError("State ledger budget priority counts do not match total usage.", 65);
+  }
+  const pausedUntil = value.paused_until === null ? null : requireIsoTime(value.paused_until, "budget pause");
+  const pausedReason = value.paused_reason === null ? null : requireText(value.paused_reason, "budget pause reason", 256);
+  if ((pausedUntil === null) !== (pausedReason === null)) {
+    throw new CliError("State ledger budget pause fields are inconsistent.", 65);
+  }
+  return {
+    pool_id: poolId,
+    limit: value.limit as number,
+    window_seconds: value.window_seconds as number,
+    window_resets_at: requireIsoTime(value.window_resets_at, "budget reset"),
+    used: value.used,
+    requests,
+    paused_until: pausedUntil,
+    paused_reason: pausedReason,
+  };
+}
+
+export function apiBudgetReserve(limit: number): number {
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
+    throw new CliError("State ledger budget limit is invalid.", 65);
+  }
+  return Math.ceil(limit * API_BUDGET_RESERVE_RATIO);
+}
+
+/** Normalizes a pool into its current window without mutating the input. */
+export function normalizeApiBudgetPool(pool: ApiBudgetPool, nowMs: number): ApiBudgetPool {
+  const current = validateApiBudgetPool(pool);
+  let resetsAt = Date.parse(current.window_resets_at);
+  let next = { ...current, requests: { ...current.requests } };
+  if (nowMs >= resetsAt) {
+    const windowMs = current.window_seconds * 1000;
+    const windows = Math.floor((nowMs - resetsAt) / windowMs) + 1;
+    resetsAt += windows * windowMs;
+    next = {
+      ...next,
+      window_resets_at: new Date(resetsAt).toISOString(),
+      used: 0,
+      requests: { P0: 0, P1: 0, P2: 0, P3: 0, P4: 0 },
+    };
+  }
+  if (next.paused_until !== null && Date.parse(next.paused_until) <= nowMs) {
+    next = { ...next, paused_until: null, paused_reason: null };
+  }
+  return validateApiBudgetPool(next);
+}
+
+export function budgetAllows(pool: ApiBudgetPool, priority: ApiPriority, nowMs: number): boolean {
+  const current = normalizeApiBudgetPool(pool, nowMs);
+  if (current.paused_until !== null) return false;
+  const remaining = current.limit - current.used;
+  const critical = priority === "P0" || priority === "P1";
+  return critical ? remaining > 0 : remaining > apiBudgetReserve(current.limit);
+}
+
+export function recordApiUsage(
+  pool: ApiBudgetPool,
+  priority: ApiPriority,
+  nowMs: number,
+  count = 1
+): ApiBudgetPool {
+  if (!apiPriorities.includes(priority)) {
+    throw new CliError("State ledger API priority is invalid.", 65);
+  }
+  if (!Number.isSafeInteger(count) || count <= 0) {
+    throw new CliError("State ledger API usage count is invalid.", 65);
+  }
+  const current = normalizeApiBudgetPool(pool, nowMs);
+  const remaining = current.limit - current.used;
+  const reserve = apiBudgetReserve(current.limit);
+  const critical = priority === "P0" || priority === "P1";
+  if (current.paused_until !== null) {
+    throw new StateBudgetExhaustedError(
+      `API budget pool ${current.pool_id} is paused until ${current.paused_until}.`
+    );
+  }
+  if (critical ? remaining < count : remaining - count < reserve) {
+    throw new StateBudgetExhaustedError(
+      `API budget pool ${current.pool_id} cannot spend ${count} request(s) at ${priority}; remaining=${remaining}, reserve=${reserve}.`
+    );
+  }
+  return validateApiBudgetPool({
+    ...current,
+    used: current.used + count,
+    requests: { ...current.requests, [priority]: current.requests[priority] + count },
+  });
+}
+
+export function pauseApiBudgetPool(
+  pool: ApiBudgetPool,
+  until: string,
+  reason: string,
+  nowMs: number
+): ApiBudgetPool {
+  const current = normalizeApiBudgetPool(pool, nowMs);
+  const untilTime = requireIsoTime(until, "budget pause");
+  if (Date.parse(untilTime) <= nowMs) {
+    throw new CliError("State ledger budget pause must be in the future.", 65);
+  }
+  return validateApiBudgetPool({
+    ...current,
+    paused_until: untilTime,
+    paused_reason: requireText(reason, "budget pause reason", 256),
+  });
+}
+
+export function createEmptyLedger(shard: string, now: string): StateLedgerDocument {
+  validateShard(shard);
+  requireIsoTime(now, "ledger");
+  return {
+    schema_version: STATE_LEDGER_SCHEMA_VERSION,
+    shard,
+    revision: 1,
+    updated_at: now,
+    tasks: {},
+    leases: {},
+    budgets: {},
+    dedupe: {},
+    recovery: [],
+  };
+}
+
+export function validateStateLedgerDocument(
+  value: unknown,
+  expectedShard?: string
+): StateLedgerDocument {
+  if (!isJsonRecord(value)) throw new CliError("State ledger document is invalid.", 65);
+  const keys = Object.keys(value).sort().join(",");
+  if (
+    keys !==
+    "budgets,dedupe,leases,recovery,revision,schema_version,shard,tasks,updated_at"
+  ) {
+    throw new CliError("State ledger document has an unsupported schema.", 65);
+  }
+  if (value.schema_version !== STATE_LEDGER_SCHEMA_VERSION) {
+    throw new CliError("State ledger document schema version is unsupported.", 65);
+  }
+  const shard = validateShard(requireText(value.shard, "shard", 64));
+  if (expectedShard !== undefined && shard !== expectedShard) {
+    throw new CliError("State ledger document belongs to a different shard.", 65);
+  }
+  if (!Number.isSafeInteger(value.revision) || (value.revision as number) < 1) {
+    throw new CliError("State ledger document revision is invalid.", 65);
+  }
+  requireIsoTime(value.updated_at, "document");
+  for (const section of ["tasks", "leases", "budgets", "dedupe"] as const) {
+    if (!isJsonRecord(value[section])) {
+      throw new CliError(`State ledger ${section} section is invalid.`, 65);
+    }
+  }
+  if (!Array.isArray(value.recovery) || value.recovery.length > 1000) {
+    throw new CliError("State ledger recovery log is invalid.", 65);
+  }
+  const tasks: Record<string, TaskRecord> = {};
+  for (const [key, raw] of Object.entries(value.tasks as Record<string, unknown>)) {
+    const record = validateTaskRecord(raw);
+    if (key !== record.task_id) {
+      throw new CliError("State ledger task map key does not match its record.", 65);
+    }
+    tasks[key] = record;
+  }
+  const leases: Record<string, StateLease> = {};
+  for (const [key, raw] of Object.entries(value.leases as Record<string, unknown>)) {
+    const lease = validateStateLease(raw);
+    if (key !== lease.key) {
+      throw new CliError("State ledger lease map key does not match its record.", 65);
+    }
+    leases[key] = lease;
+  }
+  const budgets: Record<string, ApiBudgetPool> = {};
+  for (const [key, raw] of Object.entries(value.budgets as Record<string, unknown>)) {
+    const pool = validateApiBudgetPool(raw);
+    if (key !== pool.pool_id) {
+      throw new CliError("State ledger budget map key does not match its pool.", 65);
+    }
+    budgets[key] = pool;
+  }
+  const dedupe: Record<string, DedupeEntry> = {};
+  for (const [key, raw] of Object.entries(value.dedupe as Record<string, unknown>)) {
+    requireText(key, "dedupe key", 256);
+    if (!isJsonRecord(raw) || Object.keys(raw).sort().join(",") !== "expires_at,task_id") {
+      throw new CliError("State ledger dedupe entry is invalid.", 65);
+    }
+    dedupe[key] = {
+      task_id: requireText(raw.task_id, "dedupe task id", 128),
+      expires_at: requireIsoTime(raw.expires_at, "dedupe expiry"),
+    };
+  }
+  const recovery: RecoveryEntry[] = [];
+  for (const item of value.recovery as unknown[]) {
+    if (
+      !isJsonRecord(item) ||
+      Object.keys(item).sort().join(",") !== "at,event,task_id"
+    ) {
+      throw new CliError("State ledger recovery entry is invalid.", 65);
+    }
+    recovery.push({
+      task_id: requireText(item.task_id, "recovery task id", 128),
+      at: requireIsoTime(item.at, "recovery"),
+      event: requireText(item.event, "recovery event", 128),
+    });
+  }
+  return {
+    schema_version: STATE_LEDGER_SCHEMA_VERSION,
+    shard,
+    revision: value.revision as number,
+    updated_at: value.updated_at as string,
+    tasks,
+    leases,
+    budgets,
+    dedupe,
+    recovery,
+  };
+}
+
+export function upsertTask(
+  document: StateLedgerDocument,
+  record: TaskRecord
+): StateLedgerDocument {
+  const current = validateStateLedgerDocument(document);
+  const valid = validateTaskRecord(record);
+  return validateStateLedgerDocument({
+    ...current,
+    tasks: { ...current.tasks, [valid.task_id]: valid },
+  });
+}
+
+export function acquireDocumentLease(
+  document: StateLedgerDocument,
+  key: string,
+  owner: string,
+  ttlMs: number,
+  nowMs: number,
+  newLeaseId?: () => string
+): { document: StateLedgerDocument; lease: StateLease } {
+  const current = validateStateLedgerDocument(document);
+  const lease = acquireLease(current.leases[key] ?? null, key, owner, ttlMs, nowMs, newLeaseId);
+  return {
+    document: validateStateLedgerDocument({
+      ...current,
+      leases: { ...current.leases, [key]: lease },
+    }),
+    lease,
+  };
+}
+
+export function renewDocumentLease(
+  document: StateLedgerDocument,
+  key: string,
+  leaseId: string,
+  owner: string,
+  ttlMs: number,
+  nowMs: number
+): { document: StateLedgerDocument; lease: StateLease } {
+  const current = validateStateLedgerDocument(document);
+  const existing = current.leases[key];
+  if (!existing) throw new StateLeaseError(`Lease for ${key} does not exist.`);
+  const lease = renewLease(existing, leaseId, owner, ttlMs, nowMs);
+  return {
+    document: validateStateLedgerDocument({
+      ...current,
+      leases: { ...current.leases, [key]: lease },
+    }),
+    lease,
+  };
+}
+
+export function releaseDocumentLease(
+  document: StateLedgerDocument,
+  key: string,
+  leaseId: string,
+  owner: string
+): StateLedgerDocument {
+  const current = validateStateLedgerDocument(document);
+  const existing = current.leases[key];
+  if (!existing) throw new StateLeaseError(`Lease for ${key} does not exist.`);
+  releaseLease(existing, leaseId, owner);
+  const leases = { ...current.leases };
+  delete leases[key];
+  return validateStateLedgerDocument({ ...current, leases });
+}
+
+export function cleanupExpiredLeases(
+  document: StateLedgerDocument,
+  nowMs: number
+): StateLedgerDocument {
+  const current = validateStateLedgerDocument(document);
+  const leases: Record<string, StateLease> = {};
+  for (const [key, lease] of Object.entries(current.leases)) {
+    if (leaseIsActive(lease, nowMs)) leases[key] = lease;
+  }
+  return validateStateLedgerDocument({ ...current, leases });
+}
+
+export function recordDedupe(
+  document: StateLedgerDocument,
+  requestId: string,
+  taskId: string,
+  expiresAt: string,
+  nowMs: number
+): StateLedgerDocument {
+  const current = validateStateLedgerDocument(document);
+  requireText(requestId, "dedupe key", 256);
+  requireText(taskId, "dedupe task id", 128);
+  const expiry = requireIsoTime(expiresAt, "dedupe expiry");
+  if (Date.parse(expiry) <= nowMs) {
+    throw new CliError("State ledger dedupe expiry must be in the future.", 65);
+  }
+  const dedupe: Record<string, DedupeEntry> = {};
+  for (const [key, entry] of Object.entries(current.dedupe)) {
+    if (Date.parse(entry.expires_at) > nowMs) dedupe[key] = entry;
+  }
+  dedupe[requestId] = { task_id: taskId, expires_at: expiry };
+  return validateStateLedgerDocument({ ...current, dedupe });
+}
+
+export function lookupDedupe(
+  document: StateLedgerDocument,
+  requestId: string,
+  nowMs: number
+): DedupeEntry | null {
+  const current = validateStateLedgerDocument(document);
+  const entry = current.dedupe[requestId];
+  if (!entry || Date.parse(entry.expires_at) <= nowMs) return null;
+  return entry;
+}
+
+export function appendRecovery(
+  document: StateLedgerDocument,
+  taskId: string,
+  event: string,
+  at: string
+): StateLedgerDocument {
+  const current = validateStateLedgerDocument(document);
+  requireText(taskId, "recovery task id", 128);
+  requireText(event, "recovery event", 128);
+  requireIsoTime(at, "recovery");
+  return validateStateLedgerDocument({
+    ...current,
+    recovery: [...current.recovery, { task_id: taskId, at, event }].slice(-1000),
+  });
+}
+
+export function sealStateLedger(
+  key: Buffer,
+  namespace: string,
+  shard: string,
+  document: StateLedgerDocument
+): string {
+  const validShard = validateShard(shard);
+  obviousNamespace(namespace);
+  const validated = validateStateLedgerDocument(document, validShard);
+  const plain = Buffer.from(JSON.stringify(validated), "utf8");
+  if (plain.length > STATE_LEDGER_MAX_PLAINTEXT_BYTES) {
+    throw new CliError("State ledger document exceeds its size bound; prune stale records.", 65);
+  }
+  const sealed = sealBytes(key, sealKind, namespace, validShard, plain);
+  return JSON.stringify({
+    schema_version: STATE_LEDGER_SCHEMA_VERSION,
+    shard: validShard,
+    sealed: sealed.toString("base64"),
+  });
+}
+
+export function openStateLedger(
+  key: Buffer,
+  namespace: string,
+  shard: string,
+  content: string
+): StateLedgerDocument {
+  const validShard = validateShard(shard);
+  obviousNamespace(namespace);
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(content);
+  } catch {
+    throw new CliError("State ledger envelope is not valid JSON.", 65);
+  }
+  if (!isJsonRecord(envelope)) {
+    throw new CliError("State ledger envelope is invalid.", 65);
+  }
+  if (Object.keys(envelope).sort().join(",") !== "schema_version,sealed,shard") {
+    throw new CliError("State ledger envelope has an unsupported schema.", 65);
+  }
+  if (
+    envelope.schema_version !== STATE_LEDGER_SCHEMA_VERSION ||
+    envelope.shard !== validShard ||
+    typeof envelope.sealed !== "string" ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.sealed)
+  ) {
+    throw new CliError("State ledger envelope identity is invalid.", 65);
+  }
+  const sealed = Buffer.from(envelope.sealed, "base64");
+  if (sealed.length > STATE_LEDGER_MAX_PLAINTEXT_BYTES + 64) {
+    throw new CliError("State ledger sealed document exceeds its size bound.", 65);
+  }
+  const plain = openBytes(key, sealKind, namespace, validShard, sealed);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(plain.toString("utf8"));
+  } catch {
+    throw new CliError("State ledger plaintext is not valid JSON.", 65);
+  }
+  return validateStateLedgerDocument(parsed, validShard);
+}
+
+function obviousNamespace(namespace: string): void {
+  if (typeof namespace !== "string" || !REPOSITORY.test(namespace)) {
+    throw new CliError("State ledger namespace must be owner/repository.", 65);
+  }
+}
+
+export type LedgerTransportEntry = {
+  content: string;
+  version: string;
+};
+
+export interface StateLedgerTransport {
+  read(path: string): Promise<LedgerTransportEntry | null>;
+  write(
+    path: string,
+    content: string,
+    expectedVersion: string | null,
+    message: string
+  ): Promise<{ version: string }>;
+  listPaths?(): Promise<string[]>;
+}
+
+export type StateLedgerStoreOptions = {
+  key: Buffer;
+  namespace: string;
+  transport: StateLedgerTransport;
+  pathPrefix?: string;
+  maxRetries?: number;
+  now?: () => Date;
+};
+
+export class StateLedgerStore {
+  private readonly key: Buffer;
+  private readonly namespace: string;
+  private readonly transport: StateLedgerTransport;
+  private readonly pathPrefix: string;
+  private readonly maxRetries: number;
+  private readonly clock: () => Date;
+
+  constructor(options: StateLedgerStoreOptions) {
+    if (!Buffer.isBuffer(options.key) || options.key.length !== 32) {
+      throw new CliError("State ledger key must be 32 bytes.", 64);
+    }
+    obviousNamespace(options.namespace);
+    this.key = options.key;
+    this.namespace = options.namespace;
+    this.transport = options.transport;
+    this.pathPrefix = (options.pathPrefix ?? STATE_LEDGER_PATH_PREFIX).replace(/\/+$/, "");
+    if (!/^[a-z0-9._/-]+$/i.test(this.pathPrefix) || this.pathPrefix.includes("..")) {
+      throw new CliError("State ledger path prefix is invalid.", 65);
+    }
+    this.maxRetries = options.maxRetries ?? STATE_LEDGER_MAX_RETRIES;
+    if (!Number.isSafeInteger(this.maxRetries) || this.maxRetries < 1 || this.maxRetries > 10) {
+      throw new CliError("State ledger retry count is invalid.", 65);
+    }
+    this.clock = options.now ?? (() => new Date());
+  }
+
+  pathFor(shard: string): string {
+    return `${this.pathPrefix}/${validateShard(shard)}.json`;
+  }
+
+  async listShards(): Promise<string[]> {
+    if (!this.transport.listPaths) {
+      throw new CliError("State ledger transport cannot list shards.", 65);
+    }
+    const prefix = `${this.pathPrefix}/`;
+    const shards = new Set<string>();
+    for (const path of await this.transport.listPaths()) {
+      if (typeof path !== "string" || !path.startsWith(prefix) || !path.endsWith(".json")) {
+        continue;
+      }
+      const shard = path.slice(prefix.length, -".json".length);
+      if (SHARD.test(shard)) shards.add(shard);
+    }
+    return [...shards].sort();
+  }
+
+  async read(shard: string): Promise<
+    { document: StateLedgerDocument; version: string; path: string } | null
+  > {
+    const path = this.pathFor(shard);
+    const entry = await this.transport.read(path);
+    if (entry === null) return null;
+    if (
+      typeof entry.content !== "string" ||
+      typeof entry.version !== "string" ||
+      entry.version.length === 0
+    ) {
+      throw new CliError("State ledger transport returned an invalid entry.", 65);
+    }
+    const document = openStateLedger(this.key, this.namespace, validateShard(shard), entry.content);
+    return { document, version: entry.version, path };
+  }
+
+  async update(
+    shard: string,
+    mutate: (current: StateLedgerDocument | null, now: Date) => StateLedgerDocument,
+    message = "Update Action Worker state ledger"
+  ): Promise<{ document: StateLedgerDocument; version: string; retries: number }> {
+    const validShard = validateShard(shard);
+    const path = this.pathFor(validShard);
+    let lastConflict: unknown;
+    for (let attempt = 0; attempt < this.maxRetries; attempt += 1) {
+      const existing = await this.read(validShard);
+      const now = this.clock();
+      const nowIso = now.toISOString();
+      const draft = mutate(existing?.document ?? null, now);
+      const next = validateStateLedgerDocument({
+        ...draft,
+        schema_version: STATE_LEDGER_SCHEMA_VERSION,
+        shard: validShard,
+        revision: (existing?.document.revision ?? 0) + 1,
+        updated_at: nowIso,
+      });
+      const content = sealStateLedger(this.key, this.namespace, validShard, next);
+      try {
+        const written = await this.transport.write(
+          path,
+          content,
+          existing?.version ?? null,
+          message
+        );
+        if (typeof written.version !== "string" || written.version.length === 0) {
+          throw new CliError("State ledger transport did not return a version.", 65);
+        }
+        return { document: next, version: written.version, retries: attempt };
+      } catch (error) {
+        if (isCasConflictError(error) && attempt + 1 < this.maxRetries) {
+          lastConflict = error;
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw lastConflict instanceof Error
+      ? lastConflict
+      : new StateLedgerConflictError();
+  }
+}
+
+export function isCasConflictError(error: unknown): boolean {
+  if (error instanceof StateLedgerConflictError) return true;
+  if (!(error instanceof Error)) return false;
+  return /HTTP 409|"sha" wasn't supplied|sha.*does not match|does not match.*sha|current sha/i.test(
+    error.message
+  );
+}
+
+export type GithubContentsTransportOptions = {
+  repository: string;
+  branch?: string;
+  readToken: string;
+  writeToken: string;
+  apiUrl?: string;
+};
+
+/** GitHub Contents API transport whose file SHA is the CAS token. */
+export function createGithubContentsTransport(
+  options: GithubContentsTransportOptions
+): StateLedgerTransport {
+  if (!REPOSITORY.test(options.repository) || !options.readToken || !options.writeToken) {
+    throw new CliError("State ledger GitHub transport requires repository and tokens.", 64);
+  }
+  const branch = options.branch ?? STATE_LEDGER_BRANCH;
+  if (!/^[A-Za-z0-9._/-]+$/.test(branch) || branch.includes("..")) {
+    throw new CliError("State ledger branch name is invalid.", 64);
+  }
+  const reader = new GithubReader(options.apiUrl ?? "https://api.github.com", options.readToken);
+  const encodedPath = (path: string): string => {
+    if (!/^[A-Za-z0-9._/-]+$/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) {
+      throw new CliError("State ledger file path is invalid.", 65);
+    }
+    return path;
+  };
+  return {
+    async read(path) {
+      const safePath = encodedPath(path);
+      let response: unknown;
+      try {
+        response = await reader.get(
+          `repos/${options.repository}/contents/${safePath}?ref=${encodeURIComponent(branch)}`
+        );
+      } catch (error) {
+        if (isGithubMissing(error)) return null;
+        throw error;
+      }
+      if (
+        !isJsonRecord(response) ||
+        response.type !== "file" ||
+        response.encoding !== "base64" ||
+        typeof response.content !== "string"
+      ) {
+        throw new CliError("State ledger GitHub file response is invalid.", 65);
+      }
+      const sha = getJsonString(response, "sha");
+      if (!SHA.test(sha)) throw new CliError("State ledger GitHub file SHA is invalid.", 65);
+      return {
+        content: Buffer.from(response.content.replace(/\s+/g, ""), "base64").toString("utf8"),
+        version: sha,
+      };
+    },
+    async write(path, content, expectedVersion, message) {
+      const safePath = encodedPath(path);
+      if (expectedVersion !== null && !SHA.test(expectedVersion)) {
+        throw new CliError("State ledger expected version is invalid.", 65);
+      }
+      const body = JSON.stringify({
+        message,
+        content: Buffer.from(content, "utf8").toString("base64"),
+        branch,
+        ...(expectedVersion === null ? {} : { sha: expectedVersion }),
+      });
+      let raw: string;
+      try {
+        raw = (
+          await runCommand(
+            "gh",
+            [
+              "api",
+              "--method",
+              "PUT",
+              `repos/${options.repository}/contents/${safePath}`,
+              "--input",
+              "-",
+            ],
+            {
+              env: githubEnvironment(options.writeToken),
+              input: body,
+              timeoutMs: 30_000,
+              maxBuffer: 1024 * 1024,
+            }
+          )
+        ).toString("utf8");
+      } catch (error) {
+        if (isCasConflictError(error)) throw new StateLedgerConflictError();
+        throw error;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new CliError("State ledger GitHub write response is invalid.", 65);
+      }
+      const version =
+        isJsonRecord(parsed) && isJsonRecord(parsed.content)
+          ? getJsonString(parsed.content, "sha")
+          : "";
+      if (!SHA.test(version)) {
+        throw new CliError("State ledger GitHub write did not return a file SHA.", 65);
+      }
+      return { version };
+    },
+    async listPaths() {
+      const response = await reader.get(
+        `repos/${options.repository}/git/trees/${encodeURIComponent(branch)}?recursive=1`
+      );
+      if (!isJsonRecord(response) || response.truncated === true || !Array.isArray(response.tree)) {
+        throw new CliError("State ledger GitHub tree response is invalid or truncated.", 65);
+      }
+      if (response.tree.length > 5000) {
+        throw new CliError("State ledger GitHub tree is too large.", 65);
+      }
+      const paths: string[] = [];
+      for (const item of response.tree) {
+        if (
+          isJsonRecord(item) &&
+          item.type === "blob" &&
+          typeof item.path === "string"
+        ) {
+          paths.push(item.path);
+        }
+      }
+      return paths;
+    },
+  };
+}

@@ -70,6 +70,27 @@ test("squash release commit verifies the exact merged PR when reverse associatio
   assert.equal(requests.filter((path) => path.endsWith("/pulls/44")).length, 1);
 });
 
+test("a fresh push waits for exact PR attribution when the first read still shows open", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let reads = 0;
+  const reader = {
+    async get(path: string) {
+      if (path.endsWith("/pulls?per_page=100")) return [];
+      assert.equal(path, `repos/${repository}/pulls/44`);
+      if (++reads === 1) return { ...goodPr, state: "open", merged_at: null };
+      return goodPr;
+    },
+  };
+  const result = resolveManagedBranchMerge(reader, repository, "main", mainSha, {
+    sha: mainSha, commit: { message: "fix: delayed association (#44)",
+      committer: { date: new Date().toISOString() } },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(2000);
+  assert.equal((await result).pr_number, 44);
+  assert.equal(reads, 2);
+});
+
 test("a forged PR number cannot substitute for an exact merge SHA", async () => {
   const { reader } = fixture("fix: direct write pretending to be PR (#44)", [], {
     ...goodPr,

@@ -8,7 +8,7 @@ import worker from '#target/src/index.ts';
 import {getSession} from '#target/src/admin.ts';
 import {cloudflareMfaOnly} from '#target/src/auth-mode.ts';
 import {sha} from '#target/src/util.ts';
-import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.js';
+import {accessFixture,accessIssuer,accessAud} from '#target/tests/helpers/access.ts';
 const migration=filename=>join(process.env.CENTRAL_TEST_TARGET_ROOT,'migrations',filename);
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 

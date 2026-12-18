@@ -160,7 +160,7 @@ Main Write Guard 的安全性不得取决于业务仓库的 Actions 是否能运
 
 权威基线是公开的 `action-worker` 中的中央 Main Write Audit（`scripts/audit-main-writes.ts`），由 Intake 的 `Main write audit` 作业、Central CI 的 follow-up 作业，以及 Release / Deploy / Task 入口在校验前运行。未指定目标时，它重新读取所有受管仓库的当前 `main` 并独立验证来源；单仓库入口可传入明确目标，但目标必须具备受管 `pr` 能力。定时 Intake 和无载荷 push 桥接继续执行全量巡检。即使业务仓库没有 Actions 分钟数、桥接已被删除，或直接 push 同时修改了它的工作流，不合法的 SHA 也不能获得信任。
 
-业务仓库的桥接 `notify-action-worker.yml` 在 `main` 有 push 时只发送不带任何字段的 `run-intake` 事件，作为实时加速手段；它不是安全前提，且绝不能单独产生可信结论。
+业务仓库的桥接 `notify-action-worker.yml` 在 `main` 有 push 时只发送带 `repository` 范围提示的 `run-intake` 事件作为实时加速手段；范围仅为缩小冗余扫描的提示、不是授权，未知仓库仍回退全量对账。它不是安全前提，且绝不能单独产生可信结论。
 
 已合并的 Pull Request 不取消其 PR Governance 运行。Main Write Guard 依据合并 head 上的 PR Governance 状态证明 main 来源；若在合并时取消该运行，状态永远不会发布，该仓库的 `main` 将持续处于不可信状态，后续每次 Intake 都会报告来源无法证明。只有被放弃的 Pull Request 才取消其治理工作。
 

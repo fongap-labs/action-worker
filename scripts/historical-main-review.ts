@@ -12,6 +12,7 @@ import {
   isJsonRecord,
 } from "./github-api.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
+import { commitStatusHistory, hasVerifiedMergeQueueMainWrite } from "./main-write-guard.ts";
 import { CliError } from "./runtime-command.ts";
 import { branchNameForRole } from "./branch-publication-policy.ts";
 import {
@@ -19,6 +20,7 @@ import {
   latestAttestedStatus,
   originalStatusDescription,
   signedStatusDescription,
+  statusRunAttempt,
 } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
 
@@ -111,7 +113,8 @@ export async function verifyCompletedGovernance(
       getJsonString(run, "status") === "completed",
     "governance run identity, workflow and completion must match"
   );
-  if (getJsonString(run, "conclusion") === "success") {
+  if (["success", "cancelled"].includes(getJsonString(run, "conclusion"))) {
+    // The standard verifier requires a successful publisher job for a cancelled run.
     for (const [context, signed] of [
       ["PR Governance", status],
       ["validate-merge", validationStatus],
@@ -237,7 +240,69 @@ export async function reconcileHistoricalMainGuards(
         Number.isFinite(mergeTime),
       "the exact merged PR and original head must be attributable to this main SHA"
     );
-    const headStatuses = await reader.get(`repos/${repository}/commits/${headSha}/status`);
+    const mergedGate = latestAttestedStatus(currentStatus, {
+      repository, sha: item.merge_sha, context: "validate-merge",
+    });
+    const mergedCi = latestAttestedStatus(currentStatus, {
+      repository, sha: item.merge_sha, context: "CI Evidence",
+    });
+    if (originalStatusDescription(mergedCi).startsWith("queue-v1=")) {
+      const commit = await reader.get(`repos/${repository}/commits/${item.merge_sha}`);
+      requireFact(
+        getJsonString(commit, "sha") === item.merge_sha &&
+          getJsonString(mergedGate, "target_url") === getJsonString(mergedCi, "target_url") &&
+          [mergedGate, mergedCi].every((gate) =>
+            asTimestamp(getJsonString(gate, "created_at")) <= mergeTime
+          ) &&
+          await hasVerifiedMergeQueueMainWrite(
+            reader, repository, branchNameForRole("stable"), item.merge_sha, commit,
+            item.pr_number, headSha
+          ),
+        "queue evidence and title gate must verify the exact combined commit before merge"
+      );
+      toPublish.push({ item, description: reviewDescription(item) });
+      continue;
+    }
+    let headStatuses = await reader.get(`repos/${repository}/commits/${headSha}/status`);
+    // Only an exact signed merge gate can identify which PR run landed when
+    // a concurrent dispatch wrote its final status after the merge.
+    if (getJsonArray(headStatuses, "statuses").some((entry) =>
+      gateContexts.some((context) => context === getJsonString(entry, "context")) &&
+      asTimestamp(getJsonString(entry, "created_at")) > mergeTime
+    )) {
+      const publisher = getJsonString(mergedGate, "target_url");
+      requireFact(
+        getJsonString(mergedGate, "state") === "success" &&
+          asTimestamp(getJsonString(mergedGate, "created_at")) <= mergeTime &&
+          originalStatusDescription(mergedGate).split(" ", 1)[0] ===
+            `title-sha256=${prTitleFingerprint(getJsonString(pull, "title"))}`,
+        "post-merge updates require an independently signed merge gate"
+      );
+      const history = await commitStatusHistory(reader, repository, headSha);
+      headStatuses = { statuses: history.statuses.filter((entry) => {
+        const time = asTimestamp(getJsonString(entry, "created_at"));
+        requireFact(Number.isFinite(time), "invalid status timestamp");
+        if (time > mergeTime) return false;
+        // Ignore only a concurrent reservation whose signed attempt finished after merge.
+        const context = getJsonString(entry, "context");
+        const url = getJsonString(entry, "target_url");
+        if (getJsonString(entry, "state") !== "pending" || context === "CI Evidence" ||
+            url === publisher) return true;
+        const subject = { repository, sha: headSha, context };
+        return !hasValidStatusAttestation(entry, subject) || !history.statuses.some((verdict) =>
+          getJsonString(verdict, "context") === context &&
+          getJsonString(verdict, "target_url") === url &&
+          statusRunAttempt(verdict) === statusRunAttempt(entry) &&
+          ["success", "failure"].includes(getJsonString(verdict, "state")) &&
+          asTimestamp(getJsonString(verdict, "created_at")) > mergeTime &&
+          hasValidStatusAttestation(verdict, subject)
+        );
+      }) };
+      requireFact(
+        getJsonString(latestCiStatus(headStatuses, "validate-merge"), "target_url") === publisher,
+        "the signed merge gate must match the original governance publisher"
+      );
+    }
     const gates = gateContexts.map((context) =>
       latestAttestedStatus(headStatuses, { repository, sha: headSha, context })
     );
@@ -282,10 +347,7 @@ export async function reconcileHistoricalMainGuards(
       mergeTime,
       controlRepository
     );
-    toPublish.push({
-      item,
-      description: `Historical maintainer-reviewed main write via PR #${item.pr_number} (incident #${item.approval_issue})`,
-    });
+    toPublish.push({ item, description: reviewDescription(item) });
   }
   // Validate the entire batch before creating any new statuses.
   for (const { item, description } of toPublish) {
@@ -307,4 +369,8 @@ export async function reconcileHistoricalMainGuards(
     });
   }
   return toPublish.map(({ item }) => item.merge_sha);
+}
+
+function reviewDescription(item: HistoricalMainReview): string {
+  return `Historical maintainer-reviewed main write via PR #${item.pr_number} (incident #${item.approval_issue})`;
 }

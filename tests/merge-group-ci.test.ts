@@ -128,12 +128,33 @@ test("central CI validates a merge group without release, deploy or PR evidence 
     /AW_CI_SCOPE_MERGE_GROUP_REF: \$\{\{ needs\.prepare\.outputs\.merge_group_ref \}\}/
   );
   assert.match(finalize, /no verdict for the stale queue commit\./);
-  assert.match(finalize, /gate=merge_validation/);
-  // Only the merge executor may release a green queue gate, after rechecking the PR approval.
+  // A queue commit that actually merged keeps its verdict: GitHub deletes the queue ref on
+  // merge, so the publish step distinguishes a landed commit from a rebuilt queue entry.
   assert.match(
     finalize,
-    /if \[\[ "\$state" == "success" \]\]; then\n\s+echo "Queue gate is left to the merge executor\."\n\s+else\n\s+node scripts\/write-commit-status\.ts "\$REPOSITORY" "\$HEAD_SHA" "\$state" \\\n\s+"\$gate"/
+    /merged_pulls="\$\(GH_TOKEN="\$QUEUE_READ_TOKEN" gh api "repos\/\$REPOSITORY\/commits\/\$HEAD_SHA\/pulls"/
   );
+  assert.match(finalize, /any\(\.\[\]\?; \.merge_commit_sha == \$sha/);
+  // The queue gate is published only while the queue still holds the commit; a landed or
+  // ordinary branch run publishes CI Evidence alone.
+  assert.match(
+    finalize,
+    /queue_gate=false\n\s+if \[\[ -n "\$AW_CI_SCOPE_MERGE_GROUP_REF" \]\]; then/
+  );
+  assert.match(finalize, /if \[\[ "\$queue_head" == "\$HEAD_SHA" \]\]; then\n\s+queue_gate=true/);
+  assert.match(
+    finalize,
+    /if \[\[ "\$queue_gate" == "true" \]\]; then\n\s+# The queue's required gate/
+  );
+  assert.match(finalize, /gate=merge_validation/);
+  // A green queue gate is released only after central CI re-verifies PR approval and evidence.
+  assert.match(
+    finalize,
+    /if \[\[ "\$state" == "success" \]\]; then\n\s+set \+e\n\s+node scripts\/publish-merge-group-gate\.ts\n\s+gate_code=\$\?\n\s+set -e/
+  );
+  assert.match(finalize, /publish-merge-group-gate\.ts/);
+  assert.match(finalize, /Merge group gate publication failed/);
+  assert.doesNotMatch(finalize, /Queue gate is left to the merge executor/);
   for (const name of [
     "Classify failed CI evidence",
     "Dispatch asynchronous CI follow-ups",

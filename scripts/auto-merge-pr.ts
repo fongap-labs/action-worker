@@ -21,7 +21,8 @@ import {
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { isPullMergeQueueEnabled, squashManagedPull } from "./managed-pr-squash.ts";
 import { isApprovedPrivateCiCallerBootstrapPull } from "./private-ci-evidence.ts";
-import { executeVerifiedQueue } from "./merge-queue-execution.ts";
+import { enqueueVerifiedQueue } from "./merge-queue-execution.ts";
+import { verifyReusablePrCiForQueue } from "./merge-group-evidence.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
@@ -404,6 +405,56 @@ export function isOpenDraftPull(pull: unknown, prNumber: number): boolean {
   );
 }
 
+export type NativeAutoMergeArm = "armed" | "already-armed" | "already-merged" | "unsupported";
+
+const AUTO_MERGE_MUTATION =
+  "mutation($id:ID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method}){pullRequest{number}}}";
+
+/**
+ * Arms GitHub's server-side auto-merge so the merge survives API quota
+ * exhaustion: GitHub performs it once the required checks pass. The exact head
+ * is still enforced by the required signed gate on that head. A completed or
+ * already-armed request is reported without another write.
+ */
+export async function armNativeAutoMerge(
+  pull: unknown,
+  run: (args: readonly string[], token: string) => Promise<string>,
+  token: string,
+  readPull: () => Promise<unknown>
+): Promise<NativeAutoMergeArm> {
+  if (!isJsonRecord(pull)) return "unsupported";
+  if (pull.merged === true) return "already-merged";
+  const nodeId = getJsonString(pull, "node_id");
+  if (!/^PR_[A-Za-z0-9_]+$/.test(nodeId)) return "unsupported";
+  if (pull.auto_merge !== null && pull.auto_merge !== undefined) return "already-armed";
+  try {
+    await run(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${AUTO_MERGE_MUTATION}`,
+        "-f",
+        `id=${nodeId}`,
+        "-f",
+        "method=SQUASH",
+      ],
+      token
+    );
+    return "armed";
+  } catch (error) {
+    const latest = await readPull();
+    if (isJsonRecord(latest) && latest.merged === true) return "already-merged";
+    if (isJsonRecord(latest) && latest.auto_merge !== null && latest.auto_merge !== undefined) {
+      return "already-armed";
+    }
+    if (error instanceof Error && /rate limit|abuse detection/i.test(error.message)) {
+      throw new CliError(`Native auto-merge could not be armed: ${error.message}`, 75);
+    }
+    return "unsupported";
+  }
+}
+
 /** Final write admission: a signed head alone is never sufficient for a new merge. */
 export async function assertCurrentMergeCiScope(
   reader: JsonReader,
@@ -430,6 +481,26 @@ export async function assertCurrentMergeCiScope(
   }
 }
 
+/**
+ * Ordinary targets need no API read for stable branches. Only a rejected
+ * ordinary target needs the approved-bootstrap probe, so checking the probe
+ * first burned several requests on every merge in the control repository.
+ */
+export async function verifyAutomaticMergeTarget(
+  repository: string,
+  targetBranch: string,
+  get: (path: string) => Promise<unknown>,
+  approvedBootstrap: () => Promise<boolean>
+): Promise<"ordinary" | "approved-bootstrap"> {
+  try {
+    await assertOrdinaryTarget(get, repository, targetBranch, readBranchPolicy());
+    return "ordinary";
+  } catch (error) {
+    if (await approvedBootstrap()) return "approved-bootstrap";
+    throw error;
+  }
+}
+
 /** Central policy selects the queue; until central settings enable it, live protection decides. */
 async function usesMergeQueue(
   pull: unknown,
@@ -453,7 +524,7 @@ async function usesMergeQueue(
  * The queue merges a combined commit, so its gate is released only while the current PR head
  * still carries every signed approval and central CI attests the exact queued snapshot.
  */
-async function mergeThroughQueue(
+async function enqueueThroughQueue(
   reader: JsonReader,
   identity: {
     repository: string;
@@ -464,9 +535,8 @@ async function mergeThroughQueue(
     targetBranch: string;
   },
   writeToken: string
-): Promise<string> {
+): Promise<void> {
   const { repository, prNumber, headSha, baseSha, governanceRunUrl, targetBranch } = identity;
-  const context = gateContextsForBranch(gateContract, targetBranch).merge_validation;
   const statusPath = `repos/${repository}/commits/${headSha}/status`;
   const readApproved = async (): Promise<PrCiScope> => {
     const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
@@ -499,6 +569,26 @@ async function mergeThroughQueue(
     return scope;
   };
   const approved = await readApproved();
+  const requireCurrent = async (): Promise<PrCiScope> => {
+    const current = await readApproved();
+    if (prCiScopeDescription(current) !== prCiScopeDescription(approved)) {
+      throw new CliError("The pull request snapshot changed while it was queued.", 75);
+    }
+    return current;
+  };
+  await enqueueVerifiedQueue(reader, approved, writeToken, requireCurrent);
+  // The central queue scan intentionally skips repeating CI for a queued tree
+  // identical to verified PR CI. In that reusable path the merge gate must be
+  // published here; otherwise no central merge-group run would be dispatched.
+  const current = await requireCurrent();
+  const reusable = await verifyReusablePrCiForQueue(reader, current, defaultControlRepository);
+  if (!reusable) {
+    console.log(
+      `Enqueued ${repository}#${prNumber}; central CI will validate the merge group and publish its gate.`
+    );
+    return;
+  }
+  const context = gateContextsForBranch(gateContract, targetBranch).merge_validation;
   const gate = latestAttestedStatus(await reader.get(statusPath), {
     repository,
     sha: headSha,
@@ -508,34 +598,22 @@ async function mergeThroughQueue(
   if (gate?.state !== "success" || !description) {
     throw new CliError("Merge queue requires the current signed head gate.", 75);
   }
-  const result = await executeVerifiedQueue(
-    reader,
-    approved,
-    writeToken,
-    async () => {
-      const current = await readApproved();
-      if (prCiScopeDescription(current) !== prCiScopeDescription(approved)) {
-        throw new CliError("The pull request snapshot changed while it was queued.", 75);
-      }
-      return current;
-    },
-    async (sha) => {
-      const status = {
-        repository,
-        sha,
-        state: "success" as const,
-        context,
-        description,
-        targetUrl: governanceRunUrl,
-      };
-      await postGithubCommitStatus({
-        ...status,
-        token: requireToken("status"),
-        description: signedStatusDescription(status),
-      });
-    }
+  const status = {
+    repository,
+    sha: reusable.headSha,
+    state: "success" as const,
+    context,
+    description,
+    targetUrl: governanceRunUrl,
+  };
+  await postGithubCommitStatus({
+    ...status,
+    token: requireToken("status"),
+    description: signedStatusDescription(status),
+  });
+  console.log(
+    `Published signed merge-group gate for reusable CI tree ${repository}#${prNumber}@${reusable.headSha}.`
   );
-  return result.sha;
 }
 
 async function main(): Promise<void> {
@@ -594,17 +672,15 @@ async function main(): Promise<void> {
     throw new CliError("Next merge admission requires the exact current CI snapshot.", 75);
   }
   const reader = { get: (path: string) => getGithubJson(path, readToken) };
-  const callerBootstrap =
-    targetRole === "stable" &&
-    (await isApprovedPrivateCiCallerBootstrapPull(reader, repository, Number(number)));
-  if (!callerBootstrap) {
-    await assertOrdinaryTarget(
-      (path) => getGithubJson(path, readToken),
-      repository,
-      targetBranch,
-      readBranchPolicy()
-    );
-  }
+  const targetApproval = await verifyAutomaticMergeTarget(
+    repository,
+    targetBranch,
+    (path) => getGithubJson(path, readToken),
+    async () =>
+      targetRole === "stable" &&
+      isApprovedPrivateCiCallerBootstrapPull(reader, repository, Number(number))
+  );
+  const callerBootstrap = targetApproval === "approved-bootstrap";
   const advancedBaseNeedsRefresh =
     targetRole === "stable" &&
     authorizeAdvancedBaseRefresh(
@@ -693,22 +769,73 @@ async function main(): Promise<void> {
     );
   }
   if (await usesMergeQueue(pull, repository, readToken, targetBranch)) {
-    const sha = await mergeThroughQueue(
+    await enqueueThroughQueue(
       reader,
       { repository, prNumber: Number(number), headSha, baseSha, governanceRunUrl, targetBranch },
       writeToken
     );
-    const merged = await getGithubJson(pullPath, readToken);
+    console.log(
+      `Enqueued CI-approved pull request ${repository}#${number}@${headSha}; the GitHub merge queue completes validation and merge.`
+    );
+    return;
+  }
+  // Arm server-side auto-merge before any direct merge attempt. If this run
+  // then loses the API quota, GitHub still completes the merge once the
+  // required checks pass; the armed request is the durable recovery marker.
+  const autoMergePull = await getGithubJson(pullPath, readToken);
+  const armed = await armNativeAutoMerge(
+    autoMergePull,
+    (args, token) => runGithubCli(args, token),
+    writeToken,
+    () => getGithubJson(pullPath, readToken)
+  );
+  if (armed === "already-merged") {
     if (
-      !isJsonRecord(merged) ||
-      merged.merged !== true ||
-      getJsonString(merged.head, "sha") !== headSha ||
-      getJsonString(merged.base, "ref") !== targetBranch ||
-      getJsonString(merged, "merge_commit_sha") !== sha
+      !isApprovedCompletedMerge(
+        autoMergePull,
+        statuses,
+        repository,
+        Number(number),
+        headSha,
+        baseSha,
+        governanceRunUrl,
+        defaultControlRepository,
+        targetBranch,
+        scope
+      )
     ) {
-      throw new CliError("GitHub did not confirm the queued immutable-head merge.", 75);
+      throw new CliError(
+        "Native auto-merge merged a revision that does not match the approved head.",
+        75
+      );
     }
-    console.log(`Verified queued squash merge: ${repository}#${number}@${headSha}.`);
+    console.log(`Verified server-side merge: ${repository}#${number}@${headSha}.`);
+    return;
+  }
+  if (armed === "armed" || armed === "already-armed") {
+    if (
+      await waitForApprovedCompletedMerge(
+        () => getGithubJson(pullPath, readToken),
+        statuses,
+        {
+          repository,
+          prNumber: Number(number),
+          headSha,
+          baseSha,
+          governanceRunUrl,
+          targetBranch,
+          scope,
+        },
+        sleep,
+        3
+      )
+    ) {
+      console.log(`Verified server-side merge: ${repository}#${number}@${headSha}.`);
+      return;
+    }
+    console.log(
+      `Armed GitHub native auto-merge for ${repository}#${number}; GitHub merges it when required checks pass.`
+    );
     return;
   }
   try {

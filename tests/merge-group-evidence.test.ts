@@ -10,12 +10,9 @@ import {
 import {
   listPullQueueRefs,
   verifyCentralMergeGroupEvidence,
+  verifyLiveQueuedMergeGroupEvidence,
   verifyReusablePrCiForQueue,
 } from "../scripts/merge-group-evidence.ts";
-import {
-  queueValidationAttempts,
-  queueValidationDelayMs,
-} from "../scripts/merge-queue-execution.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
@@ -268,12 +265,112 @@ test("queue-scoped Dev CI Evidence counts only when the caller names the verifie
   );
 });
 
-test("merge queue waits cover the 30-minute check response window", () => {
+test("live queue gate evidence accepts an active-run status on the exact rebuilt group", async () => {
+  const mainBranch = branchNameForRole("stable");
+  const oldBase = "1".repeat(40);
+  const currentBase = "2".repeat(40);
+  const prHead = "3".repeat(40);
+  const queueHead = "4".repeat(40);
+  const queueRefName = `refs/heads/gh-readonly-queue/${mainBranch}/pr-638-${currentBase}`;
+  const refPath = `${prefix}/git/ref/${queueRefName.slice("refs/".length)}`;
+  const branchPath = `${prefix}/git/ref/heads/${mainBranch}`;
+  const commitPath = `${prefix}/git/commits/${queueHead}`;
+  const statusesPath = `${prefix}/commits/${queueHead}/status`;
+  const runUrl = `https://github.com/${controlRepository}/actions/runs/77`;
+  const queueScope = {
+    repository,
+    targetBranch: mainBranch,
+    headRef: queueRefName,
+    baseSha: currentBase,
+    headSha: queueHead,
+  };
+  const statuses = attestFixtureStatuses(
+    {
+      statuses: [
+        {
+          context: "CI Evidence",
+          state: "success",
+          description: mergeGroupCiScopeDescription(queueScope),
+          target_url: runUrl,
+          created_at: "2026-10-02T13:11:43Z",
+        },
+      ],
+    },
+    repository,
+    queueHead
+  );
+  const live = new Map<string, unknown>([
+    [refPath, { ref: queueRefName, object: { type: "commit", sha: queueHead } }],
+    [branchPath, { ref: `refs/heads/${mainBranch}`, object: { type: "commit", sha: currentBase } }],
+    [commitPath, { sha: queueHead, parents: [{ sha: currentBase }, { sha: prHead }] }],
+    [statusesPath, statuses],
+    [
+      `repos/${controlRepository}/actions/runs/77`,
+      {
+        id: 77,
+        repository: { full_name: controlRepository },
+        path: ".github/workflows/central-ci-dispatch.yml",
+        head_branch: mainBranch,
+        status: "in_progress",
+        conclusion: null,
+        run_started_at: "2026-10-02T13:10:15Z",
+        updated_at: "2026-10-02T13:12:00Z",
+      },
+    ],
+  ]);
+  const reader = {
+    get: async (path: string): Promise<unknown> => {
+      if (!live.has(path)) throw new CliError(`gh: Not Found (HTTP 404) ${path}`, 1);
+      return live.get(path);
+    },
+  };
+  const options = {
+    repository,
+    targetBranch: mainBranch,
+    prNumber: 638,
+    prHeadSha: prHead,
+    baseSha: currentBase,
+    headSha: queueHead,
+    mergeGroupRef: queueRefName,
+    controlRepository,
+    activeControlRunUrl: runUrl,
+  };
+  assert.deepEqual(await verifyLiveQueuedMergeGroupEvidence(reader, options), {
+    targetUrl: runUrl,
+  });
+  assert.equal(await verifyLiveQueuedMergeGroupEvidence(reader, { ...options, activeControlRunUrl: undefined }), undefined);
+  assert.equal(await verifyLiveQueuedMergeGroupEvidence(reader, { ...options, baseSha: oldBase }), undefined);
+  live.set(branchPath, { ref: `refs/heads/${mainBranch}`, object: { type: "commit", sha: oldBase } });
+  assert.equal(await verifyLiveQueuedMergeGroupEvidence(reader, options), undefined);
+  const liveMainHead = "5".repeat(40);
+  const branchAdvanceCompare = `${prefix}/compare/${liveMainHead}...${currentBase}`;
+  live.set(branchPath, { ref: `refs/heads/${mainBranch}`, object: { type: "commit", sha: liveMainHead } });
+  live.set(branchAdvanceCompare, {
+    status: "ahead",
+    merge_base_commit: { sha: liveMainHead },
+  });
+  live.set(
+    `${prefix}/git/commits/${queueHead}`,
+    { sha: queueHead, parents: [{ sha: currentBase }] }
+  );
+  assert.deepEqual(await verifyLiveQueuedMergeGroupEvidence(reader, options), {
+    targetUrl: runUrl,
+  });
+  live.set(branchAdvanceCompare, {
+    status: "diverged",
+    merge_base_commit: { sha: liveMainHead },
+  });
+  assert.equal(await verifyLiveQueuedMergeGroupEvidence(reader, options), undefined);
+});
+
+test("merge queue gate is published event-driven without runner polling", () => {
   const policy = JSON.parse(readFileSync("policies/rulesets.json", "utf8")) as {
     merge_queue: { parameters: Record<string, unknown> };
   };
   assert.equal(policy.merge_queue.parameters.check_response_timeout_minutes, 30);
-  assert.ok(queueValidationAttempts * (queueValidationDelayMs / 1000) >= 30 * 60);
   const dispatch = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   assert.doesNotMatch(dispatch, /^  dev-merge:$/m);
+  assert.match(dispatch, /timeout-minutes: 10/);
+  const central = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
+  assert.match(central, /node scripts\/publish-merge-group-gate\.ts/);
 });

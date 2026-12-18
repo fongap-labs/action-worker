@@ -4,66 +4,178 @@
   "cases": [
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "ad86b47b5a8b7544b7c65141f7fe3eef5348b7fb",
-      "root_incident_sha": "ad86b47b5a8b7544b7c65141f7fe3eef5348b7fb",
-      "pr_number": 147,
-      "approval_issue": 148
+      "merge_sha": "8d57893d4fed25da90de126ddd8485324990dbc6",
+      "root_incident_sha": "8d57893d4fed25da90de126ddd8485324990dbc6",
+      "pr_number": 185,
+      "approval_issue": 186
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "66534b14c3aea4a57fac2f708ce1fca67137c0b4",
-      "root_incident_sha": "ad86b47b5a8b7544b7c65141f7fe3eef5348b7fb",
-      "pr_number": 149,
-      "approval_issue": 148
+      "merge_sha": "f237d58febd8afaccc28c2e8f1ee91c900769209",
+      "root_incident_sha": "f237d58febd8afaccc28c2e8f1ee91c900769209",
+      "pr_number": 222,
+      "approval_issue": 224
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "pr_number": 195,
-      "approval_issue": 215
+      "merge_sha": "809e54feb730504f1e737585df046cd25130bf2f",
+      "root_incident_sha": "f237d58febd8afaccc28c2e8f1ee91c900769209",
+      "pr_number": 226,
+      "approval_issue": 224
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "51e5c0f6697c53b03009e932fe417215f596c882",
-      "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "pr_number": 191,
-      "approval_issue": 215
+      "merge_sha": "7321e742720466c9aeb5a78fb7f9f8ed70dbacf3",
+      "root_incident_sha": "f237d58febd8afaccc28c2e8f1ee91c900769209",
+      "pr_number": 223,
+      "approval_issue": 224
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "4745f5e279000a904e0814c479ac58dce9a66644",
-      "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "pr_number": 208,
-      "approval_issue": 215
+      "merge_sha": "c47e014a545e30b8b26e6c3c13177f4739f7feca",
+      "root_incident_sha": "c47e014a545e30b8b26e6c3c13177f4739f7feca",
+      "pr_number": 243,
+      "approval_issue": 244
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "748fa3e7ea082aa51b2a450af84861df8f8160e9",
-      "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "pr_number": 200,
-      "approval_issue": 215
+      "merge_sha": "1a81fab04e26b97a94aba7283a328e18d067a427",
+      "root_incident_sha": "c47e014a545e30b8b26e6c3c13177f4739f7feca",
+      "pr_number": 247,
+      "approval_issue": 244
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "c4ab0352da189ba87976d9c84f92f3cab34e4c51",
-      "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "pr_number": 192,
-      "approval_issue": 215
+      "merge_sha": "f42f0949db00b8adc7cc6a8d88ed7fda45e4ffcd",
+      "root_incident_sha": "c47e014a545e30b8b26e6c3c13177f4739f7feca",
+      "pr_number": 231,
+      "approval_issue": 244
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "dcb5a7553767a57939fecf72202401ebccc34758",
-      "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "pr_number": 194,
-      "approval_issue": 215
+      "merge_sha": "908d8bb21793f0a8763874b3379fe6738b1c92b3",
+      "root_incident_sha": "c47e014a545e30b8b26e6c3c13177f4739f7feca",
+      "pr_number": 248,
+      "approval_issue": 244
     },
     {
       "repository": "fongap-labs/mcp-hub",
-      "merge_sha": "a729726387c7f489e0ccf9f24efa7e85f043f144",
-      "root_incident_sha": "76054854d89efc03b35300bb0199b85fddb3beb2",
-      "pr_number": 198,
-      "approval_issue": 215
+      "merge_sha": "17568286326088302ba518bf1822d4dc013d884e",
+      "root_incident_sha": "c47e014a545e30b8b26e6c3c13177f4739f7feca",
+      "pr_number": 249,
+      "approval_issue": 244
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "3f1adf4e0031eaa7766144bb7df0e00a3827d417",
+      "root_incident_sha": "3f1adf4e0031eaa7766144bb7df0e00a3827d417",
+      "pr_number": 245,
+      "approval_issue": 250
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "000bf472c0175ba9172853615cd8a84b073864b0",
+      "root_incident_sha": "000bf472c0175ba9172853615cd8a84b073864b0",
+      "pr_number": 238,
+      "approval_issue": 251
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "9ecbf985e97e6b1d134c21151d25cfbdc2942c07",
+      "root_incident_sha": "000bf472c0175ba9172853615cd8a84b073864b0",
+      "pr_number": 252,
+      "approval_issue": 251
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "db28c91fd4de15a2bcc1849bdf8a365deb28585a",
+      "root_incident_sha": "000bf472c0175ba9172853615cd8a84b073864b0",
+      "pr_number": 242,
+      "approval_issue": 251
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "a0767b258998eb88a0c11e98423915d7d2a62f8c",
+      "root_incident_sha": "000bf472c0175ba9172853615cd8a84b073864b0",
+      "pr_number": 241,
+      "approval_issue": 251
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "3101e1ce179b85bbc8c09a84f48d24044dd8f295",
+      "root_incident_sha": "000bf472c0175ba9172853615cd8a84b073864b0",
+      "pr_number": 240,
+      "approval_issue": 251
+    },
+    {
+      "repository": "fongap-labs/mcp-hub",
+      "merge_sha": "426f3ef35d35fb860284a7015918e77bf3561ed6",
+      "root_incident_sha": "000bf472c0175ba9172853615cd8a84b073864b0",
+      "pr_number": 239,
+      "approval_issue": 251
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 336,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "3bf94e81a6e2755fef17745d14d412ef8f4d076e",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 338,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "8de9b71a2cff7ea9977bbe93e43b589649d8d683",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 339,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "9cfe097d2703b7b0268d71fee4b98ee5ba18978a",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 343,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "5d0eb7303891a61435ea4b61fcbcce9678a681af",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 347,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "b68974e7128b3c62c551421511a308d53026b8c2",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 363,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "e714f15ccf9877912b894dadbf1f2acdab517672",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 365,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "895b59995ae9ba6d4d55cb1626b2e5a1dd7232d6",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 367,
+      "approval_issue": 341
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "merge_sha": "ddb2ab462c0a6e0665422eb102f61eb9d839c0a9",
+      "root_incident_sha": "36b843cfab38eeb9a40f774077b416235e41c592",
+      "pr_number": 369,
+      "approval_issue": 341
     }
   ]
 }

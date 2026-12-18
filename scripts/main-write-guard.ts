@@ -18,14 +18,17 @@ import {
   isJsonRecord,
   type JsonRecord,
 } from "./github-api.ts";
+import type { MergeGroupCiScope } from "./ci-scope-receipt.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { assertNoOpenMainWriteIncidents } from "./main-write-incidents.ts";
 import { branchNameForRole } from "./branch-publication-policy.ts";
 import {
   managedBranchWriteContext,
   resolveManagedBranchMerge,
 } from "./managed-branch-provenance.ts";
+import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { CliError } from "./runtime-command.ts";
-import { originalStatusDescription } from "./status-attestation.ts";
+import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
 
 export type MainWriteRequest = {
   schema_version: "1";
@@ -182,8 +185,8 @@ export async function hasVerifiedMainWriteGuard(
  * "pending" write can hide an earlier successful governance attestation. Read the bounded
  * status history instead; every candidate is still verified before it can count.
  */
-async function commitStatusHistory(
-  reader: GithubReader,
+export async function commitStatusHistory(
+  reader: Pick<GithubReader, "get">,
   repository: string,
   sha: string
 ): Promise<{ statuses: JsonRecord[] }> {
@@ -245,6 +248,72 @@ async function requireCentralPrEvidence(
   ) {
     throw mainWriteEvidenceError("validate-merge", mergeGate.lastFailure());
   }
+}
+
+export async function hasVerifiedMergeQueueMainWrite(
+  reader: Pick<GithubReader, "get">,
+  repository: string,
+  targetBranch: string,
+  mainSha: string,
+  commit: unknown,
+  prNumber: number,
+  prHeadSha: string
+): Promise<boolean> {
+  const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
+  if (
+    !isJsonRecord(pull) ||
+    pull.state !== "closed" ||
+    pull.merged !== true ||
+    pull.number !== prNumber ||
+    getJsonString(pull, "merge_commit_sha") !== mainSha ||
+    getJsonString(isJsonRecord(pull.base) ? pull.base : null, "ref") !== targetBranch ||
+    getJsonString(isJsonRecord(pull.head) ? pull.head : null, "sha") !== prHeadSha
+  ) {
+    return false;
+  }
+  const title = getJsonString(pull, "title");
+  const parents =
+    isJsonRecord(commit) && Array.isArray(commit.parents) ? commit.parents : [];
+  const baseSha = getJsonString(parents[0], "sha");
+  if (!title || !shaPattern.test(baseSha) || baseSha === mainSha) return false;
+  const contexts = gateContextsForBranch(loadGateContract(), targetBranch);
+  const statusResponse = await reader.get(`repos/${repository}/commits/${mainSha}/status`);
+  const queueScope: MergeGroupCiScope = {
+    repository,
+    targetBranch,
+    headRef: `refs/heads/gh-readonly-queue/${targetBranch}/pr-${prNumber}-${baseSha}`,
+    baseSha,
+    headSha: mainSha,
+  };
+  // The merge queue merges exactly the combined commit whose queue-scoped CI and
+  // signed gate passed. Require both signed statuses to attest that same commit.
+  if (
+    !(await hasVerifiedControlStatus(reader, statusResponse, contexts.ci_evidence, {
+      controlRepository: getControlRepository(),
+      targetRepository: repository,
+      targetSha: mainSha,
+      expectedMergeGroupScope: queueScope,
+      runAttempts: 1,
+      retryDelayMs: 0,
+    }))
+  ) {
+    return false;
+  }
+  const gate = latestAttestedStatus(statusResponse, {
+    repository,
+    sha: mainSha,
+    context: contexts.merge_validation,
+  });
+  if (
+    !gate ||
+    getJsonString(gate, "state") !== "success" ||
+    trustedControlRunId(getJsonString(gate, "target_url"), getControlRepository()) === null
+  ) {
+    return false;
+  }
+  // The queue publisher may sign just the digest, with no display suffix.
+  return originalStatusDescription(gate).split(" ", 1)[0] ===
+    `title-sha256=${prTitleFingerprint(title)}`;
 }
 
 // A merged PR head can carry more than one validate-merge run: the push-triggered
@@ -352,7 +421,26 @@ export async function validateMainWriteProvenance(
   if (managedSource) {
     throw new CliError("Invalid protected main transfer source.", 65);
   } else if (isCentralStatusRequired) {
-    await requireCentralPrEvidence(reader, repository, prHeadSha);
+    try {
+      await requireCentralPrEvidence(reader, repository, prHeadSha);
+    } catch (error) {
+      // A merge-queue merge commits the combined queue commit itself; its PR head
+      // gates may already be invalidated after the base advanced, while the signed
+      // queue CI evidence and merge gate on the merged commit stay authoritative.
+      if (
+        !(await hasVerifiedMergeQueueMainWrite(
+          reader,
+          repository,
+          stableBranch,
+          mainSha,
+          commit,
+          prNumber,
+          prHeadSha
+        ))
+      ) {
+        throw error;
+      }
+    }
   } else {
     await requireLocalMergeCheck(reader, repository, prHeadSha);
   }

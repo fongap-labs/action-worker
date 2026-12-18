@@ -138,9 +138,13 @@ export function parseManagedQueueHead(headRef: string): ManagedQueueHead | undef
 
 // Binds queue evidence to the exact combined commit; PR snapshot evidence never matches it.
 export function mergeGroupCiScopeDescription(scope: MergeGroupCiScope): string {
+  const queueRef =
+    /^refs\/heads\/gh-readonly-queue\/([^/]+)\/pr-([1-9][0-9]*)-([0-9a-f]{40})$/.exec(scope.headRef);
   if (
     !repositoryPattern.test(scope.repository) ||
-    parseManagedQueueHead(scope.headRef)?.target_branch !== scope.targetBranch ||
+    !queueRef ||
+    queueRef[1] !== scope.targetBranch ||
+    branchRoleOf(scope.targetBranch) === undefined ||
     !shaPattern.test(scope.baseSha) ||
     !shaPattern.test(scope.headSha) ||
     scope.baseSha === scope.headSha
