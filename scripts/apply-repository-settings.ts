@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { formalTagProtection, readBetaReleasePolicy } from "./beta-release-authorization.ts";
 import {
-  branchNameForRole,
-  branchRolesFor,
+  findDefaultBranch,
+  governedBranch,
   mergeQueueRule,
-  type BranchRole,
+  repositoryBranches,
+  type MergeQueueRule,
 } from "./branch-publication-policy.ts";
 import {
   getJsonString,
@@ -28,7 +29,7 @@ type RulesetPayload = {
   bypass_actors: unknown[];
   conditions: Record<string, unknown>;
   rules: unknown[];
-  branch_role?: BranchRole;
+  branch?: string;
 };
 
 /** GitHub Free organizations may reject native auto-merge on private repositories.
@@ -52,7 +53,7 @@ export function settingsPayload(value: unknown): Record<string, unknown> {
   return payload;
 }
 
-type ObsoleteRuleset = { name: string; ref: string };
+type ObsoleteRuleset = { name: string; ref: string; repository?: string };
 
 export function obsoleteRulesets(value: unknown): ObsoleteRuleset[] {
   if (!isJsonRecord(value) || value.obsolete_rulesets === undefined) return [];
@@ -61,69 +62,88 @@ export function obsoleteRulesets(value: unknown): ObsoleteRuleset[] {
     !Array.isArray(entries) ||
     entries.some((entry) =>
       !isJsonRecord(entry) || typeof entry.name !== "string" || !entry.name.trim() ||
-      typeof entry.ref !== "string" || !/^refs\/heads\/[A-Za-z0-9_.-]+$/.test(entry.ref)
+      typeof entry.ref !== "string" || !/^refs\/heads\/[A-Za-z0-9_.-]+$/.test(entry.ref) ||
+      (entry.repository !== undefined &&
+        (typeof entry.repository !== "string" ||
+          !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry.repository)))
     ) ||
-    new Set(entries.map((entry) => entry.name)).size !== entries.length
+    new Set(entries.map((entry) => `${(entry as ObsoleteRuleset).repository ?? ""}:${(entry as ObsoleteRuleset).name}`)).size !== entries.length
   ) {
     throw new CliError("ruleset policy contains invalid obsolete_rulesets", 2);
   }
   return entries as ObsoleteRuleset[];
 }
 
-export function rulesetPayloads(value: unknown): RulesetPayload[] {
-  if (!isJsonRecord(value) || value.schema_version !== 1 || !Array.isArray(value.rulesets)) {
-    throw new CliError("ruleset policy must use schema_version 1 with a rulesets array", 2);
+function rulesetRecord(value: unknown, field: string): Omit<RulesetPayload, "name" | "branch"> {
+  if (
+    !isJsonRecord(value) ||
+    typeof value.target !== "string" ||
+    value.target.length === 0 ||
+    typeof value.enforcement !== "string" ||
+    value.enforcement.length === 0 ||
+    !Array.isArray(value.bypass_actors) ||
+    !isJsonRecord(value.conditions) ||
+    !Array.isArray(value.rules)
+  ) {
+    throw new CliError(`ruleset policy contains an invalid ruleset: ${field}`, 2);
   }
+  return {
+    target: value.target,
+    enforcement: value.enforcement,
+    bypass_actors: value.bypass_actors,
+    conditions: value.conditions,
+    rules: value.rules,
+  };
+}
 
+/** Static and per-branch rulesets for one repository. */
+export function rulesetPayloads(value: unknown, repository: string): RulesetPayload[] {
+  if (!isJsonRecord(value) || value.schema_version !== 2 || !Array.isArray(value.rulesets)) {
+    throw new CliError("ruleset policy must use schema_version 2 with a rulesets array", 2);
+  }
+  if (!isJsonRecord(value.branch_ruleset_templates)) {
+    throw new CliError("ruleset policy contains invalid branch_ruleset_templates", 2);
+  }
+  const templates = value.branch_ruleset_templates;
   const names = new Set<string>();
-  return value.rulesets.map((item) => {
-    if (
-      !isJsonRecord(item) ||
-      typeof item.name !== "string" ||
-      item.name.length === 0 ||
-      typeof item.target !== "string" ||
-      item.target.length === 0 ||
-      typeof item.enforcement !== "string" ||
-      item.enforcement.length === 0 ||
-      !Array.isArray(item.bypass_actors) ||
-      !isJsonRecord(item.conditions) ||
-      !Array.isArray(item.rules)
-    ) {
+  const result: RulesetPayload[] = [];
+  for (const item of value.rulesets) {
+    if (!isJsonRecord(item) || typeof item.name !== "string" || item.name.length === 0) {
       throw new CliError("ruleset policy contains an invalid ruleset", 2);
     }
     if (names.has(item.name)) {
       throw new CliError(`ruleset policy contains duplicate name: ${item.name}`, 2);
     }
     names.add(item.name);
-    const branchRole = branchRolesFor(value).find((role) => item.branch_role === role);
-    if (item.branch_role !== undefined && !branchRole) {
-      throw new CliError("ruleset policy contains an unknown branch role", 2);
+    result.push({ name: item.name, ...rulesetRecord(item, item.name) });
+  }
+  for (const record of repositoryBranches(repository, value)) {
+    const template = templates[record.rulesetTemplate];
+    if (!isJsonRecord(template)) {
+      throw new CliError(
+        `ruleset policy references an unknown template: ${record.rulesetTemplate}`,
+        2
+      );
     }
-    const conditions = branchRole
-      ? {
-          ...item.conditions,
-          ref_name: {
-            exclude: [],
-            include: [`refs/heads/${branchNameForRole(branchRole, value)}`],
-          },
-        }
-      : item.conditions;
-    return {
-      name: item.name,
-      target: item.target,
-      enforcement: item.enforcement,
-      bypass_actors: item.bypass_actors,
-      conditions,
-      rules: item.rules,
-      ...(branchRole ? { branch_role: branchRole } : {}),
-    };
-  });
+    if (names.has(record.rulesetName)) {
+      throw new CliError(`ruleset policy contains duplicate name: ${record.rulesetName}`, 2);
+    }
+    names.add(record.rulesetName);
+    const base = rulesetRecord(template, record.rulesetTemplate);
+    result.push({
+      name: record.rulesetName,
+      ...base,
+      conditions: {
+        ...base.conditions,
+        ref_name: { exclude: [], include: [`refs/heads/${record.branch}`] },
+      },
+      branch: record.branch,
+    });
+  }
+  return result;
 }
 
-function withNativeMergeQueue(
-  ruleset: RulesetPayload,
-  queue: { type: "merge_queue"; parameters: Record<string, unknown> }
-): RulesetPayload {
+function withNativeMergeQueue(ruleset: RulesetPayload, queue: MergeQueueRule): RulesetPayload {
   // The native merge queue validates the combined candidate commit against
   // the current base, so it replaces the strict up-to-date requirement.
   const rules = ruleset.rules.map((rule) => {
@@ -141,15 +161,11 @@ function withNativeMergeQueue(
 
 function withBranchMergeGate(
   template: RulesetPayload,
-  role: BranchRole,
-  integrationId?: number,
-  policy?: unknown
+  repository: string,
+  branch: string,
+  integrationId?: number
 ): RulesetPayload {
-  const context = gateContextsForBranch(
-    loadGateContract(policy),
-    branchNameForRole(role, policy),
-    policy
-  ).merge_validation;
+  const context = gateContextsForBranch(loadGateContract(), repository, branch).merge_validation;
   return {
     ...template,
     rules: template.rules.map((rule) => {
@@ -182,19 +198,18 @@ function withBranchMergeGate(
 export function rulesetsForRepository(
   rulesets: readonly RulesetPayload[],
   repository: string,
-  controlRepository: string,
-  policy?: unknown
+  controlRepository: string
 ): RulesetPayload[] {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(controlRepository)) {
     throw new CliError("Trusted control repository is required for ruleset scoping.", 2);
   }
   return rulesets.map((ruleset) =>
-    ruleset.branch_role
+    ruleset.branch
       ? withBranchMergeGate(
           ruleset,
-          ruleset.branch_role,
-          repository === controlRepository ? 15368 : undefined,
-          policy
+          repository,
+          ruleset.branch,
+          repository === controlRepository ? 15368 : undefined
         )
       : ruleset
   );
@@ -214,13 +229,13 @@ export function managedRepositoryRulesets(
     typeof isDevReadyOrPolicy === "boolean"
       ? maybePolicy
       : (isDevReadyOrPolicy ?? (JSON.parse(readRepositoryPolicyText()) as unknown));
-  const rulesets = rulesetPayloads(policy);
+  const rulesets = rulesetPayloads(policy, repository);
   if (!isJsonRecord(policy) || !Array.isArray(policy.reserved_branch_rulesets)) {
     throw new CliError("Invalid branch policy.", 65);
   }
   const names = new Set(rulesets.map((rule) => rule.name));
   const refs = new Set(
-    branchRolesFor(policy).map((role) => `refs/heads/${branchNameForRole(role, policy)}`)
+    repositoryBranches(repository, policy).map((record) => `refs/heads/${record.branch}`)
   );
   for (const reserved of policy.reserved_branch_rulesets) {
     if (
@@ -251,24 +266,27 @@ export function managedRepositoryRulesets(
     });
   }
   // The control plane stays outside the queue until its own queue CI is proven.
-  const branchQueue = (role: BranchRole | undefined) =>
-    repository === controlRepository
+  const branchQueue = (branch: string | undefined) =>
+    repository === controlRepository || branch === undefined
       ? undefined
-      : role === undefined
-        ? undefined
-        : mergeQueueRule(
-            policy, repository, branchNameForRole(role, policy), repositoryPolicy, visibility,
-            enabledQueueBranches === undefined || enabledQueueBranches.has(branchNameForRole(role, policy))
-          );
-  return rulesetsForRepository(rulesets, repository, controlRepository, policy).map((rule) => {
-    const queued = branchQueue(rule.branch_role);
+      : mergeQueueRule(
+          policy,
+          repository,
+          branch,
+          repositoryPolicy,
+          visibility,
+          enabledQueueBranches === undefined ||
+            enabledQueueBranches.has(branch) ||
+            governedBranch(repository, branch, policy)?.mergeQueue === true
+        );
+  return rulesetsForRepository(rulesets, repository, controlRepository).map((rule) => {
+    const queued = branchQueue(rule.branch);
     return queued ? withNativeMergeQueue(rule, queued) : rule;
   });
 }
 
-
 function rulesetSnapshot(value: unknown): RulesetPayload {
-  if (!isJsonRecord(value)) {
+  if (!isJsonRecord(value) || typeof value.name !== "string") {
     throw new CliError("repository ruleset response is invalid");
   }
   const rules = Array.isArray(value.rules)
@@ -276,23 +294,23 @@ function rulesetSnapshot(value: unknown): RulesetPayload {
         getJsonString(left, "type").localeCompare(getJsonString(right, "type"))
       )
     : value.rules;
-  return rulesetPayloads({
-    schema_version: 1,
-    rulesets: [
+  return {
+    name: value.name,
+    ...rulesetRecord(
       {
-        name: value.name,
         target: value.target,
         enforcement: value.enforcement,
-        bypass_actors: value.bypass_actors,
+        bypass_actors: value.bypass_actors ?? [],
         conditions: value.conditions,
         rules,
       },
-    ],
-  })[0]!;
+      value.name
+    ),
+  };
 }
 
-function apiRulesetPayload(value: RulesetPayload): Omit<RulesetPayload, "branch_role"> {
-  const { branch_role: _branchRole, ...payload } = value;
+function apiRulesetPayload(value: RulesetPayload): Omit<RulesetPayload, "branch"> {
+  const { branch: _branch, ...payload } = value;
   return payload;
 }
 
@@ -347,7 +365,7 @@ export async function readQueueConfiguration(
   }
   if (!Array.isArray(list) || list.length >= 100) throw new CliError("Repository ruleset list is invalid.", 75);
   for (const rule of managed) {
-    if (!rule.branch_role) continue;
+    if (!rule.branch) continue;
     const matches = list.filter((item) => isJsonRecord(item) && item.name === rule.name);
     if (matches.length > 1) throw new CliError("Repository ruleset names are ambiguous.", 75);
     if (matches.length === 0) continue;
@@ -358,11 +376,10 @@ export async function readQueueConfiguration(
     if (!current.rules.some((item) => isJsonRecord(item) && item.type === "merge_queue")) continue;
     const refs = isJsonRecord(current.conditions) && isJsonRecord(current.conditions.ref_name)
       ? current.conditions.ref_name.include : undefined;
-    const branch = branchNameForRole(rule.branch_role);
-    if (current.enforcement !== "active" || !Array.isArray(refs) || refs.length !== 1 || refs[0] !== `refs/heads/${branch}`) {
+    if (current.enforcement !== "active" || !Array.isArray(refs) || refs.length !== 1 || refs[0] !== `refs/heads/${rule.branch}`) {
       throw new CliError("Existing merge queue scope could not be verified.", 75);
     }
-    branches.add(branch);
+    branches.add(rule.branch);
   }
   return { visibility, branches };
 }
@@ -458,9 +475,10 @@ export async function applyRulesets(
     }
   }
   const managedRefs = new Set(
-    branchRolesFor().map((role) => `refs/heads/${branchNameForRole(role)}`)
+    repositoryBranches(repository).map((record) => `refs/heads/${record.branch}`)
   );
-  for (const { name, ref } of obsoleteRulesets) {
+  for (const { name, ref, repository: scope } of obsoleteRulesets) {
+    if (scope !== undefined && scope !== repository) continue;
     if (rulesets.some((rule) => rule.name === name)) {
       throw new CliError(`Obsolete ruleset name collides with managed ruleset: ${name}`, 65);
     }
@@ -602,7 +620,7 @@ async function main(): Promise<void> {
 
   if (
     response.private === false &&
-    response.default_branch === branchNameForRole("stable", rulesetPolicy)
+    response.default_branch === findDefaultBranch(repository, rulesetPolicy)
   ) {
     const formalTags = formalTagProtection(
       readBetaReleasePolicy(),

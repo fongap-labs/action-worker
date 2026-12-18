@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { managedRepositoryRulesets, readQueueConfiguration } from "../scripts/apply-repository-settings.ts";
 import {
-  branchNameForRole,
-  branchRulesetName,
+  defaultBranch,
+  governedBranch,
   mergeQueueRule,
+  repositoryBranches,
+  supportsChannel,
 } from "../scripts/branch-publication-policy.ts";
 
 const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
@@ -15,11 +17,21 @@ const grants = (
   }
 ).grants;
 const control = "fongap-labs/action-worker";
-const stableBranch = branchNameForRole("stable", policy);
-const betaBranch = branchNameForRole("beta", policy);
+
+function channelBranch(repository: string, channel: "stable" | "beta"): string {
+  const record = repositoryBranches(repository).find((item) =>
+    supportsChannel(repository, item.branch, channel)
+  );
+  assert.ok(record, `${repository} declares a ${channel} branch`);
+  return record.branch;
+}
+
+const queueRepository = "fongap-labs/ai-gateway";
+const stableBranch = defaultBranch(queueRepository);
+const betaBranch = channelBranch(queueRepository, "beta");
 
 test("queue parameters follow visibility, explicit overrides and platform support", () => {
-  const repository = "fongap-labs/example";
+  const repository = queueRepository;
   const authorization = { [repository]: ["pr", "merge-queue"] };
   const configured = structuredClone(policy) as { merge_queue: { public_parameters: Record<string, number>; repository_overrides: Record<string, unknown> } };
   configured.merge_queue.public_parameters = { max_entries_to_build: 3, max_entries_to_merge: 5 };
@@ -41,9 +53,9 @@ test("queue parameters follow visibility, explicit overrides and platform suppor
 });
 
 test("synchronization only selects existing active queues on the matching branch", async () => {
-  const repository = "fongap-labs/example";
+  const repository = queueRepository;
   const managed = managedRepositoryRulesets(policy, repository, control, { [repository]: ["pr", "merge-queue"] });
-  const stable = managed.find((rule) => rule.branch_role === "stable")!;
+  const stable = managed.find((rule) => rule.branch === stableBranch)!;
   const request = async (_method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string): Promise<unknown> => {
     if (path === `repos/${repository}`) return { full_name: repository, private: false, visibility: "public" };
     if (path.includes("/rulesets?")) return [{ id: 1, name: stable.name }];
@@ -57,8 +69,8 @@ test("synchronization only selects existing active queues on the matching branch
   assert.equal(queue.visibility, "public");
   assert.deepEqual([...queue.branches], [stableBranch]);
   const rules = managedRepositoryRulesets(policy, repository, control, { [repository]: ["pr", "merge-queue"] }, undefined, queue.visibility, queue.branches);
-  assert.ok(rules.find((rule) => rule.branch_role === "stable")?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"));
-  assert.equal(rules.find((rule) => rule.branch_role === "beta")?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"), false);
+  assert.ok(rules.find((rule) => rule.branch === stableBranch)?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"));
+  assert.equal(rules.find((rule) => rule.branch === betaBranch)?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"), false);
 });
 
 function strictRequiredChecks(rule: { rules?: unknown } | undefined): unknown {
@@ -68,49 +80,55 @@ function strictRequiredChecks(rule: { rules?: unknown } | undefined): unknown {
   )?.parameters?.strict_required_status_checks_policy;
 }
 
-test("stable merge queue follows the explicit capability for each branch role", () => {
+test("merge queue follows the explicit capability for each governed branch", () => {
   const pilot = {
     ...grants,
-    "fongap-labs/example": ["pr", "merge-queue"],
-    "fongap-labs/plain-example": ["pr"],
+    [queueRepository]: ["pr", "merge-queue"],
+    "fongap-labs/internal-vault": ["pr"],
   };
-  assert.equal(mergeQueueRule(policy, "fongap-labs/example", stableBranch, pilot)?.type, "merge_queue");
-  assert.equal(mergeQueueRule(policy, "fongap-labs/example", betaBranch, pilot)?.type, "merge_queue");
-  assert.equal(mergeQueueRule(policy, "fongap-labs/plain-example", stableBranch, pilot), undefined);
-  assert.equal(mergeQueueRule(policy, "fongap-labs/plain-example", betaBranch, pilot), undefined);
+  assert.equal(mergeQueueRule(policy, queueRepository, stableBranch, pilot)?.type, "merge_queue");
+  assert.equal(mergeQueueRule(policy, queueRepository, betaBranch, pilot)?.type, "merge_queue");
+  const plainRepository = "fongap-labs/internal-vault";
+  assert.equal(mergeQueueRule(policy, plainRepository, defaultBranch(plainRepository), pilot), undefined);
+  assert.equal(mergeQueueRule(policy, plainRepository, channelBranch(plainRepository, "beta"), pilot), undefined);
   for (const branch of [stableBranch, betaBranch]) {
     assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", branch, pilot), branch);
   }
-  assert.equal(mergeQueueRule(policy, "fongap-labs/internal-vault", stableBranch, pilot), undefined);
+  assert.equal(mergeQueueRule(policy, plainRepository, stableBranch, pilot), undefined);
   assert.equal(mergeQueueRule(policy, control, stableBranch, pilot), undefined);
   assert.equal(grants[control]?.includes("merge-queue"), false);
 });
 
-test("only the stable and beta rulesets of a queued repository carry the native queue", () => {
-  const repository = "fongap-labs/ai-gateway";
+test("only the queued governed branches of a repository carry the native queue", () => {
+  const repository = queueRepository;
   const queue = mergeQueueRule(policy, repository, stableBranch, grants);
   assert.ok(queue);
   assert.deepEqual(mergeQueueRule(policy, repository, betaBranch, grants), queue);
   const rules = managedRepositoryRulesets(policy, repository, control, grants);
-  const stable = rules.find((rule) => rule.name === branchRulesetName("stable", policy));
+  const stableName = governedBranch(repository, stableBranch)!.rulesetName;
+  const betaName = governedBranch(repository, betaBranch)!.rulesetName;
+  const stable = rules.find((rule) => rule.name === stableName);
   assert.equal(strictRequiredChecks(stable), false);
-  const beta = rules.find((rule) => rule.name === branchRulesetName("beta", policy));
+  const beta = rules.find((rule) => rule.name === betaName);
   const betaQueues = (beta?.rules ?? []).filter(
     (rule) => (rule as { type?: string }).type === "merge_queue"
   );
   assert.deepEqual(betaQueues, [queue]);
   assert.match(JSON.stringify(beta?.rules), /validate-merge-next/);
-  const queued = new Set([branchRulesetName("stable", policy), branchRulesetName("beta", policy)]);
+  const queued = new Set([stableName, betaName]);
   for (const rule of rules.filter((item) => !queued.has(item.name))) {
     assert.equal(JSON.stringify(rule.rules).includes("merge_queue"), false, rule.name);
   }
+  const unqueuedRepository = "fongap-labs/internal-vault";
   const unqueued = managedRepositoryRulesets(
     policy,
-    "fongap-labs/internal-vault",
+    unqueuedRepository,
     control,
     grants
   );
-  const plain = unqueued.find((rule) => rule.name === branchRulesetName("stable", policy));
+  const plain = unqueued.find(
+    (rule) => rule.name === governedBranch(unqueuedRepository, defaultBranch(unqueuedRepository))!.rulesetName
+  );
   assert.equal(strictRequiredChecks(plain), true);
   for (const rule of unqueued) {
     assert.equal(JSON.stringify(rule.rules).includes("merge_queue"), false, rule.name);
@@ -124,7 +142,7 @@ test("only the stable and beta rulesets of a queued repository carry the native 
   }
 });
 
-test("stable and beta queue credential steps are limited to their branch roles", () => {
+test("queue credential steps follow the governed target branch without a role gate", () => {
   const workflow = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const job = workflow.slice(
     workflow.indexOf("\n  auto-merge:\n"),
@@ -133,12 +151,12 @@ test("stable and beta queue credential steps are limited to their branch roles",
   assert.match(job, /timeout-minutes: 10/);
   assert.match(job, /AW_STATUS_API_TOKEN: \$\{\{ steps\.queue_status_app\.outputs\.token \}\}/);
   assert.match(job, /AW_DISPATCH_API_TOKEN: \$\{\{ steps\.wake_app\.outputs\.token \}\}/);
+  assert.match(job, /AW_PR_TARGET_BRANCH: \$\{\{ needs\.govern\.outputs\.target_branch \}\}/);
+  // Branch records replaced the stable/beta role gate; any governed target is accepted.
+  assert.doesNotMatch(job, /target_role/);
   for (const id of ["queue_status_app", "wake_app"]) {
     const step = job.slice(job.lastIndexOf("- name:", job.indexOf(`id: ${id}`)));
-    assert.match(
-      step.split("\n").slice(0, 3).join("\n"),
-      /if: needs\.govern\.outputs\.target_role == 'stable' \|\| needs\.govern\.outputs\.target_role == 'beta'/,
-      id
-    );
+    assert.match(step, new RegExp(`id: ${id}`));
+    assert.doesNotMatch(step.split("\n").slice(0, 4).join("\n"), /^\s+if:/m, id);
   }
 });

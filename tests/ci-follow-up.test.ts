@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import {
   isCurrentFollowUpTarget,
   matchesFollowUpEvidence,
@@ -10,7 +10,11 @@ import {
 } from "../scripts/verify-ci-follow-up.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
-const repository = "fongap-labs/dsh-plugin";
+const repository = "fongap-labs/plugins";
+const stableBranch = defaultBranch(repository);
+const betaBranch = repositoryBranches(repository).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 const sha = "a".repeat(40);
 const controlRepository = "fongap-labs/action-worker";
 const runId = 41461735628;
@@ -18,7 +22,6 @@ const request = { repository, head_sha: sha, pr_number: 40, ci_run_id: runId };
 
 test("CI follow-ups require a complete revision-bound dispatch payload", () => {
   assert.deepEqual(parseFollowUpRequest(request), request);
-  const betaBranch = branchNameForRole("beta");
   assert.deepEqual(parseFollowUpRequest({ ...request, target_branch: betaBranch }), {
     ...request,
     target_branch: betaBranch,
@@ -115,8 +118,6 @@ test("superseded main commits and stale PRs are not current follow-up targets", 
   assert.equal(isCurrentFollowUpTarget(mainRequest, { sha }), true);
   assert.equal(isCurrentFollowUpTarget(mainRequest, { sha: "b".repeat(40) }), false);
   assert.equal(isCurrentFollowUpTarget(mainRequest, {}), false);
-  const stableBranch = branchNameForRole("stable");
-  const betaBranch = branchNameForRole("beta");
   const pull = { state: "open", base: { ref: stableBranch }, head: { sha, ref: "fix/example" } };
   assert.equal(isCurrentFollowUpTarget(request, pull), true);
   assert.equal(isCurrentFollowUpTarget(request, { ...pull, base: { ref: betaBranch } }), false);
@@ -141,13 +142,11 @@ test("only current CI follow-ups can dispatch scans, audit main or deploy", asyn
     const step = steps.find((item) => item.name === name);
     assert.ok(step, `Missing ${name} step`);
     assert.match(step.if ?? "", /steps\.verified\.outputs\.current == 'true'/);
-    assert.match(step.if ?? "", /steps\.verified\.outputs\.target_role == 'stable'/);
+    assert.match(step.if ?? "", /steps\.verified\.outputs\.target_is_default == 'true'/);
   }
 });
 
 test("next follow-up requires its own signed evidence and public same-repo PR", () => {
-  const betaBranch = branchNameForRole("beta");
-  const stableBranch = branchNameForRole("stable");
   const nextRequest = { ...request, target_branch: betaBranch };
   const pull = {
     state: "open",

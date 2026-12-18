@@ -1,11 +1,11 @@
 import { requireToken } from "./control-token.ts";
 import { runGithubCli } from "./github-api.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
 import {
-  gateContextsForBranch,
-  gateContextsForRole,
-  loadGateContract,
-} from "./governance-gate-contract.ts";
+  defaultBranch,
+  isDefaultBranch,
+  isGovernedBranch,
+} from "./branch-publication-policy.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { signedStatusDescription } from "./status-attestation.ts";
 import { retryTransientStatusWrite } from "./status-write-retry.ts";
@@ -19,24 +19,25 @@ async function main(): Promise<void> {
     );
   }
   const [repository = "", sha = "", state = "", description = "", targetUrl = ""] = args;
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+    throw new CliError(`::error::Invalid repository: ${repository}.`, 64);
+  }
   const contract = loadGateContract();
-  const branch = process.env.AW_PR_TARGET_BRANCH ?? branchNameForRole("stable");
-  const branchRole = branchRoleOf(branch);
-  if (!branchRole) throw new CliError("Invalid PR target branch.", 65);
-  const contexts = gateContextsForBranch(contract, branch);
-  const stableContexts = gateContextsForRole(contract, "stable");
-  const requested = process.env.PR_STATUS_CONTEXT ?? stableContexts.pr_governance;
+  const branch = process.env.AW_PR_TARGET_BRANCH ?? defaultBranch(repository);
+  if (!isGovernedBranch(repository, branch)) {
+    throw new CliError("Invalid PR target branch.", 65);
+  }
+  const contexts = gateContextsForBranch(contract, repository, branch);
+  const defaultContexts = gateContextsForBranch(contract, repository, defaultBranch(repository));
+  const requested = process.env.PR_STATUS_CONTEXT ?? defaultContexts.pr_governance;
   let context = requested;
-  if (branchRole !== "stable") {
-    if (requested === stableContexts.pr_governance) context = contexts.pr_governance;
-    else if (requested === stableContexts.merge_validation) {
+  if (!isDefaultBranch(repository, branch)) {
+    if (requested === defaultContexts.pr_governance) context = contexts.pr_governance;
+    else if (requested === defaultContexts.merge_validation) {
       context = contexts.merge_validation;
     } else {
       throw new CliError("Invalid PR status role.", 65);
     }
-  }
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
-    throw new CliError(`::error::Invalid repository: ${repository}.`, 64);
   }
   if (!/^[0-9a-f]{40}$/.test(sha)) {
     throw new CliError("::error::Invalid commit SHA.", 64);
@@ -44,22 +45,13 @@ async function main(): Promise<void> {
   if (!["pending", "success", "failure", "error"].includes(state)) {
     throw new CliError(`::error::Invalid commit status state: ${state}.`, 64);
   }
-  const nextReceipt = process.env.AW_NEXT_GOVERNANCE_RECEIPT ?? "";
-  if (
-    branchRole === "beta" &&
-    state === "success" &&
-    !/^next-v1=[A-Za-z0-9_-]{43}$/.test(nextReceipt)
-  ) {
-    throw new CliError("Next governance success requires an exact snapshot receipt.", 65);
-  }
   const token = requireToken("status");
   const signedDescription = signedStatusDescription({
     repository,
     sha,
     state: state as "pending" | "success" | "failure" | "error",
     context,
-    description:
-      branchRole === "beta" && state === "success" ? nextReceipt : description,
+    description,
     targetUrl,
   });
   const command = [

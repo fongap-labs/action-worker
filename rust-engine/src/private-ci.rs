@@ -210,20 +210,20 @@ pub fn is_approved_private_ci_bootstrap(
     };
     let base = pull.get("base").unwrap_or(&Value::Null);
     let head = pull.get("head").unwrap_or(&Value::Null);
-    let names = match crate::policy::branch_names(branch_policy) {
-        Ok(names) => names,
+    let branches = match crate::policy::parse_branch_policy(branch_policy) {
+        Ok(branches) => branches,
         Err(_) => return false,
     };
-    let stable = names.stable().to_string();
-    let managed = names.all();
+    let default_branch = branches.default_branch(repository).unwrap_or("");
     let base_ref = text(base, "ref");
     let head_ref = text(head, "ref");
     let draft = pull.get("draft").and_then(Value::as_bool);
     let direction_ok = !is_managed_transfer
-        && base_ref == stable
+        && !default_branch.is_empty()
+        && base_ref == default_branch
         && draft == Some(false)
         && !head_ref.is_empty()
-        && !managed.contains(&head_ref)
+        && !branches.is_governed(repository, head_ref)
         && !regex::Regex::new(r"^aw-transfer(?:/.*)?$")
             .expect("transfer ref")
             .is_match(head_ref);

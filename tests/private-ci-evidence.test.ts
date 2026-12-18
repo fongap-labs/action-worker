@@ -5,15 +5,14 @@ import { test } from "node:test";
 import {
   fetchAndVerifyPrivateCiEvidence,
   fetchAndVerifyPrivateCiForPull,
-  isApprovedPrivateCiBootstrap,
   type PrivateCiIdentity,
   verifyPrivateCiEvidence,
 } from "../scripts/private-ci-evidence.ts";
 import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
 const identity: PrivateCiIdentity = {
-  repository: "fongap-labs/private-example",
+  repository: "fongap-labs/internal-vault",
   prNumber: 12,
   baseSha: "a".repeat(40),
   headSha: "b".repeat(40),
@@ -23,7 +22,10 @@ const identity: PrivateCiIdentity = {
 };
 const runHeadSha = "c".repeat(40);
 const defaultBranchSha = "d".repeat(40);
-const stableBranch = branchNameForRole("stable");
+const stableBranch = defaultBranch(identity.repository);
+const betaBranch = repositoryBranches(identity.repository).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 
 function fixture() {
   const run = {
@@ -121,7 +123,7 @@ test("private CI refuses stale, forged, skipped and incomplete evidence", () => 
       v.runs.workflow_runs[0]!.path = ".github/workflows/untrusted.yml";
     },
     (v) => {
-      v.runs.workflow_runs[0]!.path = `.github/workflows/private-source-ci.yml@${branchNameForRole("beta")}`;
+      v.runs.workflow_runs[0]!.path = `.github/workflows/private-source-ci.yml@${betaBranch}`;
     },
     (v) => {
       v.runs.workflow_runs[0]!.pull_requests[0]!.head.sha = "d".repeat(40);
@@ -425,7 +427,7 @@ test("native CI acceptance binds private repo, PR and exact merge parents", asyn
   };
   const obsolete: Array<() => void> = [
     () => {
-      pull.base.ref = branchNameForRole("beta");
+      pull.base.ref = betaBranch;
     },
     () => {
       pull.state = "closed";

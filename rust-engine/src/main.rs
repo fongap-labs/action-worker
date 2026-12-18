@@ -31,7 +31,7 @@ use aw_engine::{
         compare_dependency_trees, dependency_gate_failure_message, parse_dependency_policy,
         Blob, DependencyPolicy, GateErrorKind, Tree,
     },
-    branch_role, is_active_branch, is_full_sha, is_safe_relative_path, parse_change_set,
+    is_active_branch, is_full_sha, is_safe_relative_path, parse_change_set,
     parse_queue_head,
     pr_plan::{
         load_policies, parse_ai_agent_config_or_default, read_context_argument, resolve_plan,
@@ -53,9 +53,7 @@ use aw_engine::{
     execution::plan_from_trusted_control,
     central_ci::run as run_central_ci_enrollment,
     github::GithubClient,
-    governance::{
-        verify_next_governance, GovernanceInputs, RoutingReader,
-    },
+    governance::RoutingReader,
     ocr_review::run as run_ai_review,
     onboarding::{run as run_onboarding, CONTROL_REPOSITORY as ONBOARDING_CONTROL},
     packaging::{normalize_release_sbom, packaging_name_environment, verify_release_output},
@@ -79,7 +77,7 @@ use aw_engine::{
     task_source::{validate_task_source, TaskSourceCheck},
     task_keys::resolve_project_transfer_key_plan,
     policy::{
-        branch_name_for_role, branch_names, effective_repository_grants,
+        effective_repository_grants,
         intake_read_repository_names, pr_title_fingerprint,
         repositories_for_capability, required_ci_jobs_passed, resolve_branch_policy_output,
         resolve_github_api_scope, resolve_repository_owner, scoped_release_repositories,
@@ -93,7 +91,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--role <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> |  isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | validate-release-route <policy> <repository> <branch> <version> | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | verify-next-governance | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [branch] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--repository <owner/name>] [--branch <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> |  isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | validate-release-route <policy> <repository> <branch> <version> | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [branch] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -687,8 +685,8 @@ fn validate_dispatch_payload_command(args: &[String]) -> Result<(), String> {
 
     let task_group = task_concurrency_group(repository, project, &fields.target_branch)
         .map_err(|error| error.message)?;
-    let target_role = branch_role(&fields.target_branch)
-        .ok_or_else(|| "::error::Task target branch role is invalid.".to_string())?;
+    let target_record = aw_engine::governed_branch(repository, &fields.target_branch)
+        .ok_or_else(|| "::error::Task target branch is not governed.".to_string())?;
     let schema_version = value
         .get("schema_version")
         .and_then(Value::as_str)
@@ -714,7 +712,10 @@ fn validate_dispatch_payload_command(args: &[String]) -> Result<(), String> {
         format!("agent_domain={}", fields.agent_domain),
         format!("operation={}", fields.operation),
         format!("target_branch={}", fields.target_branch),
-        format!("target_role={target_role}"),
+        format!("target_channels={}", target_record.channels.join(",")),
+        format!("target_line_id={}", target_record.line_id),
+        format!("target_release_id={}", target_record.release_id),
+        format!("target_is_default={}", target_record.is_default()),
     ] {
         writeln!(output, "{line}").map_err(|_| "Unable to write GitHub output.".to_string())?;
     }
@@ -1122,7 +1123,7 @@ fn json_string(value: Option<&Value>, key: &str) -> String {
 }
 
 fn is_reserved_source_ref(reference: &str) -> bool {
-    branch_role(reference).is_some()
+    is_active_branch(reference)
         || matches!(reference, "aw-transfer" | "gh-readonly-queue")
         || reference.starts_with("aw-transfer/")
         || reference.starts_with("gh-readonly-queue/")
@@ -1166,7 +1167,7 @@ fn read_pr_scope(
         || !governed_direction(&pull, branch)
         || json_string(head, "sha") != head_sha
         || base_repo != repository
-        || (branch_role(branch) != Some("stable") && head_repo != repository)
+        || (aw_engine::default_branch(repository) != Some(branch) && head_repo != repository)
     {
         return Err(GateErrorKind::Incomplete);
     }
@@ -1721,41 +1722,69 @@ fn repository_grants() -> PolicyResult<(String, Value)> {
     Ok((repository, value))
 }
 
+/// Default branch of one governed repository, read from the central policy.
+fn default_branch_of(repository: &str) -> PolicyResult<String> {
+    let value = read_policy_file(
+        "policies/rulesets.json",
+        "Managed branch policy is unavailable.",
+    )?;
+    aw_engine::policy::parse_branch_policy(&value)?
+        .default_branch(repository)
+        .map(str::to_string)
+        .ok_or_else(|| PolicyError::new("Repository branch policy is unavailable.", 65))
+}
+
 fn resolve_branch_policy_command(args: &[String]) -> PolicyResult<()> {
-    let usage = "Usage: aw-engine resolve-branch-policy [--role <branch>] [policy-dir]";
-    let mut role = None;
+    let usage = "Usage: aw-engine resolve-branch-policy [--repository <owner/name>] [--branch <branch>] [policy-dir]";
+    let mut branch = None;
+    let mut repository = None;
     let mut policy_dir = "policies";
     let mut index = 0;
     while index < args.len() {
-        if args[index] == "--role" {
-            let branch = args
-                .get(index + 1)
-                .ok_or_else(|| PolicyError::new(usage, 64))?;
-            if role.replace(branch.as_str()).is_some() {
-                return Err(PolicyError::new(usage, 64));
+        match args[index].as_str() {
+            "--branch" | "--repository" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| PolicyError::new(usage, 64))?;
+                let slot = if args[index] == "--branch" {
+                    &mut branch
+                } else {
+                    &mut repository
+                };
+                if slot.replace(value.as_str()).is_some() {
+                    return Err(PolicyError::new(usage, 64));
+                }
+                index += 2;
             }
-            index += 2;
-        } else {
-            if index + 1 != args.len() {
-                return Err(PolicyError::new(usage, 64));
+            _ => {
+                if index + 1 != args.len() {
+                    return Err(PolicyError::new(usage, 64));
+                }
+                policy_dir = &args[index];
+                index += 1;
             }
-            policy_dir = &args[index];
-            index += 1;
         }
     }
     let policy = read_policy_file(
         &format!("{policy_dir}/rulesets.json"),
-        "Managed branch role policy is unavailable.",
+        "Managed branch policy is unavailable.",
     )?;
-    let lines = if let Some(role) = role {
-        resolve_branch_policy_output(&policy, &Value::Null, Some(role))?
-    } else {
-        let contract = read_policy_file(
-            &format!("{policy_dir}/gate-contract.json"),
-            "Gate contract is unavailable or malformed.",
-        )?;
-        resolve_branch_policy_output(&policy, &contract, None)?
-    };
+    let contract = read_policy_file(
+        &format!("{policy_dir}/gate-contract.json"),
+        "Gate contract is unavailable or malformed.",
+    )?;
+    // Full resolution describes the running repository unless one is named.
+    let environment_repository = std::env::var("GITHUB_REPOSITORY").ok();
+    let repository = repository.or_else(|| {
+        if branch.is_none() {
+            environment_repository
+                .as_deref()
+                .filter(|value| aw_engine::is_repository_name(value))
+        } else {
+            None
+        }
+    });
+    let lines = resolve_branch_policy_output(&policy, &contract, branch, repository)?;
     append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))
 }
 
@@ -1897,11 +1926,11 @@ fn native_ci_enrollment_command(args: &[String]) -> PolicyResult<()> {
     }
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
+        "Managed branch policy is unavailable.",
     )?;
     let branch = match rest.first() {
         Some(branch) => branch.clone(),
-        None => branch_name_for_role(&branch_policy, "stable")?,
+        None => default_branch_of(repository)?,
     };
     let policy = read_policy_file(
         "policies/private-ci-pilots.json",
@@ -2096,18 +2125,14 @@ fn export_packaging_names_command(args: &[String]) -> PolicyResult<()> {
 }
 
 fn task_ops_variable_handoff_command(args: &[String]) -> PolicyResult<()> {
-    let branch_policy = read_policy_file(
-        "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
-    )?;
-    let stable = branch_name_for_role(&branch_policy, "stable")?;
+    let stable = default_branch_of("fongap-labs/action-worker")?;
     let stable_ref = format!("refs/heads/{stable}");
     if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
         || std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("fongap-labs/action-worker")
         || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
     {
         return Err(PolicyError::new(
-            "Task ops Variable handoff requires approved main-branch Actions.",
+            "Task ops Variable handoff requires approved default-branch Actions.",
             77,
         ));
     }
@@ -2244,15 +2269,21 @@ fn wait_ci_evidence_command(args: &[String]) -> PolicyResult<()> {
     }
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
+        "Managed branch policy is unavailable.",
     )?;
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
     let target_branch = match args.get(4) {
         Some(branch) => branch.clone(),
-        None => branch_name_for_role(&branch_policy, "stable")?,
+        None => parsed_branches
+            .default_branch(repository)
+            .ok_or_else(|| {
+                PolicyError::new("::error::CI target repository is not governed.", 65)
+            })?
+            .to_string(),
     };
-    if branch_names(&branch_policy)?.role_of(&target_branch).is_none() {
+    if parsed_branches.get(repository, &target_branch).is_none() {
         return Err(PolicyError::new(
-            "::error::CI target branch is not managed.",
+            "::error::CI target branch is not governed.",
             65,
         ));
     }
@@ -2379,60 +2410,6 @@ fn publish_pr_review_command(args: &[String]) -> PolicyResult<()> {
         &authority,
         &merge_blocked_label,
     )
-}
-
-fn verify_next_governance_command() -> PolicyResult<()> {
-    let repository = std::env::var("REPOSITORY").unwrap_or_default();
-    let pr_number: u64 = std::env::var("PR_NUMBER")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    if pr_number < 1 {
-        return Err(PolicyError::new("PR number is invalid.", 65));
-    }
-    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
-    let control_token = std::env::var("AW_CONTROL_TOKEN").unwrap_or_default();
-    let status_token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
-    if control_token.is_empty() || status_token.is_empty() {
-        return Err(PolicyError::new(
-            "AW_CONTROL_TOKEN and AW_STATUS_API_TOKEN are both required; no token fallback is permitted.",
-            77,
-        ));
-    }
-    let control = GithubClient::from_env(&control_token);
-    let status = GithubClient::from_env(&status_token);
-    let routing = RoutingReader {
-        control: &control,
-        status: &status,
-    };
-    let contract_value = read_policy_file(
-        "policies/gate-contract.json",
-        "Gate contract is unavailable or malformed.",
-    )?;
-    let contract = aw_engine::ci_evidence::parse_gate_contract(&contract_value)?;
-    let branch_policy = read_policy_file(
-        "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
-    )?;
-    let authority = StatusAuthority::from_env()?;
-    let inputs = GovernanceInputs {
-        repository,
-        pr_number,
-        head_sha: std::env::var("HEAD_SHA").unwrap_or_default(),
-        base_sha: std::env::var("BASE_SHA").unwrap_or_default(),
-        title_fingerprint: std::env::var("TITLE_FINGERPRINT").unwrap_or_default(),
-        control_repository,
-    };
-    let receipt = verify_next_governance(
-        &routing,
-        &inputs,
-        &contract,
-        &branch_policy,
-        &authority,
-        &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
-    )?;
-    append_github_output(&[format!("receipt={receipt}")])
-        .map_err(|error| PolicyError::new(error, 65))
 }
 
 fn dispatch_central_ci_command(args: &[String]) -> PolicyResult<()> {
@@ -2883,15 +2860,8 @@ fn central_ci_enrollment_command(args: &[String]) -> ExitCode {
     let result = (|| -> Result<(), String> {
         let mode = args.first().map(String::as_str).unwrap_or("");
         let token = std::env::var("AW_INVENTORY_TOKEN").unwrap_or_default();
-        let stable = branch_name_for_role(
-            &read_policy_file(
-                "policies/rulesets.json",
-                "Managed branch role policy is unavailable.",
-            )
-            .map_err(|error| error.message)?,
-            "stable",
-        )
-        .map_err(|error| error.message)?;
+        let stable = default_branch_of("fongap-labs/action-worker")
+            .map_err(|error| error.message)?;
         let stable_ref = format!("refs/heads/{stable}");
         if std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("fongap-labs/action-worker")
             || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
@@ -2899,7 +2869,7 @@ fn central_ci_enrollment_command(args: &[String]) -> ExitCode {
             || !matches!(mode, "plan" | "apply")
         {
             return Err(
-                "Central CI enrollment requires trusted stable workflow and a read token."
+                "Central CI enrollment requires the trusted default-branch workflow and a read token."
                     .to_string(),
             );
         }
@@ -2940,15 +2910,7 @@ fn enroll_organization_repositories_command() -> ExitCode {
         let inventory_token = std::env::var("AW_INVENTORY_TOKEN").unwrap_or_default();
         let write_token = std::env::var("AW_REPOSITORY_WRITE_TOKEN").unwrap_or_default();
         let read_token = std::env::var("GITHUB_TOKEN").unwrap_or_default();
-        let stable = branch_name_for_role(
-            &read_policy_file(
-                "policies/rulesets.json",
-                "Managed branch role policy is unavailable.",
-            )
-            .map_err(|error| error.message)?,
-            "stable",
-        )
-        .map_err(|error| error.message)?;
+        let stable = default_branch_of(ONBOARDING_CONTROL).map_err(|error| error.message)?;
         let stable_ref = format!("refs/heads/{stable}");
         if std::env::var("GITHUB_REPOSITORY").as_deref() != Ok(ONBOARDING_CONTROL)
             || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
@@ -2957,7 +2919,7 @@ fn enroll_organization_repositories_command() -> ExitCode {
             || read_token.is_empty()
         {
             return Err(
-                "Only trusted Action Worker stable workflow may reconcile the organization."
+                "Only the trusted Action Worker default-branch workflow may reconcile the organization."
                     .to_string(),
             );
         }
@@ -3038,13 +3000,7 @@ fn central_secret_scan_command(args: &[String]) -> ExitCode {
 
 fn verify_deploy_credential_environment_command() -> PolicyResult<()> {
     let token = std::env::var("GH_TOKEN").unwrap_or_default();
-    let stable = branch_name_for_role(
-        &read_policy_file(
-            "policies/rulesets.json",
-            "Managed branch role policy is unavailable.",
-        )?,
-        "stable",
-    )?;
+    let stable = default_branch_of("fongap-labs/action-worker")?;
     let stable_ref = format!("refs/heads/{stable}");
     if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
         || std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("fongap-labs/action-worker")
@@ -3153,13 +3109,17 @@ fn resolve_ci_control_ref_command(args: &[String]) -> Result<(), (u8, String)> {
     }
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
+        "Managed branch policy is unavailable.",
     )
     .map_err(|error| (error.code, error.message))?;
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)
+        .map_err(|error| (error.code, error.message))?;
     let target_branch = match std::env::var("AW_CI_TARGET_BRANCH") {
         Ok(branch) => branch,
-        Err(_) => branch_name_for_role(&branch_policy, "stable")
-            .map_err(|error| (error.code, error.message))?,
+        Err(_) => parsed_branches
+            .default_branch(repository)
+            .map(str::to_string)
+            .ok_or_else(|| (65, "CI target repository is not governed.".to_string()))?,
     };
     let decision = resolve_ci_control_decision(
         repository,
@@ -3446,10 +3406,18 @@ fn pr_merge_preflight_command(args: &[String]) -> PolicyResult<()> {
     }
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
+        "Managed branch policy is unavailable.",
     )?;
-    let target_branch = std::env::var("AW_PR_TARGET_BRANCH")
-        .unwrap_or(branch_name_for_role(&branch_policy, "stable")?);
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
+    let target_branch = match std::env::var("AW_PR_TARGET_BRANCH") {
+        Ok(branch) => branch,
+        Err(_) => parsed_branches
+            .default_branch(repository)
+            .ok_or_else(|| {
+                PolicyError::new("PR target repository is not governed.", 65)
+            })?
+            .to_string(),
+    };
     let mut compared = false;
     for attempt in 1..=MERGEABILITY_RETRY_DELAYS_MS.len() + 1 {
         let pull = github_json(&format!("repos/{repository}/pulls/{pr_number}"))
@@ -3463,7 +3431,7 @@ fn pr_merge_preflight_command(args: &[String]) -> PolicyResult<()> {
             &target_branch,
             &branch_policy,
         )?;
-        if decision == MergePreflightResult::Retry && !compared && target_branch == branch_name_for_role(&branch_policy, "stable")? {
+        if decision == MergePreflightResult::Retry && !compared && parsed_branches.is_default(repository, &target_branch) {
             compared = true;
             let comparison = github_json(&format!("repos/{repository}/compare/{base_sha}...{head_sha}"))
                 .map_err(|error| PolicyError::new(error, 65))?;
@@ -3567,8 +3535,9 @@ fn publish_main_write_status(
     description: &str,
 ) -> PolicyResult<()> {
     let run_url = std::env::var("MAIN_WRITE_RUN_URL").unwrap_or_default();
-    let stable = branch_name_for_role(branch_policy, "stable")?;
-    let context = aw_engine::provenance::managed_branch_write_context(&stable, branch_policy)?;
+    let stable = default_branch_of(&request.repository)?;
+    let context =
+        aw_engine::provenance::managed_branch_write_context(&stable, &request.repository, branch_policy)?;
     let attempt = std::env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
     let signed = authority.sign(
         &aw_engine::status::CommitStatus {
@@ -3707,14 +3676,30 @@ fn resolve_release_target_command() -> PolicyResult<()> {
             &metadata,
         )?;
     }
-    let names = aw_engine::policy::branch_names(&branch_policy)?;
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
     let source_branch = request
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or_else(|| names.stable())
+        .ok_or_else(|| {
+            PolicyError::new("::error::Release request must specify source_branch.", 65)
+        })?
         .to_string();
-    let source_role = names.role_of(&source_branch).map(str::to_string);
-    if source_role.as_deref() == Some("beta") {
+    let source_record = parsed_branches.get(source, &source_branch).ok_or_else(|| {
+        PolicyError::new("::error::Release source branch is not governed.", 65)
+    })?;
+    let requested_version = manifest.get("version").and_then(Value::as_str).unwrap_or("");
+    let release_channel = if requested_version.contains("-beta.") {
+        "beta"
+    } else {
+        "stable"
+    };
+    if !source_record.supports(release_channel) {
+        return Err(PolicyError::new(
+            "::error::Release source branch does not support the requested channel.",
+            65,
+        ));
+    }
+    if release_channel == "beta" {
         let run = control
             .get(&run_path)
             .map_err(|error| PolicyError::new(error.message, 75))?;
@@ -3752,6 +3737,7 @@ fn resolve_release_target_command() -> PolicyResult<()> {
                 .get("source_sha")
                 .and_then(Value::as_str)
                 .unwrap_or(""),
+            &source_branch,
             &control_repository,
             &beta_policy,
             &policy,
@@ -3769,7 +3755,9 @@ fn resolve_release_target_command() -> PolicyResult<()> {
     );
     append_github_output(&[
         format!("source_branch={source_branch}"),
-        format!("source_role={}", source_role.as_deref().unwrap_or("unmanaged")),
+        format!("release_channel={release_channel}"),
+        format!("line_id={}", source_record.line_id),
+        format!("release_id={}", source_record.release_id),
         format!("owner={}", target.owner),
         format!("repository_name={}", target.repository_name),
         format!("target_repository={}", target.target_repository),
@@ -3803,22 +3791,34 @@ fn resolve_release_build_ingress_command() -> PolicyResult<()> {
     )?;
     let encoded = serde_json::to_string(&result.request_json)
         .map_err(|error| PolicyError::new(error.to_string(), 1))?;
-    let names = aw_engine::policy::branch_names(&branch_policy)?;
-    let source_branch = result
-        .request
-        .source_branch
-        .clone()
-        .unwrap_or_else(|| names.stable().to_string());
-    let source_role = names
-        .role_of(&source_branch)
-        .map(str::to_string)
-        .unwrap_or_else(|| "unmanaged".to_string());
+    let source_branch = result.request.source_branch.clone().ok_or_else(|| {
+        PolicyError::new("::error::Release request must specify source_branch.", 65)
+    })?;
+    let release_channel = if result.request.requested_version.contains("-beta.") {
+        "beta"
+    } else {
+        "stable"
+    };
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
+    let source_record = parsed_branches
+        .get(&result.request.source_repository, &source_branch)
+        .ok_or_else(|| {
+            PolicyError::new("::error::Release source branch is not governed.", 65)
+        })?;
+    if !source_record.supports(release_channel) {
+        return Err(PolicyError::new(
+            "::error::Release source branch does not support the requested channel.",
+            65,
+        ));
+    }
     let mut outputs = vec![
         format!("request_json={encoded}"),
         format!("source_repository={}", result.request.source_repository),
         format!("source_sha={}", result.request.source_sha),
         format!("source_branch={source_branch}"),
-        format!("source_role={source_role}"),
+        format!("release_channel={release_channel}"),
+        format!("line_id={}", source_record.line_id),
+        format!("release_id={}", source_record.release_id),
         format!("is_private={}", result.is_private),
     ];
     let notes = result.request.release_notes.clone().unwrap_or_default();
@@ -3961,28 +3961,32 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
         .get(&format!("repos/{}", request.source_repository))
         .map_err(|error| PolicyError::new(error.message, 65))?;
     let default_branch = metadata.get("default_branch").and_then(Value::as_str).unwrap_or("");
-    aw_engine::policy::assert_stable_publication_branch(&branch_policy, default_branch)?;
-    let names = aw_engine::policy::branch_names(&branch_policy)?;
-    let branch = request.branch.clone();
-    let role = names.role_of(&branch).map(str::to_string);
-    aw_engine::policy::assert_branch_release_version(
+    aw_engine::policy::assert_default_publication_branch(
         &branch_policy,
+        &request.source_repository,
+        default_branch,
+    )?;
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
+    let branch = request.branch.clone();
+    let is_beta = request.requested_version.contains("-beta.");
+    let release_channel = if is_beta { "beta" } else { "stable" };
+    aw_engine::policy::assert_release_version(
+        &branch_policy,
+        &request.source_repository,
         &branch,
         &request.requested_version,
-        request.requested_version.contains("-beta."),
+        is_beta,
     )?;
-    if !matches!(role.as_deref(), Some("stable" | "beta")) {
-        return Err(PolicyError::new(
-            "Release builds must use the stable or beta branch.",
-            65,
-        ));
-    }
-    let is_beta = role.as_deref() == Some("beta");
+    let source_record = parsed_branches
+        .get(&request.source_repository, &branch)
+        .ok_or_else(|| {
+            PolicyError::new("::error::Release source branch is not governed.", 65)
+        })?;
     let private = metadata.get("private").and_then(Value::as_bool);
-    let stable_ref = format!("refs/heads/{}", names.stable());
+    let default_ref = format!("refs/heads/{default_branch}");
     if is_beta
         && (std::env::var("GITHUB_EVENT_NAME").as_deref() != Ok("workflow_dispatch")
-            || std::env::var("GITHUB_REF").as_deref() != Ok(stable_ref.as_str())
+            || std::env::var("GITHUB_REF").as_deref() != Ok(default_ref.as_str())
             || private.is_none())
     {
         return Err(PolicyError::new(
@@ -4102,9 +4106,11 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
         )?;
     }
     let version = aw_engine::release::normalize_release_version(&request.requested_version)?;
-    let artifact_name = aw_engine::policy::branch_release_artifact_name(
+    let artifact_name = aw_engine::policy::release_artifact_name(
         &branch_policy,
+        &request.source_repository,
         &branch,
+        if is_beta { "beta" } else { "stable" },
         &product.manifest.artifact_name,
     )?;
     let beta_policy = read_policy_file(
@@ -4129,7 +4135,9 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
         format!("source_repository={}", request.source_repository),
         format!("source_sha={}", request.source_sha),
         format!("source_branch={branch}"),
-        format!("source_role={}", role.as_deref().unwrap_or("unmanaged")),
+        format!("release_channel={release_channel}"),
+        format!("line_id={}", source_record.line_id),
+        format!("release_id={}", source_record.release_id),
         format!("beta_release_enabled={beta_authorized}"),
         format!("product={}", product.product),
         format!("manifest_path={}", product.manifest_path),
@@ -4328,11 +4336,11 @@ fn validate_task_source_command(args: &[String]) -> PolicyResult<()> {
     let _ = repository_grants()?;
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
-        "Managed branch role policy is unavailable.",
+        "Managed branch policy is unavailable.",
     )?;
     let target_branch = match args.get(2) {
         Some(branch) => branch.clone(),
-        None => branch_name_for_role(&branch_policy, "stable")?,
+        None => default_branch_of(repository)?,
     };
     let contract_value = read_policy_file(
         "policies/gate-contract.json",
@@ -4544,15 +4552,15 @@ fn validate_pr_payload_command(args: &[String]) -> PolicyResult<()> {
         .and_then(Value::as_str)
         .unwrap_or("");
     validate_policy_repository_capability(repository, &grants, "pr")?;
-    let target_branch = value
-        .get("target_branch")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or(branch_name_for_role(&branch_policy, "stable")?);
-    let target_role = branch_names(&branch_policy)?
-        .role_of(&target_branch)
-        .unwrap_or("unmanaged")
-        .to_string();
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
+    let target_branch = match value.get("target_branch").and_then(Value::as_str) {
+        Some(branch) => branch.to_string(),
+        None => parsed_branches
+            .default_branch(repository)
+            .unwrap_or("")
+            .to_string(),
+    };
+    let target = parsed_branches.get(repository, &target_branch);
     let mut lines = vec![
         format!("repository={repository}"),
         format!(
@@ -4566,7 +4574,22 @@ fn validate_pr_payload_command(args: &[String]) -> PolicyResult<()> {
     ];
     if allow_target_branch {
         lines.push(format!("target_branch={target_branch}"));
-        lines.push(format!("target_role={target_role}"));
+        lines.push(format!(
+            "target_channels={}",
+            target.map(|record| record.channels.join(",")).unwrap_or_default()
+        ));
+        lines.push(format!(
+            "target_line_id={}",
+            target.map(|record| record.line_id.as_str()).unwrap_or("")
+        ));
+        lines.push(format!(
+            "target_release_id={}",
+            target.map(|record| record.release_id.as_str()).unwrap_or("")
+        ));
+        lines.push(format!(
+            "target_is_default={}",
+            target.is_some_and(aw_engine::policy::GovernedBranch::is_default)
+        ));
     }
     append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))?;
     println!("PR dispatch payload validated.");
@@ -4832,9 +4855,6 @@ fn run() -> ExitCode {
         }
         [command, args @ ..] if command == "wait-ci-evidence" => {
             policy_exit(wait_ci_evidence_command(args))
-        }
-        [command] if command == "verify-next-governance" => {
-            policy_exit(verify_next_governance_command())
         }
         [command, args @ ..] if command == "dispatch-central-ci" => {
             policy_exit(dispatch_central_ci_command(args))

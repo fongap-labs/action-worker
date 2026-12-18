@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import {
   assertOrdinaryTarget,
-  branchNameForRole,
-  branchRoleOf,
+  defaultBranch,
+  isDefaultBranch,
+  isGovernedBranch,
   readBranchPolicy,
+  supportsChannel,
 } from "./branch-publication-policy.ts";
 import { hasVerifiedCiEvidence, trustedControlRunId } from "./ci-evidence.ts";
 import {
@@ -178,7 +180,7 @@ function isStaleControlFailure(
     getJsonString(run.repository, "full_name") === controlRepository &&
     workflowPaths.includes(getJsonString(run, "path")) &&
     getJsonString(run, "event") === "repository_dispatch" &&
-    getJsonString(run, "head_branch") === branchNameForRole("stable") &&
+    isDefaultBranch(controlRepository, getJsonString(run, "head_branch")) &&
     getJsonString(run, "status") === "completed" &&
     getJsonString(run, "conclusion") === "failure" &&
     shaPattern.test(headSha) &&
@@ -258,7 +260,7 @@ export async function observeMergeGroups(
       isJsonRecord(base.repo) &&
       base.repo.private === false &&
       base.repo.full_name === repository &&
-      branchRoleOf(getJsonString(base, "ref")) !== "beta" &&
+      !supportsChannel(repository, getJsonString(base, "ref"), "beta") &&
       !isReservedMergeSourceRef(getJsonString(pull.pull.head, "ref"))
     );
   });
@@ -315,7 +317,8 @@ async function needsDispatch(
   reader: GithubGet,
   controlRepository: string,
   currentTitle: string,
-  targetBranch = branchNameForRole("stable"),
+  repository: string,
+  targetBranch = defaultBranch(repository),
   currentControlSha = "",
   hasDispatchCapacity = true
 ): Promise<{
@@ -323,7 +326,7 @@ async function needsDispatch(
   isStaleControlFailure: boolean;
 }> {
   const contract = loadGateContract();
-  const contexts = gateContextsForBranch(contract, targetBranch);
+  const contexts = gateContextsForBranch(contract, repository, targetBranch);
   const governance = statuses.get(contexts.pr_governance);
   const evidence = statuses.get(contexts.ci_evidence);
   const mergeGate = statuses.get(contexts.merge_validation);
@@ -366,7 +369,7 @@ async function needsDispatch(
 
   // A PR title can change without changing its head SHA. Successful and title-bound failure
   // verdicts carry the exact title fingerprint; stale verdicts must be recomputed.
-  if (governance && currentTitle && branchRoleOf(targetBranch) === "stable") {
+  if (governance && currentTitle && isDefaultBranch(repository, targetBranch)) {
     const fingerprintPrefix = /^title-sha256=[0-9a-f]{64} /.exec(governance.description)?.[0];
     const expectedPrefix = "title-sha256=" + prTitleFingerprint(currentTitle) + " ";
     if (
@@ -547,7 +550,7 @@ export async function shouldRetryDependencyPublish(
     !isJsonRecord(run) ||
     run.id !== repair.run_id ||
     getJsonString(run.repository, "full_name") !== controlRepository ||
-    run.head_branch !== branchNameForRole("stable") ||
+    !isDefaultBranch(controlRepository, getJsonString(run, "head_branch")) ||
     run.event !== "repository_dispatch" ||
     run.path !== ".github/workflows/dependency-repair-dispatch.yml" ||
     run.status !== "completed" ||
@@ -556,7 +559,7 @@ export async function shouldRetryDependencyPublish(
   ) {
     return false;
   }
-  const stableBranch = branchNameForRole("stable");
+  const stableBranch = defaultBranch(controlRepository);
   const current = await reader.get(`repos/${controlRepository}/branches/${stableBranch}`);
   const head = isJsonRecord(current) ? getJsonString(current.commit, "sha") : "";
   if (!shaPattern.test(head) || head === run.head_sha) return false;
@@ -652,14 +655,14 @@ export async function scanOpenPullRequests(
   };
 
   for (const repository of repositories) {
-    const stableBranch = branchNameForRole("stable");
-    const betaBranch = branchNameForRole("beta");
-    const stableContexts = gateContextsForBranch(loadGateContract(), stableBranch);
-    const betaContexts = gateContextsForBranch(loadGateContract(), betaBranch);
+    const stableBranch = defaultBranch(repository);
+    const contract = loadGateContract();
+    const stableContexts = gateContextsForBranch(contract, repository, stableBranch);
     const pulls = (await openPullRequests(reader, repository)).filter((pull) => {
       if (repository !== controlRepository) return true;
-      // The control repository governs its own stable pull requests in self CI.
-      return branchRoleOf(getJsonString(pull.pull.base, "ref")) === "beta";
+      // The control repository governs its own default-branch pull requests in self CI.
+      const baseRef = getJsonString(pull.pull.base, "ref");
+      return isGovernedBranch(repository, baseRef) && !isDefaultBranch(repository, baseRef);
     });
     activeForRepository = 0;
     reservedForRepository = 0;
@@ -692,7 +695,8 @@ export async function scanOpenPullRequests(
       const baseRepo = isJsonRecord(pull.pull.base) ? pull.pull.base.repo : undefined;
       const headRepo = isJsonRecord(pull.pull.head) ? pull.pull.head.repo : undefined;
       if (
-        baseRef === betaBranch &&
+        !isDefaultBranch(repository, baseRef) &&
+        supportsChannel(repository, baseRef, "beta") &&
         repository !== controlRepository &&
         headRef !== "" &&
         !isReservedMergeSourceRef(headRef) &&
@@ -707,17 +711,15 @@ export async function scanOpenPullRequests(
           repository,
           pull.number,
           pull.headSha,
-          betaBranch
+          baseRef
         );
         if (!scope) {
           result.blocked_unauthorized += 1;
           continue;
         }
         const response = await reader.get(`repos/${repository}/commits/${pull.headSha}/status`);
-        const context = gateContextsForBranch(
-          loadGateContract(),
-          branchNameForRole("beta")
-        ).ci_evidence;
+        const betaContexts = gateContextsForBranch(loadGateContract(), repository, baseRef);
+        const context = betaContexts.ci_evidence;
         const fact = statusMap(response, controlRepository, repository, pull.headSha).get(context);
         if (
           fact?.state === "success" &&
@@ -770,7 +772,7 @@ export async function scanOpenPullRequests(
             "Next PR CI queued by central intake"
           )
         ) {
-          await dispatch(repository, pull.number, pull.headSha, betaBranch);
+          await dispatch(repository, pull.number, pull.headSha, baseRef);
           result.dispatched += 1;
         }
         continue;
@@ -778,7 +780,7 @@ export async function scanOpenPullRequests(
       if (isReservedMergeSourceRef(headRef) || (baseRef !== "" && baseRef !== stableBranch)) {
         result.blocked_unauthorized += 1;
         console.warn(
-          `::warning::PR ${repository}#${pull.number} is outside ordinary main governance; dispatch withheld.`
+          `::warning::PR ${repository}#${pull.number} is outside ordinary default-branch governance; dispatch withheld.`
         );
         continue;
       }
@@ -792,8 +794,7 @@ export async function scanOpenPullRequests(
             (path) => reader.get(path),
             repository,
             stableBranch,
-            rulesetPolicy ?? readBranchPolicy(),
-            policyValue
+            rulesetPolicy ?? readBranchPolicy()
           );
         } catch {
           ordinaryTarget = false;
@@ -812,7 +813,7 @@ export async function scanOpenPullRequests(
           if (!callerBootstrap) {
             result.blocked_unauthorized += 1;
             console.warn(
-              `::warning::PR ${repository}#${pull.number} has no verified ordinary main target; dispatch withheld.`
+              `::warning::PR ${repository}#${pull.number} has no verified ordinary default-branch target; dispatch withheld.`
             );
             continue;
           }
@@ -829,6 +830,7 @@ export async function scanOpenPullRequests(
         reader,
         controlRepository,
         typeof pull.pull.title === "string" ? pull.pull.title : "",
+        repository,
         stableBranch,
         currentControlSha,
         dispatchCapacityAvailable()
@@ -878,7 +880,7 @@ export async function scanOpenPullRequests(
       if (governanceAction === "processed") {
         // Successful checks on an open PR do not imply it was merged. A
         // previously rejected automatic merge can leave the branch behind
-        // main. Re-dispatch only that exact green, non-draft, same-repository
+        // its default branch. Re-dispatch only that exact green, non-draft, same-repository
         // head so the immutable-head merge worker updates it and reruns CI.
         const isGreen = [
           stableContexts.pr_governance,
@@ -1033,7 +1035,7 @@ async function dispatchEvent(
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = defaultBranch(repository)
 ): Promise<void> {
   const safeRepository = repository.replace(/[^A-Za-z0-9_.-]/g, "-");
   const body = {
@@ -1044,7 +1046,7 @@ async function dispatchEvent(
       repository,
       pr_number: prNumber,
       head_sha: headSha,
-      ...(branchRoleOf(targetBranch) !== "stable" ? { target_branch: targetBranch } : {}),
+      ...(!isDefaultBranch(repository, targetBranch) ? { target_branch: targetBranch } : {}),
     },
   };
 
@@ -1108,10 +1110,11 @@ async function main(): Promise<void> {
     policy,
     reader,
     async (repository, prNumber, headSha, targetBranch) => {
+      const branch = targetBranch ?? defaultBranch(repository);
       await dispatchEvent(
         controlRepository,
         dispatchToken,
-        branchRoleOf(targetBranch ?? branchNameForRole("stable")) === "beta"
+        !isDefaultBranch(repository, branch) && supportsChannel(repository, branch, "beta")
           ? "run-central-ci"
           : "run-pr-governance",
         repository,

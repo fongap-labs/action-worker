@@ -13,7 +13,7 @@ use crate::ci_evidence::{
 };
 use crate::ci_scope::{pr_ci_scope_description, read_current_pr_ci_scope};
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 use crate::pr_preflight::is_governed_pull_direction;
 use crate::status::StatusAuthority;
 
@@ -61,7 +61,7 @@ pub fn assert_current_pull_head(
         .and_then(|head| head.get("sha"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let names = branch_names(branch_policy)?;
+    let is_default = parse_branch_policy(branch_policy)?.is_default(repository, target_branch);
     let same_repository = pull
         .get("head")
         .and_then(|head| head.get("repo"))
@@ -73,7 +73,7 @@ pub fn assert_current_pull_head(
         || pull.get("state").and_then(Value::as_str) != Some("open")
         || current_head != head_sha
         || !is_governed_pull_direction(&pull, target_branch, branch_policy)
-        || (names.role_of(target_branch) != Some("stable") && !same_repository)
+        || (!is_default && !same_repository)
     {
         return Err(PolicyError::new(
             format!(
@@ -146,21 +146,22 @@ pub fn wait_for_central_status(
     is_snapshot_only: bool,
     wait: &mut dyn FnMut(u64),
 ) -> PolicyResult<()> {
-    let names = branch_names(branch_policy)?;
-    let role = names.role_of(target_branch).map(str::to_string);
-    let contexts = contract
-        .contexts
-        .get(role.as_deref().unwrap_or(""))
+    let branches = parse_branch_policy(branch_policy)?;
+    let record = branches
+        .get(repository, target_branch)
         .ok_or_else(|| PolicyError::new("Invalid gate target branch.", 65))?;
-    let branch_context = contexts.get("ci_evidence").cloned().unwrap_or_default();
-    if role.as_deref() != Some("stable") && pr_number.unwrap_or(0) < 1 {
+    let branch_context = contract
+        .context(repository, target_branch, "ci_evidence")
+        .ok_or_else(|| PolicyError::new("Invalid gate target branch.", 65))?
+        .to_string();
+    if !record.is_default() && pr_number.unwrap_or(0) < 1 {
         return Err(PolicyError::new(
             "Branch CI wait requires an explicit PR number.",
             65,
         ));
     }
     let declared_context = ci.get("status_context").and_then(Value::as_str).unwrap_or("");
-    let context = if role.as_deref() == Some("stable") {
+    let context = if record.is_default() {
         if declared_context.is_empty() {
             branch_context
         } else {
@@ -194,7 +195,7 @@ pub fn wait_for_central_status(
             .map(|status| status.get("state").and_then(Value::as_str).unwrap_or(""))
             .unwrap_or("");
         let attested = status.as_ref().is_none_or(|status| {
-            role.as_deref() == Some("stable")
+            record.is_default()
                 || authority.validate(
                     status,
                     &crate::status::Subject {
@@ -381,8 +382,20 @@ mod tests {
     fn current_pull_head_rejects_stale_or_unmanaged_directions() {
         let repository = "fongap-labs/action-worker";
         let head = "a".repeat(40);
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
-        let pull = json!({"state": "open", "base": {"ref": "main"}, "head": {"sha": head, "ref": "feat/x", "repo": {"full_name": repository}}});
+        let policy = json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/action-worker": {
+                    "release_key": "action-worker",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect Stable Branch", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect Beta Branch", "template": "protected-branch"}}
+                    }
+                }
+            }
+        });
+        let pull = json!({"state": "open", "base": {"ref": "main", "repo": {"full_name": repository}}, "head": {"sha": head, "ref": "feat/x", "repo": {"full_name": repository}}});
         let reader = FakeReader(std::collections::BTreeMap::from([(
             format!("repos/{repository}/pulls/7"),
             pull.clone(),

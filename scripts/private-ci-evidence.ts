@@ -9,9 +9,10 @@ import {
   isJsonRecord,
 } from "./github-api.ts";
 import {
-  branchNameForRole,
-  branchRoleOf,
-  managedBranchNames,
+  defaultBranch,
+  findDefaultBranch,
+  isDefaultBranch,
+  isGovernedBranch,
 } from "./branch-publication-policy.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import { isPendingPrivateCiRun, PrivateCiPendingError } from "./private-ci-wait.ts";
@@ -42,7 +43,9 @@ function fail(): never {
 
 function assertIdentity(identity: PrivateCiIdentity): void {
   if (
-    (identity.targetBranch !== undefined && !branchRoleOf(identity.targetBranch)) ||
+    findDefaultBranch(identity.repository) === undefined ||
+    (identity.targetBranch !== undefined &&
+      !isGovernedBranch(identity.repository, identity.targetBranch)) ||
     !repositoryPattern.test(identity.repository) ||
     !Number.isSafeInteger(identity.prNumber) ||
     identity.prNumber < 1 ||
@@ -59,7 +62,7 @@ function assertIdentity(identity: PrivateCiIdentity): void {
 }
 
 function expectedRunTitle(identity: PrivateCiIdentity): string {
-  const targetBranch = identity.targetBranch ?? branchNameForRole("stable");
+  const targetBranch = identity.targetBranch ?? defaultBranch(identity.repository);
   return `private-ci-${identity.prNumber}-${targetBranch}-${identity.baseSha}-${identity.headSha}`;
 }
 
@@ -155,9 +158,13 @@ export function verifyPrivateCiEvidence(
   identity: PrivateCiIdentity,
   runsResponse: unknown,
   jobsResponse: unknown,
-  defaultBranch = branchNameForRole("stable")
+  baseBranchName = findDefaultBranch(identity.repository) ?? ""
 ): VerifiedPrivateCi {
-  const { runId, runAttempt } = selectSuccessfulPrivateCiRun(identity, runsResponse, defaultBranch);
+  const { runId, runAttempt } = selectSuccessfulPrivateCiRun(
+    identity,
+    runsResponse,
+    baseBranchName
+  );
   if (!isJsonRecord(jobsResponse)) fail();
   const jobs = getJsonArray(jobsResponse, "jobs");
   if (
@@ -276,13 +283,13 @@ export async function isApprovedPrivateCiBootstrap(
     return false;
   const baseRef = getJsonString(pull.base, "ref");
   const headRef = getJsonString(pull.head, "ref");
-  const stableBranch = branchNameForRole("stable");
+  const defaultBranchName = findDefaultBranch(repository) ?? "";
   if (
     isManagedTransfer ||
-    baseRef !== stableBranch ||
+    baseRef !== defaultBranchName ||
     pull.draft !== false ||
     !headRef ||
-    managedBranchNames().includes(headRef) ||
+    isGovernedBranch(repository, headRef) ||
     /^aw-transfer(?:\/.*)?$/.test(headRef)
   )
     return false;
@@ -458,7 +465,8 @@ export async function fetchAndVerifyPrivateCiForPull(
   request: NativePrivateCiRequest
 ): Promise<VerifiedPrivateCi | { bootstrap: true }> {
   if (
-    (request.targetBranch !== undefined && !branchRoleOf(request.targetBranch)) ||
+    (request.targetBranch !== undefined &&
+      !isGovernedBranch(request.repository, request.targetBranch)) ||
     !repositoryPattern.test(request.repository) ||
     !Number.isSafeInteger(request.prNumber) ||
     request.prNumber < 1 ||
@@ -491,6 +499,7 @@ export async function fetchAndVerifyPrivateCiForPull(
   ) {
     fail();
   }
+  const targetBranch = request.targetBranch ?? findDefaultBranch(repo) ?? "";
   const state = getJsonString(pull, "state");
   const baseRef = getJsonString(pull.base, "ref");
   const baseSha = getJsonString(pull.base, "sha");
@@ -505,7 +514,7 @@ export async function fetchAndVerifyPrivateCiForPull(
   }
   if (
     state === "closed" ||
-    baseRef !== (request.targetBranch ?? branchNameForRole("stable")) ||
+    baseRef !== targetBranch ||
     baseSha !== request.baseSha ||
     headSha !== request.headSha
   ) {
@@ -519,9 +528,8 @@ export async function fetchAndVerifyPrivateCiForPull(
   ) {
     fail();
   }
-  const targetRole = branchRoleOf(request.targetBranch ?? branchNameForRole("stable"));
   if (
-    targetRole === "stable" &&
+    isDefaultBranch(repo, targetBranch) &&
     (await isApprovedPrivateCiBootstrap(
       reader,
       repo,

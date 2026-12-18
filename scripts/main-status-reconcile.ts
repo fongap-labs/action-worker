@@ -3,11 +3,15 @@ import { type GithubReader, getJsonArray, getJsonString, isJsonRecord } from "./
 import { validateMainWriteProvenance } from "./main-write-guard.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
-import { gateContextsForRole, loadGateContract } from "./governance-gate-contract.ts";
+import { defaultBranch } from "./branch-publication-policy.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 
-const stableContexts = gateContextsForRole(loadGateContract(), "stable");
-const contexts = [stableContexts.pr_governance, stableContexts.merge_validation] as const;
+const contract = loadGateContract();
+
+function reconcileContexts(repository: string): readonly [string, string] {
+  const contexts = gateContextsForBranch(contract, repository, defaultBranch(repository));
+  return [contexts.pr_governance, contexts.merge_validation] as const;
+}
 
 type StatusPublisher = typeof postGithubCommitStatus;
 
@@ -25,6 +29,8 @@ export async function reconcileMisattributedMainStatuses(
   // This is only called after the main audit verifies the actual merged PR and its CI.
   // An original PR head is never eligible for main-commit status reconciliation.
   if (mainSha === mergedPrHeadSha) return [];
+  const mainBranch = defaultBranch(repository);
+  const contexts = reconcileContexts(repository);
   const combined = await reader.get(`repos/${repository}/commits/${mainSha}/status`);
   const candidates = contexts
     .map((context) => ({ context, status: latestCiStatus(combined, context) }))
@@ -38,7 +44,7 @@ export async function reconcileMisattributedMainStatuses(
   const [owner] = repository.split("/");
   const pulls = getJsonArray(
     await reader.get(
-      `repos/${repository}/pulls?state=all&head=${encodeURIComponent(`${owner}:${branchNameForRole("stable")}`)}&per_page=100`
+      `repos/${repository}/pulls?state=all&head=${encodeURIComponent(`${owner}:${mainBranch}`)}&per_page=100`
     )
   )
     .filter(isJsonRecord)
@@ -48,9 +54,9 @@ export async function reconcileMisattributedMainStatuses(
       return (
         getJsonString(pull, "state") === "closed" &&
         !getJsonString(pull, "merged_at") &&
-        getJsonString(head, "ref") === branchNameForRole("stable") &&
+        getJsonString(head, "ref") === mainBranch &&
         getJsonString(head, "sha") === mainSha &&
-        getJsonString(base, "ref") !== branchNameForRole("stable") &&
+        getJsonString(base, "ref") !== mainBranch &&
         getJsonString(base, "ref") !== ""
       );
     });
@@ -93,7 +99,7 @@ export async function reconcileMisattributedMainStatuses(
       sha: mainSha,
       state,
       context,
-      description: `N/A on main: invalid reverse PR status; merged PR #${mergedPrNumber} verified`,
+      description: `N/A on ${mainBranch}: invalid reverse PR status; merged PR #${mergedPrNumber} verified`,
       targetUrl: runUrl,
     });
     await publish({
@@ -142,6 +148,7 @@ export async function reconcilePreviousMainStatuses(
   const previousSha = previousMainCommitSha(history, currentSha);
   if (!previousSha) return [];
 
+  const contexts = reconcileContexts(repository);
   const combined = await reader.get(`repos/${repository}/commits/${previousSha}/status`);
   const hasAttestedFailure = contexts.some((context) => {
     const status = latestCiStatus(combined, context);

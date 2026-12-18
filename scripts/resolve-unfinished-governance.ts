@@ -9,27 +9,30 @@ import {
 import {
   type GateContract,
   gateContextsForBranch,
-  gateContextsForRole,
   loadGateContract,
 } from "./governance-gate-contract.ts";
 import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import { defaultBranch } from "./branch-publication-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 
 const description = "Action Worker PR governance did not complete for this head";
-const defaultPrGovernanceContext = gateContextsForRole(loadGateContract(), "stable").pr_governance;
 
 // The newest status for the requested governance context, read from its combined status.
-export function unfinishedGateContexts(contract: GateContract, branch: string): readonly string[] {
-  const contexts = gateContextsForBranch(contract, branch);
+export function unfinishedGateContexts(
+  contract: GateContract,
+  repository: string,
+  branch: string
+): readonly string[] {
+  const contexts = gateContextsForBranch(contract, repository, branch);
   return [contexts.pr_governance];
 }
 export function latestGovernanceStatus(
   combined: unknown,
   repository: string,
   sha: string,
-  context = defaultPrGovernanceContext
+  context = gateContextsForBranch(loadGateContract(), repository, defaultBranch(repository))
+    .pr_governance
 ): { state: string; target: string } | null {
   const statuses = getJsonArray(combined, "statuses")
     .filter((item) => isJsonRecord(item) && getJsonString(item, "context") === context)
@@ -68,10 +71,6 @@ export function isUnfinished(
 async function main(): Promise<void> {
   const [repository = "", prNumber = "", ownRunUrl = ""] = process.argv.slice(2);
   const controlRepository = process.env.CONTROL_REPOSITORY ?? "";
-  const branch = process.env.AW_PR_TARGET_BRANCH ?? branchNameForRole("stable");
-  const contract = loadGateContract();
-  const branchContexts = gateContextsForBranch(contract, branch);
-  const contexts = unfinishedGateContexts(contract, branch);
   const controlToken = requireToken("control");
   const statusToken = requireToken("status");
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[0-9]+$/.test(prNumber)) {
@@ -80,9 +79,13 @@ async function main(): Promise<void> {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(controlRepository) || !ownRunUrl) {
     throw new CliError("::error::Control repository and run URL are required.", 64);
   }
+  const branch = process.env.AW_PR_TARGET_BRANCH ?? defaultBranch(repository);
+  const contract = loadGateContract();
+  const branchContexts = gateContextsForBranch(contract, repository, branch);
+  const contexts = unfinishedGateContexts(contract, repository, branch);
 
   const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, controlToken);
-  if (!isGovernedPullDirection(pull, branch)) {
+  if (!isGovernedPullDirection(pull, repository, branch)) {
     console.log(
       `Skipping unfinished PR governance: ${repository}#${prNumber} does not target the managed branch from a feature branch.`
     );

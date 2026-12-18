@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import { stampPrivateTaskOutput } from "../scripts/stamp-private-task-output.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/action-worker";
 const project = "sample";
 const sha = "a".repeat(40);
 

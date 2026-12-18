@@ -12,16 +12,22 @@ import {
   mustRefreshBehindBranch,
   waitForApprovedCompletedMerge,
 } from "../scripts/auto-merge-pr.ts";
-import { nextGovernanceReceipt, prCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
+import { prCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
+import { defaultControlRepository } from "../scripts/ci-evidence.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import {
+  defaultBranch,
+  repositoryBranches,
+  supportsChannel,
+} from "../scripts/branch-publication-policy.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
-
 const repository = "fongap-labs/ai-gateway";
+const stableBranch = defaultBranch(repository);
+const betaBranch = repositoryBranches(repository).find((record) =>
+  supportsChannel(repository, record.branch, "beta")
+)!.branch;
 const number = 343;
 const headSha = "a".repeat(40);
 const baseSha = "b".repeat(40);
@@ -122,7 +128,7 @@ function nextStatus(context: string, targetUrl = runUrl, description?: string) {
         description ??
         (context === "Next CI Evidence"
           ? prCiScopeDescription(nextScope)
-          : nextGovernanceReceipt(nextScope, prTitleFingerprint(prTitle))),
+          : `title-sha256=${prTitleFingerprint(prTitle)} Next governance verdict`),
       targetUrl,
     }),
   };
@@ -146,7 +152,9 @@ function verify(candidatePull: unknown, candidateStatuses: unknown) {
     number,
     headSha,
     baseSha,
-    runUrl
+    runUrl,
+    defaultControlRepository,
+    stableBranch
   );
 }
 
@@ -164,7 +172,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
       headSha,
       nextBaseSha,
       runUrl,
-      undefined,
+      defaultControlRepository,
       betaBranch,
       nextScope
     )
@@ -179,7 +187,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
         headSha,
         nextBaseSha,
         runUrl,
-        undefined,
+        defaultControlRepository,
         betaBranch,
         { ...nextScope, prNumber: number + 1 }
       ),
@@ -195,7 +203,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
         headSha,
         nextBaseSha,
         runUrl,
-        undefined,
+        defaultControlRepository,
         betaBranch,
         { ...nextScope, baseSha: "d".repeat(40) }
       ),
@@ -211,7 +219,7 @@ test("Next squash merge requires its own signed gates and exact immutable CI sna
         headSha,
         nextBaseSha,
         runUrl,
-        undefined,
+        defaultControlRepository,
         betaBranch,
         nextScope
       ),
@@ -226,30 +234,41 @@ test("an advanced base refreshes the unchanged head even before GitHub reports b
     head: { sha: headSha, ref: "feature/x", repo: { full_name: repository } },
     base: { sha: "d".repeat(40), ref: stableBranch, repo: { full_name: repository } },
   };
-  assert.equal(mustRefreshAdvancedBase(candidate, headSha, baseSha), true);
+  assert.equal(mustRefreshAdvancedBase(candidate, headSha, baseSha, stableBranch), true);
   // The validated base is still current: nothing to refresh.
   assert.equal(
     mustRefreshAdvancedBase(
       { ...candidate, base: { ...candidate.base, sha: baseSha } },
       headSha,
-      baseSha
+      baseSha,
+      stableBranch
     ),
     false
   );
   // A moved head belongs to a newer snapshot and is never refreshed from this run.
-  assert.equal(mustRefreshAdvancedBase(candidate, "e".repeat(40), baseSha), false);
+  assert.equal(
+    mustRefreshAdvancedBase(candidate, "e".repeat(40), baseSha, stableBranch),
+    false
+  );
   // Reserved transfer refs keep their separate human authorization.
   assert.equal(
     mustRefreshAdvancedBase(
       { ...candidate, head: { ...candidate.head, ref: "aw-transfer/1" } },
       headSha,
-      baseSha
+      baseSha,
+      stableBranch
     ),
     false
   );
   // Draft or closed pull requests are left alone.
-  assert.equal(mustRefreshAdvancedBase({ ...candidate, draft: true }, headSha, baseSha), false);
-  assert.equal(mustRefreshAdvancedBase({ ...candidate, state: "closed" }, headSha, baseSha), false);
+  assert.equal(
+    mustRefreshAdvancedBase({ ...candidate, draft: true }, headSha, baseSha, stableBranch),
+    false
+  );
+  assert.equal(
+    mustRefreshAdvancedBase({ ...candidate, state: "closed" }, headSha, baseSha, stableBranch),
+    false
+  );
 });
 
 test("managed branch transfers cannot reuse signed ordinary merge gates", () => {
@@ -314,7 +333,8 @@ test("trusted governance run URL follows the configured control repository", () 
       headSha,
       baseSha,
       url,
-      control
+      control,
+      stableBranch
     )
   );
 });
@@ -498,7 +518,7 @@ test("concurrent Next merge is accepted only for the exact signed PR snapshot", 
       headSha,
       nextBaseSha,
       runUrl,
-      undefined,
+      defaultControlRepository,
       betaBranch,
       nextScope
     );
@@ -655,10 +675,14 @@ test("merge readiness rejects malformed repository, SHA and governance run URL",
   const r = pull();
   const s = statuses();
   assert.throws(() =>
-    assertReadyForAutomaticMerge(r, s, "../outside", number, headSha, baseSha, runUrl)
+    assertReadyForAutomaticMerge(
+      r, s, "../outside", number, headSha, baseSha, runUrl, defaultControlRepository, stableBranch
+    )
   );
   assert.throws(() =>
-    assertReadyForAutomaticMerge(r, s, repository, number, stableBranch, baseSha, runUrl)
+    assertReadyForAutomaticMerge(
+      r, s, repository, number, stableBranch, baseSha, runUrl, defaultControlRepository, stableBranch
+    )
   );
   assert.throws(() =>
     assertReadyForAutomaticMerge(
@@ -668,7 +692,9 @@ test("merge readiness rejects malformed repository, SHA and governance run URL",
       number,
       headSha,
       baseSha,
-      "https://example.com/forged"
+      "https://example.com/forged",
+      defaultControlRepository,
+      stableBranch
     )
   );
 });
@@ -737,7 +763,7 @@ test("final Next merge admission requires the exact signed next snapshot", async
         head: { sha: headSha, ref: "fix/example", repo: { full_name: repository } },
       },
     ],
-    [`${prefix}/branches/next`, { commit: { sha: nextBaseSha } }],
+    [`${prefix}/branches/${betaBranch}`, { commit: { sha: nextBaseSha } }],
     [`${prefix}/git/ref/pull/${number}/merge`, { object: { sha: nextScope.mergeSha } }],
     [
       `${prefix}/git/commits/${nextScope.mergeSha}`,
@@ -818,7 +844,7 @@ test("ordinary stable merge targets skip the approved-bootstrap probe", async ()
         async () => ({}),
         async () => false
       ),
-    /Beta CI requires/
+    /Beta-only CI requires/
   );
 });
 

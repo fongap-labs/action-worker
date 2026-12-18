@@ -8,7 +8,7 @@ import {
 } from "../scripts/task-transfer-envelope.ts";
 
 const identity: TransferIdentity = {
-  repository: "fongap-labs/private-source",
+  repository: "fongap-labs/action-worker",
   project: "sample",
   bootstrap_ref: "a".repeat(40),
   request_id: "request-123",
@@ -44,7 +44,7 @@ test("task transfer rejects cross-project, run and purpose replay", () => {
   const encrypted = sealTaskTransfer(Buffer.from("private state"), identity, pair.publicKey);
   const wrong: TransferIdentity[] = [
     { ...identity, project: "other" },
-    { ...identity, repository: "fongap-labs/other" },
+    { ...identity, repository: "fongap-labs/ai-gateway" },
     { ...identity, bootstrap_ref: "b".repeat(40) },
     { ...identity, request_id: "request-124" },
     { ...identity, run_id: "420123457" },

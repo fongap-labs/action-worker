@@ -6,9 +6,9 @@ import {
   resolveTrustedTaskSource,
   validateAgentRequest,
 } from "../scripts/agent-task-ingress.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 
-const stableBranch = branchNameForRole("stable");
+const stableBranch = defaultBranch("fongap-labs/action-worker");
 
 const actor = { login: "fongap", id: 26006683, type: "User" };
 const authorization = {

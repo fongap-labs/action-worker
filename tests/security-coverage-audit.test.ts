@@ -6,7 +6,7 @@ import {
   requiredStableCheck,
   summarizeCoverage,
 } from "../scripts/security-coverage-audit.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 
 const policy = {
   organization: "test-org",
@@ -99,13 +99,14 @@ test("required stable check comes from the central ruleset policy", async () => 
 });
 
 test("a polling fallback accepts only an active strict stable ruleset with no bypass", async () => {
+  const repository = "fongap-labs/action-worker";
   const rule = {
     id: 123,
     target: "branch",
     enforcement: "active",
     bypass_actors: [],
     conditions: {
-      ref_name: { include: [`refs/heads/${branchNameForRole("stable")}`], exclude: [] },
+      ref_name: { include: [`refs/heads/${defaultBranch(repository)}`], exclude: [] },
     },
     rules: [
       {
@@ -117,15 +118,21 @@ test("a polling fallback accepts only an active strict stable ruleset with no by
       },
     ],
   };
-  assert.equal(hasProtectedStableGate(rule, "validate-merge"), true);
-  assert.equal(hasProtectedStableGate({ ...rule, bypass_actors: [{}] }, "validate-merge"), false);
-  assert.equal(hasProtectedStableGate({ ...rule, enforcement: "disabled" }, "validate-merge"), false);
+  assert.equal(hasProtectedStableGate(rule, "validate-merge", repository), true);
+  assert.equal(
+    hasProtectedStableGate({ ...rule, bypass_actors: [{}] }, "validate-merge", repository),
+    false
+  );
+  assert.equal(
+    hasProtectedStableGate({ ...rule, enforcement: "disabled" }, "validate-merge", repository),
+    false
+  );
   const reader = {
     get: async (path: string): Promise<unknown> =>
       path.includes("/rulesets/123") ? rule : [{ id: 123 }],
   };
   assert.equal(
-    await readProtectedPolling(reader, "test-org/public", "validate-merge"),
+    await readProtectedPolling(reader, repository, "validate-merge"),
     "protected-polling"
   );
   assert.equal(
@@ -135,7 +142,7 @@ test("a polling fallback accepts only an active strict stable ruleset with no by
           throw new Error("unavailable");
         },
       },
-      "test-org/public",
+      repository,
       "validate-merge"
     ),
     "unknown"

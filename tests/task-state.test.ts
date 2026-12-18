@@ -22,17 +22,20 @@ import {
 } from "../scripts/task-state.ts";
 
 test("task state artifact names are distinct for every repository and project pair", () => {
-  // The old scheme mapped all of these to "task-state-fongap-labs-a-b-c".
+  // Only governed repositories may carry task state, so distinctness is checked across them.
   const names = new Set([
-    taskStateArtifactName("fongap-labs/a-b", "c"),
-    taskStateArtifactName("fongap-labs/a", "b-c"),
-    taskStateArtifactName("fongap-labs/a/b", "c"),
+    taskStateArtifactName("fongap-labs/action-worker", "p"),
+    taskStateArtifactName("fongap-labs/ai-gateway", "p"),
+    taskStateArtifactName("fongap-labs/delta", "p"),
   ]);
   assert.equal(names.size, 3);
-  assert.match(taskStateArtifactName("o/r", "p"), /^task-state-[0-9a-f]{32}$/);
-  assert.equal(taskStateArtifactName("o/r", "p"), taskStateArtifactName("o/r", "p"));
-  assert.notEqual(taskStateArtifactName("o/r", "p"), taskStateArtifactName("o/r", "q"));
-  assert.notEqual(taskStateArtifactName("o/r", "p"), taskStateArtifactName("o/s", "p"));
+  const own = taskStateArtifactName("fongap-labs/action-worker", "p");
+  assert.match(own, /^task-state-[0-9a-f]{32}$/);
+  assert.equal(own, taskStateArtifactName("fongap-labs/action-worker", "p"));
+  assert.notEqual(own, taskStateArtifactName("fongap-labs/action-worker", "q"));
+  assert.notEqual(own, taskStateArtifactName("fongap-labs/ai-gateway", "p"));
+  // An ungoverned repository has no default branch and cannot carry task state.
+  assert.throws(() => taskStateArtifactName("fongap-labs/a-b", "c"), /target branch/);
 });
 
 test("the artifact name is not derived from the readable names", () => {
@@ -43,32 +46,47 @@ test("the artifact name is not derived from the readable names", () => {
 
 test("empty values and NUL are refused", () => {
   assert.throws(() => taskStateArtifactName("", "p"));
-  assert.throws(() => taskStateArtifactName("o/r", ""));
-  assert.throws(() => taskStateArtifactName("o/r\0x", "p"));
-  assert.throws(() => buildTaskStateManifest("o/r", "p\0", "a".repeat(40)));
+  assert.throws(() => taskStateArtifactName("fongap-labs/action-worker", ""));
+  assert.throws(() => taskStateArtifactName("fongap-labs/action-worker\0x", "p"));
+  assert.throws(() =>
+    buildTaskStateManifest("fongap-labs/action-worker", "p\0", "a".repeat(40))
+  );
 });
 
 test("a manifest matches only its own repository and project", () => {
-  const raw = JSON.stringify(buildTaskStateManifest("o/r", "p", "a".repeat(40)));
-  assert.equal(taskStateManifestMatches(raw, "o/r", "p"), true);
-  assert.equal(taskStateManifestMatches(raw, "o/r", "q"), false);
-  assert.equal(taskStateManifestMatches(raw, "o/s", "p"), false);
-  assert.equal(taskStateManifestMatches("not json", "o/r", "p"), false);
-  assert.equal(taskStateManifestMatches("[]", "o/r", "p"), false);
-  assert.equal(taskStateManifestMatches("{}", "o/r", "p"), false);
+  const raw = JSON.stringify(
+    buildTaskStateManifest("fongap-labs/action-worker", "p", "a".repeat(40))
+  );
+  assert.equal(taskStateManifestMatches(raw, "fongap-labs/action-worker", "p"), true);
+  assert.equal(taskStateManifestMatches(raw, "fongap-labs/action-worker", "q"), false);
+  assert.equal(taskStateManifestMatches(raw, "fongap-labs/ai-gateway", "p"), false);
+  assert.equal(taskStateManifestMatches("not json", "fongap-labs/action-worker", "p"), false);
+  assert.equal(taskStateManifestMatches("[]", "fongap-labs/action-worker", "p"), false);
+  assert.equal(taskStateManifestMatches("{}", "fongap-labs/action-worker", "p"), false);
 });
 
 test("a state directory is accepted when its manifest matches and ignored otherwise", async (context) => {
   const directory = await mkdtemp(join(tmpdir(), "task-state-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
-  assert.equal(await verifyTaskStateDirectory(directory, "o/r", "p"), false, "no manifest yet");
-  await writeTaskStateManifest(directory, "o/r", "p", "b".repeat(40));
-  assert.equal(await verifyTaskStateDirectory(directory, "o/r", "p"), true);
-  assert.equal(await verifyTaskStateDirectory(directory, "o/r", "other"), false);
+  assert.equal(
+    await verifyTaskStateDirectory(directory, "fongap-labs/action-worker", "p"),
+    false,
+    "no manifest yet"
+  );
+  await writeTaskStateManifest(directory, "fongap-labs/action-worker", "p", "b".repeat(40));
+  assert.equal(await verifyTaskStateDirectory(directory, "fongap-labs/action-worker", "p"), true);
+  assert.equal(
+    await verifyTaskStateDirectory(directory, "fongap-labs/action-worker", "other"),
+    false
+  );
   const written = JSON.parse(await readFile(join(directory, taskStateManifestFile), "utf8"));
-  assert.deepEqual(written, { repository: "o/r", project: "p", bootstrap_ref: "b".repeat(40) });
+  assert.deepEqual(written, {
+    repository: "fongap-labs/action-worker",
+    project: "p",
+    bootstrap_ref: "b".repeat(40),
+  });
   await writeFile(join(directory, taskStateManifestFile), "{broken", "utf8");
-  assert.equal(await verifyTaskStateDirectory(directory, "o/r", "p"), false);
+  assert.equal(await verifyTaskStateDirectory(directory, "fongap-labs/action-worker", "p"), false);
 });
 
 test("private task sources show only short hashes in the public log", () => {
@@ -116,15 +134,15 @@ const sealKey = Buffer.alloc(32, 7);
 
 test("a sealed artifact opens only with its key, kind, repository and project", () => {
   const plain = Buffer.from("private task output", "utf8");
-  const sealed = sealBytes(sealKey, "task-log", "o/r", "p", plain);
+  const sealed = sealBytes(sealKey, "task-log", "fongap-labs/action-worker", "p", plain);
   assert.equal(sealed.includes(plain), false, "the plain text does not appear in the sealed file");
-  assert.deepEqual(openBytes(sealKey, "task-log", "o/r", "p", sealed), plain);
+  assert.deepEqual(openBytes(sealKey, "task-log", "fongap-labs/action-worker", "p", sealed), plain);
   for (const [key, kind, repository, project] of [
-    [Buffer.alloc(32, 8), "task-log", "o/r", "p"],
-    [sealKey, "task-state", "o/r", "p"],
-    [sealKey, "repair-ledger", "o/r", "p"],
-    [sealKey, "task-log", "o/other", "p"],
-    [sealKey, "task-log", "o/r", "q"],
+    [Buffer.alloc(32, 8), "task-log", "fongap-labs/action-worker", "p"],
+    [sealKey, "task-state", "fongap-labs/action-worker", "p"],
+    [sealKey, "repair-ledger", "fongap-labs/action-worker", "p"],
+    [sealKey, "task-log", "fongap-labs/ai-gateway", "p"],
+    [sealKey, "task-log", "fongap-labs/action-worker", "q"],
   ] as const) {
     assert.throws(() => openBytes(key, kind, repository, project, sealed), /does not belong/);
   }
@@ -135,14 +153,17 @@ test("sealed task state round-trips through a directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "task-seal-"));
   try {
     const source = join(root, "source");
-    await writeTaskStateManifest(source, "o/r", "p", "a".repeat(40));
+    await writeTaskStateManifest(source, "fongap-labs/action-worker", "p", "a".repeat(40));
     await writeFile(join(source, "cursor.txt"), "42\n", "utf8");
     const sealedFile = join(root, sealedStateFile);
-    await sealStateDirectory(sealKey, source, "o/r", "p", sealedFile);
+    await sealStateDirectory(sealKey, source, "fongap-labs/action-worker", "p", sealedFile);
     const opened = join(root, "opened");
-    await openStateFile(sealKey, sealedFile, "o/r", "p", opened);
+    await openStateFile(sealKey, sealedFile, "fongap-labs/action-worker", "p", opened);
     assert.equal(await readFile(join(opened, "cursor.txt"), "utf8"), "42\n");
-    assert.equal(await verifyTaskStateDirectory(opened, "o/r", "p"), true);
+    assert.equal(
+      await verifyTaskStateDirectory(opened, "fongap-labs/action-worker", "p"),
+      true
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -178,27 +199,36 @@ test("task state is restored only from a successful run of the task workflow on 
     3: { ...taskRun, conclusion: "failure" },
     4: taskRun,
   });
-  assert.deepEqual(await trustedStateRuns(reader, "o/aw", "task-state-x"), [4]);
+  assert.deepEqual(
+    await trustedStateRuns(reader, "fongap-labs/action-worker", "task-state-x"),
+    [4]
+  );
 });
 
 test("a private task source restores only sealed state, and nothing without the key", async () => {
   const root = await mkdtemp(join(tmpdir(), "task-restore-"));
   try {
     const plainState = join(root, "plain");
-    await writeTaskStateManifest(plainState, "o/r", "p", "a".repeat(40));
+    await writeTaskStateManifest(plainState, "fongap-labs/action-worker", "p", "a".repeat(40));
     const sealedState = join(root, "sealed");
     await mkdir(sealedState, { recursive: true });
-    await sealStateDirectory(sealKey, plainState, "o/r", "p", join(sealedState, sealedStateFile));
+    await sealStateDirectory(
+      sealKey,
+      plainState,
+      "fongap-labs/action-worker",
+      "p",
+      join(sealedState, sealedStateFile)
+    );
     const reader = artifactReader({ 5: taskRun });
     const restore = (source: string, key: Buffer | null) =>
       restoreTaskState({
         stateRoot: join(root, "state"),
-        repository: "o/r",
+        repository: "fongap-labs/action-worker",
         project: "p",
         isPrivate: true,
         key,
         reader,
-        controlRepository: "o/aw",
+        controlRepository: "fongap-labs/action-worker",
         download: async (_runId, _name, destination) => {
           await cp(source, destination, { recursive: true });
         },
@@ -207,29 +237,39 @@ test("a private task source restores only sealed state, and nothing without the 
     assert.match(await restore(sealedState, null), /needs AW_ARTIFACT_KEY/);
     assert.equal(await restore(plainState, sealKey), "No previous task state found.");
     assert.equal(await restore(sealedState, sealKey), "Restored task state from run 5.");
-    assert.equal(await verifyTaskStateDirectory(join(root, "state", "previous"), "o/r", "p"), true);
+    assert.equal(
+      await verifyTaskStateDirectory(
+        join(root, "state", "previous"),
+        "fongap-labs/action-worker",
+        "p"
+      ),
+      true
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("task state names and manifests are bound to the stable branch", () => {
+test("task state names and manifests are bound to the repository default branch", () => {
   const sha = "a".repeat(40);
-  assert.equal(taskStateArtifactName("o/r", "p"), taskStateArtifactName("o/r", "p", "main"));
-  assert.throws(() => taskStateArtifactName("o/r", "p", "next"), /target branch/);
-  const main = JSON.stringify(buildTaskStateManifest("o/r", "p", sha));
-  assert.equal(taskStateManifestMatches(main, "o/r", "p", "main"), true);
-  assert.throws(() => taskStateManifestMatches(main, "o/r", "p", "next"), /target branch/);
-  assert.throws(() => buildTaskStateManifest("o/r", "p", sha, "next"), /target branch/);
-  assert.throws(() => taskStateArtifactName("o/r", "p", "other"), /target branch/);
+  const repository = "fongap-labs/action-worker";
+  assert.equal(taskStateArtifactName(repository, "p"), taskStateArtifactName(repository, "p", "main"));
+  // next is a governed beta-only branch, but task state belongs to the default branch only.
+  assert.throws(() => taskStateArtifactName(repository, "p", "next"), /target branch/);
+  const main = JSON.stringify(buildTaskStateManifest(repository, "p", sha));
+  assert.equal(taskStateManifestMatches(main, repository, "p", "main"), true);
+  assert.throws(() => taskStateManifestMatches(main, repository, "p", "next"), /target branch/);
+  assert.throws(() => buildTaskStateManifest(repository, "p", sha, "next"), /target branch/);
+  assert.throws(() => taskStateArtifactName(repository, "p", "other"), /target branch/);
 });
 
-test("sealed state and logs authenticate the stable branch", () => {
+test("sealed state and logs authenticate the repository default branch", () => {
   const plain = Buffer.from("branch state", "utf8");
+  const repository = "fongap-labs/action-worker";
   for (const kind of ["task-state", "task-log"] as const) {
-    const main = sealBytes(sealKey, kind, "o/r", "p", plain);
-    assert.deepEqual(openBytes(sealKey, kind, "o/r", "p", main, "main"), plain);
-    assert.throws(() => sealBytes(sealKey, kind, "o/r", "p", plain, "next"), /target branch/);
-    assert.throws(() => openBytes(sealKey, kind, "o/r", "p", main, "next"), /target branch/);
+    const main = sealBytes(sealKey, kind, repository, "p", plain);
+    assert.deepEqual(openBytes(sealKey, kind, repository, "p", main, "main"), plain);
+    assert.throws(() => sealBytes(sealKey, kind, repository, "p", plain, "next"), /target branch/);
+    assert.throws(() => openBytes(sealKey, kind, repository, "p", main, "next"), /target branch/);
   }
 });

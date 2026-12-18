@@ -109,7 +109,7 @@ async function main(): Promise<void> {
     statuses.set(parent, await reader.get(`repos/${repository}/commits/${parent}/status`));
   }
   const gateContexts = new Set(
-    Object.values(gateContextsForBranch(loadGateContract(), targetBranch))
+    Object.values(gateContextsForBranch(loadGateContract(), repository, targetBranch))
   );
   const heads = supersededHeadShas({
     parents,

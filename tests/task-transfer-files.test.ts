@@ -36,7 +36,7 @@ test("task transfer preserves file content through authenticated encrypted runne
       privateKeyEncoding: { format: "pem", type: "pkcs8" },
     });
     const identity = {
-      repository: "fongap-labs/example",
+      repository: "fongap-labs/action-worker",
       project: "sample",
       bootstrap_ref: "a".repeat(40),
       request_id: "req-1",

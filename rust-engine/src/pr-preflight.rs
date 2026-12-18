@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergePreflightResult {
@@ -34,12 +34,16 @@ fn is_sha(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-pub fn is_reserved_merge_source_ref(reference: &str, branch_policy: &Value) -> bool {
-    let names = match branch_names(branch_policy) {
-        Ok(names) => names,
+pub fn is_reserved_merge_source_ref(
+    reference: &str,
+    repository: &str,
+    branch_policy: &Value,
+) -> bool {
+    let policy = match parse_branch_policy(branch_policy) {
+        Ok(policy) => policy,
         Err(_) => return true,
     };
-    names.role_of(reference).is_some()
+    policy.is_governed(repository, reference)
         || reference == "aw-transfer"
         || reference.starts_with("aw-transfer/")
         || reference == "gh-readonly-queue"
@@ -55,9 +59,9 @@ pub fn classify_pr_mergeability(
     target_branch: &str,
     branch_policy: &Value,
 ) -> PolicyResult<MergePreflightResult> {
-    let names = branch_names(branch_policy)?;
-    let role = names.role_of(target_branch);
-    if role.is_none()
+    let policy = parse_branch_policy(branch_policy)?;
+    let record = policy.get(repository, target_branch);
+    if record.is_none()
         || !crate::is_repository_name(repository)
         || pr_number < 1
         || !is_sha(head_sha)
@@ -88,7 +92,7 @@ pub fn classify_pr_mergeability(
             75,
         ));
     }
-    if is_reserved_merge_source_ref(text(head, "ref"), branch_policy) {
+    if is_reserved_merge_source_ref(text(head, "ref"), repository, branch_policy) {
         return Err(PolicyError::new(
             "::error::Managed branch transfer requires separate human authorization.",
             75,
@@ -117,7 +121,7 @@ pub fn classify_pr_mergeability(
         // Development and beta branches use the native merge queue, which
         // validates the combined candidate commit. A behind PR is ready for
         // that path, not a governance failure or a reason to rewrite its head.
-        if role != Some("stable") {
+        if !record.is_some_and(|record| record.is_default()) {
             return Ok(MergePreflightResult::Ready);
         }
         let head_repository = text(object(head, "repo"), "full_name");
@@ -154,7 +158,7 @@ pub fn classify_unknown_with_comparison(
     }
     let head = object(pull, "head");
     let base = object(pull, "base");
-    if branch_names(branch_policy)?.role_of(target_branch) != Some("stable")
+    if !parse_branch_policy(branch_policy)?.is_default(repository, target_branch)
         || text(object(head, "repo"), "full_name") != repository
         || text(object(base, "repo"), "full_name") != repository
         || text(object(comparison, "base_commit"), "sha") != base_sha
@@ -184,9 +188,9 @@ pub const CONTROL_PATHS: [&str; 5] = [
 
 pub const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
-fn is_managed_branch(branch: &str, branch_policy: &Value) -> bool {
-    branch_names(branch_policy)
-        .map(|names| names.role_of(branch).is_some())
+fn is_managed_branch(branch: &str, repository: &str, branch_policy: &Value) -> bool {
+    parse_branch_policy(branch_policy)
+        .map(|policy| policy.is_governed(repository, branch))
         .unwrap_or(false)
 }
 
@@ -202,8 +206,8 @@ pub fn is_managed_transfer_direction(
     let head = object(pull, "head");
     let source = text(head, "ref");
     let target = text(base, "ref");
-    is_managed_branch(source, branch_policy)
-        && is_managed_branch(target, branch_policy)
+    is_managed_branch(source, repository, branch_policy)
+        && is_managed_branch(target, repository, branch_policy)
         && source != target
         && text(object(head, "repo"), "full_name") == repository
         && text(object(base, "repo"), "full_name") == repository
@@ -215,10 +219,11 @@ pub fn is_staged_transfer_direction(pull: &Value, repository: &str, branch_polic
     }
     let base = object(pull, "base");
     let head = object(pull, "head");
-    let source = crate::provenance::staged_transfer_source(text(head, "ref"), branch_policy);
+    let source =
+        crate::provenance::staged_transfer_source(text(head, "ref"), repository, branch_policy);
     let target = text(base, "ref");
     source.is_some()
-        && is_managed_branch(target, branch_policy)
+        && is_managed_branch(target, repository, branch_policy)
         && source.as_deref() != Some(target)
         && text(object(head, "repo"), "full_name") == repository
         && text(object(base, "repo"), "full_name") == repository
@@ -232,19 +237,22 @@ pub fn is_governed_pull_direction(
     if !pull.is_object() {
         return false;
     }
-    let names = match branch_names(branch_policy) {
-        Ok(names) => names,
-        Err(_) => return false,
-    };
-    if names.role_of(target_branch).is_none() {
-        return false;
-    }
     let base = object(pull, "base");
     let head = object(pull, "head");
+    // The pull carries its own repository identity, so the caller does not
+    // have to thread one through this direction check.
+    let repository = text(object(base, "repo"), "full_name");
+    let policy = match parse_branch_policy(branch_policy) {
+        Ok(policy) => policy,
+        Err(_) => return false,
+    };
+    if repository.is_empty() || !policy.is_governed(repository, target_branch) {
+        return false;
+    }
     let head_ref = text(head, "ref");
     text(base, "ref") == target_branch
         && !head_ref.is_empty()
-        && !is_reserved_merge_source_ref(head_ref, branch_policy)
+        && !is_reserved_merge_source_ref(head_ref, repository, branch_policy)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,12 +318,10 @@ pub fn resolve_ci_control_decision(
             75,
         ));
     }
-    let role = branch_names(branch_policy)
-        .ok()
-        .and_then(|names| names.role_of(target_branch).map(str::to_string));
-    if role.as_deref() != Some("stable") && head_repo != repository {
+    let is_default = parse_branch_policy(branch_policy)?.is_default(repository, target_branch);
+    if !is_default && head_repo != repository {
         return Err(PolicyError::new(
-            "Managed non-stable CI requires a same-repository task branch.",
+            "Managed non-default CI requires a same-repository task branch.",
             75,
         ));
     }
@@ -360,7 +366,25 @@ mod tests {
     const PR: u64 = 21;
 
     fn policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                REPOSITORY: {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Preflight action-worker main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Preflight action-worker next", "template": "protected-branch"}}
+                    }
+                },
+                "fongap-labs/example": {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Preflight example main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Preflight example next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
     }
 
     fn pull(overrides: Value) -> Value {
@@ -584,7 +608,7 @@ mod tests {
         ] {
             assert!(control(&control_pull(overrides), &[], "main").is_err());
         }
-        let next = control_pull(json!({"base": {"ref": "next", "sha": "b".repeat(40)}}));
+        let next = control_pull(json!({"base": {"ref": "next", "sha": "b".repeat(40), "repo": {"full_name": "fongap-labs/example"}}}));
         assert_eq!(control(&next, &[], "next").unwrap().control_ref, "b".repeat(40));
         for overrides in [
             json!({"base": {"ref": "main", "sha": "b".repeat(40)}}),

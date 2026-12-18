@@ -136,10 +136,10 @@ jobs:
     timeout-minutes: 180
     outputs:
       target_branch: ${{ steps.payload.outputs.target_branch }}
-      target_role: ${{ steps.payload.outputs.target_role }}
+      target_channels: ${{ steps.payload.outputs.target_channels }}
+      target_is_default: ${{ steps.payload.outputs.target_is_default }}
       superseded_heads: ${{ steps.superseded.outputs.heads || '[]' }}
-      approved: ${{ steps.payload.outputs.target_role == 'stable' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
-      next_approved: ${{ steps.payload.outputs.target_role == 'beta' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.next_scope.outputs.receipt != '' && steps.cancellation.outputs.cancelled != 'true' }}
+      approved: ${{ steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
       AW_AI_AGENT_CONFIG: ${{ vars.AW_AI_AGENT_CONFIG }}
@@ -319,7 +319,7 @@ jobs:
 
       - name: Check deploy configuration gaps
         id: deploy_gap
-        if: ${{ always() && steps.payload.outputs.target_role == 'stable' }}
+        if: ${{ always() && steps.payload.outputs.target_is_default == 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
@@ -374,12 +374,12 @@ jobs:
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
-          TARGET_ROLE: ${{ steps.payload.outputs.target_role }}
+          TARGET_IS_DEFAULT: ${{ steps.payload.outputs.target_is_default }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" pr-merge-preflight "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" "$BASE_SHA"
           # GitHub's mergeable_state can be clean or blocked even when the
           # head lacks the base required by the CI snapshot contract.
-          if [[ "$TARGET_ROLE" == stable ]]; then
+          if [[ "$TARGET_IS_DEFAULT" == true ]]; then
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
             jq -e --arg repo "$REPOSITORY" --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg branch "$AW_PR_TARGET_BRANCH" --argjson number "$PR_NUMBER" '
               .number == $number and .state == "open" and .head.sha == $head and
@@ -399,7 +399,7 @@ jobs:
           fi
 
       - name: Mint PR branch refresh token
-        if: steps.payload.outputs.target_role == 'stable' && steps.merge_preflight.outputs.needs_refresh == 'true'
+        if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
         id: refresh_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -411,7 +411,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Refresh behind branch before expensive CI
-        if: steps.payload.outputs.target_role == 'stable' && steps.merge_preflight.outputs.needs_refresh == 'true'
+        if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
         env:
           GH_TOKEN: ${{ steps.refresh_app.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -561,20 +561,6 @@ jobs:
           set -Eeuo pipefail
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-ci-evidence /tmp/ci-evidence.json
 
-      - name: Verify current next governance scope
-        id: next_scope
-        if: steps.payload.outputs.target_role == 'beta' && steps.ci_dispatch.outputs.deferred != 'true'
-        env:
-          AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
-          AW_STATUS_API_TOKEN: ${{ steps.app_read.outputs.token }}
-          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
-          REPOSITORY: ${{ steps.payload.outputs.repository }}
-          PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
-          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
-          TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
-        run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-next-governance
 
       - name: Enforce central dependency version drift gate
         if: steps.trust.outputs.trusted == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
@@ -627,10 +613,11 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          TARGET_ROLE: ${{ steps.payload.outputs.target_role }}
+          TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
+          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
         run: |
           set -Eeuo pipefail
-          GOVERNANCE_CONTEXT="$(jq -r --arg role "$TARGET_ROLE" '.branch_status_contexts[$role].pr_governance // empty' "$GITHUB_WORKSPACE/policies/gate-contract.json")"
+          GOVERNANCE_CONTEXT="$(jq -r --arg repo "$TARGET_REPOSITORY" --arg branch "$TARGET_BRANCH" '.branch_status_contexts[$repo][$branch].pr_governance // empty' "$GITHUB_WORKSPACE/policies/gate-contract.json")"
           [ -n "$GOVERNANCE_CONTEXT" ] || exit 65
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" check-status-owner "$REPOSITORY" "$HEAD_SHA" "$RUN_URL" "$GOVERNANCE_CONTEXT"
 
@@ -668,7 +655,6 @@ jobs:
           DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Action Worker PR governance was cancelled' || steps.gate.outputs.passed == 'true' && 'Action Worker PR governance passed' || steps.trust.outputs.trusted == 'false' && 'Awaiting maintainer approval of the current head commit' || 'Action Worker PR governance failed' }}
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
-          AW_NEXT_GOVERNANCE_RECEIPT: ${{ steps.next_scope.outputs.receipt }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -688,11 +674,10 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          STATE: ${{ steps.cancellation.outputs.cancelled != 'true' && steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_role != 'beta' || steps.next_scope.outputs.receipt != '') && 'success' || 'failure' }}
-          DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Action Worker merge gate was cancelled' || steps.gate.outputs.passed == 'true' && (steps.payload.outputs.target_role != 'beta' || steps.next_scope.outputs.receipt != '') && 'Action Worker merge gate passed' || steps.trust.outputs.trusted == 'false' && 'Awaiting maintainer approval of the current head commit' || steps.payload.outputs.target_role == 'beta' && 'Action Worker next merge admission failed' || 'Action Worker merge gate failed' }}
+          STATE: ${{ steps.cancellation.outputs.cancelled != 'true' && steps.gate.outputs.passed == 'true' && 'success' || 'failure' }}
+          DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Action Worker merge gate was cancelled' || steps.gate.outputs.passed == 'true' && 'Action Worker merge gate passed' || steps.trust.outputs.trusted == 'false' && 'Awaiting maintainer approval of the current head commit' || 'Action Worker merge gate failed' }}
           TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
           AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
-          AW_NEXT_GOVERNANCE_RECEIPT: ${{ steps.next_scope.outputs.receipt }}
           PR_STATUS_CONTEXT: validate-merge
         shell: bash
         run: |
@@ -707,7 +692,7 @@ jobs:
       # runs in an independent non-blocking job, never inside PR Governance.
 
       - name: Publish PR review
-        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_role == 'stable' }}
+        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_is_default == 'true' }}
         id: issue_app
         continue-on-error: true
         uses: ./.github/actions/mint-app-token
@@ -720,7 +705,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Publish PR review
-        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_role == 'stable' }}
+        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_is_default == 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.issue_app.outputs.token }}
@@ -769,7 +754,7 @@ jobs:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Automatic squash merge (operational)
     needs: govern
-    if: ${{ !cancelled() && needs.govern.result == 'success' && (needs.govern.outputs.approved == 'true' || needs.govern.outputs.next_approved == 'true') }}
+    if: ${{ !cancelled() && needs.govern.result == 'success' && needs.govern.outputs.approved == 'true' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
     # Enqueues into the native merge queue; central CI publishes the merge-group gate.
@@ -839,7 +824,7 @@ jobs:
           permission-issues: read
 
       - name: Fetch exact pull request identity
-        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
+        # A governed target is required by the payload contract.
         id: facts
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
@@ -850,7 +835,7 @@ jobs:
         run: node scripts/resolve-pr-facts.ts fetch
 
       - name: Mint queue status token
-        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
+        # A governed target is required by the payload contract.
         id: queue_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -861,7 +846,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint scoped intake wake token
-        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
+        # A governed target is required by the payload contract.
         id: wake_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -883,7 +868,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Automatically merge CI-green PR
-        if: needs.govern.outputs.target_role == 'stable' || needs.govern.outputs.target_role == 'beta'
+        # A governed target is required by the payload contract.
         env:
           AW_MERGE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_MERGE_WRITE_TOKEN: ${{ steps.merge_app.outputs.token }}

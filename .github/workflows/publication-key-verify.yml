@@ -292,12 +292,13 @@ jobs:
           target="$TARGET_OWNER/external-vault"
           node scripts/repository-policy.ts validate "$target" release-target > /dev/null
           node scripts/repository-policy.ts validate "$target" pr > /dev/null
-          stable_branch="$(jq -er '.branch_roles.stable' policies/rulesets.json)"
           target_default="$(gh api "repos/$target" --jq '.default_branch')"
-          if [[ "$target_default" != "$stable_branch" ]]; then
-            echo "::error::Canary target default branch does not match the central stable role." >&2
+          jq -e --arg repo "$target" --arg branch "$target_default" \
+            '.repositories[$repo].governed_branches[$branch].channels | index("stable") != null' \
+            policies/rulesets.json > /dev/null || {
+            echo "::error::Canary target default branch is not a governed stable line." >&2
             exit 77
-          fi
+          }
           root="$RUNNER_TEMP/publication-smoke/opened"
           test "$(jq -r .target_repository "$root/manifest.json")" = "$target"
           test "$(jq -r .dest_dir "$root/manifest.json")" = "output/acceptance-smoke"

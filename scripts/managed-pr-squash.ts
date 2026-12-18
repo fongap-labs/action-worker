@@ -1,6 +1,6 @@
 import { getJsonString, isJsonRecord, runGithubCli } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -60,12 +60,18 @@ async function queueGraphql(
 }
 
 export async function readManagedQueueEntry(
+  repository: string,
   nodeId: string,
   headSha: string,
   branch: string,
   token: string
 ): Promise<string> {
-  if (!nodeId || !shaPattern.test(headSha) || !branchRoleOf(branch)) {
+  if (
+    !repositoryPattern.test(repository) ||
+    !nodeId ||
+    !shaPattern.test(headSha) ||
+    !isGovernedBranch(repository, branch)
+  ) {
     throw new CliError("Invalid queue read identity.", 65);
   }
   const data = await queueGraphql(

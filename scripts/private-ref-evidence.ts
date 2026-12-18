@@ -7,7 +7,7 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
-import { branchRoleOf, branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch, isGovernedBranch } from "./branch-publication-policy.ts";
 import { isPendingPrivateCiRun, PrivateCiPendingError } from "./private-ci-wait.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -34,7 +34,7 @@ function fail(): never {
 function validateIdentity(value: PrivateRefIdentity): void {
   if (
     !repositoryPattern.test(value.repository) ||
-    !branchRoleOf(value.branchName) ||
+    !isGovernedBranch(value.repository, value.branchName) ||
     !shaPattern.test(value.headSha) ||
     !shaPattern.test(value.beforeSha) ||
     value.headSha === value.beforeSha ||
@@ -159,7 +159,7 @@ export async function fetchAndVerifyPrivateRef(
     !isJsonRecord(repository) ||
     repository.private !== true ||
     getJsonString(repository, "full_name") !== repo ||
-    getJsonString(repository, "default_branch") !== branchNameForRole("stable") ||
+    getJsonString(repository, "default_branch") !== (findDefaultBranch(repo) ?? "") ||
     !isJsonRecord(branch) ||
     !isJsonRecord(branch.object) ||
     !shaPattern.test(getJsonString(branch.object, "sha")) ||

@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use crate::policy::{
-    assert_branch_release_tag, resolve_github_api_scope, validate_repository_capability,
-    PolicyError, PolicyResult,
+    assert_default_publication_branch, assert_release_tag, parse_branch_policy,
+    resolve_github_api_scope, validate_repository_capability, PolicyError, PolicyResult,
 };
 use crate::release::{validate_release, validate_release_provenance};
 
@@ -33,16 +33,21 @@ pub fn release_target_from_artifact(
         })?;
     let release_key = manifest.get("release_key").and_then(Value::as_str).unwrap_or("");
     let version = manifest.get("version").and_then(Value::as_str).unwrap_or("");
-    let stable = crate::policy::branch_names(branch_policy)?
-        .stable()
-        .to_string();
+    let source_repository = request
+        .get("source_repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let parsed = parse_branch_policy(branch_policy)?;
     let branch = request
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or(&stable);
-    assert_branch_release_tag(
+        .map(str::to_string)
+        .or_else(|| parsed.default_branch(source_repository).map(str::to_string))
+        .ok_or_else(|| PolicyError::new("Release source branch is not governed.", 65))?;
+    assert_release_tag(
         branch_policy,
-        branch,
+        source_repository,
+        &branch,
         release_key,
         version,
         manifest.get("prerelease").and_then(Value::as_bool) == Some(true),
@@ -132,16 +137,11 @@ pub fn assert_stable_publication(
     repository: &str,
     metadata: &Value,
 ) -> PolicyResult<()> {
-    let stable = crate::policy::branch_names(branch_policy)?
-        .stable()
-        .to_string();
-    if metadata.get("default_branch").and_then(Value::as_str) != Some(stable.as_str()) {
-        return Err(PolicyError::new(
-            format!("::error::{repository} must use the stable branch as its default branch."),
-            75,
-        ));
-    }
-    Ok(())
+    let default_branch = metadata
+        .get("default_branch")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert_default_publication_branch(branch_policy, repository, default_branch)
 }
 
 pub fn npm_required(
@@ -166,7 +166,19 @@ mod tests {
     use serde_json::json;
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/source": {
+                    "release_key": "source",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect next", "template": "protected"}}
+                    }
+                }
+            }
+        })
     }
 
     fn policy() -> Value {
@@ -181,6 +193,7 @@ mod tests {
             "schema_version": "2",
             "request_id": "release:1",
             "source_repository": "fongap-labs/source",
+            "source_branch": "main",
             "source_sha": "a".repeat(40),
             "artifact_repository": "fongap-labs/action-worker",
             "artifact_run_id": 123,
@@ -203,6 +216,7 @@ mod tests {
         json!({
             "schema_version": "1",
             "source_repository": request["source_repository"],
+            "source_branch": request["source_branch"],
             "source_sha": request["source_sha"],
             "artifact_repository": request["artifact_repository"],
             "artifact_run_id": request["artifact_run_id"]

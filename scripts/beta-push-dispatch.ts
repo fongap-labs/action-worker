@@ -5,7 +5,7 @@ import {
   parseBetaDeployTargets,
   verifyBetaDeploySource,
 } from "./beta-deploy-authorization.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch, repositoryBranches } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { parseDeployPlan } from "./deploy-manifest.ts";
 import { productPolicyKey } from "./deploy-policy-key.ts";
@@ -72,6 +72,7 @@ type BetaPushOptions = {
 
 export type BetaPushCandidate = {
   repository: string;
+  branch: string;
   product: string;
   sha: string;
   credential_environment: string;
@@ -100,36 +101,41 @@ export async function resolveBetaPushCandidates(
       !isJsonRecord(repo) ||
       repo.full_name !== repository ||
       repo.private !== false ||
-      repo.default_branch !== branchNameForRole("stable")
+      repo.default_branch !== (findDefaultBranch(repository) ?? "")
     ) {
       continue;
     }
-    const betaBranch = branchNameForRole("beta");
-    const head = await getGithubJsonIfExists(`repos/${repository}/commits/${betaBranch}`, (path) =>
-      reader.get(path)
-    );
-    if (head === undefined) continue;
-    const sha = getJsonString(head, "sha");
-    if (!/^[0-9a-f]{40}$/.test(sha)) throw new CliError("Invalid Beta push HEAD.", 65);
-    const files = getJsonArray(head, "files").map((file) => getJsonString(file, "filename"));
-    // A truncated or malformed comparison cannot prove which source paths changed.
-    if (!files.length || files.length >= 300 || files.some((file) => !file)) continue;
-    const discovery = await discoverProducts(reader, repository, sha);
-    for (const product of discovery.products) {
-      const grant = grants.get(productPolicyKey(repository, product.name));
-      const text = product.files["deploy.json"];
-      if (grant?.allow_push !== true || text === undefined) continue;
-      const plan = parseDeployPlan(text, repository);
-      const beta = plan.environments.find((item) => item.environment === "beta");
-      if (!beta || beta.push_paths === null || plan.adapter !== "source-script") continue;
-      assertBetaDeployTrigger(grant, "push", { automatic: true, schedule: beta.schedule });
-      if (deployDecision(beta.push_paths, plan.ignore_docs_only, files) !== "deploy") continue;
-      candidates.push({
-        repository,
-        product: product.name,
-        sha,
-        credential_environment: grant.credential_environment,
-      });
+    for (const betaRecord of repositoryBranches(repository).filter((record) =>
+      record.channels.includes("beta")
+    )) {
+      const head = await getGithubJsonIfExists(
+        `repos/${repository}/commits/${betaRecord.branch}`,
+        (path) => reader.get(path)
+      );
+      if (head === undefined) continue;
+      const sha = getJsonString(head, "sha");
+      if (!/^[0-9a-f]{40}$/.test(sha)) throw new CliError("Invalid Beta push HEAD.", 65);
+      const files = getJsonArray(head, "files").map((file) => getJsonString(file, "filename"));
+      // A truncated or malformed comparison cannot prove which source paths changed.
+      if (!files.length || files.length >= 300 || files.some((file) => !file)) continue;
+      const discovery = await discoverProducts(reader, repository, sha);
+      for (const product of discovery.products) {
+        const grant = grants.get(productPolicyKey(repository, product.name));
+        const text = product.files["deploy.json"];
+        if (grant?.allow_push !== true || text === undefined) continue;
+        const plan = parseDeployPlan(text, repository);
+        const beta = plan.environments.find((item) => item.environment === "beta");
+        if (!beta || beta.push_paths === null || plan.adapter !== "source-script") continue;
+        assertBetaDeployTrigger(grant, "push", { automatic: true, schedule: beta.schedule });
+        if (deployDecision(beta.push_paths, plan.ignore_docs_only, files) !== "deploy") continue;
+        candidates.push({
+          repository,
+          branch: betaRecord.branch,
+          product: product.name,
+          sha,
+          credential_environment: grant.credential_environment,
+        });
+      }
     }
   }
   return candidates;
@@ -139,7 +145,7 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
   const { reader, repositoryPolicy, controlRepository, statusToken, eventType, dispatch } = options;
   let count = 0;
   for (const candidate of await resolveBetaPushCandidates(options)) {
-    const { repository, product, sha } = candidate;
+    const { repository, branch, product, sha } = candidate;
     const context = betaPushContext(product);
     if (
       await hasScheduledDispatchReceipt(repository, sha, context, receipts, (path) =>
@@ -172,7 +178,7 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
               request_id: betaPushIdentity(repository, product, sha),
               source_repository: repository,
               source_sha: sha,
-              source_branch: branchNameForRole("beta"),
+              source_branch: branch,
               product,
               environment: "beta",
               trigger: "push",

@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { GithubReader } from "../scripts/github-api.ts";
 import {
-  branchNameForRole,
-  isStableWorkflowRef,
+  defaultBranch,
+  isDefaultWorkflowRef,
+  repositoryBranches,
 } from "../scripts/branch-publication-policy.ts";
 import {
   describeRequestFailure,
@@ -93,14 +94,19 @@ test("the prune workflow deletes runs only from the stable branch checkout", asy
   assert.match(runs, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(runs, /secrets\./);
   const script = await readFile("scripts/prune-orphaned-runs.ts", "utf8");
-  assert.match(script, /isStableWorkflowRef\(\)/);
+  assert.match(script, /isDefaultWorkflowRef\(\)/);
   assert.match(script, /The running workflow file is not in this checkout/);
+  const repository = "fongap-labs/action-worker";
+  const stableBranch = defaultBranch(repository);
+  const betaBranch = repositoryBranches(repository).find(
+    (record) => !record.isDefault && record.channels.includes("beta")
+  )!.branch;
   assert.equal(
-    isStableWorkflowRef({ GITHUB_REF: `refs/heads/${branchNameForRole("stable")}` }),
+    isDefaultWorkflowRef({ GITHUB_REPOSITORY: repository, GITHUB_REF: `refs/heads/${stableBranch}` }),
     true
   );
   assert.equal(
-    isStableWorkflowRef({ GITHUB_REF: `refs/heads/${branchNameForRole("beta")}` }),
+    isDefaultWorkflowRef({ GITHUB_REPOSITORY: repository, GITHUB_REF: `refs/heads/${betaBranch}` }),
     false
   );
 });

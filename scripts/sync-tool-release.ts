@@ -1,5 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import { hasVerifiedCiEvidence } from "./ci-evidence.ts";
 import { requireStatusToken } from "./control-token.ts";
 import {
@@ -13,6 +14,15 @@ import {
 } from "./github-api.ts";
 import { sha256File } from "./lib/stream-file-hash.ts";
 import { appendLines, CliError, handleError, isMain, readJson } from "./runtime-command.ts";
+
+/** The exact governed source line for a distribution repository. */
+function sourceBranchOf(repository: string): string {
+  const branch = findDefaultBranch(repository);
+  if (!branch) {
+    throw new CliError(`Repository has no governed branch policy: ${repository}.`, 65);
+  }
+  return branch;
+}
 
 type ToolMetadata = {
   schema_version: "1";
@@ -277,6 +287,7 @@ async function syncUrlRelease(input: UrlSyncInput): Promise<void> {
   const artifactName = `${metadata.release_key}-release`;
   const sourceOutputs = [
     `source_repository=${distributionRepository}`,
+    `source_branch=${sourceBranchOf(distributionRepository)}`,
     `source_sha=${sourceSha}`,
     `artifact_name=${artifactName}`,
   ];
@@ -403,6 +414,7 @@ async function main(): Promise<void> {
     await appendLines(process.env.GITHUB_OUTPUT, [
       "publish=false",
       `source_repository=${distributionRepository}`,
+      `source_branch=${sourceBranchOf(distributionRepository)}`,
       `source_sha=${sourceSha}`,
     ]);
     await appendLines(process.env.GITHUB_STEP_SUMMARY, [
@@ -424,6 +436,7 @@ async function main(): Promise<void> {
     await appendLines(process.env.GITHUB_OUTPUT, [
       "publish=false",
       `source_repository=${distributionRepository}`,
+      `source_branch=${sourceBranchOf(distributionRepository)}`,
       `source_sha=${sourceSha}`,
     ]);
     await appendLines(process.env.GITHUB_STEP_SUMMARY, [
@@ -496,6 +509,7 @@ async function main(): Promise<void> {
     await appendLines(process.env.GITHUB_OUTPUT, [
       "publish=false",
       `source_repository=${distributionRepository}`,
+      `source_branch=${sourceBranchOf(distributionRepository)}`,
       `source_sha=${sourceSha}`,
       `artifact_name=${artifactName}`,
     ]);
@@ -598,6 +612,7 @@ async function main(): Promise<void> {
   await appendLines(process.env.GITHUB_OUTPUT, [
     "publish=true",
     `source_repository=${distributionRepository}`,
+    `source_branch=${sourceBranchOf(distributionRepository)}`,
     `source_sha=${sourceSha}`,
     `artifact_name=${artifactName}`,
   ]);

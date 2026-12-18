@@ -2,13 +2,15 @@ import { hasVerifiedCiEvidence, latestCiStatus, trustedControlRunId } from "./ci
 import { type PrCiScope, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
 import { requireStatusToken } from "./control-token.ts";
 import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import {
+  findDefaultBranch,
+  isDefaultBranch,
+  isGovernedBranch,
+  supportsChannel,
+} from "./branch-publication-policy.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
-import {
-  isGovernedPullDirection,
-  legacyNextGovernanceWake,
-} from "./resolve-pr-facts.ts";
+import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { hasValidStatusAttestation } from "./status-attestation.ts";
 
@@ -24,19 +26,19 @@ export function parseFollowUpRequest(value: unknown): FollowUpRequest {
   if (!isJsonRecord(value)) {
     throw new CliError("Invalid asynchronous CI follow-up request.", 65);
   }
+  const repository = typeof value.repository === "string" ? value.repository : "";
   const targetBranch =
     typeof value.target_branch === "string"
       ? value.target_branch
-      : branchNameForRole("stable");
-  const role = branchRoleOf(targetBranch);
+      : findDefaultBranch(repository) ?? "";
   if (
     ![
       "ci_run_id,head_sha,pr_number,repository",
       "ci_run_id,head_sha,pr_number,repository,target_branch",
     ].includes(Object.keys(value).sort().join(",")) ||
-    (value.target_branch !== undefined &&
-      (typeof value.target_branch !== "string" || role === undefined)) ||
-    (role === "beta" && value.pr_number === 0) ||
+    (value.target_branch !== undefined && typeof value.target_branch !== "string") ||
+    !isGovernedBranch(repository, targetBranch) ||
+    (supportsChannel(repository, targetBranch, "beta") && value.pr_number === 0) ||
     typeof value.repository !== "string" ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repository) ||
     typeof value.head_sha !== "string" ||
@@ -59,9 +61,9 @@ export function matchesFollowUpEvidence(
   runId: number,
   repository: string,
   sha: string,
-  targetBranch: string = branchNameForRole("stable")
+  targetBranch: string = findDefaultBranch(repository) ?? ""
 ): boolean {
-  const context = gateContextsForBranch(loadGateContract(), targetBranch).ci_evidence;
+  const context = gateContextsForBranch(loadGateContract(), repository, targetBranch).ci_evidence;
   const status = latestCiStatus(combined, context);
   return (
     getJsonString(status, "state") === "success" &&
@@ -70,23 +72,37 @@ export function matchesFollowUpEvidence(
   );
 }
 
+// A beta follow-up may only wake an open, public same-repository pull request.
+function isBetaFollowUpTarget(target: unknown, repository: string): boolean {
+  if (!isJsonRecord(target) || target.state !== "open") return false;
+  const base = isJsonRecord(target.base) ? target.base : {};
+  const head = isJsonRecord(target.head) ? target.head : {};
+  return (
+    isJsonRecord(base.repo) &&
+    base.repo.full_name === repository &&
+    base.repo.private === false &&
+    getJsonString(head.repo, "full_name") === repository &&
+    /^[a-f0-9]{40}$/.test(getJsonString(head, "sha"))
+  );
+}
+
 export function isCurrentFollowUpTarget(
   request: FollowUpRequest,
   target: unknown,
-  targetBranch = request.target_branch ?? branchNameForRole("stable")
+  targetBranch = request.target_branch ?? findDefaultBranch(request.repository) ?? ""
 ): boolean {
   if (!isJsonRecord(target)) return false;
-  const role = branchRoleOf(targetBranch);
   if (request.pr_number === 0) {
     return (
-      role === "stable" &&
+      isDefaultBranch(request.repository, targetBranch) &&
       getJsonString(target, "sha") === request.head_sha
     );
   }
   return (
     getJsonString(target, "state") === "open" &&
-    isGovernedPullDirection(target, targetBranch) &&
-    (role !== "beta" || legacyNextGovernanceWake(target, request.repository)) &&
+    isGovernedPullDirection(target, request.repository, targetBranch) &&
+    (!supportsChannel(request.repository, targetBranch, "beta") ||
+      isBetaFollowUpTarget(target, request.repository)) &&
     isJsonRecord(target.head) &&
     getJsonString(target.head, "sha") === request.head_sha
   );
@@ -125,7 +141,7 @@ async function main(): Promise<void> {
     controlToken,
     statusToken
   );
-  const targetBranch = request.target_branch ?? branchNameForRole("stable");
+  const targetBranch = request.target_branch ?? findDefaultBranch(request.repository) ?? "";
   let expectedPrScope: PrCiScope | undefined;
   if (request.pr_number > 0) {
     const pull = await reader.get(`repos/${request.repository}/pulls/${request.pr_number}`);
@@ -183,7 +199,7 @@ async function main(): Promise<void> {
   } else {
     const source = await reader.get(`repos/${request.repository}`);
     const branch = getJsonString(source, "default_branch");
-    if (branch !== branchNameForRole("stable")) {
+    if (branch !== (findDefaultBranch(request.repository) ?? "")) {
       await skipStaleFollowUp(request);
       return;
     }
@@ -204,7 +220,8 @@ async function main(): Promise<void> {
   await appendLines(process.env.GITHUB_OUTPUT, [
     "current=true",
     `target_branch=${targetBranch}`,
-    `target_role=${branchRoleOf(targetBranch) ?? "unmanaged"}`,
+    `target_is_default=${isDefaultBranch(request.repository, targetBranch)}`,
+    `target_now_governed=${isGovernedBranch(request.repository, targetBranch)}`,
   ]);
   console.log(
     `Verified CI follow-up: ${request.repository}@${request.head_sha} run=${request.ci_run_id}`

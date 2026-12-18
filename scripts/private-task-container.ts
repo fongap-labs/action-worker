@@ -4,7 +4,7 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { taskStateBranch } from "./task-state.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 
 const pinnedImage = /^ghcr\.io\/fongap-labs\/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$/;
 const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
@@ -58,8 +58,8 @@ export function privateTaskDockerArguments(settings: PrivateTaskContainerSetting
   )
     reject();
 
-  const targetBranch = settings.targetBranch ?? branchNameForRole("stable");
-  taskStateBranch(targetBranch);
+  const targetBranch = settings.targetBranch ?? findDefaultBranch(settings.repository) ?? "";
+  taskStateBranch(settings.repository, targetBranch);
   const args = [
     "run",
     "--rm",
@@ -212,7 +212,7 @@ async function main(): Promise<void> {
     repository: process.env.TASK_SOURCE_REPOSITORY ?? "",
     project: process.env.PROJECT ?? "",
     bootstrapRef: process.env.BOOTSTRAP_REF ?? "",
-    targetBranch: process.env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable"),
+    targetBranch: process.env.AW_TASK_TARGET_BRANCH || undefined,
     requestId: process.env.REQUEST_ID ?? "",
     userId,
     groupId,

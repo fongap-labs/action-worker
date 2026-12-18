@@ -32,7 +32,8 @@ jobs:
       schema_version: ${{ steps.payload.outputs.schema_version }}
       task_group: ${{ steps.payload.outputs.task_group }}
       target_branch: ${{ steps.payload.outputs.target_branch }}
-      target_role: ${{ steps.payload.outputs.target_role }}
+      target_channels: ${{ steps.payload.outputs.target_channels }}
+      target_is_default: ${{ steps.payload.outputs.target_is_default }}
       agent_domain: ${{ steps.payload.outputs.agent_domain }}
       operation: ${{ steps.payload.outputs.operation }}
       is_private: ${{ steps.visibility.outputs.is_private }}
@@ -148,7 +149,7 @@ jobs:
 
       - name: Gate independent private isolation pilot
         id: private_isolation
-        if: steps.payload.outputs.target_role == 'stable' && vars.AW_PRIVATE_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_PRIVATE_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group
+        if: contains(steps.payload.outputs.target_channels, 'stable') && vars.AW_PRIVATE_ISOLATION_PILOT_ENABLED == 'true' && vars.AW_PRIVATE_ISOLATION_PILOT_GROUP == steps.payload.outputs.task_group
         env:
           AW_PRIVATE_ISOLATION_LOCK_ATTESTED: ${{ vars.AW_PRIVATE_ISOLATION_LOCK_ATTESTED }}
           AW_CONTROL_TOKEN: ${{ steps.task_read_app.outputs.token }}
@@ -230,7 +231,7 @@ jobs:
 
   execute:
     name: Execute task
-    if: "!cancelled() && needs.validate.result == 'success' && needs.validate.outputs.target_role == 'stable' && (needs.task_ops_vars.result == 'success' || needs.task_ops_vars.result == 'skipped') && needs.validate.outputs.isolation_mode != 'true' && needs.validate.outputs.private_isolation_mode != 'true'"
+    if: "!cancelled() && needs.validate.result == 'success' && contains(needs.validate.outputs.target_channels, 'stable') && (needs.task_ops_vars.result == 'success' || needs.task_ops_vars.result == 'skipped') && needs.validate.outputs.isolation_mode != 'true' && needs.validate.outputs.private_isolation_mode != 'true'"
     needs: [validate, task_ops_vars]
     outputs:
       publication_staged: ${{ steps.publication.outputs.staged }}

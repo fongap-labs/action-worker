@@ -8,12 +8,12 @@ import {
   postMergeRemediationStatusPrefix,
 } from "./ci-evidence.ts";
 import { getJsonArray, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
-import { loadGateContract } from "./governance-gate-contract.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { verifiedRepairCiDigest } from "./repair-ledger-ci.ts";
 import type { RepairLedgerDocument } from "./repair-ledger-store.ts";
 import { CliError } from "./runtime-command.ts";
 import { originalStatusDescription } from "./status-attestation.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { defaultBranch, isDefaultBranch } from "./branch-publication-policy.ts";
 
 const SHA = /^[a-f0-9]{40}$/;
 const contract = loadGateContract();
@@ -60,7 +60,7 @@ async function hasVerifiedLocalMainCi(
       getJsonNumber(run, "id") !== runId ||
       getJsonString(run.repository, "full_name") !== controlRepository ||
       getJsonString(run, "path") !== ".github/workflows/intake.yml" ||
-      getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
+      !isDefaultBranch(controlRepository, getJsonString(run, "head_branch")) ||
       getJsonString(run, "head_sha") !== mainSha ||
       getJsonString(run, "status") !== "completed" ||
       getJsonString(run, "conclusion") !== "success" ||
@@ -94,6 +94,7 @@ export async function verifiedRepairPostMergeDigest(
   ) {
     throw new CliError("Repair has no eligible current-head PR CI record.", 75);
   }
+  const branch = defaultBranch(repository);
   const prPath = ["repos", repository, "pulls", String(entry.pr_number)].join("/");
   const getMerged = async () => {
     const pr = await reader.get(prPath);
@@ -105,10 +106,13 @@ export async function verifiedRepairPostMergeDigest(
       pr.merged !== true ||
       !getJsonString(pr, "merged_at") ||
       getJsonString(pr.head, "sha") !== entry.head_sha ||
-      getJsonString(pr.base, "ref") !== branchNameForRole("stable") ||
+      getJsonString(pr.base, "ref") !== branch ||
       !SHA.test(mergeSha)
     ) {
-      throw new CliError("Repair PR must be merged from the recorded HEAD into main.", 75);
+      throw new CliError(
+        "Repair PR must be merged from the recorded HEAD into the default branch.",
+        75
+      );
     }
     return mergeSha;
   };
@@ -118,20 +122,20 @@ export async function verifiedRepairPostMergeDigest(
   const repositoryInfo = await reader.get(["repos", repository].join("/"));
   if (
     getJsonString(repositoryInfo, "full_name").toLowerCase() !== repository.toLowerCase() ||
-    getJsonString(repositoryInfo, "default_branch") !== branchNameForRole("stable")
+    getJsonString(repositoryInfo, "default_branch") !== branch
   ) {
-    throw new CliError("Repair target main branch is untrusted or has changed.", 75);
+    throw new CliError("Repair target default branch is untrusted or has changed.", 75);
   }
-  const branchPath = `repos/${repository}/branches/${branchNameForRole("stable")}`;
+  const branchPath = `repos/${repository}/branches/${branch}`;
   const readBranchHead = async () => {
-    const branch = await reader.get(branchPath);
-    const sha = isJsonRecord(branch) ? getJsonString(branch.commit, "sha") : "";
-    if (!SHA.test(sha)) throw new CliError("Repair target main HEAD is invalid.", 75);
+    const branchValue = await reader.get(branchPath);
+    const sha = isJsonRecord(branchValue) ? getJsonString(branchValue.commit, "sha") : "";
+    if (!SHA.test(sha)) throw new CliError("Repair target branch HEAD is invalid.", 75);
     return sha;
   };
   const mainSha = await readBranchHead();
   if (mainSha !== mergeSha) {
-    throw new CliError("Repair merge commit is no longer the current main HEAD.", 75);
+    throw new CliError("Repair merge commit is no longer the current default-branch HEAD.", 75);
   }
 
   const mainStatuses = await reader.get(
@@ -139,7 +143,7 @@ export async function verifiedRepairPostMergeDigest(
   );
   const ciStatus = latestCiStatus(
     mainStatuses,
-    contract.branch_status_contexts.stable!.ci_evidence
+    gateContextsForBranch(contract, repository, branch).ci_evidence
   );
   let mainCiProof: string | null = null;
   if (ciStatus) {

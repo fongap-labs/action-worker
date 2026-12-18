@@ -24,8 +24,11 @@
       "minimum": 1
     },
     "target_branch": {
-      "description": "Explicit central CI request only; ordinary PR governance remains main-only.",
-      "enum": ["main", "dev"]
+      "description": "Explicit central CI request only; the branch must be governed by its repository record.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9._-]+$"
     },
     "head_sha": {
       "type": "string",

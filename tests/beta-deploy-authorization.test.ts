@@ -15,7 +15,7 @@ import {
 import { buildScopedDeployEnvironment } from "../scripts/run-scoped-deploy.ts";
 import { selectBetaDeployCredentialEnvironment } from "../scripts/select-deploy-credential-environment.ts";
 import { assertExistingCredentialEnvironment } from "../scripts/deploy-credential.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
 const repository = "fongap-labs/delta";
 const target = {
@@ -26,7 +26,9 @@ const target = {
   },
 };
 const policy = { schema_version: 1, targets: { [repository]: target } };
-const betaBranch = branchNameForRole("beta");
+const betaBranch = repositoryBranches(repository).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 
 test("Beta target is explicitly authorized without fallback to production or another product", () => {
   assert.throws(() => resolveBetaDeployTarget(readBetaDeployPolicy(), repository, ""), /disabled/);

@@ -15,7 +15,7 @@ const shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const shaC = "cccccccccccccccccccccccccccccccccccccccc";
 
 test("intake bounds dispatch bursts without reserving deferred heads", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const heads = Array.from({ length: 6 }, (_, index) => String(index + 1).repeat(40));
   const dispatched: number[] = [];
   const reserved: string[] = [];
@@ -41,7 +41,7 @@ test("intake bounds dispatch bursts without reserving deferred heads", async () 
 });
 
 test("intake counts existing governance before reserving new heads", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const control = "fongap-labs/action-worker";
   const heads = Array.from({ length: 6 }, (_, index) => String(index + 1).repeat(40));
   const dispatched: number[] = [];
@@ -74,7 +74,7 @@ test("intake counts existing governance before reserving new heads", async () =>
 });
 
 test("operational merge retries once only for the verified failed merge job", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const control = "fongap-labs/action-worker";
   const gate = { state: "success", run_id: 55, updated_at: "", description: "" };
   const status = (id: number) => ({
@@ -105,7 +105,7 @@ test("operational merge retries once only for the verified failed merge job", as
 });
 
 test("central PR intake redispatches when the PR title no longer matches its successful verdict", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const controlRepository = "fongap-labs/action-worker";
   const priorTitle = "feat(example): add a feature";
   const currentTitle = "fix(example): repair a bug";
@@ -147,7 +147,7 @@ test("central PR intake redispatches when the PR title no longer matches its suc
 });
 
 test("ordinary intake withholds managed branch transfers and status reservations", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const result = await scanOpenPullRequests(
     { [repository]: ["pr"] },
     {
@@ -172,19 +172,19 @@ test("ordinary intake withholds managed branch transfers and status reservations
 test("central PR intake scans every managed repository independent of visibility", async () => {
   const responses = new Map<string, unknown>([
     [
-      "repos/fongap-labs/public-one/pulls?state=open&per_page=100&page=1",
+      "repos/fongap-labs/app-source/pulls?state=open&per_page=100&page=1",
       [{ number: 11, head: { sha: shaA } }],
     ],
     [
-      "repos/fongap-labs/private-one/pulls?state=open&per_page=100&page=1",
+      "repos/fongap-labs/plugins/pulls?state=open&per_page=100&page=1",
       [
         { number: 12, head: { sha: shaB } },
         { number: 13, head: { sha: shaC } },
       ],
     ],
-    [`repos/fongap-labs/public-one/commits/${shaA}/status`, { statuses: [] }],
+    [`repos/fongap-labs/app-source/commits/${shaA}/status`, { statuses: [] }],
     [
-      `repos/fongap-labs/private-one/commits/${shaB}/status`,
+      `repos/fongap-labs/plugins/commits/${shaB}/status`,
       {
         statuses: [
           {
@@ -202,7 +202,7 @@ test("central PR intake scans every managed repository independent of visibility
       },
     ],
     [
-      `repos/fongap-labs/private-one/commits/${shaC}/status`,
+      `repos/fongap-labs/plugins/commits/${shaC}/status`,
       {
         statuses: [
           {
@@ -228,8 +228,8 @@ test("central PR intake scans every managed repository independent of visibility
   const dispatched: Array<{ repository: string; pr: number; sha: string }> = [];
   const result = await scanOpenPullRequests(
     {
-      "fongap-labs/public-one": ["pr"],
-      "fongap-labs/private-one": ["pr"],
+      "fongap-labs/app-source": ["pr"],
+      "fongap-labs/plugins": ["pr"],
     },
     {
       async get(path: string): Promise<unknown> {
@@ -245,7 +245,7 @@ test("central PR intake scans every managed repository independent of visibility
 
   assert.deepEqual(dispatched, [
     {
-      repository: "fongap-labs/public-one",
+      repository: "fongap-labs/app-source",
       pr: 11,
       sha: shaA,
     },
@@ -263,7 +263,7 @@ test("central PR intake scans every managed repository independent of visibility
 });
 
 test("central PR intake re-dispatches incomplete non-pending state", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const sha = shaA;
   const dispatched: number[] = [];
 
@@ -295,7 +295,7 @@ test("central PR intake re-dispatches incomplete non-pending state", async () =>
 });
 
 test("central PR intake ignores business-repository pending statuses", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const dispatched: number[] = [];
 
   const result = await scanOpenPullRequests(
@@ -310,7 +310,7 @@ test("central PR intake ignores business-repository pending statuses", async () 
             {
               context: "PR Governance",
               state: "pending",
-              target_url: "https://github.com/fongap-labs/example/actions/runs/99",
+              target_url: "https://github.com/fongap-labs/ai-gateway/actions/runs/99",
             },
           ],
         };
@@ -328,8 +328,8 @@ test("central PR intake ignores business-repository pending statuses", async () 
 });
 
 test("central PR intake excludes the control repository without hardcoded names", async () => {
-  const controlRepository = "fongap-labs/control";
-  const businessRepository = "fongap-labs/business";
+  const controlRepository = "fongap-labs/delta-suite";
+  const businessRepository = "fongap-labs/app-source";
   const dispatched: string[] = [];
 
   const result = await scanOpenPullRequests(
@@ -339,7 +339,7 @@ test("central PR intake excludes the control repository without hardcoded names"
     },
     {
       async get(path: string): Promise<unknown> {
-        assert.doesNotMatch(path, /fongap-labs\/control/);
+        assert.doesNotMatch(path, /fongap-labs\/delta-suite/);
         if (path.includes("/pulls?")) {
           return [{ number: 3, head: { sha: shaA } }];
         }
@@ -369,7 +369,7 @@ function stalePendingStatuses(runId: number) {
 }
 
 test("central PR intake retries stale pending control-plane runs that ended without a verdict", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const dispatched: number[] = [];
 
   const result = await scanOpenPullRequests(
@@ -400,7 +400,7 @@ test("central PR intake retries stale pending control-plane runs that ended with
 });
 
 test("central PR intake does not re-dispatch a head whose pending run was cancelled", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const dispatched: number[] = [];
 
   const result = await scanOpenPullRequests(
@@ -438,7 +438,7 @@ test("central PR intake does not re-dispatch a head whose pending run was cancel
 test("central PR intake retries a reservation whose intake run was cancelled", async () => {
   // The reservation names the intake run that wrote it. A cancelled intake run never dispatched
   // anything, so its reservation must expire and be retried as before.
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const dispatched: number[] = [];
 
   const result = await scanOpenPullRequests(
@@ -473,7 +473,7 @@ test("central PR intake retries a reservation whose intake run was cancelled", a
 });
 
 test("central PR intake honors a recent queued reservation after the intake run completes", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const dispatched: number[] = [];
   const updatedAt = new Date().toISOString();
 
@@ -514,7 +514,7 @@ test("central PR intake honors a recent queued reservation after the intake run 
 });
 
 test("central PR intake reserves governance before dispatch", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const events: string[] = [];
 
   const result = await scanOpenPullRequests(
@@ -545,7 +545,7 @@ test("central PR intake reserves governance before dispatch", async () => {
 });
 
 test("ordinary stable intake skips the approved-bootstrap probe", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const reads: string[] = [];
 
   const result = await scanOpenPullRequests(
@@ -580,7 +580,7 @@ test("ordinary stable intake skips the approved-bootstrap probe", async () => {
 });
 
 test("central PR intake re-dispatches completed failures from an older control revision", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const controlRepository = "fongap-labs/action-worker";
   const currentControlSha = shaC;
   const runPath = `repos/${controlRepository}/actions/runs/51`;
@@ -637,7 +637,7 @@ test("central PR intake re-dispatches completed failures from an older control r
 });
 
 test("central PR intake keeps a failed verdict from the current control revision processed", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const controlRepository = "fongap-labs/action-worker";
   const currentControlSha = shaC;
   const runPath = `repos/${controlRepository}/actions/runs/52`;
@@ -691,7 +691,7 @@ test("central PR intake keeps a failed verdict from the current control revision
 });
 
 test("central PR intake routes matching source-owned dependency repair before governance", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const baseSha = shaB;
   const repairManifest = {
     schema_version: "1",
@@ -879,7 +879,7 @@ test("completed public main failures still admit one previously undispatched dep
 });
 
 test("central PR intake leaves unauthorized heads blocked without reading PR reviews", async () => {
-  const repository = "fongap-labs/private-one";
+  const repository = "fongap-labs/plugins";
   const rejected = {
     context: "PR Governance",
     state: "failure",
@@ -983,8 +983,8 @@ test("central intake retries a signed CI-green PR only when its same-repository 
 });
 
 test("repository-dispatch intake reads only the authorized wake-up target", async () => {
-  const alpha = "fongap-labs/alpha";
-  const beta = "fongap-labs/beta";
+  const alpha = "fongap-labs/internal-vault";
+  const beta = "fongap-labs/external-vault";
   const fetched: string[] = [];
   const result = await scanOpenPullRequests(
     { [alpha]: ["pr"], [beta]: ["pr"] },

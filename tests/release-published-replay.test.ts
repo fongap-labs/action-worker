@@ -6,16 +6,16 @@ import {
   assertMatchingPublishedRelease,
   type PublishedReleaseReplay,
 } from "../scripts/release-published-replay.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
-import { gateContextsForRole, loadGateContract } from "../scripts/governance-gate-contract.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
+import { gateContextsForBranch, loadGateContract } from "../scripts/governance-gate-contract.ts";
 
 const sha = "a".repeat(40);
 const digest = "b".repeat(64);
 const request: PublishedReleaseReplay = {
-  repository: "fongap-labs/dsh-plugin",
+  repository: "fongap-labs/delta-suite",
   releaseKey: "dsh-delta-suite",
   tag: "v0.1.0-beta.1",
-  sourceRepository: "fongap-labs/dsh-plugin",
+  sourceRepository: "fongap-labs/delta-suite",
   sourceSha: "c".repeat(40),
   artifactRepository: "fongap-labs/action-worker",
   artifactRunId: 123,
@@ -23,7 +23,11 @@ const request: PublishedReleaseReplay = {
   isPrerelease: true,
   assets: [{ name: "dsh-delta-suite.zip", sha256: digest }],
 };
-const stableCiContext = gateContextsForRole(loadGateContract(), "stable").ci_evidence;
+const stableCiContext = gateContextsForBranch(
+  loadGateContract(),
+  request.sourceRepository,
+  defaultBranch(request.sourceRepository)
+).ci_evidence;
 
 function fixture() {
   const checksum = createHash("sha256").update(`${digest}  dsh-delta-suite.zip\n`).digest("hex");
@@ -131,11 +135,18 @@ test("release dispatch serializes each product across repeated artifact runs", a
 
 test("Beta replay requires its own proof and exact source tag", () => {
   const { tagRef, release } = fixture();
+  const betaBranch = repositoryBranches(request.sourceRepository).find(
+    (record) => !record.isDefault && record.channels.includes("beta")
+  )!.branch;
   const beta: PublishedReleaseReplay = {
     ...request,
-    sourceBranch: branchNameForRole("beta"),
+    sourceBranch: betaBranch,
   };
-  const betaContext = gateContextsForRole(loadGateContract(), "beta").ci_evidence;
+  const betaContext = gateContextsForBranch(
+    loadGateContract(),
+    request.sourceRepository,
+    betaBranch
+  ).ci_evidence;
   const ref = { ...tagRef, object: { type: "commit", sha: request.sourceSha } };
   const published = {
     ...release,

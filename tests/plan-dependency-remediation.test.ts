@@ -6,7 +6,7 @@ import { planDependencyRemediation } from "../scripts/plan-dependency-remediatio
 const sha = "a".repeat(40);
 const blob = "b".repeat(40);
 const date = "2026-11-27";
-const repo = "example/project";
+const repo = "fongap-labs/action-worker";
 const policy = parseDependencyPolicy(
   {
     schema_version: 1,
@@ -29,7 +29,7 @@ const policy = parseDependencyPolicy(
       },
     ],
   },
-  "example"
+  "fongap-labs"
 );
 
 function declaration(path: string, key: string, version: string) {

@@ -99,11 +99,17 @@ test("CI failure and prepare failure reopen a red gate only after status publica
 test("only stable governance may refresh or approve the stable merge gate", () => {
   const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
   const steps = workflow(".github/workflows/handle-pr-dispatch.yml").jobs.govern!.steps;
-  assert.match(content, /approved:.*target_role == 'stable'/);
+  // The governed default branch is the stable line; a beta-only branch never
+  // refreshes or publishes the stable merge gate.
+  assert.match(content, /target_is_default: \$\{\{ steps\.payload\.outputs\.target_is_default \}\}/);
   assert.match(
     step(steps, "Refresh behind branch before expensive CI").if ?? "",
-    /target_role == 'stable'/
+    /target_is_default == 'true'/
   );
+  const review = steps.filter((item) => item.name === "Publish PR review");
+  assert.ok(review.length > 0);
+  for (const item of review) assert.match(item.if ?? "", /target_is_default == 'true'/);
+  assert.doesNotMatch(content, /target_role/);
   assert.equal(
     steps.some((item) => item.name === "Verify current dev governance scope"),
     false
@@ -119,7 +125,7 @@ test("retired development merge and audit paths are absent", () => {
     false
   );
   const content = readFileSync(".github/workflows/handle-pr-dispatch.yml", "utf8");
-  assert.match(content, /approved:.*target_role == 'stable'/);
+  assert.match(content, /target_is_default: \$\{\{ steps\.payload\.outputs\.target_is_default \}\}/);
   assert.doesNotMatch(content, /AW_DEV_GOVERNANCE_RECEIPT:/);
   assert.doesNotMatch(content, /dev-merge-(?:admission|execution)\.ts/);
   const intake = readFileSync(".github/workflows/intake.yml", "utf8");

@@ -2,8 +2,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   assertOrdinaryTarget,
-  branchNameForRole,
-  branchRoleOf,
+  defaultBranch,
+  governedBranch,
+  governedBranches,
+  isDefaultBranch,
+  isGovernedBranch,
+  isGovernedBranchName,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
 import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
@@ -36,14 +40,13 @@ export function pullRepositoryId(pull: unknown): number | undefined {
 }
 
 export function isManagedBranchRef(ref: string): boolean {
-  const role = branchRoleOf(ref);
-  return role === "stable";
+  return isGovernedBranchName(ref);
 }
 
 /** The entire namespace is excluded from ordinary CI and merge paths, including malformed names. */
 export function isReservedMergeSourceRef(ref: string): boolean {
   return (
-    branchRoleOf(ref) !== undefined ||
+    isGovernedBranchName(ref) ||
     ref === "aw-transfer" ||
     ref.startsWith("aw-transfer/") ||
     ref === "gh-readonly-queue" ||
@@ -53,9 +56,11 @@ export function isReservedMergeSourceRef(ref: string): boolean {
 
 export function stagedTransferSource(ref: string): string | undefined {
   const [namespace, source, prNumber, attempt, extra] = ref.split("/");
-  const role = branchRoleOf(source ?? "");
+  const isDefaultSource = governedBranches().some(
+    (record) => record.isDefault && record.branch === source
+  );
   return namespace === "aw-transfer" &&
-    role === "stable" &&
+    isDefaultSource &&
     /^[1-9][0-9]*$/.test(prNumber ?? "") &&
     /^[1-9][0-9]*$/.test(attempt ?? "") &&
     extra === undefined
@@ -71,7 +76,7 @@ export function isStagedTransferDirection(pull: unknown, repository: string): bo
   const target = getJsonString(base, "ref");
   return (
     source !== undefined &&
-    isManagedBranchRef(target) &&
+    isGovernedBranch(repository, target) &&
     source !== target &&
     getJsonString(head.repo, "full_name") === repository &&
     getJsonString(base.repo, "full_name") === repository
@@ -101,9 +106,10 @@ export function hasManagedPullHead(pull: unknown): boolean {
 // Its commit statuses are SHA-scoped and must not overwrite protected branch evidence.
 export function isGovernedPullDirection(
   pull: unknown,
-  targetBranch = branchNameForRole("stable")
+  repository: string,
+  targetBranch: string
 ): boolean {
-  if (!isJsonRecord(pull) || branchRoleOf(targetBranch) === undefined) {
+  if (!isJsonRecord(pull) || !isGovernedBranch(repository, targetBranch)) {
     return false;
   }
   const base = isJsonRecord(pull.base) ? pull.base : {};
@@ -113,28 +119,6 @@ export function isGovernedPullDirection(
     getJsonString(base, "ref") === targetBranch &&
     headRef !== "" &&
     !isReservedMergeSourceRef(headRef)
-  );
-}
-
-// Governance only works on open pull requests. The advisory AI review may also run for a pull
-// request that was merged while it waited, so its caller opts in.
-export function legacyNextGovernanceWake(pull: unknown, repository: string): boolean {
-  const betaBranch = branchNameForRole("beta");
-  if (
-    !isJsonRecord(pull) ||
-    pull.state !== "open" ||
-    !isGovernedPullDirection(pull, betaBranch)
-  ) {
-    return false;
-  }
-  const base = isJsonRecord(pull.base) ? pull.base : {};
-  const head = isJsonRecord(pull.head) ? pull.head : {};
-  return (
-    isJsonRecord(base.repo) &&
-    base.repo.full_name === repository &&
-    base.repo.private === false &&
-    getJsonString(head.repo, "full_name") === repository &&
-    /^[a-f0-9]{40}$/.test(getJsonString(head, "sha"))
   );
 }
 
@@ -167,18 +151,18 @@ export async function fetchPullFacts(
   prNumber: string,
   token: string,
   isMergedAllowed = false,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = defaultBranch(repository)
 ): Promise<PullFacts> {
   const policy = readBranchPolicy();
-  const role = branchRoleOf(targetBranch, policy);
-  if (!role) {
+  const record = governedBranch(repository, targetBranch, policy);
+  if (!record) {
     throw new CliError("PR governance target branch is invalid.", 65);
   }
   const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
   if (!isJsonRecord(pull) || !pullAllowsFacts(pull, isMergedAllowed)) {
     throw new CliError("::error::Target PR is not open.", 65);
   }
-  if (!isGovernedPullDirection(pull, targetBranch)) {
+  if (!isGovernedPullDirection(pull, repository, targetBranch)) {
     throw new CliError(
       `::error::PR governance requires an ordinary task branch targeting ${targetBranch}; managed branch heads require a separate authorization path.`,
       65
@@ -187,23 +171,27 @@ export async function fetchPullFacts(
   const base = isJsonRecord(pull.base) ? pull.base : {};
   const head = isJsonRecord(pull.head) ? pull.head : {};
   if (
-    role !== "stable" &&
+    !record.isDefault &&
     (!isJsonRecord(base.repo) ||
       typeof base.repo.private !== "boolean" ||
       getJsonString(head.repo, "full_name") !== repository)
   ) {
     throw new CliError(
-      "Non-main PR governance requires a same-repository PR with known visibility.",
+      "Non-default PR governance requires a same-repository PR with known visibility.",
       75
     );
   }
   const baseSha = resolvePullDiffBaseSha(base, repository);
-  if (role === "beta" && (!isJsonRecord(base.repo) || base.repo.private !== false)) {
-    throw new CliError("Next CI needs a public repo.", 77);
+  if (
+    !record.channels.includes("stable") &&
+    record.channels.includes("beta") &&
+    (!isJsonRecord(base.repo) || base.repo.private !== false)
+  ) {
+    throw new CliError("Beta-only CI needs a public repo.", 77);
   }
   if (pull.state === "open") {
     const callerBootstrap =
-      role === "stable" &&
+      record.isDefault &&
       (await isApprovedPrivateCiCallerBootstrapPull(
         { get: (path) => getGithubJson(path, token) },
         repository,
@@ -258,11 +246,11 @@ async function main(): Promise<void> {
   }
   if (stage === "route-legacy") {
     const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
-    const wakeNext = legacyNextGovernanceWake(pull, repository);
     const head = isJsonRecord(pull) && isJsonRecord(pull.head) ? pull.head : {};
     const base = isJsonRecord(pull) && isJsonRecord(pull.base) ? pull.base : {};
+    // Branch records replaced the legacy next-governance wake-up path.
     await appendLines(process.env.GITHUB_OUTPUT, [
-      `wake_next=${String(wakeNext)}`,
+      "wake_next=false",
       `target_branch=${getJsonString(base, "ref")}`,
       `head_sha=${getJsonString(head, "sha")}`,
       `managed_head=${String(hasManagedPullHead(pull))}`,
@@ -270,9 +258,9 @@ async function main(): Promise<void> {
     return;
   }
   if (stage === "check-target") {
-    const targetBranch = process.env.AW_CI_TARGET_BRANCH ?? branchNameForRole("stable");
+    const targetBranch = process.env.AW_CI_TARGET_BRANCH ?? defaultBranch(repository);
     const callerBootstrap =
-      targetBranch === branchNameForRole("stable") &&
+      isDefaultBranch(repository, targetBranch) &&
       (await isApprovedPrivateCiCallerBootstrapPull(
         { get: (path) => getGithubJson(path, token) },
         repository,
@@ -295,7 +283,7 @@ async function main(): Promise<void> {
         prNumber,
         token,
         process.env.ALLOW_MERGED_PR === "true",
-        process.env.AW_CI_TARGET_BRANCH ?? branchNameForRole("stable")
+        process.env.AW_CI_TARGET_BRANCH ?? defaultBranch(repository)
       )
     );
     return;
@@ -314,7 +302,7 @@ async function main(): Promise<void> {
     body: await readFile(initialBodyPath, "utf8"),
   };
   const actual = await runText("git", ["-C", "target", "rev-parse", "HEAD"]);
-  const targetBranch = process.env.AW_CI_TARGET_BRANCH ?? branchNameForRole("stable");
+  const targetBranch = process.env.AW_CI_TARGET_BRANCH ?? defaultBranch(repository);
   const current = await fetchPullFacts(repository, prNumber, token, false, targetBranch);
   if (actual !== current.headSha) {
     throw new CliError(
@@ -325,7 +313,7 @@ async function main(): Promise<void> {
   if (current.baseSha !== initial.baseSha) {
     throw new CliError("::error::PR base changed after dispatch.", 75);
   }
-  if (branchRoleOf(targetBranch) !== "stable") {
+  if (!isDefaultBranch(repository, targetBranch)) {
     if (
       actual !== initial.headSha ||
       current.headSha !== initial.headSha ||

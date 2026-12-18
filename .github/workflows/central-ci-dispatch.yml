@@ -31,15 +31,10 @@ jobs:
       owner: ${{ steps.api_scope.outputs.owner }}
       repository_name: ${{ steps.api_scope.outputs.repository_name }}
       pr_number: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number }}
-      target_branch: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
-      branch_role: ${{ steps.payload.outputs.target_role || steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || 'stable' }}
-      stable_branch: ${{ steps.branch_policy.outputs.STABLE_BRANCH }}
-      beta_branch: ${{ steps.branch_policy.outputs.BETA_BRANCH }}
+      target_branch: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
+      branch_role: ${{ steps.payload.outputs.target_is_default == 'true' && 'stable' || steps.payload.outputs.target_is_default == 'false' && 'beta' || steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || 'stable' }}
+      default_branch: ${{ steps.branch_policy.outputs.DEFAULT_BRANCH }}
       managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
-      stable_ci_context: ${{ steps.branch_policy.outputs.STABLE_CI_EVIDENCE }}
-      beta_ci_context: ${{ steps.branch_policy.outputs.BETA_CI_EVIDENCE }}
-      stable_merge_context: ${{ steps.branch_policy.outputs.STABLE_MERGE_GATE }}
-      beta_merge_context: ${{ steps.branch_policy.outputs.BETA_MERGE_GATE }}
       pr_title: ${{ steps.facts.outputs.title }}
       base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
       diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
@@ -112,10 +107,13 @@ jobs:
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
 
-      - name: Resolve managed branch roles
+      - name: Resolve governed branches
         id: branch_policy
+        env:
+          TARGET_REPOSITORY: ${{ github.event.client_payload.repository }}
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy "$GITHUB_WORKSPACE/policies"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy \
+            --repository "$TARGET_REPOSITORY" "$GITHUB_WORKSPACE/policies"
 
       - name: Validate PR request
         id: payload
@@ -237,12 +235,12 @@ jobs:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
           EVENT_ACTION: ${{ github.event.action }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number || '0' }}
-          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.STABLE_BRANCH }}
+          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" native-ci-enrollment "$REPOSITORY" "$IS_PRIVATE" "$EVENT_ACTION" "$PR_NUMBER" "$TARGET_BRANCH"
 
       - name: Require public Beta CI
-        if: steps.payload.outputs.target_role == 'beta' || steps.ref_facts.outputs.branch_role == 'beta'
+        if: steps.payload.outputs.target_is_default == 'false' || steps.ref_facts.outputs.branch_role == 'beta'
         env:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
         run: test "$IS_PRIVATE" = "false"
@@ -944,12 +942,12 @@ jobs:
           permission-statuses: read
 
       - name: Fetch trusted engine
-        if: always() && (needs.prepare.outputs.target_branch == needs.prepare.outputs.stable_branch || needs.prepare.outputs.merge_group_ref != '' || needs.prepare.outputs.pr_number != '0')
+        if: always() && (needs.prepare.outputs.target_branch == needs.prepare.outputs.default_branch || needs.prepare.outputs.merge_group_ref != '' || needs.prepare.outputs.pr_number != '0')
         uses: ./.github/actions/fetch-engine
 
       - name: Classify failed CI evidence
         if: >-
-          always() && needs.prepare.outputs.target_branch == needs.prepare.outputs.stable_branch &&
+          always() && needs.prepare.outputs.target_branch == needs.prepare.outputs.default_branch &&
           needs.prepare.outputs.merge_group_ref == '' &&
           (needs.linux.result == 'failure' || needs.security.result == 'failure' ||
           needs.windows.result == 'failure')
@@ -1308,7 +1306,7 @@ jobs:
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
           TARGET_BRANCH_ROLE: ${{ needs.prepare.outputs.branch_role }}
-          STABLE_BRANCH: ${{ needs.prepare.outputs.stable_branch }}
+          DEFAULT_BRANCH: ${{ needs.prepare.outputs.default_branch }}
           MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
           MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1332,7 +1330,7 @@ jobs:
           elif [ "$PR_NUMBER" = "0" ]; then
             [ "$TARGET_BRANCH_ROLE" = "stable" ] || exit 0
             default_branch="$(gh api "repos/$REPOSITORY" --jq '.default_branch')"
-            [ "$default_branch" = "$STABLE_BRANCH" ] || exit 0
+            [ "$default_branch" = "$DEFAULT_BRANCH" ] || exit 0
             encoded_branch="$(jq -rn --arg branch "$default_branch" '$branch | @uri')"
             current_head="$(gh api "repos/$REPOSITORY/commits/$encoded_branch" --jq '.sha')"
           elif [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then

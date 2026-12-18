@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::github::GithubRead;
 use crate::policy::{
-    assert_branch_release_version, assert_stable_publication_branch, branch_names,
+    assert_default_publication_branch, assert_release_version, parse_branch_policy,
     validate_repository_capability, PolicyError, PolicyResult,
 };
 use crate::release::{
@@ -50,19 +50,12 @@ pub fn resolve_manual_release_build(
     }
     let is_private = source_repository_visibility(&repo)?;
     let default_branch = repo.get("default_branch").and_then(Value::as_str).unwrap_or("");
-    assert_stable_publication_branch(branch_policy, default_branch)?;
-    let names = branch_names(branch_policy)?;
-    let source_role = names.role_of(source_branch);
-    if source_role.is_none() {
-        return Err(PolicyError::new("Invalid release source branch.", 64));
-    }
-    if source_role != Some("stable") && source_role != Some("beta") {
-        return Err(PolicyError::new(
-            "Release builds must use the stable or beta branch.",
-            65,
-        ));
-    }
-    let is_beta_source = source_role == Some("beta");
+    assert_default_publication_branch(branch_policy, repository, default_branch)?;
+    let parsed = parse_branch_policy(branch_policy)?;
+    let record = parsed
+        .get(repository, source_branch)
+        .ok_or_else(|| PolicyError::new("Invalid release source branch.", 64))?;
+    let is_beta_source = requested_version_raw.contains("-beta.") || record.is_beta_only();
     if is_beta_source
         && (repo.get("private").and_then(Value::as_bool).is_none()
             || requested_version_raw.trim().is_empty())
@@ -76,7 +69,13 @@ pub fn resolve_manual_release_build(
         return Err(PolicyError::new("An explicit release version with a v prefix is required.", 64));
     }
     let requested_version = normalize_release_version(requested_version_raw)?;
-    assert_branch_release_version(branch_policy, source_branch, &requested_version, requested_version.contains("-beta."))?;
+    assert_release_version(
+        branch_policy,
+        repository,
+        source_branch,
+        &requested_version,
+        requested_version.contains("-beta."),
+    )?;
     crate::policy::assert_release_route_version(branch_policy, repository, source_branch, &requested_version)?;
     let commit = reader
         .get(&format!("repos/{repository}/commits/{source_branch}"))
@@ -93,9 +92,7 @@ pub fn resolve_manual_release_build(
         "source_sha": source_sha,
         "requested_version": requested_version
     });
-    if is_beta_source {
-        request["source_branch"] = json!(source_branch);
-    }
+    request["source_branch"] = json!(source_branch);
     if !product.is_empty() {
         request["product"] = json!(product);
     }
@@ -123,22 +120,22 @@ pub fn resolve_ingress(
             PolicyError::new("Release build dispatch payload must be valid JSON.", 64)
         })?;
         let request = parse_release_build_request(&payload, branch_policy)?;
-        let names = branch_names(branch_policy)?;
-        assert_stable_publication_branch(branch_policy, names.stable())?;
-        assert_branch_release_version(
-            branch_policy,
-            names.stable(),
-            &request.requested_version,
-            request.requested_version.contains("-beta."),
-        )?;
+        let source_repository = request.source_repository.clone();
         let repository = reader
-            .get(&format!("repos/{}", request.source_repository))
+            .get(&format!("repos/{source_repository}"))
             .map_err(|error| PolicyError::new(error.message, 65))?;
         let default_branch = repository
             .get("default_branch")
             .and_then(Value::as_str)
             .unwrap_or("");
-        assert_stable_publication_branch(branch_policy, default_branch)?;
+        assert_default_publication_branch(branch_policy, &source_repository, default_branch)?;
+        assert_release_version(
+            branch_policy,
+            &source_repository,
+            &request.branch,
+            &request.requested_version,
+            request.requested_version.contains("-beta."),
+        )?;
         return Ok(IngressResult {
             request,
             request_json: payload,
@@ -146,13 +143,15 @@ pub fn resolve_ingress(
         });
     }
     if event_name == "workflow_dispatch" {
-        let names = branch_names(branch_policy)?;
+        let parsed = parse_branch_policy(branch_policy)?;
+        let repository = std::env::var("RELEASE_SOURCE_REPOSITORY").unwrap_or_default();
         let branch = std::env::var("RELEASE_SOURCE_BRANCH")
             .ok()
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| names.stable().to_string());
+            .or_else(|| parsed.default_branch(&repository).map(str::to_string))
+            .unwrap_or_default();
         return resolve_manual_release_build(
-            &std::env::var("RELEASE_SOURCE_REPOSITORY").unwrap_or_default(),
+            &repository,
             &std::env::var("RELEASE_REQUESTED_VERSION").unwrap_or_default(),
             policy,
             reader,
@@ -189,7 +188,19 @@ mod tests {
     }
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/example": {
+                    "release_key": "example",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect next", "template": "protected"}}
+                    }
+                }
+            }
+        })
     }
 
     #[test]

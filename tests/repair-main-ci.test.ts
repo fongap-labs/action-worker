@@ -9,7 +9,7 @@ import {
 import { verifiedRepairPostMergeDigest } from "../scripts/repair-main-ci.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
-const repository = "fongap-labs/target";
+const repository = "fongap-labs/ai-gateway";
 const controlRepository = "fongap-labs/action-worker";
 const now = "2026-11-21T11:00:00Z";
 const head = "d".repeat(40);

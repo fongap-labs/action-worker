@@ -25,7 +25,7 @@ jobs:
       head_sha: ${{ steps.closed.outputs.head_sha }}
       merged: ${{ steps.closed.outputs.merged }}
       target_branch: ${{ steps.closed.outputs.target_branch }}
-      target_role: ${{ steps.branch_role.outputs.TARGET_ROLE }}
+      target_governed: ${{ steps.branch_record.outputs.TARGET_BRANCH != '' }}
 
     steps:
       - name: Checkout control plane
@@ -96,12 +96,15 @@ jobs:
             echo "target_branch=$target_branch"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Resolve target branch role
-        id: branch_role
+      - name: Resolve target branch record
+        id: branch_record
+        continue-on-error: true
         env:
+          TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
           TARGET_BRANCH: ${{ steps.closed.outputs.target_branch }}
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$TARGET_BRANCH" "$GITHUB_WORKSPACE/policies"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy \
+            --repository "$TARGET_REPOSITORY" --branch "$TARGET_BRANCH" "$GITHUB_WORKSPACE/policies"
 
   # A merged pull request keeps its governance run: the Main Write Guard proves the main write
   # from the PR Governance status on the merged head, so cancelling the run on merge left that
@@ -142,7 +145,7 @@ jobs:
   central-ci:
     name: Cancel Central CI
     needs: validate
-    if: needs.validate.outputs.merged != 'true' && needs.validate.outputs.target_role != 'unmanaged'
+    if: needs.validate.outputs.merged != 'true' && needs.validate.outputs.target_governed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     concurrency:

@@ -2,9 +2,8 @@ import {
   assertCurrentMergeCiScope,
   assertReadyForAutomaticMerge,
 } from "./auto-merge-pr.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
 import { defaultControlRepository, type JsonReader } from "./ci-evidence.ts";
-import { nextGovernanceReceipt, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
+import { readCurrentPrCiScope } from "./ci-scope-receipt.ts";
 import { getJsonString, GithubReader, isJsonRecord } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import {
@@ -119,7 +118,7 @@ export async function publishMergeGroupGate(
     options.targetBranch
   );
   const contract = loadGateContract();
-  const contexts = gateContextsForBranch(contract, options.targetBranch);
+  const contexts = gateContextsForBranch(contract, repository, options.targetBranch);
   let description = "";
   let targetUrl = "";
   // Fast reusable path: the queued tree is identical to the already-verified PR snapshot.
@@ -194,14 +193,7 @@ export async function publishMergeGroupGate(
       throw new CliError("Merge group pull request title is unavailable.", 75);
     }
     const fingerprint = prTitleFingerprint(title);
-    if (branchRoleOf(options.targetBranch) === "beta") {
-      if (!scope) {
-        throw new CliError("Merge group beta gate requires the current PR CI scope.", 75);
-      }
-      description = nextGovernanceReceipt(scope, fingerprint);
-    } else {
-      description = `title-sha256=${fingerprint} `;
-    }
+    description = `title-sha256=${fingerprint} `;
     targetUrl = live.targetUrl;
   }
   const groupStatuses = await reader.get(`repos/${repository}/commits/${options.headSha}/status`);

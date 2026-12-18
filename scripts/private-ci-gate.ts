@@ -9,7 +9,11 @@ import {
   PrivateCiPendingError,
   waitForPrivateCiEvidence,
 } from "./private-ci-wait.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import {
+  findDefaultBranch,
+  isDefaultBranch,
+  isGovernedBranch,
+} from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -30,10 +34,10 @@ export function parseNativePrivateCiArgs(args: readonly string[]): NativePrivate
     mergeSha = "",
     rawShards = "",
     windows = "",
-    targetBranch = branchNameForRole("stable"),
+    targetBranch = findDefaultBranch(repository) ?? "",
   ] = args;
   if (
-    !branchRoleOf(targetBranch) ||
+    !isGovernedBranch(repository, targetBranch) ||
     !repoPattern.test(repository) ||
     !/^[1-9][0-9]*$/.test(pr) ||
     !Number.isSafeInteger(Number(pr)) ||
@@ -67,7 +71,7 @@ export function parseNativePrivateCiArgs(args: readonly string[]): NativePrivate
     mergeSha,
     linuxShards: decoded as string[],
     hasWindows: windows === "true",
-    ...(branchRoleOf(targetBranch) === "stable" ? {} : { targetBranch }),
+    ...(isDefaultBranch(repository, targetBranch) ? {} : { targetBranch }),
   };
 }
 

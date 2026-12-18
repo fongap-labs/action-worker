@@ -2,11 +2,11 @@
 //!
 //! Enrollment is an explicit allowlist decision: a repository is admitted only
 //! when the central policy names it, the event is the expected dispatch type,
-//! and the branch role permits private execution.
+//! and the governed branch record permits private execution.
 
 use serde_json::Value;
 
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 
 pub const PRIVATE_REF_WORKFLOW: &str = ".github/workflows/private-ref-ci.yml";
 
@@ -55,9 +55,10 @@ pub fn resolve_native_ci_pilot(
     target_branch: &str,
     branch_policy: &Value,
 ) -> PolicyResult<bool> {
-    let names = branch_names(branch_policy)?;
-    let role = names.role_of(target_branch);
-    if (role == Some("beta") && private_flag != "false")
+    let policy = parse_branch_policy(branch_policy)?;
+    let record = policy.get(repository, target_branch);
+    let is_beta_only = record.is_some_and(|record| record.is_beta_only());
+    if (is_beta_only && private_flag != "false")
         || !is_repository(repository)
         || !matches!(private_flag, "true" | "false")
         || !is_digits(pr_number, true)
@@ -84,8 +85,8 @@ pub fn resolve_native_ci_pilot(
             ));
         }
     }
-    Ok(role.is_some()
-        && role != Some("beta")
+    Ok(record.is_some()
+        && !is_beta_only
         && private_flag == "true"
         && event_action == "run-central-ci"
         && is_digits(pr_number, false)
@@ -151,7 +152,18 @@ mod tests {
     use serde_json::json;
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/private-fixture": {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Private main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Private next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
     }
 
     #[test]

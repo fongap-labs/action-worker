@@ -11,7 +11,7 @@ import {
 } from "./github-api.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import { CliError, handleError, isMain, parseJson, runText } from "./runtime-command.ts";
 
 type Decision = {
@@ -102,7 +102,7 @@ export function mergedManagedReceipt(
       getJsonString(base.repo, "full_name") !== repository ||
       getJsonString(head, "ref") !== branch ||
       getJsonString(head, "sha") !== headSha ||
-      getJsonString(base, "ref") !== branchNameForRole("stable") ||
+      getJsonString(base, "ref") !== (findDefaultBranch(repository) ?? "") ||
       !getJsonString(item, "merged_at")
     ) {
       continue;
@@ -121,8 +121,9 @@ async function hasMergedManagedReceipt(
 ): Promise<boolean> {
   const owner = repository.split("/")[0];
   const head = encodeURIComponent(`${owner}:${branch}`);
+  const managedBranch = findDefaultBranch(repository) ?? "";
   const pulls = await reader.get(
-    `repos/${repository}/pulls?state=closed&base=${encodeURIComponent(branchNameForRole("stable"))}&head=${head}&per_page=100`
+    `repos/${repository}/pulls?state=closed&base=${encodeURIComponent(managedBranch)}&head=${head}&per_page=100`
   );
   const mergeSha = mergedManagedReceipt(pulls, repository, branch, headSha);
   if (!mergeSha) return false;
@@ -133,7 +134,7 @@ async function hasMergedManagedReceipt(
       "merge-base",
       "--is-ancestor",
       mergeSha,
-      `refs/heads/${branchNameForRole("stable")}`,
+      `refs/heads/${managedBranch}`,
     ]);
     return true;
   } catch {
@@ -250,8 +251,9 @@ async function main(): Promise<void> {
 
       const branches = getJsonArray(await reader.get(`repos/${repository}/branches?per_page=100`));
       const openRefs = await openPullRefs(reader, repository);
+      const managedBranch = findDefaultBranch(repository) ?? "";
       const hasStableBranch = branches.some(
-        (item) => isJsonRecord(item) && getJsonString(item, "name") === branchNameForRole("stable")
+        (item) => isJsonRecord(item) && getJsonString(item, "name") === managedBranch
       );
       const candidates = branches
         .filter(isJsonRecord)

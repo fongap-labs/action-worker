@@ -279,7 +279,7 @@ test("sealed ledger round-trips per shard and rejects cross-boundary envelopes",
     CliError
   );
   assert.throws(() => openStateLedger(key, namespace, "repo-other", sealed), /different shard|envelope/);
-  const otherNamespace = sealStateLedger(key, "fongap-labs/other", shard, document);
+  const otherNamespace = sealStateLedger(key, "fongap-labs/ai-gateway", shard, document);
   assert.throws(() => openStateLedger(key, namespace, shard, otherNamespace), CliError);
   const envelope = JSON.parse(sealed) as { sealed: string; shard: string; schema_version: string };
   const tampered = Buffer.from(envelope.sealed, "base64");

@@ -11,7 +11,7 @@ use crate::failure_budget::{
     has_unresolved_ci_evidence_failure, CiFailureRetryDecision,
 };
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
 const INTAKE_QUEUED_DESCRIPTION: &str = "Central CI queued by central intake";
@@ -93,7 +93,10 @@ pub fn is_trusted_intake_ci_handoff(
         reader,
         &format!("repos/{control_repository}/actions/runs/{run_id}"),
     )?;
-    let stable = branch_names(branch_policy)?.stable().to_string();
+    let control_default = parse_branch_policy(branch_policy)?
+        .default_branch(control_repository)
+        .unwrap_or_default()
+        .to_string();
     if !run.is_object()
         || run
             .get("repository")
@@ -101,7 +104,7 @@ pub fn is_trusted_intake_ci_handoff(
             .and_then(Value::as_str)
             != Some(control_repository)
         || text(&run, "path") != ".github/workflows/intake.yml"
-        || text(&run, "head_branch") != stable
+        || text(&run, "head_branch") != control_default
         || text(&run, "head_sha") != control_head_sha
         || text(&run, "status") != "completed"
         || text(&run, "conclusion") != "success"
@@ -147,7 +150,10 @@ pub fn wait_for_signed_intake_completion(
     ) else {
         return Ok(false);
     };
-    let stable = branch_names(branch_policy)?.stable().to_string();
+    let control_default = parse_branch_policy(branch_policy)?
+        .default_branch(control_repository)
+        .unwrap_or_default()
+        .to_string();
     for check in 0..max_checks {
         let run = read(
             reader,
@@ -160,7 +166,7 @@ pub fn wait_for_signed_intake_completion(
                 .and_then(Value::as_str)
                 != Some(control_repository)
             || text(&run, "path") != ".github/workflows/intake.yml"
-            || text(&run, "head_branch") != stable
+            || text(&run, "head_branch") != control_default
             || text(&run, "head_sha") != control_head_sha
         {
             return Ok(false);
@@ -191,6 +197,14 @@ pub fn should_run_main_ref_ci(
     branch_policy: &Value,
     authority: &StatusAuthority,
 ) -> PolicyResult<bool> {
+    let target_branch = parse_branch_policy(branch_policy)?
+        .default_branch(target_repository)
+        .unwrap_or("")
+        .to_string();
+    let ci_context = contract
+        .context(target_repository, &target_branch, "ci_evidence")
+        .unwrap_or("")
+        .to_string();
     let workflow_paths = contract
         .trusted_workflows
         .get("ci_evidence")
@@ -236,7 +250,7 @@ pub fn should_run_main_ref_ci(
             target_repository,
             target_sha,
             now_ms,
-            "CI Evidence",
+            &ci_context,
             branch_policy,
             authority,
         )?
@@ -250,7 +264,7 @@ pub fn should_run_main_ref_ci(
         target_repository,
         target_sha,
         control_head_sha,
-        "CI Evidence",
+        &ci_context,
         branch_policy,
         authority,
     )? {
@@ -263,13 +277,13 @@ pub fn should_run_main_ref_ci(
         target_repository,
         target_sha,
         control_head_sha,
-        "CI Evidence",
+        &ci_context,
         branch_policy,
         authority,
     )? {
         return Ok(true);
     }
-    let latest = latest_ci_status(response, "CI Evidence").unwrap_or(Value::Null);
+    let latest = latest_ci_status(response, &ci_context).unwrap_or(Value::Null);
     let state = text(&latest, "state");
     if (state == "failure" || state == "error")
         && authority.validate(
@@ -277,7 +291,7 @@ pub fn should_run_main_ref_ci(
             &crate::status::Subject {
                 repository: target_repository.to_string(),
                 sha: target_sha.to_string(),
-                context: "CI Evidence".to_string(),
+                context: ci_context.clone(),
             },
             None,
         )
@@ -357,24 +371,8 @@ mod tests {
                 }))
             }
         }
-        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
-        let mut contexts = std::collections::BTreeMap::new();
-        for role in ["stable", "development", "beta"] {
-            contexts.insert(
-                role.to_string(),
-                [
-                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
-                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
-                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            );
-        }
-        let contract = GateContract {
-            contexts,
-            trusted_workflows: std::collections::BTreeMap::new(),
-        };
+        let policy = fixture_policy();
+        let contract = fixture_contract();
         assert!(!should_run_main_ref_ci(
             &response,
             &ActiveReader,
@@ -454,27 +452,8 @@ mod tests {
                 }))
             }
         }
-        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
-        let mut contexts = std::collections::BTreeMap::new();
-        for role in ["stable", "development", "beta"] {
-            contexts.insert(
-                role.to_string(),
-                [
-                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
-                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
-                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            );
-        }
-        let contract = GateContract {
-            contexts,
-            trusted_workflows: std::collections::BTreeMap::from([(
-                "ci_evidence".to_string(),
-                vec![".github/workflows/central-ci-dispatch.yml".to_string()],
-            )]),
-        };
+        let policy = fixture_policy();
+        let contract = fixture_contract();
         let decide = |path: &'static str| {
             should_run_main_ref_ci(
                 &response,
@@ -541,22 +520,46 @@ mod tests {
         })
     }
 
-    fn fixture_contract() -> GateContract {
+    fn fixture_contexts() -> std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    > {
         let mut contexts = std::collections::BTreeMap::new();
-        for role in ["stable", "development", "beta"] {
-            contexts.insert(
-                role.to_string(),
-                [
-                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
-                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
-                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            );
+        for repository in [
+            "fongap-labs/action-worker",
+            "fongap-labs/delta",
+            "fongap-labs/example",
+        ] {
+            let mut branches = std::collections::BTreeMap::new();
+            for (branch, ci, pull, merge) in [
+                ("main", "CI Evidence", "PR Governance", "validate-merge"),
+                (
+                    "next",
+                    "Next CI Evidence",
+                    "Next PR Governance",
+                    "validate-merge-next",
+                ),
+            ] {
+                branches.insert(
+                    branch.to_string(),
+                    [
+                        ("ci_evidence", ci),
+                        ("pr_governance", pull),
+                        ("merge_validation", merge),
+                    ]
+                    .into_iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+                );
+            }
+            contexts.insert(repository.to_string(), branches);
         }
+        contexts
+    }
+
+    fn fixture_contract() -> GateContract {
         GateContract {
-            contexts,
+            contexts: fixture_contexts(),
             trusted_workflows: std::collections::BTreeMap::from([(
                 "ci_evidence".to_string(),
                 vec![".github/workflows/central-ci-dispatch.yml".to_string()],
@@ -565,7 +568,35 @@ mod tests {
     }
 
     fn fixture_policy() -> Value {
-        serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        serde_json::json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/action-worker": {
+                    "release_key": "action-worker",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect Stable Branch", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect Beta Branch", "template": "protected-branch"}}
+                    }
+                },
+                "fongap-labs/delta": {
+                    "release_key": "delta",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "delta", "channels": ["stable", "beta"], "ruleset": {"name": "Protect main Branch", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "release_id": "delta-next", "channels": ["beta"], "ruleset": {"name": "Protect next Branch", "template": "protected-branch"}}
+                    }
+                },
+                "fongap-labs/example": {
+                    "release_key": "example",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect Stable Branch", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect Beta Branch", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
     }
 
     struct Fixed(Value);
@@ -675,7 +706,7 @@ mod tests {
 
     #[test]
     fn absent_evidence_does_not_suppress_a_real_ci_run() {
-        let policy = serde_json::json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let policy = fixture_policy();
         let authority = crate::status::StatusAuthority::new(
             crate::status::Migration::from_policy(&serde_json::json!({
                 "schema_version": 1,
@@ -694,21 +725,8 @@ mod tests {
                 })
             }
         }
-        let mut contexts = std::collections::BTreeMap::new();
-        for role in ["stable", "development", "beta"] {
-            contexts.insert(
-                role.to_string(),
-                [
-                    ("ci_evidence".to_string(), match role { "stable" => "CI Evidence", "development" => "Dev CI Evidence", _ => "Next CI Evidence" }.to_string()),
-                    ("pr_governance".to_string(), match role { "stable" => "PR Governance", "development" => "Dev PR Governance", _ => "Next PR Governance" }.to_string()),
-                    ("merge_validation".to_string(), match role { "stable" => "validate-merge", "development" => "validate-merge-dev", _ => "validate-merge-next" }.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            );
-        }
         let contract = GateContract {
-            contexts,
+            contexts: fixture_contexts(),
             trusted_workflows: std::collections::BTreeMap::new(),
         };
         assert!(should_run_main_ref_ci(

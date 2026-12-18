@@ -5,15 +5,21 @@ import { hasVerifiedCiEvidence } from "../scripts/ci-evidence.ts";
 import { mergeGroupCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { resolveCiSuccessDescription } from "../scripts/write-commit-status.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import {
+  defaultBranch,
+  repositoryBranches,
+  supportsChannel,
+} from "../scripts/branch-publication-policy.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const repository = "fongap-labs/plugins";
 const baseSha = "a".repeat(40);
 const headSha = "b".repeat(40);
 const prHeadSha = "c".repeat(40);
-const betaBranch = branchNameForRole("beta");
-const stableBranch = branchNameForRole("stable");
+const stableBranch = defaultBranch(repository);
+const betaBranch = repositoryBranches(repository).find((record) =>
+  supportsChannel(repository, record.branch, "beta")
+)!.branch;
 const headRef = `refs/heads/gh-readonly-queue/${betaBranch}/pr-638-${prHeadSha}`;
 test("merge gate on a queue commit carries the same queue scope as its CI Evidence", () => {
   const env = {
@@ -55,7 +61,7 @@ test("merge gate on a queue commit carries the same queue scope as its CI Eviden
 });
 
 test("queue-scoped CI Evidence never verifies as branch or PR CI evidence", async () => {
-  const targetRepository = "fongap/example";
+  const targetRepository = "fongap-labs/plugins";
   const targetSha = "a".repeat(40);
   const run = {
     id: 42,

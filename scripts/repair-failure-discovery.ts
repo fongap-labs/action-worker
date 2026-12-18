@@ -1,4 +1,4 @@
-import { isStableWorkflowRef } from "./branch-publication-policy.ts";
+import { isDefaultWorkflowRef } from "./branch-publication-policy.ts";
 import { appendFileSync } from "node:fs";
 import type { JsonReader } from "./ci-evidence.ts";
 import {
@@ -299,11 +299,14 @@ async function main(): Promise<void> {
   const token = process.env.AW_INVENTORY_TOKEN ?? "";
   if (
     control !== "fongap-labs/action-worker" ||
-    !isStableWorkflowRef() ||
+    !isDefaultWorkflowRef() ||
     process.env.GITHUB_EVENT_NAME !== "schedule" ||
     !token
   ) {
-    throw new CliError("Repair discovery requires trusted main and an App inventory token.", 77);
+    throw new CliError(
+      "Repair discovery requires the trusted default branch and an App inventory token.",
+      77
+    );
   }
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token, {
     attemptLimit: 2,

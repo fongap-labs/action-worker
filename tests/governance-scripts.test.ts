@@ -7,7 +7,7 @@ import {
   rulesetsForRepository,
   settingsPayload,
 } from "../scripts/apply-repository-settings.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { variableEntries } from "../scripts/export-repository-variables.ts";
 import type { GithubReader } from "../scripts/github-api.ts";
 import {
@@ -28,17 +28,17 @@ const sha = "0123456789abcdef0123456789abcdef01234567";
 
 test("PR task and repository policy remain fail closed", () => {
   const policy = {
-    "fongap/example": ["pr", "task"],
+    "fongap-labs/plugins": ["pr", "task"],
     "other/repository": ["pr"],
   };
-  validateRepositoryCapability("fongap/example", policy, "pr");
-  validateRepositoryCapability("fongap/example", policy, "task");
+  validateRepositoryCapability("fongap-labs/plugins", policy, "pr");
+  validateRepositoryCapability("fongap-labs/plugins", policy, "task");
   assert.throws(() => validateRepositoryCapability("fongap/blocked", policy, "pr"));
   assert.throws(() => validateRepositoryCapability("other/repository", policy, "task"));
   assert.throws(() =>
-    validateRepositoryCapability("fongap/example", { "fongap/example": ["pr", "pr"] }, "pr")
+    validateRepositoryCapability("fongap-labs/plugins", { "fongap-labs/plugins": ["pr", "pr"] }, "pr")
   );
-  assert.deepEqual(repositoriesForCapability(policy, "task"), ["fongap/example"]);
+  assert.deepEqual(repositoriesForCapability(policy, "task"), ["fongap-labs/plugins"]);
   // Invalid input and denied capabilities never list managed repository names.
   assert.throws(
     () => validateRepositoryCapability("example", policy, "task"),
@@ -52,8 +52,8 @@ test("PR task and repository policy remain fail closed", () => {
     () => validateRepositoryCapability("other/repository", policy, "task"),
     /Repository is not allowed for task\./
   );
-  assert.equal(hasRepositoryCapability("fongap/example", policy, "task"), true);
-  assert.equal(hasRepositoryCapability("fongap/example", policy, "deploy"), false);
+  assert.equal(hasRepositoryCapability("fongap-labs/plugins", policy, "task"), true);
+  assert.equal(hasRepositoryCapability("fongap-labs/plugins", policy, "deploy"), false);
   assert.equal(hasRepositoryCapability("fongap/unknown", policy, "pr"), false);
 });
 
@@ -73,34 +73,47 @@ test("repository settings omit schema metadata", () => {
 });
 
 test("repository ruleset policy is exact and rejects duplicate managed names", () => {
-  const rulesets = rulesetPayloads({
-    schema_version: 1,
-    rulesets: [
-      {
-        name: "Protect Stable Branch",
-        target: "branch",
-        enforcement: "active",
-        bypass_actors: [],
-        conditions: {
-          ref_name: { include: [`refs/heads/${branchNameForRole("stable")}`], exclude: [] },
+  const repository = "fongap-labs/action-worker";
+  const rulesets = rulesetPayloads(
+    {
+      schema_version: 2,
+      branch_ruleset_templates: {},
+      repositories: {},
+      rulesets: [
+        {
+          name: "Protect Stable Branch",
+          target: "branch",
+          enforcement: "active",
+          bypass_actors: [],
+          conditions: {
+            ref_name: { include: [`refs/heads/${defaultBranch(repository)}`], exclude: [] },
+          },
+          rules: [{ type: "deletion" }],
         },
-        rules: [{ type: "deletion" }],
-      },
-    ],
-  });
+      ],
+    },
+    repository
+  );
   assert.equal(rulesets.length, 1);
   assert.equal(rulesets[0]?.name, "Protect Stable Branch");
   assert.throws(() =>
-    rulesetPayloads({
-      schema_version: 1,
-      rulesets: [rulesets[0], rulesets[0]],
-    })
+    rulesetPayloads(
+      {
+        schema_version: 2,
+        branch_ruleset_templates: {},
+        repositories: {},
+        rulesets: [rulesets[0], rulesets[0]],
+      },
+      repository
+    )
   );
 });
 
 test("main branch ruleset requires fongap-bot to publish the merge gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
-  const main = rulesetPayloads(value).find((ruleset) => ruleset.name === "Protect Stable Branch");
+  const main = rulesetPayloads(value, "fongap-labs/action-worker").find(
+    (ruleset) => ruleset.name === "Protect Stable Branch"
+  );
   assert.ok(main, "main branch must have a centrally managed ruleset");
   assert.equal(main.enforcement, "active");
   assert.deepEqual(main.bypass_actors, []);
@@ -121,8 +134,11 @@ test("main branch ruleset requires fongap-bot to publish the merge gate", async 
 
 test("beta receives an independent signed PR gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
-  const betaBranch = branchNameForRole("beta", value);
-  const rulesets = rulesetPayloads(value);
+  const repository = "fongap-labs/action-worker";
+  const betaBranch = repositoryBranches(repository).find(
+    (record) => !record.isDefault && record.channels.includes("beta")
+  )!.branch;
+  const rulesets = rulesetPayloads(value, repository);
   assert.equal(
     rulesets.some((ruleset) => ruleset.name === "Protect Development Branch"),
     false
@@ -131,14 +147,14 @@ test("beta receives an independent signed PR gate", async () => {
     "fongap-labs/delta": ["pr"],
     "fongap-labs/action-worker": ["pr"],
   };
-  const delta = managedRepositoryRulesets(
+  const managed = managedRepositoryRulesets(
     value,
-    "fongap-labs/delta",
-    "fongap-labs/action-worker",
+    repository,
+    repository,
     false,
     repositoryPolicy
   );
-  const next = delta.find((rule) => rule.name === "Protect Beta Branch");
+  const next = managed.find((rule) => rule.name === "Protect Beta Branch");
   assert.ok(next);
   const nextRef = next.conditions.ref_name as { include: string[] };
   assert.equal(nextRef.include[0], `refs/heads/${betaBranch}`);
@@ -150,12 +166,35 @@ test("beta receives an independent signed PR gate", async () => {
   assert.deepEqual(
     nextRules.find((rule) => rule.type === "required_status_checks")?.parameters
       ?.required_status_checks,
-    [{ context: "validate-merge-next", integration_id: 5609149 }]
+    [{ context: "validate-merge-next", integration_id: 15368 }]
   );
+
+  // A non-default governed line of a business repository gets its own gate context.
+  const delta = managedRepositoryRulesets(
+    value,
+    "fongap-labs/delta",
+    "fongap-labs/action-worker",
+    false,
+    repositoryPolicy
+  );
+  const custom = delta.find((rule) => rule.name === "Protect custom Branch");
+  assert.ok(custom);
+  const customRef = custom.conditions.ref_name as { include: string[] };
+  assert.equal(customRef.include[0], "refs/heads/custom");
+  const customRules = custom.rules as Array<{
+    type: string;
+    parameters?: { required_status_checks?: Array<{ context: string; integration_id: number }> };
+  }>;
+  assert.deepEqual(
+    customRules.find((rule) => rule.type === "required_status_checks")?.parameters
+      ?.required_status_checks,
+    [{ context: "custom validate-merge", integration_id: 5609149 }]
+  );
+
   const disabled = managedRepositoryRulesets(
     value,
-    "fongap-labs/action-worker",
-    "fongap-labs/action-worker",
+    repository,
+    repository,
     false,
     repositoryPolicy
   );
@@ -166,39 +205,43 @@ test("beta receives an independent signed PR gate", async () => {
   assert.ok(disabled.some((rule) => rule.name === "Protect Beta Branch"));
 });
 
-test("managed rulesets resolve custom role branch names from policy", async () => {
-  const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as {
-    branch_roles: Record<string, string>;
+test("managed rulesets resolve custom ruleset names from policy records", async () => {
+  const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
+  const repository = "fongap-labs/delta";
+  const custom = structuredClone(value) as {
+    repositories: Record<
+      string,
+      { governed_branches: Record<string, { ruleset: { name: string } }> }
+    >;
   };
-  const custom = {
-    ...value,
-    branch_roles: { ...value.branch_roles, stable: "trunk", beta: "preview" },
-  };
+  const entry = custom.repositories[repository]!;
+  entry.governed_branches.main!.ruleset.name = "Custom Main Gate";
+  entry.governed_branches.custom!.ruleset.name = "Custom Line Gate";
   const rulesets = managedRepositoryRulesets(
     custom,
-    "fongap-labs/delta",
+    repository,
     "fongap-labs/action-worker",
     false,
-    { "fongap-labs/delta": ["pr"] }
+    { [repository]: ["pr"] }
   );
-  const stable = rulesets.find((rule) => rule.name === "Protect Stable Branch");
-  const beta = rulesets.find((rule) => rule.name === "Protect Beta Branch");
-  assert.ok(stable);
-  assert.ok(beta);
-  assert.deepEqual((stable.conditions.ref_name as { include: string[] }).include, [
-    "refs/heads/trunk",
+  const main = rulesets.find((rule) => rule.name === "Custom Main Gate");
+  const customLine = rulesets.find((rule) => rule.name === "Custom Line Gate");
+  assert.ok(main);
+  assert.ok(customLine);
+  assert.deepEqual((main.conditions.ref_name as { include: string[] }).include, [
+    "refs/heads/main",
   ]);
-  assert.deepEqual((beta.conditions.ref_name as { include: string[] }).include, [
-    "refs/heads/preview",
+  assert.deepEqual((customLine.conditions.ref_name as { include: string[] }).include, [
+    "refs/heads/custom",
   ]);
 });
 
 test("control repository keeps its original merge gate without a second approval channel", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
-  const rulesets = rulesetPayloads(value);
+  const rulesets = rulesetPayloads(value, "fongap-labs/action-worker");
   assert.deepEqual(
-    rulesets.map((ruleset) => ruleset.name),
-    ["Protect Stable Branch", "Protect Legacy Branches", "Protect Beta Branch"]
+    rulesets.map((ruleset) => ruleset.name).sort(),
+    ["Protect Beta Branch", "Protect Legacy Branches", "Protect Stable Branch"]
   );
   const control = rulesetsForRepository(
     rulesets,
@@ -227,17 +270,17 @@ test("control repository keeps its original merge gate without a second approval
   assert.equal(controlPullRequest?.parameters?.required_approving_review_count, 0);
 
   const business = rulesetsForRepository(
-    rulesets,
+    rulesetPayloads(value, "fongap-labs/delta"),
     "fongap-labs/delta",
     "fongap-labs/action-worker"
   );
-  const businessMain = business.find((ruleset) => ruleset.name === "Protect Stable Branch");
+  const businessMain = business.find((ruleset) => ruleset.name === "Protect main Branch");
   assert.ok(businessMain);
   const businessStatus = (
     businessMain.rules as Array<{ type: string; parameters?: Record<string, unknown> }>
   ).find((rule) => rule.type === "required_status_checks");
   assert.deepEqual(businessStatus?.parameters?.required_status_checks, [
-    { context: "validate-merge", integration_id: 5609149 },
+    { context: "main validate-merge", integration_id: 5609149 },
   ]);
   assert.throws(() => rulesetsForRepository(rulesets, "fongap-labs/delta", ""));
 });
@@ -246,17 +289,20 @@ test("release contracts bind source, artifact provenance, target, assets, and li
   const request = {
     schema_version: "2",
     request_id: "release-1",
-    source_repository: "fongap/source",
+    source_repository: "fongap-labs/action-worker",
+    source_branch: "main",
     source_sha: sha,
-    artifact_repository: "fongap/control",
+    requested_version: "1.2.3",
+    artifact_repository: "fongap-labs/action-worker",
     artifact_run_id: 123,
     artifact_name: "release-package",
   };
   const provenance = {
     schema_version: "1",
-    source_repository: "fongap/source",
+    source_repository: request.source_repository,
+    source_branch: request.source_branch,
     source_sha: sha,
-    artifact_repository: "fongap/control",
+    artifact_repository: request.artifact_repository,
     artifact_run_id: 123,
   };
   const manifest = {
@@ -271,7 +317,7 @@ test("release contracts bind source, artifact provenance, target, assets, and li
     ],
   };
   const policy = {
-    "fongap/source": ["release-source"],
+    "fongap-labs/action-worker": ["release-source"],
     "fongap/target": ["release-target"],
   };
   validateRelease(request, manifest, policy);
@@ -306,7 +352,7 @@ test("main write contract is exact and rejects caller trust claims", () => {
   const request = {
     schema_version: "1",
     request_id: "main:1",
-    repository: "fongap/example",
+    repository: "fongap-labs/plugins",
     before_sha: "1".repeat(40),
     head_sha: "2".repeat(40),
     event: "push",
@@ -320,11 +366,11 @@ test("main write guard accepts central merge authority and preserves local self-
   const mainSha = "2".repeat(40);
   const prHeadSha = "3".repeat(40);
   const paths = new Map<string, unknown>([
-    ["repos/fongap/example", { default_branch: "main" }],
-    [`repos/fongap/example/commits/${mainSha}`, { sha: mainSha }],
-    ["repos/fongap/example/issues?state=open&per_page=100&page=1", []],
+    ["repos/fongap-labs/plugins", { default_branch: "main" }],
+    [`repos/fongap-labs/plugins/commits/${mainSha}`, { sha: mainSha }],
+    ["repos/fongap-labs/plugins/issues?state=open&per_page=100&page=1", []],
     [
-      `repos/fongap/example/commits/${mainSha}/pulls?per_page=100`,
+      `repos/fongap-labs/plugins/commits/${mainSha}/pulls?per_page=100`,
       [
         {
           number: 7,
@@ -335,7 +381,7 @@ test("main write guard accepts central merge authority and preserves local self-
       ],
     ],
     [
-      "repos/fongap/example/pulls/7",
+      "repos/fongap-labs/plugins/pulls/7",
       {
         number: 7,
         merged_at: "2026-09-25T00:00:00Z",
@@ -345,7 +391,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap/example/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
+      `repos/fongap-labs/plugins/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
       {
         check_runs: [
           {
@@ -358,7 +404,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap/example/commits/${prHeadSha}/statuses?per_page=100&page=1`,
+      `repos/fongap-labs/plugins/commits/${prHeadSha}/statuses?per_page=100&page=1`,
       [
         {
           context: "PR Governance",
@@ -420,7 +466,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap/example/commits/${mainSha}/status`,
+      `repos/fongap-labs/plugins/commits/${mainSha}/status`,
       {
         statuses: [
           {
@@ -433,7 +479,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap/example/statuses/${mainSha}?per_page=100`,
+      `repos/fongap-labs/plugins/statuses/${mainSha}?per_page=100`,
       [
         {
           context: "Main Write Guard",
@@ -453,14 +499,14 @@ test("main write guard accepts central merge authority and preserves local self-
     },
   } as unknown as GithubReader;
 
-  const provenance = await validateMainWriteProvenance(reader, "fongap/example", mainSha, true);
+  const provenance = await validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, true);
   const forgedRun = {
     ...(paths.get("repos/fongap-labs/action-worker/actions/runs/2") as Record<string, unknown>),
     path: ".github/workflows/validate-ci.yml",
   };
   paths.set("repos/fongap-labs/action-worker/actions/runs/2", forgedRun);
   await assert.rejects(
-    () => validateMainWriteProvenance(reader, "fongap/example", mainSha, true),
+    () => validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, true),
     /CI Evidence/
   );
   paths.set("repos/fongap-labs/action-worker/actions/runs/2", {
@@ -470,22 +516,22 @@ test("main write guard accepts central merge authority and preserves local self-
   assert.equal(provenance.pr_number, 7);
   assert.equal(provenance.pr_head_sha, prHeadSha);
   assert.equal(
-    (await validateMainWriteProvenance(reader, "fongap/example", mainSha, false)).pr_number,
+    (await validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, false)).pr_number,
     7
   );
   assert.equal(
-    (await assertTrustedMainWrite(reader, "fongap/example", mainSha, true)).main_sha,
+    (await assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, true)).main_sha,
     mainSha
   );
   assert.equal(
     await hasVerifiedMainWriteGuard(
       reader,
       attestFixtureStatuses(
-        paths.get(`repos/fongap/example/commits/${mainSha}/status`),
-        "fongap/example",
+        paths.get(`repos/fongap-labs/plugins/commits/${mainSha}/status`),
+        "fongap-labs/plugins",
         mainSha
       ),
-      "fongap/example",
+      "fongap-labs/plugins",
       mainSha
     ),
     true
@@ -500,11 +546,11 @@ test("main write guard accepts central merge authority and preserves local self-
     await hasVerifiedMainWriteGuard(
       reader,
       attestFixtureStatuses(
-        paths.get(`repos/fongap/example/commits/${mainSha}/status`),
-        "fongap/example",
+        paths.get(`repos/fongap-labs/plugins/commits/${mainSha}/status`),
+        "fongap-labs/plugins",
         mainSha
       ),
-      "fongap/example",
+      "fongap-labs/plugins",
       mainSha
     ),
     false
@@ -522,12 +568,12 @@ test("main write guard accepts central merge authority and preserves local self-
       target_url: "https://github.com/fongap-labs/action-worker/actions/runs/3",
     },
   ];
-  paths.set(`repos/fongap/example/commits/${mainSha}/status`, { statuses: failedGuard });
-  paths.set(`repos/fongap/example/statuses/${mainSha}?per_page=100`, failedGuard);
+  paths.set(`repos/fongap-labs/plugins/commits/${mainSha}/status`, { statuses: failedGuard });
+  paths.set(`repos/fongap-labs/plugins/statuses/${mainSha}?per_page=100`, failedGuard);
   await assert.rejects(
-    () => assertTrustedMainWrite(reader, "fongap/example", mainSha, true),
+    () => assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, true),
     (error: Error) =>
-      error.message.includes(`fongap/example@${mainSha.slice(0, 12)}`) &&
+      error.message.includes(`fongap-labs/plugins@${mainSha.slice(0, 12)}`) &&
       error.message.includes("merging a pull request that passed validate-merge")
   );
 });
@@ -598,8 +644,8 @@ test("a newer in-progress main write attestation does not shadow an older verifi
     assert.equal(
       await hasVerifiedMainWriteGuard(
         reader,
-        attestFixtureStatuses(status, "fongap/example", "1".repeat(40)),
-        "fongap/example",
+        attestFixtureStatuses(status, "fongap-labs/plugins", "1".repeat(40)),
+        "fongap-labs/plugins",
         "1".repeat(40)
       ),
       true
@@ -610,8 +656,8 @@ test("a newer in-progress main write attestation does not shadow an older verifi
     assert.equal(
       await hasVerifiedMainWriteGuard(
         reader,
-        attestFixtureStatuses({ statuses: [selfStatus] }, "fongap/example", "1".repeat(40)),
-        "fongap/example",
+        attestFixtureStatuses({ statuses: [selfStatus] }, "fongap-labs/plugins", "1".repeat(40)),
+        "fongap-labs/plugins",
         "1".repeat(40)
       ),
       false
@@ -658,8 +704,8 @@ test("a main write attestation outside its control run window names the rejected
     assert.equal(
       await hasVerifiedMainWriteGuard(
         reader,
-        attestFixtureStatuses(status, "fongap/example", "1".repeat(40)),
-        "fongap/example",
+        attestFixtureStatuses(status, "fongap-labs/plugins", "1".repeat(40)),
+        "fongap-labs/plugins",
         "1".repeat(40),
         (step) => steps.push(step)
       ),
@@ -687,11 +733,11 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
     created_at: "2026-09-25T00:00:50Z",
   };
   const paths = new Map<string, unknown>([
-    ["repos/fongap/example", { default_branch: "main" }],
-    [`repos/fongap/example/commits/${mainSha}`, { sha: mainSha }],
-    ["repos/fongap/example/issues?state=open&per_page=100&page=1", []],
+    ["repos/fongap-labs/plugins", { default_branch: "main" }],
+    [`repos/fongap-labs/plugins/commits/${mainSha}`, { sha: mainSha }],
+    ["repos/fongap-labs/plugins/issues?state=open&per_page=100&page=1", []],
     [
-      `repos/fongap/example/commits/${mainSha}/pulls?per_page=100`,
+      `repos/fongap-labs/plugins/commits/${mainSha}/pulls?per_page=100`,
       [
         {
           number: 7,
@@ -702,7 +748,7 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
       ],
     ],
     [
-      "repos/fongap/example/pulls/7",
+      "repos/fongap-labs/plugins/pulls/7",
       {
         number: 7,
         merged_at: "2026-09-25T00:00:00Z",
@@ -712,7 +758,7 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
       },
     ],
     [
-      `repos/fongap/example/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
+      `repos/fongap-labs/plugins/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
       {
         check_runs: [
           {
@@ -725,9 +771,9 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
       },
     ],
     // The combined endpoint keeps only the newest status per context: the deploy's own.
-    [`repos/fongap/example/commits/${mainSha}/status`, { statuses: [selfStatus] }],
+    [`repos/fongap-labs/plugins/commits/${mainSha}/status`, { statuses: [selfStatus] }],
     // The full list keeps the earlier Intake attestation as well.
-    [`repos/fongap/example/statuses/${mainSha}?per_page=100`, [selfStatus, intakeStatus]],
+    [`repos/fongap-labs/plugins/statuses/${mainSha}?per_page=100`, [selfStatus, intakeStatus]],
     [
       "repos/fongap-labs/action-worker/actions/runs/3",
       {
@@ -752,7 +798,7 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
   const previousRunId = process.env.GITHUB_RUN_ID;
   process.env.GITHUB_RUN_ID = "9";
   try {
-    const provenance = await assertTrustedMainWrite(reader, "fongap/example", mainSha, false);
+    const provenance = await assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, false);
     assert.equal(provenance.main_sha, mainSha);
     assert.equal(provenance.pr_number, 7);
   } finally {
@@ -764,12 +810,12 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
 test("main write provenance rejects direct pushes and fake status-only trust", async () => {
   const mainSha = "4".repeat(40);
   const paths = new Map<string, unknown>([
-    ["repos/fongap/example", { default_branch: "main" }],
-    [`repos/fongap/example/commits/${mainSha}`, { sha: mainSha }],
-    ["repos/fongap/example/issues?state=open&per_page=100&page=1", []],
-    [`repos/fongap/example/commits/${mainSha}/pulls?per_page=100`, []],
+    ["repos/fongap-labs/plugins", { default_branch: "main" }],
+    [`repos/fongap-labs/plugins/commits/${mainSha}`, { sha: mainSha }],
+    ["repos/fongap-labs/plugins/issues?state=open&per_page=100&page=1", []],
+    [`repos/fongap-labs/plugins/commits/${mainSha}/pulls?per_page=100`, []],
     [
-      `repos/fongap/example/commits/${mainSha}/status`,
+      `repos/fongap-labs/plugins/commits/${mainSha}/status`,
       {
         statuses: [
           {
@@ -791,17 +837,17 @@ test("main write provenance rejects direct pushes and fake status-only trust", a
     await hasVerifiedMainWriteGuard(
       reader,
       attestFixtureStatuses(
-        paths.get(`repos/fongap/example/commits/${mainSha}/status`),
-        "fongap/example",
+        paths.get(`repos/fongap-labs/plugins/commits/${mainSha}/status`),
+        "fongap-labs/plugins",
         mainSha
       ),
-      "fongap/example",
+      "fongap-labs/plugins",
       mainSha
     ),
     false
   );
-  await assert.rejects(() => validateMainWriteProvenance(reader, "fongap/example", mainSha, false));
-  await assert.rejects(() => assertTrustedMainWrite(reader, "fongap/example", mainSha, false));
+  await assert.rejects(() => validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, false));
+  await assert.rejects(() => assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, false));
 });
 
 

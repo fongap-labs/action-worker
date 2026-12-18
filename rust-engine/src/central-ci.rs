@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::github::{GithubClient, GithubRead};
-use crate::policy::branch_names;
+use crate::policy::parse_branch_policy;
 
 pub const CONTROL_REPOSITORY: &str = "fongap-labs/action-worker";
 pub const BRIDGE_PATH: &str = ".github/workflows/notify-action-worker.yml";
@@ -58,11 +58,6 @@ fn hex_sha256(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn stable_branch(branch_policy: &Value) -> Result<String, String> {
-    let names = branch_names(branch_policy).map_err(|error| error.message)?;
-    Ok(names.stable().to_string())
 }
 
 pub fn read_installation_inventory(
@@ -125,7 +120,10 @@ pub fn select_bridge_candidates(
     control: &str,
     branch_policy: &Value,
 ) -> Result<Vec<BridgeTarget>, String> {
-    let stable = stable_branch(branch_policy)?;
+    let policy = parse_branch_policy(branch_policy).map_err(|error| error.message)?;
+    let control_default = policy
+        .default_branch(control)
+        .ok_or_else(|| "Central CI control branch is not governed.".to_string())?;
     let is_managed = |value: &str| {
         value
             .split_once('/')
@@ -146,12 +144,17 @@ pub fn select_bridge_candidates(
         if item.full_name == control || item.archived || item.disabled {
             continue;
         }
-        if item.default_branch.as_deref() != Some(stable.as_str()) {
+        // A governed repository declares its own default branch; an
+        // ungoverned installed repository follows the control plane.
+        let expected = policy
+            .default_branch(&item.full_name)
+            .unwrap_or(control_default);
+        if item.default_branch.as_deref() != Some(expected) {
             return Err("Central CI inventory has an unsupported default branch.".to_string());
         }
         targets.push(BridgeTarget {
             repository: item.full_name.clone(),
-            default_branch: stable.clone(),
+            default_branch: item.default_branch.clone().unwrap_or_default(),
         });
     }
     targets.sort_by(|left, right| left.repository.cmp(&right.repository));
@@ -240,7 +243,6 @@ pub struct MissingBridges {
 pub fn missing_bridges(
     reader: &dyn GithubRead,
     candidates: &[BridgeTarget],
-    stable: &str,
 ) -> Result<MissingBridges, String> {
     let mut targets = Vec::new();
     let mut pending = 0;
@@ -258,9 +260,17 @@ pub fn missing_bridges(
                 }
             }
             Err(error) if error.is_missing() => {
-                if has_pending_bridge_pull_request(reader, &candidate.repository, stable)? {
+                if has_pending_bridge_pull_request(
+                    reader,
+                    &candidate.repository,
+                    &candidate.default_branch,
+                )? {
                     pending += 1;
-                } else if has_initialized_main(reader, &candidate.repository, stable)? {
+                } else if has_initialized_main(
+                    reader,
+                    &candidate.repository,
+                    &candidate.default_branch,
+                )? {
                     targets.push(candidate.clone());
                 } else {
                     uninitialized += 1;
@@ -494,10 +504,9 @@ pub fn run(
     targets_json: &str,
     branch_policy: &Value,
 ) -> Result<EnrollmentOutcome, String> {
-    let stable = stable_branch(branch_policy)?;
     let inventory = read_installation_inventory(reader)?;
     let candidates = select_bridge_candidates(&inventory, CONTROL_REPOSITORY, branch_policy)?;
-    let missing = missing_bridges(reader, &candidates, &stable)?;
+    let missing = missing_bridges(reader, &candidates)?;
     if missing.targets.len() > 500 {
         return Err("Central CI write token scope exceeds the safe batch limit.".to_string());
     }
@@ -586,7 +595,18 @@ mod tests {
     use serde_json::json;
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                CONTROL_REPOSITORY: {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Central main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Central next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
     }
 
     fn repo(name: &str, archived: bool, disabled: bool) -> InventoryRepo {
@@ -670,7 +690,6 @@ mod tests {
         let outcome = missing_bridges(
             &reader,
             &[BridgeTarget { repository: repository.to_string(), default_branch: "main".to_string() }],
-            "main",
         )
         .unwrap();
         assert_eq!(
@@ -702,7 +721,6 @@ mod tests {
         let outcome = missing_bridges(
             &reader,
             &[BridgeTarget { repository: repository.to_string(), default_branch: "main".to_string() }],
-            "main",
         )
         .unwrap();
         assert_eq!(
@@ -737,7 +755,6 @@ mod tests {
             assert!(missing_bridges(
                 &reader,
                 &[BridgeTarget { repository: repository.to_string(), default_branch: "main".to_string() }],
-                "main"
             )
             .is_err());
         }

@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { buildTaskStateManifest } from "./task-state.ts";
 import { packTaskTransferFiles } from "./task-transfer-files.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 
 function reject(): never {
   throw new CliError("Private task state cannot be sealed from an untrusted output tree.", 66);
@@ -18,7 +18,7 @@ export async function stampPrivateTaskOutput(
   repository: string,
   project: string,
   bootstrapRef: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = findDefaultBranch(repository) ?? ""
 ): Promise<void> {
   if (
     !isAbsolute(directory) ||
@@ -52,12 +52,13 @@ export async function stampPrivateTaskOutput(
 
 async function main(): Promise<void> {
   const [directory = ""] = process.argv.slice(2);
+  const repository = process.env.TASK_SOURCE_REPOSITORY ?? "";
   await stampPrivateTaskOutput(
     directory,
-    process.env.TASK_SOURCE_REPOSITORY ?? "",
+    repository,
     process.env.PROJECT ?? "",
     process.env.BOOTSTRAP_REF ?? "",
-    process.env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable")
+    process.env.AW_TASK_TARGET_BRANCH ?? findDefaultBranch(repository) ?? ""
   );
   console.log("Isolated private output passed state integrity checks.");
 }

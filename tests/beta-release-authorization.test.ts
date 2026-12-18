@@ -9,13 +9,15 @@ import {
   readBetaReleasePolicy,
   verifyBetaReleaseSource,
 } from "../scripts/beta-release-authorization.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/delta";
 const control = "fongap-labs/action-worker";
 const grants = { [repository]: ["pr", "release-source", "release-target"] };
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
+const stableBranch = defaultBranch(control);
+const betaBranch = repositoryBranches(repository).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 
 test("Beta publication uses existing grants; closed policy denies before source reads", async () => {
   assert.equal(betaReleaseEnabled(readBetaReleasePolicy(), repository, grants, control), true);
@@ -28,7 +30,8 @@ test("Beta publication uses existing grants; closed policy denies before source 
   );
   assert.equal(
     protectsFormalTags(
-      formalTagProtection(readBetaReleasePolicy(), disabled, disabledGrants, control)
+      formalTagProtection(readBetaReleasePolicy(), disabled, disabledGrants, control),
+      disabled
     ),
     true
   );
@@ -87,10 +90,11 @@ test("formal tag protection permits only the formal App to bypass", () => {
     bypass_actors: [{ actor_type: "Integration", actor_id: 5609149, bypass_mode: "always" }],
     rules: ["creation", "update", "deletion"].map((type) => ({ type })),
   };
-  assert.equal(protectsFormalTags(rule), true);
-  assert.equal(protectsFormalTags({ ...rule, enforcement: "disabled" }), false);
-  assert.equal(protectsFormalTags({ ...rule, bypass_actors: [] }), false);
-  assert.equal(protectsFormalTags({ ...rule, rules: rule.rules.slice(1) }), false);
+  const tagRepository = "fongap-labs/action-worker";
+  assert.equal(protectsFormalTags(rule, tagRepository), true);
+  assert.equal(protectsFormalTags({ ...rule, enforcement: "disabled" }, tagRepository), false);
+  assert.equal(protectsFormalTags({ ...rule, bypass_actors: [] }, tagRepository), false);
+  assert.equal(protectsFormalTags({ ...rule, rules: rule.rules.slice(1) }, tagRepository), false);
 });
 
 test("Beta preparation derives candidates from existing grants without enabling publication", () => {
@@ -101,7 +105,10 @@ test("Beta preparation derives candidates from existing grants without enabling 
   assert.equal(betaReleaseEnabled(prepare, repository, grants, control), false);
   assert.equal(betaReleaseEnabled(automatic, repository, grants, control), true);
   assert.equal(betaReleaseEnabled(closed, repository, grants, control), false);
-  assert.equal(protectsFormalTags(formalTagProtection(prepare, repository, grants, control)), true);
+  assert.equal(
+    protectsFormalTags(formalTagProtection(prepare, repository, grants, control), repository),
+    true
+  );
   assert.equal(formalTagProtection(closed, repository, grants, control), undefined);
   const sourceOnly = { [repository]: ["pr", "release-source"] };
   assert.equal(betaReleaseEnabled(automatic, repository, sourceOnly, control), false);
@@ -118,7 +125,10 @@ test("Beta preparation derives candidates from existing grants without enabling 
   const next = "fongap-labs/new-repository";
   const expanded = { ...grants, [next]: grants[repository] };
   assert.equal(betaReleaseEnabled(automatic, next, expanded, control), true);
-  assert.equal(protectsFormalTags(formalTagProtection(prepare, next, expanded, control)), true);
+  assert.equal(
+    protectsFormalTags(formalTagProtection(prepare, next, expanded, control), next),
+    true
+  );
   assert.throws(() =>
     betaReleaseEnabled({ schema_version: 1, repositories: [] }, repository, grants, control)
   );

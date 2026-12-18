@@ -1,9 +1,7 @@
 import {
-  assertBranchReleaseVersion,
-  branchNameForRole,
-  branchRoleOf,
-  isReleaseRole,
-  managedBranchNames,
+  assertReleaseVersion,
+  governedBranch,
+  governedBranches,
 } from "./branch-publication-policy.ts";
 import { isJsonRecord } from "./github-api.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
@@ -27,6 +25,10 @@ function isExactKeys(
   );
 }
 
+export function releaseChannel(version: string): "stable" | "beta" {
+  return version.replace(/^v/, "").includes("-beta.") ? "beta" : "stable";
+}
+
 export function validateReleaseProvenance(request: unknown, provenance: unknown): void {
   if (
     !isJsonRecord(request) ||
@@ -42,8 +44,7 @@ export function validateReleaseProvenance(request: unknown, provenance: unknown)
       ],
       ["source_branch"]
     ) ||
-    (provenance.source_branch ?? branchNameForRole("stable")) !==
-      (request.source_branch ?? branchNameForRole("stable")) ||
+    provenance.source_branch !== request.source_branch ||
     provenance.schema_version !== "1" ||
     provenance.source_repository !== request.source_repository ||
     provenance.source_sha !== request.source_sha ||
@@ -68,16 +69,17 @@ export function validateRelease(
         "artifact_repository",
         "artifact_run_id",
         "request_id",
+        "requested_version",
         "schema_version",
+        "source_branch",
         "source_repository",
         "source_sha",
-      ],
-      ["source_branch"]
+      ]
     ) ||
-    (request.source_branch !== undefined &&
-      (typeof request.source_branch !== "string" ||
-        !isReleaseRole(branchRoleOf(request.source_branch) ?? ""))) ||
     request.schema_version !== "2" ||
+    typeof request.source_branch !== "string" ||
+    typeof request.requested_version !== "string" ||
+    !versionPattern.test(request.requested_version) ||
     typeof request.request_id !== "string" ||
     !requestPattern.test(request.request_id) ||
     typeof request.source_repository !== "string" ||
@@ -96,19 +98,24 @@ export function validateRelease(
     throw new CliError("release dispatch payload is invalid.", 64);
   }
   const artifactName = String(request.artifact_name);
-  const branch = request.source_branch ?? branchNameForRole("stable");
-  const role = branchRoleOf(branch);
-  if (role === undefined || !isReleaseRole(role)) {
-    throw new CliError("Release source must use a declared release channel role.", 65);
+  const branch = String(request.source_branch);
+  const record = governedBranch(String(request.source_repository), branch);
+  if (!record) {
+    throw new CliError("Release source must be a governed branch.", 65);
   }
-  const isBeta = role === "beta";
-  const betaPrefix = `${branch}-beta-`;
+  const channel = releaseChannel(String(request.requested_version));
+  if (!record.channels.includes(channel)) {
+    throw new CliError("Release source branch does not support the requested channel.", 65);
+  }
+  const plainArtifact = channel === "stable" && record.isDefault;
   if (
-    (isBeta && !artifactName.startsWith(betaPrefix)) ||
-    (!isBeta &&
-      managedBranchNames()
-        .filter((managed) => managed !== branchNameForRole("stable"))
-        .some((managed) => artifactName.startsWith(`${managed}-beta-`)))
+    plainArtifact
+      ? governedBranches().some((item) =>
+          item.channels.some((itemChannel) =>
+            artifactName.startsWith(`${item.lineId}-${itemChannel}-`)
+          )
+        )
+      : !artifactName.startsWith(`${record.lineId}-${channel}-`)
   ) {
     throw new CliError("Release artifact namespace does not match the source branch.", 65);
   }
@@ -192,7 +199,14 @@ export function validateRelease(
       throw new CliError("release manifest is invalid.", 64);
     }
   }
-  assertBranchReleaseVersion(
+  if (
+    String(manifest.version).replace(/^v/, "") !==
+    String(request.requested_version).replace(/^v/, "")
+  ) {
+    throw new CliError("release manifest version does not match the dispatch request.", 66);
+  }
+  assertReleaseVersion(
+    String(request.source_repository),
     branch,
     manifest.version,
     manifest.prerelease === true

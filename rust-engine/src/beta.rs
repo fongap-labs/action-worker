@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::ci_evidence::GateContract;
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
 pub fn beta_release_mode(policy: &Value) -> PolicyResult<&'static str> {
@@ -76,7 +76,7 @@ pub fn verify_current_beta_source(
     branch_policy: &Value,
     authority: &StatusAuthority,
 ) -> PolicyResult<()> {
-    let names = branch_names(branch_policy)?;
+    let parsed = parse_branch_policy(branch_policy)?;
     if !crate::is_repository_name(repository)
         || !crate::is_repository_name(control_repository)
         || !crate::is_full_sha(sha)
@@ -84,7 +84,10 @@ pub fn verify_current_beta_source(
     {
         return Err(PolicyError::new("Invalid Beta source identity.", 65));
     }
-    if names.role_of(branch) != Some("beta") {
+    if !parsed
+        .get(repository, branch)
+        .is_some_and(|record| record.supports("beta"))
+    {
         return Err(PolicyError::new(
             "Beta source must use the managed beta branch.",
             77,
@@ -97,7 +100,8 @@ pub fn verify_current_beta_source(
     if !source.is_object()
         || (private != Some(false) && !(is_private_allowed && private == Some(true)))
         || source.get("full_name").and_then(Value::as_str) != Some(repository)
-        || source.get("default_branch").and_then(Value::as_str) != Some(names.stable())
+        || source.get("default_branch").and_then(Value::as_str)
+            != parsed.default_branch(repository)
     {
         return Err(PolicyError::new(
             if is_private_allowed {
@@ -128,10 +132,8 @@ pub fn verify_current_beta_source(
         .get(&format!("repos/{repository}/commits/{sha}/status"))
         .map_err(|error| PolicyError::new(error.message, 75))?;
     let context = contract
-        .contexts
-        .get("beta")
-        .and_then(|contexts| contexts.get("ci_evidence"))
-        .cloned()
+        .context(repository, branch, "ci_evidence")
+        .map(str::to_string)
         .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
     let workflow_paths = contract
         .trusted_workflows
@@ -212,7 +214,7 @@ pub fn assert_beta_producer(
     control_repository: &str,
     branch_policy: &Value,
 ) -> PolicyResult<()> {
-    let names = branch_names(branch_policy)?;
+    let parsed = parse_branch_policy(branch_policy)?;
     let source_branch = request.get("source_branch").and_then(Value::as_str);
     let artifact_repository = request
         .get("artifact_repository")
@@ -226,7 +228,12 @@ pub fn assert_beta_producer(
     let request_id = request.get("request_id").and_then(Value::as_str).unwrap_or("");
     let run_id = run.get("id").and_then(Value::as_u64);
     let run_attempt = run.get("run_attempt").and_then(Value::as_u64);
-    if source_branch.is_none_or(|branch| names.role_of(branch) != Some("beta"))
+    let control_default = parsed.default_branch(control_repository).unwrap_or("");
+    if source_branch.is_none_or(|branch| {
+        !parsed
+            .get(source_repository, branch)
+            .is_some_and(|record| record.supports("beta"))
+    })
         || artifact_repository != control_repository
         || source_repository == control_repository
         || !run.is_object()
@@ -239,7 +246,7 @@ pub fn assert_beta_producer(
         || run_id != artifact_run_id
         || run.get("path").and_then(Value::as_str) != Some(".github/workflows/release-app.yml")
         || run.get("event").and_then(Value::as_str) != Some("workflow_dispatch")
-        || run.get("head_branch").and_then(Value::as_str) != Some(names.stable())
+        || run.get("head_branch").and_then(Value::as_str) != Some(control_default)
         || run.get("status").and_then(Value::as_str) != Some("completed")
         || run.get("conclusion").and_then(Value::as_str) != Some("success")
         || run_attempt.is_none()
@@ -304,6 +311,7 @@ pub fn verify_beta_release_source(
     reader: &dyn GithubRead,
     repository: &str,
     sha: &str,
+    branch: &str,
     control_repository: &str,
     policy: &Value,
     repository_policy: &Value,
@@ -324,7 +332,6 @@ pub fn verify_beta_release_source(
             75,
         ));
     }
-    let branch = branch_names(branch_policy)?.beta().to_string();
     let check_channel = || assert_formal_tag_protection(reader, target_repository);
     verify_current_beta_source(
         reader,
@@ -333,7 +340,7 @@ pub fn verify_beta_release_source(
         control_repository,
         Some(&check_channel),
         true,
-        &branch,
+        branch,
         contract,
         branch_policy,
         authority,
@@ -370,7 +377,27 @@ mod tests {
 
     #[test]
     fn beta_source_identity_and_branch_are_enforced_before_reads() {
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let policy = json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/action-worker": {
+                    "release_key": "action-worker",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect next", "template": "protected"}}
+                    }
+                },
+                "fongap-labs/example": {
+                    "release_key": "example",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect example main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect example next", "template": "protected"}}
+                    }
+                }
+            }
+        });
         let contract = GateContract::default();
         let sha = "a".repeat(40);
         for (repository, control, branch, code) in [

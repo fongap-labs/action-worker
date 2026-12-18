@@ -15,7 +15,7 @@ const settings = (root: string): PrivateTaskContainerSettings => ({
   sourceDirectory: join(root, "source"),
   stateDirectory: join(root, "state"),
   logFile: join(root, "private.log"),
-  repository: "fongap-labs/private-repository",
+  repository: "fongap-labs/action-worker",
   project: "build",
   bootstrapRef: "b".repeat(40),
   requestId: "req-1",

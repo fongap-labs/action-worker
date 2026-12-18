@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import {
-  branchNameForRole,
-  branchRoleOf,
-  readBranchPolicy,
+  findDefaultBranch,
+  isDefaultBranch,
+  isGovernedBranch,
   resolveOrdinaryTargetBranch,
 } from "./branch-publication-policy.ts";
 import { GithubHttpError, isJsonRecord } from "./github-api.ts";
@@ -77,7 +77,7 @@ export function validateAgentRequest(
   if (
     env.eventName !== "workflow_dispatch" ||
     env.repository !== CONTROLLER ||
-    env.ref !== `refs/heads/${branchNameForRole("stable")}` ||
+    env.ref !== `refs/heads/${findDefaultBranch(CONTROLLER) ?? ""}` ||
     !isJsonRecord(event)
   ) {
     throw new CliError(
@@ -164,18 +164,14 @@ export async function resolveTrustedTaskSource(
   if (!REPO.test(repository)) throw new CliError("Invalid repository.", 64);
   const metadata = await fetcher(token, `repos/${repository}`);
   if (
-    metadata.default_branch !== branchNameForRole("stable") ||
+    metadata.default_branch !== findDefaultBranch(repository) ||
     metadata.archived === true ||
     metadata.disabled === true
   ) {
     throw new CliError("Target repository is not an active main-branch project.", 77);
   }
-  const target = await resolveOrdinaryTargetBranch(
-    (path) => fetcher(token, path),
-    repository,
-    readBranchPolicy()
-  );
-  if (metadata.private !== false && branchRoleOf(target.branch) === undefined) {
+  const target = await resolveOrdinaryTargetBranch((path) => fetcher(token, path), repository);
+  if (metadata.private !== false && !isGovernedBranch(repository, target.branch)) {
     throw new CliError("Private task execution requires an admitted branch.", 77);
   }
   return { branch: target.branch, sha: target.sha };
@@ -187,7 +183,7 @@ export function agentDispatchPayload(
 ): Record<string, unknown> {
   if (
     !SHA.test(source.sha) ||
-    branchRoleOf(source.branch) !== "stable"
+    !isDefaultBranch(request.repository, source.branch)
   ) {
     throw new CliError("Invalid trusted source identity.", 64);
   }

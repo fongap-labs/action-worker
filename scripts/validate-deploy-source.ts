@@ -6,11 +6,13 @@ import {
 } from "./beta-deploy-authorization.ts";
 import { assertBetaPushReceipt } from "./beta-push-dispatch.ts";
 import {
-  assertBranchDeployEnvironment,
-  assertStablePublicationBranch,
-  branchNameForRole,
-  branchRoleOf,
-  isStableWorkflowRef,
+  assertDeployEnvironment,
+  assertDefaultPublicationBranch,
+  defaultBranch,
+  findDefaultBranch,
+  isDefaultWorkflowRef,
+  isGovernedBranch,
+  supportsChannel,
 } from "./branch-publication-policy.ts";
 import {
   centralCiWait,
@@ -61,6 +63,16 @@ const triggers: readonly string[] = ["manual", "push", "schedule"];
 const requiredKeys = ["request_id", "schema_version", "source_repository", "source_sha"];
 const optionalKeys = ["environment", "product", "source_branch", "trigger"];
 
+/** Deploy channels are capabilities: production needs stable, the beta environment needs beta. */
+function deployChannel(
+  repository: string,
+  branch: string,
+  environment: string | undefined
+): "stable" | "beta" | "unmanaged" {
+  const channel = environment === "beta" ? "beta" : "stable";
+  return supportsChannel(repository, branch, channel) ? channel : "unmanaged";
+}
+
 function hasOnlyKeys(value: Record<string, unknown>): boolean {
   const keys = Object.keys(value);
   return (
@@ -82,7 +94,7 @@ export function parseDeployRequest(value: unknown): DeployRequest {
     !shaPattern.test(value.source_sha) ||
     (value.source_branch !== undefined &&
       (typeof value.source_branch !== "string" ||
-        !["stable", "beta"].includes(branchRoleOf(value.source_branch) ?? ""))) ||
+        !isGovernedBranch(value.source_repository, value.source_branch))) ||
     (value.product !== undefined &&
       (typeof value.product !== "string" ||
         (value.product !== "" && !isProductName(value.product)))) ||
@@ -94,22 +106,24 @@ export function parseDeployRequest(value: unknown): DeployRequest {
   ) {
     throw new CliError("::error::Deploy request is invalid.", 64);
   }
-  if (branchRoleOf(value.source_branch ?? branchNameForRole("stable")) === "beta") {
-    if (
-      value.environment !== "beta" ||
-      !["manual", "schedule", "push"].includes(String(value.trigger))
-    ) {
-      throw new CliError("Beta deployment requires an explicit Beta request and trigger.", 65);
-    }
-  } else if (value.environment === "beta") {
-    throw new CliError("Beta deployment cannot use the main branch.", 65);
+  const sourceBranch = value.source_branch ?? findDefaultBranch(value.source_repository) ?? "";
+  if (
+    deployChannel(value.source_repository, sourceBranch, value.environment) === "unmanaged"
+  ) {
+    throw new CliError("Deploy source branch does not support the requested channel.", 65);
+  }
+  if (
+    value.environment === "beta" &&
+    !["manual", "schedule", "push"].includes(String(value.trigger))
+  ) {
+    throw new CliError("Beta deployment requires an explicit Beta request and trigger.", 65);
   }
   return value as DeployRequest;
 }
 
 /** Scheduled Beta ingress cannot masquerade as a manual request. */
 export function assertBetaDeployIngress(request: DeployRequest, event: string): void {
-  if (branchRoleOf(request.source_branch ?? branchNameForRole("stable")) !== "beta") return;
+  if (request.environment !== "beta") return;
   if (
     (event === "workflow_dispatch" && request.trigger === "manual") ||
     (event === "repository_dispatch" &&
@@ -159,9 +173,12 @@ async function main(): Promise<void> {
   if (
     process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_REPOSITORY !== defaultControlRepository ||
-    !isStableWorkflowRef()
+    !isDefaultWorkflowRef()
   ) {
-    throw new CliError("Deploy validation requires the trusted Action Worker main workflow.", 77);
+    throw new CliError(
+      "Deploy validation requires the trusted Action Worker default-branch workflow.",
+      77
+    );
   }
 
   const [
@@ -199,16 +216,18 @@ async function main(): Promise<void> {
 
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const repository = await reader.get(`repos/${request.source_repository}`);
-  const defaultBranch = getJsonString(repository, "default_branch");
-  assertStablePublicationBranch(defaultBranch);
-  const branch = request.source_branch ?? branchNameForRole("stable");
-  const isBeta = branchRoleOf(branch) === "beta";
-  if (request.environment) assertBranchDeployEnvironment(branch, request.environment);
+  const defaultBranchName = getJsonString(repository, "default_branch");
+  assertDefaultPublicationBranch(request.source_repository, defaultBranchName);
+  const branch = request.source_branch ?? defaultBranch(request.source_repository);
+  const isBeta = request.environment === "beta";
+  if (request.environment) {
+    assertDeployEnvironment(request.source_repository, branch, request.environment);
+  }
   assertBetaDeployIngress(request, process.env.GITHUB_EVENT_NAME ?? "");
   if (
     isBeta &&
     (process.env.GITHUB_REPOSITORY !== defaultControlRepository ||
-      !isStableWorkflowRef() ||
+      !isDefaultWorkflowRef() ||
       !isJsonRecord(repository) ||
       repository.private !== false)
   ) {
@@ -261,7 +280,7 @@ async function main(): Promise<void> {
       65
     );
   }
-  assertBranchDeployEnvironment(branch, manifest.environment);
+  assertDeployEnvironment(request.source_repository, branch, manifest.environment);
   assertDeployTrigger(trigger, manifest);
 
   const credentialSelection =
@@ -322,9 +341,9 @@ async function main(): Promise<void> {
   await appendLines(process.env.GITHUB_OUTPUT, [
     `source_repository=${request.source_repository}`,
     `source_sha=${resolvedSha}`,
-    `default_branch=${defaultBranch}`,
+    `default_branch=${defaultBranchName}`,
     `source_branch=${branch}`,
-    `source_role=${branchRoleOf(branch) ?? "unmanaged"}`,
+    `release_channel=${deployChannel(request.source_repository, branch, manifest.environment)}`,
     `adapter=${manifest.adapter}`,
     `product=${manifest.product}`,
     `product_directory=${manifest.product_directory}`,

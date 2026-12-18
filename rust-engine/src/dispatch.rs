@@ -9,7 +9,7 @@ use crate::failure_budget::{
     has_unresolved_ci_evidence_failure, CiFailureRetryDecision,
 };
 use crate::github::{GithubClient, GithubRead};
-use crate::policy::{branch_names, validate_repository_capability, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, validate_repository_capability, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,20 +36,24 @@ pub fn parse_dispatch_args(args: &[String], branch_policy: &Value) -> PolicyResu
     let head_sha = &args[3];
     let run_url = &args[4];
     let policy_path = &args[5];
-    let target_branch = match args.get(6) {
-        Some(branch) => branch.clone(),
-        None => branch_names(branch_policy)?.stable().to_string(),
-    };
-    if branch_names(branch_policy)?.role_of(&target_branch).is_none() {
-        return Err(PolicyError::new(
-            "Central CI target is not a managed branch.",
-            65,
-        ));
-    }
     if !crate::is_repository_name(repository) {
         return Err(PolicyError::new(
             "::error::Invalid central CI repository.",
             64,
+        ));
+    }
+    let branches = parse_branch_policy(branch_policy)?;
+    let target_branch = match args.get(6) {
+        Some(branch) => branch.clone(),
+        None => branches
+            .default_branch(repository)
+            .unwrap_or_default()
+            .to_string(),
+    };
+    if !branches.is_governed(repository, &target_branch) {
+        return Err(PolicyError::new(
+            "Central CI target is not a managed branch.",
+            65,
         ));
     }
     let valid_pr = !pr_number.starts_with('0') && pr_number.bytes().all(|b| b.is_ascii_digit());
@@ -125,19 +129,19 @@ pub fn run_dispatch_central_ci(
     now_ms: i64,
     attempt: &str,
 ) -> PolicyResult<DispatchOutcome> {
-    let names = branch_names(branch_policy)?;
-    let target_role = names.role_of(&inputs.target_branch).ok_or_else(|| {
-        PolicyError::new("Central CI target is not a managed branch.", 65)
-    })?;
+    let branches = parse_branch_policy(branch_policy)?;
+    let target = branches
+        .get(&inputs.repository, &inputs.target_branch)
+        .ok_or_else(|| {
+            PolicyError::new("Central CI target is not a managed branch.", 65)
+        })?;
     validate_repository_capability(&inputs.repository, grants, "pr")?;
     let branch_context = contract
-        .contexts
-        .get(target_role)
-        .and_then(|contexts| contexts.get("ci_evidence"))
-        .cloned()
+        .context(&inputs.repository, &inputs.target_branch, "ci_evidence")
+        .map(str::to_string)
         .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
     let ci = policy.get("ci").filter(|value| value.is_object());
-    let context = if target_role != "stable" {
+    let context = if !target.is_default() {
         branch_context.clone()
     } else {
         ci.and_then(|ci| ci.get("status_context"))
@@ -158,7 +162,7 @@ pub fn run_dispatch_central_ci(
             inputs.repository, inputs.head_sha
         ))
         .map_err(|error| PolicyError::new(error.message, 65))?;
-    let expected_scope = if target_role != "stable"
+    let expected_scope = if !target.is_default()
         || latest_ci_status(&current_status, &context)
             .and_then(|status| status.get("state").and_then(Value::as_str).map(str::to_string))
             == Some("success".to_string())
@@ -296,8 +300,8 @@ pub fn run_dispatch_central_ci(
             });
         }
     }
-    if target_role != "stable" {
-        // Non-stable managed branches must keep their exact PR snapshot until
+    if !target.is_default() {
+        // Non-default governed branches must keep their exact PR snapshot until
         // the dispatch reservation is recorded.
         let fresh = crate::ci_scope::read_current_pr_ci_scope(
             reader,
@@ -338,7 +342,7 @@ pub fn run_dispatch_central_ci(
     client_payload.insert("repository".to_string(), json!(inputs.repository));
     client_payload.insert("pr_number".to_string(), json!(inputs.pr_number));
     client_payload.insert("head_sha".to_string(), json!(inputs.head_sha));
-    if target_role != "stable" {
+    if !target.is_default() {
         client_payload.insert("target_branch".to_string(), json!(inputs.target_branch));
     }
     dispatch_client
@@ -362,7 +366,19 @@ mod tests {
     use super::*;
 
     fn policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/example": {
+                    "release_key": "example",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "example", "channels": ["stable"], "ruleset": {"name": "Protect main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "example-next", "channels": ["beta"], "ruleset": {"name": "Protect next", "template": "protected"}}
+                    }
+                }
+            }
+        })
     }
 
     #[test]

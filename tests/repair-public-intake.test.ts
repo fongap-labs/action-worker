@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parsePublicRepairIntake } from "../scripts/repair-public-intake.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 
 const timestamp = "2026-11-22T00:00:00.000Z";
-const stableBranch = branchNameForRole("stable");
+const stableBranch = defaultBranch("fongap-labs/action-worker");
 const root = "a".repeat(64);
 const head = "b".repeat(40);
 

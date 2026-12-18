@@ -96,10 +96,15 @@ pub fn has_verified_main_write_guard(
         .ok()
         .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
         .and_then(|value| value.parse::<u64>().ok());
-    let stable = crate::policy::branch_names(branch_policy)?
-        .stable()
+    let parsed = crate::policy::parse_branch_policy(branch_policy)?;
+    let stable = parsed
+        .default_branch(repository)
+        .ok_or_else(|| {
+            PolicyError::new("Managed repository has no governed default branch.", 65)
+        })?
         .to_string();
-    let context = crate::provenance::managed_branch_write_context(&stable, branch_policy)?;
+    let context =
+        crate::provenance::managed_branch_write_context(&stable, repository, branch_policy)?;
     let statuses = value
         .get("statuses")
         .and_then(Value::as_array)
@@ -185,13 +190,18 @@ pub fn validate_main_write_provenance(
             .get(&path)
             .map_err(|error| PolicyError::new(error.message, 65))
     };
-    let names = crate::policy::branch_names(branch_policy)?;
+    let parsed = crate::policy::parse_branch_policy(branch_policy)?;
+    let stable = parsed
+        .default_branch(repository)
+        .ok_or_else(|| {
+            PolicyError::new("Managed repository has no governed default branch.", 65)
+        })?
+        .to_string();
     let repository_value = read(format!("repos/{repository}"))?;
-    if text(&repository_value, "default_branch") != names.stable() {
+    if text(&repository_value, "default_branch") != stable {
         return Err(PolicyError::new(
             format!(
-                "::error::Managed repository default branch must use the stable role ({}): {repository}.",
-                names.stable()
+                "::error::Managed repository default branch must be the governed default ({stable}): {repository}."
             ),
             65,
         ));
@@ -222,7 +232,7 @@ pub fn validate_main_write_provenance(
     let attribution = crate::provenance::resolve_managed_branch_merge(
         reader,
         repository,
-        names.stable(),
+        &stable,
         main_sha,
         &commit,
         branch_policy,
@@ -544,6 +554,21 @@ mod tests {
         })
     }
 
+    fn policy() -> Value {
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/action-worker": {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Main write main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Main write next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
+    }
+
     #[test]
     fn requests_are_exact_and_pinned() {
         let parsed = parse_main_write_request(&request()).unwrap();
@@ -588,7 +613,7 @@ mod tests {
             None,
         );
         let contract = GateContract::default();
-        let branch_policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let branch_policy = policy();
         assert!(!has_verified_main_write_guard(
             &Reader,
             &json!({"statuses": []}),
@@ -625,7 +650,7 @@ mod tests {
             None,
         );
         let contract = GateContract::default();
-        let branch_policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let branch_policy = policy();
         for (repository, sha) in [("invalid", "a".repeat(40)), ("a/b", "main".to_string())] {
             assert_eq!(
                 validate_main_write_provenance(

@@ -13,7 +13,7 @@ import {
 import { openTaskTransfer } from "../scripts/task-transfer-envelope.ts";
 import { unpackTaskTransferFiles } from "../scripts/task-transfer-files.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/ai-gateway";
 const project = "demo";
 const bootstrapRef = "a".repeat(40);
 const artifactSecret = Buffer.alloc(32, 7);
@@ -79,7 +79,10 @@ test("trusted preparation sends a new task only an authenticated encrypted manif
       options(root, key.publicKey, join(root, "unused"), [], true)
     );
     assert.equal(prepared.restored, false);
-    assert.doesNotMatch(prepared.envelope.toString("utf8"), /fongap-labs|example|manifest/);
+    assert.doesNotMatch(
+      prepared.envelope.toString("utf8"),
+      new RegExp([...repository.split("/"), "manifest"].join("|"))
+    );
     const opened = openTaskTransfer(
       prepared.envelope,
       {

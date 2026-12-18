@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use crate::policy::{assert_branch_release_version, PolicyError, PolicyResult};
+use crate::policy::{assert_release_version, PolicyError, PolicyResult};
 use crate::release::{
     parse_release_build_manifest, ReleaseBuildManifest, RELEASE_VERSION_PATTERN,
 };
@@ -193,16 +193,10 @@ pub fn run_package_release_build(
     let branch = std::env::var("RELEASE_SOURCE_BRANCH")
         .ok()
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| {
-            crate::policy::branch_names(branch_policy)
-                .map(|names| names.stable().to_string())
-                .unwrap_or_default()
-        });
-    let role = crate::policy::branch_names(branch_policy)?
-        .role_of(&branch)
-        .map(str::to_string);
-    assert_branch_release_version(
+        .ok_or_else(|| PolicyError::new("RELEASE_SOURCE_BRANCH is required.", 64))?;
+    assert_release_version(
         branch_policy,
+        &arguments.source_repository,
         &branch,
         &arguments.version,
         arguments.version.contains("-beta."),
@@ -301,9 +295,7 @@ pub fn run_package_release_build(
     provenance.insert("schema_version".to_string(), json!("1"));
     provenance.insert("source_repository".to_string(), json!(arguments.source_repository));
     provenance.insert("source_sha".to_string(), json!(arguments.source_sha));
-    if role.as_deref() != Some("stable") {
-        provenance.insert("source_branch".to_string(), json!(branch));
-    }
+    provenance.insert("source_branch".to_string(), json!(branch));
     provenance.insert("artifact_repository".to_string(), json!(artifact_repository));
     provenance.insert("artifact_run_id".to_string(), json!(artifact_run_id));
     std::fs::write(

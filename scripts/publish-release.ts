@@ -9,13 +9,13 @@ import {
   verifyBetaReleaseSource,
 } from "./beta-release-authorization.ts";
 import {
-  assertBranchReleaseTag,
-  assertBranchReleaseVersion,
-  assertStablePublicationBranch,
-  branchNameForRole,
-  branchRoleOf,
+  assertDefaultPublicationBranch,
+  assertReleaseTag,
+  assertReleaseVersion,
+  governedBranch,
+  releaseTag as releaseTagForRecord,
 } from "./branch-publication-policy.ts";
-import { gateContextsForRole, loadGateContract } from "./governance-gate-contract.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { prepareReleaseNotes, type ReleasePolicy } from "./changelog-release-notes.ts";
 import { controlRepositoryOf, hasVerifiedCiEvidence } from "./ci-evidence.ts";
 import { requireStatusToken } from "./control-token.ts";
@@ -53,7 +53,8 @@ export { sha256File };
 type ReleaseRequest = {
   source_repository: string;
   source_sha: string;
-  source_branch?: string;
+  source_branch: string;
+  requested_version: string;
   artifact_repository: string;
   artifact_run_id: number;
   artifact_name: string;
@@ -184,8 +185,8 @@ function sameNames(actual: readonly string[], expected: readonly string[]): bool
   );
 }
 
-export function buildTag(version: string): string {
-  return `v${version}`;
+export function buildTag(version: string, releaseId = ""): string {
+  return releaseId === "" ? `v${version}` : `${releaseId}-v${version}`;
 }
 
 function compareReleaseVersions(left: string, right: string): number {
@@ -203,22 +204,25 @@ function compareReleaseVersions(left: string, right: string): number {
   return 0;
 }
 
-/** Published versions are ordered independently for each product and source route. */
+/**
+ * Published versions are ordered independently for each source route. Releases
+ * without a route line are historical and count against every line of the
+ * repository, so a new release can never reuse one of their versions.
+ */
 export function assertReleaseVersionOrder(
-  releases: readonly unknown[], key: string, branch: string, version: string
+  releases: readonly unknown[], branch: string, version: string
 ): void {
   for (const release of releases) {
     if (!isJsonRecord(release) || release.draft !== false) continue;
     const tag = getJsonString(release, "tag_name");
     const lines = getJsonString(release, "body").split(/\r?\n/);
-    const legacyPrefix = `${key}-v`;
-    const legacy = tag.startsWith(legacyPrefix);
-    if (!legacy && !lines.includes(`Product: ${key}`)) continue;
-    const route = lines.find((line) => line.startsWith("Route: "))?.slice(7) ??
-      (legacy ? (lines.includes("Beta branch CI evidence: verified") ? branchNameForRole("beta") : branchNameForRole("stable")) : "");
-    if (!route) throw new CliError("Published release has no verified route.", 65);
-    if (route !== branch) continue;
-    const previous = legacy ? tag.slice(legacyPrefix.length) : tag.startsWith("v") ? tag.slice(1) : "";
+    const route = lines.find((line) => line.startsWith("Route: "))?.slice(7) ?? "";
+    if (route !== "" && route !== branch) continue;
+    const previous =
+      /^v(.+)$/.exec(tag)?.[1] ??
+      /^[a-z0-9]+(?:-[a-z0-9]+)*-v(.+)$/.exec(tag)?.[1] ??
+      "";
+    if (!previous) continue;
     if (compareReleaseVersions(version, previous) <= 0) {
       throw new CliError(`Release version must be newer than ${tag} on ${branch}.`, 65);
     }
@@ -226,13 +230,13 @@ export function assertReleaseVersionOrder(
 }
 
 async function assertPublishedVersionOrder(
-  repository: string, key: string, branch: string, version: string, token: string
+  repository: string, branch: string, version: string, token: string
 ): Promise<void> {
   for (let page = 1; ; page += 1) {
     const releases = getJsonArray(await getGithubJson(
       `repos/${repository}/releases?per_page=100&page=${page}`, token
     ));
-    assertReleaseVersionOrder(releases, key, branch, version);
+    assertReleaseVersionOrder(releases, branch, version);
     if (releases.length < 100) return;
   }
 }
@@ -435,15 +439,25 @@ async function main(): Promise<void> {
 
   await validateRequest(requestPath);
   const request = asRequest(await readJson(requestPath));
-  const sourceBranch = request.source_branch ?? branchNameForRole("stable");
-  const isBeta = branchRoleOf(sourceBranch) === "beta";
+  const sourceRepository = request.source_repository;
+  const sourceBranch = request.source_branch;
+  const sourceRecord = governedBranch(sourceRepository, sourceBranch);
+  if (!sourceRecord) {
+    throw new CliError("::error::Release source branch is not governed.", 65);
+  }
+  const isBeta = request.requested_version.replace(/^v/, "").includes("-beta.");
+  if (!sourceRecord.channels.includes(isBeta ? "beta" : "stable")) {
+    throw new CliError(
+      "::error::Release source branch does not support the requested channel.",
+      65
+    );
+  }
   const releaseWriteToken = process.env.AW_RELEASE_WRITE_API_TOKEN ?? "";
   if (!releaseWriteToken)
     throw new CliError("Scoped release writer is required; no PAT fallback.", 77);
   if (isBeta && process.env.AW_NPM_DISPATCH_TOKEN) {
     throw new CliError("Beta release cannot receive formal-only publication capabilities.", 77);
   }
-  const sourceRepository = request.source_repository;
   const sourceSha = request.source_sha;
   const artifactRepository = request.artifact_repository;
   const artifactRunId = request.artifact_run_id;
@@ -460,10 +474,10 @@ async function main(): Promise<void> {
 
   const sourceRepoJson = await getGithubJson(`repos/${sourceRepository}`, controlToken);
   const defaultBranch = getJsonString(sourceRepoJson, "default_branch");
-  assertStablePublicationBranch(defaultBranch);
-  const publicationBranch = isBeta ? sourceBranch : defaultBranch;
+  assertDefaultPublicationBranch(sourceRepository, defaultBranch);
+  // The publication always reads the explicitly requested source line.
   const defaultCommit = await getGithubJson(
-    `repos/${sourceRepository}/commits/${publicationBranch}`,
+    `repos/${sourceRepository}/commits/${sourceBranch}`,
     controlToken
   );
   const defaultSha = getJsonString(defaultCommit, "sha");
@@ -495,7 +509,7 @@ async function main(): Promise<void> {
     const mainWrite = await assertTrustedMainWrite(sourceReader, sourceRepository, sourceSha, true);
     writeEvidence = `Main Write Guard: success via PR #${mainWrite.pr_number}`;
   }
-  const ciEvidence = `${gateContextsForRole(loadGateContract(), isBeta ? "beta" : "stable").ci_evidence}: success`;
+  const ciEvidence = `${gateContextsForBranch(loadGateContract(), sourceRepository, sourceBranch).ci_evidence}: success`;
 
   const runJson = await waitForCompletedRun(artifactRepository, artifactRunId, controlToken);
   const runRepository = isJsonRecord(runJson) ? getJsonString(runJson.repository, "full_name") : "";
@@ -615,7 +629,17 @@ async function main(): Promise<void> {
     }
 
     const manifest = asManifest(await readJson(manifestPath));
-    assertBranchReleaseVersion(sourceBranch, manifest.version, manifest.prerelease ?? false);
+    if (
+      manifest.version.replace(/^v/, "") !== request.requested_version.replace(/^v/, "")
+    ) {
+      throw new CliError("::error::Release manifest version differs from the dispatch request.", 66);
+    }
+    assertReleaseVersion(
+      sourceRepository,
+      sourceBranch,
+      manifest.version,
+      manifest.prerelease ?? false
+    );
     const controlRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
     const engine = join(
       controlRoot, "rust-engine", "target", "debug",
@@ -657,18 +681,25 @@ async function main(): Promise<void> {
         77
       );
     }
-    tag = buildTag(manifest.version);
+    tag = releaseTagForRecord(sourceRecord, manifest.version);
     const name = buildReleaseTitle(manifest.release_name, manifest.version);
     const isPrerelease = manifest.prerelease ?? false;
-    assertBranchReleaseTag(sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);
+    assertReleaseTag(
+      sourceRepository,
+      sourceBranch,
+      manifest.release_key,
+      manifest.version,
+      isPrerelease,
+      tag
+    );
     const licenseExpression = manifest.license?.expression ?? "Apache-2.0";
     const licenseFile = manifest.license?.file ?? "";
 
     const targetRepoJson = await getGithubJson(`repos/${targetRepository}`, controlToken);
     const targetBranch = getJsonString(targetRepoJson, "default_branch");
-    assertStablePublicationBranch(targetBranch);
+    assertDefaultPublicationBranch(targetRepository, targetBranch);
     const targetCommit = await getGithubJson(
-      `repos/${targetRepository}/commits/${isBeta && targetRepository === sourceRepository ? sourceBranch : targetBranch}`,
+      `repos/${targetRepository}/commits/${targetRepository === sourceRepository ? sourceBranch : targetBranch}`,
       controlToken
     );
     const targetSha = getJsonString(targetCommit, "sha");
@@ -699,7 +730,7 @@ async function main(): Promise<void> {
         artifactRunId,
         requestId,
         isPrerelease,
-        ...(isBeta ? { sourceBranch } : {}),
+        sourceBranch,
         assets: manifest.assets,
       });
       if (preTagNpmAsset) {
@@ -731,7 +762,7 @@ async function main(): Promise<void> {
       ]);
       return;
     }
-    await assertPublishedVersionOrder(targetRepository, manifest.release_key, sourceBranch, manifest.version, controlToken);
+    await assertPublishedVersionOrder(targetRepository, sourceBranch, manifest.version, controlToken);
     if (preTagNpmAsset && !process.env.AW_NPM_DISPATCH_TOKEN?.trim()) {
       throw new CliError(
         "::error::Scoped automatic npm workflow dispatch token is required before the Release tag.",
@@ -911,7 +942,7 @@ async function main(): Promise<void> {
         targetRepository
       );
     }
-    assertBranchReleaseTag(sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);
+    assertReleaseTag(sourceRepository, sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);
     isPublishAttempted = true;
     await runGithubCli(
       [

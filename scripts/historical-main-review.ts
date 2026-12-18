@@ -14,7 +14,7 @@ import {
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { commitStatusHistory, hasVerifiedMergeQueueMainWrite } from "./main-write-guard.ts";
 import { CliError } from "./runtime-command.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import {
   hasValidStatusAttestation,
   latestAttestedStatus,
@@ -108,7 +108,7 @@ export async function verifyCompletedGovernance(
     getJsonNumber(run, "id") === runId &&
       getJsonString(isJsonRecord(run) ? run.repository : null, "full_name") === controlRepository &&
       getJsonString(run, "path") === ".github/workflows/handle-pr-dispatch.yml" &&
-      getJsonString(run, "head_branch") === branchNameForRole("stable") &&
+      getJsonString(run, "head_branch") === (findDefaultBranch(controlRepository) ?? "") &&
       getJsonString(run, "event") === "repository_dispatch" &&
       getJsonString(run, "status") === "completed",
     "governance run identity, workflow and completion must match"
@@ -235,7 +235,8 @@ export async function reconcileHistoricalMainGuards(
         isJsonRecord(pull) &&
         pull.merged === true &&
         getJsonString(pull, "merge_commit_sha") === item.merge_sha &&
-        getJsonString(isJsonRecord(pull) ? pull.base : null, "ref") === branchNameForRole("stable") &&
+        getJsonString(isJsonRecord(pull) ? pull.base : null, "ref") ===
+          (findDefaultBranch(repository) ?? "") &&
         shaPattern.test(headSha) &&
         Number.isFinite(mergeTime),
       "the exact merged PR and original head must be attributable to this main SHA"
@@ -255,7 +256,7 @@ export async function reconcileHistoricalMainGuards(
             asTimestamp(getJsonString(gate, "created_at")) <= mergeTime
           ) &&
           await hasVerifiedMergeQueueMainWrite(
-            reader, repository, branchNameForRole("stable"), item.merge_sha, commit,
+            reader, repository, findDefaultBranch(repository) ?? "", item.merge_sha, commit,
             item.pr_number, headSha
           ),
         "queue evidence and title gate must verify the exact combined commit before merge"

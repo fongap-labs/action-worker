@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isCommitStatusCapacityError, scanOpenPullRequests } from "../scripts/intake-open-prs.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/ai-gateway";
 const controlRepository = "fongap-labs/action-worker";
 const saturatedHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const cleanHead = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
