@@ -86,8 +86,6 @@ pub mod review_target;
 pub mod control_access;
 #[path = "repository-settings.rs"]
 pub mod repository_settings;
-#[path = "approval.rs"]
-pub mod approval;
 #[path = "protection.rs"]
 pub mod protection;
 #[path = "queue.rs"]

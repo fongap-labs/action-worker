@@ -428,7 +428,7 @@ bootstrap_ref
 
 ### 9.1 任务源重新校验
 
-`run-task` 的载荷只是调用方的声明。校验载荷之后，`handle-task-dispatch.yml` 的 `validate` 作业会调用 `scripts/validate-task-source.ts`，使接收方以与部署路径相同的规则重新核对事实：
+`run-task` 的载荷只是调用方的声明。校验载荷之后，`handle-task-dispatch.yml` 的 `validate` 作业会调用 `aw-engine validate-task-source`，使接收方以与部署路径相同的规则重新核对事实：
 
 - `bootstrap_ref` 必须等于目标仓库默认分支的当前 HEAD；引用过期时，以退出码 75 失败，下一次分发会处理新的 HEAD；
 - 该提交必须带有通过重新校验的 `CI Evidence`。由 push 触发的任务可能先于 main 分支的 CI 到达，因此它最多等待约 20 分钟，只有在始终没有出现成功证据时才失败；
