@@ -288,7 +288,9 @@ jobs:
   verify:
     name: Verify engine distribution
     needs: [fingerprint, publish]
-    if: needs.publish.result == 'success' || needs.fingerprint.outputs.published == 'true'
+    # A skipped publish must not implicitly skip verification of an already
+    # published fingerprint; always() disables the implicit success() guard.
+    if: ${{ always() && !cancelled() && needs.fingerprint.result == 'success' && (needs.publish.result == 'success' || needs.fingerprint.outputs.published == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

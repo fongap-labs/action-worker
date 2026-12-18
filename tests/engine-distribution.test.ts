@@ -44,6 +44,19 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
   assert.match(workflow, /sleep 2/);
 });
 
+test("an already published engine fingerprint is still verified", () => {
+  const workflow = read(".github/workflows/engine-distribution.yml");
+  assert.match(workflow, /published: \$\{\{ steps\.existing\.outputs\.published \}\}/);
+  assert.match(
+    workflow,
+    /if: \$\{\{ always\(\) && !cancelled\(\) && needs\.fingerprint\.result == 'success' && \(needs\.publish\.result == 'success' \|\| needs\.fingerprint\.outputs\.published == 'true'\) \}\}/
+  );
+  assert.doesNotMatch(
+    workflow,
+    /if: needs\.publish\.result == 'success' \|\| needs\.fingerprint\.outputs\.published == 'true'/
+  );
+});
+
 test("engine fetch verifies before use and never falls back to an older engine", () => {
   const action = read(".github/actions/fetch-engine/action.yml");
   assert.match(action, /scripts\/engine-fingerprint\.ts/);
