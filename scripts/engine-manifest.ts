@@ -90,13 +90,19 @@ export function parseEngineManifest(value: unknown): EngineManifest {
     typeof manifest.target !== "string" ||
     !TARGET.test(manifest.target) ||
     typeof manifest.binary !== "string" ||
-    !/^[a-z0-9][a-z0-9.-]*$/.test(manifest.binary) ||
+    !/^[a-z0-9][a-z0-9._-]*$/.test(manifest.binary) ||
     typeof manifest.sha256 !== "string" ||
     !SHA256.test(manifest.sha256) ||
     !Number.isSafeInteger(manifest.bytes) ||
     (manifest.bytes as number) < 1 ||
     !Number.isSafeInteger(manifest.contract_schema_version) ||
     (manifest.contract_schema_version as number) < 1
+  ) {
+    throw new CliError("Engine artifact manifest is invalid.", 65);
+  }
+  if (
+    manifest.binary !==
+    engineAssetName(manifest.name as string, manifest.target as string)
   ) {
     throw new CliError("Engine artifact manifest is invalid.", 65);
   }
