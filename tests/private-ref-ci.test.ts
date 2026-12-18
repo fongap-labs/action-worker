@@ -85,11 +85,11 @@ test("private managed branch Linux and Windows run pinned source code on caller 
   }
 });
 
-test("private managed branch CI is a no-op on unmanaged branches", async () => {
+test("private managed branch CI is a no-op on ungoverned branches", async () => {
   const workflow = parse(await readFile(path, "utf8")) as Workflow;
-  const role = workflow.jobs.prepare?.steps.find((s) => s.name === "Validate managed branch role");
+  const role = workflow.jobs.prepare?.steps.find((s) => s.name === "Validate governed branch");
   assert.ok(role?.run);
-  assert.match(role.run, /unmanaged/);
+  assert.match(role.run, /ungoverned/);
   assert.match(role.run, /should_run=false/);
   for (const name of ["linux", "security", "windows"]) {
     assert.match(workflow.jobs[name]?.if ?? "", /should_run == 'true'/);

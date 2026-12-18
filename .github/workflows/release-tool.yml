@@ -108,7 +108,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
           SOURCE_REPOSITORY: ${{ steps.sync.outputs.source_repository }}
+          SOURCE_BRANCH: ${{ steps.sync.outputs.source_branch }}
           SOURCE_SHA: ${{ steps.sync.outputs.source_sha }}
+          REQUESTED_VERSION: ${{ inputs.version }}
           ARTIFACT_NAME: ${{ steps.sync.outputs.artifact_name }}
         shell: bash
         run: |
@@ -118,7 +120,9 @@ jobs:
             jq -cn \
               --arg request_id "tool-sync-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
               --arg source_repository "$SOURCE_REPOSITORY" \
+              --arg source_branch "$SOURCE_BRANCH" \
               --arg source_sha "$SOURCE_SHA" \
+              --arg requested_version "$REQUESTED_VERSION" \
               --arg artifact_repository "$GITHUB_REPOSITORY" \
               --argjson artifact_run_id "$GITHUB_RUN_ID" \
               --arg artifact_name "$ARTIFACT_NAME" \
@@ -128,7 +132,9 @@ jobs:
                   schema_version: "2",
                   request_id: $request_id,
                   source_repository: $source_repository,
+                  source_branch: $source_branch,
                   source_sha: $source_sha,
+                  requested_version: $requested_version,
                   artifact_repository: $artifact_repository,
                   artifact_run_id: $artifact_run_id,
                   artifact_name: $artifact_name

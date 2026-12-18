@@ -14,7 +14,7 @@ import {
 import { resolveManagedBranchMerge } from "../scripts/managed-branch-provenance.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
 
-const repository = "fongap-labs/dsh-plugin";
+const repository = "fongap-labs/ai-gateway";
 const mainSha = "a".repeat(40);
 const headSha = "b".repeat(40);
 const goodPr = {
@@ -340,7 +340,7 @@ test("a mismatched or untrusted audit snapshot fails closed before PR evidence",
   ]) {
     await assert.rejects(
       validateMainWriteProvenance(reader, repository, mainSha, false, snapshot),
-      /default branch must use the stable role|could not be resolved exactly/
+      /default branch must be governed|could not be resolved exactly/
     );
   }
   assert.deepEqual(requests, [], "invalid pinned snapshots must not consult GitHub for PR data");

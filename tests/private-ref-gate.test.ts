@@ -1,25 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { parsePrivateRefArgs } from "../scripts/private-ref-gate.ts";
 
+const repository = "fongap-labs/plugins";
+const betaBranch = repositoryBranches(repository).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 const valid = [
-  "fongap-labs/private-fixture",
+  repository,
   "a".repeat(40),
   "b".repeat(40),
   '["checks","desktop"]',
   "true",
-  branchNameForRole("beta"),
+  betaBranch,
 ];
 
 test("private branch evidence CLI requires immutable exact source identity", () => {
   assert.deepEqual(parsePrivateRefArgs(valid), {
-    repository: "fongap-labs/private-fixture",
+    repository,
     beforeSha: "a".repeat(40),
     headSha: "b".repeat(40),
     linuxShards: ["checks", "desktop"],
     hasWindows: true,
-    branchName: branchNameForRole("beta"),
+    branchName: betaBranch,
   });
 });
 

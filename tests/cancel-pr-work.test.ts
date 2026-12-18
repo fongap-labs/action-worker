@@ -25,9 +25,13 @@ test("central CI cleanup uses the pinned head and preserves merged revisions", (
     /group: central-ci-\$\{\{ github\.event\.client_payload\.repository \}\}-\$\{\{ github\.event\.client_payload\.head_sha \}\}/
   );
   const section = cleanup.slice(cleanup.indexOf("  central-ci:"));
-  assert.match(section, /if: needs\.validate\.outputs\.merged != 'true'/);
+  assert.match(
+    section,
+    /if: needs\.validate\.outputs\.merged != 'true' && needs\.validate\.outputs\.target_governed == 'true'/
+  );
   assert.match(section, /cancel-in-progress: true/);
-  assert.match(section, /needs\.validate\.outputs\.target_role != 'unmanaged'/);
+  // Branch roles were replaced by repository-scoped governed branch records.
+  assert.doesNotMatch(section, /target_role|unmanaged/);
   assert.match(cleanup, /target_branch="\$\(jq -r '\.base\.ref'/);
   assert.equal(cleanup.match(/gh api "repos\/\$REPOSITORY\/pulls\/\$PR_NUMBER"/g)?.length, 1);
 });

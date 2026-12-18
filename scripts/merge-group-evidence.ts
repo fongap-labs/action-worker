@@ -134,7 +134,11 @@ export async function verifyLiveQueuedMergeGroupEvidence(
     (path) => reader.get(path)
   );
   if (statuses === undefined) return undefined;
-  const context = gateContextsForBranch(loadGateContract(), options.targetBranch).ci_evidence;
+  const context = gateContextsForBranch(
+    loadGateContract(),
+    options.repository,
+    options.targetBranch
+  ).ci_evidence;
   const queueScope: MergeGroupCiScope = {
     repository: options.repository,
     targetBranch: options.targetBranch,
@@ -236,7 +240,11 @@ export async function queueEvidenceVerdictAvailable(
   reader: JsonReader,
   approved: PrCiScope
 ): Promise<boolean> {
-  const context = gateContextsForBranch(loadGateContract(), approved.targetBranch).ci_evidence;
+  const context = gateContextsForBranch(
+    loadGateContract(),
+    approved.repository,
+    approved.targetBranch
+  ).ci_evidence;
   for (const group of await listPullQueueRefs(reader, approved)) {
     const statuses = await getGithubJsonIfExists(
       `repos/${approved.repository}/commits/${group.headSha}/status`,
@@ -271,7 +279,11 @@ export async function verifyCentralMergeGroupEvidence(
   controlRepository: string,
   readCurrent: () => Promise<PrCiScope | undefined>
 ): Promise<MergeGroupSnapshot | undefined> {
-  const context = gateContextsForBranch(loadGateContract(), approved.targetBranch).ci_evidence;
+  const context = gateContextsForBranch(
+    loadGateContract(),
+    approved.repository,
+    approved.targetBranch
+  ).ci_evidence;
   for (const group of await listPullQueueRefs(reader, approved)) {
     // A dequeued combined commit may vanish; a missing status list is simply no evidence.
     // Check for a queue-scoped success before expensive snapshot and run verification reads.

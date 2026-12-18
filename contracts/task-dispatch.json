@@ -30,8 +30,9 @@
     },
     "target_branch": {
       "type": "string",
-      "enum": ["main", "dev"],
-      "default": "main"
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9._-]+$"
     },
     "agent_domain": {
       "type": "string",

@@ -5,16 +5,16 @@ import {
   reconcileMisattributedMainStatuses,
 } from "../scripts/main-status-reconcile.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
-import { gateContextsForRole, loadGateContract } from "../scripts/governance-gate-contract.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { gateContextsForBranch, loadGateContract } from "../scripts/governance-gate-contract.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 
 const repository = "fongap-labs/ai-gateway";
 const controlRepository = "fongap-labs/action-worker";
 const mainSha = "a".repeat(40);
 const mergedHeadSha = "b".repeat(40);
 const runId = 43883134424;
-const stableBranch = branchNameForRole("stable");
-const stableContexts = gateContextsForRole(loadGateContract(), "stable");
+const stableBranch = defaultBranch(repository);
+const stableContexts = gateContextsForBranch(loadGateContract(), repository, stableBranch);
 const stablePullPath = `repos/${repository}/pulls?state=all&head=${encodeURIComponent(
   `${repository.split("/")[0]}:${stableBranch}`
 )}&per_page=100`;

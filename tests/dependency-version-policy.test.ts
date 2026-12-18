@@ -5,13 +5,15 @@ import {
   evaluateDeclaration,
   parseDependencyPolicy,
 } from "../scripts/dependency-version-policy.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
+const stableBranch = defaultBranch("fongap-labs/action-worker");
+const betaBranch = repositoryBranches("fongap-labs/action-worker").find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 
 const date = "2026-11-27";
-const repo = "example/project";
+const repo = "fongap-labs/plugins";
 const source = {
   schema_version: 1,
   mode: "advisory",
@@ -101,7 +103,7 @@ test("central version catalog validates and enforces the ratchet mode", () => {
 });
 
 test("exact declarations and minor series are compared without claiming range compatibility", () => {
-  const policy = parseDependencyPolicy(source, "example");
+  const policy = parseDependencyPolicy(source, "fongap-labs");
   assert.equal(
     evaluateDeclaration(policy, repo, stableBranch, "tool:node", "24.22.3", date),
     "matching"
@@ -125,7 +127,7 @@ test("exact declarations and minor series are compared without claiming range co
 });
 
 test("exceptions are exact, branch scoped and expire without automatic extension", () => {
-  const policy = parseDependencyPolicy(source, "example");
+  const policy = parseDependencyPolicy(source, "fongap-labs");
   assert.equal(
     evaluateDeclaration(policy, repo, betaBranch, "tool:node", "26.13.1", date),
     "excepted"
@@ -139,7 +141,7 @@ test("exceptions are exact, branch scoped and expire without automatic extension
     "different"
   );
   assert.equal(
-    evaluateDeclaration(policy, "example/other", betaBranch, "tool:node", "26.13.1", date),
+    evaluateDeclaration(policy, "fongap-labs/other", betaBranch, "tool:node", "26.13.1", date),
     "different"
   );
   assert.equal(
@@ -152,7 +154,7 @@ test("policy rejects wildcard, duplicate, foreign, malformed and unscoped except
   const entry = source.exceptions[0]!;
   for (const exceptions of [
     [entry, entry],
-    [{ ...entry, repository: "example/*" }],
+    [{ ...entry, repository: "fongap-labs/*" }],
     [{ ...entry, repository: "other/project" }],
     [{ ...entry, branch: "*" }],
     [{ ...entry, declaration: "*" }],
@@ -160,13 +162,13 @@ test("policy rejects wildcard, duplicate, foreign, malformed and unscoped except
     [{ ...entry, reason: "" }],
     [{ ...entry, dependency: "npm:react" }],
   ]) {
-    assert.throws(() => parseDependencyPolicy({ ...source, exceptions }, "example"));
+    assert.throws(() => parseDependencyPolicy({ ...source, exceptions }, "fongap-labs"));
   }
-  assert.throws(() => parseDependencyPolicy({ ...source, mode: "enforced" }, "example"));
+  assert.throws(() => parseDependencyPolicy({ ...source, mode: "enforced" }, "fongap-labs"));
   assert.throws(() =>
     parseDependencyPolicy(
       { ...source, catalog: { "npm:react": { class: "framework", version: "19.0.0" } } },
-      "example"
+      "fongap-labs"
     )
   );
 });

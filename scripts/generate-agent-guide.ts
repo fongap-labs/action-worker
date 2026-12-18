@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { defaultBranch } from "./branch-publication-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 const commonHeading = "## 通用规则\n";
@@ -53,7 +53,7 @@ export function renderAgentGuide(
     throw new CliError("Repository identity and project rules are required.", 65);
   }
   commonAgentRules(centralGuide);
-  const stable = branchNameForRole("stable");
+  const stable = defaultBranch(repository);
   return `# 智能体指南\n请先阅读中央规范：https://github.com/fongap-labs/action-worker/blob/${stable}/docs/AGENT_POLICY.md\n再阅读本仓库 AGENT_CONTEXT.md；冲突以中央规范为准。保护分支走 PR；验证后如实报告，禁止泄露凭据。\n`;
 }
 

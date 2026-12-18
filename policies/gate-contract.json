@@ -1,15 +1,113 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "branch_status_contexts": {
-    "stable": {
-      "pr_governance": "PR Governance",
-      "ci_evidence": "CI Evidence",
-      "merge_validation": "validate-merge"
+    "fongap-labs/action-worker": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
     },
-    "beta": {
-      "pr_governance": "Next PR Governance",
-      "ci_evidence": "Next CI Evidence",
-      "merge_validation": "validate-merge-next"
+    "fongap-labs/ai-gateway": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
+    },
+    "fongap-labs/delta": {
+      "main": {
+        "pr_governance": "main PR Governance",
+        "ci_evidence": "main CI Evidence",
+        "merge_validation": "main validate-merge"
+      },
+      "custom": {
+        "pr_governance": "custom PR Governance",
+        "ci_evidence": "custom CI Evidence",
+        "merge_validation": "custom validate-merge"
+      }
+    },
+    "fongap-labs/delta-suite": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
+    },
+    "fongap-labs/app-source": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
+    },
+    "fongap-labs/internal-vault": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
+    },
+    "fongap-labs/external-vault": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
+    },
+    "fongap-labs/plugins": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
+    },
+    "fongap-labs/mcp-hub": {
+      "main": {
+        "pr_governance": "PR Governance",
+        "ci_evidence": "CI Evidence",
+        "merge_validation": "validate-merge"
+      },
+      "next": {
+        "pr_governance": "Next PR Governance",
+        "ci_evidence": "Next CI Evidence",
+        "merge_validation": "validate-merge-next"
+      }
     }
   },
   "trusted_workflows": {

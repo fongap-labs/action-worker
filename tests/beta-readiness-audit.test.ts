@@ -8,7 +8,7 @@ import {
 } from "../scripts/audit-beta-readiness.ts";
 import { formalTagProtection } from "../scripts/beta-release-authorization.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/ai-gateway";
 const control = "fongap-labs/action-worker";
 const grants = { [repository]: ["pr", "release-source", "release-target", "deploy"] };
 const policy = { schema_version: 1, mode: "prepare" };

@@ -7,7 +7,7 @@ import {
   inspectRef,
   inventoryDependencies,
 } from "../scripts/audit-dependency-inventory.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { parseDependencyPolicy } from "../scripts/dependency-version-policy.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 
@@ -110,7 +110,7 @@ function fixtureReader(truncated = false, moved = false, count = 1) {
       calls.push(path);
       if (path.endsWith("/branches/next")) throw new GithubHttpError(404);
       const content = JSON.stringify({
-        dependencies: { react: path.includes("/two/") ? "19.0.0" : "18.0.0" },
+        dependencies: { react: path.includes("/delta-suite/") ? "19.0.0" : "18.0.0" },
       });
       if (path.endsWith("/branches/main")) {
         const count = (branchReads.get(path) ?? 0) + 1;
@@ -151,7 +151,10 @@ test("branch inventory uses immutable Git objects and marks truncation and movem
   assert.equal(result.locks, 1);
   assert.equal(result.baseSha, sha);
   assert.equal(result.located[0]?.blob_sha, blob);
-  assert.equal((await inspectRef(reader, "example/one", branchNameForRole("beta"))).state, "absent");
+  const betaBranch = repositoryBranches("fongap-labs/action-worker").find(
+    (record) => !record.isDefault && record.channels.includes("beta")
+  )!.branch;
+  assert.equal((await inspectRef(reader, "example/one", betaBranch)).state, "absent");
   assert.equal((await inspectRef(fixtureReader(true), "example/one", "main")).state, "incomplete");
   assert.equal(
     (await inspectRef(fixtureReader(false, true), "example/one", "main")).state,
@@ -179,12 +182,12 @@ test("new repositories are discovered without grants, and private details stay r
   const result = await inventoryDependencies(
     reader,
     [
-      { full_name: "example/one", private: false, archived: false },
-      { full_name: "example/two", private: false, archived: false },
-      { full_name: "example/hidden", private: true, archived: false },
-      { full_name: "example/old", private: false, archived: true },
+      { full_name: "fongap-labs/plugins", private: false, archived: false },
+      { full_name: "fongap-labs/delta-suite", private: false, archived: false },
+      { full_name: "fongap-labs/internal-vault", private: true, archived: false },
+      { full_name: "fongap-labs/mcp-hub", private: false, archived: true },
     ],
-    "example",
+    "fongap-labs",
     [],
     parseDependencyPolicy(
       {
@@ -211,9 +214,9 @@ test("new repositories are discovered without grants, and private details stay r
   assert.equal(result.public_remediation_plans[0]?.changes[0]?.strategy, "pnpm-lock");
   assert.equal(result.common_public_dependencies[0]?.differentDeclarations, true);
   assert.equal(result.common_public_dependencies[0]?.key, "main/npm:react");
-  assert.doesNotMatch(JSON.stringify(result), /hidden/);
-  assert.ok(reader.calls.some((path) => path.includes("/hidden/")));
-  assert.ok(!reader.calls.some((path) => path.includes("/old/")));
+  assert.doesNotMatch(JSON.stringify(result), /internal-vault/);
+  assert.ok(reader.calls.some((path) => path.includes("/internal-vault/")));
+  assert.ok(!reader.calls.some((path) => path.includes("/mcp-hub/")));
 });
 
 test("scheduled inventory reuses existing read-only App credential", () => {

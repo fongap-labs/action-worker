@@ -561,7 +561,7 @@ test("main CI retries a signed old failure only after trusted control revision c
 });
 
 test("main CI will not retry a signed failure from an untrusted or unfinished run", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const controlRepository = "fongap-labs/action-worker";
   const newerControl = "2222222222222222222222222222222222222222";
   for (const run of [
@@ -604,7 +604,7 @@ test("main CI will not retry a signed failure from an untrusted or unfinished ru
 });
 
 test("central CI shares its three-run budget across transient fingerprints for the same SHA", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   for (const [attempts, fingerprints] of [
     [1, [failureFingerprint]],
     [2, [failureFingerprint]],
@@ -649,7 +649,7 @@ test("central CI shares its three-run budget across transient fingerprints for t
 });
 
 test("central CI waits for server Retry-After before retrying the same fingerprint", async () => {
-  const repository = "fongap-labs/example";
+  const repository = "fongap-labs/ai-gateway";
   const createdAt = new Date(Date.now() - 60_000).toISOString();
   const status = signedFailures(repository, shaA, [801], createdAt, 900);
   let dispatches = 0;

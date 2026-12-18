@@ -6,7 +6,6 @@
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use crate::{branch_name_for_role, branch_role};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
@@ -163,11 +162,11 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
             64,
         ));
     }
-    let default_branch = branch_name_for_role("stable").unwrap_or_default();
-    let target_branch = as_str(object.get("target_branch")).unwrap_or(&default_branch);
-    if branch_role(target_branch).is_none() {
+    let default_branch = crate::default_branch(repository).unwrap_or_default();
+    let target_branch = as_str(object.get("target_branch")).unwrap_or(default_branch);
+    if !crate::is_governed_branch(repository, target_branch) {
         return Err(ValidationError::new(
-            "::error::Task target_branch must use a declared managed branch role.",
+            "::error::Task target_branch must be a governed branch of the repository.",
             64,
         ));
     }
@@ -193,14 +192,14 @@ pub fn task_concurrency_group(
             64,
         ));
     }
-    let Some(role) = branch_role(target_branch) else {
+    let Some(record) = crate::governed_branch(repository, target_branch) else {
         return Err(ValidationError::new(
             "::error::Task concurrency target branch is invalid.",
             64,
         ));
     };
     let mut identity = vec![repository.to_lowercase(), project.to_string()];
-    if role != "stable" {
+    if !record.is_default() {
         identity.push(target_branch.to_string());
     }
     let encoded = serde_json::to_string(&identity).unwrap_or_default();

@@ -6,7 +6,7 @@ import {
   isSafeRelativePath as safeRelativePath,
 } from "./lib/manifest-input-validation.ts";
 import { CliError } from "./runtime-command.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
+import { isDefaultBranch, isGovernedBranch } from "./branch-publication-policy.ts";
 
 /** The PR changed or is ineligible for repair while intake was scanning it. */
 export class DependencyRepairUnavailable extends CliError {
@@ -272,7 +272,7 @@ export function resolveDependencyRepairCandidate(
     headSha !== request.head_sha ||
     !shaPattern.test(baseSha) ||
     !headRef ||
-    branchRoleOf(headRef) !== undefined ||
+    isGovernedBranch(request.repository, headRef) ||
     !actor ||
     headRepo !== request.repository
   ) {
@@ -324,8 +324,8 @@ export function hasPotentialDependencyRepair(
   return manifest.repairs.some(
     (repair) =>
       (repair.adapter === "uv-lock" ||
-        (branchRoleOf(facts.base_ref ?? "") === "stable" && facts.is_public === true)) &&
-      branchRoleOf(facts.head_ref) === undefined &&
+        (isDefaultBranch(facts.repository, facts.base_ref ?? "") && facts.is_public === true)) &&
+      !isGovernedBranch(facts.repository, facts.head_ref) &&
       repair.trusted_actor === facts.actor &&
       facts.head_ref.startsWith(repair.head_prefix)
   );
@@ -353,8 +353,9 @@ export function selectDependencyRepair(
 ): DependencyRepairRule | null {
   const matches = manifest.repairs.filter(
     (repair) =>
-      (repair.adapter === "uv-lock" || (branchRoleOf(facts.base_ref ?? "") === "stable" && facts.is_public === true)) &&
-      branchRoleOf(facts.head_ref) === undefined &&
+      (repair.adapter === "uv-lock" ||
+        (isDefaultBranch(facts.repository, facts.base_ref ?? "") && facts.is_public === true)) &&
+      !isGovernedBranch(facts.repository, facts.head_ref) &&
       repair.trusted_actor === facts.actor &&
       facts.head_ref.startsWith(repair.head_prefix) &&
       repair.trigger_paths.some((path) => facts.changed_paths.includes(path))

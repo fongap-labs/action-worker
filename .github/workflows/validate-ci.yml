@@ -27,8 +27,9 @@ jobs:
     outputs:
       full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
       downstream_required: ${{ steps.downstream_scope.outputs.required }}
-      stable_branch: ${{ steps.branch_policy.outputs.STABLE_BRANCH }}
+      default_branch: ${{ steps.branch_policy.outputs.DEFAULT_BRANCH }}
       managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
+      engine_changed: ${{ steps.engine_changes.outputs.changed }}
     steps:
       - name: Checkout exact change head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,23 +79,15 @@ jobs:
           path: runtime-control
           persist-credentials: false
 
-      # The distributed engine, not only the candidate source build, must accept
-      # the policy in this exact commit. A policy change therefore requires a
-      # matching engine pin in the same pull request.
-      - name: Verify pinned engine accepts branch policy
+      # The deployed engine must still accept the deployed (base) policy, and the
+      # candidate engine must accept this commit's policy. A breaking policy change
+      # therefore ships together with the engine that implements it.
+      - name: Preserve trusted engine
         shell: bash
         run: |
           set -Eeuo pipefail
-          GITHUB_OUTPUT="$RUNNER_TEMP/pinned-branch-policy.out" \
-            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" \
-            resolve-branch-policy "$GITHUB_WORKSPACE/policies"
-
-      - name: Verify engine distribution and contract compatibility
-        if: steps.engine_changes.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AW_ENGINE_BINARY: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
-        run: node "$GITHUB_WORKSPACE/scripts/verify-engine-contract.ts"
+          cp "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" "$RUNNER_TEMP/pinned-aw-engine"
+          chmod +x "$RUNNER_TEMP/pinned-aw-engine"
 
       - name: Install pinned Rust toolchain
         if: steps.engine_changes.outputs.changed == 'true'
@@ -106,14 +99,40 @@ jobs:
         if: steps.engine_changes.outputs.changed == 'true'
         run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
-      - name: Resolve trusted managed branch roles
-        id: branch_policy
+      - name: Verify deployed engine accepts deployed policy
         shell: bash
         run: |
           set -Eeuo pipefail
-          POLICY_DIR="$GITHUB_WORKSPACE/policies"
-          [ -d runtime-control/policies ] && POLICY_DIR="$GITHUB_WORKSPACE/runtime-control/policies"
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy "$POLICY_DIR"
+          [ -d runtime-control/policies ] || exit 0
+          GITHUB_OUTPUT="$RUNNER_TEMP/pinned-branch-policy.out" \
+            "$RUNNER_TEMP/pinned-aw-engine" resolve-branch-policy "$GITHUB_WORKSPACE/runtime-control/policies"
+
+      - name: Verify engine accepts branch policy
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          GITHUB_OUTPUT="$RUNNER_TEMP/candidate-branch-policy.out" \
+            "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" \
+            resolve-branch-policy --repository "$TARGET_REPOSITORY" "$GITHUB_WORKSPACE/policies"
+
+      - name: Verify engine distribution and contract compatibility
+        if: steps.engine_changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AW_ENGINE_BINARY: ${{ github.workspace }}/rust-engine/target/debug/aw-engine
+        run: node "$GITHUB_WORKSPACE/scripts/verify-engine-contract.ts"
+
+      - name: Resolve governed branches
+        id: branch_policy
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy \
+            --repository "$TARGET_REPOSITORY" "$GITHUB_WORKSPACE/policies"
 
       - name: Run Rust engine production tests
         if: steps.engine_changes.outputs.changed == 'true'
@@ -307,14 +326,27 @@ jobs:
       - name: Install TypeScript toolchain
         run: npm ci
 
+      # When this very PR changes the engine, the reviewed candidate must run the gate:
+      # the deployed engine predates the policy schema in this commit. Otherwise the
+      # trusted deployed engine stays authoritative.
+      - name: Install pinned Rust toolchain for the dependency gate
+        if: github.event_name == 'pull_request' && needs.change-governance.outputs.engine_changed == 'true'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build candidate engine for the dependency gate
+        if: github.event_name == 'pull_request' && needs.change-governance.outputs.engine_changed == 'true'
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
+
       - name: Enforce central dependency version drift gate
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MERGE_SHA: ${{ github.sha }}
-          STABLE_BRANCH: ${{ needs.change-governance.outputs.stable_branch }}
+          DEFAULT_BRANCH: ${{ needs.change-governance.outputs.default_branch }}
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift local "$GITHUB_REPOSITORY" "$STABLE_BRANCH" "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dependency-drift local "$GITHUB_REPOSITORY" "$DEFAULT_BRANCH" "$BASE_SHA" "$MERGE_SHA" "$GITHUB_WORKSPACE"
 
       - name: Type-check TypeScript
         run: npm run typecheck
@@ -402,6 +434,18 @@ jobs:
             --config .direct-ingress-staging.wrangler.json \
             --outdir "$RUNNER_TEMP/aw-ingress-bundle"
           test -n "$(find "$RUNNER_TEMP/aw-ingress-bundle" -type f -name '*.js' -print -quit)"
+
+      # Contract tests invoke the engine binary; when this PR changes the engine,
+      # the reviewed candidate must be the one under test.
+      - name: Install pinned Rust toolchain for contract tests
+        if: needs.change-governance.outputs.engine_changed == 'true'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build candidate engine for contract tests
+        if: needs.change-governance.outputs.engine_changed == 'true'
+        run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
       - name: Run TypeScript unit tests
         run: AW_REPOSITORY_POLICY="$(jq -ce '.grants' policies/repository-access.json)" npm test
@@ -668,7 +712,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.merge_app.outputs.token }}
           REPOSITORY: ${{ github.repository }}
-          STABLE_BRANCH: ${{ needs.change-governance.outputs.stable_branch }}
+          DEFAULT_BRANCH: ${{ needs.change-governance.outputs.default_branch }}
           MANAGED_BRANCHES: ${{ needs.change-governance.outputs.managed_branches }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -686,7 +730,7 @@ jobs:
           verify_existing_merge() {
             local latest merged_sha base_status stable_status
             latest="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")" || return 1
-            jq -e --arg head "$HEAD_SHA" --arg title "$PR_TITLE" --arg stable "$STABLE_BRANCH" --argjson managed "$MANAGED_BRANCHES" '
+            jq -e --arg head "$HEAD_SHA" --arg title "$PR_TITLE" --arg stable "$DEFAULT_BRANCH" --argjson managed "$MANAGED_BRANCHES" '
               .state == "closed" and .merged == true and .draft == false and
               .head.sha == $head and .title == $title and
               .base.ref == $stable and
@@ -697,7 +741,7 @@ jobs:
             ' <<< "$latest" >/dev/null || return 1
             merged_sha="$(jq -r '.merge_commit_sha' <<< "$latest")"
             base_status="$(gh api "repos/$REPOSITORY/compare/$BASE_SHA...$merged_sha" --jq '.status')" || return 1
-            stable_status="$(gh api "repos/$REPOSITORY/compare/$merged_sha...$STABLE_BRANCH" --jq '.status')" || return 1
+            stable_status="$(gh api "repos/$REPOSITORY/compare/$merged_sha...$DEFAULT_BRANCH" --jq '.status')" || return 1
             [[ "$base_status" == "ahead" || "$base_status" == "identical" ]] || return 1
             [[ "$stable_status" == "ahead" || "$stable_status" == "identical" ]] || return 1
             echo "Validated PR head was already merged at $merged_sha; no duplicate merge needed."
@@ -709,7 +753,7 @@ jobs:
             }
             exit 0
           fi
-          jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg title "$PR_TITLE" --arg stable "$STABLE_BRANCH" --argjson managed "$MANAGED_BRANCHES" '
+          jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg title "$PR_TITLE" --arg stable "$DEFAULT_BRANCH" --argjson managed "$MANAGED_BRANCHES" '
             .state == "open" and .merged == false and .draft == false and
             .head.sha == $head and .base.sha == $base and .title == $title and
             .base.ref == $stable and
@@ -723,14 +767,14 @@ jobs:
           # Strict required checks only merge an up-to-date head. Refreshing the branch is not a
           # merge: it creates a new head that must pass CI again. Compare ancestry instead of
           # mergeable_state, which GitHub may still be computing (null/unknown).
-          encoded_stable="$(jq -nr --arg ref "$STABLE_BRANCH" '$ref | @uri')"
+          encoded_stable="$(jq -nr --arg ref "$DEFAULT_BRANCH" '$ref | @uri')"
           live_base="$(gh api "repos/$REPOSITORY/git/ref/heads/$encoded_stable" --jq '.object.sha')"
           [[ "$live_base" =~ ^[0-9a-f]{40}$ ]]
           base_relation="$(gh api "repos/$REPOSITORY/compare/$live_base...$HEAD_SHA" --jq '.status')"
           if [[ "$base_relation" != "ahead" && "$base_relation" != "identical" ]]; then
             if gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
                  -f expected_head_sha="$HEAD_SHA" >/dev/null 2>&1; then
-              echo "PR branch was behind $STABLE_BRANCH; refreshed it and awaits fresh CI before merge."
+              echo "PR branch was behind $DEFAULT_BRANCH; refreshed it and awaits fresh CI before merge."
               exit 0
             fi
             echo "::error::PR branch does not contain the current base and cannot be refreshed automatically." >&2

@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 
 use crate::github::{GithubClient, GithubRead};
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{PolicyError, PolicyResult};
 use crate::provenance::managed_branch_label;
 
 const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
@@ -22,10 +22,14 @@ fn number(value: &Value, key: &str) -> f64 {
     value.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn incident_prefix(branch: &str, branch_policy: &Value) -> PolicyResult<String> {
+fn incident_prefix(
+    branch: &str,
+    repository: &str,
+    branch_policy: &Value,
+) -> PolicyResult<String> {
     Ok(format!(
         "{} write incident:",
-        managed_branch_label(branch, branch_policy)?
+        managed_branch_label(branch, repository, branch_policy)?
     ))
 }
 
@@ -85,11 +89,11 @@ pub fn find_incidents(
     branch: &str,
     branch_policy: &Value,
 ) -> PolicyResult<Vec<Value>> {
-    let prefix = incident_prefix(branch, branch_policy)?;
+    let prefix = incident_prefix(branch, repository, branch_policy)?;
     if !crate::is_repository_name(repository) {
         return Err(PolicyError::new("::error::Invalid incident repository.", 65));
     }
-    let branch_label = managed_branch_label(branch, branch_policy)?;
+    let branch_label = managed_branch_label(branch, repository, branch_policy)?;
     let mut incidents = Vec::new();
     for page in 1..=100 {
         let response = match reader.get(&format!(
@@ -196,17 +200,28 @@ pub fn assert_no_open_main_write_incidents(
     repository: &str,
     branch_policy: &Value,
 ) -> PolicyResult<()> {
+    let branch = crate::policy::parse_branch_policy(branch_policy)?
+        .default_branch(repository)
+        .ok_or_else(|| {
+            PolicyError::new("Repository has no governed default branch.", 65)
+        })?
+        .to_string();
     assert_no_open_managed_write_incidents(
         reader,
         issue_client,
         repository,
-        branch_names(branch_policy)?.stable(),
+        &branch,
         branch_policy,
     )
 }
 
-pub fn incident_title(sha: &str, branch: &str, branch_policy: &Value) -> PolicyResult<String> {
-    let prefix = incident_prefix(branch, branch_policy)?;
+pub fn incident_title(
+    sha: &str,
+    branch: &str,
+    repository: &str,
+    branch_policy: &Value,
+) -> PolicyResult<String> {
+    let prefix = incident_prefix(branch, repository, branch_policy)?;
     if !crate::is_full_sha(sha) {
         return Err(PolicyError::new(
             format!("::error::Invalid {branch} write incident SHA."),
@@ -223,7 +238,7 @@ pub fn should_create_incident(
     branch: &str,
     branch_policy: &Value,
 ) -> PolicyResult<bool> {
-    let title = incident_title(sha, branch, branch_policy)?;
+    let title = incident_title(sha, branch, repository, branch_policy)?;
     let incidents = find_incidents(reader, repository, "all", branch, branch_policy)?;
     Ok(!incidents
         .iter()
@@ -234,20 +249,33 @@ pub fn should_create_incident(
 mod tests {
     use super::*;
 
+    const REPOSITORY: &str = "fongap-labs/action-worker";
+
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                REPOSITORY: {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Incident main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Incident next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
     }
 
     #[test]
     fn incident_titles_are_branch_scoped_and_short() {
         let policy = branch_policy();
         assert_eq!(
-            incident_title(&"a".repeat(40), "main", &policy).unwrap(),
+            incident_title(&"a".repeat(40), "main", REPOSITORY, &policy).unwrap(),
             "Main write incident: aaaaaaaaaaaa"
         );
-        assert!(incident_title("main", "main", &policy).is_err());
-        assert!(incident_title(&"a".repeat(40), "next", &policy).is_err());
-        assert!(incident_title(&"a".repeat(40), "dev", &policy).is_err());
+        assert!(incident_title("main", "main", REPOSITORY, &policy).is_err());
+        assert!(incident_title(&"a".repeat(40), "next", REPOSITORY, &policy).is_err());
+        assert!(incident_title(&"a".repeat(40), "dev", REPOSITORY, &policy).is_err());
     }
 
     #[test]

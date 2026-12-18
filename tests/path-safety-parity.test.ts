@@ -16,7 +16,7 @@ test("path safety checks agree with the Rust shadow corpus", () => {
     new URL("../rust-engine/corpus/path-safety-cases.txt", import.meta.url),
     "utf8"
   );
-  for (const row of corpus.split("\n")) {
+  for (const row of corpus.split(/\r?\n/)) {
     if (row === "") continue;
     const [path = "", expected = ""] = row.split("\t");
     assert.equal(isSafe(path), expected === "1", `unexpected authority result for ${row}`);

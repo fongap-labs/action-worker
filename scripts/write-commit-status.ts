@@ -1,9 +1,9 @@
 import { mergeGroupCiScopeDescription, prCiScopeDescription } from "./ci-scope-receipt.ts";
 import { requireToken } from "./control-token.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import {
+  findGateContextsForBranch,
   gateContextsForBranch,
-  gateContextsForRole,
   gateRoles,
   loadGateContract,
 } from "./governance-gate-contract.ts";
@@ -19,14 +19,14 @@ export function resolveCiSuccessDescription(
   env: NodeJS.ProcessEnv
 ): string {
   const contract = loadGateContract();
-  const roles = Object.keys(contract.branch_status_contexts);
-  const ciContexts = roles.map(
-    (role) => gateContextsForRole(contract, role).ci_evidence
+  const branchRecords = Object.values(contract.branch_status_contexts).flatMap((branches) =>
+    Object.values(branches)
   );
+  const ciContexts = branchRecords.map((contexts) => contexts.ci_evidence);
   const number = env.AW_CI_SCOPE_PR_NUMBER;
   const queueRef = env.AW_CI_SCOPE_MERGE_GROUP_REF ?? "";
   // A queue commit's merge gate is bound to the same queue scope as its CI Evidence.
-  const gates = roles.map((role) => gateContextsForRole(contract, role).merge_validation);
+  const gates = branchRecords.map((contexts) => contexts.merge_validation);
   if (!ciContexts.includes(context) && !(queueRef && gates.includes(context))) {
     return description;
   }
@@ -35,7 +35,7 @@ export function resolveCiSuccessDescription(
       throw new CliError("Merge group CI evidence cannot carry a PR snapshot scope.", 65);
     }
     const targetBranch = env.AW_CI_SCOPE_BRANCH ?? "";
-    const branchContexts = gateContextsForBranch(contract, targetBranch);
+    const branchContexts = gateContextsForBranch(contract, repository, targetBranch);
     if (branchContexts.ci_evidence !== context && branchContexts.merge_validation !== context) {
       throw new CliError("CI status context does not match the target branch.", 65);
     }
@@ -48,11 +48,11 @@ export function resolveCiSuccessDescription(
     });
   }
   if (number === undefined || number === "0") {
-    // A bare branch push has no PR snapshot. Stable head evidence attests the main write and
-    // Beta head evidence is the release source proof, so both are consumed unscoped.
-    const targetBranch = env.AW_CI_SCOPE_BRANCH || branchNameForRole("stable");
-    const targetRole = branchRoleOf(targetBranch);
-    if (!targetRole || context !== gateContextsForRole(contract, targetRole).ci_evidence) {
+    // A bare branch push has no PR snapshot. Head evidence on a governed branch is
+    // consumed unscoped by that branch's own gate.
+    const targetBranch = env.AW_CI_SCOPE_BRANCH || findDefaultBranch(repository) || "";
+    const branchContexts = findGateContextsForBranch(contract, repository, targetBranch);
+    if (!branchContexts || context !== branchContexts.ci_evidence) {
       throw new CliError("CI status context does not match the target branch.", 65);
     }
     return description;
@@ -61,7 +61,7 @@ export function resolveCiSuccessDescription(
     throw new CliError("Invalid CI evidence scope PR number.", 65);
   }
   const targetBranch = env.AW_CI_SCOPE_BRANCH ?? "";
-  if (gateContextsForBranch(contract, targetBranch).ci_evidence !== context) {
+  if (gateContextsForBranch(contract, repository, targetBranch).ci_evidence !== context) {
     throw new CliError("CI status context does not match the target branch.", 65);
   }
   return prCiScopeDescription({
@@ -93,13 +93,17 @@ async function main(): Promise<void> {
   const state = rawState as "pending" | "success" | "failure" | "error";
   const contract = loadGateContract();
   const targetBranch =
-    process.env.AW_CI_SCOPE_BRANCH ?? process.env.TARGET_BRANCH ?? branchNameForRole("stable");
-  const targetContexts = gateContextsForBranch(contract, targetBranch);
-  const contractRoles = Object.keys(contract.branch_status_contexts);
+    process.env.AW_CI_SCOPE_BRANCH ??
+    process.env.TARGET_BRANCH ??
+    findDefaultBranch(repository) ??
+    "";
+  const targetContexts = gateContextsForBranch(contract, repository, targetBranch);
   const requestedRole = gateRoles.find(
     (role) =>
       context === role ||
-      contractRoles.some((branchRole) => gateContextsForRole(contract, branchRole)[role] === context)
+      Object.values(contract.branch_status_contexts).some((branches) =>
+        Object.values(branches).some((contexts) => contexts[role] === context)
+      )
   );
   const resolvedContext = requestedRole ? targetContexts[requestedRole] : context;
   const apiToken = requireToken("status");

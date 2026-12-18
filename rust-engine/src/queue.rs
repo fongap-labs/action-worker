@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::policy::{PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 
 pub const QUEUE_VALIDATION_ATTEMPTS: u32 = 120;
 
@@ -22,13 +22,14 @@ pub fn read_managed_queue_entry(
     run: GraphqlRunner<'_>,
     node_id: &str,
     head_sha: &str,
+    repository: &str,
     branch: &str,
     branch_policy: &Value,
 ) -> PolicyResult<String> {
-    let role_ok = crate::policy::branch_names(branch_policy)
-        .map(|names| names.role_of(branch).is_some())
+    let is_governed = parse_branch_policy(branch_policy)
+        .map(|policy| policy.is_governed(repository, branch))
         .unwrap_or(false);
-    if node_id.is_empty() || !is_sha(head_sha) || !role_ok {
+    if node_id.is_empty() || !is_sha(head_sha) || !is_governed {
         return Err(PolicyError::new("Invalid queue read identity.", 65));
     }
     let variables = std::collections::BTreeMap::from([("id".to_string(), node_id.to_string())]);
@@ -181,6 +182,7 @@ impl QueueTransport for VerifiedQueue<'_> {
             self.run,
             &self.node_id,
             &self.scope.head_sha,
+            &self.scope.repository,
             &self.scope.target_branch,
             self.branch_policy,
         )?;
@@ -312,12 +314,11 @@ pub fn execute_verified_queue(
     control_repository: &str,
     intake_waker: Option<&dyn Fn(&str) -> PolicyResult<()>>,
 ) -> PolicyResult<String> {
-    if crate::policy::branch_names(branch_policy)?
-        .role_of(&scope.target_branch)
-        .is_none()
+    if !parse_branch_policy(branch_policy)?
+        .is_governed(&scope.repository, &scope.target_branch)
     {
         return Err(PolicyError::new(
-            "Only managed branch roles are enrolled for queue execution.",
+            "Only governed branch records are enrolled for queue execution.",
             75,
         ));
     }
@@ -393,21 +394,33 @@ mod tests {
 
     #[test]
     fn queue_entries_are_read_and_enqueued_by_identity() {
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let repository = "fongap-labs/action-worker";
+        let policy = json!({
+            "schema_version": 2,
+            "repositories": {
+                repository: {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Queue main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Queue next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        });
         let head = "a".repeat(40);
         let read = |_: &str, variables: &std::collections::BTreeMap<String, String>| {
             assert_eq!(variables.get("id"), Some(&"node".to_string()));
             Ok(json!({"node": {"id": "node", "headRefOid": head, "baseRefName": "main", "mergeQueueEntry": {"id": "entry"}}}))
         };
         assert_eq!(
-            read_managed_queue_entry(&read, "node", &head, "main", &policy).unwrap(),
+            read_managed_queue_entry(&read, "node", &head, repository, "main", &policy).unwrap(),
             "entry"
         );
         let absent = |_: &str, _: &std::collections::BTreeMap<String, String>| {
             Ok(json!({"node": {"id": "node", "headRefOid": head, "baseRefName": "main", "mergeQueueEntry": null}}))
         };
         assert_eq!(
-            read_managed_queue_entry(&absent, "node", &head, "main", &policy).unwrap(),
+            read_managed_queue_entry(&absent, "node", &head, repository, "main", &policy).unwrap(),
             ""
         );
         let enqueue = |_: &str, variables: &std::collections::BTreeMap<String, String>| {

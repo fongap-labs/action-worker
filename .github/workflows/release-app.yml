@@ -47,7 +47,7 @@ jobs:
       source_repository: ${{ steps.request.outputs.source_repository }}
       source_sha: ${{ steps.request.outputs.source_sha }}
       source_branch: ${{ steps.request.outputs.source_branch }}
-      source_role: ${{ steps.request.outputs.source_role }}
+      release_channel: ${{ steps.request.outputs.release_channel }}
       beta_release_enabled: ${{ steps.request.outputs.beta_release_enabled }}
       is_private: ${{ steps.ingress.outputs.is_private }}
       version: ${{ steps.request.outputs.version }}
@@ -124,14 +124,14 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-build-ingress
 
       - name: Resolve release source status scope
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.ingress.outputs.source_repository }}
         run: node scripts/resolve-github-api-scope.ts pr
 
       - name: Mint release source status token
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         id: status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -142,7 +142,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint central CI dispatch token
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         id: dispatch_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -155,7 +155,7 @@ jobs:
       # Intake may not have reached this source yet, so a release asks for central CI on its own
       # source now; the validation below waits for the verdict.
       - name: Request central CI for the source
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
@@ -169,14 +169,14 @@ jobs:
       # same way Intake does, so the release does not wait for the next Intake run. The validation
       # stays the authority and reports an untrusted write.
       - name: Resolve source audit API scope
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         id: audit_scope
         env:
           TARGET_REPOSITORY: ${{ steps.ingress.outputs.source_repository }}
         run: node scripts/resolve-github-api-scope.ts pr
 
       - name: Mint source audit status token
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         id: audit_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -187,7 +187,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint source audit issue token
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         id: audit_issue_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -198,7 +198,7 @@ jobs:
           permission-issues: write
 
       - name: Attest the source main write
-        if: steps.ingress.outputs.source_role == 'stable'
+        if: steps.ingress.outputs.release_channel == 'stable'
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.audit_status_app.outputs.token }}
@@ -908,7 +908,7 @@ jobs:
           retention-days: 7
 
       - name: Mint release governance dispatch token
-        if: needs.prepare.outputs.source_role == 'stable' || needs.prepare.outputs.beta_release_enabled == 'true'
+        if: needs.prepare.outputs.release_channel == 'stable' || needs.prepare.outputs.beta_release_enabled == 'true'
         id: dispatch_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -919,13 +919,14 @@ jobs:
           permission-contents: write
 
       - name: Dispatch Release Governance
-        if: needs.prepare.outputs.source_role == 'stable' || needs.prepare.outputs.beta_release_enabled == 'true'
+        if: needs.prepare.outputs.release_channel == 'stable' || needs.prepare.outputs.beta_release_enabled == 'true'
         env:
           GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
           SOURCE_REPOSITORY: ${{ needs.prepare.outputs.source_repository }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           ARTIFACT_NAME: ${{ needs.prepare.outputs.artifact_name }}
           SOURCE_BRANCH: ${{ needs.prepare.outputs.source_branch }}
+          REQUESTED_VERSION: ${{ needs.prepare.outputs.version }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -939,6 +940,7 @@ jobs:
               --argjson artifact_run_id "$GITHUB_RUN_ID" \
               --arg artifact_name "$ARTIFACT_NAME" \
               --arg source_branch "$SOURCE_BRANCH" \
+              --arg requested_version "$REQUESTED_VERSION" \
               '{
                 event_type: "run-release",
                 client_payload: ({
@@ -949,7 +951,8 @@ jobs:
                   artifact_repository: $artifact_repository,
                   artifact_run_id: $artifact_run_id,
                   artifact_name: $artifact_name,
-                  source_branch: $source_branch
+                  source_branch: $source_branch,
+                  requested_version: $requested_version
                 })
               }'
           )"

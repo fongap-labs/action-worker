@@ -11,6 +11,9 @@ import {
 } from "../scripts/main-write-incidents.ts";
 
 const sha = "a".repeat(40);
+const repository = "fongap-labs/internal-vault";
+const publicRepository = "fongap-labs/plugins";
+const largeRepository = "fongap-labs/mcp-hub";
 const incident = {
   number: 128,
   state: "open",
@@ -26,7 +29,7 @@ test("an unresolved maintainer incident blocks the official main write attestati
           return [incident];
         },
       },
-      "org/private-repo"
+      repository
     ),
     /Unresolved main write incident\(s\).*#128/
   );
@@ -41,7 +44,7 @@ test("historical incidents do not expire without explicit resolution", async () 
           return path.includes("/comments?") ? [] : [oldIncident];
         },
       },
-      "org/private-repo"
+      repository
     ),
     /Unresolved main write incident/
   );
@@ -55,7 +58,7 @@ test("a resolved incident no longer blocks an attestation", async () => {
           return [];
         },
       },
-      "org/private-repo"
+      repository
     )
   );
 });
@@ -67,7 +70,7 @@ test("an untrusted outsider cannot block release by creating a similarly titled 
         return [{ ...incident, author_association: "NONE" }];
       },
     },
-    "org/public-repo",
+    publicRepository,
     "open"
   );
   assert.deepEqual(issues, []);
@@ -87,7 +90,7 @@ test("official Action Worker bot incidents remain blocking even without member a
           return path.includes("/comments?") ? [] : [botIncident];
         },
       },
-      "org/private-repo"
+      repository
     ),
     /Unresolved main write incident\(s\).*#129/
   );
@@ -95,10 +98,10 @@ test("official Action Worker bot incidents remain blocking even without member a
     await shouldCreateIncident(
       {
         async get(): Promise<unknown> {
-          return [{ ...botIncident, state: "closed", title: incidentTitle(sha) }];
+          return [{ ...botIncident, state: "closed", title: incidentTitle(repository, sha) }];
         },
       },
-      "org/private-repo",
+      repository,
       sha
     ),
     false
@@ -109,7 +112,7 @@ test("current fongap-bot incidents remain blocking and are not recreated", async
   const botIncident = {
     ...incident,
     number: 482,
-    title: incidentTitle(sha),
+    title: incidentTitle(repository, sha),
     author_association: "NONE",
     user: { login: "fongap-bot[bot]", type: "Bot" },
   };
@@ -118,9 +121,9 @@ test("current fongap-bot incidents remain blocking and are not recreated", async
       return path.includes("/comments?") ? [] : [botIncident];
     },
   };
-  assert.equal(await shouldCreateIncident(reader, "org/private-repo", sha), false);
+  assert.equal(await shouldCreateIncident(reader, repository, sha), false);
   await assert.rejects(
-    assertNoOpenMainWriteIncidents(reader, "org/private-repo"),
+    assertNoOpenMainWriteIncidents(reader, repository),
     /Unresolved main write incident\(s\).*#482/
   );
   const untrusted = await findIncidents(
@@ -129,7 +132,7 @@ test("current fongap-bot incidents remain blocking and are not recreated", async
         return [{ ...botIncident, user: { login: "fongap-bot[bot]", type: "User" } }];
       },
     },
-    "org/private-repo",
+    repository,
     "open"
   );
   assert.deepEqual(untrusted, []);
@@ -148,7 +151,7 @@ test("a user pretending to be the Action Worker bot cannot create a trusted inci
         ];
       },
     },
-    "org/public-repo",
+    publicRepository,
     "open"
   );
   assert.deepEqual(issues, []);
@@ -162,7 +165,7 @@ test("incident discovery rejects unexpected API responses", async () => {
           return {};
         },
       },
-      "org/repo",
+      repository,
       "open"
     ),
     /Cannot verify main write incidents/
@@ -170,14 +173,14 @@ test("incident discovery rejects unexpected API responses", async () => {
 });
 
 test("repeated scans cannot duplicate an already recorded commit incident", async () => {
-  assert.equal(incidentTitle(sha), `Main write incident: ${sha.slice(0, 12)}`);
+  assert.equal(incidentTitle(repository, sha), `Main write incident: ${sha.slice(0, 12)}`);
   const shouldCreate = await shouldCreateIncident(
     {
       async get(): Promise<unknown> {
-        return [{ ...incident, title: incidentTitle(sha), state: "closed" }];
+        return [{ ...incident, title: incidentTitle(repository, sha), state: "closed" }];
       },
     },
-    "org/private-repo",
+    repository,
     sha
   );
   assert.equal(shouldCreate, false);
@@ -220,13 +223,15 @@ test("transient incident-read errors remain distinguishable from missing permiss
 });
 
 test("large repositories do not lose incidents beyond the first thousand issue rows", async () => {
-  const repository = "org/large-repo";
-  const old = { ...incident, title: incidentTitle(sha), state: "closed" };
+  const old = { ...incident, title: incidentTitle(largeRepository, sha), state: "closed" };
   let pages = 0;
   const reader = {
     async get(path: string): Promise<unknown> {
       pages++;
-      assert.equal(path, `repos/${repository}/issues?state=all&per_page=100&page=${pages}`);
+      assert.equal(
+        path,
+        `repos/${largeRepository}/issues?state=all&per_page=100&page=${pages}`
+      );
       if (pages === 22) return [old];
       return Array.from({ length: 100 }, (_, index) => ({
         number: pages * 100 + index,
@@ -234,14 +239,14 @@ test("large repositories do not lose incidents beyond the first thousand issue r
       }));
     },
   };
-  assert.equal(await shouldCreateIncident(reader, repository, sha), false);
+  assert.equal(await shouldCreateIncident(reader, largeRepository, sha), false);
   assert.equal(pages, 22);
 });
 
 test("incident cleanup selects only explicitly resolved incidents of the requested branch", async () => {
   const issues = [
-    { ...incident, number: 1, title: incidentTitle(sha) },
-    { ...incident, number: 2, title: incidentTitle(sha) },
+    { ...incident, number: 1, title: incidentTitle(repository, sha) },
+    { ...incident, number: 2, title: incidentTitle(repository, sha) },
   ];
   const closed: number[] = [];
   const reader = {
@@ -255,7 +260,7 @@ test("incident cleanup selects only explicitly resolved incidents of the request
       return issues;
     },
   };
-  const active = await findActiveIncidents(reader, "org/repo", "main", async (number) => {
+  const active = await findActiveIncidents(reader, repository, "main", async (number) => {
     closed.push(number);
   });
   assert.deepEqual(closed, [1]);

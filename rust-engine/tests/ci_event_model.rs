@@ -6,18 +6,22 @@ fn contract() -> Value {
 }
 
 fn branch_contexts() -> Vec<(String, String)> {
-    let roles: Value = serde_json::from_str(include_str!("../../policies/rulesets.json"))
+    let rulesets: Value = serde_json::from_str(include_str!("../../policies/rulesets.json"))
         .expect("branch policy");
+    let policy = aw_engine::policy::parse_branch_policy(&rulesets).expect("valid branch policy");
     let contract = contract();
-    ["stable", "development", "beta"]
-        .into_iter()
-        .filter_map(|role| {
-            Some((
-                roles["branch_roles"][role].as_str()?.to_string(),
-                contract["branch_status_contexts"][role]["merge_validation"]
-                    .as_str()?
+    policy
+        .repository_branches(repository())
+        .iter()
+        .map(|record| {
+            (
+                record.branch.clone(),
+                contract["branch_status_contexts"][repository()][&record.branch]
+                    ["merge_validation"]
+                    .as_str()
+                    .expect("merge context")
                     .to_string(),
-            ))
+            )
         })
         .collect()
 }

@@ -95,14 +95,15 @@ jobs:
         uses: ./aw/.github/actions/fetch-engine
         with:
           output: aw/rust-engine/target/debug/aw-engine
-      - name: Validate managed PR target branch
+      - name: Validate governed PR target branch
         env:
+          TARGET_REPOSITORY: ${{ github.repository }}
           TARGET_BRANCH: ${{ inputs.base_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$TARGET_BRANCH" "$GITHUB_WORKSPACE/aw/policies"
-          grep -Eq '^TARGET_ROLE=(stable|beta)$' "$GITHUB_OUTPUT"
+          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" resolve-branch-policy \
+            --repository "$TARGET_REPOSITORY" --branch "$TARGET_BRANCH" "$GITHUB_WORKSPACE/aw/policies"
       - name: Checkout GitHub PR merge snapshot for exact parent verification
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -2,7 +2,7 @@ import { getGithubJson, getJsonArray, getJsonString, isJsonRecord } from "./gith
 import { TRUSTED_ASSOCIATIONS } from "./pr-trust.ts";
 import { isGovernedPullDirection, isManagedTransferDirection } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import { findDefaultBranch, isDefaultBranch } from "./branch-publication-policy.ts";
 
 // Shared CI control decision used by branch-transfer execution. The central
 // CI entry point resolves this through aw-engine; this module remains until the
@@ -31,7 +31,7 @@ export function resolveCiControlDecision(
   expectedHeadSha: string,
   pull: unknown,
   changedFiles: readonly string[],
-  targetBranch = branchNameForRole("stable"),
+  targetBranch = findDefaultBranch(repository) ?? "",
   isTransfer = false
 ): ControlDecision {
   if (!repositoryPattern.test(repository)) {
@@ -61,12 +61,12 @@ export function resolveCiControlDecision(
   if (
     isTransfer
       ? baseRef !== targetBranch || !isManagedTransferDirection(pull, repository)
-      : !isGovernedPullDirection(pull, targetBranch)
+      : !isGovernedPullDirection(pull, repository, targetBranch)
   ) {
     throw new CliError("PR is outside the admitted main CI branch direction.", 75);
   }
-  if (branchRoleOf(targetBranch) !== "stable" && headRepo !== repository) {
-    throw new CliError("Managed non-stable CI requires a same-repository task branch.", 75);
+  if (!isDefaultBranch(repository, targetBranch) && headRepo !== repository) {
+    throw new CliError("Managed non-default CI requires a same-repository task branch.", 75);
   }
   const baseSha = getJsonString(base, "sha");
   if (!shaPattern.test(baseSha)) {

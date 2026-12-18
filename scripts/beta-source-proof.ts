@@ -1,14 +1,36 @@
 import {
-  branchNameForRole,
-  branchRoleOf,
+  findDefaultBranch,
+  repositoryBranches,
+  supportsChannel,
 } from "./branch-publication-policy.ts";
 import { hasVerifiedControlStatus, type JsonReader } from "./ci-evidence.ts";
-import { gateContextsForRole, loadGateContract } from "./governance-gate-contract.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
+
+/**
+ * Resolve the Beta branch only when the caller did not name it. One Beta line is unambiguous;
+ * several lines are matched by the current HEAD of the verified sha, and anything else fails.
+ */
+async function resolveBetaBranch(
+  reader: JsonReader,
+  repository: string,
+  sha: string
+): Promise<string> {
+  const beta = repositoryBranches(repository).filter((record) =>
+    record.channels.includes("beta")
+  );
+  if (beta.length === 1) return beta[0]?.branch ?? "";
+  const matches: string[] = [];
+  for (const record of beta) {
+    const head = await reader.get(`repos/${repository}/commits/${record.branch}`);
+    if (getJsonString(head, "sha") === sha) matches.push(record.branch);
+  }
+  return matches.length === 1 ? (matches[0] ?? "") : "";
+}
 
 /** Shared immutable Beta source proof. Channel-specific authorization remains with each caller. */
 export async function verifyCurrentBetaSource(
@@ -19,7 +41,7 @@ export async function verifyCurrentBetaSource(
   checkChannel?: () => Promise<void>,
   isPrivateAllowed = false,
   _repositoryPolicy?: unknown,
-  branch = branchNameForRole("beta")
+  branch?: string
 ): Promise<void> {
   if (
     !repositoryPattern.test(repository) ||
@@ -29,7 +51,8 @@ export async function verifyCurrentBetaSource(
   ) {
     throw new CliError("Invalid Beta source identity.", 65);
   }
-  if (branchRoleOf(branch) !== "beta") {
+  const betaBranch = branch ?? (await resolveBetaBranch(reader, repository, sha));
+  if (!supportsChannel(repository, betaBranch, "beta")) {
     throw new CliError("Beta source must use the managed beta branch.", 77);
   }
   const source = await reader.get(`repos/${repository}`);
@@ -37,7 +60,7 @@ export async function verifyCurrentBetaSource(
     !isJsonRecord(source) ||
     (source.private !== false && !(isPrivateAllowed && source.private === true)) ||
     source.full_name !== repository ||
-    source.default_branch !== branchNameForRole("stable")
+    source.default_branch !== (findDefaultBranch(repository) ?? "")
   ) {
     throw new CliError(
       isPrivateAllowed
@@ -47,15 +70,15 @@ export async function verifyCurrentBetaSource(
     );
   }
   const assertCurrent = async () => {
-    const head = await reader.get(`repos/${repository}/commits/${branch}`);
+    const head = await reader.get(`repos/${repository}/commits/${betaBranch}`);
     if (getJsonString(head, "sha") !== sha) {
-      throw new CliError(`Beta source is no longer the current ${branch} HEAD.`, 75);
+      throw new CliError(`Beta source is no longer the current ${betaBranch} HEAD.`, 75);
     }
   };
   await assertCurrent();
   await checkChannel?.();
   const statuses = await reader.get(`repos/${repository}/commits/${sha}/status`);
-  const context = gateContextsForRole(loadGateContract(), "beta").ci_evidence;
+  const context = gateContextsForBranch(loadGateContract(), repository, betaBranch).ci_evidence;
   if (
     !(await hasVerifiedControlStatus(reader, statuses, context, {
       controlRepository,

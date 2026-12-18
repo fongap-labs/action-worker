@@ -1,12 +1,11 @@
 import {
   assertOrdinaryTarget,
-  branchNameForRole,
-  branchRoleOf,
+  defaultBranch,
+  governedBranch,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
 import { defaultControlRepository, type JsonReader } from "./ci-evidence.ts";
 import {
-  nextGovernanceReceipt,
   type PrCiScope,
   prCiScopeDescription,
   readCurrentPrCiScope,
@@ -57,8 +56,12 @@ function assertSignedMergeGates(
   targetBranch: string,
   scope?: PrCiScope
 ): void {
-  const contexts = gateContextsForBranch(gateContract, targetBranch);
-  const required = requiredGateContexts(gateContract, targetBranch);
+  const target = governedBranch(repository, targetBranch);
+  if (!target) {
+    throw new CliError("Automatic merge target branch is not governed.", 64);
+  }
+  const contexts = gateContextsForBranch(gateContract, repository, targetBranch);
+  const required = requiredGateContexts(gateContract, repository, targetBranch);
   for (const context of required) {
     const status = latestAttestedStatus(statuses, { repository, sha: headSha, context });
     if (status?.state !== "success") {
@@ -70,14 +73,8 @@ function assertSignedMergeGates(
     if (context === contexts.pr_governance || context === contexts.merge_validation) {
       const title = getJsonString(pull, "title");
       const description = originalStatusDescription(status);
-      const expected =
-        branchRoleOf(targetBranch) === "beta" && scope
-          ? nextGovernanceReceipt(scope, prTitleFingerprint(title))
-          : `title-sha256=${prTitleFingerprint(title)} `;
-      if (
-        !title ||
-        (branchRoleOf(targetBranch) === "beta" ? description !== expected : !description.startsWith(expected))
-      ) {
+      const expected = `title-sha256=${prTitleFingerprint(title)} `;
+      if (!title || !description.startsWith(expected)) {
         throw new CliError(
           `Automatic merge refused: ${context} was not validated for the current PR title.`,
           75
@@ -85,7 +82,7 @@ function assertSignedMergeGates(
       }
     }
     if (
-      branchRoleOf(targetBranch) === "beta" &&
+      !target.isDefault &&
       context === contexts.ci_evidence &&
       (!scope || originalStatusDescription(status) !== prCiScopeDescription(scope))
     ) {
@@ -116,10 +113,11 @@ export function assertReadyForAutomaticMerge(
   headSha: string,
   baseSha: string,
   governanceRunUrl: string,
-  controlRepository = defaultControlRepository,
-  targetBranch = branchNameForRole("stable"),
+  controlRepository: string,
+  targetBranch: string,
   scope?: PrCiScope
 ): void {
+  const target = governedBranch(repository, targetBranch);
   if (
     !REPOSITORY.test(repository) ||
     !Number.isSafeInteger(prNumber) ||
@@ -127,7 +125,8 @@ export function assertReadyForAutomaticMerge(
     !SHA.test(headSha) ||
     !SHA.test(baseSha) ||
     !isTrustedControlRunUrl(governanceRunUrl, controlRepository) ||
-    (branchRoleOf(targetBranch) === "beta" &&
+    !target ||
+    (!target.isDefault &&
       (!scope ||
         scope.repository !== repository ||
         scope.prNumber !== prNumber ||
@@ -153,7 +152,7 @@ export function assertReadyForAutomaticMerge(
     getJsonString(head, "sha") !== headSha ||
     getJsonString(base, "sha") !== baseSha ||
     getJsonString(base, "ref") !== targetBranch ||
-    (branchRoleOf(targetBranch) === "beta" && getJsonString(head.repo, "full_name") !== repository)
+    (!target.isDefault && getJsonString(head.repo, "full_name") !== repository)
   ) {
     throw new CliError("Pull request head or base changed since central CI; revalidate first.", 75);
   }
@@ -174,7 +173,7 @@ export function assertReadyForAutomaticMerge(
 export function mustRefreshBehindBranch(
   pull: unknown,
   repository: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = defaultBranch(repository)
 ): boolean {
   if (!isJsonRecord(pull) || pull.mergeable_state !== "behind") return false;
   const head = isJsonRecord(pull.head) ? pull.head : {};
@@ -183,7 +182,7 @@ export function mustRefreshBehindBranch(
   const baseRepo = isJsonRecord(base.repo) ? base.repo : {};
   return (
     !isReservedMergeSourceRef(getJsonString(head, "ref")) &&
-    branchRoleOf(targetBranch) === "stable" &&
+    governedBranch(repository, targetBranch) !== undefined &&
     getJsonString(base, "ref") === targetBranch &&
     getJsonString(headRepo, "full_name") === repository &&
     getJsonString(baseRepo, "full_name") === repository
@@ -199,7 +198,7 @@ export function mustRefreshAdvancedBase(
   pull: unknown,
   headSha: string,
   baseSha: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch: string
 ): boolean {
   if (
     !isJsonRecord(pull) ||
@@ -257,7 +256,7 @@ export function authorizeAdvancedBaseRefresh(
   const currentBaseSha = getJsonString(base, "sha");
   if (
     getJsonString(head, "sha") !== headSha ||
-    getJsonString(base, "ref") !== branchNameForRole("stable") ||
+    getJsonString(base, "ref") !== defaultBranch(repository) ||
     !SHA.test(currentBaseSha) ||
     currentBaseSha === baseSha
   ) {
@@ -271,7 +270,7 @@ export function authorizeAdvancedBaseRefresh(
     repository,
     headSha,
     governanceRunUrl,
-    branchNameForRole("stable")
+    defaultBranch(repository)
   );
   return true;
 }
@@ -288,11 +287,13 @@ export function isApprovedCompletedMerge(
   baseSha: string,
   governanceRunUrl: string,
   controlRepository = defaultControlRepository,
-  targetBranch = branchNameForRole("stable"),
+  targetBranch = defaultBranch(repository),
   scope?: PrCiScope
 ): boolean {
+  const target = governedBranch(repository, targetBranch);
   if (
     !REPOSITORY.test(repository) ||
+    !target ||
     !Number.isSafeInteger(prNumber) ||
     prNumber < 1 ||
     !SHA.test(headSha) ||
@@ -306,7 +307,7 @@ export function isApprovedCompletedMerge(
     getJsonString(pull.head, "sha") !== headSha ||
     isReservedMergeSourceRef(getJsonString(pull.head, "ref")) ||
     getJsonString(pull.base, "ref") !== targetBranch ||
-    (branchRoleOf(targetBranch) === "beta" &&
+    (!target.isDefault &&
       (!scope ||
         scope.repository !== repository ||
         scope.prNumber !== prNumber ||
@@ -324,7 +325,7 @@ export function isApprovedCompletedMerge(
   // A completed PR exposes today's main tip as base.sha, not necessarily the
   // original immutable base used by this run. Require the exact signed head,
   // merge identity, and all approvals *before* the merge instead.
-  for (const context of requiredGateContexts(gateContract, targetBranch)) {
+  for (const context of requiredGateContexts(gateContract, repository, targetBranch)) {
     const status = latestAttestedStatus(statuses, { repository, sha: headSha, context });
     const approvedAt = Date.parse(getJsonString(status, "created_at"));
     if (!Number.isFinite(approvedAt) || approvedAt > mergedAt) return false;
@@ -382,7 +383,7 @@ export async function waitForApprovedCompletedMerge(
         identity.baseSha,
         identity.governanceRunUrl,
         identity.controlRepository,
-        identity.targetBranch ?? branchNameForRole("stable"),
+        identity.targetBranch ?? defaultBranch(identity.repository),
         identity.scope
       )
     ) {
@@ -463,13 +464,13 @@ export async function assertCurrentMergeCiScope(
   prNumber: number,
   headSha: string,
   baseSha: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = defaultBranch(repository)
 ): Promise<void> {
   const scope = await readCurrentPrCiScope(reader, repository, prNumber, headSha, targetBranch);
   const status = latestAttestedStatus(statuses, {
     repository,
     sha: headSha,
-    context: gateContextsForBranch(gateContract, targetBranch).ci_evidence,
+    context: gateContextsForBranch(gateContract, repository, targetBranch).ci_evidence,
   });
   if (
     !scope ||
@@ -588,7 +589,7 @@ async function enqueueThroughQueue(
     );
     return;
   }
-  const context = gateContextsForBranch(gateContract, targetBranch).merge_validation;
+  const context = gateContextsForBranch(gateContract, repository, targetBranch).merge_validation;
   const gate = latestAttestedStatus(await reader.get(statusPath), {
     repository,
     sha: headSha,
@@ -621,16 +622,16 @@ async function main(): Promise<void> {
     process.argv.slice(2);
   const readToken = process.env.AW_MERGE_READ_TOKEN ?? "";
   const writeToken = process.env.AW_MERGE_WRITE_TOKEN ?? "";
-  const targetBranch = process.env.AW_PR_TARGET_BRANCH ?? branchNameForRole("stable");
+  const targetBranch = process.env.AW_PR_TARGET_BRANCH ?? defaultBranch(repository);
   if (process.argv.length !== 7 || !readToken || !writeToken || !/^[1-9]\d*$/.test(number)) {
     throw new CliError(
       "Usage: auto-merge-pr.ts <repo> <number> <head-sha> <base-sha> <governance-run-url> (scoped read/write tokens required)",
       64
     );
   }
-  const targetRole = branchRoleOf(targetBranch);
-  if (targetRole !== "stable" && targetRole !== "beta") {
-    throw new CliError("Automatic merge target must be main or next.", 64);
+  const target = governedBranch(repository, targetBranch);
+  if (!target) {
+    throw new CliError("Automatic merge target branch is not governed.", 64);
   }
   const pullPath = `repos/${repository}/pulls/${number}`;
   const pull = await getGithubJson(pullPath, readToken);
@@ -644,7 +645,7 @@ async function main(): Promise<void> {
   // A competing GitHub auto-merge may have finished between the signed gate
   // publication and this job; the exact approved head still must be proven.
   if (
-    targetRole === "stable" &&
+    target.isDefault &&
     isApprovedCompletedMerge(
       pull,
       statuses,
@@ -659,7 +660,7 @@ async function main(): Promise<void> {
     return;
   }
   const scope =
-    targetRole === "beta"
+    !target.isDefault
       ? await readCurrentPrCiScope(
           { get: (path) => getGithubJson(path, readToken) },
           repository,
@@ -668,7 +669,7 @@ async function main(): Promise<void> {
           targetBranch
         )
       : undefined;
-  if (targetRole === "beta" && (!scope || scope.baseSha !== baseSha)) {
+  if (!target.isDefault && (!scope || scope.baseSha !== baseSha)) {
     throw new CliError("Next merge admission requires the exact current CI snapshot.", 75);
   }
   const reader = { get: (path: string) => getGithubJson(path, readToken) };
@@ -677,12 +678,12 @@ async function main(): Promise<void> {
     targetBranch,
     (path) => getGithubJson(path, readToken),
     async () =>
-      targetRole === "stable" &&
+      target.isDefault &&
       isApprovedPrivateCiCallerBootstrapPull(reader, repository, Number(number))
   );
   const callerBootstrap = targetApproval === "approved-bootstrap";
   const advancedBaseNeedsRefresh =
-    targetRole === "stable" &&
+    target.isDefault &&
     authorizeAdvancedBaseRefresh(
       pull,
       statuses,

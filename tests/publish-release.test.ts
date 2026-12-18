@@ -41,17 +41,21 @@ test("release tags use the supplied version", () => {
   assert.equal(buildTag("1.2.3"), "v1.2.3");
 });
 
-test("published versions are ordered numerically within each product and route", () => {
+test("published versions are ordered numerically within each source route", () => {
   const releases = [
-    { draft: false, tag_name: "v1.9.99", body: "Product: delta\nRoute: main" },
-    { draft: false, tag_name: "v2.0.0", body: "Product: delta\nRoute: next" },
-    { draft: true, tag_name: "v9.0.0", body: "Product: delta\nRoute: main" },
+    { draft: false, tag_name: "v1.9.99", body: "Route: main" },
+    { draft: false, tag_name: "v2.0.0", body: "Route: next" },
+    { draft: true, tag_name: "v9.0.0", body: "Route: main" },
   ];
-  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "delta", "main", "1.10.0-beta.100"));
-  assert.throws(() => assertReleaseVersionOrder(releases, "delta", "main", "1.9.99-beta.1"));
-  assert.throws(() => assertReleaseVersionOrder(releases, "delta", "next", "2.0.0"));
-  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "delta", "next", "2.0.1"));
-  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "other", "main", "0.1.0"));
+  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "main", "1.10.0-beta.100"));
+  assert.throws(() => assertReleaseVersionOrder(releases, "main", "1.9.99-beta.1"));
+  assert.throws(() => assertReleaseVersionOrder(releases, "next", "2.0.0"));
+  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "next", "2.0.1"));
+  assert.doesNotThrow(() => assertReleaseVersionOrder(releases, "other", "0.1.0"));
+  // Historical releases without a route line count against every route.
+  assert.throws(() =>
+    assertReleaseVersionOrder([{ draft: false, tag_name: "v3.0.0", body: "" }], "main", "2.9.9")
+  );
 });
 
 test("release titles are the product name followed by the version", () => {

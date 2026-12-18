@@ -12,7 +12,7 @@ import {
 import { writeTaskStateManifest } from "../scripts/task-state.ts";
 import { packTaskTransferFiles } from "../scripts/task-transfer-files.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/ai-gateway";
 const project = "test";
 const sha = "a".repeat(40);
 const treeSha = "b".repeat(40);

@@ -3,7 +3,6 @@ import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { verifyTaskStateDirectory } from "./task-state.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
 import {
   openTaskTransfer,
   sealTaskTransfer,
@@ -29,7 +28,7 @@ function identityFrom(env: Environment, purpose: TransferPurpose): TransferIdent
     run_id: env.GITHUB_RUN_ID ?? "",
     run_attempt: env.GITHUB_RUN_ATTEMPT ?? "",
     purpose,
-    target_branch: env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable"),
+    target_branch: env.AW_TASK_TARGET_BRANCH || undefined,
   };
 }
 

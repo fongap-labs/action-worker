@@ -1,6 +1,6 @@
 import { trustedControlRunId } from "./ci-evidence.ts";
 import { parseManagedQueueHead, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 import {
   getGithubJsonIfExists,
   getJsonString,
@@ -93,7 +93,7 @@ async function listQueueEntries(reader: Reader, repository: string): Promise<Mer
     const prNumber = queueHead?.pr_number ?? 0;
     if (
       !targetBranch ||
-      branchRoleOf(targetBranch) === undefined ||
+      !isGovernedBranch(repository, targetBranch) ||
       getJsonString(item.object, "type") !== "commit" ||
       !shaPattern.test(headSha) ||
       !Number.isSafeInteger(prNumber)
@@ -192,7 +192,11 @@ async function queueAction(
   controlRepository: string,
   nowMs: number
 ): Promise<"dispatch" | "in-flight" | "processed"> {
-  const contexts = gateContextsForBranch(loadGateContract(), entry.targetBranch);
+  const contexts = gateContextsForBranch(
+    loadGateContract(),
+    entry.repository,
+    entry.targetBranch
+  );
   const statuses = controlStatuses(
     await reader.get(`repos/${entry.repository}/commits/${entry.headSha}/status`),
     controlRepository,
@@ -282,7 +286,11 @@ export async function scanMergeQueues(
           result.in_flight += 1;
           continue;
         }
-        const context = gateContextsForBranch(loadGateContract(), entry.targetBranch).ci_evidence;
+        const context = gateContextsForBranch(
+          loadGateContract(),
+          repository,
+          entry.targetBranch
+        ).ci_evidence;
         if (reserve) {
           await reserve(
             repository,

@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { inspectManifest } from "./audit-dependency-inventory.ts";
 import {
-  branchNameForRole,
-  branchRoleOf,
-  isStableWorkflowRef,
+  defaultBranch,
+  isDefaultBranch,
+  isDefaultWorkflowRef,
   readBranchPolicy,
   resolveOrdinaryTargetBranch,
 } from "./branch-publication-policy.ts";
@@ -71,6 +71,7 @@ export function discoverProposalTargets(
   exclusions: readonly string[]
 ): string[] {
   const policy = parseRepositoryPolicy(grants);
+  const branchPolicy = readBranchPolicy();
   return [
     ...new Set(
       inventory
@@ -81,7 +82,7 @@ export function discoverProposalTargets(
             repo.private === false &&
             !repo.archived &&
             !repo.disabled &&
-            repo.default_branch === branchNameForRole("stable") &&
+            isDefaultBranch(repo.full_name, repo.default_branch ?? "", branchPolicy) &&
             !exclusions.includes(repo.full_name) &&
             policy[repo.full_name]?.includes("pr")
         )
@@ -120,7 +121,7 @@ export function buildNodeProposal(
   repository: string,
   files: Files,
   today: string,
-  branch: Branch = branchNameForRole("stable")
+  branch: Branch = defaultBranch(repository)
 ): Change[] {
   const target = policy.catalog.get("tool:node")?.version;
   if (!target || !/^\d+\.\d+\.\d+$/.test(target)) {
@@ -239,7 +240,7 @@ async function assertScope(reader: Reader, repository: string, isPrivate: boolea
     meta.visibility !== (isPrivate ? "private" : "public") ||
     meta.archived !== false ||
     meta.disabled === true ||
-    meta.default_branch !== branchNameForRole("stable")
+    !isDefaultBranch(repository, getJsonString(meta, "default_branch"))
   ) {
     throw new CliError("Proposal target is no longer eligible.", 77);
   }
@@ -248,7 +249,7 @@ async function assertScope(reader: Reader, repository: string, isPrivate: boolea
 async function readHead(
   reader: Reader,
   repository: string,
-  branch: Branch = branchNameForRole("stable"),
+  branch: Branch = defaultBranch(repository),
   isPrivate = false
 ): Promise<{ sha: string; tree: string }> {
   await assertScope(reader, repository, isPrivate);
@@ -315,7 +316,8 @@ async function readSnapshot(
 function proposalIdentity(
   snapshot: Snapshot,
   changes: readonly Change[],
-  branch: Branch = branchNameForRole("stable")
+  repository: string,
+  branch: Branch = defaultBranch(repository)
 ): string {
   return digest(JSON.stringify([branch, snapshot.sha, changes]));
 }
@@ -334,7 +336,7 @@ async function inspectProposalHistory(
     proposalPrefix +
     targetBranch +
     "-" +
-    proposalIdentity(snapshot, changes, targetBranch).slice(0, 24);
+    proposalIdentity(snapshot, changes, repository, targetBranch).slice(0, 24);
   // Do not generate a second proposal while the repository already has an open baseline PR.
   for (let page = 1; page <= 10; page++) {
     const pulls = getJsonArray(
@@ -393,7 +395,7 @@ export async function publishNodeProposal(
   repository: string,
   snapshot: Snapshot,
   changes: readonly Change[],
-  targetBranch: Branch = branchNameForRole("stable"),
+  targetBranch: Branch = defaultBranch(repository),
   isPrivate = false,
   kind: "dependency" | "agent-guide" = "dependency"
 ): Promise<number | null> {
@@ -819,7 +821,7 @@ async function getScopes(
       repo.full_name === control ||
       repo.archived ||
       repo.disabled ||
-      repo.default_branch !== branchNameForRole("stable") ||
+      !isDefaultBranch(repo.full_name, repo.default_branch ?? "", branchPolicy) ||
       exclusions.includes(repo.full_name) ||
       !policy[repo.full_name]?.includes("pr")
     )
@@ -911,7 +913,7 @@ async function main(): Promise<void> {
   const stage = process.argv[2];
   if (
     process.env.GITHUB_REPOSITORY !== control ||
-    !isStableWorkflowRef() ||
+    !isDefaultWorkflowRef() ||
     process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
     process.env.GITHUB_RUN_ATTEMPT !== "1"
   ) {
@@ -1102,7 +1104,7 @@ async function main(): Promise<void> {
     repository === control ||
     exclusions.includes(repository) ||
     !branch ||
-    branchRoleOf(branch) !== "stable"
+    !isDefaultBranch(repository, branch)
   )
     throw new CliError("Dependency proposal target or stage is invalid.", 65);
   validateRepositoryCapability(repository, grants, "pr");
@@ -1117,7 +1119,7 @@ async function main(): Promise<void> {
     await authorize(repository, api);
   }
   failurePhase = stage;
-  const identity = proposalIdentity(snapshot, result.changes, branch);
+  const identity = proposalIdentity(snapshot, result.changes, repository, branch);
   if (stage === "compute") {
     const pnpmVersion = policy.catalog.get("tool:pnpm")?.version;
     if (!pnpmVersion || !/^\d+\.\d+\.\d+$/.test(pnpmVersion))

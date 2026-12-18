@@ -70,7 +70,10 @@ test("a pinned pack is checked out only when it is trusted history", async (cont
 
   // Missing config file falls back to "main" (used by central CI where the
   // worker is already checked out at the trusted ref).
-  assert.equal(await prepareTestPack(root, join(root, "missing.json")), "main");
+  assert.equal(
+    await prepareTestPack(root, join(root, "missing.json"), "fongap-labs/action-worker"),
+    "main"
+  );
 
   await write(first);
   assert.equal(await prepareTestPack(root, configPath), first);

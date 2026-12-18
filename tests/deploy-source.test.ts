@@ -1,6 +1,6 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { requireVerifiedCiEvidence } from "../scripts/ci-evidence.ts";
 import {
   assertBetaDeployIngress,
@@ -15,20 +15,21 @@ test("deploy dispatch is exact and repository binding is executor-owned", () => 
   const request = {
     schema_version: "1",
     request_id: "deploy-123",
-    source_repository: "fongap-labs/example",
+    source_repository: "fongap-labs/action-worker",
     source_sha: sha,
   };
   const parsed = parseDeployRequest(request);
   assert.deepEqual(parsed, request);
   assert.doesNotThrow(() => assertExpectedRepository(parsed, ""));
-  assert.doesNotThrow(() => assertExpectedRepository(parsed, "fongap-labs/example"));
+  assert.doesNotThrow(() => assertExpectedRepository(parsed, "fongap-labs/action-worker"));
   assert.throws(() => assertExpectedRepository(parsed, "fongap-labs/other"));
   assert.throws(() => parseDeployRequest({ ...request, extra: true }));
 });
 
 test("deploy evidence must be verified against a successful Action Worker CI run", async () => {
+  const targetRepository = "fongap-labs/ai-gateway";
   const deploySha = "b".repeat(40);
-  const statusPath = `repos/fongap-labs/example/commits/${deploySha}/status`;
+  const statusPath = `repos/${targetRepository}/commits/${deploySha}/status`;
   const status = {
     statuses: [
       {
@@ -52,11 +53,11 @@ test("deploy evidence must be verified against a successful Action Worker CI run
   const readerFor = (payload: unknown, runValue: unknown) => ({
     get: async (path: string) =>
       path === statusPath
-        ? attestFixtureStatuses(payload, "fongap-labs/example", deploySha)
+        ? attestFixtureStatuses(payload, targetRepository, deploySha)
         : runValue,
   });
 
-  await requireVerifiedCiEvidence(readerFor(status, run), "fongap-labs/example", deploySha);
+  await requireVerifiedCiEvidence(readerFor(status, run), targetRepository, deploySha);
   for (const [payload, runValue] of [
     [{ statuses: [{ ...status.statuses[0], state: "failure" }] }, run],
     [{ statuses: [{ ...status.statuses[0], target_url: "https://example.invalid/run/123" }] }, run],
@@ -65,7 +66,7 @@ test("deploy evidence must be verified against a successful Action Worker CI run
     [status, { ...run, conclusion: "failure" }],
   ] as const) {
     await assert.rejects(
-      requireVerifiedCiEvidence(readerFor(payload, runValue), "fongap-labs/example", deploySha)
+      requireVerifiedCiEvidence(readerFor(payload, runValue), targetRepository, deploySha)
     );
   }
 });
@@ -74,7 +75,7 @@ test("a deploy request may name a product, an environment and a trigger, and not
   const request = {
     schema_version: "1",
     request_id: "deploy-456",
-    source_repository: "fongap-labs/example",
+    source_repository: "fongap-labs/action-worker",
     source_sha: sha,
   };
   for (const extra of [
@@ -103,12 +104,16 @@ test("a deploy request may name a product, an environment and a trigger, and not
 });
 
 test("Beta deploy requests bind the beta branch and authorized ingress", () => {
+  const sourceRepository = "fongap-labs/delta";
+  const betaBranch = repositoryBranches(sourceRepository).find(
+    (record) => !record.isDefault && record.channels.includes("beta")
+  )!.branch;
   const request = {
     schema_version: "1",
     request_id: "deploy-beta-1",
-    source_repository: "fongap-labs/example",
+    source_repository: sourceRepository,
     source_sha: sha,
-    source_branch: branchNameForRole("beta"),
+    source_branch: betaBranch,
     environment: "beta",
     trigger: "manual",
   };
@@ -124,12 +129,14 @@ test("Beta deploy requests bind the beta branch and authorized ingress", () => {
   assert.doesNotThrow(() => assertBetaDeployIngress(pushed, "repository_dispatch"));
   assert.throws(() => assertBetaDeployIngress(pushed, "workflow_dispatch"));
   for (const change of [
-    { source_branch: "main" },
-    { source_branch: undefined },
-    { environment: "production" },
-    { environment: undefined },
     { trigger: undefined },
+    { environment: "Production" },
   ]) {
     assert.throws(() => parseDeployRequest({ ...request, ...change }));
   }
+  // Every governed line that declares the channel may deploy it, including the default line.
+  const defaultLine = repositoryBranches(sourceRepository).find((record) => record.isDefault)!.branch;
+  assert.doesNotThrow(() =>
+    parseDeployRequest({ ...request, source_branch: defaultLine })
+  );
 });

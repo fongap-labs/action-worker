@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::policy::{
-    assert_branch_release_version, branch_names, validate_repository_capability, PolicyError,
+    assert_release_version, parse_branch_policy, validate_repository_capability, PolicyError,
     PolicyResult,
 };
 
@@ -58,8 +58,7 @@ pub fn validate_release_provenance(
     provenance: &Value,
     branch_policy: &Value,
 ) -> PolicyResult<()> {
-    let names = branch_names(branch_policy)?;
-    let stable = names.stable();
+    let parsed = parse_branch_policy(branch_policy)?;
     let invalid = || PolicyError::new("release provenance does not match the dispatch request.", 66);
     let (request_object, provenance_object) = match (request.as_object(), provenance.as_object()) {
         (Some(request), Some(provenance)) => (request, provenance),
@@ -78,14 +77,19 @@ pub fn validate_release_provenance(
     ) {
         return Err(invalid());
     }
+    let source_repository = request_object
+        .get("source_repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let default_branch = parsed.default_branch(source_repository).unwrap_or("");
     let request_branch = request_object
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or(stable);
+        .unwrap_or(default_branch);
     let provenance_branch = provenance_object
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or(stable);
+        .unwrap_or(default_branch);
     if provenance_branch != request_branch
         || provenance_object.get("schema_version").and_then(Value::as_str) != Some("1")
         || ["source_repository", "source_sha", "artifact_repository", "artifact_run_id"]
@@ -103,7 +107,7 @@ pub fn validate_release(
     repository_policy: &Value,
     branch_policy: &Value,
 ) -> PolicyResult<()> {
-    let names = branch_names(branch_policy)?;
+    let parsed = parse_branch_policy(branch_policy)?;
     let invalid = || PolicyError::new("release dispatch payload is invalid.", 64);
     let object = request.as_object().ok_or_else(invalid)?;
     if !exact_keys(
@@ -114,25 +118,26 @@ pub fn validate_release(
             "artifact_run_id",
             "request_id",
             "schema_version",
+            "source_branch",
             "source_repository",
             "source_sha",
         ],
-        &["source_branch"],
+        &[],
     ) {
         return Err(invalid());
-    }
-    if let Some(source_branch) = object.get("source_branch") {
-        if !source_branch.as_str().is_some_and(|branch| {
-            matches!(names.role_of(branch), Some("stable" | "beta"))
-        }) {
-            return Err(invalid());
-        }
     }
     let request_id = text(request, "request_id");
     let source_repository = text(request, "source_repository");
     let source_sha = text(request, "source_sha");
     let artifact_repository = text(request, "artifact_repository");
     let artifact_name = text(request, "artifact_name");
+    if !object
+        .get("source_branch")
+        .and_then(Value::as_str)
+        .is_some_and(|branch| parsed.get(source_repository, branch).is_some())
+    {
+        return Err(invalid());
+    }
     let artifact_run_id = request
         .get("artifact_run_id")
         .and_then(Value::as_u64)
@@ -158,23 +163,49 @@ pub fn validate_release(
     let branch = object
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or_else(|| names.stable())
+        .ok_or_else(|| PolicyError::new("Release source branch is not governed.", 65))?
         .to_string();
-    let role = names.role_of(&branch);
-    if role != Some("stable") && role != Some("beta") {
-        return Err(PolicyError::new(
-            "Release source must be the stable or beta branch.",
-            65,
-        ));
-    }
-    let is_beta = role == Some("beta");
-    let beta_prefix = format!("{branch}-beta-");
-    let reserved_prefix = names
-        .all()
-        .iter()
-        .filter(|name| **name != names.stable())
-        .any(|name| artifact_name.starts_with(&format!("{name}-beta-")));
-    if (is_beta && !artifact_name.starts_with(&beta_prefix)) || (!is_beta && reserved_prefix) {
+    let record = parsed.get(source_repository, &branch).ok_or_else(|| {
+        PolicyError::new("Release source branch is not governed.", 65)
+    })?;
+    // The channel is a fact of the requested version when a manifest is
+    // supplied; without one only an unambiguous branch record can infer it.
+    let channel = manifest
+        .and_then(|manifest| manifest.get("version"))
+        .and_then(Value::as_str)
+        .map(|version| if version.contains("-beta.") { "beta" } else { "stable" })
+        .or_else(|| record.is_beta_only().then_some("beta"))
+        .or_else(|| {
+            (record.supports("stable") && !record.supports("beta")).then_some("stable")
+        });
+    let reserved = |channel: &str| {
+        parsed.entries().iter().any(|entry| {
+            entry.channels.iter().any(|entry_channel| {
+                (entry.line_id != record.line_id || entry_channel != channel)
+                    && artifact_name
+                        .starts_with(&format!("{}-{entry_channel}-", entry.line_id))
+            })
+        })
+    };
+    let namespace_invalid = match channel {
+        Some(channel) => {
+            let expected_prefix = format!("{}-{channel}-", record.line_id);
+            let prefix_required = channel != "stable" || !record.is_default();
+            !record.supports(channel)
+                || (prefix_required && !artifact_name.starts_with(&expected_prefix))
+                || reserved(channel)
+        }
+        None => parsed
+            .entries()
+            .iter()
+            .filter(|entry| entry.line_id != record.line_id)
+            .any(|entry| {
+                entry.channels.iter().any(|entry_channel| {
+                    artifact_name.starts_with(&format!("{}-{entry_channel}-", entry.line_id))
+                })
+            }),
+    };
+    if namespace_invalid {
         return Err(PolicyError::new(
             "Release artifact namespace does not match the source branch.",
             65,
@@ -284,8 +315,9 @@ pub fn validate_release(
             return Err(manifest_invalid());
         }
     }
-    assert_branch_release_version(
+    assert_release_version(
         branch_policy,
+        source_repository,
         &branch,
         version,
         manifest.get("prerelease").and_then(Value::as_bool) == Some(true),
@@ -331,33 +363,33 @@ pub fn parse_release_build_request(
 ) -> PolicyResult<ReleaseBuildRequest> {
     let invalid = || PolicyError::new("Release build dispatch payload is invalid.", 64);
     let object = value.as_object().ok_or_else(invalid)?;
-    let names = branch_names(branch_policy)?;
-    let branch = object
-        .get("source_branch")
+    let parsed = parse_branch_policy(branch_policy)?;
+    let source_repository = text(value, "source_repository");
+    let source_branch_value = object.get("source_branch");
+    let branch = source_branch_value
         .and_then(Value::as_str)
-        .unwrap_or_else(|| names.stable())
+        .ok_or_else(invalid)?
         .to_string();
-    let role = names.role_of(&branch);
+    parsed.get(source_repository, &branch).ok_or_else(invalid)?;
     if !exact_keys(
         object,
         &[
             "request_id",
             "requested_version",
             "schema_version",
+            "source_branch",
             "source_repository",
             "source_sha",
         ],
-        &["product", "release_notes", "source_branch"],
+        &["product", "release_notes"],
     ) || object.get("schema_version").and_then(Value::as_str) != Some("1")
     {
         return Err(invalid());
     }
     let request_id = text(value, "request_id");
-    let source_repository = text(value, "source_repository");
     let source_sha = text(value, "source_sha");
     let requested_version = text(value, "requested_version");
     let version_pattern = regex::Regex::new(RELEASE_VERSION_PATTERN).expect("release version");
-    let source_branch_value = object.get("source_branch");
     let product = object.get("product");
     let release_notes = object.get("release_notes");
     if request_id.is_empty()
@@ -368,9 +400,6 @@ pub fn parse_release_build_request(
         || !crate::is_repository_name(source_repository)
         || !crate::is_full_sha(source_sha)
         || !version_pattern.is_match(requested_version.strip_prefix('v').unwrap_or(requested_version))
-        || source_branch_value.is_some_and(|v| {
-            v.as_str().is_none() || role.is_none_or(|name| !matches!(name, "stable" | "beta"))
-        })
         || product.is_some_and(|v| {
             v.as_str().is_none_or(|name| !crate::policy::is_product_name(name))
         })
@@ -381,8 +410,9 @@ pub fn parse_release_build_request(
     {
         return Err(invalid());
     }
-    assert_branch_release_version(
+    assert_release_version(
         branch_policy,
+        source_repository,
         &branch,
         requested_version,
         requested_version.contains("-beta."),
@@ -971,7 +1001,20 @@ mod tests {
     use serde_json::json;
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/source": {
+                    "release_key": "source",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect next", "template": "protected"}},
+                        "custom": {"line_id": "custom", "release_id": "", "channels": ["stable", "beta"], "ruleset": {"name": "Protect custom", "template": "protected"}}
+                    }
+                }
+            }
+        })
     }
 
     fn repository_policy() -> Value {
@@ -986,6 +1029,7 @@ mod tests {
             "schema_version": "2",
             "request_id": "release:1",
             "source_repository": "fongap-labs/source",
+            "source_branch": "main",
             "source_sha": "a".repeat(40),
             "artifact_repository": "fongap-labs/action-worker",
             "artifact_run_id": 123,
@@ -1008,6 +1052,7 @@ mod tests {
         json!({
             "schema_version": "1",
             "source_repository": request["source_repository"],
+            "source_branch": request["source_branch"],
             "source_sha": request["source_sha"],
             "artifact_repository": request["artifact_repository"],
             "artifact_run_id": request["artifact_run_id"]
@@ -1039,6 +1084,25 @@ mod tests {
                 .code,
             65
         );
+        // A non-default branch that supports stable is not treated as beta.
+        let mut custom = request();
+        custom["source_branch"] = json!("custom");
+        custom["artifact_name"] = json!("custom-stable-release");
+        assert!(validate_release(&custom, Some(&manifest()), &cameras.1, &cameras.0).is_ok());
+        // The same line can also publish the beta channel.
+        let mut custom_beta = request();
+        custom_beta["source_branch"] = json!("custom");
+        custom_beta["artifact_name"] = json!("custom-beta-release");
+        let mut custom_beta_manifest = manifest();
+        custom_beta_manifest["version"] = json!("1.2.3-beta.1");
+        custom_beta_manifest["prerelease"] = json!(true);
+        assert!(validate_release(
+            &custom_beta,
+            Some(&custom_beta_manifest),
+            &cameras.1,
+            &cameras.0
+        )
+        .is_ok());
         let mut mismatched = provenance();
         mismatched["source_sha"] = json!("c".repeat(40));
         assert_eq!(
@@ -1056,6 +1120,7 @@ mod tests {
             "schema_version": "1",
             "request_id": "release:1",
             "source_repository": "fongap-labs/source",
+            "source_branch": "main",
             "source_sha": "a".repeat(40),
             "requested_version": "v1.2.3"
         });

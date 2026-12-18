@@ -10,9 +10,9 @@ import {
   retryPendingDeliveries,
   verifyGithubSignature,
 } from "../scripts/direct-event-ingress.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 
-const stableBranch = branchNameForRole("stable");
+const stableBranch = defaultBranch("fongap-labs/action-worker");
 
 const secret = "a-webhook-secret-used-only-by-tests";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

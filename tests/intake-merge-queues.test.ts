@@ -11,7 +11,7 @@ import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
 const controlRepository = "fongap-labs/action-worker";
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/ai-gateway";
 const baseSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const headSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const prHeadSha = "cccccccccccccccccccccccccccccccccccccccc";

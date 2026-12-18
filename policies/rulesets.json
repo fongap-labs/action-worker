@@ -1,14 +1,232 @@
 {
-  "schema_version": 1,
-  "release_routes": {
+  "schema_version": 2,
+  "repositories": {
+    "fongap-labs/action-worker": {
+      "release_key": "action-worker",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
+    "fongap-labs/ai-gateway": {
+      "release_key": "ai-gateway",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
     "fongap-labs/delta": {
-      "stable": null,
-      "beta": null
+      "release_key": "delta",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "delta",
+          "channels": ["stable", "beta"],
+          "merge_queue": true,
+          "ruleset": { "name": "Protect main Branch", "template": "protected-branch" }
+        },
+        "custom": {
+          "line_id": "custom",
+          "release_id": "delta-custom",
+          "channels": ["stable", "beta"],
+          "merge_queue": true,
+          "ruleset": { "name": "Protect custom Branch", "template": "protected-branch" }
+        }
+      }
+    },
+    "fongap-labs/delta-suite": {
+      "release_key": "delta-suite",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
+    "fongap-labs/app-source": {
+      "release_key": "app-source",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
+    "fongap-labs/internal-vault": {
+      "release_key": "internal-vault",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
+    "fongap-labs/external-vault": {
+      "release_key": "external-vault",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
+    "fongap-labs/plugins": {
+      "release_key": "plugins",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
+    "fongap-labs/mcp-hub": {
+      "release_key": "mcp-hub",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
     }
   },
-  "branch_roles": {
-    "stable": "main",
-    "beta": "next"
+  "branch_ruleset_templates": {
+    "protected-branch": {
+      "target": "branch",
+      "enforcement": "active",
+      "bypass_actors": [],
+      "conditions": {},
+      "rules": [
+        { "type": "deletion" },
+        { "type": "non_fast_forward" },
+        { "type": "required_linear_history" },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": false,
+            "required_reviewers": [],
+            "require_code_owner_review": false,
+            "dismissal_restriction": { "enabled": false, "allowed_actors": [] },
+            "require_last_push_approval": false,
+            "required_review_thread_resolution": false,
+            "require_extra_approval_for_unattributed_changes": false,
+            "allowed_merge_methods": ["squash"]
+          }
+        },
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": true,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": [
+              { "context": "validate-merge", "integration_id": 5609149 }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "rulesets": [
+    {
+      "name": "Protect Legacy Branches",
+      "target": "branch",
+      "enforcement": "active",
+      "bypass_actors": [],
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": ["refs/heads/legacy/**"]
+        }
+      },
+      "rules": [
+        { "type": "deletion" },
+        { "type": "non_fast_forward" },
+        { "type": "update" }
+      ]
+    }
+  ],
+  "release_routes": {
+    "fongap-labs/delta": {
+      "main": { "stable": null, "beta": null },
+      "custom": { "stable": null, "beta": null }
+    }
   },
   "merge_queue": {
     "public_parameters": {
@@ -31,139 +249,8 @@
     { "name": "Protect Main Branch", "ref": "refs/heads/main" },
     { "name": "Protect Dev Branch", "ref": "refs/heads/dev" },
     { "name": "Protect Development Branch", "ref": "refs/heads/dev" },
-    { "name": "Protect Next Branch", "ref": "refs/heads/next" }
-  ],
-  "rulesets": [
-    {
-      "name": "Protect Stable Branch",
-      "branch_role": "stable",
-      "target": "branch",
-      "enforcement": "active",
-      "bypass_actors": [],
-      "conditions": {
-        "ref_name": {
-          "exclude": [],
-          "include": []
-        }
-      },
-      "rules": [
-        {
-          "type": "deletion"
-        },
-        {
-          "type": "non_fast_forward"
-        },
-        {
-          "type": "required_linear_history"
-        },
-        {
-          "type": "pull_request",
-          "parameters": {
-            "required_approving_review_count": 0,
-            "dismiss_stale_reviews_on_push": false,
-            "required_reviewers": [],
-            "require_code_owner_review": false,
-            "dismissal_restriction": {
-              "enabled": false,
-              "allowed_actors": []
-            },
-            "require_last_push_approval": false,
-            "required_review_thread_resolution": false,
-            "require_extra_approval_for_unattributed_changes": false,
-            "allowed_merge_methods": ["squash"]
-          }
-        },
-        {
-          "type": "required_status_checks",
-          "parameters": {
-            "strict_required_status_checks_policy": true,
-            "do_not_enforce_on_create": false,
-            "required_status_checks": [
-              {
-                "context": "validate-merge",
-                "integration_id": 5609149
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Protect Legacy Branches",
-      "target": "branch",
-      "enforcement": "active",
-      "bypass_actors": [],
-      "conditions": {
-        "ref_name": {
-          "exclude": [],
-          "include": ["refs/heads/legacy/**"]
-        }
-      },
-      "rules": [
-        {
-          "type": "deletion"
-        },
-        {
-          "type": "non_fast_forward"
-        },
-        {
-          "type": "update"
-        }
-      ]
-    },
-    {
-      "name": "Protect Beta Branch",
-      "branch_role": "beta",
-      "target": "branch",
-      "enforcement": "active",
-      "bypass_actors": [],
-      "conditions": {
-        "ref_name": {
-          "exclude": [],
-          "include": []
-        }
-      },
-      "rules": [
-        {
-          "type": "deletion"
-        },
-        {
-          "type": "non_fast_forward"
-        },
-        {
-          "type": "required_linear_history"
-        },
-        {
-          "type": "pull_request",
-          "parameters": {
-            "required_approving_review_count": 0,
-            "dismiss_stale_reviews_on_push": false,
-            "required_reviewers": [],
-            "require_code_owner_review": false,
-            "dismissal_restriction": {
-              "enabled": false,
-              "allowed_actors": []
-            },
-            "require_last_push_approval": false,
-            "required_review_thread_resolution": false,
-            "require_extra_approval_for_unattributed_changes": false,
-            "allowed_merge_methods": ["squash"]
-          }
-        },
-        {
-          "type": "required_status_checks",
-          "parameters": {
-            "strict_required_status_checks_policy": true,
-            "do_not_enforce_on_create": false,
-            "required_status_checks": [
-              {
-                "context": "validate-merge-next",
-                "integration_id": 5609149
-              }
-            ]
-          }
-        }
-      ]
-    }
+    { "name": "Protect Next Branch", "ref": "refs/heads/next" },
+    { "repository": "fongap-labs/delta", "name": "Protect Stable Branch", "ref": "refs/heads/main" },
+    { "repository": "fongap-labs/delta", "name": "Protect Beta Branch", "ref": "refs/heads/next" }
   ]
 }

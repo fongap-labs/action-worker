@@ -1,5 +1,5 @@
 import { isJsonRecord } from "./github-api.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
 type DependencyClass = "toolchain" | "engineering" | "framework" | "project";
@@ -94,7 +94,7 @@ export function parseDependencyPolicy(value: unknown, organization: string): Dep
       !repositoryPattern.test(item.repository) ||
       !item.repository.startsWith(organization + "/") ||
       typeof item.branch !== "string" ||
-      branchRoleOf(item.branch) === undefined ||
+      !isGovernedBranch(item.repository, item.branch) ||
       typeof item.dependency !== "string" ||
       catalog.get(item.dependency)?.version == null ||
       typeof item.declaration !== "string" ||

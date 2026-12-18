@@ -14,7 +14,7 @@ import { hasVerifiedMainWriteGuard } from "./main-write-guard.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { latestAttestedStatus } from "./status-attestation.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 
 const SHA = /^[0-9a-f]{40}$/;
 const REPOSITORY = /^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/;
@@ -178,7 +178,7 @@ export function verifyMergedSkillProposal(
   const match = PROPOSAL_BRANCH.exec(getJsonString(head, "ref"));
   if (
     !match ||
-    getJsonString(base, "ref") !== branchNameForRole("stable") ||
+    getJsonString(base, "ref") !== (findDefaultBranch(target.repository) ?? "") ||
     getJsonString(head.repo, "full_name") !== target.repository ||
     getJsonString(base.repo, "full_name") !== target.repository ||
     !SHA.test(getJsonString(head, "sha")) ||
@@ -341,7 +341,7 @@ export async function inspectSkillProposals(
       await reader.get(
         "repos/" +
           target.repository +
-          "/pulls?state=all&per_page=100&base=" + encodeURIComponent(branchNameForRole("stable")) + "&head=" +
+          "/pulls?state=all&per_page=100&base=" + encodeURIComponent(findDefaultBranch(target.repository) ?? "") + "&head=" +
           encodeURIComponent(owner + ":" + promoteBranch)
       )
     );
@@ -423,8 +423,12 @@ async function main(): Promise<void> {
     }
     const candidate = await inspectSkillProposals(reader, target, controlRepository);
     if (!candidate) continue;
+    const pluginBranch = findDefaultBranch(target.repository) ?? "";
+    if (!pluginBranch) {
+      throw new CliError("Managed plugin stable revision is unavailable.", 65);
+    }
     const pluginMain = await reader.get(
-      "repos/" + target.repository + "/commits/" + branchNameForRole("stable")
+      "repos/" + target.repository + "/commits/" + pluginBranch
     );
     if (!isJsonRecord(pluginMain) || !SHA.test(getJsonString(pluginMain, "sha"))) {
       throw new CliError("Managed plugin stable revision is unavailable.", 65);

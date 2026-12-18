@@ -5,7 +5,7 @@ import { sleep } from "./lib/promise-delay-runtime.ts";
 import { enqueueManagedPull, readManagedQueueEntry } from "./managed-pr-squash.ts";
 import { listPullQueueRefs } from "./merge-group-evidence.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 
 /** Starts central intake as soon as the queue ref exists; the schedule remains the fallback. */
 async function wakeQueueIntake(repository: string): Promise<void> {
@@ -73,14 +73,20 @@ export async function enqueueVerifiedQueue(
   requireCurrent: () => Promise<PrCiScope>
 ): Promise<string> {
   const branch = scope.targetBranch;
-  if (!branchRoleOf(branch)) {
-    throw new CliError("Only managed branch roles are enrolled for queue execution.", 75);
+  if (!isGovernedBranch(scope.repository, branch)) {
+    throw new CliError("Only governed branches are enrolled for queue execution.", 75);
   }
   const pull = await reader.get(`repos/${scope.repository}/pulls/${scope.prNumber}`);
   const nodeId = isJsonRecord(pull) ? getJsonString(pull, "node_id") : "";
   if (!nodeId) throw new CliError("Queue PR identity is unavailable.", 75);
   await requireCurrent();
-  const existing = await readManagedQueueEntry(nodeId, scope.headSha, branch, writeToken);
+  const existing = await readManagedQueueEntry(
+    scope.repository,
+    nodeId,
+    scope.headSha,
+    branch,
+    writeToken
+  );
   if (existing) return existing;
   const entry = await enqueueManagedPull(nodeId, scope.headSha, writeToken);
   if (!entry) throw new CliError("GitHub did not confirm the queue entry.", 75);

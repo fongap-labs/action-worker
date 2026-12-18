@@ -8,7 +8,7 @@ import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { mergeGroupCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { signedStatusDescription } from "../scripts/status-attestation.ts";
 
-const repository = "fongap-labs/example";
+const repository = "fongap-labs/ai-gateway";
 const controlRepository = "fongap-labs/action-worker";
 const originalSha = "a".repeat(40);
 const headSha = "b".repeat(40);

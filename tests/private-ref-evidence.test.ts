@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
 import {
   fetchAndVerifyPrivateRef,
@@ -11,10 +11,10 @@ import {
 } from "../scripts/private-ref-evidence.ts";
 
 const identity: PrivateRefIdentity = {
-  repository: "fongap-labs/private-fixture",
+  repository: "fongap-labs/plugins",
   headSha: "b".repeat(40),
   beforeSha: "a".repeat(40),
-  branchName: branchNameForRole("stable"),
+  branchName: defaultBranch("fongap-labs/plugins"),
   linuxShards: ["checks", "desktop"],
   hasWindows: true,
 };
@@ -136,7 +136,7 @@ test("private branch polling reads child jobs only after the latest exact run su
   run.repository.full_name = repository;
   const root = `repos/${repository}`;
   const urls = new Map<string, unknown>([
-    [root, { full_name: repository, private: true, default_branch: branchNameForRole("stable") }],
+    [root, { full_name: repository, private: true, default_branch: defaultBranch(repository) }],
     [`${root}/git/ref/heads/${request.branchName}`, { object: { sha: request.headSha } }],
     [
       `${root}/git/commits/${request.headSha}`,

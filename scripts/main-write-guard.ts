@@ -21,7 +21,7 @@ import {
 import type { MergeGroupCiScope } from "./ci-scope-receipt.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { assertNoOpenMainWriteIncidents } from "./main-write-incidents.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { defaultBranch, isGovernedBranch } from "./branch-publication-policy.ts";
 import {
   managedBranchWriteContext,
   resolveManagedBranchMerge,
@@ -143,7 +143,7 @@ export async function hasVerifiedMainWriteGuard(
 ): Promise<boolean> {
   const controlRepository = getControlRepository();
   const selfRunId = currentControlRunId();
-  const context = managedBranchWriteContext(branchNameForRole("stable"));
+  const context = managedBranchWriteContext(repository, defaultBranch(repository));
   const statuses = getJsonArray(value, "statuses")
     .filter(isJsonRecord)
     .filter((item) => getJsonString(item, "context") === context)
@@ -213,9 +213,14 @@ async function requireCentralPrEvidence(
   const controlRepository = getControlRepository();
   const runReader = completedPrRunReader(reader, controlRepository);
   const label = `${repository}@${prHeadSha.slice(0, 12)}`;
+  const gateContexts = gateContextsForBranch(
+    loadGateContract(),
+    repository,
+    defaultBranch(repository)
+  );
   const governance = verificationRecorder(`PR Governance ${label}`);
   if (
-    !(await hasVerifiedControlStatus(runReader, status, "PR Governance", {
+    !(await hasVerifiedControlStatus(runReader, status, gateContexts.pr_governance, {
       controlRepository,
       targetRepository: repository,
       targetSha: prHeadSha,
@@ -238,7 +243,7 @@ async function requireCentralPrEvidence(
   }
   const mergeGate = verificationRecorder(`validate-merge ${label}`);
   if (
-    !(await hasVerifiedControlStatus(runReader, status, "validate-merge", {
+    !(await hasVerifiedControlStatus(runReader, status, gateContexts.merge_validation, {
       controlRepository,
       targetRepository: repository,
       targetSha: prHeadSha,
@@ -276,7 +281,7 @@ export async function hasVerifiedMergeQueueMainWrite(
     isJsonRecord(commit) && Array.isArray(commit.parents) ? commit.parents : [];
   const baseSha = getJsonString(parents[0], "sha");
   if (!title || !shaPattern.test(baseSha) || baseSha === mainSha) return false;
-  const contexts = gateContextsForBranch(loadGateContract(), targetBranch);
+  const contexts = gateContextsForBranch(loadGateContract(), repository, targetBranch);
   const statusResponse = await reader.get(`repos/${repository}/commits/${mainSha}/status`);
   const queueScope: MergeGroupCiScope = {
     repository,
@@ -378,11 +383,10 @@ export async function validateMainWriteProvenance(
 
   const repositoryValue =
     auditSnapshot?.repositoryValue ?? (await reader.get(`repos/${repository}`));
-  const defaultBranch = getJsonString(repositoryValue, "default_branch");
-  const stableBranch = branchNameForRole("stable");
-  if (defaultBranch !== stableBranch) {
+  const defaultBranchName = getJsonString(repositoryValue, "default_branch");
+  if (!isGovernedBranch(repository, defaultBranchName)) {
     throw new CliError(
-      `::error::Managed repository default branch must use the stable role (${stableBranch}): ${repository}.`,
+      `::error::Managed repository default branch must be governed: ${repository}/${defaultBranchName}.`,
       65
     );
   }
@@ -416,7 +420,7 @@ export async function validateMainWriteProvenance(
     pr_number: prNumber,
     pr_head_sha: prHeadSha,
     managed_source: managedSource,
-  } = await resolveManagedBranchMerge(reader, repository, stableBranch, mainSha, commit);
+  } = await resolveManagedBranchMerge(reader, repository, defaultBranchName, mainSha, commit);
 
   if (managedSource) {
     throw new CliError("Invalid protected main transfer source.", 65);
@@ -431,7 +435,7 @@ export async function validateMainWriteProvenance(
         !(await hasVerifiedMergeQueueMainWrite(
           reader,
           repository,
-          stableBranch,
+          defaultBranchName,
           mainSha,
           commit,
           prNumber,

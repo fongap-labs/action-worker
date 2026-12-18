@@ -18,10 +18,6 @@ pub const REPOSITORY_CAPABILITIES: [&str; 6] = [
     "deploy",
 ];
 
-/// Release channel roles are semantics, never branch names. Additional managed
-/// branches are declared in policy and resolved without code changes.
-pub const RELEASE_ROLES: [&str; 2] = ["stable", "beta"];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyError {
     pub message: String,
@@ -105,17 +101,101 @@ fn is_capability(value: &str) -> bool {
 // Branch policy
 // ---------------------------------------------------------------------------
 
+/// Release channels are capabilities of a governed branch, never branch identities.
+pub const RELEASE_CHANNELS: [&str; 2] = ["stable", "beta"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BranchNames {
-    entries: Vec<(String, String)>,
+pub struct GovernedBranch {
+    pub repository: String,
+    pub branch: String,
+    pub release_key: String,
+    pub default_branch: String,
+    pub line_id: String,
+    pub release_id: String,
+    pub channels: Vec<String>,
+    pub ruleset_name: String,
+    pub ruleset_template: String,
+    /// Explicit reviewed bootstrap: keep the native queue even before one is live.
+    pub merge_queue: bool,
 }
 
-fn valid_role_name(role: &str) -> bool {
-    !role.is_empty()
-        && role.as_bytes()[0].is_ascii_lowercase()
-        && role
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+impl GovernedBranch {
+    pub fn is_default(&self) -> bool {
+        self.branch == self.default_branch
+    }
+
+    pub fn supports(&self, channel: &str) -> bool {
+        self.channels.iter().any(|item| item == channel)
+    }
+
+    pub fn is_beta_only(&self) -> bool {
+        !self.supports("stable") && self.supports("beta")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BranchPolicy {
+    entries: Vec<GovernedBranch>,
+}
+
+impl BranchPolicy {
+    pub fn get(&self, repository: &str, branch: &str) -> Option<&GovernedBranch> {
+        self.entries.iter().find(|entry| {
+            entry.repository.eq_ignore_ascii_case(repository) && entry.branch == branch
+        })
+    }
+
+    pub fn repository_branches(&self, repository: &str) -> Vec<&GovernedBranch> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.repository.eq_ignore_ascii_case(repository))
+            .collect()
+    }
+
+    pub fn default_branch(&self, repository: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|entry| entry.repository.eq_ignore_ascii_case(repository) && entry.is_default())
+            .map(|entry| entry.branch.as_str())
+    }
+
+    pub fn is_governed(&self, repository: &str, branch: &str) -> bool {
+        self.get(repository, branch).is_some()
+    }
+
+    pub fn is_default(&self, repository: &str, branch: &str) -> bool {
+        self.get(repository, branch)
+            .is_some_and(GovernedBranch::is_default)
+    }
+
+    /// Union of every governed branch name; used where no repository is known yet.
+    pub fn is_governed_name(&self, branch: &str) -> bool {
+        self.entries.iter().any(|entry| entry.branch == branch)
+    }
+
+    pub fn managed_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for entry in &self.entries {
+            if !names.contains(&entry.branch.as_str()) {
+                names.push(entry.branch.as_str());
+            }
+        }
+        names
+    }
+
+    pub fn repositories(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for entry in &self.entries {
+            if !names.contains(&entry.repository.as_str()) {
+                names.push(entry.repository.as_str());
+            }
+        }
+        names
+    }
+
+    pub fn entries(&self) -> &[GovernedBranch] {
+        &self.entries
+    }
 }
 
 fn valid_branch_name(branch: &str) -> bool {
@@ -125,82 +205,152 @@ fn valid_branch_name(branch: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-impl BranchNames {
-    pub fn for_role(&self, role: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|(name, _)| name == role)
-            .map(|(_, branch)| branch.as_str())
+/// Line identity defaults to the branch name at enrollment, then stays frozen in policy.
+fn derived_line_id(branch: &str) -> String {
+    let mut value = String::new();
+    let mut separator = false;
+    for byte in branch.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            value.push(byte.to_ascii_lowercase() as char);
+            separator = false;
+        } else if !separator && !value.is_empty() {
+            value.push('-');
+            separator = true;
+        }
     }
-
-    pub fn role_of(&self, branch: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|(_, value)| value == branch)
-            .map(|(role, _)| role.as_str())
-    }
-
-    pub fn all(&self) -> Vec<&str> {
-        self.entries.iter().map(|(_, branch)| branch.as_str()).collect()
-    }
-
-    pub fn roles(&self) -> Vec<&str> {
-        self.entries.iter().map(|(role, _)| role.as_str()).collect()
-    }
-
-    pub fn stable(&self) -> &str {
-        self.for_role("stable").unwrap_or("")
-    }
-
-    pub fn beta(&self) -> &str {
-        self.for_role("beta").unwrap_or("")
-    }
-
-    pub fn is_release_role(role: &str) -> bool {
-        RELEASE_ROLES.contains(&role)
+    let trimmed = value.trim_end_matches('-').to_string();
+    if trimmed.is_empty() {
+        "line".to_string()
+    } else {
+        trimmed
     }
 }
 
-pub fn branch_names(policy: &Value) -> PolicyResult<BranchNames> {
-    let roles = policy
-        .get("branch_roles")
+/// A frozen release identity: lowercase alphanumeric segments joined by hyphens.
+pub fn is_release_identity(value: &str) -> bool {
+    !value.is_empty()
+        && value.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
+pub fn parse_branch_policy(policy: &Value) -> PolicyResult<BranchPolicy> {
+    let invalid = || PolicyError::contract("Managed branch policy is invalid.");
+    if policy.get("schema_version").and_then(Value::as_i64) != Some(2) {
+        return Err(invalid());
+    }
+    let repositories = policy
+        .get("repositories")
         .and_then(Value::as_object)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| PolicyError::contract("Managed branch role policy is invalid."))?;
-    let mut entries: Vec<(String, String)> = Vec::new();
-    let mut seen = BTreeSet::new();
-    for (role, value) in roles {
-        let branch = value.as_str().unwrap_or("");
-        if !valid_role_name(role) || !valid_branch_name(branch) || !seen.insert(branch.to_string()) {
-            return Err(PolicyError::contract(
-                "Managed branch role policy is invalid.",
-            ));
+        .ok_or_else(invalid)?;
+    let mut entries = Vec::new();
+    for (repository, value) in repositories {
+        if !is_repository(repository) || !value.is_object() {
+            return Err(invalid());
         }
-        entries.push((role.clone(), branch.to_string()));
+        let release_key = text(value, "release_key").unwrap_or("");
+        if !release_key.is_empty() && !is_release_identity(release_key) {
+            return Err(invalid());
+        }
+        let default_branch = text(value, "default_branch").unwrap_or("");
+        if !valid_branch_name(default_branch) {
+            return Err(invalid());
+        }
+        let governed = value
+            .get("governed_branches")
+            .and_then(Value::as_object)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(invalid)?;
+        let mut branches = BTreeSet::new();
+        let mut line_ids = BTreeSet::new();
+        let mut release_ids = BTreeSet::new();
+        let mut ruleset_names = BTreeSet::new();
+        for (branch, entry) in governed {
+            if !valid_branch_name(branch) || !entry.is_object() || !branches.insert(branch.clone()) {
+                return Err(invalid());
+            }
+            let line_id = match entry.get("line_id") {
+                None => derived_line_id(branch),
+                Some(Value::String(value)) if is_release_identity(value) => value.clone(),
+                _ => return Err(invalid()),
+            };
+            let release_id = text(entry, "release_id").unwrap_or("");
+            let channels = entry
+                .get("channels")
+                .and_then(Value::as_array)
+                .ok_or_else(invalid)?;
+            let mut parsed_channels: Vec<String> = Vec::new();
+            for channel in channels {
+                let channel = channel.as_str().unwrap_or("");
+                if !RELEASE_CHANNELS.contains(&channel)
+                    || parsed_channels.iter().any(|item| item == channel)
+                {
+                    return Err(invalid());
+                }
+                parsed_channels.push(channel.to_string());
+            }
+            if parsed_channels.is_empty() || !is_release_identity(&line_id) {
+                return Err(invalid());
+            }
+            let is_default = branch == default_branch;
+            if !release_id.is_empty()
+                && (!is_release_identity(release_id)
+                    || release_id
+                        != format!(
+                            "{release_key}{}",
+                            if is_default {
+                                String::new()
+                            } else {
+                                format!("-{line_id}")
+                            }
+                        ))
+            {
+                return Err(invalid());
+            }
+            if !line_ids.insert(line_id.to_string())
+                || (!release_id.is_empty() && !release_ids.insert(release_id.to_string()))
+            {
+                return Err(invalid());
+            }
+            let ruleset = entry
+                .get("ruleset")
+                .and_then(Value::as_object)
+                .ok_or_else(invalid)?;
+            let ruleset_name = ruleset.get("name").and_then(Value::as_str).unwrap_or("");
+            let ruleset_template = ruleset.get("template").and_then(Value::as_str).unwrap_or("");
+            if ruleset_name.is_empty()
+                || ruleset_template.is_empty()
+                || !ruleset_names.insert(ruleset_name.to_string())
+            {
+                return Err(invalid());
+            }
+            let merge_queue = match entry.get("merge_queue") {
+                None => false,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => return Err(invalid()),
+            };
+            entries.push(GovernedBranch {
+                repository: repository.clone(),
+                branch: branch.clone(),
+                release_key: release_key.to_string(),
+                default_branch: default_branch.to_string(),
+                line_id: line_id.to_string(),
+                release_id: release_id.to_string(),
+                channels: parsed_channels,
+                ruleset_name: ruleset_name.to_string(),
+                ruleset_template: ruleset_template.to_string(),
+                merge_queue,
+            });
+        }
+        if !branches.contains(default_branch) {
+            return Err(invalid());
+        }
     }
-    // Release defaults require a stable role; additional managed branches and
-    // beta are optional so a single-branch repository stays valid.
-    if !entries.iter().any(|(role, _)| role == "stable") {
-        return Err(PolicyError::contract(
-            "Managed branch role policy is invalid.",
-        ));
-    }
-    entries.sort_by(|left, right| {
-        let rank = |role: &str| match role {
-            "stable" => 0,
-            "beta" => 1,
-            _ => 2,
-        };
-        (rank(&left.0), &left.0).cmp(&(rank(&right.0), &right.0))
-    });
-    Ok(BranchNames { entries })
-}
-
-pub fn branch_name_for_role(policy: &Value, role: &str) -> PolicyResult<String> {
-    branch_names(policy)?
-        .for_role(role)
-        .map(str::to_string)
-        .ok_or_else(|| PolicyError::contract("Managed branch role policy is invalid."))
+    Ok(BranchPolicy { entries })
 }
 
 fn safe_context(value: Option<&Value>) -> Option<&str> {
@@ -213,21 +363,43 @@ fn safe_context(value: Option<&Value>) -> Option<&str> {
         .then_some(value)
 }
 
-/// Resolves `resolve-branch-policy` output lines from the branch policy and
-/// gate contract. When `role_branch` is supplied only `TARGET_ROLE` is emitted.
-pub fn resolve_branch_policy_output(
-    policy: &Value,
-    contract: &Value,
-    role_branch: Option<&str>,
-) -> PolicyResult<Vec<String>> {
-    let names = branch_names(policy)?;
-    if let Some(branch) = role_branch {
-        return Ok(vec![format!(
-            "TARGET_ROLE={}",
-            names.role_of(branch).unwrap_or("unmanaged")
-        )]);
+fn gate_context<'a>(
+    contract: &'a Value,
+    repository: &str,
+    branch: &str,
+    key: &str,
+) -> PolicyResult<&'a str> {
+    if contract.get("schema_version").and_then(Value::as_i64) != Some(2) {
+        return Err(PolicyError::contract(
+            "Invalid gate contract schema version.",
+        ));
     }
-    if contract.get("schema_version").and_then(Value::as_i64) != Some(1) {
+    let entry = contract
+        .get("branch_status_contexts")
+        .and_then(Value::as_object)
+        .and_then(|contexts| contexts.get(repository))
+        .and_then(Value::as_object)
+        .and_then(|branches| branches.get(branch))
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            PolicyError::contract(format!(
+                "Invalid gate contract: branch_status_contexts.{repository}.{branch}"
+            ))
+        })?;
+    if entry.len() != 3 {
+        return Err(PolicyError::contract(format!(
+            "Invalid gate contract: branch_status_contexts.{repository}.{branch} has missing or unsupported keys."
+        )));
+    }
+    safe_context(entry.get(key)).ok_or_else(|| {
+        PolicyError::contract(format!(
+            "Invalid gate contract: branch_status_contexts.{repository}.{branch}.{key}"
+        ))
+    })
+}
+
+fn validate_gate_contract_coverage(policy: &BranchPolicy, contract: &Value) -> PolicyResult<()> {
+    if contract.get("schema_version").and_then(Value::as_i64) != Some(2) {
         return Err(PolicyError::contract(
             "Invalid gate contract schema version.",
         ));
@@ -235,59 +407,151 @@ pub fn resolve_branch_policy_output(
     let contexts = contract
         .get("branch_status_contexts")
         .and_then(Value::as_object)
-        .ok_or_else(|| {
-            PolicyError::contract("Invalid gate contract: branch_status_contexts.")
-        })?;
-    let declared_roles: BTreeSet<&str> = names.roles().into_iter().collect();
-    for role in contexts.keys() {
-        if !declared_roles.contains(role.as_str()) {
-            return Err(PolicyError::contract(format!(
-                "Invalid gate contract: branch_status_contexts.{role} is not declared."
-            )));
-        }
+        .ok_or_else(|| PolicyError::contract("Invalid gate contract: branch_status_contexts."))?;
+    let repositories: BTreeSet<&str> = policy.repositories().into_iter().collect();
+    if contexts.keys().map(String::as_str).collect::<BTreeSet<_>>() != repositories {
+        return Err(PolicyError::contract(
+            "Invalid gate contract: branch_status_contexts must match the governed repositories.",
+        ));
     }
-    let mut output = Vec::new();
-    let mut seen = BTreeSet::new();
-    for role in names.roles() {
-        let entry = contexts.get(role).and_then(Value::as_object).ok_or_else(|| {
-            PolicyError::contract(format!("Invalid gate contract: branch_status_contexts.{role}"))
-        })?;
-        if entry.len() != 3 {
+    for repository in policy.repositories() {
+        let branches = contexts
+            .get(repository)
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                PolicyError::contract(format!(
+                    "Invalid gate contract: branch_status_contexts.{repository}"
+                ))
+            })?;
+        let governed: BTreeSet<&str> = policy
+            .repository_branches(repository)
+            .iter()
+            .map(|record| record.branch.as_str())
+            .collect();
+        if branches.keys().map(String::as_str).collect::<BTreeSet<_>>() != governed {
             return Err(PolicyError::contract(format!(
-                "Invalid gate contract: branch_status_contexts.{role} has missing or unsupported keys."
+                "Invalid gate contract: branch_status_contexts.{repository} must match the governed branches."
             )));
         }
-        let gate = |key: &str| -> PolicyResult<&str> {
-            safe_context(entry.get(key)).ok_or_else(|| {
-                PolicyError::contract(format!(
-                    "Invalid gate contract: branch_status_contexts.{role}.{key}"
-                ))
-            })
-        };
-        let pr_governance = gate("pr_governance")?;
-        let ci_evidence = gate("ci_evidence")?;
-        let merge_validation = gate("merge_validation")?;
-        for context in [pr_governance, ci_evidence, merge_validation] {
-            if !seen.insert(context.to_ascii_lowercase()) {
-                return Err(PolicyError::contract(
-                    "Invalid gate contract: status contexts must be unique.",
-                ));
+        let mut seen = BTreeSet::new();
+        for branch in governed {
+            for key in ["pr_governance", "ci_evidence", "merge_validation"] {
+                let context = gate_context(contract, repository, branch, key)?;
+                if !seen.insert(context.to_ascii_lowercase()) {
+                    return Err(PolicyError::contract(
+                        "Invalid gate contract: status contexts must be unique.",
+                    ));
+                }
             }
         }
-        let prefix = role.to_ascii_uppercase();
-        let branch = names.for_role(role).unwrap_or("");
-        output.push(format!("{prefix}_BRANCH={branch}"));
-        output.push(format!("{prefix}_PR_GOVERNANCE={pr_governance}"));
-        output.push(format!("{prefix}_CI_EVIDENCE={ci_evidence}"));
-        output.push(format!("{prefix}_MERGE_GATE={merge_validation}"));
     }
-    let managed = names
-        .all()
-        .iter()
-        .map(|value| format!("\"{value}\""))
-        .collect::<Vec<String>>()
-        .join(",");
-    output.push(format!("MANAGED_BRANCHES=[{managed}]"));
+    Ok(())
+}
+
+/// Resolves `resolve-branch-policy` output lines from the branch policy and
+/// gate contract. When `branch` is supplied the record facts are emitted.
+pub fn resolve_branch_policy_output(
+    policy_value: &Value,
+    contract: &Value,
+    branch: Option<&str>,
+    repository: Option<&str>,
+) -> PolicyResult<Vec<String>> {
+    let policy = parse_branch_policy(policy_value)?;
+    let repository = match repository {
+        Some(name) if is_repository(name) => Some(name),
+        Some(_) => {
+            return Err(PolicyError::usage(
+                "::error::Repository must use owner/name format.",
+            ))
+        }
+        None => None,
+    };
+    if let Some(branch) = branch {
+        let record = match repository {
+            Some(repository) => policy.get(repository, branch).cloned(),
+            None => {
+                let matches: Vec<&GovernedBranch> = policy
+                    .entries()
+                    .iter()
+                    .filter(|entry| entry.branch == branch)
+                    .collect();
+                if matches.len() == 1 {
+                    matches.first().map(|entry| (*entry).clone())
+                } else {
+                    None
+                }
+            }
+        }
+        .ok_or_else(|| {
+            PolicyError::contract("Branch is not governed by the repository policy.")
+        })?;
+        let context = |key: &str| gate_context(contract, &record.repository, &record.branch, key);
+        return Ok(vec![
+            format!("TARGET_REPOSITORY={}", record.repository),
+            format!("TARGET_BRANCH={}", record.branch),
+            format!("TARGET_LINE_ID={}", record.line_id),
+            format!("TARGET_RELEASE_ID={}", record.release_id),
+            format!("TARGET_CHANNELS={}", record.channels.join(",")),
+            format!("TARGET_IS_DEFAULT={}", record.is_default()),
+            format!("TARGET_RULESET={}", record.ruleset_name),
+            format!("TARGET_PR_GOVERNANCE={}", context("pr_governance")?),
+            format!("TARGET_CI_EVIDENCE={}", context("ci_evidence")?),
+            format!("TARGET_MERGE_GATE={}", context("merge_validation")?),
+        ]);
+    }
+    validate_gate_contract_coverage(&policy, contract)?;
+    let records: Vec<&GovernedBranch> = match repository {
+        Some(repository) => policy.repository_branches(repository),
+        None => policy.entries().iter().collect(),
+    };
+    if repository.is_some() && records.is_empty() {
+        return Err(PolicyError::contract(
+            "Repository is not governed by the branch policy.",
+        ));
+    }
+    let mut output = Vec::new();
+    if let Some(repository) = repository {
+        output.push(format!(
+            "DEFAULT_BRANCH={}",
+            policy.default_branch(repository).unwrap_or("")
+        ));
+    }
+    let mut managed: Vec<&str> = Vec::new();
+    for record in &records {
+        if !managed.contains(&record.branch.as_str()) {
+            managed.push(record.branch.as_str());
+        }
+    }
+    output.push(format!(
+        "MANAGED_BRANCHES=[{}]",
+        managed
+            .iter()
+            .map(|value| format!("\"{value}\""))
+            .collect::<Vec<String>>()
+            .join(",")
+    ));
+    let mut branch_records = Vec::new();
+    for record in records {
+        let context = |key: &str| gate_context(contract, &record.repository, &record.branch, key);
+        branch_records.push(serde_json::json!({
+            "repository": record.repository,
+            "branch": record.branch,
+            "line_id": record.line_id,
+            "release_id": record.release_id,
+            "channels": record.channels,
+            "default": record.is_default(),
+            "ruleset": record.ruleset_name,
+            "contexts": {
+                "pr_governance": context("pr_governance")?,
+                "ci_evidence": context("ci_evidence")?,
+                "merge_validation": context("merge_validation")?,
+            }
+        }));
+    }
+    output.push(format!(
+        "BRANCHES_JSON={}",
+        serde_json::to_string(&branch_records).unwrap_or_default()
+    ));
     Ok(output)
 }
 
@@ -496,27 +760,33 @@ pub fn resolve_repository_owner(repository: &str, owner_value: Option<&str>) -> 
     Ok(owner.to_string())
 }
 
-pub fn assert_stable_publication_branch(
+/// Privileged publication paths require the governed default branch of the repository.
+pub fn assert_default_publication_branch(
     branch_policy: &Value,
+    repository: &str,
     branch: &str,
 ) -> PolicyResult<()> {
-    if branch_names(branch_policy)?.role_of(branch) != Some("stable") {
+    if !parse_branch_policy(branch_policy)?.is_default(repository, branch) {
         return Err(PolicyError::new(
-            "Publication requires the stable branch.",
+            "Publication requires the repository default branch.",
             75,
         ));
     }
     Ok(())
 }
 
-/// Artifact names are scoped to their managed branch channel.
-pub fn branch_release_artifact_name(
+/// Artifact names are scoped to their governed line and channel.
+pub fn release_artifact_name(
     branch_policy: &Value,
+    repository: &str,
     branch: &str,
+    channel: &str,
     name: &str,
 ) -> PolicyResult<String> {
-    let names = branch_names(branch_policy)?;
-    let role = names.role_of(branch);
+    let parsed = parse_branch_policy(branch_policy)?;
+    let record = parsed.get(repository, branch).ok_or_else(|| {
+        PolicyError::new("Release branch is not governed.", 65)
+    })?;
     let valid_name = {
         let bytes = name.as_bytes();
         !bytes.is_empty()
@@ -525,26 +795,27 @@ pub fn branch_release_artifact_name(
                 .iter()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     };
-    if !valid_name
-        || names
-            .all()
-            .into_iter()
-            .any(|managed| name.starts_with(&format!("{managed}-beta-")))
-    {
+    let reserved = parsed.entries().iter().any(|entry| {
+        entry.channels.iter().any(|item| {
+            name.starts_with(&format!("{}-{item}-", entry.line_id))
+        })
+    });
+    if !valid_name || reserved {
         return Err(PolicyError::new(
             "Release artifact name is invalid or reserved.",
             65,
         ));
     }
-    let result = match role {
-        Some("stable") => name.to_string(),
-        Some("beta") => format!("{branch}-beta-{name}"),
-        _ => {
-            return Err(PolicyError::new(
-                "Release artifact channel or name length is invalid.",
-                65,
-            ))
-        }
+    if !record.supports(channel) {
+        return Err(PolicyError::new(
+            "Release artifact channel or name length is invalid.",
+            65,
+        ));
+    }
+    let result = if channel == "stable" && record.is_default() {
+        name.to_string()
+    } else {
+        format!("{}-{channel}-{name}", record.line_id)
     };
     if result.len() > 128 {
         return Err(PolicyError::new(
@@ -553,6 +824,25 @@ pub fn branch_release_artifact_name(
         ));
     }
     Ok(result)
+}
+
+/// The formal tag of a release line: the frozen release id plus the version.
+pub fn release_tag(
+    branch_policy: &Value,
+    repository: &str,
+    branch: &str,
+    version: &str,
+) -> PolicyResult<String> {
+    let parsed = parse_branch_policy(branch_policy)?;
+    let record = parsed.get(repository, branch).ok_or_else(|| {
+        PolicyError::new("Release branch is not governed.", 65)
+    })?;
+    let normalized = version.strip_prefix('v').unwrap_or(version);
+    Ok(if record.release_id.is_empty() {
+        format!("v{normalized}")
+    } else {
+        format!("{}-v{normalized}", record.release_id)
+    })
 }
 
 pub fn is_product_name(value: &str) -> bool {
@@ -565,19 +855,21 @@ pub fn is_product_name(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-pub fn assert_branch_release_version(
+/// The branch must declare the channel implied by the version, and the version must be valid.
+pub fn assert_release_version(
     branch_policy: &Value,
+    repository: &str,
     branch: &str,
     version: &str,
     is_prerelease: bool,
 ) -> PolicyResult<()> {
-    let names = branch_names(branch_policy)?;
+    let parsed = parse_branch_policy(branch_policy)?;
+    let channel = if is_prerelease { "beta" } else { "stable" };
     let normalized = version.strip_prefix('v').unwrap_or(version);
     let pattern = regex::Regex::new(crate::release::RELEASE_VERSION_PATTERN).expect("release version");
-    let release_branch = names
-        .role_of(branch)
-        .is_some_and(BranchNames::is_release_role);
-    if release_branch
+    if parsed
+        .get(repository, branch)
+        .is_some_and(|record| record.supports(channel))
         && pattern.is_match(normalized)
         && normalized.contains("-beta.") == is_prerelease
     {
@@ -589,9 +881,8 @@ pub fn assert_branch_release_version(
     ))
 }
 
-/// Route bounds are supplied by the organization per release channel.
-/// A repository without routes may publish from stable only; every other
-/// managed role needs an explicit range. Channel ranges never overlap.
+/// Route bounds are optional per release line and channel. A null or absent
+/// bound is unbounded; channel ranges on one line never overlap.
 pub fn assert_release_route_version(
     policy: &Value,
     repository: &str,
@@ -600,48 +891,81 @@ pub fn assert_release_route_version(
 ) -> PolicyResult<()> {
     let invalid =
         || PolicyError::new("Release route version bounds are not configured or are invalid.", 65);
-    let names = branch_names(policy)?;
-    let role = names
-        .role_of(branch)
+    let parsed = parse_branch_policy(policy)?;
+    let record = parsed
+        .get(repository, branch)
         .ok_or_else(|| PolicyError::new("Release route branch is not managed.", 65))?;
-    let routes = policy
+    let Some(routes) = policy
         .get("release_routes")
-        .and_then(|value| value.get(repository));
-    let Some(routes) = routes else {
-        if role == "stable" {
-            return Ok(());
-        }
-        return Err(PolicyError::new(
-            "This repository has no configured release route for the branch role.",
-            65,
-        ));
+        .and_then(|value| value.get(repository))
+    else {
+        return Ok(());
     };
     let routes = routes.as_object().ok_or_else(invalid)?;
-    let parse = |value: &str| -> Option<Vec<String>> {
-        let parts: Vec<String> = value.split('.').map(str::to_string).collect();
-        (parts.len() == 3 && parts.iter().all(|p| !p.is_empty()
-            && p.bytes().all(|b| b.is_ascii_digit())
-            && (p.len() == 1 || !p.starts_with('0')))).then_some(parts)
-    };
-    let compare = |a: &[String], b: &[String]| {
-        a.iter().zip(b).map(|(x,y)| x.len().cmp(&y.len()).then_with(|| x.cmp(y)))
-            .find(|order| !order.is_eq()).unwrap_or(std::cmp::Ordering::Equal)
-    };
-    if routes.keys().any(|key| !BranchNames::is_release_role(key) || names.for_role(key).is_none()) {
+    if routes.keys().any(|line| {
+        !parsed
+            .repository_branches(repository)
+            .iter()
+            .any(|item| &item.line_id == line)
+    }) {
         return Err(invalid());
     }
-    let bounds = |role: &str| -> PolicyResult<(Vec<String>, Vec<String>)> {
-        let range = routes.get(role).and_then(Value::as_object).ok_or_else(invalid)?;
-        if range.len() != 2 { return Err(invalid()); }
-        let min = range.get("min_inclusive").and_then(Value::as_str).and_then(parse).ok_or_else(invalid)?;
-        let max = range.get("max_exclusive").and_then(Value::as_str).and_then(parse).ok_or_else(invalid)?;
-        if !compare(&min, &max).is_lt() { return Err(invalid()); }
-        Ok((min, max))
+    let Some(line_routes) = routes.get(&record.line_id) else {
+        return Ok(());
+    };
+    let line_routes = line_routes.as_object().ok_or_else(invalid)?;
+    let parse = |value: &str| -> Option<Vec<String>> {
+        let parts: Vec<String> = value.split('.').map(str::to_string).collect();
+        (parts.len() == 3
+            && parts.iter().all(|p| {
+                !p.is_empty()
+                    && p.bytes().all(|b| b.is_ascii_digit())
+                    && (p.len() == 1 || !p.starts_with('0'))
+            }))
+        .then_some(parts)
+    };
+    let compare = |a: &[String], b: &[String]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| x.len().cmp(&y.len()).then_with(|| x.cmp(y)))
+            .find(|order| !order.is_eq())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    };
+    let bounds = |channel: &str| -> PolicyResult<Option<(Vec<String>, Vec<String>)>> {
+        match line_routes.get(channel) {
+            None | Some(Value::Null) => Ok(None),
+            Some(range) => {
+                let range = range.as_object().ok_or_else(invalid)?;
+                if range.len() != 2 {
+                    return Err(invalid());
+                }
+                let min = range
+                    .get("min_inclusive")
+                    .and_then(Value::as_str)
+                    .and_then(parse)
+                    .ok_or_else(invalid)?;
+                let max = range
+                    .get("max_exclusive")
+                    .and_then(Value::as_str)
+                    .and_then(parse)
+                    .ok_or_else(invalid)?;
+                if !compare(&min, &max).is_lt() {
+                    return Err(invalid());
+                }
+                Ok(Some((min, max)))
+            }
+        }
     };
     let mut ranges = Vec::new();
-    for candidate in names.roles() {
-        if BranchNames::is_release_role(candidate) {
-            ranges.push((candidate, bounds(candidate)?));
+    for channel in RELEASE_CHANNELS {
+        if !record.supports(channel) {
+            if line_routes.contains_key(channel) {
+                return Err(invalid());
+            }
+            continue;
+        }
+        if let Some(range) = bounds(channel)? {
+            ranges.push((channel, range));
         }
     }
     for left in 0..ranges.len() {
@@ -653,28 +977,37 @@ pub fn assert_release_route_version(
             }
         }
     }
-    let (_, (min, max)) = ranges
+    let normalized = version.strip_prefix('v').unwrap_or(version);
+    let channel = if normalized.contains("-beta.") { "beta" } else { "stable" };
+    let Some((min, max)) = ranges
         .iter()
-        .find(|(name, _)| *name == role)
-        .ok_or_else(|| PolicyError::new("Release route requires a declared release channel role.", 65))?;
-    let base = version.strip_prefix('v').unwrap_or(version).split("-beta.").next().unwrap_or("");
+        .find(|(name, _)| *name == channel)
+        .map(|(_, range)| range)
+    else {
+        return Ok(());
+    };
+    let base = normalized.split("-beta.").next().unwrap_or("");
     let current = parse(base).ok_or_else(invalid)?;
     if compare(&current, min).is_lt() || !compare(&current, max).is_lt() {
-        return Err(PolicyError::new("Release version is outside the configured route range.", 65));
+        return Err(PolicyError::new(
+            "Release version is outside the configured route range.",
+            65,
+        ));
     }
     Ok(())
 }
 
 /// Validate the actual Git tag, not just the manifest's claimed version or channel.
-pub fn assert_branch_release_tag(
+pub fn assert_release_tag(
     branch_policy: &Value,
+    repository: &str,
     branch: &str,
     release_key: &str,
     version: &str,
     is_prerelease: bool,
     tag: &str,
 ) -> PolicyResult<()> {
-    assert_branch_release_version(branch_policy, branch, version, is_prerelease)?;
+    assert_release_version(branch_policy, repository, branch, version, is_prerelease)?;
     let key_ok = !release_key.is_empty()
         && release_key.split('-').all(|part| {
             !part.is_empty()
@@ -699,7 +1032,7 @@ pub fn assert_branch_release_tag(
                 .iter()
                 .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
     };
-    if !key_ok || tag != format!("v{version}") || !channel_ok {
+    if !key_ok || tag != release_tag(branch_policy, repository, branch, version)? || !channel_ok {
         return Err(PolicyError::new(
             "Release tag does not match the verified branch and version.",
             65,
@@ -883,9 +1216,9 @@ pub fn validate_pr_payload(
     value: &Value,
     branch_policy: &Value,
     allow_target_branch: bool,
-    allow_next_ci: bool,
+    allow_non_default: bool,
 ) -> PolicyResult<()> {
-    let names = branch_names(branch_policy)?;
+    let parsed = parse_branch_policy(branch_policy)?;
     let object = value.as_object().ok_or_else(|| {
         PolicyError::usage("::error::PR dispatch payload does not match contracts/pr-task.json.")
     })?;
@@ -910,11 +1243,15 @@ pub fn validate_pr_payload(
         .get("target_branch")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let target_role = names.role_of(target_branch);
+    let target_repository = object
+        .get("repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let target = parsed.get(target_repository, target_branch);
     if object.contains_key("target_branch")
         && (!allow_target_branch
-            || !(target_role == Some("stable")
-                || (allow_next_ci && target_role == Some("beta")))
+            || target.is_none()
+            || (!target.is_some_and(GovernedBranch::is_default) && !allow_non_default)
             || object.get("head_sha").and_then(Value::as_str).is_none())
     {
         return Err(invalid());
@@ -979,147 +1316,191 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "beta": "next"}})
+    const CONTROL: &str = "fongap-labs/control";
+
+    fn branch_policy_fixture() -> Value {
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                CONTROL: {
+                    "release_key": "control",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "control", "channels": ["stable", "beta"], "ruleset": {"name": "Protect main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "control-next", "channels": ["beta"], "ruleset": {"name": "Protect next", "template": "protected"}}
+                    }
+                }
+            }
+        })
     }
 
     fn contract() -> Value {
         json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "branch_status_contexts": {
-                "stable": {"pr_governance": "PR Governance", "ci_evidence": "CI Evidence", "merge_validation": "validate-merge"},
-                "beta": {"pr_governance": "Next PR Governance", "ci_evidence": "Next CI Evidence", "merge_validation": "validate-merge-next"}
+                CONTROL: {
+                    "main": {"pr_governance": "main PR Governance", "ci_evidence": "main CI Evidence", "merge_validation": "main validate-merge"},
+                    "next": {"pr_governance": "next PR Governance", "ci_evidence": "next CI Evidence", "merge_validation": "next validate-merge"}
+                }
             }
         })
     }
 
     #[test]
-    fn branch_policy_emits_every_role_context() {
-        let lines = resolve_branch_policy_output(&branch_policy(), &contract(), None).unwrap();
-        assert!(lines.contains(&"STABLE_BRANCH=main".to_string()));
-        assert!(lines.contains(&"BETA_MERGE_GATE=validate-merge-next".to_string()));
+    fn branch_policy_emits_record_facts_and_contexts() {
+        let lines =
+            resolve_branch_policy_output(&branch_policy_fixture(), &contract(), None, Some(CONTROL))
+                .unwrap();
+        assert!(lines.contains(&"DEFAULT_BRANCH=main".to_string()));
         assert!(lines.contains(&"MANAGED_BRANCHES=[\"main\",\"next\"]".to_string()));
-        assert_eq!(
-            resolve_branch_policy_output(&branch_policy(), &contract(), Some("next")).unwrap(),
-            vec!["TARGET_ROLE=beta".to_string()]
-        );
-        assert_eq!(
-            resolve_branch_policy_output(&branch_policy(), &contract(), Some("feature")).unwrap(),
-            vec!["TARGET_ROLE=unmanaged".to_string()]
-        );
+        let branch_json = lines
+            .iter()
+            .find_map(|line| line.strip_prefix("BRANCHES_JSON="))
+            .unwrap();
+        let branches: Value = serde_json::from_str(branch_json).unwrap();
+        assert_eq!(branches[0]["line_id"], json!("main"));
+        assert_eq!(branches[0]["contexts"]["merge_validation"], json!("main validate-merge"));
+        assert_eq!(branches[1]["channels"], json!(["beta"]));
+        let target = resolve_branch_policy_output(
+            &branch_policy_fixture(),
+            &contract(),
+            Some("next"),
+            Some(CONTROL),
+        )
+        .unwrap();
+        assert!(target.contains(&"TARGET_BRANCH=next".to_string()));
+        assert!(target.contains(&"TARGET_CHANNELS=beta".to_string()));
+        assert!(target.contains(&"TARGET_RELEASE_ID=control-next".to_string()));
+        assert!(target.contains(&"TARGET_IS_DEFAULT=false".to_string()));
+        assert!(target.contains(&"TARGET_MERGE_GATE=next validate-merge".to_string()));
+        assert!(resolve_branch_policy_output(
+            &branch_policy_fixture(),
+            &contract(),
+            Some("feature"),
+            Some(CONTROL)
+        )
+        .is_err());
+        // Without a repository an ambiguous branch name is never guessed.
+        let ambiguous = json!({
+            "schema_version": 2,
+            "repositories": {
+                "a/b": {"release_key": "b", "default_branch": "main", "governed_branches": {"main": {"line_id": "main", "release_id": "b", "channels": ["stable"], "ruleset": {"name": "a", "template": "p"}}}},
+                "c/d": {"release_key": "d", "default_branch": "main", "governed_branches": {"main": {"line_id": "main", "release_id": "d", "channels": ["stable"], "ruleset": {"name": "c", "template": "p"}}}}
+            }
+        });
+        let mut ambiguous_contract = contract();
+        ambiguous_contract["branch_status_contexts"] = json!({
+            "a/b": {"main": {"pr_governance": "a1", "ci_evidence": "a2", "merge_validation": "a3"}},
+            "c/d": {"main": {"pr_governance": "c1", "ci_evidence": "c2", "merge_validation": "c3"}}
+        });
+        assert!(resolve_branch_policy_output(&ambiguous, &ambiguous_contract, Some("main"), None).is_err());
     }
 
     #[test]
     fn branch_policy_rejects_duplicates_and_bad_contexts() {
-        let duplicate = json!({"branch_roles": {"stable": "main", "beta": "main"}});
-        assert!(branch_names(&duplicate).is_err());
-        assert!(branch_names(&json!({"branch_roles": {"beta": "next"}})).is_err());
-        assert!(branch_names(&json!({"branch_roles": {}})).is_err());
-        assert!(branch_names(&json!({"branch_roles": {"stable": "bad/branch"}})).is_err());
-        let with_prefix = json!({"branch_roles": {"stable": "main", "beta": "next", "legacy_prefix": "legacy/"}});
-        assert!(branch_names(&with_prefix).is_err());
-        assert!(branch_names(&json!({"branch_roles": {"stable": "main", "legacy_prefix": "../legacy"}})).is_err());
+        let duplicate = json!({
+            "schema_version": 2,
+            "repositories": {CONTROL: {"release_key": "control", "default_branch": "main", "governed_branches": {
+                "main": {"line_id": "main", "release_id": "control", "channels": ["stable"], "ruleset": {"name": "a", "template": "p"}},
+                "next": {"line_id": "main", "release_id": "control-next", "channels": ["beta"], "ruleset": {"name": "b", "template": "p"}}
+            }}}
+        });
+        assert!(parse_branch_policy(&duplicate).is_err());
+        assert!(parse_branch_policy(&json!({"schema_version": 2, "repositories": {CONTROL: {"release_key": "control", "default_branch": "main", "governed_branches": {}}}})).is_err());
+        assert!(parse_branch_policy(&json!({"schema_version": 2, "repositories": {CONTROL: {"release_key": "control", "default_branch": "missing", "governed_branches": {"main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "a", "template": "p"}}}}}})).is_err());
         let mut bad = contract();
-        bad["branch_status_contexts"]["beta"]["merge_validation"] = json!("validate-merge");
-        assert!(resolve_branch_policy_output(&branch_policy(), &bad, None).is_err());
+        bad["branch_status_contexts"][CONTROL]["next"]["merge_validation"] = json!("main validate-merge");
+        assert!(resolve_branch_policy_output(&branch_policy_fixture(), &bad, None, Some(CONTROL)).is_err());
         let mut extra_context = contract();
-        extra_context["branch_status_contexts"]["retired"] = contract()["branch_status_contexts"]["beta"].clone();
-        extra_context["branch_status_contexts"]["retired"]["merge_validation"] = json!("validate-retired");
-        assert!(resolve_branch_policy_output(&branch_policy(), &extra_context, None).is_err());
+        extra_context["branch_status_contexts"][CONTROL]["retired"] =
+            contract()["branch_status_contexts"][CONTROL]["next"].clone();
+        assert!(resolve_branch_policy_output(&branch_policy_fixture(), &extra_context, None, Some(CONTROL)).is_err());
+        let mut swapped = contract();
+        swapped["branch_status_contexts"][CONTROL]["next"]["merge_validation"] = json!("main validate-merge");
+        swapped["branch_status_contexts"][CONTROL]["main"]["merge_validation"] = json!("next validate-merge");
+        assert!(resolve_branch_policy_output(&branch_policy_fixture(), &swapped, None, Some(CONTROL)).is_ok());
     }
 
     #[test]
-    fn branch_roles_are_declarative_and_need_no_fixed_count_or_names() {
-        let single = json!({"branch_roles": {"stable": "trunk"}});
+    fn branch_records_declare_any_count_and_reject_unsafe_names() {
+        let single = json!({
+            "schema_version": 2,
+            "repositories": {CONTROL: {"release_key": "control", "default_branch": "trunk", "governed_branches": {
+                "trunk": {"line_id": "trunk", "release_id": "", "channels": ["stable"], "ruleset": {"name": "t", "template": "p"}}
+            }}}
+        });
         let single_contract = json!({
-            "schema_version": 1,
-            "branch_status_contexts": {
-                "stable": {"pr_governance": "PR Governance", "ci_evidence": "CI Evidence", "merge_validation": "validate-merge"}
-            }
+            "schema_version": 2,
+            "branch_status_contexts": {CONTROL: {"trunk": {"pr_governance": "T1", "ci_evidence": "T2", "merge_validation": "T3"}}}
         });
-        let lines = resolve_branch_policy_output(&single, &single_contract, None).unwrap();
-        assert!(lines.contains(&"STABLE_BRANCH=trunk".to_string()));
+        let lines = resolve_branch_policy_output(&single, &single_contract, None, Some(CONTROL)).unwrap();
         assert!(lines.contains(&"MANAGED_BRANCHES=[\"trunk\"]".to_string()));
-        assert!(!lines.iter().any(|line| line.starts_with("BETA_")));
-
-        let multi = json!({"branch_roles": {"stable": "trunk", "preview": "preview-deploy", "canary": "release/canary"}});
-        assert!(branch_names(&multi).is_err(), "unsafe branch names are rejected");
-        let multi = json!({"branch_roles": {"stable": "trunk", "canary": "release-canary", "preview": "preview-deploy"}});
-        let multi_contract = json!({
-            "schema_version": 1,
-            "branch_status_contexts": {
-                "stable": {"pr_governance": "PR Governance", "ci_evidence": "CI Evidence", "merge_validation": "validate-merge"},
-                "preview": {"pr_governance": "Preview PR Governance", "ci_evidence": "Preview CI Evidence", "merge_validation": "validate-preview"},
-                "canary": {"pr_governance": "Canary PR Governance", "ci_evidence": "Canary CI Evidence", "merge_validation": "validate-canary"}
-            }
+        let derived = json!({
+            "schema_version": 2,
+            "repositories": {CONTROL: {"release_key": "control", "default_branch": "release-1.0", "governed_branches": {
+                "release-1.0": {"release_id": "", "channels": ["stable"], "ruleset": {"name": "r", "template": "p"}}
+            }}}
         });
-        let lines = resolve_branch_policy_output(&multi, &multi_contract, None).unwrap();
-        assert!(lines.contains(&"STABLE_BRANCH=trunk".to_string()));
-        assert!(lines.contains(&"PREVIEW_BRANCH=preview-deploy".to_string()));
-        assert!(lines.contains(&"CANARY_MERGE_GATE=validate-canary".to_string()));
-        assert!(lines.contains(&"MANAGED_BRANCHES=[\"trunk\",\"release-canary\",\"preview-deploy\"]".to_string()));
         assert_eq!(
-            resolve_branch_policy_output(&multi, &multi_contract, Some("release-canary")).unwrap(),
-            vec!["TARGET_ROLE=canary".to_string()]
+            parse_branch_policy(&derived).unwrap().get(CONTROL, "release-1.0").unwrap().line_id,
+            "release-1-0"
         );
-        let mut missing = multi_contract.clone();
-        missing["branch_status_contexts"].as_object_mut().unwrap().remove("canary");
-        assert!(resolve_branch_policy_output(&multi, &missing, None).is_err());
-    }
-
-    #[test]
-    fn release_tags_bind_the_branch_key_and_version() {
-        let policy = json!({"branch_roles": {"stable": "main", "beta": "next"}});
-        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "v1.2.3").is_ok());
-        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3-beta.1", true, "v1.2.3-beta.1").is_ok());
-        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3", false, "other-v1.2.3").is_err());
-        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3-beta.1", true, "v1.2.3-beta.1").is_ok());
-        assert!(assert_branch_release_tag(&policy, "next", "example", "1.2.3", false, "v1.2.3").is_ok());
-        assert!(assert_branch_release_tag(&policy, "main", "example", "1.2.3.4", false, "example-v1.2.3.4").is_err());
-        assert!(assert_branch_release_tag(&policy, "main", "Example", "1.2.3", false, "Example-v1.2.3").is_err());
-    }
-
-    #[test]
-    fn release_routes_require_explicit_disjoint_bounds() {
-        let policy = json!({
-            "branch_roles": {"stable": "main", "beta": "next"},
-            "release_routes": {"fongap-labs/delta": {
-                "stable": {"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"},
-                "beta": {"min_inclusive": "2.0.0", "max_exclusive": "3.0.0"}
-            }}
+        let unsafe_name = json!({
+            "schema_version": 2,
+            "repositories": {CONTROL: {"release_key": "control", "default_branch": "main", "governed_branches": {
+                "release/canary": {"line_id": "canary", "release_id": "", "channels": ["stable"], "ruleset": {"name": "c", "template": "p"}}
+            }}}
         });
-        assert!(assert_release_route_version(&policy, "fongap-labs/delta", "main", "1.999999999999999999999.0").is_ok());
-        assert!(assert_release_route_version(&policy, "fongap-labs/delta", "next", "2.0.0-beta.1").is_ok());
-        assert!(assert_release_route_version(&policy, "fongap-labs/delta", "main", "2.0.0").is_err());
+        assert!(parse_branch_policy(&unsafe_name).is_err(), "unsafe branch names are rejected");
+        let mut missing = single_contract.clone();
+        missing["branch_status_contexts"].as_object_mut().unwrap().remove(CONTROL);
+        assert!(resolve_branch_policy_output(&single, &missing, None, Some(CONTROL)).is_err());
+    }
+
+    #[test]
+    fn release_tags_bind_the_line_identity_and_version() {
+        let policy = branch_policy_fixture();
+        assert!(assert_release_tag(&policy, CONTROL, "main", "control", "1.2.3", false, "control-v1.2.3").is_ok());
+        assert!(assert_release_tag(&policy, CONTROL, "main", "control", "1.2.3-beta.1", true, "control-v1.2.3-beta.1").is_ok());
+        assert!(assert_release_tag(&policy, CONTROL, "next", "control", "1.2.3-beta.1", true, "control-next-v1.2.3-beta.1").is_ok());
+        assert!(assert_release_tag(&policy, CONTROL, "main", "control", "1.2.3", false, "other-v1.2.3").is_err());
+        assert!(assert_release_tag(&policy, CONTROL, "main", "control", "1.2.3", false, "v1.2.3").is_err());
+        assert!(assert_release_tag(&policy, CONTROL, "next", "control", "1.2.3", false, "control-next-v1.2.3").is_err());
+        assert!(assert_release_tag(&policy, CONTROL, "main", "control", "1.2.3.4", false, "control-v1.2.3.4").is_err());
+        assert!(assert_release_tag(&policy, CONTROL, "main", "Control", "1.2.3", false, "control-v1.2.3").is_err());
+    }
+
+    #[test]
+    fn release_routes_are_per_line_and_channel() {
+        let mut policy = branch_policy_fixture();
+        policy["release_routes"] = json!({CONTROL: {
+            "main": {"stable": {"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"}, "beta": {"min_inclusive": "2.0.0", "max_exclusive": "3.0.0"}},
+            "next": {"beta": null}
+        }});
+        assert!(assert_release_route_version(&policy, CONTROL, "main", "1.999999999999999999999.0").is_ok());
+        assert!(assert_release_route_version(&policy, CONTROL, "main", "2.0.0").is_err());
+        assert!(assert_release_route_version(&policy, CONTROL, "main", "2.5.0-beta.1").is_ok());
+        assert!(assert_release_route_version(&policy, CONTROL, "next", "9.9.9-beta.1").is_ok());
         let mut overlap = policy.clone();
-        overlap["release_routes"]["fongap-labs/delta"]["beta"]["min_inclusive"] = json!("1.5.0");
-        assert!(assert_release_route_version(&overlap, "fongap-labs/delta", "main", "1.0.0").is_err());
-        let no_routes = json!({"branch_roles": {"stable": "main", "beta": "next"}});
-        assert!(assert_release_route_version(&no_routes, "fongap-labs/delta", "main", "1.0.0").is_ok());
-        assert!(assert_release_route_version(&no_routes, "fongap-labs/delta", "next", "2.0.0-beta.1").is_err());
-        assert!(assert_release_route_version(&json!({}), "fongap-labs/delta", "main", "1.0.0").is_err());
-        // Branch names cannot authorize release routes.
-        let legacy_routes = json!({
-            "branch_roles": {"stable": "trunk", "beta": "preview"},
-            "release_routes": {"fongap-labs/delta": {
-                "trunk": {"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"},
-                "preview": {"min_inclusive": "2.0.0", "max_exclusive": "3.0.0"}
-            }}
-        });
-        assert!(assert_release_route_version(&legacy_routes, "fongap-labs/delta", "trunk", "1.2.3").is_err());
-        assert!(assert_release_route_version(&legacy_routes, "fongap-labs/delta", "preview", "2.0.0-beta.1").is_err());
-        let mut mixed_routes = policy.clone();
-        mixed_routes["release_routes"]["fongap-labs/delta"]["main"] =
-            json!({"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"});
-        assert!(assert_release_route_version(&mixed_routes, "fongap-labs/delta", "main", "1.2.3").is_err());
-        let extra_role = json!({
-            "branch_roles": {"stable": "main", "beta": "next", "canary": "canary"},
-            "release_routes": {"fongap-labs/delta": {
-                "stable": {"min_inclusive": "1.0.0", "max_exclusive": "2.0.0"},
-                "beta": {"min_inclusive": "2.0.0", "max_exclusive": "3.0.0"}
-            }}
-        });
-        assert!(assert_release_route_version(&extra_role, "fongap-labs/delta", "canary", "1.0.0").is_err());
+        overlap["release_routes"][CONTROL]["main"]["beta"]["min_inclusive"] = json!("1.5.0");
+        assert!(assert_release_route_version(&overlap, CONTROL, "main", "1.0.0").is_err());
+        let mut ghost = policy.clone();
+        ghost["release_routes"][CONTROL]["ghost"] = json!({});
+        assert!(assert_release_route_version(&ghost, CONTROL, "main", "1.0.0").is_err());
+        let no_routes = branch_policy_fixture();
+        assert!(assert_release_route_version(&no_routes, CONTROL, "main", "1.0.0").is_ok());
+        assert!(assert_release_route_version(&no_routes, CONTROL, "next", "2.0.0-beta.1").is_ok());
+        assert!(assert_release_route_version(&json!({}), CONTROL, "main", "1.0.0").is_err());
+    }
+
+    #[test]
+    fn artifact_names_are_scoped_by_line_and_channel() {
+        let policy = branch_policy_fixture();
+        assert_eq!(release_artifact_name(&policy, CONTROL, "main", "stable", "pkg").unwrap(), "pkg");
+        assert_eq!(release_artifact_name(&policy, CONTROL, "main", "beta", "pkg").unwrap(), "main-beta-pkg");
+        assert_eq!(release_artifact_name(&policy, CONTROL, "next", "beta", "pkg").unwrap(), "next-beta-pkg");
+        assert!(release_artifact_name(&policy, CONTROL, "next", "stable", "pkg").is_err());
+        assert!(release_artifact_name(&policy, CONTROL, "main", "stable", "next-beta-pkg").is_err());
     }
 
     #[test]
@@ -1209,22 +1590,22 @@ mod tests {
         let base = json!({
             "schema_version": "1",
             "request_id": "req-1",
-            "repository": "fongap-labs/action-worker",
+            "repository": CONTROL,
             "pr_number": 7
         });
-        assert!(validate_pr_payload(&base, &branch_policy(), false, false).is_ok());
+        assert!(validate_pr_payload(&base, &branch_policy_fixture(), false, false).is_ok());
         let mut target_only = base.clone();
         target_only["target_branch"] = json!("next");
-        assert!(validate_pr_payload(&target_only, &branch_policy(), false, false).is_err());
+        assert!(validate_pr_payload(&target_only, &branch_policy_fixture(), false, false).is_err());
         let mut with_head = base.clone();
         with_head["target_branch"] = json!("next");
         with_head["head_sha"] = json!("0123456789abcdef0123456789abcdef01234567");
-        assert!(validate_pr_payload(&with_head, &branch_policy(), true, true).is_ok());
-        assert!(validate_pr_payload(&with_head, &branch_policy(), true, false).is_err());
+        assert!(validate_pr_payload(&with_head, &branch_policy_fixture(), true, true).is_ok());
+        assert!(validate_pr_payload(&with_head, &branch_policy_fixture(), true, false).is_err());
         let mut main_target = with_head.clone();
         main_target["target_branch"] = json!("main");
-        assert!(validate_pr_payload(&main_target, &branch_policy(), true, false).is_ok());
-        assert!(validate_pr_payload(&json!({"schema_version": "1"}), &branch_policy(), false, false).is_err());
+        assert!(validate_pr_payload(&main_target, &branch_policy_fixture(), true, false).is_ok());
+        assert!(validate_pr_payload(&json!({"schema_version": "1"}), &branch_policy_fixture(), false, false).is_err());
     }
 
     #[test]

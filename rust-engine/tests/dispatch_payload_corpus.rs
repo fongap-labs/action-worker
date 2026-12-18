@@ -7,13 +7,34 @@ use aw_engine::dispatch_payload_gate::{
     assert_task_execution_allowed, task_concurrency_group, validate_dispatch,
     validate_repository_capability,
 };
-use aw_engine::branch_name_for_role;
+/// Release lines come from the central policy, never from a fixed branch name.
+fn delta_branches() -> (String, String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../policies/rulesets.json");
+    let value: Value =
+        serde_json::from_str(&fs::read_to_string(path).expect("central policy")).expect("policy JSON");
+    let policy = aw_engine::policy::parse_branch_policy(&value).expect("valid branch policy");
+    let branches = policy.repository_branches("fongap-labs/delta");
+    let stable = branches
+        .iter()
+        .find(|record| record.is_default())
+        .expect("default line")
+        .branch
+        .clone();
+    let beta = branches
+        .iter()
+        .find(|record| record.supports("beta") && record.branch != stable)
+        .expect("beta line")
+        .branch
+        .clone();
+    (stable, beta)
+}
 
 #[test]
-fn dispatch_payload_enforces_the_central_role_policy() {
+fn dispatch_payload_enforces_the_central_branch_policy() {
+    let (stable, beta) = delta_branches();
     let raw = include_str!("../corpus/dispatch-payload.json")
-        .replace("{{stable}}", &branch_name_for_role("stable").expect("stable role"))
-        .replace("{{beta}}", &branch_name_for_role("beta").expect("beta role"));
+        .replace("{{stable}}", &stable)
+        .replace("{{beta}}", &beta);
     let corpus: Value = serde_json::from_str(&raw).expect("corpus must be valid JSON");
 
     for case in corpus["dispatch"].as_array().expect("dispatch") {
@@ -34,8 +55,6 @@ fn dispatch_payload_enforces_the_central_role_policy() {
         }
     }
 
-    let stable = branch_name_for_role("stable").expect("stable role");
-    let beta = branch_name_for_role("beta").expect("beta role");
     let stable_group = task_concurrency_group("fongap-labs/delta", "delta", &stable)
         .expect("valid stable identity");
     assert_eq!(
@@ -101,7 +120,7 @@ fn task_dispatch_cli_reads_event_and_exports_validated_role_without_logging_payl
                 "request_id": "private-request",
                 "project": "private-project",
                 "bootstrap_ref": "a".repeat(40),
-                "repository": "fongap-labs/example"
+                "repository": "fongap-labs/action-worker"
             }
         })
         .to_string(),
@@ -110,7 +129,7 @@ fn task_dispatch_cli_reads_event_and_exports_validated_role_without_logging_payl
     let repository_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("repository root");
-    let authorization = json!({"fongap-labs/example": ["task"]}).to_string();
+    let authorization = json!({"fongap-labs/action-worker": ["task"]}).to_string();
     let result = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
         .arg("validate-dispatch-payload")
         .current_dir(repository_root)
@@ -122,8 +141,11 @@ fn task_dispatch_cli_reads_event_and_exports_validated_role_without_logging_payl
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert!(result.stdout.is_empty(), "payload metadata must not be logged");
     let outputs = fs::read_to_string(&output_path).expect("GitHub outputs");
-    assert!(outputs.contains(&format!("target_branch={}", branch_name_for_role("stable").unwrap())));
-    assert!(outputs.contains("target_role=stable"));
+    assert!(outputs.contains(&format!(
+        "target_branch={}",
+        aw_engine::default_branch("fongap-labs/action-worker").expect("default branch")
+    )));
+    assert!(outputs.contains("target_channels=stable"));
     assert!(outputs.contains("task_group="));
     let _ = fs::remove_dir_all(temporary);
 }

@@ -8,9 +8,10 @@ import {
 } from "./beta-deploy-authorization.ts";
 import { dispatchBetaPushDeploys } from "./beta-push-dispatch.ts";
 import {
-  assertStablePublicationBranch,
-  branchNameForRole,
-  branchRoleOf,
+  assertDefaultPublicationBranch,
+  isDefaultBranch,
+  repositoryBranches,
+  supportsChannel,
 } from "./branch-publication-policy.ts";
 import { hasVerifiedCiEvidence, type JsonReader, latestCiStatus } from "./ci-evidence.ts";
 import { requireStatusToken } from "./control-token.ts";
@@ -85,6 +86,21 @@ const scheduleContextPrefix = "Deploy Schedule/";
 export const defaultLookbackMinutes = 720;
 export const maxLookbackMinutes = 1440;
 
+/** The beta line of a repository: a non-default governed branch declaring the beta channel. */
+function betaBranchName(repository: string): string | undefined {
+  return repositoryBranches(repository).find(
+    (record) => !record.isDefault && record.channels.includes("beta")
+  )?.branch;
+}
+
+function isBetaSource(deploy: Pick<ScheduledDeploy, "repository" | "source_branch">): boolean {
+  return (
+    deploy.source_branch !== undefined &&
+    !isDefaultBranch(deploy.repository, deploy.source_branch) &&
+    supportsChannel(deploy.repository, deploy.source_branch, "beta")
+  );
+}
+
 // The dedupe status names the product only when there is one, so the root layout keeps
 // "Deploy Schedule/<environment>" and a product keeps "Deploy Schedule/<product>/<environment>".
 export function scheduleContext(product: string, environment: string): string {
@@ -130,7 +146,8 @@ export async function scheduledDeployTargets(
   repository: string,
   sha: string,
   controlRepository: string,
-  betaTargets?: ReadonlyMap<string, BetaDeployTarget>
+  betaTargets?: ReadonlyMap<string, BetaDeployTarget>,
+  sourceBranch = betaTargets ? betaBranchName(repository) : undefined
 ): Promise<ScheduledDeployTarget[]> {
   const discovery = await discoverProducts(reader, repository, sha);
   const targets: ScheduledDeployTarget[] = [];
@@ -144,6 +161,7 @@ export async function scheduledDeployTargets(
       if (betaTargets) {
         const grant = betaTargets.get(productPolicyKey(repository, product.name));
         if (
+          sourceBranch === undefined ||
           environment.environment !== "beta" ||
           grant?.allow_schedule !== true ||
           (environment.push_paths !== null && grant.allow_push !== true)
@@ -161,7 +179,7 @@ export async function scheduledDeployTargets(
           repository,
           product: product.name,
           environment: environment.environment,
-          ...(betaTargets ? { source_branch: branchNameForRole("beta") } : {}),
+          ...(betaTargets && sourceBranch ? { source_branch: sourceBranch } : {}),
           schedule: [...environment.schedule],
         });
       }
@@ -192,7 +210,7 @@ export async function resolveScheduledDeploys(
   for (const repository of repositories) {
     const metadata = await reader.get(`repos/${repository}`);
     const defaultBranch = getJsonString(metadata, "default_branch");
-    assertStablePublicationBranch(defaultBranch);
+    assertDefaultPublicationBranch(repository, defaultBranch);
     const commit = await reader.get(`repos/${repository}/commits/${defaultBranch}`);
     const headSha = getJsonString(commit, "sha");
     if (!shaPattern.test(headSha)) {
@@ -218,15 +236,16 @@ export async function resolveScheduledDeploys(
     ) {
       continue;
     }
+    const betaBranch = betaBranchName(repository);
     if (
       !isJsonRecord(metadata) ||
       metadata.private !== false ||
       metadata.full_name !== repository ||
-      metadata.default_branch !== branchNameForRole("stable")
+      !isDefaultBranch(repository, getJsonString(metadata, "default_branch")) ||
+      betaBranch === undefined
     ) {
       continue;
     }
-    const betaBranch = branchNameForRole("beta");
     const beta = await getGithubJsonIfExists(`repos/${repository}/commits/${betaBranch}`, (path) =>
       reader.get(path)
     );
@@ -238,7 +257,8 @@ export async function resolveScheduledDeploys(
       repository,
       betaSha,
       controlRepository,
-      betaTargets
+      betaTargets,
+      betaBranch
     )) {
       const slot = latestScheduledSlot(target.schedule, now, lookbackMinutes);
       if (slot) deploys.push({ ...target, head_sha: betaSha, slot: slotKey(slot), slot_time: slot });
@@ -319,9 +339,7 @@ export function scheduledDeployRequestBody(deploy: ScheduledDeploy, eventType: s
       request_id: `deploy-schedule-${identity}`,
       source_repository: deploy.repository,
       source_sha: deploy.head_sha,
-      ...(branchRoleOf(deploy.source_branch ?? "") === "beta"
-        ? { source_branch: deploy.source_branch }
-        : {}),
+      ...(isBetaSource(deploy) ? { source_branch: deploy.source_branch } : {}),
       product: deploy.product,
       environment: deploy.environment,
       trigger: "schedule",
@@ -458,7 +476,7 @@ async function main(): Promise<void> {
       continue;
     }
     let verdict: { passed: boolean; reason: string };
-    if (branchRoleOf(deploy.source_branch ?? "") === "beta") {
+    if (isBetaSource(deploy)) {
       try {
         await verifyBetaDeploySource(reader, deploy.repository, deploy.head_sha, controlRepository);
         verdict = { passed: true, reason: "Beta branch CI evidence verified" };
@@ -476,7 +494,7 @@ async function main(): Promise<void> {
       });
       continue;
     }
-    if (branchRoleOf(deploy.source_branch ?? "") === "beta") {
+    if (isBetaSource(deploy)) {
       // Beta schedules submit a deployment request, not an approval. Existing reviewers stay.
       const grant = resolveBetaDeployTarget(betaPolicy, deploy.repository, deploy.product);
       await assertExistingCredentialEnvironment(

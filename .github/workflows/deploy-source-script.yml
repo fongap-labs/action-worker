@@ -62,7 +62,7 @@ jobs:
       source_repository: ${{ steps.source.outputs.source_repository }}
       source_sha: ${{ steps.source.outputs.source_sha }}
       source_branch: ${{ steps.source.outputs.source_branch }}
-      source_role: ${{ steps.source.outputs.source_role }}
+      release_channel: ${{ steps.source.outputs.release_channel }}
       is_private: ${{ steps.source_visibility.outputs.is_private }}
       runner_labels_json: ${{ steps.source.outputs.runner_labels_json }}
       environment: ${{ steps.source.outputs.environment }}
@@ -118,20 +118,30 @@ jobs:
         if: github.event_name == 'repository_dispatch'
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-          STABLE_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
           set -Eeuo pipefail
+          engine="$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine"
           request="$(jq -ce '.' <<< "$PAYLOAD")"
-          source_branch="$(jq -r --arg stable "$STABLE_BRANCH" '.source_branch // $stable' <<< "$request")"
+          source_repository="$(jq -r '.source_repository // ""' <<< "$request")"
+          source_branch="$(jq -r '.source_branch // ""' <<< "$request")"
+          [[ -n "$source_repository" ]] || { echo "::error::Deploy request must specify source_repository." >&2; exit 64; }
+          if [[ -z "$source_branch" ]]; then
+            default_file="$RUNNER_TEMP/dispatch-default-branch"
+            GITHUB_OUTPUT="$default_file" "$engine" resolve-branch-policy --repository "$source_repository" "$GITHUB_WORKSPACE/policies"
+            source_branch="$(sed -n 's/^DEFAULT_BRANCH=//p' "$default_file" | tail -n 1)"
+          fi
           [[ -n "$source_branch" ]] || exit 64
-          role_file="$RUNNER_TEMP/dispatch-source-role"
-          GITHUB_OUTPUT="$role_file" "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$source_branch" "$GITHUB_WORKSPACE/policies"
-          source_role="$(awk -F= '$1 == "TARGET_ROLE" { role=$2 } END { print role }' "$role_file")"
-          [[ "$source_role" == stable || "$source_role" == beta ]] || {
-            echo "::error::Deploy source must use the stable or beta branch." >&2
-            exit 65
-          }
+          environment="$(jq -r '.environment // "production"' <<< "$request")"
+          source_role="stable"
+          [[ "$environment" == beta ]] && source_role="beta"
+          record_file="$RUNNER_TEMP/dispatch-source-record"
+          GITHUB_OUTPUT="$record_file" "$engine" resolve-branch-policy --repository "$source_repository" --branch "$source_branch" "$GITHUB_WORKSPACE/policies"
+          channels=",$(sed -n 's/^TARGET_CHANNELS=//p' "$record_file" | tail -n 1),"
+          case "$channels" in
+            *",$source_role,"*) ;;
+            *) echo "::error::Deploy source branch does not support the requested channel." >&2; exit 65 ;;
+          esac
           {
             echo "request_json=$request"
             echo "source_branch=$source_branch"
@@ -185,7 +195,7 @@ jobs:
           AW_DEPLOY_SOURCE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
           SOURCE_REPOSITORY: ${{ inputs.source_repository }}
           SOURCE_SHA: ${{ inputs.source_sha }}
-          SOURCE_BRANCH: ${{ inputs.source_branch || github.event.repository.default_branch }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
           SOURCE_PRODUCT: ${{ inputs.product }}
           SOURCE_ENVIRONMENT: ${{ inputs.environment }}
         shell: bash
@@ -193,10 +203,21 @@ jobs:
           set -Eeuo pipefail
           # Names the offending input and the allowed repositories instead of exiting silently.
           node scripts/repository-policy.ts validate "$SOURCE_REPOSITORY" deploy
-          role_file="$RUNNER_TEMP/manual-source-role"
-          GITHUB_OUTPUT="$role_file" "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$SOURCE_BRANCH" "$GITHUB_WORKSPACE/policies"
-          SOURCE_ROLE="$(awk -F= '$1 == "TARGET_ROLE" { role=$2 } END { print role }' "$role_file")"
-          [[ "$SOURCE_ROLE" == stable || "$SOURCE_ROLE" == beta ]] || exit 64
+          engine="$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine"
+          if [[ -z "$SOURCE_BRANCH" ]]; then
+            default_file="$RUNNER_TEMP/manual-default-branch"
+            GITHUB_OUTPUT="$default_file" "$engine" resolve-branch-policy --repository "$SOURCE_REPOSITORY" "$GITHUB_WORKSPACE/policies"
+            SOURCE_BRANCH="$(sed -n 's/^DEFAULT_BRANCH=//p' "$default_file" | tail -n 1)"
+          fi
+          record_file="$RUNNER_TEMP/manual-source-record"
+          GITHUB_OUTPUT="$record_file" "$engine" resolve-branch-policy --repository "$SOURCE_REPOSITORY" --branch "$SOURCE_BRANCH" "$GITHUB_WORKSPACE/policies"
+          SOURCE_ROLE="stable"
+          [[ "$SOURCE_ENVIRONMENT" == beta ]] && SOURCE_ROLE="beta"
+          channels=",$(sed -n 's/^TARGET_CHANNELS=//p' "$record_file" | tail -n 1),"
+          case "$channels" in
+            *",$SOURCE_ROLE,"*) ;;
+            *) echo "::error::Deploy source branch does not support the requested channel." >&2; exit 65 ;;
+          esac
           if [[ "$SOURCE_ROLE" == beta ]]; then
             [[ "$SOURCE_ENVIRONMENT" == beta && "$GITHUB_REF_NAME" == "$GITHUB_DEFAULT_BRANCH" ]] || exit 77
           else
@@ -515,7 +536,7 @@ jobs:
           node-version: ${{ steps.runtime.outputs.node }}
 
       - name: Recheck Beta HEAD after Environment approval
-        if: needs.prepare.outputs.source_role == 'beta'
+        if: needs.prepare.outputs.release_channel == 'beta'
         shell: bash
         env:
           SOURCE_BRANCH: ${{ needs.prepare.outputs.source_branch }}
