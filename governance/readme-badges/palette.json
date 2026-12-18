@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "style": "flat-square",
+  "labelColor": "19283E",
+  "text": "FFFFFF",
+  "static": {
+    "license": "376D9C",
+    "platform": "286F78",
+    "release": "70608F",
+    "runtime": "89684D",
+    "other": "54677D"
+  },
+  "dynamic": {
+    "success": "39834D",
+    "failure": "B84242",
+    "waiting": "956D27",
+    "unknown": "64748B"
+  },
+  "notes": {
+    "dynamicColors": "Dynamic CI badges keep Shields.io status-driven semantic colors so that text and color both follow real state (governance rule 2.5). The tokens above document the approved low-saturation semantic targets; they are never used as a static color override.",
+    "contrast": "White (#FFFFFF) on every palette color meets WCAG AA (>=4.5:1); verified by tests/kit/readme-badges.test.mjs.",
+    "waitingAdjustment": "The specified waiting amber #A67C32 measures 3.78:1 against white and was centrally tuned to #956D27 (4.67:1) per governance rule 2.7. The tuned value is used only by central tooling; live CI badges keep Shields.io status colors."
+  }
+}

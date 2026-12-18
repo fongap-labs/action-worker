@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "max_badges": 3,
+  "order": ["ci", "license", "platform", "runtime", "release", "other"],
+  "categories": {
+    "ci": {
+      "kind": "dynamic",
+      "label": "CI",
+      "paletteKey": null
+    },
+    "license": {
+      "kind": "static",
+      "label": "License",
+      "paletteKey": "license"
+    },
+    "platform": {
+      "kind": "static",
+      "label": "Platform",
+      "paletteKey": "platform"
+    },
+    "runtime": {
+      "kind": "static",
+      "label": "Runtime",
+      "paletteKey": "runtime"
+    },
+    "release": {
+      "kind": "static",
+      "label": "Release",
+      "paletteKey": "release"
+    },
+    "other": {
+      "kind": "static",
+      "label": "Info",
+      "paletteKey": "other"
+    }
+  },
+  "rules": {
+    "adjacentStaticColorsMustDiffer": true,
+    "sameCategorySameColor": true,
+    "englishTextOnly": true,
+    "noLogos": true,
+    "dynamicBadgesOnlyForPublicRepos": true
+  }
+}
