@@ -309,6 +309,15 @@ async function main(): Promise<void> {
         }) &&
         (await hasReusableSuccessfulMainGuard(reader, repository, prefetchedMainSha))
       ) {
+        // A policy push can add reviewed ancestors without changing the managed head.
+        if (process.env.GITHUB_EVENT_NAME === "push" &&
+            historicalCases.some((item) => item.repository === repository)) {
+          hasVerifiedProvenance = true;
+          const restored = await reconcileHistoricalMainGuards(
+            reader, repository, mainSha, controlRepository, statusToken, runUrl, historicalCases
+          );
+          if (restored.length) console.log(`Reconciled ${repository}: ${restored.join(", ")}`);
+        }
         results.push({
           repository,
           main_sha: prefetchedMainSha,

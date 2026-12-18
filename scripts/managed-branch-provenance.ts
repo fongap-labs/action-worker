@@ -77,6 +77,20 @@ export async function resolveManagedBranchMerge(
     const hint = mergedPrNumberHint(commit);
     if (hint !== null) {
       fallbackPr = await reader.get(`repos/${repository}/pulls/${hint}`);
+      // The push can arrive before the PR endpoint reflects the merge.
+      // Retry only a recent, still-open candidate. Never trust the hint itself.
+      const details = isJsonRecord(commit) ? commit.commit : undefined;
+      const committer = isJsonRecord(details) ? details.committer : undefined;
+      const age = Date.now() - Date.parse(getJsonString(committer, "date"));
+      if (age >= 0 && age < 60_000) {
+        for (const delay of [2_000, 5_000, 10_000]) {
+          if (getJsonNumber(fallbackPr, "number") !== hint ||
+              baseRef(fallbackPr) !== targetBranch ||
+              getJsonString(fallbackPr, "state") !== "open") break;
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          fallbackPr = await reader.get(`repos/${repository}/pulls/${hint}`);
+        }
+      }
       if (isExactMerge(fallbackPr) && getJsonNumber(fallbackPr, "number") === hint) {
         candidates.push(fallbackPr);
       }
