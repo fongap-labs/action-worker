@@ -11,7 +11,13 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
   assert.doesNotMatch(workflow, /releases\/latest/);
   assert.doesNotMatch(workflow, /--clobber/);
   assert.match(workflow, /gh release create "\$tag" --draft --prerelease --target "\$BUILD_COMMIT"/);
-  assert.match(workflow, /gh release edit "\$tag" --draft=false/);
+  // Draft releases are not addressable by tag, so assets are uploaded,
+  // verified and published by release ID instead.
+  assert.match(workflow, /releases\/\$release_id\/assets\?name=/);
+  assert.match(workflow, /releases\/\$release_id/);
+  assert.match(workflow, /-F draft=false/);
+  assert.doesNotMatch(workflow, /gh release (upload|edit) "\$tag"/);
+  assert.doesNotMatch(workflow, /releases\/tags\/\$tag/);
   assert.match(workflow, /cargo build --locked --release/);
   assert.match(workflow, /node scripts\/engine-fingerprint\.ts/);
   assert.match(workflow, /node scripts\/write-engine-manifest\.ts/);
