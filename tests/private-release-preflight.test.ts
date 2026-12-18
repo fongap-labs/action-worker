@@ -27,7 +27,10 @@ test("private release preflight is read-only and runs only in the source caller"
     source,
     /secrets\.|secrets:|environment:|id-token:|attestations:|actions\/upload-artifact|workflow_dispatch:|repository_dispatch:/
   );
-  assert.doesNotMatch(source, /continue-on-error|\boutputs:|gh api|curl |::add-mask::/);
+  assert.doesNotMatch(source, /continue-on-error|gh api|curl |::add-mask::/);
+  // The only exposed value is the already verified central commit, never a secret or artifact.
+  const call = workflow.on.workflow_call as { outputs?: Record<string, unknown> };
+  assert.deepEqual(Object.keys(call.outputs ?? {}), ["central_sha"]);
 });
 
 test("private release preflight rejects moved SHA, unsafe source and bad version", () => {

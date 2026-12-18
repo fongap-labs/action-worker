@@ -4,6 +4,10 @@ name: 自动 · 私有发布预检
 # No release build, secrets, artifacts, publication, or public-control dispatch occurs.
 on:
   workflow_call:
+    outputs:
+      central_sha:
+        description: Exact central Action Worker commit resolved for this run.
+        value: ${{ jobs.preflight.outputs.central_sha }}
     inputs:
       source_sha:
         required: true
@@ -28,6 +32,8 @@ jobs:
     name: Verify immutable private release input
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      central_sha: ${{ steps.central.outputs.sha }}
     steps:
       - name: Resolve central workflow identity
         id: central
