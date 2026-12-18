@@ -136,6 +136,12 @@
     }
   ],
   "require_pinned_actions": true,
+  "trusted_unpinned_workflows": [
+    {
+      "repository": "fongap-labs/action-worker",
+      "ref": "main"
+    }
+  ],
   "path_terms": [
     "secret",
     "token",
