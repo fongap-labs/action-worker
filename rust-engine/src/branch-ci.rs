@@ -7,7 +7,7 @@ use crate::ci_decision::{
 };
 use crate::ci_evidence::GateContract;
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, GovernedBranch, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +91,18 @@ fn is_sha(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+/// Compatibility label for workflow outputs. Roles no longer exist in the
+/// branch policy; the label is derived from the governed branch record.
+fn branch_label(record: &GovernedBranch) -> String {
+    if record.is_default() {
+        "stable".to_string()
+    } else if record.supports("beta") {
+        "beta".to_string()
+    } else {
+        "unmanaged".to_string()
+    }
+}
+
 pub fn current_time_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -157,15 +169,15 @@ pub fn resolve_branch_ci_ref_facts(
     if !crate::is_repository_name(repository) || !is_sha(requested_sha) {
         return Err(PolicyError::new("Branch CI identity is invalid.", 64));
     }
-    let names = branch_names(branch_policy)?;
+    let branches = parse_branch_policy(branch_policy)?;
     // The native merge queue pushes a temporary copy of its base branch. That ref is
-    // the base branch's CI, not an unmanaged branch, so resolve the role from the
+    // the base branch's CI, not an unmanaged branch, so resolve the record from the
     // first segment after the queue prefix while still reading the queue ref itself.
-    let role_branch = requested_branch
+    let record_branch = requested_branch
         .strip_prefix("gh-readonly-queue/")
         .and_then(|rest| rest.split('/').next())
         .unwrap_or(requested_branch);
-    let Some(role) = names.role_of(role_branch) else {
+    let Some(record) = branches.get(repository, record_branch) else {
         return Ok(BranchCiFacts::skipped(
             repository,
             "unmanaged",
@@ -173,6 +185,7 @@ pub fn resolve_branch_ci_ref_facts(
             requested_sha,
         ));
     };
+    let role = branch_label(record);
     // A queued combined commit is validated by the merge-group request, whose evidence is bound
     // to the queue scope. Running branch CI on the same commit duplicates the full test run and
     // publishes branch-scoped statuses that no queue gate can consume.
@@ -180,13 +193,13 @@ pub fn resolve_branch_ci_ref_facts(
         return Ok(BranchCiFacts::skipped(
             repository,
             requested_branch,
-            role,
+            &role,
             requested_sha,
         ));
     }
-    if is_revalidation && role != "stable" {
+    if is_revalidation && !record.is_default() {
         return Err(PolicyError::new(
-            "Historical CI revalidation is available only for the stable branch.",
+            "Historical CI revalidation is available only for the default branch.",
             64,
         ));
     }
@@ -197,17 +210,17 @@ pub fn resolve_branch_ci_ref_facts(
             75,
         ));
     }
-    if role == "stable" && text(&metadata, "default_branch") != names.stable() {
+    if record.is_default() && text(&metadata, "default_branch") != record.branch {
         return Err(PolicyError::new(
-            "Formal CI requires the repository's stable default branch.",
+            "Formal CI requires the repository's default branch.",
             75,
         ));
     }
-    if role == "beta" && metadata.get("private").and_then(Value::as_bool) != Some(false) {
+    if record.is_beta_only() && metadata.get("private").and_then(Value::as_bool) != Some(false) {
         return Ok(BranchCiFacts::skipped(
             repository,
             requested_branch,
-            role,
+            &role,
             requested_sha,
         ));
     }
@@ -219,7 +232,7 @@ pub fn resolve_branch_ci_ref_facts(
         return Ok(BranchCiFacts::skipped(
             repository,
             requested_branch,
-            role,
+            &role,
             requested_sha,
         ));
     };
@@ -227,7 +240,7 @@ pub fn resolve_branch_ci_ref_facts(
         return Ok(BranchCiFacts::skipped(
             repository,
             requested_branch,
-            role,
+            &role,
             requested_sha,
         ));
     }
@@ -239,17 +252,17 @@ pub fn resolve_branch_ci_ref_facts(
     if !is_sha(current_sha) {
         return Err(PolicyError::new("Branch CI head is invalid.", 75));
     }
-    if role != "stable" && current_sha != requested_sha {
+    if !record.is_default() && current_sha != requested_sha {
         return Ok(BranchCiFacts::skipped(
             repository,
             requested_branch,
-            role,
+            &role,
             requested_sha,
         ));
     }
-    if role == "stable" && current_sha != requested_sha && !is_revalidation {
+    if record.is_default() && current_sha != requested_sha && !is_revalidation {
         return Err(PolicyError::new(
-            "Stable branch CI request is stale; the branch has moved.",
+            "Default branch CI request is stale; the branch has moved.",
             75,
         ));
     }
@@ -262,10 +275,10 @@ pub fn resolve_branch_ci_ref_facts(
         .and_then(Value::as_str)
         .unwrap_or("");
     let base_sha = if is_sha(parent) { parent } else { requested_sha };
-    // A branch push carries no PR or merge-group scope. Only the stable branch is
+    // A branch push carries no PR or merge-group scope. Only the default branch is
     // validated from a push; Beta evidence is consumed through its PR scope.
     let mut should_run = true;
-    if role == "stable" {
+    if record.is_default() {
         should_run = should_run_central_ci(
             reader,
             repository,
@@ -280,7 +293,7 @@ pub fn resolve_branch_ci_ref_facts(
     Ok(BranchCiFacts {
         repository: repository.to_string(),
         branch: requested_branch.to_string(),
-        role: role.to_string(),
+        role,
         requested_sha: requested_sha.to_string(),
         base_sha: base_sha.to_string(),
         is_current: current_sha == requested_sha,
@@ -315,25 +328,41 @@ mod tests {
     }
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}, "dev_merge_mode": "automatic"})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/delta": {
+                    "release_key": "delta",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "delta", "channels": ["stable", "beta"], "ruleset": {"name": "Protect main Branch", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "release_id": "delta-next", "channels": ["beta"], "ruleset": {"name": "Protect Beta Branch", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
     }
 
     fn contract() -> GateContract {
-        let mut contexts = BTreeMap::new();
-        for role in ["stable", "development", "beta"] {
-            contexts.insert(
-                role.to_string(),
+        let mut branches = BTreeMap::new();
+        for (branch, ci, pull, merge) in [
+            ("main", "main CI Evidence", "main PR Governance", "main validate-merge"),
+            ("next", "next CI Evidence", "next PR Governance", "next validate-merge"),
+        ] {
+            branches.insert(
+                branch.to_string(),
                 [
-                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
-                    ("pr_governance".to_string(), format!("{role} PR Governance")),
-                    ("merge_validation".to_string(), format!("{role} validate-merge")),
+                    ("ci_evidence", ci),
+                    ("pr_governance", pull),
+                    ("merge_validation", merge),
                 ]
                 .into_iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect(),
             );
         }
         GateContract {
-            contexts,
+            contexts: BTreeMap::from([("fongap-labs/delta".to_string(), branches)]),
             trusted_workflows: BTreeMap::new(),
         }
     }
@@ -413,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_queue_refs_take_the_base_branch_role() {
+    fn merge_queue_refs_resolve_the_base_branch_record() {
         let policy = branch_policy();
         let sha = "a".repeat(40);
         let queue = |base: &str| format!("gh-readonly-queue/{base}/pr-257-{}", "c".repeat(40));

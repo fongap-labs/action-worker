@@ -10,7 +10,7 @@ import {
   parseCiFailureMarker,
 } from "./ci-failure-fingerprint.ts";
 import { getJsonArray, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import {
   hasValidStatusAttestation,
   originalStatusDescription,
@@ -140,7 +140,7 @@ export async function hasActiveCiEvidenceReservation(
     if (
       isJsonRecord(run) &&
       getJsonString(run.repository, "full_name") === controlRepository &&
-      getJsonString(run, "head_branch") === branchNameForRole("stable") &&
+      getJsonString(run, "head_branch") === (findDefaultBranch(controlRepository) ?? "") &&
       [
         ".github/workflows/central-ci-dispatch.yml",
         ".github/workflows/handle-pr-dispatch.yml",
@@ -205,7 +205,7 @@ export async function hasStaleCiEvidenceFailure(
     getJsonString(failedRun.repository, "full_name") === controlRepository &&
     getJsonString(failedRun, "path") === ".github/workflows/central-ci-dispatch.yml" &&
     getJsonString(failedRun, "event") === "repository_dispatch" &&
-    getJsonString(failedRun, "head_branch") === branchNameForRole("stable") &&
+    getJsonString(failedRun, "head_branch") === (findDefaultBranch(controlRepository) ?? "") &&
     getJsonString(failedRun, "status") === "completed" &&
     getJsonString(failedRun, "conclusion") === "failure" &&
     /^[0-9a-f]{40}$/.test(getJsonString(run, "head_sha")) &&
@@ -247,7 +247,7 @@ export async function hasUnresolvedCiEvidenceFailure(
     originalStatusDescription(latest) === "Central CI running; awaiting test verdict";
   if (
     getJsonString(run.repository, "full_name") !== controlRepository ||
-    getJsonString(run, "head_branch") !== branchNameForRole("stable") ||
+    getJsonString(run, "head_branch") !== (findDefaultBranch(controlRepository) ?? "") ||
     getJsonString(run, "status") !== "completed" ||
     (getJsonString(run, "conclusion") !== "failure" && !hasStartedCi) ||
     (workflowPath !== ".github/workflows/intake.yml" && event !== "repository_dispatch") ||

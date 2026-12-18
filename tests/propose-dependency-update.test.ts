@@ -10,12 +10,13 @@ import {
   publishNodeProposal,
   requiresProposalAuthorization,
 } from "../scripts/propose-dependency-update.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
-
-const repo = "fongap-labs/example";
+const repo = "fongap-labs/plugins";
+const stableBranch = defaultBranch(repo);
+const betaBranch = repositoryBranches(repo).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 const date = "2026-11-27";
 const policy = parseDependencyPolicy(
   JSON.parse(readFileSync("policies/dependency-versions.json", "utf8")),

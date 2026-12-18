@@ -109,21 +109,40 @@ use crate::ci_scope::{
     merge_group_ci_scope_description, pr_ci_scope_description, MergeGroupCiScope, PrCiScope,
 };
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{PolicyError, PolicyResult};
 use crate::status::parse_timestamp;
 
 const RUN_WINDOW_SLACK_MS: i64 = 120_000;
 
+/// Gate status contexts keyed by repository and governed branch.
 #[derive(Debug, Clone, Default)]
 pub struct GateContract {
-    pub contexts: BTreeMap<String, BTreeMap<String, String>>,
+    pub contexts: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>,
     pub trusted_workflows: BTreeMap<String, Vec<String>>,
+}
+
+impl GateContract {
+    pub fn contexts_for(&self, repository: &str, branch: &str) -> Option<&BTreeMap<String, String>> {
+        self.contexts.get(repository)?.get(branch)
+    }
+
+    pub fn context(&self, repository: &str, branch: &str, key: &str) -> Option<&str> {
+        self.contexts_for(repository, branch)?.get(key).map(String::as_str)
+    }
+
+    pub fn ci_evidence_contexts(&self) -> Vec<String> {
+        self.contexts
+            .values()
+            .flat_map(|branches| branches.values())
+            .filter_map(|contexts| contexts.get("ci_evidence").cloned())
+            .collect()
+    }
 }
 
 pub fn parse_gate_contract(value: &Value) -> PolicyResult<GateContract> {
     let object = value
         .as_object()
-        .filter(|object| object.get("schema_version").and_then(Value::as_i64) == Some(1))
+        .filter(|object| object.get("schema_version").and_then(Value::as_i64) == Some(2))
         .ok_or_else(|| PolicyError::new("Invalid gate contract schema version.", 65))?;
     let contexts = object
         .get("branch_status_contexts")
@@ -131,42 +150,62 @@ pub fn parse_gate_contract(value: &Value) -> PolicyResult<GateContract> {
         .ok_or_else(|| {
             PolicyError::new("Invalid gate contract: branch_status_contexts.", 65)
         })?;
-    let mut parsed_contexts = BTreeMap::new();
-    let mut seen_contexts = BTreeSet::new();
-    for (role, entry) in contexts {
-        let valid_role = !role.is_empty()
-            && role.as_bytes()[0].is_ascii_lowercase()
-            && role
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
-        let entry = entry.as_object().filter(|entry| entry.len() == 3);
-        if !valid_role || entry.is_none() {
+    let mut parsed_contexts: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>> =
+        BTreeMap::new();
+    for (repository, branches) in contexts {
+        if !crate::is_repository_name(repository) {
             return Err(PolicyError::new(
-                format!("Invalid gate contract: branch_status_contexts.{role}"),
+                format!("Invalid gate contract: branch_status_contexts.{repository}"),
                 65,
             ));
         }
-        let mut parsed = BTreeMap::new();
-        for key in ["pr_governance", "ci_evidence", "merge_validation"] {
-            let text = entry
-                .and_then(|entry| entry.get(key))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if text.is_empty() || text.len() > 100 || text.trim() != text {
+        let branches = branches.as_object().filter(|branches| !branches.is_empty()).ok_or_else(
+            || {
+                PolicyError::new(
+                    format!("Invalid gate contract: branch_status_contexts.{repository}"),
+                    65,
+                )
+            },
+        )?;
+        let mut parsed_branches = BTreeMap::new();
+        let mut seen_contexts = BTreeSet::new();
+        for (branch, entry) in branches {
+            let valid_branch = !branch.is_empty()
+                && branch
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+            let entry = entry.as_object().filter(|entry| entry.len() == 3);
+            if !valid_branch || entry.is_none() {
                 return Err(PolicyError::new(
-                    format!("Invalid gate contract: branch_status_contexts.{role}.{key}"),
+                    format!("Invalid gate contract: branch_status_contexts.{repository}.{branch}"),
                     65,
                 ));
             }
-            if !seen_contexts.insert(text.to_ascii_lowercase()) {
-                return Err(PolicyError::new(
-                    "Invalid gate contract: status contexts must be unique.",
-                    65,
-                ));
+            let mut parsed = BTreeMap::new();
+            for key in ["pr_governance", "ci_evidence", "merge_validation"] {
+                let text = entry
+                    .and_then(|entry| entry.get(key))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if text.is_empty() || text.len() > 100 || text.trim() != text {
+                    return Err(PolicyError::new(
+                        format!(
+                            "Invalid gate contract: branch_status_contexts.{repository}.{branch}.{key}"
+                        ),
+                        65,
+                    ));
+                }
+                if !seen_contexts.insert(text.to_ascii_lowercase()) {
+                    return Err(PolicyError::new(
+                        "Invalid gate contract: status contexts must be unique.",
+                        65,
+                    ));
+                }
+                parsed.insert(key.to_string(), text.to_string());
             }
-            parsed.insert(key.to_string(), text.to_string());
+            parsed_branches.insert(branch.to_string(), parsed);
         }
-        parsed_contexts.insert(role.to_string(), parsed);
+        parsed_contexts.insert(repository.to_string(), parsed_branches);
     }
     if parsed_contexts.is_empty() {
         return Err(PolicyError::new(
@@ -211,26 +250,17 @@ pub fn parse_gate_contract(value: &Value) -> PolicyResult<GateContract> {
 
 pub fn gate_contexts_for_branch(
     contract: &GateContract,
+    repository: &str,
     branch: &str,
-    branch_policy: &Value,
 ) -> PolicyResult<BTreeMap<String, String>> {
-    let names = branch_names(branch_policy)?;
-    let role = names
-        .role_of(branch)
-        .ok_or_else(|| PolicyError::new("Invalid gate target branch.", 65))?;
     contract
-        .contexts
-        .get(role)
+        .contexts_for(repository, branch)
         .cloned()
-        .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))
+        .ok_or_else(|| PolicyError::new("Invalid gate target branch.", 65))
 }
 
 pub fn ci_evidence_contexts(contract: &GateContract) -> Vec<String> {
-    contract
-        .contexts
-        .values()
-        .filter_map(|contexts| contexts.get("ci_evidence").cloned())
-        .collect()
+    contract.ci_evidence_contexts()
 }
 
 pub trait Trace {
@@ -376,7 +406,7 @@ pub fn has_verified_control_status(
         return Ok(false);
     }
     if let Some(queue) = options.expected_merge_group_scope {
-        let expected_context = gate_contexts_for_branch(contract, &queue.target_branch, branch_policy)
+        let expected_context = gate_contexts_for_branch(contract, options.target_repository, &queue.target_branch)
             .map(|contexts| contexts.get("ci_evidence").cloned().unwrap_or_default())
             .unwrap_or_default();
         if options.expected_pr_scope.is_some()
@@ -399,7 +429,7 @@ pub fn has_verified_control_status(
         return Ok(false);
     }
     if let Some(scope) = options.expected_pr_scope {
-        let contexts = gate_contexts_for_branch(contract, &scope.target_branch, branch_policy);
+        let contexts = gate_contexts_for_branch(contract, options.target_repository, &scope.target_branch);
         if contexts.is_err()
             || context
                 != contexts
@@ -432,9 +462,10 @@ pub fn has_verified_control_status(
         );
         return Ok(false);
     };
-    let stable = branch_names(branch_policy)
-        .map(|names| names.stable().to_string())
-        .unwrap_or_default();
+    // The central CI run executes on the control repository's default branch.
+    let stable = crate::default_branch(control_repository)
+        .unwrap_or_default()
+        .to_string();
     for attempt in 0..options.run_attempts {
         let run = match reader.get(&format!(
             "repos/{control_repository}/actions/runs/{run_id}"
@@ -553,19 +584,18 @@ pub fn has_verified_ci_evidence(
     authority: &StatusAuthority,
     wait: &mut dyn FnMut(u64),
 ) -> PolicyResult<bool> {
+    let parsed = crate::policy::parse_branch_policy(branch_policy)?;
     let branch = match options.expected_pr_scope {
         Some(scope) => scope.target_branch.clone(),
-        None => branch_names(branch_policy)
-            .map(|names| names.stable().to_string())
-            .unwrap_or_default(),
+        None => parsed
+            .default_branch(options.target_repository)
+            .unwrap_or("")
+            .to_string(),
     };
-    let managed: Vec<String> = branch_names(branch_policy)
-        .map(|names| names.all().iter().map(|item| item.to_string()).collect())
-        .unwrap_or_default();
-    if !managed.contains(&branch) {
+    if parsed.get(options.target_repository, &branch).is_none() {
         return Ok(false);
     }
-    let contexts = gate_contexts_for_branch(contract, &branch, branch_policy)?;
+    let contexts = gate_contexts_for_branch(contract, options.target_repository, &branch)?;
     let context = contexts.get("ci_evidence").cloned().unwrap_or_default();
     has_verified_control_status(
         reader,
@@ -590,12 +620,11 @@ pub fn is_verified_ci_failure_run(
     let control = options.control_repository;
     let target_repository = options.target_repository;
     let target_sha = options.target_sha;
+    let default = crate::default_branch(target_repository).unwrap_or("");
     let context = contract
-        .contexts
-        .get("stable")
-        .and_then(|contexts| contexts.get("ci_evidence"))
-        .cloned()
-        .unwrap_or_default();
+        .context(target_repository, default, "ci_evidence")
+        .unwrap_or("")
+        .to_string();
     if !status.is_object()
         || text(status, "state") != "failure"
         || text(status, "context") != context
@@ -619,9 +648,8 @@ pub fn is_verified_ci_failure_run(
     let Some(created_at) = parse_timestamp(text(status, "created_at")) else {
         return false;
     };
-    let stable = branch_names(branch_policy)
-        .map(|names| names.stable().to_string())
-        .unwrap_or_default();
+    let _ = branch_policy;
+    let stable = crate::default_branch(control).unwrap_or("");
     let failure_paths = contract
         .trusted_workflows
         .get("ci_failure")
@@ -641,7 +669,7 @@ pub fn is_verified_ci_failure_run(
         && StatusAuthority::run_attempt(status).is_some()
 }
 
-fn merged_stable_queue_scope(
+fn merged_queue_scope(
     reader: &dyn GithubRead,
     repository: &str,
     sha: &str,
@@ -651,7 +679,7 @@ fn merged_stable_queue_scope(
     if !crate::is_repository_name(repository) || !is_sha_text(sha) {
         return None;
     }
-    let stable = branch_names(branch_policy).ok()?.stable().to_string();
+    let parsed = crate::policy::parse_branch_policy(branch_policy).ok()?;
     let prefix = format!("repos/{repository}");
     let commit = reader.get(&format!("{prefix}/git/commits/{sha}")).ok()?;
     if commit.get("sha").and_then(Value::as_str) != Some(sha) {
@@ -668,13 +696,14 @@ fn merged_stable_queue_scope(
     }
     let pulls = reader.get(&format!("{prefix}/commits/{sha}/pulls")).ok()?;
     for pull in pulls.as_array()? {
+        let base_branch = pull
+            .get("base")
+            .and_then(|base| base.get("ref"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if pull.get("merge_commit_sha").and_then(Value::as_str) != Some(sha)
             || pull.get("merged_at").and_then(Value::as_str).unwrap_or("").is_empty()
-            || pull
-                .get("base")
-                .and_then(|base| base.get("ref"))
-                .and_then(Value::as_str)
-                != Some(stable.as_str())
+            || parsed.get(repository, base_branch).is_none()
             || pull
                 .get("base")
                 .and_then(|base| base.get("repo"))
@@ -690,8 +719,8 @@ fn merged_stable_queue_scope(
         }
         let scope = MergeGroupCiScope {
             repository: repository.to_string(),
-            target_branch: stable.clone(),
-            head_ref: format!("refs/heads/gh-readonly-queue/{stable}/pr-{number}-{base_sha}"),
+            target_branch: base_branch.to_string(),
+            head_ref: format!("refs/heads/gh-readonly-queue/{base_branch}/pr-{number}-{base_sha}"),
             base_sha: base_sha.to_string(),
             head_sha: sha.to_string(),
         };
@@ -725,11 +754,11 @@ pub fn require_verified_ci_evidence(
         .expected_pr_scope
         .map(|scope| scope.target_branch.clone())
         .unwrap_or_else(|| {
-            branch_names(branch_policy)
-                .map(|names| names.stable().to_string())
+            crate::default_branch(repository)
                 .unwrap_or_default()
+                .to_string()
         });
-    let context = gate_contexts_for_branch(contract, &branch, branch_policy)?
+    let context = gate_contexts_for_branch(contract, repository, &branch)?
         .get("ci_evidence")
         .cloned()
         .unwrap_or_default();
@@ -747,7 +776,7 @@ pub fn require_verified_ci_evidence(
                 && options.expected_merge_group_scope.is_none()
                 && description.starts_with("queue-v1=")
             {
-                merged_stable_queue_scope(reader, repository, sha, &description, branch_policy)
+                merged_queue_scope(reader, repository, sha, &description, branch_policy)
             } else {
                 None
             };
@@ -914,14 +943,14 @@ mod tests {
     }
 
     fn contract() -> GateContract {
-        let mut contexts = std::collections::BTreeMap::new();
-        for (role, ci, pull, merge) in [
-            ("stable", "CI Evidence", "PR Governance", "validate-merge"),
-            ("development", "Dev CI Evidence", "Dev PR Governance", "validate-merge-dev"),
-            ("beta", "Next CI Evidence", "Next PR Governance", "validate-merge-next"),
+        let mut branches = std::collections::BTreeMap::new();
+        for (branch, ci, pull, merge) in [
+            ("main", "CI Evidence", "PR Governance", "validate-merge"),
+            ("dev", "Dev CI Evidence", "Dev PR Governance", "validate-merge-dev"),
+            ("next", "Next CI Evidence", "Next PR Governance", "validate-merge-next"),
         ] {
-            contexts.insert(
-                role.to_string(),
+            branches.insert(
+                branch.to_string(),
                 [
                     ("ci_evidence".to_string(), ci.to_string()),
                     ("pr_governance".to_string(), pull.to_string()),
@@ -931,6 +960,9 @@ mod tests {
                 .collect(),
             );
         }
+        let mut contexts = std::collections::BTreeMap::new();
+        contexts.insert(TARGET.to_string(), branches.clone());
+        contexts.insert(CONTROL.to_string(), branches);
         GateContract {
             contexts,
             trusted_workflows: std::collections::BTreeMap::new(),
@@ -938,7 +970,19 @@ mod tests {
     }
 
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                TARGET: {"release_key": "example", "default_branch": "main", "governed_branches": {
+                    "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "target-main", "template": "protected"}},
+                    "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "target-next", "template": "protected"}}
+                }},
+                CONTROL: {"release_key": "action-worker", "default_branch": "main", "governed_branches": {
+                    "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "control-main", "template": "protected"}},
+                    "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "control-next", "template": "protected"}}
+                }}
+            }
+        })
     }
 
     #[test]

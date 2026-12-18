@@ -12,7 +12,12 @@ import {
   isManagedBranchRef,
   isStagedTransferDirection,
 } from "./resolve-pr-facts.ts";
-import { branchNameForRole, branchRoleOf } from "./branch-publication-policy.ts";
+import {
+  findDefaultBranch,
+  isDefaultBranch,
+  isGovernedBranch,
+  isGovernedBranchName,
+} from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
 export type PrCiScope = {
@@ -34,7 +39,7 @@ export function prCiScopeDescription(scope: PrCiScope): string {
     !repositoryPattern.test(scope.repository) ||
     !Number.isSafeInteger(scope.prNumber) ||
     scope.prNumber < 1 ||
-    branchRoleOf(scope.targetBranch) === undefined ||
+    !isGovernedBranch(scope.repository, scope.targetBranch) ||
     ![scope.baseSha, scope.headSha, scope.mergeSha].every((sha) => shaPattern.test(sha))
   ) {
     throw new CliError("Invalid PR CI snapshot scope.", 65);
@@ -55,27 +60,17 @@ export function prCiScopeDescription(scope: PrCiScope): string {
   return `scope-v1=${digest}`;
 }
 
-export function nextGovernanceReceipt(scope: PrCiScope, titleFingerprint: string): string {
-  if (branchRoleOf(scope.targetBranch) !== "beta" || !/^[0-9a-f]{64}$/.test(titleFingerprint)) {
-    throw new CliError("Invalid next governance receipt scope.", 65);
-  }
-  const digest = createHash("sha256")
-    .update(JSON.stringify(["next-governance-v1", prCiScopeDescription(scope), titleFingerprint]))
-    .digest("base64url");
-  return `next-v1=${digest}`;
-}
-
 /** Resolve the live, independently observed merge snapshot, not a caller-supplied SHA. */
 export async function readCurrentPrCiScope(
   reader: { get(path: string): Promise<unknown> },
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = findDefaultBranch(repository) ?? ""
 ): Promise<PrCiScope | undefined> {
   return readPrSnapshot(reader, repository, prNumber, headSha, (pull) => {
-    if (!isGovernedPullDirection(pull, targetBranch)) return false;
-    if (branchRoleOf(targetBranch) === "stable") return true;
+    if (!isGovernedPullDirection(pull, repository, targetBranch)) return false;
+    if (isDefaultBranch(repository, targetBranch)) return true;
     return isJsonRecord(pull.head) && getJsonString(pull.head.repo, "full_name") === repository;
   });
 }
@@ -129,7 +124,7 @@ export function parseManagedQueueHead(headRef: string): ManagedQueueHead | undef
     !Number.isSafeInteger(parsed.pr_number) ||
     Number(parsed.pr_number) < 1 ||
     parsed.head_ref !== headRef ||
-    branchRoleOf(parsed.target_branch) === undefined
+    !isGovernedBranchName(parsed.target_branch)
   ) {
     throw new CliError("Rust queue-ref parser returned an invalid identity.", 65);
   }
@@ -144,7 +139,7 @@ export function mergeGroupCiScopeDescription(scope: MergeGroupCiScope): string {
     !repositoryPattern.test(scope.repository) ||
     !queueRef ||
     queueRef[1] !== scope.targetBranch ||
-    branchRoleOf(scope.targetBranch) === undefined ||
+    !isGovernedBranch(scope.repository, scope.targetBranch) ||
     !shaPattern.test(scope.baseSha) ||
     !shaPattern.test(scope.headSha) ||
     scope.baseSha === scope.headSha

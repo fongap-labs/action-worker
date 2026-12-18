@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
@@ -18,7 +18,7 @@ import {
 } from "../../scripts/task-state.ts";
 import { runTaskTransferCommand } from "../../scripts/task-transfer-job.ts";
 
-const repository = "fongap-labs/synthetic-private-e2e";
+const repository = "fongap-labs/internal-vault";
 const project = "sandbox";
 const bootstrapRef = "c".repeat(40);
 const runId = "42000001";

@@ -11,7 +11,7 @@ import {
 } from "./task-state.ts";
 import { packTaskTransferFiles, unpackTaskTransferFiles } from "./task-transfer-files.ts";
 import { validateTaskSecretAdmission } from "./validate-task-secret-admission.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const capability = "stateless-public-v1";
@@ -115,14 +115,14 @@ export async function prepareIsolatedPublicState(
   repository: string,
   project: string,
   sha: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = findDefaultBranch(repository) ?? ""
 ): Promise<Buffer> {
   identity(repository, project, sha);
   // Refuse any prior artifact, including failed, expired or unverified runs.
   // Never interpret a truncated success-only history as an empty state.
-  const role = taskStateBranch(targetBranch);
+  taskStateBranch(repository, targetBranch);
   const names = [taskStateArtifactName(repository, project, targetBranch)];
-  if (role === "stable") names.push(legacyTaskStateArtifactName(repository, project));
+  names.push(legacyTaskStateArtifactName(repository, project));
   for (const name of names) {
     const listing = await reader.get(
       `repos/${controlRepository}/actions/artifacts?name=${encodeURIComponent(name)}&per_page=1`
@@ -151,10 +151,10 @@ export async function finalizeIsolatedPublicState(
   repository: string,
   project: string,
   sha: string,
-  targetBranch = branchNameForRole("stable")
+  targetBranch = findDefaultBranch(repository) ?? ""
 ): Promise<void> {
   identity(repository, project, sha);
-  taskStateBranch(targetBranch);
+  taskStateBranch(repository, targetBranch);
   // Validate the complete untrusted payload before any trusted output is created.
   await unpackTaskTransferFiles(packed, output);
   let manifest: unknown;
@@ -176,9 +176,9 @@ export async function finalizeIsolatedPublicState(
 
 async function main(): Promise<void> {
   const [command = "", arg = "", destination = ""] = process.argv.slice(2);
-  const branch = process.env.AW_TASK_TARGET_BRANCH ?? branchNameForRole("stable");
-  taskStateBranch(branch);
   const repository = process.env.TASK_SOURCE_REPOSITORY ?? "";
+  const branch = process.env.AW_TASK_TARGET_BRANCH ?? findDefaultBranch(repository) ?? "";
+  taskStateBranch(repository, branch);
   const project = process.env.PROJECT ?? "";
   const sha = (process.env.BOOTSTRAP_REF ?? "").toLowerCase();
   const token = process.env.AW_CONTROL_TOKEN ?? process.env.GH_TOKEN ?? "";

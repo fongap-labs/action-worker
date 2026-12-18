@@ -10,7 +10,7 @@ use crate::failure::{
     ci_failure_retry_delay_ms, parse_ci_failure_marker, MAX_CI_FAILURE_ATTEMPTS,
 };
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 use crate::status::{parse_timestamp, StatusAuthority, Subject};
 
 pub const PENDING_LEASE_MS: i64 = 120_000;
@@ -201,7 +201,10 @@ pub fn has_active_ci_evidence_reservation(
             reader,
             &format!("repos/{control_repository}/actions/runs/{run_id}"),
         )?;
-        let stable = branch_names(branch_policy)?.stable().to_string();
+        let stable = parse_branch_policy(branch_policy)?
+            .default_branch(control_repository)
+            .unwrap_or("")
+            .to_string();
         if run
             .get("repository")
             .and_then(|repository| repository.get("full_name"))
@@ -283,7 +286,10 @@ pub fn has_stale_ci_evidence_failure(
     } else {
         run.clone()
     };
-    let stable = branch_names(branch_policy)?.stable().to_string();
+    let stable = parse_branch_policy(branch_policy)?
+        .default_branch(control_repository)
+        .unwrap_or("")
+        .to_string();
     Ok(failed_run.get("id").and_then(Value::as_f64) == Some(run_id as f64)
         && failed_run.get("run_attempt").and_then(Value::as_f64) == Some(attempt as f64)
         && text(&failed_run, "head_sha") == text(&run, "head_sha")
@@ -345,7 +351,10 @@ pub fn has_unresolved_ci_evidence_failure(
     let has_started_ci = workflow == ".github/workflows/central-ci-dispatch.yml"
         && StatusAuthority::original_status_description(&latest)
             == "Central CI running; awaiting test verdict";
-    let stable = branch_names(branch_policy)?.stable().to_string();
+    let stable = parse_branch_policy(branch_policy)?
+        .default_branch(control_repository)
+        .unwrap_or("")
+        .to_string();
     let head_sha = text(&run, "head_sha");
     let is_sha = |value: &str| {
         value.len() == 40
@@ -397,6 +406,23 @@ mod tests {
     use crate::status::{parse_status_signing_keys, CommitStatus, Migration};
     use base64::Engine;
     use serde_json::json;
+
+    const CONTROL: &str = "fongap-labs/action-worker";
+
+    fn branch_policy() -> Value {
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                CONTROL: {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Failure main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Failure next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
+    }
 
     #[test]
     fn decisions_are_enum_stable() {
@@ -463,7 +489,7 @@ mod tests {
     #[test]
     fn absent_or_untrusted_failures_are_not_recovered() {
         let authority = authority();
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let policy = branch_policy();
         let reader = FakeReader(std::collections::BTreeMap::new());
         let empty = json!({"statuses": []});
         assert!(!has_stale_ci_evidence_failure(
@@ -510,7 +536,7 @@ mod tests {
         let authority = authority();
         let status = pending_status(&authority);
         let response = json!({"statuses": [status]});
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let policy = branch_policy();
         let run_path = "repos/fongap-labs/action-worker/actions/runs/42";
         let reader = FakeReader(std::collections::BTreeMap::from([(
             run_path.to_string(),

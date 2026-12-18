@@ -7,7 +7,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 use crate::parse_queue_head;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,13 +40,6 @@ fn is_sha(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn is_fingerprint(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 fn digest(value: &Value) -> String {
     let text = serde_json::to_string(value).unwrap_or_default();
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(text.as_bytes()))
@@ -56,10 +49,10 @@ pub fn pr_ci_scope_description(
     scope: &PrCiScope,
     branch_policy: &Value,
 ) -> PolicyResult<String> {
-    let names = branch_names(branch_policy)?;
+    let policy = parse_branch_policy(branch_policy)?;
     if !crate::is_repository_name(&scope.repository)
         || scope.pr_number < 1
-        || names.role_of(&scope.target_branch).is_none()
+        || !policy.is_governed(&scope.repository, &scope.target_branch)
         || ![&scope.base_sha, &scope.head_sha, &scope.merge_sha]
             .iter()
             .all(|sha| is_sha(sha))
@@ -76,25 +69,6 @@ pub fn pr_ci_scope_description(
             scope.base_sha,
             scope.head_sha,
             scope.merge_sha
-        ]))
-    ))
-}
-
-pub fn next_governance_receipt(
-    scope: &PrCiScope,
-    title_fingerprint: &str,
-    branch_policy: &Value,
-) -> PolicyResult<String> {
-    let names = branch_names(branch_policy)?;
-    if names.role_of(&scope.target_branch) != Some("beta") || !is_fingerprint(title_fingerprint) {
-        return Err(invalid("Invalid next governance receipt scope."));
-    }
-    Ok(format!(
-        "next-v1={}",
-        digest(&json!([
-            "next-governance-v1",
-            pr_ci_scope_description(scope, branch_policy)?,
-            title_fingerprint
         ]))
     ))
 }
@@ -261,8 +235,7 @@ pub fn read_current_pr_ci_scope(
     target_branch: &str,
     branch_policy: &Value,
 ) -> PolicyResult<Option<PrCiScope>> {
-    let names = branch_names(branch_policy)?;
-    let role = names.role_of(target_branch).map(str::to_string);
+    let is_default = parse_branch_policy(branch_policy)?.is_default(repository, target_branch);
     read_pr_snapshot(
         reader,
         repository,
@@ -276,7 +249,7 @@ pub fn read_current_pr_ci_scope(
             ) {
                 return false;
             }
-            if role.as_deref() == Some("stable") {
+            if is_default {
                 return true;
             }
             pull.get("head")
@@ -306,8 +279,8 @@ pub fn read_current_transfer_scope(
             let base = pull.get("base").unwrap_or(&Value::Null);
             let source = text(head, "ref");
             let target = text(base, "ref");
-            is_managed_branch(source, branch_policy)
-                && is_managed_branch(target, branch_policy)
+            is_managed_branch(repository, source, branch_policy)
+                && is_managed_branch(repository, target, branch_policy)
                 && source != target
                 && head.get("repo").and_then(|repo| repo.get("full_name")).and_then(Value::as_str)
                     == Some(repository)
@@ -345,9 +318,9 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn is_managed_branch(branch: &str, branch_policy: &Value) -> bool {
-    branch_names(branch_policy)
-        .map(|names| names.role_of(branch).is_some())
+fn is_managed_branch(repository: &str, branch: &str, branch_policy: &Value) -> bool {
+    parse_branch_policy(branch_policy)
+        .map(|policy| policy.is_governed(repository, branch))
         .unwrap_or(false)
 }
 
@@ -532,15 +505,14 @@ pub fn verify_central_merge_group_evidence(
     branch_policy: &Value,
     authority: &crate::status::StatusAuthority,
 ) -> PolicyResult<Option<MergeGroupSnapshot>> {
-    let names = branch_names(branch_policy)?;
-    let role = names
-        .role_of(&approved.target_branch)
-        .ok_or_else(|| PolicyError::new("Invalid gate target branch.", 65))?;
+    if !parse_branch_policy(branch_policy)?
+        .is_governed(&approved.repository, &approved.target_branch)
+    {
+        return Err(PolicyError::new("Invalid gate target branch.", 65));
+    }
     let context = contract
-        .contexts
-        .get(role)
-        .and_then(|contexts| contexts.get("ci_evidence"))
-        .cloned()
+        .context(&approved.repository, &approved.target_branch, "ci_evidence")
+        .map(str::to_string)
         .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
     for group in list_pull_queue_refs(reader, approved)? {
         if !verify_merge_group_snapshot(reader, approved, &group, read_current, branch_policy)? {
@@ -727,18 +699,6 @@ mod tests {
             "scope-v1=R1d6xdBtCHhpd6iDVP7lUpFPvWDKRaC1fk_X_PvgPiA"
         );
         assert_eq!(
-            next_governance_receipt(
-                &PrCiScope {
-                    target_branch: "next".to_string(),
-                    ..scope()
-                },
-                &"e".repeat(64),
-                &policy
-            )
-            .unwrap(),
-            "next-v1=ykNIeEJ_505olbFMG6kpCK7RFhKaJrT1FUI57lwP3ZM"
-        );
-        assert_eq!(
             merge_group_ci_scope_description(&MergeGroupCiScope {
                 repository: "fongap-labs/action-worker".to_string(),
                 target_branch: "next".to_string(),
@@ -844,16 +804,6 @@ mod tests {
                 target_branch: "feature".to_string(),
                 ..scope()
             },
-            &policy
-        )
-        .is_err());
-        assert!(next_governance_receipt(&scope(), &"d".repeat(64), &policy).is_err());
-        assert!(next_governance_receipt(
-            &PrCiScope {
-                target_branch: "dev".to_string(),
-                ..scope()
-            },
-            &"e".repeat(64),
             &policy
         )
         .is_err());

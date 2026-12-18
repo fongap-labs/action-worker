@@ -7,13 +7,17 @@ import {
 } from "./github-api.ts";
 import { type ManagedBranch, managedBranchLabel } from "./managed-branch-provenance.ts";
 import { CliError } from "./runtime-command.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 
 type Reader = { get(path: string): Promise<unknown> };
 type Issue = Record<string, unknown>;
 
-function incidentPrefix(branch: ManagedBranch): string {
-  return `${managedBranchLabel(branch)} write incident:`;
+function incidentBranch(repository: string): ManagedBranch {
+  return findDefaultBranch(repository) ?? "";
+}
+
+function incidentPrefix(repository: string, branch: ManagedBranch): string {
+  return `${managedBranchLabel(repository, branch)} write incident:`;
 }
 const trustedAssociations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 // GitHub App issue authors have author_association=NONE even inside managed repositories.
@@ -26,7 +30,11 @@ const shaPattern = /^[0-9a-f]{40}$/;
 const RESOLVE_COMMENT = "/resolve";
 
 export class IncidentAccessError extends CliError {
-  constructor(repository: string, status: number, branch: ManagedBranch = branchNameForRole("stable")) {
+  constructor(
+    repository: string,
+    status: number,
+    branch: ManagedBranch = incidentBranch(repository)
+  ) {
     super(
       `::error::Cannot inspect ${branch} write incidents in ${repository}: GitHub API HTTP ${status}. Check that AW_CONTROL_TOKEN has access to this repository and Issues: read and write. The ${branch} write audit cannot pass without reading unresolved incidents.`,
       77
@@ -70,9 +78,9 @@ export async function findIncidents(
   reader: Reader,
   repository: string,
   state: "open" | "all",
-  branch: ManagedBranch = branchNameForRole("stable")
+  branch: ManagedBranch = incidentBranch(repository)
 ): Promise<Issue[]> {
-  const prefix = incidentPrefix(branch).toLowerCase();
+  const prefix = incidentPrefix(repository, branch).toLowerCase();
   if (!repositoryPattern.test(repository)) {
     throw new CliError("::error::Invalid incident repository.", 65);
   }
@@ -98,7 +106,7 @@ export async function findIncidents(
     if (response.length < 100) return incidents;
   }
   throw new CliError(
-    `::error::${managedBranchLabel(branch)} write incident search exceeded supported pagination.`,
+    `::error::${managedBranchLabel(repository, branch)} write incident search exceeded supported pagination.`,
     65
   );
 }
@@ -107,7 +115,7 @@ export async function findIncidents(
 export async function findActiveIncidents(
   reader: Reader,
   repository: string,
-  branch: ManagedBranch = branchNameForRole("stable"),
+  branch: ManagedBranch = incidentBranch(repository),
   onResolved?: (number: number) => Promise<void>
 ): Promise<Issue[]> {
   const openIncidents = await findIncidents(reader, repository, "open", branch);
@@ -173,16 +181,17 @@ export async function assertNoOpenMainWriteIncidents(
   await assertNoOpenManagedWriteIncidents(
     reader,
     repository,
-    branchNameForRole("stable"),
+    incidentBranch(repository),
     issueToken
   );
 }
 
 export function incidentTitle(
+  repository: string,
   sha: string,
-  branch: ManagedBranch = branchNameForRole("stable")
+  branch: ManagedBranch = incidentBranch(repository)
 ): string {
-  const prefix = incidentPrefix(branch);
+  const prefix = incidentPrefix(repository, branch);
   if (!shaPattern.test(sha)) {
     throw new CliError(`::error::Invalid ${branch} write incident SHA.`, 65);
   }
@@ -193,9 +202,9 @@ export async function shouldCreateIncident(
   reader: Reader,
   repository: string,
   sha: string,
-  branch: ManagedBranch = branchNameForRole("stable")
+  branch: ManagedBranch = incidentBranch(repository)
 ): Promise<boolean> {
-  const title = incidentTitle(sha, branch);
+  const title = incidentTitle(repository, sha, branch);
   const incidents = await findIncidents(reader, repository, "all", branch);
   return !incidents.some((incident) => getJsonString(incident, "title") === title);
 }

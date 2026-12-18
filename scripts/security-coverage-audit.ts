@@ -1,5 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { branchNameForRole, branchRulesetName, isStableWorkflowRef } from "./branch-publication-policy.ts";
+import {
+  findDefaultBranch,
+  governedBranches,
+  isDefaultWorkflowRef,
+} from "./branch-publication-policy.ts";
 import { GithubReader, isGithubMissing, isJsonRecord } from "./github-api.ts";
 import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { CliError, isMain } from "./runtime-command.ts";
@@ -166,8 +170,10 @@ export async function readInstallationInventory(
 export function hasProtectedStableGate(
   value: unknown,
   context: string,
-  stableBranch = branchNameForRole("stable")
+  repository = ""
 ): boolean {
+  const stableBranch = findDefaultBranch(repository) ?? "";
+  if (!stableBranch) return false;
   if (!isJsonRecord(value) || value.target !== "branch" || value.enforcement !== "active") {
     return false;
   }
@@ -191,17 +197,25 @@ export function hasProtectedStableGate(
   });
 }
 
-export function requiredStableCheck(value: unknown): string {
-  if (!isJsonRecord(value) || !Array.isArray(value.rulesets)) {
-    throw new CliError("Security coverage ruleset policy is malformed.", 65);
-  }
-  const stable = value.rulesets.find(
-    (x) => isJsonRecord(x) && x.name === branchRulesetName("stable", value)
-  );
-  if (!isJsonRecord(stable) || !Array.isArray(stable.rules)) {
+function requiredCheckContext(repository: string, value: Record<string, unknown>): string {
+  const branch = findDefaultBranch(repository, value) ?? "";
+  const repositories = isJsonRecord(value.repositories) ? value.repositories : undefined;
+  const repositoryPolicy = repositories ? repositories[repository] : undefined;
+  const branches = isJsonRecord(repositoryPolicy)
+    ? repositoryPolicy.governed_branches
+    : undefined;
+  const branchPolicy = isJsonRecord(branches) && branch ? branches[branch] : undefined;
+  const ruleset = isJsonRecord(branchPolicy) ? branchPolicy.ruleset : undefined;
+  const templateName = isJsonRecord(ruleset) ? ruleset.template : undefined;
+  const templates = isJsonRecord(value.branch_ruleset_templates)
+    ? value.branch_ruleset_templates
+    : undefined;
+  const template =
+    templates && typeof templateName === "string" ? templates[templateName] : undefined;
+  if (!isJsonRecord(template) || !Array.isArray(template.rules)) {
     throw new CliError("Stable branch ruleset policy is unavailable.", 65);
   }
-  const status = stable.rules.find((x) => isJsonRecord(x) && x.type === "required_status_checks");
+  const status = template.rules.find((x) => isJsonRecord(x) && x.type === "required_status_checks");
   if (!isJsonRecord(status) || !isJsonRecord(status.parameters)) {
     throw new CliError("Stable status rule is unavailable.", 65);
   }
@@ -211,6 +225,22 @@ export function requiredStableCheck(value: unknown): string {
     throw new CliError("Stable branch check context is invalid.", 65);
   }
   return context;
+}
+
+export function requiredStableCheck(value: unknown, repository = ""): string {
+  if (!isJsonRecord(value)) {
+    throw new CliError("Security coverage ruleset policy is malformed.", 65);
+  }
+  if (repository) return requiredCheckContext(repository, value);
+  const repositories = [...new Set(governedBranches(value).map((record) => record.repository))];
+  if (repositories.length === 0) {
+    throw new CliError("Stable branch ruleset policy is unavailable.", 65);
+  }
+  const contexts = new Set(repositories.map((name) => requiredCheckContext(name, value)));
+  if (contexts.size !== 1) {
+    throw new CliError("Stable branch check context is ambiguous.", 65);
+  }
+  return [...contexts][0]!;
 }
 
 export async function readProtectedPolling(
@@ -226,7 +256,7 @@ export async function readProtectedPolling(
     for (const entry of list) {
       if (!isJsonRecord(entry) || !Number.isSafeInteger(entry.id)) return "unknown";
       const detail = await reader.get(`repos/${repository}/rulesets/${entry.id}`);
-      if (hasProtectedStableGate(detail, context)) return "protected-polling";
+      if (hasProtectedStableGate(detail, context, repository)) return "protected-polling";
     }
     return "absent";
   } catch {
@@ -238,9 +268,9 @@ async function main(): Promise<void> {
   const token = process.env.AW_INVENTORY_TOKEN ?? "";
   const currentRepository = process.env.GITHUB_REPOSITORY ?? "";
   const ref = process.env.GITHUB_REF ?? "";
-  if (!token || !currentRepository || !isStableWorkflowRef({ GITHUB_REF: ref })) {
+  if (!token || !currentRepository || !isDefaultWorkflowRef({ GITHUB_REF: ref, GITHUB_REPOSITORY: currentRepository })) {
     throw new CliError(
-      "Security coverage audit requires the trusted stable ref and an App read token.",
+      "Security coverage audit requires the trusted default-branch ref and an App read token.",
       77
     );
   }
@@ -256,7 +286,8 @@ async function main(): Promise<void> {
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const inventory = await readInstallationInventory(reader);
   const expectedContext = requiredStableCheck(
-    JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown
+    JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown,
+    currentRepository
   );
   const bridges = new Map<string, "present" | "absent" | "protected-polling" | "unknown">();
   for (const item of inventory) {

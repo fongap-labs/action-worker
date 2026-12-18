@@ -11,13 +11,15 @@
 
 ## 分支规则
 
-分支名唯一来源为 `policies/rulesets.json` 的 `branch_roles`，状态上下文由 `policies/gate-contract.json`
-按同一组角色声明。引擎在运行时读取策略，不内置固定角色数量或分支名称；新增、删除或重命名受管分支只调整策略，
-无需修改代码或重新编译引擎。
+分支名唯一来源为 `policies/rulesets.json` 的 `repositories` 记录：每个仓库声明 `default_branch` 与
+`governed_branches`，每条分支记录冻结 `line_id`、`release_id` 与可发布渠道 `channels`。状态上下文由
+`policies/gate-contract.json` 按“仓库 + 分支”声明。引擎在运行时读取策略，不内置固定分支数量、名称或渠道归属；
+新增、删除或重命名受管分支只调整策略，无需修改代码或重新编译引擎。
 
-`stable` 与 `beta` 是发布渠道语义角色，不是固定分支名称；其他受管分支按声明获得 PR/CI 治理，但不自动获得发布资格。
-发布渠道由人工指定版本、Tag 与发布授权决定，不得由分支名称推断。`beta` 与额外分支可不存在；不得为满足策略而强制创建。
-历史 `legacy` 分支按声明式冻结规则保护。
+`stable` 与 `beta` 是分支可承载的发布渠道，不是分支身份；同一分支可同时声明两个渠道。发布时必须显式指定来源分支、
+版本与渠道，并由 `release_id + source_branch + channel + version + tag + commit` 共同校验，不得由分支名称或目标仓库
+默认分支推断。Tag 使用 `release_id` 前缀：默认分支不附加分支段，非默认分支使用冻结的 `line_id`；历史 Tag 与 Release
+保持不变，新发布不复用旧版本号。历史 `legacy` 分支按声明式冻结规则保护。
 
 ## 仓库规则
 

@@ -44,8 +44,8 @@
 | `Repository has root manifests in .github/ and products under projects/.` | 根清单与 projects 共存 | 只保留一种布局（见 §5） |
 | `Release key is declared by more than one product` | 两产品 `release_key` 相同 | 给其中一个改用不同 `release_key` |
 | `Product release manifest must declare root` | 缺少 `root` 或 `root` 非法 | 填相对仓库根目录的路径，不以 `/` 开头、不含 `..` |
-| `Source SHA has no successful Main Write Guard status` | stable SHA 未证明来自合法 PR 合并 | 几分钟后重启；仍出现则查看最新 `自动 · 总控调度` → `Main write audit` 作业 |
-| `Source SHA failed Main Write Guard` / `not uniquely attributable to a merged pull request` | stable 分支有直接 push 等非法提交 | 通过新 PR 合并提交（需通过 stable 合并门禁），让 stable HEAD 回到合法合并 |
+| `Source SHA has no successful Main Write Guard status` | 默认分支 SHA 未证明来自合法 PR 合并 | 几分钟后重启；仍出现则查看最新 `自动 · 总控调度` → `Main write audit` 作业 |
+| `Source SHA failed Main Write Guard` / `not uniquely attributable to a merged pull request` | 默认分支有直接 push 等非法提交 | 通过新 PR 合并提交（需通过该分支的合并门禁），让默认分支 HEAD 回到合法合并 |
 
 **PR 治理常见失败**：
 
@@ -109,16 +109,17 @@ Manifest 的非空 `release_notes` 可以作为发布说明；否则从目标仓
 ### 4.2 补发已有版本到包管理仓库
 
 新发布由人工输入完整的 `vMAJOR.MINOR.PATCH` 或
-`vMAJOR.MINOR.PATCH-beta.N`。Git 标签使用该输入，产品版本去掉开头的
-`v`。同一仓库内的产品共享标签空间，已占用的版本不能用于另一产品。
-历史带产品前缀的标签和 Release 保留，补发仍可读取历史标签。
+`vMAJOR.MINOR.PATCH-beta.N`，并显式指定来源分支。Git 标签由该分支记录的
+`release_id` 决定：默认分支为 `<release_id>-v<版本>`（`release_id` 为空时为
+`v<版本>`），非默认分支使用冻结的 `line_id` 组成独立前缀；产品版本去掉开头的
+`v`。同一发布线内已占用的版本不能再次使用。历史带产品前缀的标签和 Release
+保持不变，补发仍可读取历史标签，但新发布只使用新格式。
 
-Delta 的 Stable 和 Beta 渠道使用独立的版本区间。在 `policies/rulesets.json` 的
-`release_routes` 中按仓库和发布渠道角色（`stable`、`beta`）由维护者填写
-`min_inclusive` 和 `max_exclusive`，均为不带 `v` 的稳定版本；分支名称不进入
-发布路由。各角色区间不得重叠。区间尚未设置时，中央入口拒绝该渠道发布，
-普通开发和 CI 不受影响。未声明路由的仓库只允许 Stable 渠道发布。
-策略使用角色键配置发布区间。分支名键和未声明的渠道键会被拒绝。
+Delta 的 `main` 与 `custom` 两条发布线都可发布 Stable 和 Beta。在
+`policies/rulesets.json` 的 `release_routes` 中按仓库、`line_id` 和渠道
+（`stable`、`beta`）由维护者填写 `min_inclusive` 和 `max_exclusive`，均为不带
+`v` 的稳定版本；`null` 或省略表示该渠道不设区间上限。同一发布线内各渠道区间
+不得重叠。分支名称本身不进入发布路由；未声明的行或渠道键会被拒绝。
 
 如果 Release Governance 已成功创建 GitHub Release，但 npm 发布因认证配置失败，可从 Actions → `手动 · 补发 npm 包` 重新发布既有产物。输入目标仓库与 Release 标签，例如：
 
@@ -158,11 +159,11 @@ tag: dsh-ui-delta-v0.1.0-beta.2
 
 应用源码和发行资产归同一个仓库时，仍由 Action Worker 集中执行 CI、构建、发布与主分支来源验证，不在项目仓库新建本地发布工作流。中央 `policies/repository-access.json` 必须显式授予该仓库 `pr`、`release-source` 和 `release-target`，仅有基础 `pr` 授权不能发布。
 
-项目单产品清单 `.github/release.manifest.json`（或多产品 `projects/<产品>/release.manifest.json`）应将 `target_repository` 指向自己的 `owner/name`，由中央发布作业在**该仓库**创建 Release、tag 与资产。发布仍要求实际源码与构建脚本、非空产物、中央 CI Evidence、可信 stable 写入来源及所有产物的校验和来源证明；仓库尚为空或缺少真实执行清单时不得用占位构建、空测试或人工创建 Release 代替验证。
+项目单产品清单 `.github/release.manifest.json`（或多产品 `projects/<产品>/release.manifest.json`）应将 `target_repository` 指向自己的 `owner/name`，由中央发布作业在**该仓库**创建 Release、tag 与资产。发布仍要求实际源码与构建脚本、非空产物、中央 CI Evidence、可信默认分支写入来源及所有产物的校验和来源证明；仓库尚为空或缺少真实执行清单时不得用占位构建、空测试或人工创建 Release 代替验证。
 
 ## 5. 部署流程详解
 
-中央正式发布及部署入口必须验证实际默认分支与 stable 角色一致，正式部署逻辑目标只能选择 `production`。beta 分支只允许手动 Beta 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验该分支当前 HEAD 及可信 CI 证据、源清单中的 Beta 环境以及带人工审核的专属 Beta 凭据环境。Beta 不申请 stable 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库能力仍由 `repository-access.json` 限制；正式环境由 Action Worker Environment grant 唯一授权。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
+中央正式发布及部署入口必须验证实际默认分支属于该仓库的受治理记录，正式部署逻辑目标只能选择 `production`。Beta 渠道只允许显式 Beta 部署，中央 `policies/beta-deploy-targets.json` 默认为空；独立授权后仍须核验来源分支当前 HEAD 及可信 CI 证据、源清单中的 Beta 环境以及带人工审核的专属 Beta 凭据环境。Beta 不申请 stable 的 CI 或写入凭据，不继承生产变量，不创建 production Deployment。实际云端资源必须使用独立账户或资源级权限的 Beta 凭据；策略只控制注入的名称，不能证明外部供应商的权限或实际目标，启用前须人工核对并完成实机验收。仓库能力仍由 `repository-access.json` 限制；正式环境由 Action Worker Environment grant 唯一授权。构建、发布目标解析、发布执行、手动和自动部署均不得以默认分支被改名为由绕过限制。
 
 ```
 不可变源码
@@ -267,7 +268,7 @@ Cloudflare Worker Secrets：保留 MCP Hub 业务运行时密钥
 
 ### 受保护任务运维变量消费
 
-中央任务分发优先直接使用 Action Worker Repository/已授权 Organization 的任务 Variables。对 `fongap-labs/internal-vault` 中中央任务密钥策略已授权 `CLOUDFLARE_ACCOUNT_ID_PRIMARY` 的项目，当该 Variable 在任务执行 Job 的普通作用域不可见时，先由 `internal-vault-ops` 的只读受保护 Job 精确读取一个 32 位十六进制账户 ID，校验请求来源、项目及 stable 目标，交付这一非敏感值；执行 Job 再核对无来源冲突后写入当前任务进程的 `GITHUB_ENV`。仓库级已可见时跳过运维 Job。运维 Job 不 checkout 业务仓库、不运行业务代码，不读取/输出任何 Secret。Secret 仍通过任务执行 Job 可见的受保护来源注入；不得以本机制跨 Job 传 Secret，也不得绑定通用任务执行 Job 到 `internal-vault-ops`。私有隔离试点保持现有准入规则。
+中央任务分发优先直接使用 Action Worker Repository/已授权 Organization 的任务 Variables。对 `fongap-labs/internal-vault` 中中央任务密钥策略已授权 `CLOUDFLARE_ACCOUNT_ID_PRIMARY` 的项目，当该 Variable 在任务执行 Job 的普通作用域不可见时，先由 `internal-vault-ops` 的只读受保护 Job 精确读取一个 32 位十六进制账户 ID，校验请求来源、项目及默认分支目标，交付这一非敏感值；执行 Job 再核对无来源冲突后写入当前任务进程的 `GITHUB_ENV`。仓库级已可见时跳过运维 Job。运维 Job 不 checkout 业务仓库、不运行业务代码，不读取/输出任何 Secret。Secret 仍通过任务执行 Job 可见的受保护来源注入；不得以本机制跨 Job 传 Secret，也不得绑定通用任务执行 Job 到 `internal-vault-ops`。私有隔离试点保持现有准入规则。
 
 ### 组织级配置作用域自动审计
 

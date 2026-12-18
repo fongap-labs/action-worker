@@ -9,7 +9,7 @@ use base64::Engine;
 use serde_json::Value;
 
 use crate::github::GithubClient;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 
 const PRODUCT_MANIFEST: &str = "projects";
 
@@ -270,13 +270,15 @@ pub fn run(args: &[String]) -> PolicyResult<()> {
     }
     let branch_policy = {
         let raw = std::fs::read_to_string("policies/rulesets.json")
-            .map_err(|_| PolicyError::new("Managed branch role policy is unavailable.", 65))?;
-        serde_json::from_str(&raw)
-            .map_err(|_| PolicyError::new("Managed branch role policy is unavailable.", 65))?
+            .map_err(|_| PolicyError::new("Managed branch policy is unavailable.", 65))?;
+        serde_json::from_str::<Value>(&raw)
+            .map_err(|_| PolicyError::new("Managed branch policy is unavailable.", 65))?
     };
-    let stable = branch_names(&branch_policy)
-        .map_err(|error| error)?
-        .stable()
+    let stable = parse_branch_policy(&branch_policy)?
+        .default_branch(control)
+        .ok_or_else(|| {
+            PolicyError::new("Control repository has no governed default branch.", 65)
+        })?
         .to_string();
     let client = GithubClient::from_env(token);
     let files = list_pull_request_files(&client, target, number)

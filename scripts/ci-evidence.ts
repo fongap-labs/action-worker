@@ -11,11 +11,14 @@ import {
   isJsonRecord,
   type JsonRecord,
 } from "./github-api.ts";
-import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import {
-  branchNameForRole,
-  branchRoleOf,
-  managedBranchNames,
+  findGateContextsForBranch,
+  gateContextsForBranch,
+  loadGateContract,
+} from "./governance-gate-contract.ts";
+import {
+  findDefaultBranch,
+  isGovernedBranch,
 } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 import {
@@ -51,11 +54,9 @@ export function controlRepositoryOf(): string {
 
 // Workflow provenance is configured by a trusted, versioned policy, never a target PR.
 const gateContract = loadGateContract();
-const stableCiEvidenceContext = gateContract.branch_status_contexts.stable!.ci_evidence;
-const ciEvidenceContexts = Object.values(gateContract.branch_status_contexts).map(
-  (contexts) => contexts.ci_evidence
+const ciEvidenceContexts = Object.values(gateContract.branch_status_contexts).flatMap(
+  (branches) => Object.values(branches).map((contexts) => contexts.ci_evidence)
 );
-const managedBranches = managedBranchNames();
 export const ciEvidenceWorkflowPaths = gateContract.trusted_workflows.ci_evidence;
 export const ciFailureWorkflowPaths = gateContract.trusted_workflows.ci_failure;
 export const prGateWorkflowPaths = gateContract.trusted_workflows.pr_governance;
@@ -97,7 +98,7 @@ export function completedPrRunReader(reader: JsonReader, controlRepository: stri
         getJsonString(run.repository, "full_name") === controlRepository &&
         getJsonNumber(run, "id") === Number(path.slice(prefix.length)) &&
         prGateWorkflowPaths.includes(getJsonString(run, "path")) &&
-        getJsonString(run, "head_branch") === branchNameForRole("stable") &&
+        getJsonString(run, "head_branch") === (findDefaultBranch(controlRepository) ?? "") &&
         getJsonString(run, "status") === "completed" &&
         getJsonString(run, "conclusion") === "success"
       ) {
@@ -320,7 +321,9 @@ export async function hasVerifiedControlStatus(
     // Queue evidence counts only for the exact combined commit the caller verified as queued.
     if (
       options.expectedPrScope ||
-      context !== gateContextsForBranch(gateContract, queueScope.targetBranch).ci_evidence ||
+      context !==
+        gateContextsForBranch(gateContract, queueScope.repository, queueScope.targetBranch)
+          .ci_evidence ||
       queueScope.repository.toLowerCase() !== targetRepository.toLowerCase() ||
       queueScope.headSha !== targetSha ||
       originalStatusDescription(status) !== mergeGroupCiScopeDescription(queueScope)
@@ -336,8 +339,9 @@ export async function hasVerifiedControlStatus(
   if (options.expectedPrScope) {
     const scope = options.expectedPrScope;
     if (
-      !branchRoleOf(scope.targetBranch) ||
-      context !== gateContextsForBranch(gateContract, scope.targetBranch).ci_evidence ||
+      !isGovernedBranch(scope.repository, scope.targetBranch) ||
+      context !==
+        gateContextsForBranch(gateContract, scope.repository, scope.targetBranch).ci_evidence ||
       scope.repository.toLowerCase() !== targetRepository.toLowerCase() ||
       scope.headSha !== targetSha ||
       originalStatusDescription(status) !== prCiScopeDescription(scope)
@@ -373,7 +377,7 @@ export async function hasVerifiedControlStatus(
       getJsonString(run.repository, "full_name") !== controlRepository ||
       getJsonNumber(run, "id") !== runId ||
       !workflowPaths.includes(getJsonString(run, "path")) ||
-      getJsonString(run, "head_branch") !== branchNameForRole("stable")
+      getJsonString(run, "head_branch") !== (findDefaultBranch(controlRepository) ?? "")
     ) {
       trace("run-mismatch", {
         context,
@@ -416,7 +420,7 @@ export async function hasVerifiedControlStatus(
           getJsonNumber(previous, "run_attempt") !== signedAttempt ||
           getJsonString(previous.repository, "full_name") !== controlRepository ||
           getJsonString(previous, "path") !== getJsonString(run, "path") ||
-          getJsonString(previous, "head_branch") !== branchNameForRole("stable") ||
+          getJsonString(previous, "head_branch") !== (findDefaultBranch(controlRepository) ?? "") ||
           getJsonString(previous, "head_sha") !== getJsonString(run, "head_sha") ||
           getJsonString(previous, "event") !== getJsonString(run, "event") ||
           getJsonString(previous, "status") !== "completed"
@@ -499,9 +503,13 @@ export async function hasVerifiedCiEvidence(
   response: unknown,
   options: VerifiedCiEvidenceOptions = {}
 ): Promise<boolean> {
-  const branch = options.expectedPrScope?.targetBranch ?? branchNameForRole("stable");
-  if (!managedBranches.includes(branch)) return false;
-  const context = gateContextsForBranch(gateContract, branch).ci_evidence;
+  const targetRepository = options.targetRepository ?? "";
+  const branch =
+    options.expectedPrScope?.targetBranch ??
+    findDefaultBranch(targetRepository) ??
+    "";
+  if (!branch || !isGovernedBranch(targetRepository, branch)) return false;
+  const context = gateContextsForBranch(gateContract, targetRepository, branch).ci_evidence;
   return hasVerifiedControlStatus(reader, response, context, options);
 }
 
@@ -514,7 +522,12 @@ export function isVerifiedCiFailureRun(
   const controlRepository = options.controlRepository ?? defaultControlRepository;
   const targetRepository = options.targetRepository ?? "";
   const targetSha = options.targetSha ?? "";
-  const context = stableCiEvidenceContext;
+  const context =
+    findGateContextsForBranch(
+      gateContract,
+      targetRepository,
+      findDefaultBranch(targetRepository) ?? ""
+    )?.ci_evidence ?? "";
   if (
     !isJsonRecord(status) ||
     getJsonString(status, "state") !== "failure" ||
@@ -535,7 +548,7 @@ export function isVerifiedCiFailureRun(
     getJsonString(run.repository, "full_name") === controlRepository &&
     getJsonNumber(run, "id") === runId &&
     ciFailureWorkflowPaths.includes(getJsonString(run, "path")) &&
-    getJsonString(run, "head_branch") === branchNameForRole("stable") &&
+    getJsonString(run, "head_branch") === (findDefaultBranch(controlRepository) ?? "") &&
     getJsonString(run, "event") === "repository_dispatch" &&
     getJsonString(run, "status") === "completed" &&
     getJsonString(run, "conclusion") === "failure" &&
@@ -544,10 +557,10 @@ export function isVerifiedCiFailureRun(
   );
 }
 
-// A queue commit that landed on the stable branch may reuse its exact signed CI result.
+// A queue commit that landed on any governed branch may reuse its exact signed CI result.
 // Reconstruct the original scope from immutable commit ancestry and the merged PR,
 // rather than relying on a queue ref that GitHub deletes after merging.
-async function mergedStableQueueScope(
+async function mergedQueueScope(
   reader: JsonReader,
   repository: string,
   sha: string,
@@ -564,12 +577,14 @@ async function mergedStableQueueScope(
   const pulls = await reader.get(`${prefix}/commits/${sha}/pulls`);
   if (!Array.isArray(pulls)) return undefined;
   for (const pull of pulls) {
+    const baseBranch =
+      isJsonRecord(pull) && isJsonRecord(pull.base) ? String(pull.base.ref ?? "") : "";
     if (
       !isJsonRecord(pull) ||
       pull.merge_commit_sha !== sha ||
       !getJsonString(pull, "merged_at") ||
       !isJsonRecord(pull.base) ||
-      pull.base.ref !== branchNameForRole("stable") ||
+      !isGovernedBranch(repository, baseBranch) ||
       getJsonString(pull.base.repo, "full_name") !== repository ||
       !Number.isSafeInteger(pull.number) ||
       Number(pull.number) < 1
@@ -578,8 +593,8 @@ async function mergedStableQueueScope(
     }
     const scope = {
       repository,
-      targetBranch: branchNameForRole("stable"),
-      headRef: `refs/heads/gh-readonly-queue/${branchNameForRole("stable")}/pr-${pull.number}-${baseSha}`,
+      targetBranch: baseBranch,
+      headRef: `refs/heads/gh-readonly-queue/${baseBranch}/pr-${pull.number}-${baseSha}`,
       baseSha,
       headSha: sha,
     };
@@ -598,8 +613,15 @@ export async function requireVerifiedCiEvidence(
   const statusAttempts = options.statusAttempts ?? 1;
   const retryDelayMs = options.retryDelayMs ?? 5_000;
   const controlRepository = options.controlRepository ?? defaultControlRepository;
-  const branch = options.expectedPrScope?.targetBranch ?? branchNameForRole("stable");
-  const context = gateContextsForBranch(gateContract, branch).ci_evidence;
+  const branch =
+    options.expectedPrScope?.targetBranch ?? findDefaultBranch(repository) ?? "";
+  if (!branch || !isGovernedBranch(repository, branch)) {
+    throw new CliError(
+      `::error::Repository has no governed branch for CI Evidence: ${repository}.`,
+      65
+    );
+  }
+  const context = gateContextsForBranch(gateContract, repository, branch).ci_evidence;
   const commit = `${repository}@${sha.slice(0, 12)}`;
 
   for (let attempt = 0; attempt < statusAttempts; attempt += 1) {
@@ -613,7 +635,7 @@ export async function requireVerifiedCiEvidence(
         !options.expectedPrScope &&
         !options.expectedMergeGroupScope &&
         description.startsWith("queue-v1=")
-          ? await mergedStableQueueScope(reader, repository, sha, description)
+          ? await mergedQueueScope(reader, repository, sha, description)
           : undefined;
       if (
         await hasVerifiedCiEvidence(reader, response, {

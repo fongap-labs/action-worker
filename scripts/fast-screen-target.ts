@@ -8,7 +8,8 @@ import { sharedChangeSet } from "./shared-change-set.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const maxFileBytes = 8 * 1024 * 1024;
-const tscScript = resolve(dirname(fileURLToPath(import.meta.url)), "../node_modules/.bin/tsc");
+// The package entry is a Node script on every platform; .bin/tsc is a POSIX shim.
+const tscScript = resolve(dirname(fileURLToPath(import.meta.url)), "../node_modules/typescript/bin/tsc");
 
 export type FastScreenParser =
   | "javascript"

@@ -6,7 +6,7 @@ import {
 } from "./private-ci-wait.ts";
 import { fetchAndVerifyPrivateRef, type PrivateRefIdentity } from "./private-ref-evidence.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -25,7 +25,7 @@ export function parsePrivateRefArgs(args: readonly string[]): PrivateRefIdentity
     !shaPattern.test(beforeSha) ||
     !shaPattern.test(headSha) ||
     beforeSha === headSha ||
-    !branchRoleOf(branchName) ||
+    !isGovernedBranch(repository, branchName) ||
     (windows !== "true" && windows !== "false")
   ) {
     throw new CliError("Invalid private main CI identity.", 64);

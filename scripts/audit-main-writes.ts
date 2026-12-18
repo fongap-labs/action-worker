@@ -30,7 +30,7 @@ import {
   shouldCreateIncident,
 } from "./main-write-incidents.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { defaultBranch } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
@@ -165,11 +165,11 @@ export async function auditRepositoryMain(
   source?: "delta-clean-root";
 }> {
   const repositoryValue = await reader.get(`repos/${repository}`);
-  const defaultBranch = getJsonString(repositoryValue, "default_branch");
-  const stableBranch = branchNameForRole("stable");
-  if (defaultBranch !== stableBranch) {
+  const liveDefaultBranch = getJsonString(repositoryValue, "default_branch");
+  const stableBranch = defaultBranch(repository);
+  if (liveDefaultBranch !== stableBranch) {
     throw new CliError(
-      `::error::Managed repository default branch must be main: ${repository}.`,
+      `::error::Managed repository default branch must be governed: ${repository}.`,
       65
     );
   }
@@ -269,11 +269,11 @@ async function main(): Promise<void> {
   const reader = prefetched.reader;
   const results: AuditResult[] = [];
   const statusPublicationErrors: string[] = [];
-  const stableBranch = branchNameForRole("stable");
 
   for (const repository of repositories) {
     let mainSha = "";
     let hasVerifiedProvenance = false;
+    const stableBranch = defaultBranch(repository);
     try {
       const repositoryValue = await reader.get(`repos/${repository}`);
       if (
@@ -281,7 +281,7 @@ async function main(): Promise<void> {
         getJsonString(repositoryValue, "default_branch") !== stableBranch
       ) {
         throw new CliError(
-          `::error::Managed repository default branch must be main: ${repository}.`,
+          `::error::Managed repository default branch must be governed: ${repository}.`,
           65
         );
       }
@@ -445,7 +445,7 @@ async function main(): Promise<void> {
                 "POST",
                 `repos/${repository}/issues`,
                 "-f",
-                `title=${incidentTitle(mainSha)}`,
+                `title=${incidentTitle(repository, mainSha)}`,
                 "-f",
                 `body=Main Write Audit rejected ${repository}@${mainSha}.\\n\\nReason: ${summary}\\n\\nRun: ${runUrl}\\n\\nKeep this issue open until a trusted remediation PR is verified and a maintainer accepts the historical incident. A newer successful merge does not retroactively approve this write.`,
               ],

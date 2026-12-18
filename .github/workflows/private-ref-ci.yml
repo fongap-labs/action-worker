@@ -82,23 +82,22 @@ jobs:
         uses: ./aw/.github/actions/fetch-engine
         with:
           output: aw/rust-engine/target/debug/aw-engine
-      - name: Validate managed branch role
+      - name: Validate governed branch
         id: role
         env:
+          TARGET_REPOSITORY: ${{ github.repository }}
           TARGET_BRANCH: ${{ inputs.branch_name }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$TARGET_BRANCH" "$GITHUB_WORKSPACE/aw/policies"
-          role="$(sed -n 's/^TARGET_ROLE=//p' "$GITHUB_OUTPUT" | tail -n 1)"
-          if [ "$role" = "unmanaged" ]; then
-            echo "::notice::Private branch CI does not run for unmanaged branch $TARGET_BRANCH."
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-          elif [[ "$role" =~ ^(stable|beta)$ ]]; then
+          "$GITHUB_WORKSPACE/aw/rust-engine/target/debug/aw-engine" resolve-branch-policy \
+            --repository "$TARGET_REPOSITORY" "$GITHUB_WORKSPACE/aw/policies"
+          managed="$(sed -n 's/^MANAGED_BRANCHES=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+          if jq -e --arg branch "$TARGET_BRANCH" 'index($branch) != null' <<< "$managed" >/dev/null; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Managed branch role resolution returned an invalid role." >&2
-            exit 65
+            echo "::notice::Private branch CI does not run for ungoverned branch $TARGET_BRANCH."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Verify exact commit and parent
         if: steps.role.outputs.should_run == 'true'

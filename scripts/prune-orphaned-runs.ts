@@ -1,4 +1,4 @@
-import { isStableWorkflowRef } from "./branch-publication-policy.ts";
+import { isDefaultWorkflowRef } from "./branch-publication-policy.ts";
 import { existsSync } from "node:fs";
 import {
   GithubHttpError,
@@ -88,10 +88,13 @@ async function main(): Promise<void> {
   if (!token || !repositoryPattern.test(repository)) {
     throw new CliError("::error::GH_TOKEN and GITHUB_REPOSITORY are required.", 77);
   }
-  // Every workflow file is read from this checkout, so it must be main. If the running workflow's
-  // own file is missing, the checkout is wrong and every workflow would look removed.
-  if (!isStableWorkflowRef()) {
-    throw new CliError("::error::Orphaned runs are pruned only from a checkout of main.", 64);
+  // Every workflow file is read from this checkout, so it must be the default branch. If the running
+  // workflow's own file is missing, the checkout is wrong and every workflow would look removed.
+  if (!isDefaultWorkflowRef()) {
+    throw new CliError(
+      "::error::Orphaned runs are pruned only from a checkout of the default branch.",
+      64
+    );
   }
   const ownPath = workflowRef.replace(`${repository}/`, "").replace(/@.*$/, "");
   if (!workflowPathPattern.test(ownPath) || !existsSync(ownPath)) {

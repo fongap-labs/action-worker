@@ -15,13 +15,18 @@ import {
 } from "../scripts/merge-group-evidence.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
-
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
+import {
+  defaultBranch,
+  repositoryBranches,
+  supportsChannel,
+} from "../scripts/branch-publication-policy.ts";
 
 const controlRepository = "fongap-labs/action-worker";
 const repository = "fongap-labs/plugins";
+const stableBranch = defaultBranch(repository);
+const betaBranch = repositoryBranches(repository).find((record) =>
+  supportsChannel(repository, record.branch, "beta")
+)!.branch;
 const approved: PrCiScope = {
   repository,
   prNumber: 638,
@@ -266,7 +271,7 @@ test("queue-scoped Dev CI Evidence counts only when the caller names the verifie
 });
 
 test("live queue gate evidence accepts an active-run status on the exact rebuilt group", async () => {
-  const mainBranch = branchNameForRole("stable");
+  const mainBranch = defaultBranch(repository);
   const oldBase = "1".repeat(40);
   const currentBase = "2".repeat(40);
   const prHead = "3".repeat(40);

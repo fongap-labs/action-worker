@@ -694,11 +694,11 @@ validate-merge
 
 合同同时验证架构治理的边界，因此随着功能增加，仓库不会重新长出项目专属的配置。
 
-## 16. 分支角色与发布
+## 16. 分支记录与发布
 
-中央策略在 `policies/rulesets.json` 中定义 stable 与 beta 两种角色：`main` 是正式发布分支，`next` 只用于独立发布 Beta，不能合并到 stable。仓库接入时读取实际默认分支和分支存在状态；没有 beta 分支的仓库不需要创建它。
+中央策略在 `policies/rulesets.json` 中为每个仓库声明 `default_branch` 与 `governed_branches`：每条分支记录携带冻结的 `line_id`、`release_id` 与可发布 `channels`。默认分支是普通 PR 的目标；其他分支同样拥有独立规则集、门禁上下文与合并队列。分支是否可发布 stable/beta 由 `channels` 决定，而不是分支名称或默认分支身份；同一分支可同时承载两个渠道。仓库接入时读取实际默认分支和分支存在状态；没有声明分支的仓库不需要创建它。
 
-工作流和脚本通过 `branch-publication-policy.ts` 读取角色映射，并按目标仓库实际分支状态执行。不要在各调用方复制分支名称名单。
+工作流和脚本通过 `branch-publication-policy.ts` 读取仓库分支记录，并按目标仓库与分支执行。不要在各调用方复制分支名称名单。
 
 ## 17. Rust 执行引擎
 

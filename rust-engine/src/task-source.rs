@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::ci_evidence::{GateContract, VerifiedCiEvidenceOptions};
 use crate::github::{GithubClient, GithubRead};
 use crate::main_write::MainWriteProvenance;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 use crate::status::StatusAuthority;
 
 pub const CENTRAL_CI_STATUS_ATTEMPTS: u32 = 120;
@@ -41,9 +41,11 @@ pub fn validate_task_source(
             64,
         ));
     }
-    let names = branch_names(branch_policy)?;
-    let role = names.role_of(target_branch);
-    if role != Some("stable") {
+    let parsed = parse_branch_policy(branch_policy)?;
+    if !parsed
+        .get(repository, target_branch)
+        .is_some_and(|record| record.is_default())
+    {
         return Err(PolicyError::new(
             "::error::Task target branch is not admitted by the current control.",
             77,
@@ -57,7 +59,7 @@ pub fn validate_task_source(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if default_branch != names.stable() {
+    if parsed.default_branch(repository) != Some(default_branch.as_str()) {
         return Err(PolicyError::new(
             "::error::Task source default branch does not match the locked target.",
             65,
@@ -154,7 +156,18 @@ mod tests {
 
     #[test]
     fn identity_and_unadmitted_branches_fail_before_reads() {
-        let policy = json!({"branch_roles": {"stable": "main", "beta": "next"}});
+        let policy = json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/action-worker": {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Task main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Task next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        });
         for (repository, reference, branch) in [
             ("invalid", "a".repeat(40), "main"),
             ("fongap-labs/action-worker", "main".to_string(), "main"),

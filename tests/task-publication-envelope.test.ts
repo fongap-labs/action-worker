@@ -15,7 +15,7 @@ import {
 import { validateManifest } from "../scripts/validate-task-publication.ts";
 
 const identity = {
-  repository: "fongap-labs/private-source",
+  repository: "fongap-labs/action-worker",
   project: "sensitive-project",
   bootstrap_ref: "a".repeat(40),
   request_id: "task-123",
@@ -50,7 +50,7 @@ test("task publication is confidential across the runner boundary and bound to s
     const sealed = await sealTaskPublication(input, identity, pair.publicKey);
     assert.doesNotMatch(
       sealed.toString("utf8"),
-      /private-source|sensitive-project|private-results/
+      /action-worker|sensitive-project|private-results/
     );
     await assert.rejects(
       openTaskPublication(

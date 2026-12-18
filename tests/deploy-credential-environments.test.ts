@@ -91,7 +91,8 @@ test("central deployment uses ops only for authorized credential read and record
   assert.equal(validationStep?.env?.AW_CONTROL_TOKEN, "${{ steps.app_read.outputs.token }}");
   const validatorSource = readFileSync("scripts/validate-deploy-source.ts", "utf8");
   assert.match(validatorSource, /GITHUB_REPOSITORY !== defaultControlRepository/);
-  assert.match(validatorSource, /!isStableWorkflowRef\(\)/);
+  assert.match(validatorSource, /!isDefaultWorkflowRef\(\)/);
+  assert.doesNotMatch(validatorSource, /isStableWorkflowRef/);
   const verifyAt = prepare.steps?.findIndex(
     (step) => step.name === "Verify credential Environment exists before deploy"
   );

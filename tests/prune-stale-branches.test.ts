@@ -62,7 +62,7 @@ test("a source manifest cannot supersede a managed branch", () => {
 });
 
 test("source pruning requires a merged PR for the exact repository and branch head", () => {
-  const repository = "example/repo";
+  const repository = "fongap-labs/action-worker";
   const branch = "chore/example";
   const headSha = "a".repeat(40);
   const mergeSha = "b".repeat(40);

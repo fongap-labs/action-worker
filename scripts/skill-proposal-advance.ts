@@ -4,7 +4,7 @@ import { resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import { hasVerifiedMainWriteGuard } from "./main-write-guard.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { inspectSkillProposals, parseSkillAdmissionPolicy } from "./skill-proposal-reconcile.ts";
@@ -182,7 +182,9 @@ async function main(): Promise<void> {
   );
   // The workflow must check out only a signed target stable revision. Never run
   // plugin code from an external contributor's PR branch or mutable remote ref.
-  const main = await reader.get("repos/" + repository + "/commits/" + branchNameForRole("stable"));
+  const stableBranch = findDefaultBranch(repository) ?? "";
+  if (!stableBranch) throw new CliError("Plugin stable branch is unavailable.", 65);
+  const main = await reader.get("repos/" + repository + "/commits/" + stableBranch);
   if (!isJsonRecord(main) || getJsonString(main, "sha") !== expectedMain) {
     throw new CliError("Plugin stable branch changed since verified inspection.", 75);
   }

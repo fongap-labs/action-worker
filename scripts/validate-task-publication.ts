@@ -1,7 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { branchRoleOf, readBranchPolicy, resolveOrdinaryTargetBranch } from "./branch-publication-policy.ts";
+import { governedBranch, readBranchPolicy, resolveOrdinaryTargetBranch } from "./branch-publication-policy.ts";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
 import {
   parseRepositoryPolicy,
@@ -105,9 +105,17 @@ async function main(): Promise<void> {
       repository,
       readBranchPolicy()
     );
-    const role = branchRoleOf(target.branch);
-    if (!role) throw new CliError("Task publication target has no managed branch role.", 75);
-    console.log(JSON.stringify({ ...target, role }));
+    const record = governedBranch(repository, target.branch);
+    if (!record) throw new CliError("Task publication target is not governed.", 75);
+    console.log(
+      JSON.stringify({
+        ...target,
+        channels: record.channels,
+        line_id: record.lineId,
+        release_id: record.releaseId,
+        is_default: record.isDefault,
+      })
+    );
     return;
   }
   const runnerTemp = process.env.RUNNER_TEMP ?? "";

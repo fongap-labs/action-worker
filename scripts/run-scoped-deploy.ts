@@ -4,7 +4,7 @@ import { join, resolve, sep } from "node:path";
 import { deploySecretDirectory, deploySecretPlanPath } from "./resolve-deploy-secret-plan.ts";
 import type { DeploySecretPlanEntry } from "./resolve-secret-scope.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
+import { governedBranches, supportsChannel } from "./branch-publication-policy.ts";
 
 type SecretPlan = {
   schema_version: 1;
@@ -71,6 +71,14 @@ function isOrdinaryVariable(name: string): boolean {
   );
 }
 
+/** Repository-scoped channel check; without repository context, any governed beta line matches. */
+function supportsBetaChannel(repository: string, branch: string): boolean {
+  if (repository) return supportsChannel(repository, branch, "beta");
+  return governedBranches().some(
+    (record) => record.branch === branch && record.channels.includes("beta")
+  );
+}
+
 export function buildScopedDeployEnvironment(
   base: NodeJS.ProcessEnv,
   plan: SecretPlan,
@@ -83,8 +91,11 @@ export function buildScopedDeployEnvironment(
     if (base[name] !== undefined) result[name] = base[name];
   }
   const isBeta = base.DEPLOY_ENVIRONMENT === "beta";
-  if (isBeta && branchRoleOf(base.DEPLOY_SOURCE_BRANCH ?? "") !== "beta") {
-    throw new CliError("Beta deploy execution requires the managed beta branch.", 75);
+  if (
+    isBeta &&
+    !supportsBetaChannel(base.DEPLOY_SOURCE_REPOSITORY ?? "", base.DEPLOY_SOURCE_BRANCH ?? "")
+  ) {
+    throw new CliError("Beta deploy execution requires a governed beta channel branch.", 75);
   }
   if (!isBeta) {
     for (const [name, value] of Object.entries(publicVariables)) {

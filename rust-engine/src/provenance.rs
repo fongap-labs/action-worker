@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 use crate::github::GithubRead;
-use crate::policy::{branch_names, PolicyError, PolicyResult};
+use crate::policy::{parse_branch_policy, PolicyError, PolicyResult};
 use crate::pr_preflight::is_reserved_merge_source_ref;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,20 +16,26 @@ pub struct MergeAttribution {
     pub managed_source: Option<String>,
 }
 
-pub fn managed_branch_label(branch: &str, branch_policy: &Value) -> PolicyResult<&'static str> {
-    match branch_names(branch_policy)?.role_of(branch) {
-        Some("stable") => Ok("Main"),
-        _ => Err(PolicyError::new("Invalid managed branch.", 65)),
+pub fn managed_branch_label(
+    branch: &str,
+    repository: &str,
+    branch_policy: &Value,
+) -> PolicyResult<&'static str> {
+    if parse_branch_policy(branch_policy)?.is_default(repository, branch) {
+        Ok("Main")
+    } else {
+        Err(PolicyError::new("Invalid managed branch.", 65))
     }
 }
 
 pub fn managed_branch_write_context(
     branch: &str,
+    repository: &str,
     branch_policy: &Value,
 ) -> PolicyResult<String> {
     Ok(format!(
         "{} Write Guard",
-        managed_branch_label(branch, branch_policy)?
+        managed_branch_label(branch, repository, branch_policy)?
     ))
 }
 
@@ -67,22 +73,26 @@ fn merged_pr_number_hint(commit: &Value) -> Option<u64> {
 }
 
 /// Parses an `aw-transfer/<source>/<pr>/<attempt>` staging ref.
-pub fn staged_transfer_source(reference: &str, branch_policy: &Value) -> Option<String> {
-    let names = branch_names(branch_policy).ok()?;
+pub fn staged_transfer_source(
+    reference: &str,
+    repository: &str,
+    branch_policy: &Value,
+) -> Option<String> {
+    let parsed = parse_branch_policy(branch_policy).ok()?;
     let mut parts = reference.split('/');
     let namespace = parts.next()?;
     let source = parts.next()?;
     let pr_number = parts.next()?;
     let attempt = parts.next()?;
     let extra = parts.next();
-    let role = names.role_of(source);
+    let default_source = parsed.is_default(repository, source);
     let positive = |value: &str| {
         !value.is_empty()
             && !value.starts_with('0')
             && value.bytes().all(|byte| byte.is_ascii_digit())
     };
     if namespace == "aw-transfer"
-        && matches!(role, Some("stable"))
+        && default_source
         && positive(pr_number)
         && positive(attempt)
         && extra.is_none()
@@ -101,9 +111,9 @@ pub fn resolve_managed_branch_merge(
     commit: &Value,
     branch_policy: &Value,
 ) -> PolicyResult<MergeAttribution> {
-    let names = branch_names(branch_policy)?;
+    let parsed = parse_branch_policy(branch_policy)?;
     if !crate::is_repository_name(repository)
-        || names.role_of(target_branch) != Some("stable")
+        || !parsed.is_default(repository, target_branch)
         || !crate::is_full_sha(write_sha)
         || commit.get("sha").and_then(Value::as_str) != Some(write_sha)
     {
@@ -148,7 +158,7 @@ pub fn resolve_managed_branch_merge(
         return Err(PolicyError::new(
             format!(
                 "::error::{} SHA is not uniquely attributable to a merged pull request: {repository}@{write_sha}.",
-                managed_branch_label(target_branch, branch_policy)?
+                managed_branch_label(target_branch, repository, branch_policy)?
             ),
             65,
         ));
@@ -178,13 +188,15 @@ pub fn resolve_managed_branch_merge(
         .get("head")
         .map(|head| text(head, "ref"))
         .unwrap_or("");
-    let source_role = names.role_of(source);
-    let managed_source = if matches!(source_role, Some("stable")) {
+    let managed_source = if parsed
+        .get(repository, source)
+        .is_some_and(|entry| entry.supports("stable"))
+    {
         Some(source.to_string())
     } else {
-        staged_transfer_source(source, branch_policy)
+        staged_transfer_source(source, repository, branch_policy)
     };
-    if is_reserved_merge_source_ref(source, branch_policy) && managed_source.is_none() {
+    if is_reserved_merge_source_ref(source, repository, branch_policy) && managed_source.is_none() {
         return Err(PolicyError::new(
             "Invalid reserved transfer source; ordinary write attribution is forbidden.",
             65,
@@ -204,8 +216,21 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeMap;
 
+    const REPOSITORY: &str = "fongap-labs/action-worker";
+
     fn branch_policy() -> Value {
-        json!({"branch_roles": {"stable": "main", "beta": "next"}})
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                REPOSITORY: {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "channels": ["stable"], "ruleset": {"name": "Provenance main", "template": "protected-branch"}},
+                        "next": {"line_id": "next", "channels": ["beta"], "ruleset": {"name": "Provenance next", "template": "protected-branch"}}
+                    }
+                }
+            }
+        })
     }
 
     struct FakeReader(BTreeMap<String, Value>);
@@ -222,19 +247,26 @@ mod tests {
     #[test]
     fn labels_and_staged_transfer_sources_are_policy_driven() {
         let policy = branch_policy();
-        assert_eq!(managed_branch_label("main", &policy).unwrap(), "Main");
-        assert!(managed_branch_label("dev", &policy).is_err());
-        assert!(managed_branch_label("next", &policy).is_err());
         assert_eq!(
-            managed_branch_write_context("main", &policy).unwrap(),
+            managed_branch_label("main", REPOSITORY, &policy).unwrap(),
+            "Main"
+        );
+        assert!(managed_branch_label("dev", REPOSITORY, &policy).is_err());
+        assert!(managed_branch_label("next", REPOSITORY, &policy).is_err());
+        assert_eq!(
+            managed_branch_write_context("main", REPOSITORY, &policy).unwrap(),
             "Main Write Guard"
         );
         assert_eq!(
-            staged_transfer_source("aw-transfer/main/12/1", &policy),
+            staged_transfer_source("aw-transfer/main/12/1", REPOSITORY, &policy),
             Some("main".to_string())
         );
         for invalid in ["aw-transfer/next/12/1", "aw-transfer/dev/12/1", "aw-transfer/main/0/1", "aw-transfer/main/12/1/x"] {
-            assert_eq!(staged_transfer_source(invalid, &policy), None, "{invalid}");
+            assert_eq!(
+                staged_transfer_source(invalid, REPOSITORY, &policy),
+                None,
+                "{invalid}"
+            );
         }
     }
 

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::{branch_role, is_active_branch, is_full_sha, is_repository_name, parse_queue_head};
+use crate::{is_full_sha, is_governed_branch, is_repository_name, parse_queue_head};
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 
@@ -39,12 +39,12 @@ fn require_sha(value: &Value, field: &str) -> Result<String, String> {
     }
 }
 
-fn require_branch(value: &str, field: &str) -> Result<String, String> {
-    if is_active_branch(value) {
+fn require_branch(repository: &str, value: &str, field: &str) -> Result<String, String> {
+    if is_governed_branch(repository, value) {
         Ok(value.to_string())
     } else {
         Err(format!(
-            "Untrusted CI event: {field} is not an active branch."
+            "Untrusted CI event: {field} is not a governed branch of the repository."
         ))
     }
 }
@@ -58,12 +58,12 @@ fn repository_name(value: &Value) -> Result<String, String> {
     }
 }
 
-fn gate_context(contract: &Value, branch: &str) -> Result<String, String> {
-    let role = branch_role(branch).ok_or("Invalid gate contract.")?;
+fn gate_context(contract: &Value, repository: &str, branch: &str) -> Result<String, String> {
     let contexts = object(
         contract
             .get("branch_status_contexts")
-            .and_then(|value| value.get(role))
+            .and_then(|value| value.get(repository))
+            .and_then(|value| value.get(branch))
             .ok_or("Invalid gate contract.")?,
         "branch_status_contexts",
     )?;
@@ -100,7 +100,8 @@ fn event_facts(
             if repository_name(base.get("repo").unwrap_or(&Value::Null))? != repository {
                 return Err("Untrusted CI event: pull request base repository does not match the run repository.".to_string());
             }
-            let branch = require_branch(&optional_text(base, "ref"), "pull_request.base.ref")?;
+            let branch =
+                require_branch(repository, &optional_text(base, "ref"), "pull_request.base.ref")?;
             Ok(serde_json::json!({
                 "event_type": "pull_request",
                 "target_branch": branch,
@@ -125,6 +126,11 @@ fn event_facts(
             let head_ref = optional_text(group, "head_ref");
             let queue = parse_queue_head(&head_ref)
                 .ok_or("Untrusted CI event: merge group head ref is not managed.")?;
+            if !is_governed_branch(repository, queue.target_branch) {
+                return Err(
+                    "Untrusted CI event: merge group target branch is not governed.".to_string(),
+                );
+            }
             if optional_text(group, "base_ref")
                 != format!("{BRANCH_REF_PREFIX}{}", queue.target_branch)
             {
@@ -172,7 +178,8 @@ fn event_facts(
             {
                 return Err("Untrusted CI event: push ref is not the run branch.".to_string());
             }
-            let branch = require_branch(&ref_name[BRANCH_REF_PREFIX.len()..], "push ref")?;
+            let branch =
+                require_branch(repository, &ref_name[BRANCH_REF_PREFIX.len()..], "push ref")?;
             let head_sha = require_sha(payload.get("after").unwrap_or(&Value::Null), "push after")?;
             if head_sha != run_sha {
                 return Err("Untrusted CI event: run commit is not the pushed head.".to_string());
@@ -238,7 +245,7 @@ pub fn normalize_ci_event(
         .expect("event facts are an object")
         .insert(
             "check_context".to_string(),
-            Value::String(gate_context(contract, &branch)?),
+            Value::String(gate_context(contract, repository, &branch)?),
         );
     Ok(event)
 }

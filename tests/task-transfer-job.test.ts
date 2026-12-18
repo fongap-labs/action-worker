@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { runTaskTransferCommand } from "../scripts/task-transfer-job.ts";
 
 const ref = "a".repeat(40);
-const repository = "fongap-labs/test-product";
+const repository = "fongap-labs/action-worker";
 
 function keypair() {
   const keys = generateKeyPairSync("rsa", {

@@ -1,35 +1,59 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import {
+  assertOrdinaryTarget,
+  defaultBranch,
+  repositoryBranches,
+  supportsChannel,
+} from "../scripts/branch-publication-policy.ts";
 
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
+const repository = "fongap-labs/app-source";
+const stableBranch = defaultBranch(repository);
+const betaBranch = repositoryBranches(repository).find((record) =>
+  supportsChannel(repository, record.branch, "beta")
+)!.branch;
 import {
   hasManagedPullHead,
   isGovernedPullDirection,
   isManagedTransferDirection,
   isStagedTransferDirection,
-  legacyNextGovernanceWake,
+  pullAllowsFacts,
   pullRepositoryId,
   resolvePullDiffBaseSha,
 } from "../scripts/resolve-pr-facts.ts";
 
-const repository = "fongap-labs/app-source";
-
 test("PR governance only attests feature branches targeting the stable role", () => {
   const valid = { base: { ref: stableBranch }, head: { ref: "fix/issue" } };
-  assert.equal(isGovernedPullDirection(valid), true);
-  assert.equal(isGovernedPullDirection({ base: { ref: stableBranch }, head: { ref: stableBranch } }), false);
+  assert.equal(isGovernedPullDirection(valid, repository, stableBranch), true);
   assert.equal(
-    isGovernedPullDirection({ base: { ref: "fix/issue" }, head: { ref: stableBranch } }),
+    isGovernedPullDirection(
+      { base: { ref: stableBranch }, head: { ref: stableBranch } },
+      repository,
+      stableBranch
+    ),
     false
   );
   assert.equal(
-    isGovernedPullDirection({ base: { ref: "release" }, head: { ref: "fix/issue" } }),
+    isGovernedPullDirection(
+      { base: { ref: "fix/issue" }, head: { ref: stableBranch } },
+      repository,
+      stableBranch
+    ),
     false
   );
-  assert.equal(isGovernedPullDirection({ base: { ref: stableBranch }, head: {} }), false);
-  assert.equal(isGovernedPullDirection(null), false);
+  assert.equal(
+    isGovernedPullDirection(
+      { base: { ref: "release" }, head: { ref: "fix/issue" } },
+      repository,
+      stableBranch
+    ),
+    false
+  );
+  assert.equal(
+    isGovernedPullDirection({ base: { ref: stableBranch }, head: {} }, repository, stableBranch),
+    false
+  );
+  assert.equal(isGovernedPullDirection(null, repository, stableBranch), false);
 });
 
 test("repository identity is read from PR repository metadata without extra requests", () => {
@@ -73,31 +97,31 @@ test("PR diff base rejects an invalid SHA", () => {
   );
 });
 
-test("legacy bridge notifications wake Next governance only for public same-repo PRs", () => {
+test("beta-capable branches are ordinary targets instead of a legacy wake path", async () => {
   const pull = {
     state: "open",
     base: { ref: betaBranch, repo: { private: false, full_name: repository } },
     head: { ref: "fix/issue", sha: "a".repeat(40), repo: { full_name: repository } },
   };
-  assert.equal(legacyNextGovernanceWake(pull, repository), true);
-  assert.equal(legacyNextGovernanceWake({ ...pull, state: "closed" }, repository), false);
+  assert.equal(isGovernedPullDirection(pull, repository, betaBranch), true);
+  assert.equal(pullAllowsFacts(pull, false), true);
+  assert.equal(pullAllowsFacts({ ...pull, state: "closed" }, false), false);
   assert.equal(
-    legacyNextGovernanceWake({ ...pull, base: { ...pull.base, ref: stableBranch } }, repository),
-    false
-  );
-  assert.equal(
-    legacyNextGovernanceWake(
-      { ...pull, base: { ...pull.base, repo: { ...pull.base.repo, private: true } } },
-      repository
+    isGovernedPullDirection(
+      { ...pull, base: { ...pull.base, ref: stableBranch } },
+      repository,
+      betaBranch
     ),
     false
   );
-  assert.equal(
-    legacyNextGovernanceWake(
-      { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } },
-      repository
-    ),
-    false
+  const reader = (isPrivate: boolean) => async (path: string): Promise<unknown> => {
+    if (path === `repos/${repository}`) return { full_name: repository, private: isPrivate };
+    return { name: betaBranch, commit: { sha: "b".repeat(40) } };
+  };
+  await assert.doesNotReject(assertOrdinaryTarget(reader(false), repository, betaBranch));
+  await assert.rejects(
+    assertOrdinaryTarget(reader(true), repository, betaBranch),
+    /public governed branch/
   );
 });
 
@@ -107,11 +131,29 @@ test("managed transfers never enter ordinary governance", () => {
   for (const target of [stableBranch, betaBranch]) {
     const pull = { head: { ref: betaBranch, repo }, base: { ref: target, repo } };
     assert.equal(hasManagedPullHead(pull), true);
-    assert.equal(isManagedTransferDirection(pull, repository), false);
-    assert.equal(isGovernedPullDirection(pull, target), false);
+    assert.equal(isGovernedPullDirection(pull, repository, target), false);
   }
+  // Distinct governed branches form a managed transfer; the same branch does not.
   assert.equal(
-    isGovernedPullDirection({ head: { ref: "fix/example" }, base: { ref: betaBranch } }, betaBranch),
+    isManagedTransferDirection(
+      { head: { ref: betaBranch, repo }, base: { ref: stableBranch, repo } },
+      repository
+    ),
+    true
+  );
+  assert.equal(
+    isManagedTransferDirection(
+      { head: { ref: stableBranch, repo }, base: { ref: stableBranch, repo } },
+      repository
+    ),
+    false
+  );
+  assert.equal(
+    isGovernedPullDirection(
+      { head: { ref: "fix/example" }, base: { ref: betaBranch } },
+      repository,
+      betaBranch
+    ),
     true
   );
 });
@@ -138,7 +180,7 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
   ]) {
     const candidate = { ...pull, head: { ...pull.head, ref } };
     assert.equal(hasManagedPullHead(candidate), true);
-    assert.equal(isGovernedPullDirection(candidate), false);
+    assert.equal(isGovernedPullDirection(candidate, repository, stableBranch), false);
   }
   assert.equal(
     isStagedTransferDirection({ ...pull, base: { ref: stableBranch, repo } }, repository),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 import { mergeGroupCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import {
@@ -79,7 +79,7 @@ test("merge group gate rejects a mismatched branch or missing PR scope before wr
 test("non-reusable queue gate trusts the live rebuilt group and active signed queue evidence", async () => {
   const repository = "fongap-labs/plugins";
   const controlRepository = "fongap-labs/action-worker";
-  const mainBranch = branchNameForRole("stable");
+  const mainBranch = defaultBranch(repository);
   const prHead = "1".repeat(40);
   const oldBase = "2".repeat(40);
   const base = "3".repeat(40);

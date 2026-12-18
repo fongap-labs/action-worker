@@ -10,9 +10,16 @@ import {
   settingsPayload,
 } from "../scripts/apply-repository-settings.ts";
 import { CliError } from "../scripts/runtime-command.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import {
+  governedBranch,
+  repositoryBranches,
+  supportsChannel,
+} from "../scripts/branch-publication-policy.ts";
 
-const betaBranch = branchNameForRole("beta");
+const policyRepository = "fongap-labs/ai-gateway";
+const betaBranch = repositoryBranches(policyRepository).find((record) =>
+  supportsChannel(policyRepository, record.branch, "beta")
+)!.branch;
 
 test("private GitHub Free repository may not support the native auto-merge toggle", () => {
   assert.equal(settingMatchesPlatform("allow_auto_merge", true, false, true), true);
@@ -104,7 +111,7 @@ test("ambiguous managed rulesets never permit reconciliation", async () => {
 
 test("GitHub rule order alone does not trigger repeated writes or read-back failures", async () => {
   const policy: unknown = JSON.parse(readFileSync("policies/rulesets.json", "utf8"));
-  const desired = rulesetPayloads(policy).find((rule) => rule.name === "Protect Stable Branch")!;
+  const desired = rulesetPayloads(policy, policyRepository).find((rule) => rule.name === "Protect Stable Branch")!;
   const reordered = { ...desired, rules: desired.rules.toReversed() };
   for (const isExisting of [true, false]) {
     const methods: string[] = [];
@@ -167,7 +174,7 @@ test("GitHub rule order alone does not trigger repeated writes or read-back fail
 });
 
 test("superseded legacy branch rulesets are removed only from the configured obsolete list", async () => {
-  const repository = "fongap-labs/example";
+  const repository = policyRepository;
   const desired = {
     name: "Protect Stable Branch",
     target: "branch",
@@ -275,7 +282,10 @@ test("reserved branch reconciliation never closes or removes the open next rules
     { name: "Protect Reserved Branches", ref: "refs/heads/archive" },
   ];
   const desired = managedRepositoryRulesets(policy, repo, repo, true, repositoryPolicy);
-  const next = desired.find((rule) => rule.name === "Protect Beta Branch");
+  const nextBranch = repositoryBranches(repo).find((record) =>
+    supportsChannel(repo, record.branch, "beta")
+  )!.branch;
+  const next = desired.find((rule) => rule.name === governedBranch(repo, nextBranch)!.rulesetName);
   assert.ok(next);
   const state = new Map<number, unknown>(
     desired.map((rule, index) => [index + 1, { ...rule, id: index + 1 }])
@@ -299,7 +309,7 @@ test("reserved branch reconciliation never closes or removes the open next rules
   assert.equal(result.protectionApplied, true);
   assert.equal(methods.includes("DELETE"), false);
   const storedNext = [...state.entries()].find(
-    ([, rule]) => (rule as { name: string }).name === "Protect Beta Branch"
+    ([, rule]) => (rule as { name: string }).name === next.name
   );
   assert.ok(storedNext);
   assert.deepEqual(storedNext[1], { ...next, id: storedNext[0] });
@@ -309,7 +319,7 @@ test("reserved branch reconciliation never closes or removes the open next rules
       managedRepositoryRulesets(
         {
           ...policy,
-          reserved_branch_rulesets: [{ name: "Reserve Next", ref: `refs/heads/${betaBranch}` }],
+          reserved_branch_rulesets: [{ name: "Reserve Next", ref: `refs/heads/${nextBranch}` }],
         },
         repo,
         repo,

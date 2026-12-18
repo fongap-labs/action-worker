@@ -170,10 +170,10 @@ pub mod privacy;
 const HEAD_REF_PREFIX: &str = "refs/heads/gh-readonly-queue/";
 const SHA_LENGTH: usize = 40;
 const MAX_SAFE_PR_NUMBER: u64 = 9_007_199_254_740_991;
-/// Branch roles are read from the runtime policy file so branch configuration
-/// changes never require rebuilding the engine.
-fn runtime_branch_policy() -> Option<&'static crate::policy::BranchNames> {
-    static POLICY: std::sync::OnceLock<Option<crate::policy::BranchNames>> =
+/// Governed branch records are read from the runtime policy file so branch
+/// configuration changes never require rebuilding the engine.
+fn runtime_branch_policy() -> Option<&'static crate::policy::BranchPolicy> {
+    static POLICY: std::sync::OnceLock<Option<crate::policy::BranchPolicy>> =
         std::sync::OnceLock::new();
     POLICY
         .get_or_init(|| {
@@ -189,8 +189,8 @@ fn runtime_branch_policy() -> Option<&'static crate::policy::BranchNames> {
                 let Ok(value) = serde_json::from_str::<Value>(&raw) else {
                     continue;
                 };
-                if let Ok(names) = crate::policy::branch_names(&value) {
-                    return Some(names);
+                if let Ok(policy) = crate::policy::parse_branch_policy(&value) {
+                    return Some(policy);
                 }
             }
             None
@@ -198,14 +198,22 @@ fn runtime_branch_policy() -> Option<&'static crate::policy::BranchNames> {
         .as_ref()
 }
 
-pub fn branch_role(value: &str) -> Option<&'static str> {
-    runtime_branch_policy()?.role_of(value)
+pub fn governed_branch(repository: &str, branch: &str) -> Option<&'static crate::policy::GovernedBranch> {
+    runtime_branch_policy()?.get(repository, branch)
 }
 
-pub fn branch_name_for_role(role: &str) -> Option<String> {
-    runtime_branch_policy()?
-        .for_role(role)
-        .map(str::to_string)
+pub fn is_governed_branch(repository: &str, branch: &str) -> bool {
+    governed_branch(repository, branch).is_some()
+}
+
+pub fn default_branch(repository: &str) -> Option<&'static str> {
+    runtime_branch_policy()?.default_branch(repository)
+}
+
+pub fn governed_branch_names() -> Vec<&'static str> {
+    runtime_branch_policy()
+        .map(|policy| policy.managed_names())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -280,7 +288,7 @@ pub fn is_full_sha(value: &str) -> bool {
 }
 
 pub fn is_active_branch(value: &str) -> bool {
-    branch_role(value).is_some()
+    runtime_branch_policy().is_some_and(|policy| policy.is_governed_name(value))
 }
 
 pub fn is_repository_name(value: &str) -> bool {
@@ -347,18 +355,17 @@ pub fn parse_change_set(raw: &str) -> Vec<ChangeEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::{branch_name_for_role, parse_queue_head};
+    use super::{governed_branch_names, parse_queue_head};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
     #[test]
-    fn accepts_managed_queue_branches() {
-        for target in ["stable", "development", "beta"]
-            .into_iter()
-            .filter_map(branch_name_for_role)
-        {
+    fn accepts_governed_queue_branches() {
+        let names = governed_branch_names();
+        assert!(!names.is_empty());
+        for target in names {
             let head_ref = format!("refs/heads/gh-readonly-queue/{target}/pr-7-{SHA}");
-            let parsed = parse_queue_head(&head_ref).expect("managed branch queue ref");
+            let parsed = parse_queue_head(&head_ref).expect("governed branch queue ref");
             assert_eq!(parsed.target_branch, target);
             assert_eq!(parsed.pr_number, 7);
             assert_eq!(parsed.head_ref, head_ref);

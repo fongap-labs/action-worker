@@ -19,7 +19,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      source_role: ${{ steps.role.outputs.target_role }}
+      source_branch: ${{ steps.role.outputs.TARGET_BRANCH }}
+      source_channels: ${{ steps.role.outputs.TARGET_CHANNELS }}
+      release_channel: ${{ contains(github.event.client_payload.requested_version, '-beta.') && 'beta' || 'stable' }}
+      line_id: ${{ steps.role.outputs.TARGET_LINE_ID }}
+      release_id: ${{ steps.role.outputs.TARGET_RELEASE_ID }}
     steps:
       - name: Checkout central policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,18 +38,29 @@ jobs:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
-      - name: Validate release source role
+      - name: Validate release source line
         id: role
         env:
-          SOURCE_BRANCH: ${{ github.event.client_payload.source_branch || github.event.repository.default_branch }}
+          SOURCE_REPOSITORY: ${{ github.event.client_payload.source_repository }}
+          SOURCE_BRANCH: ${{ github.event.client_payload.source_branch }}
+          REQUESTED_VERSION: ${{ github.event.client_payload.requested_version }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy --role "$SOURCE_BRANCH" "$GITHUB_WORKSPACE/policies"
-          grep -Eq '^TARGET_ROLE=(stable|beta)$' "$GITHUB_OUTPUT" || {
-            echo "::error::Release source must be the stable or beta branch." >&2
+          [ -n "$SOURCE_BRANCH" ] || { echo "::error::Release request must specify source_branch." >&2; exit 65; }
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy \
+            --repository "$SOURCE_REPOSITORY" --branch "$SOURCE_BRANCH" "$GITHUB_WORKSPACE/policies"
+          grep -Eq '^TARGET_BRANCH=' "$GITHUB_OUTPUT" || {
+            echo "::error::Release source must be a governed branch." >&2
             exit 65
           }
+          channel="stable"
+          case "$REQUESTED_VERSION" in *-beta.*) channel="beta" ;; esac
+          channels=",$(sed -n 's/^TARGET_CHANNELS=//p' "$GITHUB_OUTPUT"),"
+          case "$channels" in
+            *",$channel,"*) ;;
+            *) echo "::error::Release source branch does not support the requested channel." >&2; exit 65 ;;
+          esac
 
   release:
     needs: classify
@@ -55,7 +70,7 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Release Governance
-    if: needs.classify.outputs.source_role == 'stable'
+    if: needs.classify.outputs.release_channel == 'stable'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -167,7 +182,7 @@ jobs:
           permission-actions: read
 
       - name: Mint target-only release publication token
-        if: steps.release_target.outputs.source_role == 'stable'
+        if: steps.release_target.outputs.release_channel == 'stable'
         id: release_write_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -193,7 +208,7 @@ jobs:
   beta-release:
     needs: classify
     name: Beta release governance
-    if: needs.classify.outputs.source_role == 'beta' && github.ref_name == github.event.repository.default_branch
+    if: needs.classify.outputs.release_channel == 'beta' && github.ref_name == github.event.repository.default_branch
     environment:
       name: admin-ops
       deployment: false
@@ -299,7 +314,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-target
 
       - name: Mint target-only release publication token
-        if: steps.release_target.outputs.source_role == 'beta'
+        if: steps.release_target.outputs.release_channel == 'beta'
         id: release_write_app
         uses: ./.github/actions/mint-app-token
         with:

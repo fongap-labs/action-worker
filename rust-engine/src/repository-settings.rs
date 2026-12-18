@@ -43,29 +43,101 @@ pub struct RulesetPayload {
     pub bypass_actors: Vec<Value>,
     pub conditions: Value,
     pub rules: Vec<Value>,
-    pub branch_role: Option<String>,
+    /// Governed branch this ruleset protects, or `None` for a standalone ruleset.
+    pub branch: Option<String>,
 }
 
+/// Instantiates one payload per governed branch of `repository` from the
+/// branch record's ruleset assignment and the shared template, then appends
+/// the standalone rulesets that carry their own ref conditions.
 pub fn ruleset_payloads(
     value: &Value,
+    repository: &str,
     branch_policy: &Value,
 ) -> PolicyResult<Vec<RulesetPayload>> {
-    let schema = value.as_object().filter(|object| {
-        object.get("schema_version").and_then(Value::as_i64) == Some(1)
-    });
-    let rulesets = schema
-        .and_then(|object| object.get("rulesets"))
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            PolicyError::new(
-                "ruleset policy must use schema_version 1 with a rulesets array",
-                2,
-            )
-        })?;
-    let names = crate::policy::branch_names(branch_policy)?;
+    let invalid_schema = || {
+        PolicyError::new(
+            "ruleset policy must use schema_version 2 with branch_ruleset_templates",
+            2,
+        )
+    };
+    let schema = value
+        .as_object()
+        .filter(|object| object.get("schema_version").and_then(Value::as_i64) == Some(2))
+        .ok_or_else(invalid_schema)?;
+    let templates = schema
+        .get("branch_ruleset_templates")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid_schema)?;
+    let policy = crate::policy::parse_branch_policy(branch_policy)?;
     let mut seen = std::collections::BTreeSet::new();
     let mut result = Vec::new();
-    for item in rulesets {
+    for record in policy.repository_branches(repository) {
+        if !seen.insert(record.ruleset_name.clone()) {
+            return Err(PolicyError::new(
+                format!(
+                    "ruleset policy contains duplicate name: {}",
+                    record.ruleset_name
+                ),
+                2,
+            ));
+        }
+        let template = templates
+            .get(&record.ruleset_template)
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                PolicyError::new(
+                    format!(
+                        "ruleset policy contains an unknown template: {}",
+                        record.ruleset_template
+                    ),
+                    2,
+                )
+            })?;
+        let text = |key: &str| template.get(key).and_then(Value::as_str).unwrap_or("");
+        let target = text("target");
+        let enforcement = text("enforcement");
+        let bypass = template.get("bypass_actors").and_then(Value::as_array);
+        let conditions = template.get("conditions").filter(|value| value.is_object());
+        let rules = template.get("rules").and_then(Value::as_array);
+        if target.is_empty()
+            || enforcement.is_empty()
+            || bypass.is_none()
+            || conditions.is_none()
+            || rules.is_none()
+        {
+            return Err(PolicyError::new(
+                "ruleset policy contains an invalid ruleset",
+                2,
+            ));
+        }
+        let mut conditions = conditions.unwrap_or(&Value::Null).clone();
+        if let Some(object) = conditions.as_object_mut() {
+            object.insert(
+                "ref_name".to_string(),
+                serde_json::json!({
+                    "exclude": [],
+                    "include": [format!("refs/heads/{}", record.branch)]
+                }),
+            );
+        }
+        result.push(RulesetPayload {
+            name: record.ruleset_name.clone(),
+            target: target.to_string(),
+            enforcement: enforcement.to_string(),
+            bypass_actors: bypass.cloned().unwrap_or_default(),
+            conditions,
+            rules: rules.cloned().unwrap_or_default(),
+            branch: Some(record.branch.clone()),
+        });
+    }
+    let standalones: &[Value] = match schema.get("rulesets") {
+        Some(value) => value.as_array().map(Vec::as_slice).ok_or_else(|| {
+            PolicyError::new("ruleset policy contains an invalid ruleset", 2)
+        })?,
+        None => &[],
+    };
+    for item in standalones {
         let object = item.as_object().ok_or_else(|| {
             PolicyError::new("ruleset policy contains an invalid ruleset", 2)
         })?;
@@ -88,54 +160,26 @@ pub fn ruleset_payloads(
                 2,
             ));
         }
+        if object.contains_key("branch_role") {
+            return Err(PolicyError::new(
+                "ruleset policy must assign branches through governed branches",
+                2,
+            ));
+        }
         if !seen.insert(name.to_string()) {
             return Err(PolicyError::new(
                 format!("ruleset policy contains duplicate name: {name}"),
                 2,
             ));
         }
-        let role = object.get("branch_role").and_then(Value::as_str);
-        if object.get("branch_role").is_some() && role.is_none() {
-            return Err(PolicyError::new(
-                "ruleset policy contains an unknown branch role",
-                2,
-            ));
-        }
-        if let Some(role) = role {
-            if names.for_role(role).is_none() {
-                return Err(PolicyError::new(
-                    "ruleset policy contains an unknown branch role",
-                    2,
-                ));
-            }
-        }
-        let conditions = match role {
-            Some(role) => {
-                let mut conditions = conditions.unwrap_or(&Value::Null).clone();
-                if let Some(object) = conditions.as_object_mut() {
-                    object.insert(
-                        "ref_name".to_string(),
-                        serde_json::json!({
-                            "exclude": [],
-                            "include": [format!(
-                                "refs/heads/{}",
-                                names.for_role(role).unwrap_or("")
-                            )]
-                        }),
-                    );
-                }
-                conditions
-            }
-            None => conditions.unwrap_or(&Value::Null).clone(),
-        };
         result.push(RulesetPayload {
             name: name.to_string(),
             target: target.to_string(),
             enforcement: enforcement.to_string(),
-            bypass_actors: bypass.unwrap_or(&Vec::new()).clone(),
-            conditions,
-            rules: rules.unwrap_or(&Vec::new()).clone(),
-            branch_role: role.map(str::to_string),
+            bypass_actors: bypass.cloned().unwrap_or_default(),
+            conditions: conditions.unwrap_or(&Value::Null).clone(),
+            rules: rules.cloned().unwrap_or_default(),
+            branch: None,
         });
     }
     Ok(result)
@@ -143,22 +187,24 @@ pub fn ruleset_payloads(
 
 pub fn with_branch_merge_gate(
     template: &RulesetPayload,
+    repository: &str,
     branch: &str,
     integration_id: Option<i64>,
     contract: &crate::ci_evidence::GateContract,
     branch_policy: &Value,
 ) -> PolicyResult<RulesetPayload> {
-    let names = crate::policy::branch_names(branch_policy)?;
-    let role = names.role_of(branch).ok_or_else(|| {
-        PolicyError::new("Invalid gate target branch.", 65)
-    })?;
+    if crate::policy::parse_branch_policy(branch_policy)?
+        .get(repository, branch)
+        .is_none()
+    {
+        return Err(PolicyError::new("Invalid gate target branch.", 65));
+    }
     let context = contract
-        .contexts
-        .get(role)
-        .and_then(|contexts| contexts.get("merge_validation"))
-        .cloned()
+        .context(repository, branch, "merge_validation")
+        .map(str::to_string)
         .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
     let mut updated = template.clone();
+    updated.branch = Some(branch.to_string());
     let mut rules = Vec::new();
     for rule in &template.rules {
         if !rule.is_object() || rule.get("type").and_then(Value::as_str) != Some("required_status_checks") {
@@ -200,18 +246,27 @@ pub fn rulesets_for_repository(
             2,
         ));
     }
+    let policy = crate::policy::parse_branch_policy(branch_policy)?;
     let mut result = Vec::new();
     for ruleset in rulesets {
-        match &ruleset.branch_role {
-            Some(role) => {
-                let is_control_gate = repository == control_repository;
+        match &ruleset.branch {
+            Some(branch) => {
+                let record = policy.get(repository, branch).ok_or_else(|| {
+                    PolicyError::new("Invalid gate target branch.", 65)
+                })?;
+                // The control merge app only owns the control repository's
+                // default branch; every other governed branch keeps the
+                // template's integration id.
+                let is_control_gate = repository == control_repository && record.is_default();
                 result.push(with_branch_merge_gate(
                     ruleset,
-                    &crate::policy::branch_names(branch_policy)?
-                        .for_role(role)
-                        .unwrap_or("")
-                        .to_string(),
-                    if is_control_gate { Some(15368) } else { None },
+                    repository,
+                    branch,
+                    if is_control_gate {
+                        Some(CONTROL_MERGE_APP_ID)
+                    } else {
+                        None
+                    },
                     contract,
                     branch_policy,
                 )?);
@@ -298,16 +353,19 @@ pub fn managed_repository_rulesets(
     is_private: bool,
     queue_supported: bool,
 ) -> PolicyResult<Vec<RulesetPayload>> {
-    let mut rulesets = ruleset_payloads(policy, branch_policy)?;
+    let mut rulesets = ruleset_payloads(policy, repository, branch_policy)?;
     let reserved = policy
         .get("reserved_branch_rulesets")
         .and_then(Value::as_array)
         .ok_or_else(|| PolicyError::new("Invalid branch policy.", 65))?;
-    let names = crate::policy::branch_names(branch_policy)?;
+    let parsed = crate::policy::parse_branch_policy(branch_policy)?;
     let mut existing_names: std::collections::BTreeSet<String> =
         rulesets.iter().map(|rule| rule.name.clone()).collect();
-    let mut refs: std::collections::BTreeSet<String> =
-        names.all().into_iter().map(|branch| format!("refs/heads/{branch}")).collect();
+    let mut refs: std::collections::BTreeSet<String> = parsed
+        .repository_branches(repository)
+        .iter()
+        .map(|record| format!("refs/heads/{}", record.branch))
+        .collect();
     for reserved in reserved {
         let name = reserved.get("name").and_then(Value::as_str).unwrap_or("");
         let reference = reserved.get("ref").and_then(Value::as_str).unwrap_or("");
@@ -340,20 +398,19 @@ pub fn managed_repository_rulesets(
                 .iter()
                 .map(|kind| serde_json::json!({"type": kind}))
                 .collect(),
-            branch_role: None,
+            branch: None,
         };
         rulesets.push(rule);
     }
-    let branch_queue = |role: Option<&str>| -> PolicyResult<Option<Value>> {
+    let branch_queue = |branch: Option<&str>| -> PolicyResult<Option<Value>> {
         if repository == control_repository {
             return Ok(None);
         }
-        match role {
-            Some(role) => {
-                let branch = names.for_role(role).unwrap_or("");
+        match branch {
+            Some(branch) if parsed.get(repository, branch).is_some() => {
                 merge_queue_rule(policy, repository, branch, grants, is_private, queue_supported)
             }
-            None => Ok(None),
+            _ => Ok(None),
         }
     };
     let mut scoped = rulesets_for_repository(
@@ -364,7 +421,7 @@ pub fn managed_repository_rulesets(
         branch_policy,
     )?;
     for rule in &mut scoped {
-        if let Some(queued) = branch_queue(rule.branch_role.as_deref())? {
+        if let Some(queued) = branch_queue(rule.branch.as_deref())? {
             rule.rules.push(queued);
             relax_strict_checks_for_queue(&mut rule.rules);
         }
@@ -393,14 +450,15 @@ pub const CONTROL_MERGE_APP_ID: i64 = 15_368;
 /// The central ruleset, not an environment flag or a dispatch payload, controls activation.
 pub fn protected_merge_ruleset(
     value: &Value,
+    repository: &str,
     branch: &str,
     is_controller: bool,
     queue: Option<&Value>,
     contract: &crate::ci_evidence::GateContract,
     branch_policy: &Value,
 ) -> PolicyResult<bool> {
-    let names = crate::policy::branch_names(branch_policy)?;
-    let Some(role) = names.role_of(branch) else {
+    let policy = crate::policy::parse_branch_policy(branch_policy)?;
+    let Some(record) = policy.get(repository, branch) else {
         return Ok(false);
     };
     let conditions = value.get("conditions").unwrap_or(&Value::Null);
@@ -453,12 +511,10 @@ pub fn protected_merge_ruleset(
     let pr = parameters("pull_request").unwrap_or(&Value::Null);
     let checks = parameters("required_status_checks").unwrap_or(&Value::Null);
     let context = contract
-        .contexts
-        .get(role)
-        .and_then(|contexts| contexts.get("merge_validation"))
-        .cloned()
-        .unwrap_or_default();
-    let integration_id = if role == "stable" && is_controller {
+        .context(repository, branch, "merge_validation")
+        .unwrap_or_default()
+        .to_string();
+    let integration_id = if record.is_default() && is_controller {
         CONTROL_MERGE_APP_ID
     } else {
         MERGE_APP_ID
@@ -481,25 +537,17 @@ pub fn protected_merge_ruleset(
             }))
 }
 
-pub fn branch_ruleset_name(role: &str, branch_policy: &Value) -> PolicyResult<String> {
-    let name = branch_policy
-        .get("rulesets")
-        .and_then(Value::as_array)
-        .and_then(|rulesets| {
-            rulesets.iter().find(|item| {
-                item.get("branch_role").and_then(Value::as_str) == Some(role)
-            })
-        })
-        .and_then(|rule| rule.get("name"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if name.is_empty() {
-        return Err(PolicyError::new(
-            format!("Missing {role} branch ruleset policy."),
-            65,
-        ));
-    }
-    Ok(name.to_string())
+/// The ruleset name a governed branch declares in its repository record.
+pub fn branch_ruleset_name(
+    repository: &str,
+    branch: &str,
+    branch_policy: &Value,
+) -> PolicyResult<String> {
+    let policy = crate::policy::parse_branch_policy(branch_policy)?;
+    let record = policy.get(repository, branch).ok_or_else(|| {
+        PolicyError::new(format!("Missing {branch} branch ruleset policy."), 65)
+    })?;
+    Ok(record.ruleset_name.clone())
 }
 
 pub fn require_live_protection(
@@ -532,13 +580,20 @@ pub fn require_live_protection(
     let rulesets = listing.as_array().ok_or_else(|| {
         PolicyError::new("GitHub API returned an invalid response.", 65)
     })?;
-    let names = crate::policy::branch_names(branch_policy)?;
-    for role in names.roles() {
-        let branch = names.for_role(role).unwrap_or("").to_string();
-        let name = branch_ruleset_name(role, branch_policy)?;
+    let policy = crate::policy::parse_branch_policy(branch_policy)?;
+    let governed = policy.repository_branches(repository);
+    if governed.is_empty() {
+        return Err(PolicyError::new(
+            "Required live branch protection is missing.",
+            75,
+        ));
+    }
+    for record in governed {
+        let branch = record.branch.as_str();
+        let name = record.ruleset_name.as_str();
         let candidates: Vec<&Value> = rulesets
             .iter()
-            .filter(|rule| rule.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            .filter(|rule| rule.get("name").and_then(Value::as_str) == Some(name))
             .collect();
         let id = candidates
             .first()
@@ -556,14 +611,15 @@ pub fn require_live_protection(
                 id.unwrap_or(0)
             ))
             .map_err(|error| PolicyError::new(error.message, 75))?;
-        let queue = if role == "stable" {
+        let queue = if record.is_default() {
             stable_queue
         } else {
             managed_queue
         };
         if !protected_merge_ruleset(
             &detail,
-            &branch,
+            repository,
+            branch,
             repository == control_repository,
             queue,
             contract,
@@ -611,64 +667,185 @@ mod tests {
         ));
     }
 
+    fn v2_policy() -> Value {
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/action-worker": {
+                    "release_key": "action-worker",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {
+                            "line_id": "main",
+                            "release_id": "",
+                            "channels": ["stable"],
+                            "ruleset": {"name": "Protect Stable Branch", "template": "protected-branch"}
+                        },
+                        "next": {
+                            "line_id": "next",
+                            "release_id": "",
+                            "channels": ["beta"],
+                            "ruleset": {"name": "Protect Beta Branch", "template": "protected-branch"}
+                        }
+                    }
+                },
+                "fongap-labs/delta": {
+                    "release_key": "delta",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {
+                            "line_id": "main",
+                            "release_id": "delta",
+                            "channels": ["stable", "beta"],
+                            "ruleset": {"name": "Protect main Branch", "template": "protected-branch"}
+                        },
+                        "custom": {
+                            "line_id": "custom",
+                            "release_id": "delta-custom",
+                            "channels": ["stable", "beta"],
+                            "ruleset": {"name": "Protect custom Branch", "template": "protected-branch"}
+                        }
+                    }
+                },
+                "fongap-labs/example": {
+                    "release_key": "example",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {
+                            "line_id": "main",
+                            "release_id": "",
+                            "channels": ["stable"],
+                            "ruleset": {"name": "Protect Stable Branch", "template": "protected-branch"}
+                        },
+                        "next": {
+                            "line_id": "next",
+                            "release_id": "",
+                            "channels": ["beta"],
+                            "ruleset": {"name": "Protect Development Branch", "template": "protected-branch"}
+                        }
+                    }
+                }
+            },
+            "branch_ruleset_templates": {
+                "protected-branch": {
+                    "target": "branch",
+                    "enforcement": "active",
+                    "bypass_actors": [],
+                    "conditions": {},
+                    "rules": [{
+                        "type": "required_status_checks",
+                        "parameters": {"required_status_checks": [{"context": "old", "integration_id": 123}]}
+                    }]
+                }
+            },
+            "rulesets": [],
+            "reserved_branch_rulesets": [],
+            "merge_queue": {
+                "public_parameters": {"max_entries_to_build": 3, "max_entries_to_merge": 5},
+                "repository_overrides": {},
+                "parameters": {
+                    "check_response_timeout_minutes": 30,
+                    "grouping_strategy": "ALLGREEN",
+                    "max_entries_to_build": 1,
+                    "max_entries_to_merge": 1,
+                    "merge_method": "SQUASH",
+                    "min_entries_to_merge": 1,
+                    "min_entries_to_merge_wait_minutes": 0
+                }
+            }
+        })
+    }
+
+    fn gate_contract() -> crate::ci_evidence::GateContract {
+        let mut contract = crate::ci_evidence::GateContract::default();
+        for (repository, branch, context) in [
+            ("fongap-labs/action-worker", "main", "validate-merge"),
+            ("fongap-labs/action-worker", "next", "validate-merge-next"),
+            ("fongap-labs/delta", "main", "validate-merge-delta"),
+            ("fongap-labs/delta", "custom", "validate-merge-delta-custom"),
+            ("fongap-labs/example", "main", "validate-merge"),
+            ("fongap-labs/example", "next", "validate-merge-dev"),
+        ] {
+            contract
+                .contexts
+                .entry(repository.to_string())
+                .or_default()
+                .insert(
+                    branch.to_string(),
+                    [("merge_validation".to_string(), context.to_string())]
+                        .into_iter()
+                        .collect(),
+                );
+        }
+        contract
+    }
+
     #[test]
-    fn ruleset_payloads_scope_managed_roles_and_reject_duplicates() {
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
-        let ruleset = json!({
-            "name": "Protect",
-            "target": "branch",
-            "enforcement": "active",
-            "bypass_actors": [],
-            "conditions": {},
-            "rules": [],
-            "branch_role": "stable"
-        });
-        let payloads =
-            ruleset_payloads(&json!({"schema_version": 1, "rulesets": [ruleset]}), &policy).unwrap();
-        assert_eq!(payloads[0].branch_role.as_deref(), Some("stable"));
+    fn ruleset_payloads_instantiate_governed_branches_and_reject_duplicates() {
+        let policy = v2_policy();
+        let payloads = ruleset_payloads(&policy, "fongap-labs/delta", &policy).unwrap();
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0].name, "Protect main Branch");
+        assert_eq!(payloads[0].branch.as_deref(), Some("main"));
         assert_eq!(
             payloads[0].conditions["ref_name"]["include"],
             json!(["refs/heads/main"])
         );
-        for invalid in [
-            json!({"schema_version": 1, "rulesets": [ruleset, ruleset]}),
-            json!({"schema_version": 1, "rulesets": [{ "name": "x", "target": "branch", "enforcement": "active", "bypass_actors": [], "conditions": {}, "rules": [], "branch_role": "unknown" }]}),
-            json!({"schema_version": 1, "rulesets": [{ "name": "x" }]}),
-            json!({"schema_version": 2, "rulesets": []}),
-        ] {
-            assert!(ruleset_payloads(&invalid, &policy).is_err(), "{invalid}");
-        }
-    }
+        assert_eq!(payloads[1].name, "Protect custom Branch");
+        assert_eq!(payloads[1].branch.as_deref(), Some("custom"));
+        assert_eq!(
+            payloads[1].conditions["ref_name"]["include"],
+            json!(["refs/heads/custom"])
+        );
+        assert_eq!(
+            branch_ruleset_name("fongap-labs/delta", "custom", &policy).unwrap(),
+            "Protect custom Branch"
+        );
+        assert!(branch_ruleset_name("fongap-labs/delta", "feature", &policy).is_err());
 
-    fn gate_contract() -> crate::ci_evidence::GateContract {
-        let mut contexts = std::collections::BTreeMap::new();
-        for role in ["stable", "development", "beta"] {
-            contexts.insert(
-                role.to_string(),
-                [
-                    (
-                        "merge_validation".to_string(),
-                        match role {
-                            "stable" => "validate-merge",
-                            "development" => "validate-merge-dev",
-                            _ => "validate-merge-next",
-                        }
-                        .to_string(),
-                    ),
-                ]
-                .into_iter()
-                .collect(),
-            );
-        }
-        crate::ci_evidence::GateContract {
-            contexts,
-            trusted_workflows: std::collections::BTreeMap::new(),
-        }
+        let mut standalone = policy.clone();
+        standalone["rulesets"] = json!([{
+            "name": "Protect Legacy Branches",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/heads/legacy/**"], "exclude": []}},
+            "rules": []
+        }]);
+        let payloads = ruleset_payloads(&standalone, "fongap-labs/delta", &standalone).unwrap();
+        assert_eq!(payloads.len(), 3);
+        assert_eq!(payloads[2].name, "Protect Legacy Branches");
+        assert_eq!(payloads[2].branch, None);
+
+        let mut duplicate = policy.clone();
+        duplicate["repositories"]["fongap-labs/delta"]["governed_branches"]["custom"]["ruleset"]["name"] =
+            json!("Protect main Branch");
+        assert!(ruleset_payloads(&duplicate, "fongap-labs/delta", &duplicate).is_err());
+
+        let mut unknown_template = policy.clone();
+        unknown_template["repositories"]["fongap-labs/delta"]["governed_branches"]["custom"]["ruleset"]["template"] =
+            json!("missing");
+        assert!(ruleset_payloads(&unknown_template, "fongap-labs/delta", &unknown_template).is_err());
+
+        let mut invalid_template = policy.clone();
+        invalid_template["branch_ruleset_templates"]["protected-branch"] = json!({"target": "branch"});
+        assert!(ruleset_payloads(&invalid_template, "fongap-labs/delta", &invalid_template).is_err());
+
+        let mut stale_role = policy.clone();
+        stale_role["rulesets"] = json!([{
+            "name": "Protect", "target": "branch", "enforcement": "active",
+            "bypass_actors": [], "conditions": {}, "rules": [], "branch_role": "stable"
+        }]);
+        assert!(ruleset_payloads(&stale_role, "fongap-labs/delta", &stale_role).is_err());
+
+        let mut old_schema = policy.clone();
+        old_schema["schema_version"] = json!(1);
+        assert!(ruleset_payloads(&old_schema, "fongap-labs/delta", &old_schema).is_err());
     }
 
     #[test]
     fn repository_rulesets_bind_the_merge_gate_and_control_app() {
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let policy = v2_policy();
         let payload = RulesetPayload {
             name: "P".to_string(),
             target: "branch".to_string(),
@@ -679,7 +856,7 @@ mod tests {
                 "type": "required_status_checks",
                 "parameters": {"required_status_checks": [{"context": "old", "integration_id": 123}]}
             })],
-            branch_role: Some("stable".to_string()),
+            branch: Some("main".to_string()),
         };
         let control = rulesets_for_repository(
             std::slice::from_ref(&payload),
@@ -691,6 +868,7 @@ mod tests {
         .unwrap();
         assert_eq!(control[0].rules[0]["parameters"]["required_status_checks"][0]["context"], "validate-merge");
         assert_eq!(control[0].rules[0]["parameters"]["required_status_checks"][0]["integration_id"], 15368);
+        assert_eq!(control[0].branch.as_deref(), Some("main"));
         let downstream = rulesets_for_repository(
             std::slice::from_ref(&payload),
             "fongap-labs/delta",
@@ -699,17 +877,24 @@ mod tests {
             &policy,
         )
         .unwrap();
+        assert_eq!(downstream[0].rules[0]["parameters"]["required_status_checks"][0]["context"], "validate-merge-delta");
         assert_eq!(downstream[0].rules[0]["parameters"]["required_status_checks"][0]["integration_id"], 123);
-        let mut invalid = payload;
+        let mut invalid = payload.clone();
         invalid.rules = vec![json!({"type": "required_status_checks"})];
-        assert!(rulesets_for_repository(&[invalid], "a/b", "a/b", &gate_contract(), &policy).is_err());
-        assert!(rulesets_for_repository(&[], "a/b", "invalid", &gate_contract(), &policy).is_err());
+        assert!(rulesets_for_repository(&[invalid], "fongap-labs/delta", "fongap-labs/action-worker", &gate_contract(), &policy).is_err());
+        assert!(rulesets_for_repository(&[], "fongap-labs/delta", "invalid", &gate_contract(), &policy).is_err());
+        let ungoverned = RulesetPayload {
+            branch: Some("feature".to_string()),
+            ..payload
+        };
+        assert!(rulesets_for_repository(&[ungoverned], "fongap-labs/delta", "fongap-labs/action-worker", &gate_contract(), &policy).is_err());
     }
 
     #[test]
     fn protected_merge_ruleset_requires_the_reviewed_boundary() {
-        let policy = json!({"branch_roles": {"stable": "main", "development": "dev", "beta": "next"}});
+        let policy = v2_policy();
         let contract = gate_contract();
+        let repository = "fongap-labs/action-worker";
         let ruleset = json!({
             "target": "branch",
             "enforcement": "active",
@@ -726,17 +911,17 @@ mod tests {
                 }}
             ]
         });
-        assert!(protected_merge_ruleset(&ruleset, "main", true, None, &contract, &policy).unwrap());
-        assert!(!protected_merge_ruleset(&ruleset, "main", false, None, &contract, &policy).unwrap());
+        assert!(protected_merge_ruleset(&ruleset, repository, "main", true, None, &contract, &policy).unwrap());
+        assert!(!protected_merge_ruleset(&ruleset, repository, "main", false, None, &contract, &policy).unwrap());
         let mut with_update = ruleset.clone();
         with_update["rules"].as_array_mut().unwrap().push(json!({"type": "update"}));
-        assert!(!protected_merge_ruleset(&with_update, "main", true, None, &contract, &policy).unwrap());
+        assert!(!protected_merge_ruleset(&with_update, repository, "main", true, None, &contract, &policy).unwrap());
         let queue = json!({"type": "merge_queue", "parameters": {}});
-        assert!(!protected_merge_ruleset(&ruleset, "main", true, Some(&queue), &contract, &policy).unwrap());
+        assert!(!protected_merge_ruleset(&ruleset, repository, "main", true, Some(&queue), &contract, &policy).unwrap());
         let mut queued_ruleset = ruleset.clone();
         queued_ruleset["rules"].as_array_mut().unwrap().push(queue.clone());
         queued_ruleset["rules"][4]["parameters"]["strict_required_status_checks_policy"] = json!(false);
-        assert!(protected_merge_ruleset(&queued_ruleset, "main", true, Some(&queue), &contract, &policy).unwrap());
+        assert!(protected_merge_ruleset(&queued_ruleset, repository, "main", true, Some(&queue), &contract, &policy).unwrap());
         let unmanaged = json!({
             "target": "branch",
             "enforcement": "active",
@@ -753,23 +938,32 @@ mod tests {
                 }}
             ]
         });
-        assert!(!protected_merge_ruleset(&unmanaged, "feature", false, None, &contract, &policy).unwrap());
+        assert!(!protected_merge_ruleset(&unmanaged, repository, "feature", false, None, &contract, &policy).unwrap());
         let mut extended = policy.clone();
-        extended["branch_roles"]["canary"] = json!("canary");
+        extended["repositories"]["fongap-labs/action-worker"]["governed_branches"]["canary"] = json!({
+            "line_id": "canary",
+            "release_id": "",
+            "channels": ["stable"],
+            "ruleset": {"name": "Protect Canary Branch", "template": "protected-branch"}
+        });
         let mut extended_contract = contract.clone();
-        extended_contract.contexts.insert(
-            "canary".to_string(),
-            [("merge_validation".to_string(), "validate-merge-canary".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        extended_contract
+            .contexts
+            .entry(repository.to_string())
+            .or_default()
+            .insert(
+                "canary".to_string(),
+                [("merge_validation".to_string(), "validate-merge-canary".to_string())]
+                    .into_iter()
+                    .collect(),
+            );
         let mut canary = unmanaged;
         canary["conditions"]["ref_name"]["include"] = json!(["refs/heads/canary"]);
         canary["rules"][4]["parameters"]["required_status_checks"][0] = json!({
             "context": "validate-merge-canary",
             "integration_id": 5609149
         });
-        assert!(protected_merge_ruleset(&canary, "canary", false, None, &extended_contract, &extended).unwrap());
+        assert!(protected_merge_ruleset(&canary, repository, "canary", false, None, &extended_contract, &extended).unwrap());
     }
 
     #[test]
@@ -787,13 +981,7 @@ mod tests {
                 }
             }
         }
-        let policy = json!({
-            "branch_roles": {"stable": "main", "development": "dev", "beta": "next"},
-            "rulesets": [
-                {"name": "Protect Stable Branch", "branch_role": "stable"},
-                {"name": "Protect Development Branch", "branch_role": "development"}
-            ]
-        });
+        let policy = v2_policy();
         let queue = json!({"type": "merge_queue", "parameters": {}});
         assert!(require_live_protection(
             &Reader,
@@ -809,6 +997,17 @@ mod tests {
         assert!(require_live_protection(
             &Reader,
             "fongap-labs/example",
+            "fongap-labs/action-worker",
+            false,
+            None,
+            None,
+            &gate_contract(),
+            &policy
+        )
+        .is_err());
+        assert!(require_live_protection(
+            &Reader,
+            "fongap-labs/unknown",
             "fongap-labs/action-worker",
             false,
             None,
@@ -839,27 +1038,17 @@ mod tests {
         assert!(merge_queue_rule(&overrides, "example/project", "main", &grants, true, true).is_err());
     }
 
+    fn has_rule(ruleset: &RulesetPayload, kind: &str) -> bool {
+        ruleset
+            .rules
+            .iter()
+            .any(|rule| rule.get("type").and_then(Value::as_str) == Some(kind))
+    }
+
     #[test]
     fn managed_rulesets_apply_reserved_branches_and_queue() {
-        let branch_policy = json!({
-            "branch_roles": {"stable": "main", "beta": "next"}
-        });
-        let stable = json!({
-            "name": "Main",
-            "target": "branch",
-            "enforcement": "active",
-            "bypass_actors": [],
-            "conditions": {},
-            "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "x", "integration_id": 1}]}}],
-            "branch_role": "stable"
-        });
-        let policy = json!({
-            "schema_version": 1,
-            "branch_roles": {"stable": "main", "beta": "next"},
-            "rulesets": [stable],
-            "reserved_branch_rulesets": []
-        });
-        let managed = |value: &serde_json::Value| {
+        let branch_policy = v2_policy();
+        let managed = |value: &Value| {
             managed_repository_rulesets(
                 value,
                 "fongap-labs/delta",
@@ -867,16 +1056,50 @@ mod tests {
                 &json!({"fongap-labs/delta": ["merge-queue"]}),
                 &gate_contract(),
                 &branch_policy,
-                true,
+                false,
                 true,
             )
         };
-        assert_eq!(managed(&policy).unwrap().len(), 1);
-        let mut reserved = policy;
+        let rulesets = managed(&branch_policy).unwrap();
+        assert_eq!(rulesets.len(), 2);
+        assert_eq!(rulesets[0].name, "Protect main Branch");
+        assert_eq!(rulesets[1].name, "Protect custom Branch");
+        assert!(rulesets.iter().all(|ruleset| has_rule(ruleset, "merge_queue")));
+
+        let mut reserved = branch_policy.clone();
         reserved["reserved_branch_rulesets"] = json!([{"name": "Legacy", "ref": "refs/heads/legacy"}]);
-        assert_eq!(managed(&reserved).unwrap().len(), 2);
-        reserved["reserved_branch_rulesets"] = json!([{"name": "Main", "ref": "refs/heads/other"}]);
+        let rulesets = managed(&reserved).unwrap();
+        assert_eq!(rulesets.len(), 3);
+        assert_eq!(rulesets[2].name, "Legacy");
+        assert_eq!(rulesets[2].branch, None);
+        reserved["reserved_branch_rulesets"] = json!([{"name": "Protect main Branch", "ref": "refs/heads/other"}]);
         assert!(managed(&reserved).is_err());
+
+        let no_capability = managed_repository_rulesets(
+            &branch_policy,
+            "fongap-labs/delta",
+            "fongap-labs/action-worker",
+            &json!({"fongap-labs/delta": ["pr"]}),
+            &gate_contract(),
+            &branch_policy,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(no_capability.iter().all(|ruleset| !has_rule(ruleset, "merge_queue")));
+
+        let control = managed_repository_rulesets(
+            &branch_policy,
+            "fongap-labs/action-worker",
+            "fongap-labs/action-worker",
+            &json!({"fongap-labs/action-worker": ["merge-queue"]}),
+            &gate_contract(),
+            &branch_policy,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(control.iter().all(|ruleset| !has_rule(ruleset, "merge_queue")));
     }
 
     #[test]

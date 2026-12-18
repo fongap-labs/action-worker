@@ -9,7 +9,7 @@ import {
   requiredGateContexts,
   workflowTrustRoles,
 } from "../scripts/governance-gate-contract.ts";
-import { branchNameForRole, branchRoles } from "../scripts/branch-publication-policy.ts";
+import { governedBranches } from "../scripts/branch-publication-policy.ts";
 
 function fixture(): Record<string, unknown> {
   return JSON.parse(
@@ -17,14 +17,17 @@ function fixture(): Record<string, unknown> {
   ) as Record<string, unknown>;
 }
 
+const control = "fongap-labs/action-worker";
+
 test("gate identities and trusted publishers are declared in one versioned policy", () => {
   const contract = loadGateContract();
-  assert.equal(contract.schema_version, 1);
-  assert.deepEqual(
-    requiredGateContexts(contract),
-    gateRoles.map((role) => contract.branch_status_contexts.stable![role])
-  );
-  assert.equal(new Set(requiredGateContexts(contract)).size, gateRoles.length);
+  assert.equal(contract.schema_version, 2);
+  assert.deepEqual(requiredGateContexts(contract, control, "main"), [
+    "PR Governance",
+    "CI Evidence",
+    "validate-merge",
+  ]);
+  assert.equal(new Set(requiredGateContexts(contract, control, "main")).size, gateRoles.length);
   for (const role of workflowTrustRoles) {
     assert.ok(contract.trusted_workflows[role].length > 0);
     assert.ok(
@@ -33,21 +36,25 @@ test("gate identities and trusted publishers are declared in one versioned polic
   }
 });
 
-test("gate policy fails closed on missing roles and duplicate contexts", () => {
+test("gate policy fails closed on missing branches and duplicate contexts", () => {
   const absent = fixture();
   delete (
-    (absent.branch_status_contexts as Record<string, Record<string, unknown>>).stable ?? {}
+    (absent.branch_status_contexts as Record<string, Record<string, Record<string, unknown>>>)[
+      control
+    ]!.main ?? {}
   ).ci_evidence;
   assert.throws(() => parseGateContract(absent), /missing or unsupported keys/);
 
   const duplicate = fixture();
-  const contexts = (duplicate.branch_status_contexts as Record<string, Record<string, string>>)
-    .stable!;
+  const contexts = (
+    duplicate.branch_status_contexts as Record<string, Record<string, Record<string, string>>>
+  )[control]!.main!;
   contexts.merge_validation = contexts.pr_governance!;
   assert.throws(() => parseGateContract(duplicate), /must be unique/);
 
   const unknown = fixture();
-  (unknown.branch_status_contexts as Record<string, unknown>).unknown = {};
+  ((unknown.branch_status_contexts as Record<string, Record<string, unknown>>)[control]!)
+    .unknown = {};
   assert.throws(() => parseGateContract(unknown), /missing or unsupported keys/);
 });
 
@@ -67,20 +74,44 @@ test("untrusted publisher paths and empty workflow trust sets are rejected", () 
   assert.throws(() => parseGateContract(duplicate), /untrusted or duplicate/);
 });
 
-test("gate contract accepts declared roles dynamically and rejects undeclared ones", () => {
-  const policy = { branch_roles: { stable: "trunk", canary: "canary" } };
-  const contract = {
-    schema_version: 1,
-    branch_status_contexts: {
-      stable: {
-        pr_governance: "PR Governance",
-        ci_evidence: "CI Evidence",
-        merge_validation: "validate-merge",
+test("gate contract accepts declared repository branches and rejects undeclared ones", () => {
+  const policy = {
+    schema_version: 2,
+    repositories: {
+      "fongap-labs/example": {
+        release_key: "example",
+        default_branch: "trunk",
+        governed_branches: {
+          trunk: {
+            line_id: "trunk",
+            release_id: "example",
+            channels: ["stable"],
+            ruleset: { name: "Protect trunk", template: "protected" },
+          },
+          canary: {
+            line_id: "canary",
+            release_id: "example-canary",
+            channels: ["beta"],
+            ruleset: { name: "Protect canary", template: "protected" },
+          },
+        },
       },
-      canary: {
-        pr_governance: "Canary PR Governance",
-        ci_evidence: "Canary CI Evidence",
-        merge_validation: "validate-merge-canary",
+    },
+  };
+  const contract = {
+    schema_version: 2,
+    branch_status_contexts: {
+      "fongap-labs/example": {
+        trunk: {
+          pr_governance: "PR Governance",
+          ci_evidence: "CI Evidence",
+          merge_validation: "validate-merge",
+        },
+        canary: {
+          pr_governance: "Canary PR Governance",
+          ci_evidence: "Canary CI Evidence",
+          merge_validation: "validate-merge-canary",
+        },
       },
     },
     trusted_workflows: {
@@ -92,50 +123,42 @@ test("gate contract accepts declared roles dynamically and rejects undeclared on
     advisory: { merge_blocked_label: "merge-blocked" },
   };
   const parsed = parseGateContract(contract, policy);
-  assert.deepEqual(Object.keys(parsed.branch_status_contexts), ["stable", "canary"]);
-  assert.deepEqual(requiredGateContexts(parsed, "canary", policy), [
+  assert.deepEqual(Object.keys(parsed.branch_status_contexts), ["fongap-labs/example"]);
+  assert.deepEqual(requiredGateContexts(parsed, "fongap-labs/example", "canary"), [
     "Canary PR Governance",
     "Canary CI Evidence",
     "validate-merge-canary",
   ]);
   const undeclared = structuredClone(contract) as {
-    branch_status_contexts: Record<string, unknown>;
+    branch_status_contexts: Record<string, Record<string, unknown>>;
   };
-  undeclared.branch_status_contexts.retired = undeclared.branch_status_contexts.stable;
+  undeclared.branch_status_contexts["fongap-labs/example"]!.retired =
+    undeclared.branch_status_contexts["fongap-labs/example"]!.trunk;
   assert.throws(() => parseGateContract(undeclared, policy), /missing or unsupported keys/);
 });
 
-test("branch gate identities are resolved from centralized roles", () => {
+test("every governed branch resolves exactly one gate identity", () => {
   const contract = loadGateContract();
-  assert.deepEqual(requiredGateContexts(contract), [
-    "PR Governance",
-    "CI Evidence",
-    "validate-merge",
-  ]);
-  assert.equal(
-    new Set(
-      branchRoles.flatMap((role) =>
-        requiredGateContexts(contract, branchNameForRole(role))
-      )
-    ).size,
-    gateRoles.length * branchRoles.length
-  );
-  for (const role of branchRoles) {
+  const records = governedBranches();
+  for (const record of records) {
     assert.deepEqual(
-      requiredGateContexts(contract, branchNameForRole(role)),
-      Object.values(contract.branch_status_contexts[role]!)
+      requiredGateContexts(contract, record.repository, record.branch),
+      Object.values(gateContextsForBranch(contract, record.repository, record.branch))
     );
   }
-  assert.throws(() => gateContextsForBranch(contract, "other"), /Invalid gate target branch/);
+  assert.throws(
+    () => gateContextsForBranch(contract, control, "other"),
+    /Invalid gate target branch/
+  );
   const collision = fixture();
   const collisionContexts = (
-    collision.branch_status_contexts as Record<string, Record<string, string>>
-  );
-  collisionContexts.beta!.merge_validation = collisionContexts.stable!.merge_validation!;
+    collision.branch_status_contexts as Record<string, Record<string, Record<string, string>>>
+  )["fongap-labs/delta"]!;
+  collisionContexts.custom!.merge_validation = collisionContexts.main!.merge_validation!;
   assert.throws(() => parseGateContract(collision), /must be unique/);
   const missing = fixture();
   delete (
-    missing.branch_status_contexts as Record<string, Record<string, unknown>>
-  ).beta!.ci_evidence;
+    missing.branch_status_contexts as Record<string, Record<string, Record<string, unknown>>>
+  )["fongap-labs/delta"]!.custom!.ci_evidence;
   assert.throws(() => parseGateContract(missing), /missing or unsupported keys/);
 });

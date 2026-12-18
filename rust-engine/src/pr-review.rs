@@ -26,15 +26,14 @@ pub fn requires_merge_blocked_label(status: &str) -> bool {
     status != "success"
 }
 
-fn required_gate_contexts(contract: &GateContract) -> Vec<String> {
-    let contexts = contract.contexts.get("stable");
+fn required_gate_contexts(
+    contract: &GateContract,
+    repository: &str,
+    branch: &str,
+) -> Vec<String> {
     GATE_ROLES
         .iter()
-        .filter_map(|role| {
-            contexts
-                .and_then(|contexts| contexts.get(*role))
-                .cloned()
-        })
+        .filter_map(|role| contract.context(repository, branch, role).map(str::to_string))
         .collect()
 }
 
@@ -44,6 +43,7 @@ pub fn evaluate_merge_display_gate(
     expected_head_sha: &str,
     control_repository: &str,
     target_repository: &str,
+    target_branch: &str,
     contract: &GateContract,
     authority: &StatusAuthority,
 ) -> MergeDisplayGate {
@@ -63,9 +63,9 @@ pub fn evaluate_merge_display_gate(
             status: "failure",
         };
     }
-    let all_passed = required_gate_contexts(contract)
-        .iter()
-        .all(|context| {
+    let required = required_gate_contexts(contract, target_repository, target_branch);
+    let all_passed = !required.is_empty()
+        && required.iter().all(|context| {
             has_trusted_successful_ci_evidence(
                 combined_status,
                 context,
@@ -86,12 +86,13 @@ pub fn blocked_gate_diagnostics(
     combined_status: &Value,
     control_repository: &str,
     target_repository: &str,
+    target_branch: &str,
     target_sha: &str,
     contract: &GateContract,
     authority: &StatusAuthority,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    for context in required_gate_contexts(contract) {
+    for context in required_gate_contexts(contract, target_repository, target_branch) {
         if has_trusted_successful_ci_evidence(
             combined_status,
             &context,
@@ -123,8 +124,8 @@ pub fn blocked_gate_diagnostics(
 
 const MARKER: &str = "<!-- action-worker-pr-governance -->";
 
-fn required_contexts_text(contract: &GateContract) -> String {
-    required_gate_contexts(contract)
+fn required_contexts_text(contract: &GateContract, repository: &str, branch: &str) -> String {
+    required_gate_contexts(contract, repository, branch)
         .iter()
         .map(|context| format!("`{context}`"))
         .collect::<Vec<String>>()
@@ -142,24 +143,23 @@ pub fn build_review(
     is_review_finished: bool,
     gate_diagnostics: &[String],
     contract: &GateContract,
+    repository: &str,
+    target_branch: &str,
 ) -> String {
     let gate = if status == "success" { "PASS" } else { "FAIL" };
-    let stable_governance = contract
-        .contexts
-        .get("stable")
-        .and_then(|contexts| contexts.get("pr_governance"))
-        .cloned()
+    let branch_governance = contract
+        .context(repository, target_branch, "pr_governance")
         .unwrap_or_default();
     let mut lines = vec![
         MARKER.to_string(),
-        format!("## {stable_governance}"),
+        format!("## {branch_governance}"),
         String::new(),
         format!("- Gate: **{gate}**"),
     ];
     if requires_merge_blocked_label(status) {
         lines.push(format!(
             "- **DO NOT MERGE:** The current PR head is not authorized for merging. Wait until {} are all successful on the exact current commit. GitHub may still show the Merge button for private repositories without enforceable branch protection.",
-            required_contexts_text(contract)
+            required_contexts_text(contract, repository, target_branch)
         ));
     }
     if status == "failure" && !gate_diagnostics.is_empty() {
@@ -395,6 +395,11 @@ pub fn publish_review(
     let pull = control
         .get(&format!("repos/{repository}/pulls/{pr_number}"))
         .map_err(|error| PolicyError::new(error.message, 65))?;
+    let target_branch = pull
+        .get("base")
+        .and_then(|base| base.get("ref"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let combined_status = status_client
         .get(&format!(
             "repos/{repository}/commits/{expected_head_sha}/status"
@@ -406,6 +411,7 @@ pub fn publish_review(
         expected_head_sha,
         control_repository,
         repository,
+        target_branch,
         contract,
         authority,
     );
@@ -426,6 +432,7 @@ pub fn publish_review(
             &combined_status,
             control_repository,
             repository,
+            target_branch,
             expected_head_sha,
             contract,
             authority,
@@ -443,6 +450,8 @@ pub fn publish_review(
         review_state == "finished",
         &diagnostics,
         contract,
+        repository,
+        target_branch,
     );
     if let Err(error) =
         sync_merge_blocked_label(issue, repository, pr_number, status, merge_blocked_label)
@@ -506,21 +515,21 @@ mod tests {
     const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     fn contract() -> GateContract {
-        let mut contexts = std::collections::BTreeMap::new();
-        for role in ["stable", "development", "beta"] {
-            contexts.insert(
-                role.to_string(),
-                [
-                    ("ci_evidence".to_string(), format!("{role} CI Evidence")),
-                    ("pr_governance".to_string(), format!("{role} PR Governance")),
-                    ("merge_validation".to_string(), format!("{role} validate-merge")),
-                ]
-                .into_iter()
-                .collect(),
-            );
-        }
+        let branches = [(
+            "main".to_string(),
+            [
+                ("ci_evidence", "CI Evidence"),
+                ("pr_governance", "PR Governance"),
+                ("merge_validation", "validate-merge"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect(),
+        )]
+        .into_iter()
+        .collect();
         GateContract {
-            contexts,
+            contexts: std::collections::BTreeMap::from([(TARGET.to_string(), branches)]),
             trusted_workflows: std::collections::BTreeMap::new(),
         }
     }
@@ -571,21 +580,21 @@ mod tests {
         let contract = contract();
         let pull = json!({"head": {"sha": SHA}});
         let statuses = json!({"statuses": [
-            attested(&authority, "stable PR Governance"),
-            attested(&authority, "stable CI Evidence"),
-            attested(&authority, "stable validate-merge")
+            attested(&authority, "PR Governance"),
+            attested(&authority, "CI Evidence"),
+            attested(&authority, "validate-merge")
         ]});
         assert_eq!(
-            evaluate_merge_display_gate(&pull, &statuses, SHA, CONTROL, TARGET, &contract, &authority),
+            evaluate_merge_display_gate(&pull, &statuses, SHA, CONTROL, TARGET, "main", &contract, &authority),
             MergeDisplayGate { current: true, status: "success" }
         );
         assert_eq!(
-            evaluate_merge_display_gate(&pull, &statuses, &"b".repeat(40), CONTROL, TARGET, &contract, &authority),
+            evaluate_merge_display_gate(&pull, &statuses, &"b".repeat(40), CONTROL, TARGET, "main", &contract, &authority),
             MergeDisplayGate { current: false, status: "failure" }
         );
         let empty = json!({"statuses": []});
         assert_eq!(
-            evaluate_merge_display_gate(&pull, &empty, SHA, CONTROL, TARGET, &contract, &authority).status,
+            evaluate_merge_display_gate(&pull, &empty, SHA, CONTROL, TARGET, "main", &contract, &authority).status,
             "failure"
         );
         assert!(requires_merge_blocked_label("failure"));
@@ -599,6 +608,7 @@ mod tests {
             &json!({"statuses": []}),
             CONTROL,
             TARGET,
+            "main",
             SHA,
             &contract(),
             &authority,
@@ -606,9 +616,10 @@ mod tests {
         assert_eq!(lines.len(), 3);
         assert!(lines.iter().all(|line| line.contains("not a verified passing gate")));
         let lines = blocked_gate_diagnostics(
-            &json!({"statuses": [attested(&authority, "stable CI Evidence")]}),
+            &json!({"statuses": [attested(&authority, "CI Evidence")]}),
             CONTROL,
             TARGET,
+            "main",
             SHA,
             &contract(),
             &authority,

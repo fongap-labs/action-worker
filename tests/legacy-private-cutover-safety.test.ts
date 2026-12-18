@@ -15,20 +15,20 @@ test("untrusted legacy state cannot overwrite or redirect the trusted manifest",
     await writeFile(outside, "untouched");
     await symlink(outside, join(current, "manifest.json"));
     await assert.rejects(
-      writeTaskStateManifest(current, "fongap-labs/example", "sample", "a".repeat(40)),
+      writeTaskStateManifest(current, "fongap-labs/ai-gateway", "sample", "a".repeat(40)),
       /EEXIST/
     );
     assert.equal(await readFile(outside, "utf8"), "untouched");
     await rm(join(current, "manifest.json"));
     await writeFile(join(current, "manifest.json"), "forged");
     await assert.rejects(
-      writeTaskStateManifest(current, "fongap-labs/example", "sample", "a".repeat(40)),
+      writeTaskStateManifest(current, "fongap-labs/ai-gateway", "sample", "a".repeat(40)),
       /EEXIST/
     );
     assert.equal(await readFile(join(current, "manifest.json"), "utf8"), "forged");
     await symlink(current, join(root, "alias"));
     await assert.rejects(
-      writeTaskStateManifest(join(root, "alias"), "fongap-labs/example", "sample", "a".repeat(40)),
+      writeTaskStateManifest(join(root, "alias"), "fongap-labs/ai-gateway", "sample", "a".repeat(40)),
       /trusted directory/
     );
   } finally {

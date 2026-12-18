@@ -286,7 +286,7 @@ test("Node lock repair is restricted to public main PRs and never managed head b
   };
   const grant = parseDependencyRepairManifest({ ...manifest, repairs: [rule] });
   const facts = {
-    repository: "fongap-labs/example",
+    repository: "fongap-labs/action-worker",
     pr_number: 7,
     head_sha: sha,
     head_ref: "dependabot/npm/example",
@@ -297,10 +297,10 @@ test("Node lock repair is restricted to public main PRs and never managed head b
     changed_paths: ["package.json"],
   };
   assert.equal(selectDependencyRepair(grant, facts)?.adapter, "npm-lock");
-  assert.equal(selectDependencyRepair(grant, { ...facts, base_ref: "dev" }), null);
+  assert.equal(selectDependencyRepair(grant, { ...facts, base_ref: "next" }), null);
   assert.equal(selectDependencyRepair(grant, { ...facts, is_public: false }), null);
   assert.equal(selectDependencyRepair(grant, { ...facts, head_ref: "main" }), null);
-  assert.equal(selectDependencyRepair(grant, { ...facts, head_ref: "dev" }), null);
+  assert.equal(selectDependencyRepair(grant, { ...facts, head_ref: "next" }), null);
 });
 
 test("repair file grants reject symlinks in the output and every ancestor", async () => {

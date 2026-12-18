@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
-import { branchRoleOf } from "./branch-publication-policy.ts";
-import { gateContextsForRole, loadGateContract } from "./governance-gate-contract.ts";
+import { findDefaultBranch, supportsChannel } from "./branch-publication-policy.ts";
+import { findGateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 
 type ReleaseAsset = {
   name: string;
@@ -45,13 +45,14 @@ export function assertMatchingPublishedRelease(
   if (!isJsonRecord(ref) || !isJsonRecord(release)) conflict(request.tag);
   const tagObject = ref.object;
   const releaseSha = getJsonString(release, "target_commitish");
+  const beta = supportsChannel(request.sourceRepository, request.sourceBranch ?? "", "beta");
   if (
     getJsonString(ref, "ref") !== `refs/tags/${request.tag}` ||
     !isJsonRecord(tagObject) ||
     getJsonString(tagObject, "type") !== "commit" ||
     !/^[0-9a-f]{40}$/.test(releaseSha) ||
     getJsonString(tagObject, "sha") !== releaseSha ||
-    (branchRoleOf(request.sourceBranch ?? "") === "beta" &&
+    (beta &&
       request.repository === request.sourceRepository &&
       releaseSha !== request.sourceSha) ||
     getJsonString(release, "tag_name") !== request.tag ||
@@ -65,8 +66,10 @@ export function assertMatchingPublishedRelease(
   }
 
   const body = getJsonString(release, "body").split(/\r?\n/);
-  const beta = branchRoleOf(request.sourceBranch ?? "") === "beta";
-  const ciContext = gateContextsForRole(loadGateContract(), beta ? "beta" : "stable").ci_evidence;
+  const sourceBranch = request.sourceBranch ?? findDefaultBranch(request.sourceRepository) ?? "";
+  const ciContext =
+    findGateContextsForBranch(loadGateContract(), request.sourceRepository, sourceBranch)
+      ?.ci_evidence ?? "";
   const requiredProvenance = [
     `Product: ${request.releaseKey}`,
     `Source: https://github.com/${request.sourceRepository}/commit/${request.sourceSha}`,

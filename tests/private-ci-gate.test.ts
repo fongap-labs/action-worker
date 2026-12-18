@@ -4,7 +4,7 @@ import { parseNativePrivateCiArgs, verifyPrivateCiSnapshot } from "../scripts/pr
 import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
 
 const valid = [
-  "fongap-labs/private-fixture",
+  "fongap-labs/ai-gateway",
   "491",
   "a".repeat(40),
   "b".repeat(40),
@@ -15,7 +15,7 @@ const valid = [
 
 test("native private CI CLI requires a complete immutable identity", () => {
   assert.deepEqual(parseNativePrivateCiArgs(valid), {
-    repository: "fongap-labs/private-fixture",
+    repository: "fongap-labs/ai-gateway",
     prNumber: 491,
     baseSha: "a".repeat(40),
     headSha: "b".repeat(40),

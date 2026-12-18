@@ -17,15 +17,17 @@ import {
 } from "../scripts/dispatch-scheduled-deploys.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import { assertDeployTrigger } from "../scripts/validate-deploy-source.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const head = "0123456789abcdef0123456789abcdef01234567";
 const newerHead = "abcdef0123456789abcdef0123456789abcdef01";
 const controlRepository = "fongap-labs/action-worker";
-const repository = "fongap-labs/example";
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
+const repository = "fongap-labs/plugins";
+const stableBranch = defaultBranch(repository);
+const betaBranch = repositoryBranches(repository).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 
 function at(value: string): Date {
   return new Date(value);

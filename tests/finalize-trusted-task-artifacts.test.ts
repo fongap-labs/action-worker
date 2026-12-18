@@ -14,7 +14,7 @@ import {
 } from "../scripts/task-state.ts";
 import { runTaskTransferCommand } from "../scripts/task-transfer-job.ts";
 
-const repository = "fongap-labs/product";
+const repository = "fongap-labs/action-worker";
 const project = "demo";
 const ref = "a".repeat(40);
 const originalKey = Buffer.alloc(32, 7);

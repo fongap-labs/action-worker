@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { verifyCurrentBetaSource } from "./beta-source-proof.ts";
 import {
-  branchNameForRole,
-  branchRoleOf,
+  findDefaultBranch,
+  repositoryBranches,
+  supportsChannel,
 } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import { getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
@@ -53,6 +54,24 @@ export function betaReleaseEnabled(
   );
 }
 
+/** Formal tag namespaces follow each governed line's release id; Beta tags stay excluded. */
+function formalTagPatterns(repository: string): { include: string[]; exclude: string[] } {
+  const records = repositoryBranches(repository);
+  const releaseIds = [
+    ...new Set(records.map((record) => record.releaseId).filter((releaseId) => releaseId !== "")),
+  ];
+  const hasUnprefixed = releaseIds.length === 0 || records.some((record) => record.releaseId === "");
+  return {
+    include: hasUnprefixed
+      ? ["refs/tags/**"]
+      : releaseIds.map((releaseId) => `refs/tags/${releaseId}-v*`),
+    exclude: [
+      ...releaseIds.map((releaseId) => `refs/tags/${releaseId}-v*-beta.*`),
+      ...(hasUnprefixed ? ["refs/tags/v*-beta.*", "refs/tags/*-v*-beta.*"] : []),
+    ],
+  };
+}
+
 /** Formal tag protection reserves direct formal tag writes to the governed App. */
 export function formalTagProtection(
   policy: unknown,
@@ -70,7 +89,7 @@ export function formalTagProtection(
     name: "Protect Formal Tags",
     target: "tag",
     enforcement: "active",
-    conditions: { ref_name: { include: ["refs/tags/**"], exclude: ["refs/tags/v*-beta.*", "refs/tags/*-v*-beta.*"] } },
+    conditions: { ref_name: formalTagPatterns(repository) },
     bypass_actors: [{ actor_type: "Integration", actor_id: 5609149, bypass_mode: "always" }],
     rules: ["creation", "update", "deletion"].map((type) => ({ type })),
   };
@@ -83,15 +102,16 @@ export function readBetaReleasePolicy(): unknown {
 }
 
 /** GitHub App contents permissions are repository-wide. Require live protection for non-Beta tags. */
-export function protectsFormalTags(value: unknown): boolean {
+export function protectsFormalTags(value: unknown, repository: string): boolean {
+  const { include, exclude } = formalTagPatterns(repository);
   if (
     !isJsonRecord(value) ||
     value.target !== "tag" ||
     value.enforcement !== "active" ||
     !isJsonRecord(value.conditions) ||
     !isJsonRecord(value.conditions.ref_name) ||
-    JSON.stringify(value.conditions.ref_name.include) !== '["refs/tags/**"]' ||
-    JSON.stringify(value.conditions.ref_name.exclude) !== '["refs/tags/v*-beta.*","refs/tags/*-v*-beta.*"]' ||
+    JSON.stringify(value.conditions.ref_name.include) !== JSON.stringify(include) ||
+    JSON.stringify(value.conditions.ref_name.exclude) !== JSON.stringify(exclude) ||
     !Array.isArray(value.rules) ||
     !Array.isArray(value.bypass_actors) ||
     value.bypass_actors.length !== 1
@@ -116,10 +136,14 @@ export function assertBetaProducer(
   run: unknown,
   controlRepository: string
 ): void {
+  const sourceRepository =
+    isJsonRecord(request) && typeof request.source_repository === "string"
+      ? request.source_repository
+      : "";
   if (
     !isJsonRecord(request) ||
     typeof request.source_branch !== "string" ||
-    branchRoleOf(request.source_branch) !== "beta" ||
+    !supportsChannel(sourceRepository, request.source_branch, "beta") ||
     request.artifact_repository !== controlRepository ||
     request.source_repository === controlRepository ||
     !isJsonRecord(run) ||
@@ -127,7 +151,7 @@ export function assertBetaProducer(
     run.id !== request.artifact_run_id ||
     run.path !== ".github/workflows/release-app.yml" ||
     run.event !== "workflow_dispatch" ||
-    run.head_branch !== branchNameForRole("stable") ||
+    run.head_branch !== (findDefaultBranch(controlRepository) ?? "") ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
     !Number.isSafeInteger(run.run_attempt) ||
@@ -144,7 +168,8 @@ export async function verifyBetaReleaseSource(
   controlRepository: string,
   policy: unknown,
   repositoryPolicy: unknown,
-  targetRepository = repository
+  targetRepository = repository,
+  branch?: string
 ): Promise<void> {
   if (
     !betaReleaseEnabled(policy, repository, repositoryPolicy, controlRepository, targetRepository)
@@ -158,7 +183,8 @@ export async function verifyBetaReleaseSource(
     controlRepository,
     () => assertFormalTagProtection(reader, targetRepository),
     true,
-    repositoryPolicy
+    repositoryPolicy,
+    branch
   );
 }
 
@@ -176,7 +202,8 @@ export async function assertFormalTagProtection(
     !isJsonRecord(rule) ||
     !Number.isSafeInteger(rule.id) ||
     !protectsFormalTags(
-      await reader.get(`repos/${repository}/rulesets/${rule.id}?includes_parents=false`)
+      await reader.get(`repos/${repository}/rulesets/${rule.id}?includes_parents=false`),
+      repository
     )
   ) {
     throw new CliError("Beta publication requires live formal tag protection.", 75);

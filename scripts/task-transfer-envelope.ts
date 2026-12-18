@@ -11,7 +11,7 @@ import {
 import { isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 import { taskStateBranch } from "./task-state.ts";
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 
 // This primitive does not authorize any job, key distribution or artifact download.
 // Callers must enforce the isolated runner contract before using it in production.
@@ -48,8 +48,8 @@ function validateIdentity(identity: TransferIdentity): void {
 
 function authenticatedIdentity(identity: TransferIdentity): Buffer {
   validateIdentity(identity);
-  const actualBranch = identity.target_branch ?? branchNameForRole("stable");
-  taskStateBranch(actualBranch);
+  const actualBranch = identity.target_branch ?? findDefaultBranch(identity.repository) ?? "";
+  taskStateBranch(identity.repository, actualBranch);
   return Buffer.from(
     JSON.stringify({
       domain: "action-worker-task-transfer-v1",

@@ -1,12 +1,11 @@
 // Manual branch authorization shared by managed branch operations and dependency proposals.
 
-import { branchNameForRole } from "./branch-publication-policy.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import { getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
 type Reader = { get(path: string): Promise<unknown> };
 
-const stableBranch = branchNameForRole("stable");
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const loginPattern = /^[A-Za-z0-9-]{1,39}$/;
 export const branchAuthorizationWorkflow = ".github/workflows/authorize-branch-transfer.yml";
@@ -32,6 +31,7 @@ export async function assertManualBranchAuthorization(
     throw new CliError("Branch authorization requires a fresh manual run.", 75);
   }
   const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
+  const stableBranch = findDefaultBranch(controlRepository) ?? "";
   if (
     !isJsonRecord(run) ||
     getJsonNumber(run, "id") !== runId ||

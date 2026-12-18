@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
 import {
   ENGINE_TARGETS,
@@ -71,7 +72,28 @@ export function engineTarget(platform = process.platform, arch = process.arch): 
   }
 }
 
-type RolePolicy = { branches: Record<string, string>; contexts: Record<string, Record<string, string>> };
+type BranchRecord = {
+  branch: string;
+  line_id: string;
+  release_id: string;
+  channels: string[];
+  default: boolean;
+  ruleset: string;
+};
+
+type BranchPolicy = {
+  repositories: string[];
+  defaultBranches: Record<string, string>;
+  records: Record<string, BranchRecord[]>;
+  contexts: Record<string, Record<string, Record<string, string>>>;
+};
+
+function object(value: unknown, field: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new CliError(`Managed branch policy is invalid: ${field}.`, 65);
+  }
+  return value as Record<string, unknown>;
+}
 
 function text(value: unknown, field: string): string {
   if (typeof value !== "string" || value.trim() !== value || value.length === 0) {
@@ -80,81 +102,130 @@ function text(value: unknown, field: string): string {
   return value;
 }
 
-/** Read roles and their branches from policy. No role name is implied by code. */
-export function rolePolicy(rulesets: unknown, gateContract: unknown): RolePolicy {
-  if (typeof rulesets !== "object" || rulesets === null || Array.isArray(rulesets)) {
+/** Read repository branch records and their gate contexts from policy. No branch name is implied by code. */
+export function branchPolicy(rulesets: unknown, gateContract: unknown): BranchPolicy {
+  const policy = object(rulesets, "rulesets");
+  const contract = object(gateContract, "gate-contract");
+  if (policy.schema_version !== 2 || contract.schema_version !== 2) {
     throw new CliError("Managed branch policy is invalid.", 65);
   }
-  if (typeof gateContract !== "object" || gateContract === null || Array.isArray(gateContract)) {
-    throw new CliError("Gate contract is invalid.", 65);
+  const repositories = object(policy.repositories, "repositories");
+  const contexts = object(contract.branch_status_contexts, "branch_status_contexts");
+  if (
+    Object.keys(repositories).length === 0 ||
+    JSON.stringify(Object.keys(repositories).sort()) !==
+      JSON.stringify(Object.keys(contexts).sort())
+  ) {
+    throw new CliError("Gate contract repositories do not match the branch policy.", 65);
   }
-  const declared = (rulesets as Record<string, unknown>).branch_roles;
-  const contexts = (gateContract as Record<string, unknown>).branch_status_contexts;
-  if (typeof declared !== "object" || declared === null || Array.isArray(declared)) {
-    throw new CliError("Managed branch role policy is invalid.", 65);
-  }
-  if (typeof contexts !== "object" || contexts === null || Array.isArray(contexts)) {
-    throw new CliError("Gate contract branch status contexts are invalid.", 65);
-  }
-  const branches: Record<string, string> = {};
-  const seen = new Set<string>();
-  for (const [role, value] of Object.entries(declared)) {
-    if (!/^[a-z][a-z0-9_]*$/.test(role)) {
-      throw new CliError(`Managed branch role name is invalid: ${role}.`, 65);
+  const result: BranchPolicy = {
+    repositories: Object.keys(repositories),
+    defaultBranches: {},
+    records: {},
+    contexts: {},
+  };
+  for (const [repository, value] of Object.entries(repositories)) {
+    const entry = object(value, `repositories.${repository}`);
+    const defaultBranch = text(entry.default_branch, `${repository}.default_branch`);
+    const governed = object(entry.governed_branches, `${repository}.governed_branches`);
+    const branches = Object.keys(governed);
+    if (branches.length === 0 || !branches.includes(defaultBranch)) {
+      throw new CliError("Managed branch policy is invalid.", 65);
     }
-    const branch = text(value, `branch_roles.${role}`);
-    if (!/^[A-Za-z0-9._-]+$/.test(branch) || seen.has(branch)) {
-      throw new CliError("Managed branch role policy is invalid.", 65);
-    }
-    seen.add(branch);
-    branches[role] = branch;
-  }
-  if (Object.keys(branches).length === 0 || !Object.hasOwn(branches, "stable")) {
-    throw new CliError("Managed branch role policy is invalid.", 65);
-  }
-  for (const role of Object.keys(contexts)) {
-    if (!Object.hasOwn(branches, role)) {
-      throw new CliError(`Gate contract has undeclared status context role: ${role}.`, 65);
-    }
-  }
-  const resolved: Record<string, Record<string, string>> = {};
-  for (const role of Object.keys(branches)) {
-    const entry = (contexts as Record<string, unknown>)[role];
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-      throw new CliError(`Gate contract has no status contexts for role: ${role}.`, 65);
-    }
-    if (Object.keys(entry).length !== 3) {
+    const records: BranchRecord[] = branches.map((branch) => {
+      const record = object(governed[branch], `${repository}.${branch}`);
+      const ruleset = object(record.ruleset, `${repository}.${branch}.ruleset`);
+      if (typeof record.release_id !== "string" || !Array.isArray(record.channels)) {
+        throw new CliError("Managed branch policy is invalid.", 65);
+      }
+      return {
+        branch,
+        line_id: text(record.line_id, `${repository}.${branch}.line_id`),
+        release_id: record.release_id,
+        channels: record.channels.map((channel: unknown) =>
+          text(channel, `${repository}.${branch}.channels`)
+        ),
+        default: branch === defaultBranch,
+        ruleset: text(ruleset.name, `${repository}.${branch}.ruleset.name`),
+      };
+    });
+    const declaredContexts = object(contexts[repository], `branch_status_contexts.${repository}`);
+    if (
+      JSON.stringify([...branches].sort()) !==
+      JSON.stringify(Object.keys(declaredContexts).sort())
+    ) {
       throw new CliError(
-        `Gate contract branch_status_contexts.${role} has missing or unsupported keys.`,
+        `Gate contract branches do not match the branch policy: ${repository}.`,
         65
       );
     }
-    const values: Record<string, string> = {};
-    for (const [key, value] of Object.entries(entry)) {
-      values[key] = text(value, `branch_status_contexts.${role}.${key}`);
-    }
-    for (const key of ["pr_governance", "ci_evidence", "merge_validation"]) {
-      if (!(key in values)) {
-        throw new CliError(`Gate contract is missing branch_status_contexts.${role}.${key}.`, 65);
+    const repositoryContexts: Record<string, Record<string, string>> = {};
+    const seen = new Set<string>();
+    for (const branch of branches) {
+      const branchContexts = object(
+        declaredContexts[branch],
+        `branch_status_contexts.${repository}.${branch}`
+      );
+      if (Object.keys(branchContexts).length !== 3) {
+        throw new CliError(
+          `Gate contract branch_status_contexts.${repository}.${branch} has missing or unsupported keys.`,
+          65
+        );
       }
+      const values: Record<string, string> = {};
+      for (const [key, context] of Object.entries(branchContexts)) {
+        const parsed = text(context, `branch_status_contexts.${repository}.${branch}.${key}`);
+        if (seen.has(parsed.toLowerCase())) {
+          throw new CliError("Gate contract status contexts must be unique per repository.", 65);
+        }
+        seen.add(parsed.toLowerCase());
+        values[key] = parsed;
+      }
+      for (const key of ["pr_governance", "ci_evidence", "merge_validation"]) {
+        if (!(key in values)) {
+          throw new CliError(
+            `Gate contract is missing branch_status_contexts.${repository}.${branch}.${key}.`,
+            65
+          );
+        }
+      }
+      repositoryContexts[branch] = values;
     }
-    resolved[role] = values;
+    result.defaultBranches[repository] = defaultBranch;
+    result.records[repository] = records;
+    result.contexts[repository] = repositoryContexts;
   }
-  return { branches, contexts: resolved };
+  return result;
 }
 
-/** The exact KEY=VALUE lines a contract-compatible engine must resolve. */
-export function expectedBranchPolicyOutput(policy: RolePolicy): Map<string, string> {
-  const expected = new Map<string, string>();
-  for (const [role, branch] of Object.entries(policy.branches)) {
-    const prefix = role.toUpperCase();
-    const contexts = policy.contexts[role]!;
-    expected.set(`${prefix}_BRANCH`, branch);
-    expected.set(`${prefix}_PR_GOVERNANCE`, contexts.pr_governance!);
-    expected.set(`${prefix}_CI_EVIDENCE`, contexts.ci_evidence!);
-    expected.set(`${prefix}_MERGE_GATE`, contexts.merge_validation!);
+/** The exact KEY=VALUE lines a contract-compatible engine must resolve for one repository. */
+export function expectedBranchPolicyOutput(
+  policy: BranchPolicy,
+  repository: string
+): Map<string, string> {
+  const records = policy.records[repository];
+  const defaultBranch = policy.defaultBranches[repository];
+  if (!records || !defaultBranch) {
+    throw new CliError(`Repository is not declared: ${repository}.`, 65);
   }
-  expected.set("MANAGED_BRANCHES", JSON.stringify(Object.values(policy.branches)));
+  const expected = new Map<string, string>();
+  expected.set("DEFAULT_BRANCH", defaultBranch);
+  expected.set("MANAGED_BRANCHES", JSON.stringify(records.map((record) => record.branch)));
+  expected.set(
+    "BRANCHES_JSON",
+    JSON.stringify(
+      records.map((record) => ({
+        repository,
+        branch: record.branch,
+        line_id: record.line_id,
+        release_id: record.release_id,
+        channels: record.channels,
+        default: record.default,
+        ruleset: record.ruleset,
+        contexts: policy.contexts[repository]?.[record.branch],
+      }))
+    )
+  );
   return expected;
 }
 
@@ -175,7 +246,15 @@ export function parseEngineOutput(output: string): Map<string, string> {
   return values;
 }
 
-/** MANAGED_BRANCHES is order-insensitive; every other line is exact. */
+function parseJson(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** MANAGED_BRANCHES is order-insensitive; BRANCHES_JSON is compared by value. */
 export function assertPolicyCompatibility(
   actual: Map<string, string>,
   expected: Map<string, string>
@@ -186,14 +265,10 @@ export function assertPolicyCompatibility(
     const got = actual.get(key);
     if (key === "MANAGED_BRANCHES" && want !== undefined && got !== undefined) {
       const parse = (value: string): string[] | undefined => {
-        try {
-          const parsed = JSON.parse(value) as unknown;
-          return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
-            ? (parsed as string[])
-            : undefined;
-        } catch {
-          return undefined;
-        }
+        const parsed = parseJson(value);
+        return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
+          ? (parsed as string[])
+          : undefined;
       };
       const declared = parse(want);
       const managed = parse(got);
@@ -207,11 +282,27 @@ export function assertPolicyCompatibility(
       }
       continue;
     }
+    if (key === "BRANCHES_JSON" && want !== undefined && got !== undefined) {
+      const declared = parseJson(want);
+      const managed = parseJson(got);
+      const valid =
+        Array.isArray(declared) &&
+        Array.isArray(managed) &&
+        declared.length === managed.length &&
+        isDeepStrictEqual(
+          [...declared].sort((left, right) => String((left as { branch: string }).branch).localeCompare(String((right as { branch: string }).branch))),
+          [...managed].sort((left, right) => String((left as { branch: string }).branch).localeCompare(String((right as { branch: string }).branch)))
+        );
+      if (!valid) {
+        throw new CliError("Pinned engine branch records do not match the repository policy.", 65);
+      }
+      continue;
+    }
     if (want === undefined) {
-      throw new CliError(`Pinned engine reports an undeclared branch role: ${key}.`, 65);
+      throw new CliError(`Pinned engine reports an undeclared branch record: ${key}.`, 65);
     }
     if (got === undefined) {
-      throw new CliError(`Pinned engine does not support a declared branch role: ${key}.`, 65);
+      throw new CliError(`Pinned engine does not support a declared branch record: ${key}.`, 65);
     }
     if (got !== want) {
       throw new CliError(
@@ -263,13 +354,24 @@ async function fetchPinnedEngine(target: string): Promise<string> {
   }
 }
 
-async function resolvePinnedEnginePolicy(binary: string): Promise<string> {
+async function resolvePinnedEnginePolicy(
+  binary: string,
+  repository?: string
+): Promise<string> {
   const output = join(mkdtempSync(join(tmpdir(), "aw-engine-output-")), "branch-policy.txt");
   try {
-    await runCommand(binary, ["resolve-branch-policy", join(ROOT, "policies")], {
-      cwd: ROOT,
-      env: { ...process.env, GITHUB_OUTPUT: output },
-    });
+    await runCommand(
+      binary,
+      [
+        "resolve-branch-policy",
+        ...(repository === undefined ? [] : ["--repository", repository]),
+        join(ROOT, "policies"),
+      ],
+      {
+        cwd: ROOT,
+        env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "" },
+      }
+    );
     return readFileSync(output, "utf8");
   } finally {
     rmSync(dirname(output), { recursive: true, force: true });
@@ -318,9 +420,12 @@ async function main(): Promise<void> {
     throw new CliError("Engine release tag does not match the pinned source SHA.", 65);
   }
   const binary = process.env.AW_ENGINE_BINARY ?? (await fetchPinnedEngine(target));
-  const expected = expectedBranchPolicyOutput(rolePolicy(rulesets, gateContract));
-  const actual = parseEngineOutput(await resolvePinnedEnginePolicy(binary));
-  assertPolicyCompatibility(actual, expected);
+  const declared = branchPolicy(rulesets, gateContract);
+  for (const repository of declared.repositories) {
+    const expected = expectedBranchPolicyOutput(declared, repository);
+    const actual = parseEngineOutput(await resolvePinnedEnginePolicy(binary, repository));
+    assertPolicyCompatibility(actual, expected);
+  }
   console.log(
     `Pinned engine contract verified: ${policy.name} ${policy.version} from run ` +
       `${policy.distribution_run_id} (${policy.source_sha}, ${target}).`

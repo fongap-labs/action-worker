@@ -27,13 +27,14 @@ import { managedBranchWriteContext } from "../scripts/managed-branch-provenance.
 import { hasValidStatusAttestation } from "../scripts/status-attestation.ts";
 import { resolveCiSuccessDescription } from "../scripts/write-commit-status.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
-
-const stableBranch = branchNameForRole("stable");
-const betaBranch = branchNameForRole("beta");
+import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
 const controlRepository = "fongap-labs/action-worker";
-const targetRepository = "fongap/example";
+const targetRepository = "fongap-labs/ai-gateway";
+const stableBranch = defaultBranch(targetRepository);
+const betaBranch = repositoryBranches(targetRepository).find(
+  (record) => !record.isDefault && record.channels.includes("beta")
+)!.branch;
 const targetSha = "a".repeat(40);
 const verified = { targetRepository, targetSha };
 
@@ -535,7 +536,7 @@ test("CI evidence waits for a run that is still finishing and fails closed if it
 
 test("requiring CI evidence on a commit polls the status and fails closed", async () => {
   const sha = "a".repeat(40);
-  const statusPath = `repos/fongap/example/commits/${sha}/status`;
+  const statusPath = `repos/fongap-labs/ai-gateway/commits/${sha}/status`;
   const responses = [{ statuses: [] }, evidenceStatus({ state: "pending" }), evidenceStatus()];
   let statusCalls = 0;
   const reader = {
@@ -547,18 +548,18 @@ test("requiring CI evidence on a commit polls the status and fails closed", asyn
       return controlRun();
     },
   };
-  await requireVerifiedCiEvidence(reader, "fongap/example", sha, { ...noDelay, statusAttempts: 5 });
+  await requireVerifiedCiEvidence(reader, "fongap-labs/ai-gateway", sha, { ...noDelay, statusAttempts: 5 });
   assert.equal(statusCalls, 3);
 
   statusCalls = 0;
   await assert.rejects(
-    requireVerifiedCiEvidence(reader, "fongap/example", sha, { ...noDelay, statusAttempts: 2 }),
+    requireVerifiedCiEvidence(reader, "fongap-labs/ai-gateway", sha, { ...noDelay, statusAttempts: 2 }),
     /no successful Action Worker CI Evidence/
   );
 
   const failed = { get: async () => evidenceStatus({ state: "failure" }) };
   await assert.rejects(
-    requireVerifiedCiEvidence(failed, "fongap/example", sha, { ...noDelay, statusAttempts: 5 }),
+    requireVerifiedCiEvidence(failed, "fongap-labs/ai-gateway", sha, { ...noDelay, statusAttempts: 5 }),
     /failed CI Evidence/
   );
 
@@ -569,7 +570,7 @@ test("requiring CI evidence on a commit polls the status and fails closed", asyn
         : controlRun({ conclusion: "failure" }),
   };
   await assert.rejects(
-    requireVerifiedCiEvidence(forged, "fongap/example", sha, noDelay),
+    requireVerifiedCiEvidence(forged, "fongap-labs/ai-gateway", sha, noDelay),
     /not produced by a successful Action Worker CI run/
   );
 });
@@ -578,13 +579,13 @@ test("the CI gate rejects failed or missing evidence", async () => {
   const sha = "a".repeat(40);
   const failed = { get: async () => evidenceStatus({ state: "failure" }) };
   await assert.rejects(
-    requireVerifiedCiEvidence(failed, "fongap/example", sha, noDelay),
+    requireVerifiedCiEvidence(failed, "fongap-labs/ai-gateway", sha, noDelay),
     (error: unknown) => error instanceof Error && error.message.includes(evidenceRunUrl)
   );
 
   const missing = { get: async () => ({ statuses: [] }) };
   await assert.rejects(
-    requireVerifiedCiEvidence(missing, "fongap/example", sha, noDelay),
+    requireVerifiedCiEvidence(missing, "fongap-labs/ai-gateway", sha, noDelay),
     (error: unknown) => error instanceof Error
   );
 });
@@ -1023,9 +1024,12 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
 });
 
 test("signed write guard identities are scoped to the stable branch", () => {
-  assert.equal(managedBranchWriteContext(stableBranch), "Main Write Guard");
-  assert.throws(() => managedBranchWriteContext(betaBranch), /Invalid managed branch/);
-  const context = managedBranchWriteContext(stableBranch);
+  assert.equal(managedBranchWriteContext(controlRepository, stableBranch), "Main Write Guard");
+  assert.throws(
+    () => managedBranchWriteContext(controlRepository, betaBranch),
+    /Invalid managed branch/
+  );
+  const context = managedBranchWriteContext(controlRepository, stableBranch);
   const status = attestFixtureStatuses(
     { context, state: "success", target_url: evidenceRunUrl },
     targetRepository,

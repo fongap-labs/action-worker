@@ -13,9 +13,9 @@ import {
   retryPendingDeliveries,
   webhookDeliverySql,
 } from "../scripts/direct-event-ingress.ts";
-import { branchNameForRole } from "../scripts/branch-publication-policy.ts";
+import { defaultBranch } from "../scripts/branch-publication-policy.ts";
 
-const stableBranch = branchNameForRole("stable");
+const stableBranch = defaultBranch("fongap-labs/action-worker");
 
 const webhookSecret = "test-only-native-sqlite-integration-secret";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

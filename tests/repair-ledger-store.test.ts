@@ -83,7 +83,7 @@ class MemoryGitApi implements RepairLedgerGitApi {
 }
 
 function document(
-  repository = "internal-vault/market-brief",
+  repository = "fongap-labs/action-worker",
   issueNumber = 17,
   entry: RepairLedgerEntry = createRepairLedgerEntry(repository, fingerprint, now)
 ): RepairLedgerDocument {

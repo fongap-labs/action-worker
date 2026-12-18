@@ -6,8 +6,8 @@
   "source_repository": "fongap-labs/action-worker",
   "source_workflow": "engine-distribution.yml",
   "source_sha": "50ba16d9b78119c08c74caec8bea6038aea60e5a",
-  "contract_schema_version": 1,
-  "contract_sha256": "147ee9187db79bb8aa5457a5e1aaa84cfc63087bf31071dc5a3f9cbf4824101c",
+  "contract_schema_version": 2,
+  "contract_sha256": "7874dd1adf34ece96d718ec2aaa2be02c8299a02bf0a8373aa47e32f00662ac3",
   "binary_sha256": {
     "x86_64-unknown-linux-gnu": "7c409324d7825fee252c8c00fbda629213832210f00c255a4cc12ea8a34ce655",
     "x86_64-pc-windows-msvc": "d7635cd099bc55528e9679e289e750931a9cc29872de9fb44b827cb267c18dd5",
