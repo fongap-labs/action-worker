@@ -10,7 +10,7 @@ import {
   parseEngineOutput,
 } from "../scripts/verify-engine-contract.ts";
 import { engineTarget } from "../scripts/fetch-engine-artifact.ts";
-import { parseEngineManifest, type EngineManifest } from "../scripts/engine-manifest.ts";
+import { engineAssetName, parseEngineManifest, type EngineManifest } from "../scripts/engine-manifest.ts";
 
 const repository = "fongap-labs/example";
 const rulesets = {
@@ -236,7 +236,7 @@ function manifest(target = "x86_64-unknown-linux-gnu"): EngineManifest {
     build_commit: buildCommit,
     toolchain: "1.100.1",
     target,
-    binary: target === "x86_64-pc-windows-msvc" ? "aw-engine.exe" : "aw-engine",
+    binary: engineAssetName("aw-engine", target),
     sha256: "d".repeat(64),
     bytes: 1234,
     contract_schema_version: 2,

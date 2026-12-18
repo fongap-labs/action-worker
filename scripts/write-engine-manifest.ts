@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { parseToolchain } from "./engine-fingerprint.ts";
 import {
   binaryDigest,
+  engineAssetName,
   parseEngineManifest,
   renderEngineManifest,
   type EngineManifest,
@@ -28,13 +29,14 @@ export type ManifestInput = {
 export function buildEngineManifest(input: ManifestInput): EngineManifest {
   const bytes = readFileSync(input.binary);
   const cargo = readFileSync(join(input.rustRoot, "Cargo.toml"), "utf8");
+  const name = /^name\s*=\s*"([^"]+)"/m.exec(cargo)?.[1] ?? "";
   const version = /^version\s*=\s*"([^"]+)"/m.exec(cargo)?.[1] ?? "";
   const toolchain = parseToolchain(
     readFileSync(join(input.rustRoot, "rust-toolchain.toml"), "utf8")
   );
   const manifest: EngineManifest = {
     schema_version: 1,
-    name: "aw-engine",
+    name,
     version,
     fingerprint: input.fingerprint,
     source_repository: input.sourceRepository,
@@ -43,7 +45,7 @@ export function buildEngineManifest(input: ManifestInput): EngineManifest {
     build_commit: input.buildCommit,
     toolchain: toolchain.channel,
     target: input.target,
-    binary: basename(input.binary),
+    binary: engineAssetName(name, input.target),
     sha256: binaryDigest(bytes),
     bytes: bytes.length,
     contract_schema_version: input.contractSchemaVersion,
