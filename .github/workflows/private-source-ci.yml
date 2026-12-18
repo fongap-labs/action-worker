@@ -116,6 +116,7 @@ jobs:
           test "$(git -C control rev-parse HEAD)" = "$BASE"
           test "$(git -C aw rev-parse HEAD)" = "$AW_SHA"
       - name: Install verified governance engine
+        id: trusted_engine
         uses: ./aw/.github/actions/fetch-engine
         with:
           source_repository: ${{ job.workflow_repository }}
@@ -199,7 +200,7 @@ jobs:
           AW_SHA: ${{ steps.central.outputs.sha }}
           CI_WORKFLOW_PATH: .github/workflows/private-source-ci.yml
           AW_NODE_VERSION: ${{ steps.runtime.outputs.node }}
-          AW_RUST_VERSION: '1.100.1'
+          AW_RUST_VERSION: ${{ steps.trusted_engine.outputs.toolchain }}
           CI_FAILURE_EVIDENCE_DIR: ${{ runner.temp }}/ci-failure-evidence
         run: node aw-evidence/scripts/ci-failure-evidence.ts
       - name: Upload CI failure evidence
