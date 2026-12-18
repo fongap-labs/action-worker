@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
@@ -15,7 +15,7 @@ import {
 const image = `ghcr.io/fongap-labs/private-sandbox@sha256:${"a".repeat(64)}`;
 const dockerImage = process.env.AW_SANDBOX_TEST_IMAGE_ID ?? "";
 const identity = {
-  repository: "fongap-labs/synthetic-private-e2e",
+  repository: "fongap-labs/internal-vault",
   project: "sandbox",
   bootstrap_ref: "c".repeat(40),
   request_id: "publication-test",
