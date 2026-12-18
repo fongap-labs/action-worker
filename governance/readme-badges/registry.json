@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "org": "fongap-labs",
+  "repos": [
+    {
+      "repo": "action-worker",
+      "visibility": "public",
+      "badges": [
+        { "type": "ci", "workflow": "validate-ci.yml" },
+        { "type": "license", "value": "MIT", "link": "LICENSE" }
+      ]
+    },
+    {
+      "repo": "ai-gateway",
+      "visibility": "public",
+      "badges": [
+        { "type": "ci", "workflow": "ci.yml" },
+        { "type": "license", "value": "MIT", "link": "LICENSE" }
+      ]
+    },
+    {
+      "repo": "external-vault",
+      "visibility": "public",
+      "badges": [
+        { "type": "ci", "workflow": "notify-action-worker.yml" },
+        { "type": "license", "value": "No default", "link": "THIRD_PARTY_NOTICES.md" }
+      ]
+    },
+    {
+      "repo": "plugins",
+      "visibility": "public",
+      "badges": [
+        { "type": "ci", "workflow": "ci.yml" },
+        { "type": "license", "value": "MIT", "link": "LICENSE" }
+      ]
+    },
+    {
+      "repo": "mcp-hub",
+      "visibility": "public",
+      "badges": [
+        { "type": "ci", "workflow": "notify-action-worker.yml" },
+        { "type": "license", "value": "MIT", "link": "LICENSE" }
+      ]
+    },
+    {
+      "repo": "delta",
+      "visibility": "public",
+      "badges": [
+        { "type": "ci", "workflow": "notify-action-worker.yml" },
+        { "type": "license", "value": "Apache 2.0", "link": "LICENSE" },
+        { "type": "platform", "value": "Windows x64", "link": "#快速开始" }
+      ]
+    }
+  ]
+}
