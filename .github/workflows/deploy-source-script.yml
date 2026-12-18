@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       source_branch:
-        description: 源分支（留空使用正式分支；Beta 分支部署由中央策略控制）
+        description: 源分支（留空使用默认分支，或输入其他分支名称）
         required: false
         type: string
       product:

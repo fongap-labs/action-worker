@@ -68,10 +68,12 @@ jobs:
       - name: Verify public source revision and frozen dependencies
         shell: bash
         working-directory: delta
+        env:
+          PNPM_VERSION: ${{ steps.runtime.outputs.pnpm }}
         run: |
           set -Eeuo pipefail
           echo "Delta main revision: $(git rev-parse --short=12 HEAD)"
-          test "$(pnpm --version)" = "11.28.5"
+          test "$(pnpm --version)" = "$PNPM_VERSION"
           pnpm install --frozen-lockfile
 
       - name: Build Delta Host and desktop

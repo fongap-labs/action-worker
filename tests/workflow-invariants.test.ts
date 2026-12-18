@@ -9,6 +9,7 @@ type Step = {
   if?: string;
   uses?: string;
   run?: string;
+  shell?: string;
   env?: Record<string, unknown>;
   with?: Record<string, unknown>;
   "continue-on-error"?: boolean;
@@ -16,6 +17,7 @@ type Step = {
 type Job = {
   needs?: string | string[];
   permissions?: Record<string, unknown>;
+  "runs-on"?: unknown;
   steps?: Step[];
   secrets?: unknown;
   with?: Record<string, unknown>;
@@ -492,6 +494,27 @@ test("every Rust toolchain setup pins the repository toolchain", async () => {
           continue;
         }
         assert.equal(resolved, toolchain, `${name}#${jobName}`);
+      }
+    }
+  }
+});
+
+test("bash-style environment variables require an explicit bash shell", async () => {
+  // A literal Linux or macOS runner defaults to bash. Any other runner may be Windows
+  // (pwsh default), where $GITHUB_* / $RUNNER_* expand as empty PowerShell variables.
+  const bashVariable = /\$\{?(?:GITHUB|RUNNER)_[A-Z0-9_]+/;
+  for (const name of await workflowNames()) {
+    const parsed = await workflow(name);
+    for (const [jobName, job] of Object.entries(parsed.jobs)) {
+      const runsOn = typeof job["runs-on"] === "string" ? job["runs-on"] : "";
+      if (/^(ubuntu|macos)-/.test(runsOn)) continue;
+      for (const step of job.steps ?? []) {
+        if (step.run === undefined || step.shell === "bash") continue;
+        assert.doesNotMatch(
+          step.run,
+          bashVariable,
+          `${name}#${jobName} step "${step.name ?? "<unnamed>"}" uses a bash-style variable without shell: bash`
+        );
       }
     }
   }
