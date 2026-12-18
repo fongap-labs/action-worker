@@ -1,76 +1,20 @@
-import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
+import { CliError, handleError, isMain, parseJson, runCommand, runText } from "./runtime-command.ts";
+import { engineFingerprint, readCentralInputs } from "./engine-fingerprint.ts";
 import {
-  ENGINE_TARGETS,
-  engineBinaryName,
-  parseDistributionPolicy,
-  type EngineDistribution,
-} from "./fetch-engine-artifact.ts";
+  engineAssetName,
+  manifestAssetName,
+  parseEngineManifest,
+  releaseTag,
+} from "./engine-manifest.ts";
+import { engineTarget } from "./fetch-engine-artifact.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-export const REQUIRED_ENGINE_TARGETS = ENGINE_TARGETS;
-
-export function contractDigest(contract: unknown): string {
-  return createHash("sha256").update(JSON.stringify(contract)).digest("hex");
-}
-
-export function assertContractBinding(policy: EngineDistribution, contract: unknown): void {
-  if (typeof contract !== "object" || contract === null || Array.isArray(contract)) {
-    throw new CliError("Gate contract is invalid.", 65);
-  }
-  const value = contract as Record<string, unknown>;
-  if (
-    value.schema_version !== policy.contract_schema_version ||
-    contractDigest(contract) !== policy.contract_sha256
-  ) {
-    throw new CliError("Engine distribution does not bind the current gate contract.", 65);
-  }
-}
-
-export function assertDistributionAssets(
-  release: unknown,
-  policy: EngineDistribution
-): void {
-  if (typeof release !== "object" || release === null || Array.isArray(release)) {
-    throw new CliError("Engine release is malformed.", 65);
-  }
-  const value = release as Record<string, unknown>;
-  if (value.tag_name !== "engine-" + policy.source_sha || !Array.isArray(value.assets)) {
-    throw new CliError("Engine release is malformed.", 65);
-  }
-  const assets = value.assets as Array<Record<string, unknown>>;
-  for (const target of REQUIRED_ENGINE_TARGETS) {
-    const name = policy.name + "-" + target +
-      (engineBinaryName(policy, target).endsWith(".exe") ? ".exe" : "");
-    const matches = assets.filter((asset) => asset && asset.name === name);
-    if (matches.length !== 1 || matches[0]?.digest !== "sha256:" + policy.binary_sha256[target]) {
-      throw new CliError("Engine release asset does not match the pinned digest: " + target, 65);
-    }
-  }
-}
-
-export function engineTarget(platform = process.platform, arch = process.arch): string {
-  switch (`${platform}:${arch}`) {
-    case "linux:x64":
-      return "x86_64-unknown-linux-gnu";
-    case "linux:arm64":
-      return "aarch64-unknown-linux-gnu";
-    case "darwin:arm64":
-      return "aarch64-apple-darwin";
-    case "darwin:x64":
-      return "x86_64-apple-darwin";
-    case "win32:x64":
-      return "x86_64-pc-windows-msvc";
-    default:
-      throw new CliError(`Unsupported runner platform for the trusted engine: ${platform}:${arch}.`, 65);
-  }
-}
 
 type BranchRecord = {
   branch: string;
@@ -246,7 +190,7 @@ export function parseEngineOutput(output: string): Map<string, string> {
   return values;
 }
 
-function parseJson(value: string): unknown {
+function parseJsonValue(value: string): unknown {
   try {
     return JSON.parse(value) as unknown;
   } catch {
@@ -265,7 +209,7 @@ export function assertPolicyCompatibility(
     const got = actual.get(key);
     if (key === "MANAGED_BRANCHES" && want !== undefined && got !== undefined) {
       const parse = (value: string): string[] | undefined => {
-        const parsed = parseJson(value);
+        const parsed = parseJsonValue(value);
         return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
           ? (parsed as string[])
           : undefined;
@@ -283,8 +227,8 @@ export function assertPolicyCompatibility(
       continue;
     }
     if (key === "BRANCHES_JSON" && want !== undefined && got !== undefined) {
-      const declared = parseJson(want);
-      const managed = parseJson(got);
+      const declared = parseJsonValue(want);
+      const managed = parseJsonValue(got);
       const valid =
         Array.isArray(declared) &&
         Array.isArray(managed) &&
@@ -313,122 +257,198 @@ export function assertPolicyCompatibility(
   }
 }
 
-export function assertDistributionSource(run: unknown, policy: EngineDistribution): void {
-  if (typeof run !== "object" || run === null || Array.isArray(run)) {
-    throw new CliError("Engine distribution run metadata is invalid.", 65);
+/**
+ * The release tag is the fingerprint, not a version: the same effective build
+ * inputs always resolve to the same immutable prerelease. A release must never
+ * be a "latest" candidate, so its prerelease flag is part of the identity.
+ */
+export function assertReleaseIdentity(
+  release: unknown,
+  tag: unknown,
+  fingerprint: string
+): string {
+  if (typeof release !== "object" || release === null || Array.isArray(release)) {
+    throw new CliError("Engine release is malformed.", 65);
   }
-  const value = run as Record<string, unknown>;
-  if (value.head_sha !== policy.source_sha) {
-    throw new CliError("Engine distribution run does not match the pinned source SHA.", 65);
+  const value = release as Record<string, unknown>;
+  if (value.tag_name !== releaseTag(fingerprint) || value.prerelease !== true || value.draft !== false) {
+    throw new CliError("Engine release is not an immutable fingerprint-addressed prerelease.", 65);
   }
-  if (value.path !== `.github/workflows/${policy.source_workflow}`) {
-    throw new CliError("Engine distribution run does not match the pinned source workflow.", 65);
+  if (typeof tag !== "object" || tag === null || Array.isArray(tag)) {
+    throw new CliError("Engine release tag is malformed.", 65);
   }
-  const repository = value.repository;
-  if (
-    typeof repository !== "object" ||
-    repository === null ||
-    Array.isArray(repository) ||
-    (repository as Record<string, unknown>).full_name !== policy.source_repository
-  ) {
-    throw new CliError("Engine distribution run does not match the pinned source repository.", 65);
+  const object = (tag as { object?: { sha?: unknown; type?: unknown } }).object;
+  if (typeof object?.sha !== "string" || !/^[0-9a-f]{40}$/.test(object.sha)) {
+    throw new CliError("Engine release tag does not resolve to a commit.", 65);
   }
-  if (value.status !== "completed" || value.conclusion !== "success") {
-    throw new CliError("Engine distribution run did not complete successfully.", 65);
-  }
+  return object.sha;
 }
 
-async function fetchPinnedEngine(target: string): Promise<string> {
-  const outputDir = mkdtempSync(join(tmpdir(), "aw-engine-contract-"));
-  try {
-    const binary = await runText(
-      process.execPath,
-      ["scripts/fetch-engine-artifact.ts", target, outputDir],
-      { cwd: ROOT }
+/** The release assets must be exactly the manifest-declared binaries, with matching digests. */
+export function assertManifestAssets(
+  release: unknown,
+  manifests: readonly { target: string; binary: string; sha256: string; bytes: number }[]
+): void {
+  const value = object(release, "engine release");
+  const assets = value.assets;
+  if (!Array.isArray(assets) || manifests.length === 0) {
+    throw new CliError("Engine release assets are missing.", 65);
+  }
+  for (const manifest of manifests) {
+    const binary = assets.filter(
+      (asset) => asset && (asset as Record<string, unknown>).name === manifest.binary
     );
-    if (!binary) throw new CliError("Pinned engine download returned no path.", 65);
-    return binary;
-  } finally {
-    // The downloaded tree is only needed for this process's lifetime.
-    process.once("exit", () => rmSync(outputDir, { recursive: true, force: true }));
-  }
-}
-
-async function resolvePinnedEnginePolicy(
-  binary: string,
-  repository?: string
-): Promise<string> {
-  const output = join(mkdtempSync(join(tmpdir(), "aw-engine-output-")), "branch-policy.txt");
-  try {
-    await runCommand(
-      binary,
-      [
-        "resolve-branch-policy",
-        ...(repository === undefined ? [] : ["--repository", repository]),
-        join(ROOT, "policies"),
-      ],
-      {
-        cwd: ROOT,
-        env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "" },
-      }
+    if (
+      binary.length !== 1 ||
+      (binary[0] as Record<string, unknown>).digest !== `sha256:${manifest.sha256}` ||
+      (binary[0] as Record<string, unknown>).size !== manifest.bytes
+    ) {
+      throw new CliError(`Engine release asset does not match its manifest: ${manifest.target}`, 65);
+    }
+    const metadata = assets.filter(
+      (asset) => asset && (asset as Record<string, unknown>).name === manifestAssetName(manifest.target)
     );
-    return readFileSync(output, "utf8");
-  } finally {
-    rmSync(dirname(output), { recursive: true, force: true });
+    if (metadata.length !== 1) {
+      throw new CliError(`Engine release is missing a manifest asset: ${manifest.target}`, 65);
+    }
   }
 }
 
-export function loadDistributionPolicy(): EngineDistribution {
-  const value: unknown = JSON.parse(
-    readFileSync(join(ROOT, "policies/engine-distribution.json"), "utf8")
-  );
-  return parseDistributionPolicy(value);
+/** The tag commit's rust-engine tree must be the tree the fingerprint was computed from. */
+export function assertBuildCommitTree(buildCommit: string, tree: string, sourceTree: string): void {
+  if (!/^[0-9a-f]{40}$/.test(buildCommit) || !/^[0-9a-f]{40}$/.test(tree)) {
+    throw new CliError("Engine build commit is invalid.", 65);
+  }
+  if (tree !== sourceTree) {
+    throw new CliError("Engine build commit does not contain the fingerprinted source tree.", 65);
+  }
+}
+
+function rustTreeAt(repository: string, commit: string): string {
+  try {
+    return execFileSync("git", ["rev-parse", `${commit}:rust-engine`], {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    const commitData = JSON.parse(
+      execFileSync("gh", ["api", `repos/${repository}/git/commits/${commit}`], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    ) as { tree?: { sha?: string } };
+    const rootTree = commitData.tree?.sha ?? "";
+    if (!/^[0-9a-f]{40}$/.test(rootTree)) {
+      throw new CliError("Engine build commit tree could not be resolved.", 65);
+    }
+    const tree = JSON.parse(
+      execFileSync("gh", ["api", `repos/${repository}/git/trees/${rootTree}`], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    ) as { tree?: Array<{ path?: string; sha?: string }> };
+    const entry = tree.tree?.find((item) => item.path === "rust-engine")?.sha ?? "";
+    if (!/^[0-9a-f]{40}$/.test(entry)) {
+      throw new CliError("Engine build commit tree could not be resolved.", 65);
+    }
+    return entry;
+  }
+}
+
+function readJsonFile(path: string): unknown {
+  return parseJson(readFileSync(path, "utf8"), `Invalid JSON: ${path}`, 65);
 }
 
 async function main(): Promise<void> {
-  const policy = loadDistributionPolicy();
-  const run: unknown = JSON.parse(
-    await runText("gh", [
-      "api",
-      `repos/${policy.source_repository}/actions/runs/${policy.distribution_run_id}`,
-    ])
-  );
-  assertDistributionSource(run, policy);
+  const centralSha = process.env.AW_SOURCE_SHA || (await runText("git", ["rev-parse", "HEAD"], { cwd: ROOT }));
+  if (!/^[0-9a-f]{40}$/.test(centralSha)) {
+    throw new CliError("Central commit SHA is invalid.", 65);
+  }
+  const inputs = readCentralInputs(ROOT, centralSha);
+  const fingerprint = engineFingerprint(ROOT, centralSha);
+  const repository =
+    process.env.AW_SOURCE_REPOSITORY || "fongap-labs/action-worker";
   const target = engineTarget();
-  const rulesets: unknown = JSON.parse(
-    readFileSync(join(ROOT, "policies/rulesets.json"), "utf8")
-  );
-  const gateContract: unknown = JSON.parse(
-    readFileSync(join(ROOT, "policies/gate-contract.json"), "utf8")
-  );
-  assertContractBinding(policy, gateContract);
-  const release: unknown = JSON.parse(
-    await runText("gh", [
-      "api",
-      `repos/${policy.source_repository}/releases/tags/engine-${policy.source_sha}`,
-    ])
-  );
-  assertDistributionAssets(release, policy);
-  const tag: unknown = JSON.parse(
-    await runText("gh", [
-      "api",
-      `repos/${policy.source_repository}/git/ref/tags/engine-${policy.source_sha}`,
-    ])
-  );
-  if (typeof tag !== "object" || tag === null ||
-      (tag as { object?: { sha?: string } }).object?.sha !== policy.source_sha) {
-    throw new CliError("Engine release tag does not match the pinned source SHA.", 65);
+  const binary = process.env.AW_ENGINE_BINARY ?? "";
+  if (!binary) {
+    throw new CliError("A verified engine binary is required for the contract check.", 65);
   }
-  const binary = process.env.AW_ENGINE_BINARY ?? (await fetchPinnedEngine(target));
+  const rulesets = readJsonFile(join(ROOT, "policies/rulesets.json"));
+  const gateContract = object(readJsonFile(join(ROOT, "policies/gate-contract.json")), "gate contract");
   const declared = branchPolicy(rulesets, gateContract);
-  for (const repository of declared.repositories) {
-    const expected = expectedBranchPolicyOutput(declared, repository);
-    const actual = parseEngineOutput(await resolvePinnedEnginePolicy(binary, repository));
-    assertPolicyCompatibility(actual, expected);
+  for (const item of declared.repositories) {
+    const expected = expectedBranchPolicyOutput(declared, item);
+    const output = join(mkdtempSync(join(tmpdir(), "aw-engine-output-")), "branch-policy.txt");
+    try {
+      await runCommand(binary, ["resolve-branch-policy", "--repository", item, join(ROOT, "policies")], {
+        cwd: ROOT,
+        env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "" },
+      });
+      assertPolicyCompatibility(parseEngineOutput(readFileSync(output, "utf8")), expected);
+    } finally {
+      rmSync(dirname(output), { recursive: true, force: true });
+    }
   }
+
+  let release: unknown;
+  try {
+    release = JSON.parse(
+      await runText("gh", [
+        "api",
+        `repos/${repository}/releases/tags/${releaseTag(fingerprint)}`,
+      ])
+    );
+  } catch {
+    // A pull request always predates the publish of its own fingerprint. On main,
+    // the distribution run is asynchronous, so absence is reported, not faked.
+    console.log(
+      `Engine release for fingerprint ${fingerprint} is not published yet; ` +
+        "consumers will use the controlled local build until it is."
+    );
+    console.log(`Engine behavior contract verified for ${centralSha} (${target}).`);
+    return;
+  }
+  const tag = JSON.parse(
+    await runText("gh", ["api", `repos/${repository}/git/ref/tags/${releaseTag(fingerprint)}`])
+  );
+  const buildCommit = assertReleaseIdentity(release, tag, fingerprint);
+  assertBuildCommitTree(buildCommit, rustTreeAt(repository, buildCommit), inputs.rustTree);
+  const releaseObject = object(release, "engine release");
+  const assets = Array.isArray(releaseObject.assets)
+    ? (releaseObject.assets as Array<Record<string, unknown>>)
+    : [];
+  const manifests = [];
+  for (const asset of assets) {
+    const name = typeof asset.name === "string" ? asset.name : "";
+    if (!name.startsWith("manifest-") || !name.endsWith(".json")) continue;
+    const targetName = name.slice("manifest-".length, -".json".length);
+    const body = await runText("gh", [
+      "api",
+      `repos/${repository}/releases/assets/${String(asset.id)}`,
+      "-H",
+      "Accept: application/octet-stream",
+    ]);
+    const manifest = parseEngineManifest(parseJson(body, "Engine manifest is invalid.", 65));
+    if (
+      manifest.target !== targetName ||
+      manifest.source_repository !== repository ||
+      manifest.source_tree !== inputs.rustTree ||
+      manifest.fingerprint !== fingerprint ||
+      manifest.build_workflow !== "engine-distribution.yml" ||
+      manifest.binary !== engineAssetName(manifest.name, manifest.target)
+    ) {
+      throw new CliError(`Engine manifest is inconsistent: ${targetName}`, 65);
+    }
+    manifests.push(manifest);
+  }
+  if (manifests.length === 0) {
+    throw new CliError("Engine release has no manifest assets.", 65);
+  }
+  assertManifestAssets(release, manifests);
   console.log(
-    `Pinned engine contract verified: ${policy.name} ${policy.version} from run ` +
-      `${policy.distribution_run_id} (${policy.source_sha}, ${target}).`
+    `Engine distribution verified: fingerprint ${fingerprint} at ${releaseTag(fingerprint)} ` +
+      `from build commit ${buildCommit} (${target}).`
   );
 }
 

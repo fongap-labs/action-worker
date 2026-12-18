@@ -33,8 +33,8 @@ test("private release preflight is read-only and runs only in the source caller"
 test("private release preflight rejects moved SHA, unsafe source and bad version", () => {
   const workflow = parse(readFileSync(file, "utf8")) as Workflow;
   const steps = workflow.jobs.preflight?.steps ?? [];
-  const guard = steps[0];
-  assert.equal(guard?.name, "Require private manual stable release at exact SHA");
+  const guard = steps.find((step) => step.name === "Require private manual stable release at exact SHA");
+  assert.ok(guard);
   const run = guard?.run ?? "";
   for (const required of [
     '"$EVENT" == "workflow_dispatch"',
@@ -57,8 +57,8 @@ test("private source and public control are pinned, credentials are not retained
   const source = steps.find((x) => x.name === "Checkout exact private stable source");
   const control = steps.find((x) => x.name === "Checkout immutable public Action Worker control");
   assert.equal(source?.with?.ref, "${{ inputs.source_sha }}");
-  assert.equal(control?.with?.ref, "${{ inputs.action_worker_sha }}");
-  assert.equal(control?.with?.repository, "fongap-labs/action-worker");
+  assert.equal(control?.with?.ref, "${{ steps.central.outputs.sha }}");
+  assert.equal(control?.with?.repository, "${{ job.workflow_repository }}");
   for (const item of [source, control]) {
     assert.equal(item?.with?.["persist-credentials"], false);
   }
@@ -86,9 +86,9 @@ test("private release caller is a pinned read-only central template", () => {
   assert.equal(job.if, undefined);
   assert.match(
     job.uses,
-    /^fongap-labs\/action-worker\/\.github\/workflows\/private-release-preflight\.yml@[a-f0-9]{40}$/
+    /^fongap-labs\/action-worker\/\.github\/workflows\/private-release-preflight\.yml@main$/
   );
-  assert.equal(job.with.action_worker_sha, job.uses.split("@")[1]);
+  assert.equal(job.with.action_worker_sha, undefined);
   assert.equal(job.with.source_sha, "${{ github.sha }}");
   assert.equal(job.with.product, "${{ inputs.product }}");
   assert.equal(job.with.requested_version, "${{ inputs.requested_version }}");

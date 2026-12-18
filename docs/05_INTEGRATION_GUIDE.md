@@ -8,6 +8,10 @@ Action Worker 负责组织级 CI、构建、测试、打包、发布与调度。
 
 工作流和调用方传递事件中的真实分支名；中央入口验证其策略角色、仓库授权和当前 SHA。角色状态、required check 与发布渠道在策略和共享门禁合同中定义，避免工作流各自维护分支清单。
 
+## 中央代码身份
+
+下游调用方使用 `fongap-labs/action-worker/.github/workflows/<入口>.yml@main`，不传中央提交 SHA。可复用工作流在每次运行开始时，从 GitHub 解析出的 `job.workflow_sha` 取得本次唯一的中央提交（并校验 `job.workflow_repository`），本次运行的所有检出、脚本、策略与引擎都固定到该提交。旧输入 `action_worker_sha` 在迁移期可选且被忽略，迁移完成后删除。禁止使用调用方的 `github.sha`、`github.workflow_sha`、远端分支当前头或下游输入替代中央提交。
+
 ## CI 与安全边界
 
 通知桥接仅发送仓库、PR、分支和不可变提交身份，不检出或运行 PR 代码。中央准备流程重新读取 GitHub 上的 PR 与分支信息、固定变更范围，再执行安全扫描、依赖完整性检查和所需 CI。私有仓库的源码测试留在仓库自己的 Actions runner；公开中央工作流只接收经验证的结果。

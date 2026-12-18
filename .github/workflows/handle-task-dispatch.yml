@@ -74,6 +74,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Validate request payload
         id: payload
@@ -212,6 +215,9 @@ jobs:
           persist-credentials: false
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
       - name: Resolve central runtime versions
         id: runtime
         run: node scripts/resolve-runtime-versions.mjs --github-output .
@@ -333,6 +339,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Export repository variables
         env:

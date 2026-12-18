@@ -314,28 +314,8 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub fn pinned_private_caller_blob_sha(
-    template: &str,
-    workflow: &str,
-    worker_sha: &str,
-) -> PolicyResult<String> {
-    if !is_sha(worker_sha) {
-        return Err(contract("Native CI worker SHA is invalid."));
-    }
-    let caller_pattern = regex::Regex::new(&format!(
-        r"{}\.yml@[a-f0-9]{{40}}",
-        regex::escape(workflow)
-    ))
-    .expect("caller pattern");
-    let worker_pattern =
-        regex::Regex::new(r"action_worker_sha: [a-f0-9]{40}").expect("worker pattern");
-    let candidate = worker_pattern
-        .replace(
-            &caller_pattern.replace(template, format!("{workflow}.yml@{worker_sha}").as_str()),
-            format!("action_worker_sha: {worker_sha}").as_str(),
-        )
-        .to_string();
-    git_blob_sha(candidate.as_bytes())
+pub fn caller_blob_sha(template: &str) -> PolicyResult<String> {
+    git_blob_sha(template.as_bytes())
 }
 
 pub struct PrivateDocsInputs<'a> {
@@ -436,17 +416,12 @@ pub fn verify_private_docs_bootstrap(inputs: &PrivateDocsInputs<'_>) -> PolicyRe
     ))
     .map_err(|_| contract("Private docs bridge template is unavailable."))?;
     let bridge_sha = git_blob_sha(&template)?;
-    let worker_sha = git_text(inputs.worker_root, &["rev-parse", "HEAD"])?;
-    if !is_sha(&worker_sha) {
-        return Err(contract("Native CI worker SHA is invalid."));
-    }
     let source_caller = std::fs::read_to_string(format!(
         "{}/templates/bridge/private-source-ci.yml",
         inputs.worker_root
     ))
     .map_err(|_| contract("Private docs caller template is unavailable."))?;
-    let source_caller_sha =
-        pinned_private_caller_blob_sha(&source_caller, "private-source-ci", &worker_sha)?;
+    let source_caller_sha = caller_blob_sha(&source_caller)?;
     if inputs.is_native_ci
         && (is_ref_check
             || git_text(inputs.target_root, &["rev-parse", "HEAD^{tree}"])?
@@ -464,10 +439,7 @@ pub fn verify_private_docs_bootstrap(inputs: &PrivateDocsInputs<'_>) -> PolicyRe
         inputs.worker_root
     ))
     .map_err(|_| contract("Private docs caller template is unavailable."))?;
-    let approved_main_caller_shas = vec![
-        git_blob_sha(main_caller.as_bytes())?,
-        pinned_private_caller_blob_sha(&main_caller, "private-ref-ci", &worker_sha)?,
-    ];
+    let approved_main_caller_shas = vec![git_blob_sha(main_caller.as_bytes())?];
     let base_entries = read_tree(inputs.base)?;
     let head_entries = read_tree(inputs.head)?;
     let mut approved_native_caller_shas: Vec<String> = if is_ref_check {

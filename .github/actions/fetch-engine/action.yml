@@ -1,25 +1,34 @@
 name: Fetch trusted engine
-description: Download, verify and install the pinned aw-engine binary for this runner.
+description: Resolve the engine for this exact central commit from a verified cache, a fingerprint-addressed release, or a controlled locked build.
 
 inputs:
   output:
     description: Destination path for the executable.
     required: false
     default: rust-engine/target/debug/aw-engine
+  source_repository:
+    description: Central governance repository that owns the engine distribution.
+    required: true
+  source_sha:
+    description: Exact central commit resolved for this run.
+    required: true
 
 outputs:
   path:
     description: Installed executable path.
     value: ${{ steps.install.outputs.path }}
+  fingerprint:
+    description: Build fingerprint of the locked engine inputs.
+    value: ${{ steps.inputs.outputs.fingerprint }}
 
 runs:
   using: composite
   steps:
-    - name: Install pinned engine
-      id: install
+    - name: Resolve runner target and build fingerprint
+      id: inputs
       shell: bash
       env:
-        ENGINE_OUTPUT: ${{ inputs.output }}
+        SOURCE_SHA: ${{ inputs.source_sha }}
       run: |
         set -Eeuo pipefail
         case "$(uname -s):$(uname -m)" in
@@ -33,12 +42,42 @@ runs:
             exit 65
             ;;
         esac
-        binary="$(node "$GITHUB_ACTION_PATH/../../../scripts/fetch-engine-artifact.ts" "$target" "$RUNNER_TEMP/aw-engine")"
+        # The action lives inside the checked-out central repository, so its own
+        # location identifies the exact source tree this run executes.
+        root="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
+        echo "target=$target" >> "$GITHUB_OUTPUT"
+        echo "root=$root" >> "$GITHUB_OUTPUT"
+        node "$root/scripts/engine-fingerprint.ts" "$SOURCE_SHA" --root "$root" --github-output
+
+    - name: Restore verified engine cache
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/aw-engine-cache
+        key: aw-engine-v1-${{ steps.inputs.outputs.fingerprint }}-${{ steps.inputs.outputs.target }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Install verified engine
+      id: install
+      shell: bash
+      env:
+        ENGINE_OUTPUT: ${{ inputs.output }}
+        TARGET: ${{ steps.inputs.outputs.target }}
+        ROOT: ${{ steps.inputs.outputs.root }}
+        SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+        SOURCE_SHA: ${{ inputs.source_sha }}
+        CACHE_DIR: ${{ runner.temp }}/aw-engine-cache
+      run: |
+        set -Eeuo pipefail
+        binary="$(node "$ROOT/scripts/fetch-engine-artifact.ts" "$TARGET" "$RUNNER_TEMP/aw-engine-download" \
+          --source-repository "$SOURCE_REPOSITORY" \
+          --source-sha "$SOURCE_SHA" \
+          --root "$ROOT" \
+          --cached-dir "$CACHE_DIR/$TARGET")"
         output="$ENGINE_OUTPUT"
-        if [[ "$output" != /* ]]; then
+        if [[ "$output" != /* && ! "$output" =~ ^[A-Za-z]:[\\/] ]]; then
           output="$GITHUB_WORKSPACE/$output"
         fi
-        if [[ "$target" == "x86_64-pc-windows-msvc" && "$output" != *.exe ]]; then
+        if [[ "$TARGET" == "x86_64-pc-windows-msvc" && "$output" != *.exe ]]; then
           output="${output}.exe"
         fi
         mkdir -p "$(dirname "$output")"

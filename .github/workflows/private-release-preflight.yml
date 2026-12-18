@@ -9,8 +9,10 @@ on:
         required: true
         type: string
       action_worker_sha:
-        required: true
+        description: Deprecated; the central workflow SHA resolved by GitHub is authoritative.
+        required: false
         type: string
+        default: ""
       product:
         required: true
         type: string
@@ -27,6 +29,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Resolve central workflow identity
+        id: central
+        shell: bash
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          LEGACY_SHA: ${{ inputs.action_worker_sha }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$WORKFLOW_REPOSITORY" == "fongap-labs/action-worker" ]] || {
+            echo "::error::Central workflow is not the governance repository." >&2
+            exit 77
+          }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Central workflow commit SHA is unavailable." >&2
+            exit 65
+          }
+          if [[ -n "$LEGACY_SHA" ]]; then
+            echo "::notice::action_worker_sha is deprecated and ignored; the resolved central workflow SHA is authoritative."
+          fi
+          echo "sha=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
       - name: Require private manual stable release at exact SHA
         shell: bash
         env:
@@ -36,7 +59,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EVENT_SHA: ${{ github.sha }}
           SOURCE_SHA: ${{ inputs.source_sha }}
-          ACTION_WORKER_SHA: ${{ inputs.action_worker_sha }}
+          ACTION_WORKER_SHA: ${{ steps.central.outputs.sha }}
           VERSION: ${{ inputs.requested_version }}
           PRODUCT: ${{ inputs.product }}
         run: |
@@ -59,8 +82,8 @@ jobs:
       - name: Checkout immutable public Action Worker control
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: fongap-labs/action-worker
-          ref: ${{ inputs.action_worker_sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ steps.central.outputs.sha }}
           path: aw
           persist-credentials: false
 
@@ -68,7 +91,7 @@ jobs:
         shell: bash
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
-          ACTION_WORKER_SHA: ${{ inputs.action_worker_sha }}
+          ACTION_WORKER_SHA: ${{ steps.central.outputs.sha }}
           PRODUCT: ${{ inputs.product }}
         run: |
           set -Eeuo pipefail

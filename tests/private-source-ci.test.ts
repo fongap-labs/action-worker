@@ -52,7 +52,7 @@ test("every Linux shard and Windows use trusted base controls and exact PR merge
     const pack = steps.find((x) => x.name === "Checkout pinned public test pack");
     assert.equal(merge?.with?.ref, "${{ needs.prepare.outputs.merge_sha }}");
     assert.equal(controls?.with?.ref, "${{ inputs.base_sha }}");
-    assert.equal(pack?.with?.ref, "${{ inputs.action_worker_sha }}");
+    assert.equal(pack?.with?.ref, "${{ needs.prepare.outputs.central_sha }}");
     for (const step of [merge, controls, pack]) {
       assert.equal(step?.with?.["persist-credentials"], false);
     }
@@ -89,7 +89,7 @@ test("private caller pins PR merge parents and executes mandatory private securi
   const pinned = security.steps.find(
     (step) => step.name === "Checkout pinned public security tools"
   );
-  assert.equal(pinned?.with?.ref, "${{ inputs.action_worker_sha }}");
+  assert.equal(pinned?.with?.ref, "${{ needs.prepare.outputs.central_sha }}");
   assert.equal(pinned?.with?.["persist-credentials"], false);
   const verification = security.steps.find(
     (step) => step.name === "Verify immutable security inputs"
@@ -106,7 +106,8 @@ test("private CI installs the pinned engine without compiling it", async () => {
   assert.doesNotMatch(source, /cargo build|rust-toolchain@/);
   assert.equal(source.match(/uses: \.\/aw\/\.github\/actions\/fetch-engine/g)?.length, 3);
   const action = await readFile(".github/actions/fetch-engine/action.yml", "utf8");
-  assert.match(action, /GITHUB_ACTION_PATH\/\.\.\/\.\.\/\.\.\/scripts\/fetch-engine-artifact\.ts/);
+  assert.match(action, /GITHUB_ACTION_PATH\/\.\.\/\.\.\/\.\./);
+  assert.match(action, /scripts\/fetch-engine-artifact\.ts/);
 });
 
 test("private source changes are screened before security and platform suites", async () => {
@@ -187,9 +188,7 @@ test("pinned private caller transports its actual target branch and matches the 
     caller,
     /github\.event\.pull_request\.title|github\.event\.inputs|workflow_dispatch/
   );
-  const approvedCodeSha = "2e78ec5599f9f0d2753fd5eda90b69f625dc8190";
-  assert.ok(caller.includes(`private-source-ci.yml@${approvedCodeSha}`));
-  assert.ok(caller.includes(`action_worker_sha: ${approvedCodeSha}`));
-  assert.match(caller, /private-source-ci\.yml@[0-9a-f]{40}/);
+  assert.ok(caller.includes("private-source-ci.yml@main"));
+  assert.doesNotMatch(caller, /action_worker_sha:|private-source-ci\.yml@[0-9a-f]{40}/);
   assert.doesNotMatch(caller, /secrets:|secrets\.|workflow_dispatch|pull_request:|write-all/);
 });

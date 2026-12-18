@@ -53,6 +53,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Validate PR request
         id: payload
@@ -141,6 +144,9 @@ jobs:
 
       - name: Fetch trusted engine
         uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
 
       - name: Resolve CI evidence API scope
         id: evidence_scope

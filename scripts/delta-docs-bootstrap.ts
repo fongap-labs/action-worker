@@ -307,16 +307,8 @@ export function verifyPrivateDocsTrees(
   }
 }
 
-export function pinnedPrivateCallerBlobSha(
-  template: string,
-  workflow: "private-source-ci" | "private-ref-ci",
-  workerSha: string
-): string {
-  if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
-  const candidate = template
-    .replace(new RegExp(workflow + "\\.yml@[a-f0-9]{40}"), workflow + ".yml@" + workerSha)
-    .replace(/action_worker_sha: [a-f0-9]{40}/, "action_worker_sha: " + workerSha);
-  const bytes = Buffer.from(candidate);
+export function callerBlobSha(template: string): string {
+  const bytes = Buffer.from(template);
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
@@ -377,13 +369,11 @@ export function verifyPrivateDocsBootstrap(
     .update(template)
     .digest("hex");
   const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const workerSha = git(workerRoot, ["rev-parse", "HEAD"]).toString("utf8").trim();
-  if (!shaPattern.test(workerSha)) throw new CliError("Native CI worker SHA is invalid.", 65);
   const sourceCaller = readFileSync(
     join(workerRoot, "templates/bridge/private-source-ci.yml"),
     "utf8"
   );
-  const sourceCallerSha = pinnedPrivateCallerBlobSha(sourceCaller, "private-source-ci", workerSha);
+  const sourceCallerSha = callerBlobSha(sourceCaller);
   if (
     isNativeCi &&
     (isRefCheck ||
@@ -395,11 +385,7 @@ export function verifyPrivateDocsBootstrap(
     throw new CliError("Native docs CI requires the exact integrated candidate tree.", 65);
   }
   const mainCaller = readFileSync(join(workerRoot, "templates/bridge/private-ref-ci.yml"), "utf8");
-  const mainBytes = Buffer.from(mainCaller);
-  const approvedMainCallerShas = [
-    createHash("sha1").update(`blob ${mainBytes.length}\0`).update(mainBytes).digest("hex"),
-    pinnedPrivateCallerBlobSha(mainCaller, "private-ref-ci", workerSha),
-  ];
+  const approvedMainCallerShas = [callerBlobSha(mainCaller)];
   const baseEntries = readTree(base);
   const headEntries = readTree(head);
   const approvedNativeCallerShas: string[] = isRefCheck ? [sourceCallerSha] : [];
