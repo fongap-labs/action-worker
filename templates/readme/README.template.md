@@ -10,7 +10,7 @@ fongap-labs 仓库 README 模板
 
 {{一句话定位：为谁解决什么问题}}
 
-[![Status](https://img.shields.io/github/actions/workflow/status/fongap-labs/{{仓库名}}/{{主工作流}}?style=flat-square&labelColor=1B2A41&label=Status)](https://github.com/fongap-labs/{{仓库名}}/actions/workflows/{{主工作流}}) [![License](https://img.shields.io/badge/License-{{许可证}}-0969DA?style=flat-square&labelColor=1B2A41)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/fongap-labs/{{仓库名}}/{{主工作流}}?style=flat-square&labelColor=1B2A41&label=CI)](https://github.com/fongap-labs/{{仓库名}}/actions/workflows/{{主工作流}}) [![License](https://img.shields.io/badge/License-{{许可证}}-0969DA?style=flat-square&labelColor=1B2A41)](LICENSE)
 
 [快速开始](#快速开始) · [系统架构](#系统架构) · [文档导航](#文档导航) · [安全策略](SECURITY.md)
 
