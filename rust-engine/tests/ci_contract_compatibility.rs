@@ -1,5 +1,6 @@
 use aw_engine::ci_contract_compatibility::{scan, ReadJson, ScanResult};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::HashMap;
 
 struct Fixture {
@@ -92,4 +93,77 @@ fn unsupported_downstream_jobs_block_compatibility() {
         }))),
     );
     assert_eq!(scan(&fixture(manifests)).expect("scan").incompatible, 1);
+}
+
+#[test]
+fn missing_manifest_keeps_default_linux_and_invalid_manifest_is_incompatible() {
+    let absent = scan(&fixture(HashMap::new())).expect("scan");
+    assert_eq!(absent.manifests, 0);
+    assert_eq!(absent.incompatible, 0);
+
+    let mut manifests = HashMap::new();
+    manifests.insert(
+        "fongap-labs/private-app".to_string(),
+        Some(json!({ "encoding": "base64", "content": "%%%" })),
+    );
+    assert_eq!(scan(&fixture(manifests)).expect("scan").incompatible, 1);
+}
+
+struct FailingReader;
+
+impl ReadJson for FailingReader {
+    fn get(&self, _path: &str, _optional: bool) -> Result<Option<Value>, String> {
+        Err("403".to_string())
+    }
+}
+
+#[test]
+fn partial_inventory_duplicate_identity_and_unreadable_contents_fail_closed() {
+    let partial = Fixture {
+        repositories: json!({ "total_count": 3, "repositories": [] }),
+        manifests: HashMap::new(),
+    };
+    assert!(scan(&partial).unwrap_err().contains("incomplete"));
+
+    let repository =
+        json!({ "full_name": "fongap-labs/public-app", "default_branch": "main", "private": false, "archived": false });
+    let duplicate = Fixture {
+        repositories: json!({ "total_count": 1, "repositories": [repository.clone(), repository] }),
+        manifests: HashMap::new(),
+    };
+    assert!(scan(&duplicate).unwrap_err().contains("invalid"));
+
+    assert!(scan(&FailingReader).unwrap_err().contains("403"));
+}
+
+struct ChangingInventory {
+    page: Cell<usize>,
+}
+
+impl ReadJson for ChangingInventory {
+    fn get(&self, path: &str, _optional: bool) -> Result<Option<Value>, String> {
+        if !path.starts_with("installation/repositories") {
+            return Ok(None);
+        }
+        let page = self.page.get() + 1;
+        self.page.set(page);
+        let total_count = if page == 1 { 101 } else { 99 };
+        let repositories: Vec<Value> = (0..100)
+            .map(|index| {
+                json!({
+                    "full_name": format!("fongap-labs/repo-{index}"),
+                    "default_branch": "main",
+                    "private": true,
+                    "archived": true
+                })
+            })
+            .collect();
+        Ok(Some(json!({ "total_count": total_count, "repositories": repositories })))
+    }
+}
+
+#[test]
+fn truncated_or_inconsistent_pagination_never_reports_success() {
+    let reader = ChangingInventory { page: Cell::new(0) };
+    assert!(scan(&reader).unwrap_err().contains("changed"));
 }
