@@ -32,6 +32,30 @@
       "declaration": "^6.0.3",
       "reason": "Delta #112/#115 validated native TypeScript 7.0.2 via @typescript/native; TypeScript 6 remains necessary for Typert, repository semantic tools and bundler peers. Review when the supported programmatic API is available; do not auto-extend.",
       "expires_on": "2026-12-31"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "main",
+      "dependency": "tool:python",
+      "declaration": ">=3.11",
+      "reason": "Root-layout migration moved the pyproject.toml manifests from projects/delta to the repository root; the same declaration existed before. One-time path-move accommodation; remove after the migration.",
+      "expires_on": "2027-01-31"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "main",
+      "dependency": "tool:node",
+      "declaration": "22",
+      "reason": "Root-layout migration moved .nvmrc from projects/delta to the repository root; the same declaration existed before. One-time path-move accommodation; remove after the migration.",
+      "expires_on": "2027-01-31"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "main",
+      "dependency": "npm:typescript",
+      "declaration": "^7.0.2",
+      "reason": "Root-layout migration moved apps/desktop/package.json from projects/delta to the repository root; the same declaration existed before. One-time path-move accommodation; remove after the migration.",
+      "expires_on": "2027-01-31"
     }
   ]
 }
