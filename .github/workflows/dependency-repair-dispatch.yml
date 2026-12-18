@@ -144,7 +144,7 @@ jobs:
         shell: bash
         run: |
           if [ -z "${AW_CHECKOUT_TOKEN:-}" ]; then
-            echo "::error::Missing required secret AW_CHECKOUT_TOKEN. Grant Contents: Read on the private target repository. Configure in fongap-labs/action-worker → Settings → Secrets and variables → Actions. No token fallback is permitted." >&2
+            echo "::error::Missing required secret AW_CHECKOUT_TOKEN. Grant Contents: Read on the private target repository. Configure in $GITHUB_REPOSITORY → Settings → Secrets and variables → Actions. No token fallback is permitted." >&2
             exit 77
           fi
 
@@ -243,6 +243,7 @@ jobs:
 
       - name: Confine generated outputs
         id: collect
+        shell: bash
         env:
           OUTPUT_PATHS_JSON: ${{ needs.prepare.outputs.output_paths_json }}
         run: |

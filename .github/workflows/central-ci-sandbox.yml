@@ -807,6 +807,7 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_HEAD_SHA: ${{ inputs.head_sha }}
+          TARGET_REPOSITORY: ${{ inputs.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
           $expected = $env:EXPECTED_HEAD_SHA
@@ -816,7 +817,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $checkout -cne $expected) { exit 0 }
 
           # Only a public fixed GitHub remote; no credentials or target-provided URL.
-          $remote = @( & git -c credential.helper= ls-remote --symref https://github.com/fongap-labs/delta.git HEAD 2>$null )
+          $remote = @( & git -c credential.helper= ls-remote --symref "https://github.com/$env:TARGET_REPOSITORY.git" HEAD 2>$null )
           if ($LASTEXITCODE -ne 0 -or $remote.Count -ne 2) { exit 0 }
           $branch = [regex]::Match([string]$remote[0], '^ref: refs/heads/[A-Za-z0-9._/-]+\s+HEAD$')
           $head = [regex]::Match([string]$remote[1], '^([0-9a-f]{40})\s+HEAD$')
