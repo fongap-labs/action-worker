@@ -333,7 +333,7 @@ jobs:
           toolchain: 1.100.1
       - name: Build central packaging engine
         if: ${{ matrix.packaging != null }}
-        run: cargo build --manifest-path "$GITHUB_WORKSPACE/aw-release-assembly/rust-engine/Cargo.toml"
+        run: cargo build --manifest-path "${{ github.workspace }}/aw-release-assembly/rust-engine/Cargo.toml"
 
       - name: Install ZIP tools
         if: ${{ matrix.packaging.format == 'zip' && runner.os == 'Linux' }}
