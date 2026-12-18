@@ -10,7 +10,7 @@ Action Worker 负责组织级 CI、构建、测试、打包、发布与调度。
 
 ## 中央代码身份
 
-下游调用方使用 `fongap-labs/action-worker/.github/workflows/<入口>.yml@main`，不传中央提交 SHA。可复用工作流在每次运行开始时，从 GitHub 解析出的 `job.workflow_sha` 取得本次唯一的中央提交（并校验 `job.workflow_repository`），本次运行的所有检出、脚本、策略与引擎都固定到该提交。旧输入 `action_worker_sha` 在迁移期可选且被忽略，迁移完成后删除。禁止使用调用方的 `github.sha`、`github.workflow_sha`、远端分支当前头或下游输入替代中央提交。
+下游调用方使用 `fongap-labs/action-worker/.github/workflows/<入口>.yml@main`，不传中央提交 SHA。可复用工作流在每次运行开始时，从 GitHub 解析出的 `job.workflow_sha` 取得本次唯一的中央提交（并校验 `job.workflow_repository`），本次运行的所有检出、脚本、策略与引擎都固定到该提交。旧输入 `action_worker_sha` 已删除。禁止使用调用方的 `github.sha`、`github.workflow_sha`、远端分支当前头或下游输入替代中央提交。
 
 ## CI 与安全边界
 
