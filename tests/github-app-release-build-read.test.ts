@@ -8,6 +8,7 @@ type Step = {
   id?: string;
   env?: Record<string, string>;
   if?: string;
+  run?: string;
   with?: Record<string, string | boolean>;
 };
 
@@ -18,6 +19,18 @@ test("Release Build uses GitHub App for preflight and a dedicated read-only chec
   };
   assert.doesNotMatch(source, /secrets\.AW_CONTROL_TOKEN/);
   const prepare = workflow.jobs.prepare?.steps ?? [];
+  assert.equal(
+    prepare.find((step) => step.name === "Resolve ingress source read scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
+  );
+  assert.equal(
+    prepare.find((step) => step.name === "Resolve release source status scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
+  assert.equal(
+    prepare.find((step) => step.name === "Resolve source audit API scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   const read = prepare.find((step) => step.name === "Mint release source read token");
   assert.equal(read?.id, "app_read");
   assert.equal(read?.with?.["permission-contents"], "read");

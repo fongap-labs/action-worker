@@ -95,7 +95,7 @@ jobs:
         id: ingress_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository || inputs.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts release-source
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
 
       - name: Mint release source read token
         id: app_read
@@ -128,7 +128,7 @@ jobs:
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.ingress.outputs.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint release source status token
         if: steps.ingress.outputs.release_channel == 'stable'
@@ -173,7 +173,7 @@ jobs:
         id: audit_scope
         env:
           TARGET_REPOSITORY: ${{ steps.ingress.outputs.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint source audit status token
         if: steps.ingress.outputs.release_channel == 'stable'
