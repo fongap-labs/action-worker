@@ -297,8 +297,24 @@ export function intakeReadRepositoryNames(
   return [...new Set([controlName, ...policyRepositoryNames])].join(",");
 }
 
+// Manual input only. Authorization still belongs to resolve-github-api-scope.
+export function manualSourceRepository(input: string, owner: string): string {
+  const name = input.trim();
+  const repository = name.includes("/") ? name : `${owner}/${name}`;
+  if (!repositoryPattern.test(repository) || !belongsToOwner(repository, owner) ||
+      repository.split("/").some((part) => part === "." || part === "..")) {
+    throw new CliError("请填写本组织的仓库名或 owner/name，不能填写网址或分支。", 64);
+  }
+  return repository;
+}
+
 async function main(): Promise<void> {
   const [command, first = "", second = ""] = process.argv.slice(2);
+  if (command === "manual-source") {
+    const repository = manualSourceRepository(process.env.SOURCE_INPUT ?? "", readRepositoryPolicyOwner());
+    await appendLines(process.env.GITHUB_OUTPUT, [`repository=${repository}`]);
+    return;
+  }
   const policy = JSON.parse(readRepositoryPolicyText()) as Record<string, RepositoryCapability[]>;
 
   if (command === "list" && capabilitySet.has(first)) {
@@ -341,7 +357,7 @@ async function main(): Promise<void> {
   }
 
   throw new CliError(
-    "Usage: repository-policy.ts <list CAPABILITY | validate REPOSITORY CAPABILITY>",
+    "Usage: repository-policy.ts <manual-source | list CAPABILITY | validate REPOSITORY CAPABILITY>",
     64
   );
 }

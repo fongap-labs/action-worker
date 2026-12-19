@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parse } from "yaml";
 import {
   assertBetaDeployTrigger,
   betaDeployCredentialPlan,
@@ -136,10 +137,9 @@ test("manual Beta dispatch carries its trigger and never starts the stable write
     ?.split("- name: Mint deploy source CI status token")[0];
   assert.match(manual ?? "", /source_branch: \$source_branch/);
   assert.match(manual ?? "", /trigger: "manual"/);
-  assert.match(
-    workflow,
-    /- name: Attest the source stable write\n\s+if: steps\.manual_request\.outputs\.source_role != 'beta' && steps\.dispatch_request\.outputs\.source_role != 'beta'/
-  );
+  const steps = parse(workflow).jobs.prepare.steps as Array<{ name: string; if?: string }>;
+  const condition = steps.find((step) => step.name === "Attest the source stable write")?.if;
+  assert.match(condition ?? "", /steps\.manual_request\.outputs\.source_role != 'beta' && steps\.dispatch_request\.outputs\.source_role != 'beta'/);
   const audit = workflow.split("  record_production_deployment:")[1];
   assert.match(audit ?? "", /needs\.prepare\.outputs\.environment == 'production'/);
 });

@@ -536,6 +536,15 @@ async function deployGroups(): Promise<{ workflow: string; job: string }> {
   return { workflow: parsed.concurrency.group, job: parsed.jobs.deploy.concurrency.group };
 }
 
+test("a preview cannot replace a pending deployment for the same target", async () => {
+  const { workflow } = await deployGroups();
+  assert.equal(renderGroup(workflow, {
+    "inputs.validation_only": "true",
+    "inputs.source_repository": "org/service",
+    "github.run_id": "123",
+  }), "source-script-preview-123");
+});
+
 test("the deploy pipeline group is unique per repository, product and environment", async () => {
   const { workflow } = await deployGroups();
   const group = (product: string | undefined, environment: string) =>

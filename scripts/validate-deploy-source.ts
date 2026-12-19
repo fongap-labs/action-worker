@@ -325,8 +325,9 @@ async function main(): Promise<void> {
     );
     writeEvidence = "Beta branch CI evidence: verified";
   } else {
-    // The main deployment requests central CI immediately before validation.
-    await requireVerifiedCiEvidence(reader, request.source_repository, resolvedSha, centralCiWait);
+    // A read-only preview never requests a run, so inspect the current evidence once.
+    const wait = process.env.AW_VALIDATION_ONLY === "true" ? {} : centralCiWait;
+    await requireVerifiedCiEvidence(reader, request.source_repository, resolvedSha, wait);
     const mainWrite = await assertTrustedMainWrite(
       reader,
       request.source_repository,

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       source_repository:
-        description: 源仓库名称，包含所有者和仓库名
+        description: 仓库名（本组织可只填名称，也可填 owner/name）
         required: true
         type: string
       requested_version:
@@ -18,9 +18,15 @@ on:
         required: false
         type: string
       product:
-        description: 产品目录名称。多产品仓库必填，单产品仓库留空
+        description: 产品（只有多个产品时才填目录名）
         required: false
         type: string
+
+      validation_only:
+        description: 只检查发布条件（不构建、不上传、不发布）
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,10 +97,17 @@ jobs:
           source_sha: ${{ github.sha }}
           use_cache: "false"
 
+      - name: Resolve manual repository name
+        if: github.event_name == 'workflow_dispatch'
+        id: manual_source
+        env:
+          SOURCE_INPUT: ${{ inputs.source_repository }}
+        run: node scripts/repository-policy.ts manual-source
+
       - name: Resolve ingress source read scope
         id: ingress_scope
         env:
-          TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository || inputs.source_repository }}
+          TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}
         run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
 
       - name: Mint release source read token
@@ -116,7 +129,7 @@ jobs:
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           RELEASE_DISPATCH_JSON: ${{ toJSON(github.event.client_payload) }}
-          RELEASE_SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+          RELEASE_SOURCE_REPOSITORY: ${{ steps.manual_source.outputs.repository }}
           RELEASE_REQUESTED_VERSION: ${{ inputs.requested_version }}
           RELEASE_PRODUCT: ${{ inputs.product }}
           RELEASE_SOURCE_BRANCH: ${{ inputs.source_branch }}
@@ -124,14 +137,14 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-build-ingress
 
       - name: Resolve release source status scope
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: &write_evidence steps.ingress.outputs.release_channel == 'stable' && !(github.event_name == 'workflow_dispatch' && inputs.validation_only)
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.ingress.outputs.source_repository }}
         run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint release source status token
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: *write_evidence
         id: status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -142,7 +155,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint central CI dispatch token
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: *write_evidence
         id: dispatch_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -155,7 +168,7 @@ jobs:
       # Intake may not have reached this source yet, so a release asks for central CI on its own
       # source now; the validation below waits for the verdict.
       - name: Request central CI for the source
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: *write_evidence
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
@@ -169,14 +182,14 @@ jobs:
       # same way Intake does, so the release does not wait for the next Intake run. The validation
       # stays the authority and reports an untrusted write.
       - name: Resolve source audit API scope
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: *write_evidence
         id: audit_scope
         env:
           TARGET_REPOSITORY: ${{ steps.ingress.outputs.source_repository }}
         run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint source audit status token
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: *write_evidence
         id: audit_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -187,7 +200,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint source audit issue token
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: *write_evidence
         id: audit_issue_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -198,7 +211,7 @@ jobs:
           permission-issues: write
 
       - name: Attest the source main write
-        if: steps.ingress.outputs.release_channel == 'stable'
+        if: *write_evidence
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.audit_status_app.outputs.token }}
@@ -213,12 +226,33 @@ jobs:
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
           RELEASE_BUILD_REQUEST_JSON: ${{ steps.ingress.outputs.request_json }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-release-build-request policies/runner.json
 
+      - name: Explain preflight failure
+        if: failure() && github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          {
+            echo '## 预检未通过，未启动发布'
+            if [[ "${{ steps.ingress.outcome }}" != success ]]; then
+              echo '请查看首个失败步骤，确认仓库名、分支、产品和版本号（如 v1.2.3）。'
+            else
+              echo '请查看首个失败步骤。若缺少 CI 证明，请等源仓库检查通过后重新运行。若权限不足，请联系仓库管理员。'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report release validation
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.validation_only
+        run: |
+          echo '## 发布预检通过，未构建或发布' >> "$GITHUB_STEP_SUMMARY"
+          echo '正式发布会重新校验提交和权限。确认版本号后，重新运行并取消勾选「只检查发布条件」。' >> "$GITHUB_STEP_SUMMARY"
+
   build:
     name: Build release / ${{ matrix.id }}
+    if: github.event_name != 'workflow_dispatch' || !inputs.validation_only
     needs: prepare
     strategy:
       fail-fast: false
@@ -523,6 +557,7 @@ jobs:
           output: aw-release-privacy/rust-engine/target/debug/aw-engine
 
       - name: Enforce build asset privacy before first upload
+        id: privacy
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -530,6 +565,13 @@ jobs:
             "$RUNNER_TEMP/release-build" \
             "$GITHUB_WORKSPACE/aw-release-privacy/policies/security.json" \
             --diagnostics --candidate-report "$RUNNER_TEMP/release-privacy-report.json"
+
+      - name: Explain blocked artifact upload
+        if: failure() && steps.privacy.outcome == 'failure'
+        shell: bash
+        run: |
+          echo '## 隐私检查未通过，已阻止上传构建产物' >> "$GITHUB_STEP_SUMMARY"
+          echo '请维护者查看此任务的扫描结果和可用的 release-privacy 诊断文件。请勿公开原始文件或直接放宽规则。' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release privacy diagnostics
         if: failure()
@@ -931,6 +973,7 @@ jobs:
           permission-contents: write
 
       - name: Dispatch Release Governance
+        id: dispatch
         if: needs.prepare.outputs.release_channel == 'stable' || needs.prepare.outputs.beta_release_enabled == 'true'
         env:
           GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
@@ -973,3 +1016,14 @@ jobs:
             --method POST \
             "repos/$GITHUB_REPOSITORY/dispatches" \
             --input - <<< "$payload"
+
+      - name: Report publication handoff
+        if: always()
+        shell: bash
+        run: |
+          case "${{ steps.dispatch.outcome }}:${{ job.status }}" in
+            success:success) echo '## 已提交发布请求。请在[自动 · 发布分发](${{ github.server_url }}/${{ github.repository }}/actions/workflows/handle-release-dispatch.yml)中核对结果，最终以目标仓库的 Release 为准。' ;;
+            skipped:success) echo '## 仅生成了构建产物。当前渠道未启用自动发布，无需重复提交。' ;;
+            failure:*) echo '## 未确认发布请求是否送达。请先检查发布分发记录和目标版本，避免重复发布。' ;;
+            *) echo '## 未完成打包，请查看首个失败步骤。' ;;
+          esac >> "$GITHUB_STEP_SUMMARY"

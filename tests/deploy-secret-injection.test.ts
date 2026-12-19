@@ -516,9 +516,10 @@ test("source-script retries pin current default-branch policy once for all prote
   assert.ok(prepare && variableJob && deploy);
   const first = prepare.steps?.find((step) => step.name === "Checkout control plane");
   assert.equal(first?.with?.ref, "${{ github.event.repository.default_branch }}");
-  const revision = prepare.steps?.find((step) => step.id === "control_revision");
-  assert.match(revision?.run ?? "", /git rev-parse HEAD/);
-  assert.equal(prepare.outputs?.control_sha, "${{ steps.control_revision.outputs.sha }}");
+  assert.equal(first?.id, "control_revision");
+  const engine = prepare.steps?.find((step) => step.name === "Fetch trusted engine");
+  assert.equal(prepare.outputs?.control_sha, "${{ steps.control_revision.outputs.commit }}");
+  assert.equal(engine?.with?.source_sha, prepare.outputs?.control_sha);
   const variablesCheckout = variableJob.steps?.find(
     (step) => step.name === "Check out trusted control implementation"
   );

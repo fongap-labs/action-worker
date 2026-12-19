@@ -63,7 +63,7 @@ test("central deployment uses ops only for authorized credential read and record
     "${{ format('{0},{1}', github.event.repository.name, steps.api_scope.outputs.repository_name) }}"
   );
   assert.deepEqual(workflow.on?.workflow_dispatch?.inputs?.validation_only, {
-    description: "Validate deployment authorization and credential Environment without deploying",
+    description: "只检查部署条件（不部署，不修改源仓库）",
     required: false,
     type: "boolean",
     default: false,
@@ -72,8 +72,8 @@ test("central deployment uses ops only for authorized credential read and record
     prepare.outputs?.validation_only,
     "${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}"
   );
-  assert.match(gatewayVariables.if ?? "", /validation_only != 'true'/);
-  assert.match(deploy.if ?? "", /validation_only != 'true'/);
+  assert.match(gatewayVariables.if ?? "", /validation_only == 'false'/);
+  assert.match(deploy.if ?? "", /validation_only == 'false'/);
   assert.equal(
     prepare.outputs?.credential_environment,
     "${{ steps.source.outputs.credential_environment }}"
@@ -142,6 +142,8 @@ test("central deployment uses ops only for authorized credential read and record
   const audit = record.steps?.find(
     (step) => step.name === "Record success-only production Deployment using scoped GitHub token"
   );
+  assert.equal(audit?.env?.CONTROL_SHA, "${{ needs.prepare.outputs.control_sha }}");
+  assert.match(audit?.run ?? "", /--arg ref "\$CONTROL_SHA"/);
   assert.equal(audit?.env?.GH_TOKEN, "${{ github.token }}");
   assert.equal(audit?.env?.TARGET_ENVIRONMENT, "${{ needs.prepare.outputs.environment }}");
   assert.match(audit?.run ?? "", /\[\[ "\$SOURCE_SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]/);

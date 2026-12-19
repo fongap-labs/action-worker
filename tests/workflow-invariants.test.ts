@@ -637,3 +637,34 @@ test("superseded PR heads are cancelled through their own Central CI group", asy
   assert.match(String(discover.env?.HEAD_SHA), /steps\.resolved\.outputs\.head_sha/);
   assert.match(String(discover.env?.AW_CONTROL_TOKEN), /steps\.app_read\.outputs\.token/);
 });
+
+test("manual previews only read existing evidence and cannot publish or deploy", async () => {
+  for (const name of ["release-app.yml", "deploy-source-script.yml"]) {
+    const jobs = (await workflow(name)).jobs;
+    const steps = jobs.prepare?.steps ?? [];
+    const source = steps.find((step) => step.id === "manual_source");
+    assert.equal(source?.if, "github.event_name == 'workflow_dispatch'");
+    assert.equal(source?.env?.SOURCE_INPUT, "${{ inputs.source_repository }}");
+    const scope = steps.find((step) => step.env?.TARGET_REPOSITORY);
+    assert.equal(scope?.env?.TARGET_REPOSITORY, "${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}");
+    const validator = steps.find((step) => step.id === (jobs.build ? "request" : "source"));
+    assert.equal(validator?.if, undefined);
+    assert.equal(validator?.env?.AW_VALIDATION_ONLY, "${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}");
+    for (const step of steps) {
+      if (Object.values(step.with ?? {}).includes("write") ||
+          /scripts\/(intake-main-ci|audit-main-writes)\.ts/.test(step.run ?? "")) {
+        assert.ok(step.if?.endsWith("&& !(github.event_name == 'workflow_dispatch' && inputs.validation_only)"), step.name);
+      }
+    }
+    if (name === "release-app.yml") {
+      assert.equal(jobs.build?.if, "github.event_name != 'workflow_dispatch' || !inputs.validation_only");
+      for (const id of ["verify", "attest", "package"]) {
+        assert.ok(jobs[id]?.needs?.includes("build"));
+        assert.equal(jobs[id]?.if, undefined);
+      }
+    } else {
+      assert.match(jobs.deploy?.if ?? "", /validation_only == 'false'/);
+      assert.match(jobs.record_production_deployment?.if ?? "", /needs.deploy.result == 'success'/);
+    }
+  }
+});

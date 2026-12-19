@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       source_repository:
-        description: 源仓库（owner/name 形式，例如 your-org/your-service）
+        description: 仓库名（本组织可只填名称，也可填 owner/name）
         required: true
         type: string
       source_sha:
-        description: 目标提交 SHA（40 位；留空则部署所选分支最新提交）
+        description: 提交编号（通常留空，自动使用所选分支最新提交）
         required: false
         type: string
       source_branch:
@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       product:
-        description: 产品目录名（多产品仓库位于 projects/<产品>/ 下，必填；单产品仓库清单在 .github/ 根下，留空）
+        description: 产品（只有多个产品时才填目录名）
         required: false
         type: string
       environment:
@@ -26,7 +26,7 @@ on:
         required: false
         type: string
       validation_only:
-        description: Validate deployment authorization and credential Environment without deploying
+        description: 只检查部署条件（不部署，不修改源仓库）
         required: false
         type: boolean
         default: false
@@ -37,7 +37,7 @@ permissions:
 # One pipeline group per repository, product and environment. Must differ from the deploy job-level
 # group below, or the deploy job deadlocks behind its own run and fails without starting.
 concurrency:
-  group: ${{ format('source-script-deploy-pipeline-{0}{1}-{2}', github.event.client_payload.source_repository || inputs.source_repository || 'manual', (github.event.client_payload.product || inputs.product) && format('-{0}', github.event.client_payload.product || inputs.product) || '', github.event.client_payload.environment || inputs.environment || 'manual') }}
+  group: ${{ inputs.validation_only && format('source-script-preview-{0}', github.run_id) || format('source-script-deploy-pipeline-{0}{1}-{2}', github.event.client_payload.source_repository || inputs.source_repository || 'manual', (github.event.client_payload.product || inputs.product) && format('-{0}', github.event.client_payload.product || inputs.product) || '', github.event.client_payload.environment || inputs.environment || 'manual') }}
   cancel-in-progress: false
 
 jobs:
@@ -54,6 +54,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
       pull-requests: read
       checks: read
       statuses: read
@@ -73,29 +74,16 @@ jobs:
       credential_environment: ${{ steps.source.outputs.credential_environment }}
       create_deployment: ${{ steps.source.outputs.create_deployment }}
       validation_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
-      control_sha: ${{ steps.control_revision.outputs.sha }}
+      control_sha: ${{ steps.control_revision.outputs.commit }}
 
     steps:
+      # On a rerun github.sha is the old event revision. Pin the actual default-branch checkout once.
       - name: Checkout control plane
+        id: control_revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-
-      # GitHub reruns keep the original workflow SHA. Do not reuse the old
-      # policy from that SHA when deploying a newly approved source revision.
-      # All downstream jobs pin the same trusted stable control commit.
-      - name: Pin current trusted deployment control
-        id: control_revision
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          sha="$(git rev-parse HEAD)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "::error::Cannot pin trusted Action Worker control revision." >&2
-            exit 65
-          }
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Resolve central runtime versions
         id: runtime
@@ -114,7 +102,8 @@ jobs:
         uses: ./.github/actions/fetch-engine
         with:
           source_repository: ${{ github.repository }}
-          source_sha: ${{ github.sha }}
+          source_sha: ${{ steps.control_revision.outputs.commit }}
+          use_cache: "false"
 
       - name: Resolve repository dispatch request
         id: dispatch_request
@@ -151,10 +140,17 @@ jobs:
             echo "source_role=$source_role"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Resolve manual repository name
+        if: github.event_name == 'workflow_dispatch'
+        id: manual_source
+        env:
+          SOURCE_INPUT: ${{ inputs.source_repository }}
+        run: node scripts/repository-policy.ts manual-source
+
       - name: Resolve deploy source API scope
         id: api_scope
         env:
-          TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository || inputs.source_repository }}
+          TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}
         run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope deploy'
 
       # The prepare job only reads source facts; deployment secrets are available later
@@ -179,7 +175,7 @@ jobs:
         id: source_visibility
         env:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
-          SOURCE_REPOSITORY: ${{ github.event.client_payload.source_repository || inputs.source_repository }}
+          SOURCE_REPOSITORY: ${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -196,7 +192,7 @@ jobs:
         env:
           GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           AW_DEPLOY_SOURCE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
-          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+          SOURCE_REPOSITORY: ${{ steps.manual_source.outputs.repository }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           SOURCE_BRANCH: ${{ inputs.source_branch }}
           SOURCE_PRODUCT: ${{ inputs.product }}
@@ -277,7 +273,7 @@ jobs:
           echo "request_json=$request" >> "$GITHUB_OUTPUT"
 
       - name: Mint deploy source CI status token
-        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
+        if: &write_evidence steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta' && !(github.event_name == 'workflow_dispatch' && inputs.validation_only)
         id: ci_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -288,7 +284,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint central CI dispatch token
-        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
+        if: *write_evidence
         id: ci_dispatch_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -304,7 +300,7 @@ jobs:
       # scripts/dispatch-central-deploy.ts). The validation stays the authority and reports an
       # untrusted write.
       - name: Request central CI for the source
-        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
+        if: *write_evidence
         env:
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.ci_status_app.outputs.token }}
@@ -315,14 +311,14 @@ jobs:
         run: node scripts/intake-main-ci.ts
 
       - name: Resolve source audit API scope
-        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
+        if: *write_evidence
         id: audit_scope
         env:
           TARGET_REPOSITORY: ${{ steps.manual_request.outputs.source_repository || github.event.client_payload.source_repository }}
         run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint source audit status token
-        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
+        if: *write_evidence
         id: audit_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -333,7 +329,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint source audit issue token
-        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
+        if: *write_evidence
         id: audit_issue_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -344,7 +340,7 @@ jobs:
           permission-issues: write
 
       - name: Attest the source stable write
-        if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
+        if: *write_evidence
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.audit_status_app.outputs.token }}
@@ -360,6 +356,7 @@ jobs:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
           DEPLOY_REQUEST_JSON: ${{ steps.dispatch_request.outputs.request_json || steps.manual_request.outputs.request_json }}
         run: node scripts/validate-deploy-source.ts source-script true policies/runner.json
 
@@ -373,6 +370,19 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" verify-deploy-credential-environment
 
+      - name: Explain preflight failure
+        if: failure() && github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          {
+            echo '## 预检未通过，未启动部署'
+            if [[ "${{ steps.manual_request.outcome }}" != success ]]; then
+              echo '请查看首个失败步骤，确认仓库名、分支、产品和环境。'
+            else
+              echo '请查看首个失败步骤。若缺少 CI 证明，请等源仓库检查通过后重新运行。若权限不足，请联系仓库管理员。'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Report read-only deployment authorization result
         if: github.event_name == 'workflow_dispatch' && inputs.validation_only
         env:
@@ -383,17 +393,18 @@ jobs:
         shell: bash
         run: |
           {
-            echo "## Read-only deployment authorization validation"
-            printf '%s\n' "- Source repository: ${SOURCE_REPOSITORY}"
-            printf '%s\n' "- Product: ${SOURCE_PRODUCT:-root product}"
-            printf '%s\n' "- Target environment: ${SOURCE_ENVIRONMENT}"
-            printf '%s\n' "- Credential Environment: ${CREDENTIAL_ENVIRONMENT}"
+            echo "## 部署预检通过，未执行部署"
+            echo "如需部署，请重新运行工作流并取消勾选「只检查部署条件」。正式执行会重新核对最新提交和权限。"
+            printf '%s\n' "- 源仓库 ${SOURCE_REPOSITORY}"
+            printf '%s\n' "- 产品 ${SOURCE_PRODUCT:-默认产品}"
+            printf '%s\n' "- 目标环境 ${SOURCE_ENVIRONMENT}"
+            printf '%s\n' "- 凭据环境 ${CREDENTIAL_ENVIRONMENT}"
           } >> "${GITHUB_STEP_SUMMARY}"
 
   gateway_variables:
     # Only validated non-sensitive Variables are exported; no ops Secret crosses the trust boundary.
     needs: prepare
-    if: needs.prepare.result == 'success' && needs.prepare.outputs.validation_only != 'true' && needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
     name: Resolve AI Gateway deployment Variables from Action Worker repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -454,7 +465,7 @@ jobs:
     needs: [prepare, gateway_variables]
     # A skipped ops job is normal for non-Gateway deployments. Gateway production
     # requires an approved, successful ops read; failure cannot bypass this gate.
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.validation_only != 'true' && ((needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == '' && needs.gateway_variables.result == 'success') || ((needs.prepare.outputs.source_repository != 'fongap-labs/ai-gateway' || needs.prepare.outputs.environment == 'beta') && needs.gateway_variables.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && ((needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == '' && needs.gateway_variables.result == 'success') || ((needs.prepare.outputs.source_repository != 'fongap-labs/ai-gateway' || needs.prepare.outputs.environment == 'beta') && needs.gateway_variables.result == 'skipped')) }}
     # Exactly one GitHub Environment per deployment job. The prepare gate checks
     # the source manifest against the central authorization policy.
     environment:
@@ -688,6 +699,7 @@ jobs:
         run: node control/scripts/stage-deploy-secret-bundle.ts
 
       - name: Execute source-owned deploy entrypoint
+        id: publish
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -698,7 +710,11 @@ jobs:
         shell: bash
         run: |
           {
-            echo "## Source Script central deployment"
+            case "${{ steps.publish.outcome }}" in
+              success) echo "## 部署脚本已成功执行，请核对线上版本和健康状态" ;;
+              skipped|'') echo "## 未执行部署脚本，请检查上方失败的准备步骤" ;;
+              *) echo "## 部署未确认成功。请先检查线上版本、健康状态和回滚记录，再决定是否重试。" ;;
+            esac
             echo
             echo "- Source: $DEPLOY_SOURCE_REPOSITORY@$DEPLOY_SOURCE_SHA"
             echo "- Product: ${DEPLOY_PRODUCT:-(root)}"
@@ -753,14 +769,16 @@ jobs:
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           SOURCE_PRODUCT: ${{ needs.prepare.outputs.product }}
           TARGET_ENVIRONMENT: ${{ needs.prepare.outputs.environment }}
+          CONTROL_SHA: ${{ needs.prepare.outputs.control_sha }}
         run: |
           set -Eeuo pipefail
+          [[ "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 77
           [[ "$GITHUB_REF" == "refs/heads/$GITHUB_DEFAULT_BRANCH" && "$TARGET_ENVIRONMENT" == production ]] || exit 77
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 77
           # The publication has already passed source gates and completed in
           # the protected ops Job. This records evidence; it deploys nothing.
           body="$(jq -nc \
-            --arg ref "$GITHUB_SHA" \
+            --arg ref "$CONTROL_SHA" \
             --arg source "$SOURCE_REPOSITORY" \
             --arg sha "$SOURCE_SHA" \
             --arg product "$SOURCE_PRODUCT" \

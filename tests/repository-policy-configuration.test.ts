@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import {
   assertRepositoryPoliciesMatch,
+  manualSourceRepository,
   assertRuntimeRepositoryPolicyConfigured,
   parseVersionedRepositoryPolicy,
   readConfiguredRepositoryPolicyText,
@@ -273,5 +274,13 @@ test("policy-reading jobs use scoped environments without admin-ops access", asy
       "${{ vars.AW_REPOSITORY_POLICY }}",
       `${path}: ${jobName}`
     );
+  }
+});
+
+test("manual repository shorthand stays inside the control owner and cannot inject outputs", () => {
+  assert.equal(manualSourceRepository("  product  ", "org"), "org/product");
+  assert.equal(manualSourceRepository("org/product", "org"), "org/product");
+  for (const input of ["", ".", "..", "other/product", "org/product/main", "https://github.com/org/product", "x\nowner=other"]) {
+    assert.throws(() => manualSourceRepository(input, "org"));
   }
 });
