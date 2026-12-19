@@ -13,7 +13,6 @@ import type { GithubReader } from "../scripts/github-api.ts";
 import {
   assertTrustedMainWrite,
   hasVerifiedMainWriteGuard,
-  parseMainWriteRequest,
   validateMainWriteProvenance,
 } from "../scripts/main-write-guard.ts";
 import {
@@ -346,20 +345,6 @@ test("release contracts bind source, artifact provenance, target, assets, and li
       "fongap/target": ["release-target"],
     })
   );
-});
-
-test("main write contract is exact and rejects caller trust claims", () => {
-  const request = {
-    schema_version: "1",
-    request_id: "main:1",
-    repository: "fongap-labs/plugins",
-    before_sha: "1".repeat(40),
-    head_sha: "2".repeat(40),
-    event: "push",
-  };
-  assert.deepEqual(parseMainWriteRequest(request), request);
-  assert.throws(() => parseMainWriteRequest({ ...request, trusted: true }));
-  assert.throws(() => parseMainWriteRequest({ ...request, head_sha: request.before_sha }));
 });
 
 test("main write guard accepts central merge authority and preserves local self-check mode", async () => {

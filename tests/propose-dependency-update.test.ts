@@ -6,7 +6,6 @@ import {
   buildAgentGuideProposal,
   buildEngineeringProposal,
   buildNodeProposal,
-  discoverProposalTargets,
   publishNodeProposal,
   requiresProposalAuthorization,
 } from "../scripts/propose-dependency-update.ts";
@@ -33,31 +32,6 @@ const lock = JSON.stringify({
   },
 });
 
-test("batch targets include only active public repositories with existing PR grants", () => {
-  const input = {
-    full_name: repo,
-    private: false,
-    archived: false,
-    default_branch: stableBranch,
-  };
-  const result = discoverProposalTargets(
-    [
-      input,
-      { ...input, full_name: "fongap-labs/private", private: true },
-      { ...input, full_name: "fongap-labs/archived", archived: true },
-      { ...input, full_name: "fongap-labs/ungranted" },
-      { ...input, full_name: "fongap-labs/excluded" },
-    ],
-    {
-      [repo]: ["pr"],
-      "fongap-labs/private": ["pr"],
-      "fongap-labs/archived": ["pr"],
-      "fongap-labs/excluded": ["pr"],
-    },
-    ["fongap-labs/excluded"]
-  );
-  assert.deepEqual(result, [repo]);
-});
 
 test("Node proposals update npm root metadata without altering resolved dependencies", () => {
   const changes = buildNodeProposal(

@@ -260,42 +260,6 @@ export type ReleaseChangeInput = {
   categories: readonly string[];
 };
 
-// The one version section a release change adds. The heading is read from the change itself.
-function addedReleaseHeading(baseChangelog: string, headChangelog: string): ReleaseHeading {
-  const baseHeadings = new Set(baseChangelog.split(/\r?\n/));
-  const added = headChangelog
-    .split(/\r?\n/)
-    .filter((line) => !baseHeadings.has(line))
-    .map(releaseHeadingOf)
-    .filter((heading): heading is ReleaseHeading => heading !== null);
-  if (added.length !== 1) {
-    throw new CliError(
-      `::error::A release pull request must add exactly one version section; found ${added.length}.`,
-      65
-    );
-  }
-  return added[0] as ReleaseHeading;
-}
-
-// A release pull request is accepted only when it exactly promotes the base [Unreleased] entries. The version heading is read from the change itself, so
-// the check cannot be satisfied by anything other than the entries it claims to release.
-export function assertReleaseChange(input: ReleaseChangeInput): ReleaseHeading {
-  const heading = addedReleaseHeading(input.baseChangelog, input.headChangelog);
-  const expected = promoteUnreleased(input.baseChangelog, {
-    version: heading.version,
-    date: heading.date,
-    releaseUrl: heading.releaseUrl,
-    categories: input.categories,
-  });
-  if (input.headChangelog.trimEnd() !== expected.trimEnd()) {
-    throw new CliError(
-      "::error::The release change does not match the base [Unreleased] entries.",
-      65
-    );
-  }
-  return heading;
-}
-
 export type ScopedReleaseChangeInput = {
   baseChangelog: string;
   headChangelog: string;

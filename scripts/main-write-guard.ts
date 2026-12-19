@@ -63,49 +63,12 @@ export function mainWriteEvidenceError(
     : new CliError(message, 65);
 }
 
-const requestPattern = /^[A-Za-z0-9._:-]{1,128}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 
 function getControlRepository(): string {
   // The control plane runs this script, so the repository it runs in is the control repository.
   return controlRepositoryOf();
-}
-
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return (
-    actual.length === expected.length && actual.every((item, index) => item === expected[index])
-  );
-}
-
-export function parseMainWriteRequest(value: unknown): MainWriteRequest {
-  if (
-    !isJsonRecord(value) ||
-    !exactKeys(value, [
-      "before_sha",
-      "event",
-      "head_sha",
-      "repository",
-      "request_id",
-      "schema_version",
-    ]) ||
-    value.schema_version !== "1" ||
-    typeof value.request_id !== "string" ||
-    !requestPattern.test(value.request_id) ||
-    typeof value.repository !== "string" ||
-    !repositoryPattern.test(value.repository) ||
-    typeof value.before_sha !== "string" ||
-    !shaPattern.test(value.before_sha) ||
-    typeof value.head_sha !== "string" ||
-    !shaPattern.test(value.head_sha) ||
-    value.event !== "push" ||
-    value.before_sha === value.head_sha
-  ) {
-    throw new CliError("::error::Main write request is invalid.", 64);
-  }
-  return value as MainWriteRequest;
 }
 
 function appSlug(value: unknown): string {

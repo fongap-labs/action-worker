@@ -83,21 +83,6 @@ export function isStagedTransferDirection(pull: unknown, repository: string): bo
   );
 }
 
-export function isManagedTransferDirection(pull: unknown, repository: string): boolean {
-  if (!isJsonRecord(pull)) return false;
-  const base = isJsonRecord(pull.base) ? pull.base : {};
-  const head = isJsonRecord(pull.head) ? pull.head : {};
-  const source = getJsonString(head, "ref");
-  const target = getJsonString(base, "ref");
-  return (
-    isManagedBranchRef(source) &&
-    isManagedBranchRef(target) &&
-    source !== target &&
-    getJsonString(head.repo, "full_name") === repository &&
-    getJsonString(base.repo, "full_name") === repository
-  );
-}
-
 export function hasManagedPullHead(pull: unknown): boolean {
   return isJsonRecord(pull) && isReservedMergeSourceRef(getJsonString(pull.head, "ref"));
 }

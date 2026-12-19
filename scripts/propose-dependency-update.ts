@@ -65,32 +65,6 @@ function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-export function discoverProposalTargets(
-  inventory: readonly InventoryRepo[],
-  grants: unknown,
-  exclusions: readonly string[]
-): string[] {
-  const policy = parseRepositoryPolicy(grants);
-  const branchPolicy = readBranchPolicy();
-  return [
-    ...new Set(
-      inventory
-        .filter(
-          (repo) =>
-            repositoryPattern.test(repo.full_name) &&
-            repo.full_name !== control &&
-            repo.private === false &&
-            !repo.archived &&
-            !repo.disabled &&
-            isDefaultBranch(repo.full_name, repo.default_branch ?? "", branchPolicy) &&
-            !exclusions.includes(repo.full_name) &&
-            policy[repo.full_name]?.includes("pr")
-        )
-        .map((repo) => repo.full_name)
-    ),
-  ].sort();
-}
-
 function serializeJson(value: unknown, original: string): string {
   const indent = /^([ \t]+)"/m.exec(original)?.[1] ?? "  ";
   const newline = original.includes("\r\n") ? "\r\n" : "\n";
