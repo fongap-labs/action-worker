@@ -500,6 +500,8 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["dependency-repair-dispatch.yml", "prepare", "Resolve dependency repair status scope"],
     ["dependency-repair-dispatch.yml", "publish", "Resolve dependency repair publish scope"],
     ["dependency-repair-dispatch.yml", "finalize", "Resolve final dependency repair status scope"],
+    ["ci-follow-up.yml", "follow-up", "Resolve CI evidence repository scope"],
+    ["audit-config-scope.yml", "propose-dependencies", "Resolve managed PR scope"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",

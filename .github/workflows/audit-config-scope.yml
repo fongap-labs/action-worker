@@ -259,12 +259,19 @@ jobs:
           AW_PROPOSAL_ADMIN_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
         run: node scripts/propose-dependency-update.ts prepare
 
+      - name: Fetch trusted engine
+        if: inputs.confirm && steps.plan.outputs.changed == 'true'
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve managed PR scope
         if: inputs.confirm && steps.plan.outputs.changed == 'true'
         id: scope
         env:
           TARGET_REPOSITORY: ${{ matrix.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint proposal read token
         if: inputs.confirm && steps.plan.outputs.changed == 'true'
