@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { parse } from "yaml";
 import {
   parseDeployManifest,
   parseDeployPlan,
@@ -147,6 +149,43 @@ test("deploy manifest resolution requires explicit deploy capability and privile
       reader
     ),
     /privileged trust domain/
+  );
+});
+
+test("production deploy manifest resolution uses the trusted Rust engine", async () => {
+  const sourceScript = await readFile("scripts/validate-deploy-source.ts", "utf8");
+  const centralDeploy = await readFile("scripts/dispatch-central-deploy.ts", "utf8");
+  assert.match(sourceScript, /resolveDeployManifestWithTrustedEngine/);
+  assert.match(centralDeploy, /resolveDeployManifestWithTrustedEngine/);
+
+  const deployWorkflow = parse(
+    await readFile(".github/workflows/deploy-source-script.yml", "utf8")
+  ) as { jobs: Record<string, { steps: Array<{ name?: string; run?: string; uses?: string }> }> };
+  const validateJob = Object.values(deployWorkflow.jobs).find((job) =>
+    job.steps.some((step) => step.name === "Validate deploy source")
+  );
+  assert.ok(validateJob);
+  assert.ok(
+    validateJob.steps.findIndex((step) => step.name === "Fetch trusted engine") <
+      validateJob.steps.findIndex((step) => step.name === "Validate deploy source")
+  );
+
+  const followUp = parse(await readFile(".github/workflows/ci-follow-up.yml", "utf8")) as {
+    jobs: Record<string, { steps: Array<{ name?: string; run?: string; uses?: string }> }>;
+  };
+  const followUpSteps = followUp.jobs["follow-up"]?.steps ?? [];
+  assert.ok(
+    followUpSteps.findIndex((step) => step.name === "Fetch trusted engine") <
+      followUpSteps.findIndex((step) => step.run?.includes("scripts/dispatch-central-deploy.ts"))
+  );
+
+  const intake = parse(await readFile(".github/workflows/intake.yml", "utf8")) as {
+    jobs: Record<string, { steps: Array<{ name?: string; run?: string; uses?: string }> }>;
+  };
+  const deploySteps = intake.jobs["deploy-schedules"]?.steps ?? [];
+  assert.ok(
+    deploySteps.findIndex((step) => step.name === "Fetch trusted engine") <
+      deploySteps.findIndex((step) => step.run?.includes("scripts/dispatch-scheduled-deploys.ts"))
   );
 });
 
