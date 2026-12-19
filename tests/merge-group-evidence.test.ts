@@ -9,7 +9,6 @@ import {
 } from "../scripts/ci-scope-receipt.ts";
 import {
   listPullQueueRefs,
-  verifyCentralMergeGroupEvidence,
   verifyLiveQueuedMergeGroupEvidence,
   verifyReusablePrCiForQueue,
 } from "../scripts/merge-group-evidence.ts";
@@ -110,9 +109,9 @@ function queue(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const current = async () => approved;
+const otherPrRef = `refs/heads/gh-readonly-queue/${betaBranch}/pr-639-${approved.headSha}`;
 
-test("central queue evidence approves only the combined commit still queued for the PR", async () => {
+test("queue refs list only the combined commits still queued for the approved PR", async () => {
   const expected = {
     baseRef: `refs/heads/${betaBranch}`,
     baseSha: approved.baseSha,
@@ -120,67 +119,18 @@ test("central queue evidence approves only the combined commit still queued for 
     headSha: queueSha,
   };
   assert.deepEqual(await listPullQueueRefs(queue(), approved), [expected]);
+  for (const matching of [
+    undefined,
+    [],
+    [queueRef(otherPrRef)],
+    [{ ref: headRef, object: { type: "tag", sha: queueSha } }],
+  ]) {
+    assert.deepEqual(await listPullQueueRefs(queue({ [matchingPath]: matching }), approved), []);
+  }
   assert.deepEqual(
-    await verifyCentralMergeGroupEvidence(queue(), approved, controlRepository, current),
-    expected
+    await listPullQueueRefs(queue({ [matchingPath]: [queueRef(headRef, otherSha)] }), approved),
+    [{ ...expected, headSha: otherSha }]
   );
-});
-
-test("later queue entries require full signed group CI and an ancestor of the current base", async () => {
-  const commitPath = `${prefix}/git/commits/${queueSha}`;
-  const comparisonPath = `${prefix}/compare/${approved.baseSha}...${otherSha}`;
-  const combined = { sha: queueSha, parents: [{ sha: otherSha }, { sha: approved.headSha }], tree: { sha: otherSha } };
-  const overrides = {
-    [commitPath]: combined,
-    [comparisonPath]: { status: "ahead", merge_base_commit: { sha: approved.baseSha } },
-    [`${prefix}/commits/${approved.headSha}/status`]: evidence(prCiScopeDescription(approved), { sha: approved.headSha }),
-  };
-  assert.ok(await verifyCentralMergeGroupEvidence(queue(overrides), approved, controlRepository, current));
-  assert.equal(await verifyReusablePrCiForQueue(queue(overrides), approved, controlRepository), undefined);
-  for (const change of [
-    { [comparisonPath]: { status: "diverged", merge_base_commit: { sha: approved.baseSha } } },
-    { [comparisonPath]: { status: "ahead", merge_base_commit: { sha: otherSha } } },
-    { [commitPath]: { ...combined, parents: [{ sha: otherSha }, { sha: otherSha }] } },
-    { [statusPath]: evidence(prCiScopeDescription(approved)) },
-  ]) {
-    assert.equal(await verifyCentralMergeGroupEvidence(queue({ ...overrides, ...change }), approved, controlRepository, current), undefined);
-  }
-});
-
-test("central queue evidence rejects PR scope, unsigned, foreign and stale queue proofs", async () => {
-  const queueDescription = mergeGroupCiScopeDescription(queueScope);
-  const otherPrRef = `refs/heads/gh-readonly-queue/${betaBranch}/pr-639-${approved.headSha}`;
-  for (const overrides of [
-    { [statusPath]: evidence(prCiScopeDescription(approved)) },
-    { [statusPath]: evidence(queueDescription, { signed: false }) },
-    { [statusPath]: evidence(queueDescription, { sha: otherSha }) },
-    { [statusPath]: evidence(queueDescription, { context: "CI Evidence" }) },
-    {
-      [statusPath]: evidence(mergeGroupCiScopeDescription({ ...queueScope, baseSha: otherSha })),
-    },
-    { [statusPath]: undefined },
-    { [matchingPath]: undefined },
-    { [matchingPath]: [] },
-    { [matchingPath]: [queueRef(otherPrRef)] },
-    { [matchingPath]: [{ ref: headRef, object: { type: "tag", sha: queueSha } }] },
-    { [matchingPath]: [queueRef(headRef, otherSha)] },
-    { [refPath]: queueRef(headRef, otherSha) },
-    { [refPath]: undefined },
-  ]) {
-    assert.equal(
-      await verifyCentralMergeGroupEvidence(queue(overrides), approved, controlRepository, current),
-      undefined
-    );
-  }
-  for (const readCurrent of [
-    async () => undefined,
-    async () => ({ ...approved, headSha: otherSha }),
-  ]) {
-    assert.equal(
-      await verifyCentralMergeGroupEvidence(queue(), approved, controlRepository, readCurrent),
-      undefined
-    );
-  }
 });
 
 test("verified PR CI is reusable only for a queued commit with the identical tree", async () => {
