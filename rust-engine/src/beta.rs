@@ -131,10 +131,6 @@ pub fn verify_current_beta_source(
     let statuses = reader
         .get(&format!("repos/{repository}/commits/{sha}/status"))
         .map_err(|error| PolicyError::new(error.message, 75))?;
-    let context = contract
-        .context(repository, branch, "ci_evidence")
-        .map(str::to_string)
-        .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
     let workflow_paths = contract
         .trusted_workflows
         .get("ci_evidence")
@@ -144,13 +140,13 @@ pub fn verify_current_beta_source(
         control_repository,
         target_repository: repository,
         target_sha: sha,
+        expected_branch: Some(branch),
         workflow_paths: &workflow_paths,
         ..Default::default()
     };
-    if !crate::ci_evidence::has_verified_control_status(
+    if !crate::ci_evidence::has_verified_ci_evidence_with_queue_fallback(
         reader,
         &statuses,
-        &context,
         &options,
         contract,
         branch_policy,
