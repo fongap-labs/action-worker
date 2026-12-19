@@ -164,20 +164,3 @@ export function validateConfigIdentity(value: ConfigIdentity): void {
     throw new CliError("Generated configuration cannot invent an alias mapping.", 77);
   }
 }
-
-// This is a *safety precondition*, not a write grant. A future writer must
-// separately verify a fresh approved plan, central authority and single-writer
-// lease before calling any API. Security-sensitive Variables are never eligible
-// for ordinary drift reconciliation.
-export function assertOrdinaryVariableReconcileCandidate(identity: ConfigIdentity): void {
-  validateConfigIdentity(identity);
-  if (
-    identity.sensitivity !== "variable" ||
-    identity.security_impact !== "ordinary-business" ||
-    identity.generation_policy !== "never" ||
-    identity.stored_name !== identity.logical_name ||
-    identity.source !== "consumer-declaration"
-  ) {
-    throw new CliError("Configuration requires a protected change plan.", 77);
-  }
-}
