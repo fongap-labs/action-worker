@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { verifyDmgProbe } from "../scripts/packaging-toolchain-preflight.ts";
+import { CliError } from "../scripts/runtime-command.ts";
 
 type ContractRule = {
   properties: {
@@ -109,5 +111,25 @@ test("native packaging integration covers every declared format and Linux/Window
       ),
       `The contract must declare ${type}/${platform}/${format}`
     );
+  }
+});
+
+test("only a temporarily unavailable DMG probe is verified a second time", async () => {
+  const busy = new CliError("hdiutil: verify failed - Resource temporarily unavailable");
+  const invalid = new CliError("hdiutil: verify failed - checksum mismatch");
+  const calls: string[][] = [];
+  await verifyDmgProbe("probe.dmg", async (command, args) => {
+    calls.push([command, ...args]);
+    if (calls.length === 1) throw busy;
+    return Buffer.alloc(0);
+  });
+  assert.deepEqual(calls, Array(2).fill(["hdiutil", "verify", "probe.dmg"]));
+  for (const error of [busy, invalid]) {
+    let attempts = 0;
+    await assert.rejects(verifyDmgProbe("probe.dmg", async () => {
+      attempts++;
+      throw error;
+    }), error);
+    assert.equal(attempts, error === busy ? 2 : 1);
   }
 });

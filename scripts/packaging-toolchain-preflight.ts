@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sleep } from "./lib/promise-delay-runtime.ts";
 import { createReleaseArchive } from "./release-archive-engine.ts";
 import {
   assertPackagingRunner,
@@ -73,6 +74,21 @@ async function verifyArchiveTool(format: "zip" | "tar.gz"): Promise<void> {
   }
 }
 
+export async function verifyDmgProbe(image: string, command = runCommand): Promise<void> {
+  const verify = () => command("hdiutil", ["verify", image], { timeoutMs: 120_000, maxBuffer: 1_000_000 });
+  try {
+    await verify();
+  } catch (error) {
+    // DiskImages can briefly hold the newly created probe. Never retry integrity errors.
+    if (!(error instanceof CliError) ||
+        !/(?:^|\n)hdiutil: verify failed - Resource temporarily unavailable$/.test(error.message)) {
+      throw error;
+    }
+    await sleep(1000);
+    await verify();
+  }
+}
+
 async function verifyDmgToolchain(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "aw-dmg-preflight-"));
   try {
@@ -85,7 +101,7 @@ async function verifyDmgToolchain(): Promise<void> {
       ["create", "-srcfolder", source, "-format", "UDZO", "-volname", "AWPreflight", "-o", image],
       { timeoutMs: 120_000, maxBuffer: 1_000_000 }
     );
-    await runCommand("hdiutil", ["verify", image], { timeoutMs: 120_000, maxBuffer: 1_000_000 });
+    await verifyDmgProbe(image);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
