@@ -404,6 +404,17 @@ test("automatic control PR merge atomically pins the validated head SHA", async 
   assert.match(automaticMerge?.if ?? "", /github\.event_name == 'pull_request'/);
   assert.match(automaticMerge?.if ?? "", /needs\.validate-merge\.result == 'success'/);
   assert.doesNotMatch(automaticMerge?.if ?? "", /workflow_ref/);
+  const steps = automaticMerge?.steps ?? [];
+  const eligibility = steps.find((step) => step.name === "Resolve automatic merge eligibility");
+  assert.ok(eligibility?.run);
+  assert.match(eligibility.run, /automatic-merge-eligibility/);
+  assert.match(eligibility.run, /WORKFLOW_REF/);
+  assert.equal(steps.find((step) => step.name === "Checkout trusted stable controller")?.if,
+    "${{ steps.eligibility.outputs.eligible == 'true' }}");
+  assert.equal(steps.find((step) => step.name === "Mint narrowly scoped merge token")?.if,
+    "${{ steps.eligibility.outputs.eligible == 'true' }}");
+  assert.equal(steps.find((step) => step.name === "Merge the exact validated PR head")?.if,
+    "${{ steps.eligibility.outputs.eligible == 'true' }}");
   const merge = config.jobs["automatic-squash-merge"]?.steps?.find(
     (step) => step.name === "Merge the exact validated PR head"
   );
