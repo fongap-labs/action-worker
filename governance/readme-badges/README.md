@@ -1,6 +1,6 @@
 # README 徽标中央治理
 
-本目录是 fongap-labs 全组织 README 徽标的唯一真源：色板、类别映射、样式规范、仓库注册表与可复用生成机制。下游仓库只保留生成结果，不维护配色配置、生成脚本或状态映射逻辑。
+本目录是 fongap-labs 全组织 README 徽标的唯一真源：色板、类别映射、平台词表、样式规范、按分支的仓库注册表、生成器与状态刷新器。下游仓库只保留生成结果，不维护配色配置、生成脚本或状态映射逻辑。
 
 ## 唯一合法色板
 
@@ -18,43 +18,78 @@
 | Language / Runtime | `#89684D` |
 | 其他静态徽标 | `#54677D` |
 
-禁止自行调整、扩展或使用 Shields.io 默认配色。全部色值对白字对比度 ≥ 4.5:1（见测试）。统一 `flat-square` 风格，无图标、圆角、渐变、阴影，徽标文字为英文，每仓库不超过 3 个徽标。
+禁止自行调整、扩展或使用 Shields.io 默认配色。全部色值对白字对比度 ≥ 4.5:1（见测试）。统一 `flat-square` 风格，无图标、圆角、渐变、阴影，徽标文字为英文，每个目标分支不超过 3 个徽标。
 
-## 文件
+## 目标模型：仓库 + 长期分支
 
-| 文件 | 作用 |
-|---|---|
-| `palette.json` | 唯一色板与样式令牌 |
-| `categories.json` | 类别映射、排序、上限、状态语义与规则 |
-| `registry.json` | 仓库徽标数据（类型、取值、链接、可见性） |
-| `generate.mjs` | 零依赖生成器：读取真实 workflow 状态、按色板输出规范徽标行 |
-| `templates/readme/README.template.md` | 仓库 README 模板，徽标行须使用中央生成结果 |
-| `tests/kit/readme-badges.test.mjs` | 一致性测试（色板、跨仓同色、相邻异色、状态映射、对比度） |
+`registry.json` 按仓库登记一个或多个 `targets`，每个 target 有独立的 `ref`（长期分支）与徽标组合：
 
-## 状态与颜色
+- `delta` 同时登记 `main` 与 `custom`，两条独立历史各自拥有 README 与 CI 状态。
+- 其他仓库当前只有 `main`；创建新的受治理长期分支（如 `next`）时，在 `registry.json` 增加一个 target 即可，无需改代码。
+- 冻结历史分支（`legacy/**`，由 `frozen_ref_patterns` 声明）不得登记；它们受“Protect Legacy Branches”规则集保护，保留历史快照，不参与同步。
 
-生成器读取 GitHub Actions workflow 的最新真实运行状态，按下表选取**唯一合法**的动态色写入 Shields.io URL 的 `color=` 参数：
+## 动态徽标：稳定 README + 外部状态
+
+README 中的 CI 徽标固定为 Shields.io endpoint：
+
+```
+https://img.shields.io/endpoint?url=<aw-state 上的状态 JSON>
+```
+
+状态 JSON（由 `refresh-state.mjs` 写入 `fongap-labs/action-worker` 的 `aw-state` 数据分支，路径 `badges/v1/<仓库>/<分支>/<工作流>.json`）形如：
+
+```json
+{
+  "schemaVersion": 1,
+  "label": "CI",
+  "message": "passing",
+  "color": "367A48",
+  "labelColor": "19283E",
+  "style": "flat-square"
+}
+```
+
+生成器读取 GitHub Actions 在该分支上的最新真实运行状态，按 `categories.json` 的 `statusSemantics` 映射后选取**唯一合法**的动态色：
 
 | 真实状态 | 语义 | 色值 |
 |---|---|---|
 | `completed` + `success` | 成功 | `#367A48` |
 | `completed` + 其他结论（failure/timed_out/cancelled 等） | 失败 | `#B84242` |
 | `in_progress` / `queued` / `waiting` / `pending` / `requested` | 等待、运行中 | `#8C682B` |
-| 无运行记录、读取失败、未知状态 | 未知、未运行 | `#64748B` |
+| 无运行记录、未知状态 | 未知、未运行 | `#64748B` |
 
-Shields.io 不支持按状态自定义颜色（其 workflow status 徽标成功色为默认的 `#4b0`，不在合法色板内），因此颜色由中央生成器依据真实状态解析后固定到 URL；徽标文字仍由 Shields.io 实时读取真实状态。状态变化后需重新运行生成器并同步 README；在禁止新增独立服务、工作流和门禁的约束下，这是满足“实际渲染 SVG 必须为指定色值”的最低维护成本方案。读取失败时回退为 `#64748B`，绝不回退到 Shields 默认色。
+- 每个 target 只读取自己分支的运行记录，`delta` 的 `main` 与 `custom` 互不污染。
+- 读取失败先重试；持续失败时保留上一份有效状态；从未有过状态才写 `#64748B`，绝不回退 Shields 默认色。
+- README 不因 CI 状态变化而提交，动态颜色完全由状态 JSON 承载；Shields.io 渲染时实时读取该 JSON。
+- 私有仓库的 workflow 状态 Shields.io 无法读取，因此 CI 徽标只允许公开仓库；私有仓库不登记动态徽标。
 
-私有仓库的 workflow 状态 Shields.io 无法读取，CI 徽标会显示 `repo or workflow not found`，属失效徽标；本轮注册表仅含公开仓库，生成器对私有仓库的 CI 徽标直接报错拦截。
+## 静态徽标
 
-## 生成与落库
+- **Platform**：只允许 `Windows`、`macOS`、`Linux`、`Android`、`iOS`（`categories.platform.values`）。多平台合并为一枚徽标，按固定顺序以 ` | ` 连接，例如 `Windows | macOS | Linux`；不拆分多枚。没有平台发行物或平台支持范围的仓库不显示 Platform。
+- **Release / Version**：仅在有真实 Release/tag 时显示真实版本；没有则省略，不写 `No release` / `N/A`。
+- **License**：使用仓库实际许可证，链接到许可证或声明文件。
+- 相邻静态徽标的右侧背景色必须不同；同类徽标跨仓库配色必须一致。需要调整时改 `registry.json` 的排列或组合，不得在下游仓库改色。
 
-1. 修改本目录配置（新增仓库、调整类别或链接）；新增类别优先复用现有色板。
-2. 执行 `node governance/readme-badges/generate.mjs --repo <name>` 取得该仓库规范徽标行；也可用 `--status-json <file>` 离线指定状态做确定性生成。
-3. 在下游 README 中原样替换徽标行与来源注释，保留其他内容，通过英文标题 PR 合入。
-4. 执行 `npm test` 校验色板一致性与对比度。
+## 文件
 
-若相邻静态徽标颜色重复，先调整 `registry.json` 排列顺序，不得在下游仓库改色。
+| 文件 | 作用 |
+|---|---|
+| `palette.json` | 唯一色板与样式令牌 |
+| `categories.json` | 类别映射、顺序、上限、平台词表、状态语义与消息 |
+| `registry.json` | 状态数据位置、冻结分支模式、按仓库/分支的徽标数据 |
+| `generate.mjs` | 零依赖生成器：按配置输出 README 徽标行、状态文档与仓库范围 |
+| `refresh-state.mjs` | 零依赖状态刷新器：读取真实 CI 状态，只把变化的 JSON 提交到 `aw-state` |
+| `../../templates/readme/README.template.md` | 仓库 README 模板，徽标行只允许中央生成结果 |
+| `../../tests/kit/readme-badges.test.mjs` | 一致性测试（色板、跨仓同色、相邻异色、平台词表、状态映射、路径唯一、对比度） |
+| `../../tests/kit/readme-badges-state.test.mjs` | 状态刷新测试（语义映射、保留上一有效状态、增量提交计划） |
+
+## 操作
+
+1. 新增仓库或长期分支：在 `registry.json` 增加 target（`ref` + 徽标组合），通过英文标题 PR 合入。
+2. 生成 README 徽标行：`node governance/readme-badges/generate.mjs --repo <name> --ref <branch>`，在下游 README 中原样替换徽标行与来源注释，保留其他内容。
+3. 刷新动态状态：现有 `intake` 调度中的徽标任务按事件与每小时兜底运行 `refresh-state.mjs`；无需手工触发，也不需要新工作流。
+4. 校验：`npm test` 检查色板、平台词表、跨仓一致性与状态映射；验收以实际渲染的 SVG 颜色为准。
 
 ## 成本与边界
 
-复用 Shields.io 成熟服务；生成器为零依赖 Node 脚本，无新增常驻服务、定时工作流、重型依赖或阻断性门禁。本次仅修订徽标视觉规范及相关实现，不改变其他治理规则。
+复用 Shields.io 成熟服务与现有 Action Worker 调度；生成器与刷新器均为零依赖 Node 脚本，状态仅存于 `aw-state` 数据分支。没有新增常驻服务、工作流、重型依赖或阻断性门禁。本次仅修订徽标视觉规范及相关实现，不改变其他治理规则。

@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 新增: README 徽标改为中央多目标治理：按仓库与长期分支（如 delta 的 `main`/`custom`）分别生成；CI 动态色通过 `aw-state` 上的 Shields endpoint JSON 自动刷新，由现有 intake 调度更新，不再因状态变化提交 README；平台词表统一为 Windows/macOS/Linux/Android/iOS，模板不再复制色值。
+
 - 维护: 收紧 README 徽标色板为唯一合法色值（CI 成功 #367A48、失败 #B84242、等待 #8C682B、未知 #64748B，静态类别色不变）；生成器按真实 workflow 状态解析动态色并写入 Shields.io color 参数，禁止默认配色；同步更新 README 模板、规范文档与一致性测试，保持公开仓库徽标数量不变。
 - 维护: 新增 README 徽标中央治理：统一 Shields.io flat-square 风格、左侧背景与类别色板、生成器及一致性校验；本轮仅覆盖公开仓库并保持各仓库现有徽标数量不变，下游仓库只消费生成结果；等待色调为 WCAG AA 合规值 #956D27。
 - 维护: 文档补充控制仓库 PR 自动合并修复（#2741）验证记录与最新公开积压清理状态。
