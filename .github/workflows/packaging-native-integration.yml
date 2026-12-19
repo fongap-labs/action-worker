@@ -1,47 +1,7 @@
 name: 自动 · 打包原生产物集成验收
 
 on:
-  pull_request:
-    paths:
-      - "contracts/release-build.json"
-      - "scripts/*packaging*"
-      - "scripts/verify-packaging-asset.*"
-      - "scripts/assemble-portable-package.ts"
-      - "rust-engine/src/**"
-      - "rust-engine/Cargo.toml"
-      - "rust-engine/Cargo.lock"
-      - "rust-engine/rust-toolchain.toml"
-      - "policies/rulesets.json"
-      - "scripts/release-packaging-target.ts"
-      - "tests/*packaging*"
-      - "tests/archive-portable-package.test.ts"
-      - "tests/assemble-portable-package.test.ts"
-      - "tests/*release-build*.test.ts"
-      - "tests/*attestation*.test.ts"
-      - "tests/release-packaging-*.test.ts"
-      - ".github/workflows/release-app.yml"
-      - ".github/workflows/packaging-native-integration.yml"
-  push:
-    branches: [main]
-    paths:
-      - "contracts/release-build.json"
-      - "scripts/*packaging*"
-      - "scripts/verify-packaging-asset.*"
-      - "scripts/assemble-portable-package.ts"
-      - "rust-engine/src/**"
-      - "rust-engine/Cargo.toml"
-      - "rust-engine/Cargo.lock"
-      - "rust-engine/rust-toolchain.toml"
-      - "policies/rulesets.json"
-      - "scripts/release-packaging-target.ts"
-      - "tests/*packaging*"
-      - "tests/archive-portable-package.test.ts"
-      - "tests/assemble-portable-package.test.ts"
-      - "tests/*release-build*.test.ts"
-      - "tests/*attestation*.test.ts"
-      - "tests/release-packaging-*.test.ts"
-      - ".github/workflows/release-app.yml"
-      - ".github/workflows/packaging-native-integration.yml"
+  workflow_call:
 
 permissions:
   contents: read

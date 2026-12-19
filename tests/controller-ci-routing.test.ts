@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 
 type Job = {
+  uses?: string;
   if?: string;
   needs?: string[];
   outputs?: Record<string, string>;
@@ -75,4 +77,49 @@ test("final merge gate accepts only full success or deliberate fast-tier skips",
   assert.ok(aggregate?.run?.includes('"$STATIC_RESULT" != "$heavy_expected"'));
   assert.ok(aggregate?.run?.includes('"$FAST_GOVERNANCE_RESULT" != "success"'));
   assert.deepEqual(jobs["automatic-squash-merge"]?.needs, ["change-governance", "validate-merge"]);
+});
+
+test("native packaging runs only through the scope-bound merge dependency", () => {
+  const packaging = parse(readFileSync(".github/workflows/packaging-native-integration.yml", "utf8"));
+  assert.deepEqual(Object.keys(packaging.on), ["workflow_call"]);
+  assert.equal(jobs["native-packaging"]?.uses, "./.github/workflows/packaging-native-integration.yml");
+  assert.equal(jobs["native-packaging"]?.if, "needs.change-governance.outputs.packaging_required == 'true'");
+  assert.ok(jobs["validate-merge"]?.needs?.includes("native-packaging"));
+  const aggregate = jobs["validate-merge"]?.steps?.find((step) => step.name === "Aggregate merge gate");
+  assert.equal(aggregate?.env?.PACKAGING_RESULT, "${{ needs.native-packaging.result }}");
+  assert.equal(aggregate?.env?.PACKAGING_REQUIRED, "${{ needs.change-governance.outputs.packaging_required }}");
+});
+
+test("the merge gate rejects failed, cancelled, missing or inappropriately skipped packaging", {
+  skip: spawnSync("bash", ["-c", "exit 0"]).status !== 0,
+}, () => {
+  const aggregate = jobs["validate-merge"]?.steps?.find((step) => step.name === "Aggregate merge gate");
+  assert.ok(aggregate?.run);
+  for (const [required, result, allowed] of [
+    ["true", "success", true],
+    ["true", "failure", false],
+    ["true", "cancelled", false],
+    ["true", "skipped", false],
+    ["true", "", false],
+    ["false", "skipped", true],
+    ["", "skipped", false],
+  ] as const) {
+    const run: ReturnType<typeof spawnSync> = spawnSync("bash", ["-c", aggregate.run], {
+      env: {
+        ...process.env,
+        EVENT: "push",
+        FULL_CI_REQUIRED: "true",
+        CHANGE_GOVERNANCE_RESULT: "success",
+        FAST_GOVERNANCE_RESULT: "success",
+        STATIC_RESULT: "success",
+        CONTRACT_RESULT: "success",
+        PRIVATE_SANDBOX_RESULT: "success",
+        DOWNSTREAM_REQUIRED: "false",
+        DOWNSTREAM_RESULT: "skipped",
+        PACKAGING_REQUIRED: required,
+        PACKAGING_RESULT: result,
+      },
+    });
+    assert.equal(run.status, allowed ? 0 : 1, `required=${required} result=${result}`);
+  }
 });

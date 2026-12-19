@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
+      packaging_required: ${{ steps.packaging_scope.outputs.required }}
       downstream_required: ${{ steps.downstream_scope.outputs.required }}
       default_branch: ${{ steps.branch_policy.outputs.DEFAULT_BRANCH }}
       managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
@@ -179,6 +180,43 @@ jobs:
             "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/runtime-control/policies" false "$FORCE_FULL_VALIDATION"
           else
             "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/policies" false "$FORCE_FULL_VALIDATION"
+          fi
+
+      - name: Detect native packaging changes
+        id: packaging_scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+        run: |
+          set -Eeuo pipefail
+          # Include deletions and both sides of renames, without the event path filter's file limit.
+          paths=(
+            ':(glob)contracts/release-build.json'
+            ':(glob)scripts/*packaging*'
+            ':(glob)scripts/assemble-portable-package.ts'
+            ':(glob)rust-engine/src/**'
+            ':(glob)rust-engine/Cargo.toml'
+            ':(glob)rust-engine/Cargo.lock'
+            ':(glob)rust-engine/rust-toolchain.toml'
+            ':(glob)policies/rulesets.json'
+            ':(glob)tests/*packaging*'
+            ':(glob)tests/archive-portable-package.test.ts'
+            ':(glob)tests/assemble-portable-package.test.ts'
+            ':(glob)tests/*release-build*.test.ts'
+            ':(glob)tests/*attestation*.test.ts'
+            ':(glob).github/workflows/release-app.yml'
+            ':(glob).github/workflows/packaging-native-integration.yml'
+            ':(glob)scripts/archive-portable-package.ts'
+            ':(glob)scripts/release-archive-engine.ts'
+            ':(glob)scripts/assemble-release-output.ts'
+          )
+          if git diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${paths[@]}"; then
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            echo "required=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Detect downstream compatibility scope
@@ -596,6 +634,13 @@ jobs:
           set -Eeuo pipefail
           "$ENGINE_PATH" ci-contract-compatibility
 
+  native-packaging:
+    needs: [change-governance, security]
+    if: needs.change-governance.outputs.packaging_required == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/packaging-native-integration.yml
+
   validate-merge:
     name: validate-merge
     needs:
@@ -605,6 +650,7 @@ jobs:
       - contracts
       - private-sandbox-integration
       - downstream-compatibility
+      - native-packaging
     if: ${{ always() && ((github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == github.event.repository.default_branch) || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref_name == github.event.repository.default_branch)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -624,6 +670,8 @@ jobs:
           STATIC_RESULT: ${{ needs.static.result }}
           CONTRACT_RESULT: ${{ needs.contracts.result }}
           PRIVATE_SANDBOX_RESULT: ${{ needs.private-sandbox-integration.result }}
+          PACKAGING_REQUIRED: ${{ needs.change-governance.outputs.packaging_required }}
+          PACKAGING_RESULT: ${{ needs.native-packaging.result }}
           DOWNSTREAM_RESULT: ${{ needs.downstream-compatibility.result }}
           DOWNSTREAM_REQUIRED: ${{ needs.change-governance.outputs.downstream_required }}
           FULL_CI_REQUIRED: ${{ needs.change-governance.outputs.full_ci_required }}
@@ -651,6 +699,16 @@ jobs:
               exit 1
               ;;
           esac
+
+          case "$PACKAGING_REQUIRED" in
+            true) packaging_expected="success" ;;
+            false) packaging_expected="skipped" ;;
+            *) echo "::error::Native packaging scope is missing or invalid." >&2; exit 1 ;;
+          esac
+          if [ "$PACKAGING_RESULT" != "$packaging_expected" ]; then
+            echo "::error::Native packaging expected $packaging_expected, got $PACKAGING_RESULT." >&2
+            exit 1
+          fi
 
           downstream_expected="$heavy_expected"
           if [ "$FULL_CI_REQUIRED" = "true" ] && [ "$DOWNSTREAM_REQUIRED" != "true" ]; then
