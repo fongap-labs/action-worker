@@ -125,9 +125,35 @@ test("finalization waits for every Linux shard", () => {
   assert.match(finalize, /HAS_WINDOWS: \$\{\{ needs\.prepare\.outputs\.has_windows \}\}/);
   assert.match(
     finalize,
-    /aw-engine" ci-required-jobs "\$LINUX_RESULT" "\$SECURITY_RESULT" "\$WINDOWS_RESULT" "\$HAS_WINDOWS" "\$FULL_CI_REQUIRED"/
+    /ci-required-jobs "\$LINUX_RESULT" "\$SECURITY_RESULT" "\$WINDOWS_RESULT" "\$HAS_WINDOWS" "\$FULL_CI_REQUIRED"/
   );
   assert.ok(finalize.includes("FULL_CI_REQUIRED: ${{ needs.prepare.outputs.full_ci_required }}"));
+});
+
+test("the final verdict fetches the trusted engine regardless of the event shape", () => {
+  const finalize = workflow.slice(
+    workflow.indexOf("  finalize:"),
+    workflow.indexOf("  prepare-failure:")
+  );
+  const fetchStep = finalize.slice(
+    finalize.indexOf("- name: Fetch trusted engine"),
+    finalize.indexOf("- name: Classify failed CI evidence")
+  );
+  assert.match(fetchStep, /if: always\(\)/);
+  assert.doesNotMatch(fetchStep, /needs\.prepare\.outputs\./);
+});
+
+test("an unavailable trusted engine is an error verdict, not a CI failure", () => {
+  const finalize = workflow.slice(
+    workflow.indexOf("  finalize:"),
+    workflow.indexOf("  prepare-failure:")
+  );
+  assert.match(finalize, /verdict_status=0/);
+  assert.match(finalize, /verdict_status=\$\?/);
+  assert.match(finalize, /verdict_status=127/);
+  assert.match(finalize, /elif \[\[ "\$verdict_status" -ne 75 \]\]; then\s*state=error/);
+  assert.match(finalize, /Central CI verdict unavailable \(engine exit \$verdict_status\)/);
+  assert.match(finalize, /\n          state=failure\n/);
 });
 
 test("both platform sandboxes receive the validated target branch", () => {

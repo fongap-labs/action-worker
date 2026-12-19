@@ -951,8 +951,10 @@ jobs:
           permission-pull-requests: read
           permission-statuses: read
 
+      # Publish target status always runs and always executes the engine, so engine
+      # availability must not depend on the event shape (branch push, PR, queue).
       - name: Fetch trusted engine
-        if: always() && (needs.prepare.outputs.target_branch == needs.prepare.outputs.default_branch || needs.prepare.outputs.merge_group_ref != '' || needs.prepare.outputs.pr_number != '0')
+        if: always()
         uses: ./.github/actions/fetch-engine
         with:
           source_repository: ${{ github.repository }}
@@ -1096,13 +1098,26 @@ jobs:
               count="${BASH_REMATCH[3]}"
               description="Windows regression failed cases ${numbers//./,} ($count failures)"
             fi
-            if "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" ci-required-jobs "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED"; then
+            # The verdict comes from the trusted engine: its absence or crash is an
+            # infrastructure error, not a failed change. Only the policy rejection
+            # (exit 75: required jobs missing or failed) is a CI failure verdict.
+            engine="$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine"
+            verdict_status=0
+            if [[ -x "$engine" ]]; then
+              "$engine" ci-required-jobs "$LINUX_RESULT" "$SECURITY_RESULT" "$WINDOWS_RESULT" "$HAS_WINDOWS" "$FULL_CI_REQUIRED" || verdict_status=$?
+            else
+              verdict_status=127
+            fi
+            if [[ "$verdict_status" -eq 0 ]]; then
               state=success
               if [[ "$FULL_CI_REQUIRED" == "true" ]]; then
                 description="Central CI passed"
               else
                 description="Central CI passed (fast-only)"
               fi
+            elif [[ "$verdict_status" -ne 75 ]]; then
+              state=error
+              description="Central CI verdict unavailable (engine exit $verdict_status)"
             fi
 
           fi
@@ -1139,7 +1154,7 @@ jobs:
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "state=$state" >> "$GITHUB_OUTPUT"
           if [[ "$state" != "success" ]]; then
-            echo "::error::Central CI failed for $REPOSITORY@$HEAD_SHA: linux=$LINUX_RESULT security=$SECURITY_RESULT windows=$WINDOWS_RESULT"
+            echo "::error::Central CI did not pass for $REPOSITORY@$HEAD_SHA: state=$state linux=$LINUX_RESULT security=$SECURITY_RESULT windows=$WINDOWS_RESULT"
             exit 1
           fi
 

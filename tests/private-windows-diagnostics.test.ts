@@ -40,7 +40,7 @@ test("CI Evidence stays fail-closed while including numeric-only private diagnos
   );
   assert.match(
     dispatch,
-    /aw-engine" ci-required-jobs "\$LINUX_RESULT" "\$SECURITY_RESULT" "\$WINDOWS_RESULT" "\$HAS_WINDOWS"/
+    /ci-required-jobs "\$LINUX_RESULT" "\$SECURITY_RESULT" "\$WINDOWS_RESULT" "\$HAS_WINDOWS"/
   );
   const classicStart = dispatch.indexOf(
     "          else\n            # The reusable Windows sandbox exports"
