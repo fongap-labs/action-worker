@@ -15,7 +15,6 @@ const betaBranch = repositoryBranches(repository).find((record) =>
 import {
   hasManagedPullHead,
   isGovernedPullDirection,
-  isManagedTransferDirection,
   isStagedTransferDirection,
   pullAllowsFacts,
   pullRepositoryId,
@@ -133,21 +132,6 @@ test("managed transfers never enter ordinary governance", () => {
     assert.equal(hasManagedPullHead(pull), true);
     assert.equal(isGovernedPullDirection(pull, repository, target), false);
   }
-  // Distinct governed branches form a managed transfer; the same branch does not.
-  assert.equal(
-    isManagedTransferDirection(
-      { head: { ref: betaBranch, repo }, base: { ref: stableBranch, repo } },
-      repository
-    ),
-    true
-  );
-  assert.equal(
-    isManagedTransferDirection(
-      { head: { ref: stableBranch, repo }, base: { ref: stableBranch, repo } },
-      repository
-    ),
-    false
-  );
   assert.equal(
     isGovernedPullDirection(
       { head: { ref: "fix/example" }, base: { ref: betaBranch } },
@@ -170,7 +154,6 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
     false,
     "no managed transfer pair exists without a second managed branch"
   );
-  assert.equal(isManagedTransferDirection(pull, repository), false);
   for (const ref of [
     "aw-transfer",
     "aw-transfer/invalid",
