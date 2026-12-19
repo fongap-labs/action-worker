@@ -8,6 +8,7 @@ type Step = {
   id?: string;
   if?: string;
   uses?: string;
+  run?: string;
   with?: Record<string, string>;
   env?: Record<string, string>;
 };
@@ -28,6 +29,10 @@ test("deploy preflight routes trusted reads by repository without exposing App s
   };
   const scope = step("Resolve deploy source API scope");
   assert.equal(scope.id, "api_scope");
+  assert.equal(
+    scope.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope deploy'
+  );
   assert.equal(
     scope.env?.TARGET_REPOSITORY,
     "${{ github.event.client_payload.source_repository || inputs.source_repository }}"
@@ -101,6 +106,14 @@ test("manual deploy resolves private source HEAD with pre-minted scoped App read
   const mint = names.indexOf("Mint cross-repository deploy preflight read token");
   const manual = names.indexOf("Resolve manual deploy request");
   assert.ok(scope >= 0 && scope < mint && mint < manual);
+  assert.equal(
+    steps[scope]?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope deploy'
+  );
+  assert.equal(
+    steps.find((step) => step.name === "Resolve source audit API scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   const step = steps[manual];
   assert.equal(step?.if, "github.event_name == 'workflow_dispatch'");
   assert.equal(step?.env?.AW_DEPLOY_SOURCE_READ_TOKEN, "${{ steps.app_read.outputs.token }}");

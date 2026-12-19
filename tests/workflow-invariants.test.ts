@@ -480,6 +480,7 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["handle-pr-dispatch.yml", "auto-merge", "Automatically merge CI-green PR"],
     ["handle-release-dispatch.yml", "release", "Resolve release source API scope"],
     ["handle-release-dispatch.yml", "beta-release", "Resolve release source API scope"],
+    ["cancel-pr-work.yml", "validate", "Resolve cancellation read scope"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",

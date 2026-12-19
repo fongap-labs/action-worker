@@ -155,7 +155,7 @@ jobs:
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository || inputs.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts deploy
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope deploy'
 
       # The prepare job only reads source facts; deployment secrets are available later
       # in the isolated, environment-approved deployment job.
@@ -319,7 +319,7 @@ jobs:
         id: audit_scope
         env:
           TARGET_REPOSITORY: ${{ steps.manual_request.outputs.source_repository || github.event.client_payload.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint source audit status token
         if: steps.manual_request.outputs.source_role != 'beta' && steps.dispatch_request.outputs.source_role != 'beta'
