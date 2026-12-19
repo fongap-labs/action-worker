@@ -95,10 +95,9 @@ test("Beta push discovery uses trigger paths returned by the trusted resolver", 
   const candidates = await resolveBetaPushCandidates({
     ...options,
     runnerPolicy: { schema_version: 1 },
-    resolveManifest: async (_repository, _sourceSha, _runnerPolicy, selection) => {
-      assert.equal(selection?.product, product);
-      assert.equal(selection?.environment, "beta");
-      return {
+    resolveManifests: async (_repository, _sourceSha, _runnerPolicy, resolvedProduct) => {
+      assert.equal(resolvedProduct, product);
+      return [{
         schema_version: "2",
         repository,
         source_sha: sha,
@@ -117,8 +116,39 @@ test("Beta push discovery uses trigger paths returned by the trusted resolver", 
         runner_backend: "github-hosted",
         trust_domain: "privileged",
         runner_labels_json: "[]",
-      };
+      }];
     },
+  });
+  assert.deepEqual(candidates, []);
+});
+
+test("Beta push discovery respects a trusted result with no push paths", async () => {
+  const options = fixture(["projects/alpha/code.ts"]);
+  const candidates = await resolveBetaPushCandidates({
+    ...options,
+    runnerPolicy: { schema_version: 1 },
+    resolveManifests: async () => [
+      {
+        schema_version: "2",
+        repository,
+        source_sha: sha,
+        product,
+        product_directory: "projects/alpha",
+        environment: "beta",
+        adapter: "source-script",
+        automatic: false,
+        push_paths: null,
+        schedule: [],
+        declares_triggers: false,
+        root: "projects/alpha",
+        entrypoint: "projects/alpha/deploy.sh",
+        ignore_docs_only: true,
+        runner_profile: "production-deploy",
+        runner_backend: "github-hosted",
+        trust_domain: "privileged",
+        runner_labels_json: "[]",
+      },
+    ],
   });
   assert.deepEqual(candidates, []);
 });

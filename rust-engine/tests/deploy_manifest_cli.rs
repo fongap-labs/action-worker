@@ -166,3 +166,94 @@ fn resolve_deploy_manifest_cli_returns_the_trusted_resolved_manifest_plan() {
     assert_eq!(resolved["trust_domain"], "privileged");
     assert_eq!(resolved["runner_labels_json"], r#"["ubuntu-24.04"]"#);
 }
+
+#[test]
+fn resolve_deploy_manifests_cli_returns_every_environment_from_one_manifest_read() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("mock API should bind");
+    let address = listener
+        .local_addr()
+        .expect("mock API address should be available");
+    let source_sha = "1123456789abcdef0123456789abcdef01234567";
+    let manifest = serde_json::json!({
+        "schema_version": "2",
+        "adapter": "source-script",
+        "root": "projects/demo",
+        "entrypoint": "projects/demo/deploy.sh",
+        "runner_profile": "production-deploy",
+        "ignore_docs_only": true,
+        "environments": {
+            "manual": {},
+            "nightly": { "triggers": { "schedule": ["0 5 * * *"] } },
+            "production": { "triggers": { "push": true } }
+        }
+    });
+    let manifest_content = serde_json::to_vec(&manifest).expect("manifest should serialize");
+    let encoded = base64::engine::general_purpose::STANDARD.encode(manifest_content);
+    let manifest_response = serde_json::json!({
+        "encoding": "base64",
+        "content": encoded
+    })
+    .to_string();
+    let entrypoint_response = r#"{"type":"file"}"#;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let runner_policy = std::fs::read_to_string(root.join("policies/runner.json"))
+        .expect("runner policy should be available");
+    let api_thread = thread::spawn(move || {
+        let manifest_path = format!(
+            "/repos/fongap-labs/example/contents/projects/demo/deploy.json?ref={source_sha}"
+        );
+        let entrypoint_path =
+            format!("/repos/fongap-labs/example/contents/projects/demo/deploy.sh?ref={source_sha}");
+        serve_json(&listener, &manifest_path, &manifest_response);
+        serve_json(&listener, &entrypoint_path, entrypoint_response)
+    });
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
+        .args([
+            "resolve-deploy-manifests",
+            "fongap-labs/example",
+            source_sha,
+            "demo",
+        ])
+        .current_dir(&root)
+        .env("AW_CONTROL_TOKEN", "test-token")
+        .env(
+            "AW_REPOSITORY_POLICY",
+            r#"{"fongap-labs/example":["deploy"]}"#,
+        )
+        .env("GITHUB_API_URL", format!("http://{address}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("engine should start");
+    child
+        .stdin
+        .take()
+        .expect("engine stdin should be piped")
+        .write_all(runner_policy.as_bytes())
+        .expect("runner policy should be written");
+    let output = child.wait_with_output().expect("engine should finish");
+    api_thread.join().expect("mock API thread should finish");
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let resolved: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("engine should return a JSON array");
+    let manifests = resolved.as_array().expect("result should be an array");
+    assert_eq!(manifests.len(), 3);
+    assert_eq!(manifests[0]["environment"], "manual");
+    assert_eq!(manifests[0]["declares_triggers"], false);
+    assert_eq!(manifests[1]["environment"], "nightly");
+    assert_eq!(manifests[1]["schedule"][0], "0 5 * * *");
+    assert_eq!(manifests[2]["environment"], "production");
+    assert_eq!(manifests[2]["push_paths"][0], "projects/demo/**");
+    assert!(
+        manifests
+            .iter()
+            .all(|manifest| manifest["source_sha"] == source_sha)
+    );
+}

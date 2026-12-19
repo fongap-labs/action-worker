@@ -317,6 +317,8 @@ export type ResolvedDeployManifest = {
 
 export type TrustedDeployManifestResolver = typeof resolveDeployManifestWithTrustedEngine;
 
+export type TrustedDeployManifestBatchResolver = typeof resolveDeployManifestsWithTrustedEngine;
+
 function selectEnvironment(plan: DeployPlan, requested: string): DeployEnvironmentPlan {
   const names = plan.environments.map((item) => item.environment).join(", ");
   if (requested !== "") {
@@ -401,18 +403,12 @@ export async function resolveDeployManifest(
   };
 }
 
-export async function resolveDeployManifestWithTrustedEngine(
-  repository: string,
-  sourceSha: string,
-  runnerPolicyValue: unknown,
-  selection: DeploySelection = {}
-): Promise<ResolvedDeployManifest> {
+function trustedEngineBinary(): string {
   const workspace = process.env.GITHUB_WORKSPACE;
   if (!workspace && !process.env.AW_ENGINE_BIN) {
     throw new CliError("Trusted Rust deploy manifest resolver is unavailable.", 77);
   }
-  const binary =
-    process.env.AW_ENGINE_BIN ??
+  return process.env.AW_ENGINE_BIN ??
     join(
       workspace!,
       "rust-engine",
@@ -420,15 +416,16 @@ export async function resolveDeployManifestWithTrustedEngine(
       "debug",
       `aw-engine${process.platform === "win32" ? ".exe" : ""}`
     );
+}
+
+async function runTrustedManifestCommand(
+  command: string,
+  args: readonly string[],
+  runnerPolicyValue: unknown
+): Promise<unknown> {
   const output = await runCommand(
-    binary,
-    [
-      "resolve-deploy-manifest",
-      repository,
-      sourceSha,
-      selection.product ?? "",
-      selection.environment ?? "",
-    ],
+    trustedEngineBinary(),
+    [command, ...args],
     {
       input: JSON.stringify(runnerPolicyValue),
       maxBuffer: 1024 * 1024,
@@ -441,6 +438,16 @@ export async function resolveDeployManifestWithTrustedEngine(
   } catch {
     throw new CliError("Rust deploy manifest resolver returned invalid JSON.", 65);
   }
+  return parsed;
+}
+
+function validateTrustedManifestResult(
+  parsed: unknown,
+  repository: string,
+  sourceSha: string,
+  product: string,
+  environment?: string
+): ResolvedDeployManifest {
   let runnerLabels: unknown;
   try {
     runnerLabels = isJsonRecord(parsed) ? JSON.parse(String(parsed.runner_labels_json)) : undefined;
@@ -452,8 +459,8 @@ export async function resolveDeployManifestWithTrustedEngine(
     !["1", "2"].includes(String(parsed.schema_version)) ||
     parsed.repository !== repository ||
     parsed.source_sha !== sourceSha ||
-    parsed.product !== (selection.product ?? "") ||
-    (selection.environment !== undefined && parsed.environment !== selection.environment) ||
+    parsed.product !== product ||
+    (environment !== undefined && parsed.environment !== environment) ||
     typeof parsed.product !== "string" ||
     typeof parsed.product_directory !== "string" ||
     typeof parsed.environment !== "string" ||
@@ -478,6 +485,50 @@ export async function resolveDeployManifestWithTrustedEngine(
     throw new CliError("Rust deploy manifest resolver returned an invalid result.", 65);
   }
   return parsed as ResolvedDeployManifest;
+}
+
+export async function resolveDeployManifestWithTrustedEngine(
+  repository: string,
+  sourceSha: string,
+  runnerPolicyValue: unknown,
+  selection: DeploySelection = {}
+): Promise<ResolvedDeployManifest> {
+  const parsed = await runTrustedManifestCommand(
+    "resolve-deploy-manifest",
+    [repository, sourceSha, selection.product ?? "", selection.environment ?? ""],
+    runnerPolicyValue
+  );
+  return validateTrustedManifestResult(
+    parsed,
+    repository,
+    sourceSha,
+    selection.product ?? "",
+    selection.environment
+  );
+}
+
+export async function resolveDeployManifestsWithTrustedEngine(
+  repository: string,
+  sourceSha: string,
+  runnerPolicyValue: unknown,
+  product = ""
+): Promise<ResolvedDeployManifest[]> {
+  const parsed = await runTrustedManifestCommand(
+    "resolve-deploy-manifests",
+    [repository, sourceSha, product],
+    runnerPolicyValue
+  );
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    throw new CliError("Rust deploy manifest resolver returned an invalid result.", 65);
+  }
+  const resolved = parsed.map((manifest) =>
+    validateTrustedManifestResult(manifest, repository, sourceSha, product)
+  );
+  const environments = new Set(resolved.map((manifest) => manifest.environment));
+  if (environments.size !== resolved.length) {
+    throw new CliError("Rust deploy manifest resolver returned duplicate environments.", 65);
+  }
+  return resolved;
 }
 
 async function main(): Promise<void> {

@@ -159,8 +159,9 @@ test("production deploy manifest resolution uses the trusted Rust engine", async
   const betaPushDeploy = await readFile("scripts/beta-push-dispatch.ts", "utf8");
   assert.match(sourceScript, /resolveDeployManifestWithTrustedEngine/);
   assert.match(centralDeploy, /resolveDeployManifestWithTrustedEngine/);
-  assert.match(scheduledDeploy, /resolveManifest: resolveDeployManifestWithTrustedEngine/);
-  assert.match(betaPushDeploy, /options\.resolveManifest\(repository, sha, options\.runnerPolicy/);
+  assert.match(scheduledDeploy, /resolveManifests: resolveDeployManifestsWithTrustedEngine/);
+  assert.match(betaPushDeploy, /options\.resolveManifests\(repository, sha, options\.runnerPolicy/);
+  assert.match(centralDeploy, /resolveDeployManifestsWithTrustedEngine/);
 
   const deployWorkflow = parse(
     await readFile(".github/workflows/deploy-source-script.yml", "utf8")

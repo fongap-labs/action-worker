@@ -150,7 +150,7 @@ test("scheduled targets are the product environments with a schedule, and a revi
   );
 });
 
-test("scheduled dispatch uses the trusted resolver schedule for each discovered environment", async () => {
+test("scheduled dispatch uses batch resolver schedules for discovered environments", async () => {
   const reader = repositoryReader(
     productRoutes(alphaManifest, { production: open, nightly: open, manual: open })
   );
@@ -162,22 +162,20 @@ test("scheduled dispatch uses the trusted resolver schedule for each discovered 
     controlRepository,
     undefined,
     undefined,
-    async (_repository, _sha, _runnerPolicy, selection) => {
-      assert.equal(selection?.product, "alpha");
-      const environment = selection?.environment ?? "";
-      resolvedEnvironments.push(environment);
-      const schedule = environment === "nightly" ? ["0 13 * * *"] : [];
-      return {
-        schema_version: "2",
+    async (_repository, _sha, _runnerPolicy, resolvedProduct) => {
+      assert.equal(resolvedProduct, "alpha");
+      resolvedEnvironments.push(resolvedProduct);
+      return ["production", "nightly", "manual"].map((environment) => ({
+        schema_version: "2" as const,
         repository,
         source_sha: head,
         product: "alpha",
         product_directory: "projects/alpha",
         environment,
-        adapter: "source-script",
+        adapter: "source-script" as const,
         automatic: environment === "production",
         push_paths: environment === "production" ? ["projects/alpha/**"] : null,
-        schedule,
+        schedule: environment === "nightly" ? ["0 13 * * *"] : [],
         declares_triggers: environment !== "manual",
         root: "projects/alpha",
         entrypoint: "projects/alpha/deploy.sh",
@@ -186,11 +184,11 @@ test("scheduled dispatch uses the trusted resolver schedule for each discovered 
         runner_backend: "github-hosted",
         trust_domain: "privileged",
         runner_labels_json: "[]",
-      };
+      }));
     },
     { schema_version: 1 }
   );
-  assert.deepEqual(resolvedEnvironments, ["nightly"]);
+  assert.deepEqual(resolvedEnvironments, ["alpha"]);
   assert.deepEqual(targets, [
     { repository, product: "alpha", environment: "nightly", schedule: ["0 13 * * *"] },
   ]);

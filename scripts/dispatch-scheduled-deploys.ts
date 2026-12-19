@@ -19,8 +19,8 @@ import { defaultBranchCiContext, loadGateContract } from "./governance-gate-cont
 import { latestCronSlot, minuteFloor, parseCronSchedule, slotKey } from "./cron-schedule.ts";
 import {
   parseDeployPlan,
-  resolveDeployManifestWithTrustedEngine,
-  type TrustedDeployManifestResolver,
+  resolveDeployManifestsWithTrustedEngine,
+  type TrustedDeployManifestBatchResolver,
 } from "./deploy-manifest.ts";
 import { productPolicyKey } from "./deploy-policy-key.ts";
 import {
@@ -153,7 +153,7 @@ export async function scheduledDeployTargets(
   controlRepository: string,
   betaTargets?: ReadonlyMap<string, BetaDeployTarget>,
   sourceBranch = betaTargets ? betaBranchName(repository) : undefined,
-  resolveManifest?: TrustedDeployManifestResolver,
+  resolveManifests?: TrustedDeployManifestBatchResolver,
   runnerPolicyValue?: unknown
 ): Promise<ScheduledDeployTarget[]> {
   const discovery = await discoverProducts(reader, repository, sha);
@@ -163,8 +163,10 @@ export async function scheduledDeployTargets(
     if (text === undefined) {
       continue;
     }
-    const plan = parseDeployPlan(text, repository);
-    for (const environment of plan.environments) {
+    const environments = resolveManifests
+      ? await resolveManifests(repository, sha, runnerPolicyValue, product.name)
+      : parseDeployPlan(text, repository).environments;
+    for (const environment of environments) {
       if (betaTargets) {
         const grant = betaTargets.get(productPolicyKey(repository, product.name));
         if (
@@ -178,33 +180,25 @@ export async function scheduledDeployTargets(
         continue;
       }
 
-      const resolved =
-        resolveManifest && environment.schedule.length > 0
-          ? await resolveManifest(repository, sha, runnerPolicyValue, {
-              product: product.name,
-              environment: environment.environment,
-            })
-          : undefined;
       if (betaTargets) {
         const grant = betaTargets.get(productPolicyKey(repository, product.name));
-        const automatic = resolved?.automatic ?? environment.push_paths !== null;
+        const automatic = environment.push_paths !== null;
         if (
           !grant ||
           (automatic && grant.allow_push !== true)
         ) {
           continue;
         }
-      } else if (resolved?.declares_triggers ?? environment.declares_triggers) {
+      } else if (environment.declares_triggers) {
         await assertNoRequiredReviewers(reader, controlRepository, environment.environment);
       }
-      const schedules = resolved?.schedule ?? environment.schedule;
-      if (schedules.length > 0) {
+      if (environment.schedule.length > 0) {
         targets.push({
           repository,
           product: product.name,
           environment: environment.environment,
           ...(betaTargets && sourceBranch ? { source_branch: sourceBranch } : {}),
-          schedule: [...schedules],
+          schedule: [...environment.schedule],
         });
       }
     }
@@ -221,7 +215,7 @@ export async function resolveScheduledDeploys(
   reader: ContentReader,
   onlyRepository = "",
   betaPolicy?: unknown,
-  resolveManifest?: TrustedDeployManifestResolver,
+  resolveManifests?: TrustedDeployManifestBatchResolver,
   runnerPolicyValue?: unknown
 ): Promise<ScheduledDeploy[]> {
   const repositories = repositoriesForCapability(policyValue, "deploy").filter(
@@ -249,7 +243,7 @@ export async function resolveScheduledDeploys(
       controlRepository,
       undefined,
       undefined,
-      resolveManifest,
+      resolveManifests,
       runnerPolicyValue
     )) {
       const slot = latestScheduledSlot(target.schedule, now, lookbackMinutes);
@@ -289,7 +283,7 @@ export async function resolveScheduledDeploys(
       controlRepository,
       betaTargets,
       betaBranch,
-      resolveManifest,
+      resolveManifests,
       runnerPolicyValue
     )) {
       const slot = latestScheduledSlot(target.schedule, now, lookbackMinutes);
@@ -493,7 +487,7 @@ async function main(): Promise<void> {
     reader,
     target,
     betaPolicy,
-    resolveDeployManifestWithTrustedEngine,
+    resolveDeployManifestsWithTrustedEngine,
     runnerPolicy
   );
   const results: DeployResult[] = [];
@@ -570,7 +564,7 @@ async function main(): Promise<void> {
     onlyRepository: target,
     eventType,
     statusToken,
-    resolveManifest: resolveDeployManifestWithTrustedEngine,
+    resolveManifests: resolveDeployManifestsWithTrustedEngine,
     runnerPolicy,
     dispatch: (body) => dispatchDeploy(controlRepository, ingressToken, body),
   });
