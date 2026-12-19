@@ -31,6 +31,10 @@ test("Central CI security scan gets a target-only App read token, not private ch
     "${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}"
   );
   assert.equal(scope.if, "needs.prepare.outputs.is_private == 'true'");
+  assert.equal(
+    scope.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   assert.equal(mint.id, "security_read_app");
   assert.equal(mint.if, scope.if);
   assert.equal(mint.uses, "./.github/actions/mint-app-token");

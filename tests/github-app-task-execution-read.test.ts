@@ -64,4 +64,9 @@ test("task execution never receives the App private key or broad control checkou
     source,
     /- name: Checkout (private|public) task source[\s\S]*?token: \$\{\{ secrets\.AW_CONTROL_TOKEN/
   );
+  const publish = workflow.jobs.publish?.steps ?? [];
+  assert.equal(
+    publish.find((step) => step.name === "Resolve publication target App scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
 });

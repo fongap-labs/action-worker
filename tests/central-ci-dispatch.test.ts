@@ -137,7 +137,7 @@ test("the final verdict fetches the trusted engine regardless of the event shape
   );
   const fetchStep = finalize.slice(
     finalize.indexOf("- name: Fetch trusted engine"),
-    finalize.indexOf("- name: Classify failed CI evidence")
+    finalize.indexOf("- name: Resolve status publication scope")
   );
   assert.match(fetchStep, /if: always\(\)/);
   assert.doesNotMatch(fetchStep, /needs\.prepare\.outputs\./);
