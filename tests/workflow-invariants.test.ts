@@ -488,6 +488,8 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["release-tool.yml", "sync", "Resolve release source repositories"],
     ["apply-repository-settings.yml", "resolve-managed", "Resolve repository policy"],
     ["prune-stale-state.yml", "branches", "Resolve branch prune repository scope"],
+    ["security-scan-dispatch.yml", "prepare", "Resolve security scan read scope"],
+    ["security-scan-dispatch.yml", "publish", "Resolve SARIF target repository scope"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",
@@ -507,6 +509,7 @@ test("production workflows install a trusted engine before engine-dependent scri
     const setup = steps.findIndex(
       (step) =>
         step.uses === "./.github/actions/fetch-engine" ||
+        step.uses === "./control/.github/actions/fetch-engine" ||
         step.run?.includes('cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"')
     );
     assert.ok(

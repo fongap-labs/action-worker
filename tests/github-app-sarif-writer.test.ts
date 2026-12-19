@@ -33,7 +33,10 @@ test("CodeQL publisher requests only target Security events write permission", a
   const scope = find("Resolve SARIF target repository scope");
   assert.equal(scope.id, "sarif_scope");
   assert.equal(scope["working-directory"], checkout.with?.path);
-  assert.equal(scope.run, "node scripts/resolve-github-api-scope.ts pr");
+  assert.equal(
+    scope.run,
+    '"$GITHUB_WORKSPACE/control/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   assert.equal(scope.env?.TARGET_REPOSITORY, "${{ needs.prepare.outputs.repository }}");
   const mint = find("Mint target-only code scanning writer");
   assert.equal(mint.uses, "./control/.github/actions/mint-app-token");
