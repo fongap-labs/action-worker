@@ -18,6 +18,10 @@ const governanceUrl = "https://github.com/fongap-labs/action-worker/actions/runs
 const evidenceUrl = "https://github.com/fongap-labs/action-worker/actions/runs/32";
 const reviewUrl = "https://github.com/fongap-labs/action-worker/actions/runs/99";
 const previousKeyring = process.env.AW_STATUS_KEYRING;
+const previousRunAttempt = process.env.GITHUB_RUN_ATTEMPT;
+// The signed status message binds the workflow run attempt, and the fixtures describe
+// attempt 1. A GitHub Actions rerun exports the real attempt, so pin it here.
+process.env.GITHUB_RUN_ATTEMPT = "1";
 process.env.AW_STATUS_KEYRING = JSON.stringify({
   schema_version: 1,
   active: "k1",
@@ -309,4 +313,6 @@ test("a previously signed success is never posted twice", async () => {
 after(() => {
   if (previousKeyring === undefined) delete process.env.AW_STATUS_KEYRING;
   else process.env.AW_STATUS_KEYRING = previousKeyring;
+  if (previousRunAttempt === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
+  else process.env.GITHUB_RUN_ATTEMPT = previousRunAttempt;
 });
