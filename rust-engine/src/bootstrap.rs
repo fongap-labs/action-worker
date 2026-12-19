@@ -490,63 +490,6 @@ pub fn derive_merge_group_bootstrap_tree(
     })
 }
 
-pub fn materialize_merge_group_bootstrap_tree(
-    reader: &dyn crate::github::GithubRead,
-    writer: &dyn Fn(&str, &str, Option<&Value>) -> PolicyResult<Value>,
-    intent: &crate::transfer_intent::TransferIntent,
-    approved_template: &str,
-) -> PolicyResult<String> {
-    let path = intent.promotion_path.as_deref().unwrap_or("");
-    if path != MERGE_GROUP_BOOTSTRAP_PATH {
-        return Err(fail());
-    }
-    let derived = derive_merge_group_bootstrap_tree(
-        reader,
-        &intent.repository,
-        &intent.base_sha,
-        &intent.source_sha,
-        path,
-        approved_template,
-    )?;
-    if intent.promotion_blob_sha.as_deref() != Some(derived.blob_sha.as_str()) {
-        return Err(fail());
-    }
-    let prefix = format!("repos/{}", intent.repository);
-    let blob = writer(
-        "POST",
-        &format!("{prefix}/git/blobs"),
-        Some(&serde_json::json!({"content": derived.content, "encoding": "utf-8"})),
-    )?;
-    if blob.get("sha").and_then(Value::as_str) != Some(derived.blob_sha.as_str()) {
-        return Err(fail());
-    }
-    let tree = writer(
-        "POST",
-        &format!("{prefix}/git/trees"),
-        Some(&serde_json::json!({
-            "base_tree": derived.base_tree_sha,
-            "tree": [{
-                "path": path,
-                "mode": "100644",
-                "type": "blob",
-                "sha": derived.blob_sha
-            }]
-        })),
-    )?;
-    let tree_sha = tree.get("sha").and_then(Value::as_str).unwrap_or("");
-    if !is_sha(tree_sha) || tree_sha == derived.base_tree_sha {
-        return Err(fail());
-    }
-    let promoted = read_tree_rows(
-        &reader
-            .get(&format!("{prefix}/git/trees/{tree_sha}?recursive=1"))
-            .map_err(|error| PolicyError::new(error.message, 75))?,
-        tree_sha,
-    )?;
-    assert_only_workflow_changed(&derived.base_entries, &promoted, path, &derived.blob_sha)?;
-    Ok(tree_sha.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

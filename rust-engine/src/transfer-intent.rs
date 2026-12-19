@@ -467,28 +467,6 @@ pub fn verify_staged_transfer_proof(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StagedTransferCleanupResult {
-    Deleted,
-    AlreadyAbsent,
-    NotMerged,
-    ScopeMismatch,
-    HeadChanged,
-    OpenPullReference,
-    WriteUnavailable,
-}
-
-pub type TransferWriter<'a> =
-    &'a dyn Fn(&str, &str, Option<&Value>) -> PolicyResult<Value>;
-pub type TransferPublisher<'a> = &'a dyn Fn(&str, &str, &str, &str) -> PolicyResult<()>;
-
-#[derive(Debug, Clone)]
-pub struct StagedTransfer {
-    pub scope: crate::ci_scope::PrCiScope,
-    pub reference: String,
-    pub intent: TransferIntent,
-}
-
 #[derive(Debug, Clone)]
 pub enum TransferReadPlan {
     Direct {
