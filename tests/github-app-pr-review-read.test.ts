@@ -8,6 +8,7 @@ type Step = {
   id?: string;
   if?: string;
   uses?: string;
+  run?: string;
   with?: Record<string, string>;
   env?: Record<string, string>;
 };
@@ -27,6 +28,10 @@ test("PR AI Review preflight reads via a policy-scoped token, not a personal PAT
   const scope = prepare("Resolve PR review API scope");
   assert.equal(scope.id, "api_scope");
   assert.equal(scope.env?.TARGET_REPOSITORY, "${{ steps.payload.outputs.repository }}");
+  assert.equal(
+    scope.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   const mint = prepare("Mint cross-repository PR review read token");
   assert.equal(mint.if, undefined);
   assert.equal(mint.uses, "./.github/actions/mint-app-token");
