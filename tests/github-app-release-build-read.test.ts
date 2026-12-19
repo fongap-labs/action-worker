@@ -80,6 +80,10 @@ test("Release Build uses GitHub App for preflight and a dedicated read-only chec
   const checkout = pkg.find((step) => step.name === "Checkout release source");
   assert.equal(scope?.id, "package_scope");
   assert.equal(scope?.env?.TARGET_REPOSITORY, "${{ needs.prepare.outputs.source_repository }}");
+  assert.equal(
+    scope?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
+  );
   assert.equal(mint?.id, "package_read_app");
   assert.equal(mint?.with?.repositories, "${{ steps.package_scope.outputs.repository_name }}");
   assert.deepEqual(

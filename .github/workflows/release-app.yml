@@ -722,6 +722,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve central runtime versions
         id: runtime
         run: node scripts/resolve-runtime-versions.mjs --github-output .
@@ -754,7 +760,7 @@ jobs:
         id: package_scope
         env:
           TARGET_REPOSITORY: ${{ needs.prepare.outputs.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts release-source
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
 
       - name: Mint release package source read token
         id: package_read_app

@@ -350,7 +350,7 @@ test("manual source deploy resolves default HEAD without spending the control PA
   assert.ok(step, "manual deploy resolver must exist");
   assert.equal(step.env?.AW_DEPLOY_SOURCE_READ_TOKEN, "${{ steps.app_read.outputs.token }}");
   assert.equal(step.env?.AW_REPOSITORY_POLICY, undefined);
-  assert.match(step.run ?? "", /repository-policy\.ts validate/);
+  assert.match(step.run ?? "", /aw-engine" repository-policy validate/);
   assert.match(step.run ?? "", /git ls-remote --exit-code/);
   assert.match(step.run ?? "", /GIT_CONFIG_KEY_0=http\.https:\/\/github\.com\/\.extraheader/);
   assert.match(step.run ?? "", /GIT_TERMINAL_PROMPT=0/);
@@ -477,6 +477,7 @@ test("production workflows install a trusted engine before engine-dependent scri
   const engineCallers: Array<[string, string, string]> = [
     ["deploy-source-script.yml", "prepare", "Validate deploy source"],
     ["release-app.yml", "prepare", "Validate release build request"],
+    ["release-app.yml", "package", "Resolve release package source scope"],
     ["handle-pr-dispatch.yml", "auto-merge", "Automatically merge CI-green PR"],
     ["handle-release-dispatch.yml", "release", "Resolve release source API scope"],
     ["handle-release-dispatch.yml", "beta-release", "Resolve release source API scope"],
