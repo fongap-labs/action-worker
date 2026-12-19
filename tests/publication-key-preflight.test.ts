@@ -95,6 +95,8 @@ test("trusted main preflight checks a single publication App writer in a protect
         steps: Array<{
           name?: string;
           uses?: string;
+          run?: string;
+          if?: string;
           with?: Record<string, string>;
           env?: Record<string, string>;
         }>;
@@ -166,6 +168,8 @@ test("protected App preflight validates the actual private-source publication ta
         steps: Array<{
           name?: string;
           uses?: string;
+          run?: string;
+          if?: string;
           with?: Record<string, string>;
           env?: Record<string, string>;
         }>;
@@ -178,11 +182,29 @@ test("protected App preflight validates the actual private-source publication ta
     (item) => item.name === "Verify private source and output target publication policy"
   );
   assert.equal(step?.env?.TARGET_REPOSITORY, "${{ github.repository_owner }}/external-vault");
+  assert.match(step?.run ?? "", /aw-engine" repository-policy validate .* release-source/);
+  assert.match(step?.run ?? "", /aw-engine" repository-policy validate .* release-target/);
+  assert.match(step?.run ?? "", /aw-engine" repository-policy validate .* pr/);
+  assert.doesNotMatch(step?.run ?? "", /node scripts\/repository-policy\.ts/);
+  assert.ok(job.steps.some((item) => item.name === "Fetch trusted engine"));
   const mint = job.steps.find((item) => item.name === "Mint real publication target App token");
   assert.equal(mint?.with?.repositories, "external-vault");
   assert.equal(mint?.with?.["permission-contents"], "write");
   assert.equal(mint?.with?.["permission-pull-requests"], "write");
   assert.ok(job.steps.some((item) => item.name === "Verify real publication target App isolation"));
+
+  const canaryPolicy = flow.jobs["smoke-open"]?.steps.find(
+    (item) => item.name === "Publish canary through central PR governance"
+  );
+  const canaryEngine = flow.jobs["smoke-open"]?.steps.find(
+    (item) => item.name === "Fetch trusted engine for the governed canary"
+  );
+  assert.equal(
+    canaryEngine?.if,
+    "contains(github.event.head_commit.message, '[publication-pr-canary]')"
+  );
+  assert.match(canaryPolicy?.run ?? "", /aw-engine" repository-policy validate .* release-target/);
+  assert.match(canaryPolicy?.run ?? "", /aw-engine" repository-policy validate .* pr/);
 });
 
 test("one-time governed canary needs an explicit main-commit marker", async () => {

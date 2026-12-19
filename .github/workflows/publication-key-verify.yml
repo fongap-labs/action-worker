@@ -85,6 +85,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Mint strictly scoped publication token
         id: target_app
         uses: ./.github/actions/mint-app-token
@@ -122,9 +128,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           echo "::add-mask::${GITHUB_REPOSITORY_OWNER}/internal-vault"
-          node scripts/repository-policy.ts validate "${GITHUB_REPOSITORY_OWNER}/internal-vault" release-source > /dev/null
-          node scripts/repository-policy.ts validate "$TARGET_REPOSITORY" release-target > /dev/null
-          node scripts/repository-policy.ts validate "$TARGET_REPOSITORY" pr > /dev/null
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "${GITHUB_REPOSITORY_OWNER}/internal-vault" release-source > /dev/null
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$TARGET_REPOSITORY" release-target > /dev/null
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$TARGET_REPOSITORY" pr > /dev/null
           echo "Private source and publication target capabilities verified."
 
       - name: Mint real publication target App token
@@ -232,6 +238,13 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine for the governed canary
+        if: contains(github.event.head_commit.message, '[publication-pr-canary]')
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Download ciphertext on clean runner
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -290,8 +303,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           target="$TARGET_OWNER/external-vault"
-          node scripts/repository-policy.ts validate "$target" release-target > /dev/null
-          node scripts/repository-policy.ts validate "$target" pr > /dev/null
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$target" release-target > /dev/null
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$target" pr > /dev/null
           target_default="$(gh api "repos/$target" --jq '.default_branch')"
           jq -e --arg repo "$target" --arg branch "$target_default" \
             '.repositories[$repo].governed_branches[$branch].channels | index("stable") != null' \
