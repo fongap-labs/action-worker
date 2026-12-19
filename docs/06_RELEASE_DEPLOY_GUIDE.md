@@ -1,6 +1,12 @@
 # 发布 / 部署运维手册
 
-本文档面向维护者，记录手动操作步骤、常见失败排查、多产品布局、定时部署、跟随型产品等运维细节。接入指南见 `05_INTEGRATION_GUIDE.md`。
+### 第一次操作
+
+1. 在 Action Worker 的 **Actions** 里打开 [发布应用](https://github.com/fongap-labs/action-worker/actions/workflows/release-app.yml) 或 [部署服务](https://github.com/fongap-labs/action-worker/actions/workflows/deploy-source-script.yml)，点 **Run workflow**，保留工作流分支 `main`。
+2. 填组织内仓库名。发布应用还要填已确认的版本号，例如 `v1.2.3`。只有多个产品或环境时才需要额外指定目标。留空的源分支使用仓库默认分支，提交编号默认使用该分支最新提交。
+3. 首次操作建议勾选 **只检查**。预检只读取已有证明，不构建、不发布、不部署。打开本次运行的 **Summary** 查看结果。缺少证明时先查看源仓库 CI，预检不会代替正式操作。
+4. 确认目标后再次点 **Run workflow**，取消勾选 **只检查**。系统会重新解析最新提交并执行完整门禁。若要锁定部署版本，可填写刚核对过的完整提交编号，分支前进后会拒绝过期提交。
+5. 发布应用还要查看[发布分发](https://github.com/fongap-labs/action-worker/actions/workflows/handle-release-dispatch.yml)和目标仓库的 Release。部署失败时先核对线上版本和回滚记录。脚本可能已经修改了服务，代码回滚也不代表数据库已回滚。
 
 ---
 
@@ -8,10 +14,10 @@
 
 | 目的 | 工作流 | 手动输入 | 自动触发 |
 |------|--------|----------|----------|
-| 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository` (owner/name)、`requested_version` (必填完整版本)、`product` (多产品时必填) | `run-release-build` 分发事件 |
+| 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository`（仓库名）、`requested_version` (必填完整版本)、`product` (多产品时必填) | `run-release-build` 分发事件 |
 | 补发已发布 Release 中的 npm 包 | `手动 · 补发 npm 包` (`release-npm.yml`) | `repository` (owner/name)、`tag` | `run-npm-republish` 分发事件 |
 | 发布上游镜像的第三方工具 | `手动 · 工具发布` (`release-tool.yml`) | 工具标识、完整稳定版本 | 无 |
-| 部署某个源提交 | `手动 · 部署服务` (`deploy-source-script.yml`) | `source_repository` (owner/name)、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
+| 部署某个源提交 | `手动 · 部署服务` (`deploy-source-script.yml`) | `source_repository`（仓库名）、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
 
 > `手动 · 发布应用`、`手动 · 补发 npm 包`、`手动 · 部署服务`、`手动 · 派发任务` 有 Run workflow 按钮；其余工作流自动运行。
 
@@ -19,10 +25,10 @@
 
 ## 2. 启动前检查清单
 
-启动 `手动 · 发布应用` 或 `手动 · 部署服务` 前，**无需**手动准备 CI/main-write 证明——工作流会自动申请并等待最多 20 分钟。补发 npm 时只选择 Action Worker 已正式发布的 Release。仅需确认：
+正式执行稳定版发布或生产部署时，**无需**手动准备 CI/main-write 证明——工作流会自动申请并等待最多 20 分钟。补发 npm 时只选择 Action Worker 已正式发布的 Release。仅需确认：
 
 1. 目标改动已通过 PR 合并进 `main`
-2. `source_repository` 写成 `owner/name`，且该仓库在 `AW_REPOSITORY_POLICY` 中具备对应能力（`release-source` / `deploy`）
+2. `source_repository` 填组织内仓库名或 `owner/name`，且该仓库在 `AW_REPOSITORY_POLICY` 中具备对应能力（`release-source` / `deploy`）
 3. 发布时必须手动填写完整版本号，例如 `v1.2.3` 或 `v1.2.3-beta.1`。当前分支与发布类型限制仍由中央策略校验。
 
 ---
@@ -31,7 +37,7 @@
 
 | 日志报错 | 原因 | 处理 |
 |----------|------|------|
-| `Invalid repository: x. Enter it as owner/name` | 只写仓库名 | 按提示写成 `owner/name` |
+| `Invalid repository: x. Enter it as owner/name` | 仓库标识无效 | 填写本组织的仓库名，不要粘贴网址 |
 | `Repository is not allowed for <能力>` | 仓库缺少能力 | 报错末尾列出具备该能力的仓库；需新增时修改 `AW_REPOSITORY_POLICY` |
 | `Requested release version must be X.Y.Z (formal) or X.Y.Z-beta.N` | 版本不是三段数字，或预发布后缀不是 `-beta.N`（N ≥ 1） | 改成 `v1.2.3` 或 `v1.2.3-beta.1` |
 | `source_sha must be a full 40-character lowercase commit SHA` | SHA 格式错误 | 填完整 SHA，或留空部署当前 HEAD |

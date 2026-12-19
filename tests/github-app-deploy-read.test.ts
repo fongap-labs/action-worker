@@ -35,7 +35,7 @@ test("deploy preflight routes trusted reads by repository without exposing App s
   );
   assert.equal(
     scope.env?.TARGET_REPOSITORY,
-    "${{ github.event.client_payload.source_repository || inputs.source_repository }}"
+    "${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}"
   );
   const mint = step("Mint cross-repository deploy preflight read token");
   assert.equal(mint.id, "app_read");
