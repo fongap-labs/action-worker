@@ -9,7 +9,7 @@ import {
   maxCiFailureAttempts,
   parseCiFailureMarker,
 } from "./ci-failure-fingerprint.ts";
-import { getJsonArray, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
+import { getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
 import { findDefaultBranch } from "./branch-publication-policy.ts";
 import {
   hasValidStatusAttestation,
@@ -17,7 +17,6 @@ import {
   statusRunAttempt,
 } from "./status-attestation.ts";
 
-const pendingLeaseMs = 120_000;
 const activeRunStates = ["queued", "in_progress", "pending", "waiting", "requested"];
 
 export type CiFailureRetryDecision = "retry" | "wait" | "stop";
@@ -110,108 +109,6 @@ export async function decideCiFailureRetry(
   if (!Number.isFinite(failedAt)) return "stop";
   const delayMs = ciFailureRetryDelayMs(failureCount, marker.fingerprint, marker.retryAfterSeconds);
   return nowMs < failedAt + delayMs ? "wait" : "retry";
-}
-
-/** Prevents duplicate dispatch while a signed control run or its short lease is active. */
-export async function hasActiveCiEvidenceReservation(
-  response: unknown,
-  reader: JsonReader,
-  controlRepository: string,
-  targetRepository: string,
-  targetSha: string,
-  context: string,
-  nowMs = Date.now()
-): Promise<boolean> {
-  const latest = latestCiStatus(response, context);
-  if (
-    !latest ||
-    getJsonString(latest, "state") !== "pending" ||
-    !hasValidStatusAttestation(latest, {
-      repository: targetRepository,
-      sha: targetSha,
-      context,
-    })
-  ) {
-    return false;
-  }
-
-  const runId = trustedControlRunId(getJsonString(latest, "target_url"), controlRepository);
-  if (runId) {
-    const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
-    if (
-      isJsonRecord(run) &&
-      getJsonString(run.repository, "full_name") === controlRepository &&
-      getJsonString(run, "head_branch") === (findDefaultBranch(controlRepository) ?? "") &&
-      [
-        ".github/workflows/central-ci-dispatch.yml",
-        ".github/workflows/handle-pr-dispatch.yml",
-      ].includes(getJsonString(run, "path")) &&
-      activeRunStates.includes(getJsonString(run, "status"))
-    ) {
-      return true;
-    }
-  }
-
-  const updatedAt = Date.parse(getJsonString(latest, "updated_at"));
-  return Number.isFinite(updatedAt) && nowMs >= updatedAt && nowMs - updatedAt < pendingLeaseMs;
-}
-
-/** Only legacy, unmarked failures may be re-evaluated after a control revision change. */
-export async function hasStaleCiEvidenceFailure(
-  response: unknown,
-  reader: JsonReader,
-  controlRepository: string,
-  targetRepository: string,
-  targetSha: string,
-  currentControlHeadSha: string,
-  context: string
-): Promise<boolean> {
-  const latest = latestCiStatus(response, context);
-  if (
-    !latest ||
-    getJsonString(latest, "state") !== "failure" ||
-    !hasValidStatusAttestation(latest, {
-      repository: targetRepository,
-      sha: targetSha,
-      context,
-    }) ||
-    parseCiFailureMarker(originalStatusDescription(latest)) ||
-    !/^[0-9a-f]{40}$/.test(currentControlHeadSha)
-  ) {
-    return false;
-  }
-
-  const runId = trustedControlRunId(getJsonString(latest, "target_url"), controlRepository);
-  if (!runId) return false;
-  const runPath = `repos/${controlRepository}/actions/runs/${runId}`;
-  const run = await reader.get(runPath);
-  const attempt = statusRunAttempt(latest);
-  const currentAttempt = getJsonNumber(run, "run_attempt");
-  if (
-    !isJsonRecord(run) ||
-    !attempt ||
-    getJsonString(run, "status") !== "completed" ||
-    getJsonString(run, "head_sha") === currentControlHeadSha
-  ) {
-    return false;
-  }
-  // A skipped rerun must not erase the signed failure from an earlier attempt.
-  const failedRun =
-    currentAttempt > attempt ? await reader.get(`${runPath}/attempts/${attempt}`) : run;
-  return (
-    isJsonRecord(failedRun) &&
-    getJsonNumber(failedRun, "id") === runId &&
-    getJsonNumber(failedRun, "run_attempt") === attempt &&
-    getJsonString(failedRun, "head_sha") === getJsonString(run, "head_sha") &&
-    getJsonString(failedRun.repository, "full_name") === controlRepository &&
-    getJsonString(failedRun, "path") === ".github/workflows/central-ci-dispatch.yml" &&
-    getJsonString(failedRun, "event") === "repository_dispatch" &&
-    getJsonString(failedRun, "head_branch") === (findDefaultBranch(controlRepository) ?? "") &&
-    getJsonString(failedRun, "status") === "completed" &&
-    getJsonString(failedRun, "conclusion") === "failure" &&
-    /^[0-9a-f]{40}$/.test(getJsonString(run, "head_sha")) &&
-    getJsonString(run, "head_sha") !== currentControlHeadSha
-  );
 }
 
 /** A completed run with no final CI verdict must not loop on the same control revision. */
