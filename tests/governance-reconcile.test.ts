@@ -7,15 +7,13 @@ import {
 } from "../scripts/governance-reconcile.ts";
 import {
   acquireDocumentLease,
-  createApiBudgetPool,
   createEmptyLedger,
   createTaskRecord,
-  pauseApiBudgetPool,
-  recordApiUsage,
   stateShardForRepository,
   taskIdForIdentity,
   transitionTaskRecord,
   upsertTask,
+  validateApiBudgetPool,
   validateTaskIdentity,
   type StateLedgerDocument,
 } from "../scripts/state-ledger.ts";
@@ -90,8 +88,16 @@ test("reconcile dispatches once, records dedupe, and reports in-flight work", ()
 
 test("budget pause and reserve defer without losing the task", () => {
   const at = nowMs;
-  let pool = createApiBudgetPool("app-installation-core", 1000, 3600, at);
-  for (let index = 0; index < 750; index += 1) pool = recordApiUsage(pool, "P3", at);
+  const pool = validateApiBudgetPool({
+    pool_id: "app-installation-core",
+    limit: 1000,
+    window_seconds: 3600,
+    window_resets_at: new Date(at + 3_600_000).toISOString(),
+    used: 750,
+    requests: { P0: 0, P1: 0, P2: 0, P3: 750, P4: 0 },
+    paused_until: null,
+    paused_reason: null,
+  });
   const deferred = reconcileGovernanceEvent(
     baseDocument(),
     event({ priority: "P3" }),
@@ -105,12 +111,12 @@ test("budget pause and reserve defer without losing the task", () => {
   assert.equal(deferred.document.leases[taskId], undefined);
   assert.equal(Object.keys(deferred.document.dedupe).length, 0);
 
-  const paused = pauseApiBudgetPool(
-    createApiBudgetPool("app-secondary", 1000, 3600, at),
-    new Date(at + 60_000).toISOString(),
-    "secondary rate limit",
-    at
-  );
+  const paused = validateApiBudgetPool({
+    ...pool,
+    pool_id: "app-secondary",
+    paused_until: new Date(at + 60_000).toISOString(),
+    paused_reason: "secondary rate limit",
+  });
   const pausedResult = reconcileGovernanceEvent(
     baseDocument(),
     event({ priority: "P0" }),

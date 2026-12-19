@@ -508,32 +508,6 @@ export function releaseLease(lease: StateLease, leaseId: string, owner: string):
   return null;
 }
 
-export function createApiBudgetPool(
-  poolId: string,
-  limit: number,
-  windowSeconds: number,
-  nowMs: number
-): ApiBudgetPool {
-  requireText(poolId, "budget pool id", 128);
-  if (!Number.isSafeInteger(limit) || limit <= 0) {
-    throw new CliError("State ledger budget limit is invalid.", 65);
-  }
-  if (!Number.isSafeInteger(windowSeconds) || windowSeconds <= 0) {
-    throw new CliError("State ledger budget window is invalid.", 65);
-  }
-  if (!Number.isFinite(nowMs)) throw new CliError("State ledger budget time is invalid.", 65);
-  return {
-    pool_id: poolId,
-    limit,
-    window_seconds: windowSeconds,
-    window_resets_at: new Date(nowMs + windowSeconds * 1000).toISOString(),
-    used: 0,
-    requests: { P0: 0, P1: 0, P2: 0, P3: 0, P4: 0 },
-    paused_until: null,
-    paused_reason: null,
-  };
-}
-
 export function validateApiBudgetPool(value: unknown): ApiBudgetPool {
   if (!isJsonRecord(value)) throw new CliError("State ledger budget pool is invalid.", 65);
   const keys = Object.keys(value).sort().join(",");
@@ -629,57 +603,6 @@ export function budgetAllows(pool: ApiBudgetPool, priority: ApiPriority, nowMs: 
   const remaining = current.limit - current.used;
   const critical = priority === "P0" || priority === "P1";
   return critical ? remaining > 0 : remaining > apiBudgetReserve(current.limit);
-}
-
-export function recordApiUsage(
-  pool: ApiBudgetPool,
-  priority: ApiPriority,
-  nowMs: number,
-  count = 1
-): ApiBudgetPool {
-  if (!apiPriorities.includes(priority)) {
-    throw new CliError("State ledger API priority is invalid.", 65);
-  }
-  if (!Number.isSafeInteger(count) || count <= 0) {
-    throw new CliError("State ledger API usage count is invalid.", 65);
-  }
-  const current = normalizeApiBudgetPool(pool, nowMs);
-  const remaining = current.limit - current.used;
-  const reserve = apiBudgetReserve(current.limit);
-  const critical = priority === "P0" || priority === "P1";
-  if (current.paused_until !== null) {
-    throw new StateBudgetExhaustedError(
-      `API budget pool ${current.pool_id} is paused until ${current.paused_until}.`
-    );
-  }
-  if (critical ? remaining < count : remaining - count < reserve) {
-    throw new StateBudgetExhaustedError(
-      `API budget pool ${current.pool_id} cannot spend ${count} request(s) at ${priority}; remaining=${remaining}, reserve=${reserve}.`
-    );
-  }
-  return validateApiBudgetPool({
-    ...current,
-    used: current.used + count,
-    requests: { ...current.requests, [priority]: current.requests[priority] + count },
-  });
-}
-
-export function pauseApiBudgetPool(
-  pool: ApiBudgetPool,
-  until: string,
-  reason: string,
-  nowMs: number
-): ApiBudgetPool {
-  const current = normalizeApiBudgetPool(pool, nowMs);
-  const untilTime = requireIsoTime(until, "budget pause");
-  if (Date.parse(untilTime) <= nowMs) {
-    throw new CliError("State ledger budget pause must be in the future.", 65);
-  }
-  return validateApiBudgetPool({
-    ...current,
-    paused_until: untilTime,
-    paused_reason: requireText(reason, "budget pause reason", 256),
-  });
 }
 
 export function createEmptyLedger(shard: string, now: string): StateLedgerDocument {
@@ -822,27 +745,6 @@ export function acquireDocumentLease(
   };
 }
 
-export function renewDocumentLease(
-  document: StateLedgerDocument,
-  key: string,
-  leaseId: string,
-  owner: string,
-  ttlMs: number,
-  nowMs: number
-): { document: StateLedgerDocument; lease: StateLease } {
-  const current = validateStateLedgerDocument(document);
-  const existing = current.leases[key];
-  if (!existing) throw new StateLeaseError(`Lease for ${key} does not exist.`);
-  const lease = renewLease(existing, leaseId, owner, ttlMs, nowMs);
-  return {
-    document: validateStateLedgerDocument({
-      ...current,
-      leases: { ...current.leases, [key]: lease },
-    }),
-    lease,
-  };
-}
-
 export function releaseDocumentLease(
   document: StateLedgerDocument,
   key: string,
@@ -855,18 +757,6 @@ export function releaseDocumentLease(
   releaseLease(existing, leaseId, owner);
   const leases = { ...current.leases };
   delete leases[key];
-  return validateStateLedgerDocument({ ...current, leases });
-}
-
-export function cleanupExpiredLeases(
-  document: StateLedgerDocument,
-  nowMs: number
-): StateLedgerDocument {
-  const current = validateStateLedgerDocument(document);
-  const leases: Record<string, StateLease> = {};
-  for (const [key, lease] of Object.entries(current.leases)) {
-    if (leaseIsActive(lease, nowMs)) leases[key] = lease;
-  }
   return validateStateLedgerDocument({ ...current, leases });
 }
 

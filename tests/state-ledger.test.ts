@@ -6,8 +6,6 @@ import {
   apiBudgetReserve,
   appendRecovery,
   budgetAllows,
-  cleanupExpiredLeases,
-  createApiBudgetPool,
   createEmptyLedger,
   createTaskRecord,
   createGithubContentsTransport,
@@ -18,15 +16,11 @@ import {
   lookupDedupe,
   normalizeApiBudgetPool,
   openStateLedger,
-  pauseApiBudgetPool,
-  recordApiUsage,
   recordDedupe,
   releaseDocumentLease,
   releaseLease,
-  renewDocumentLease,
   renewLease,
   sealStateLedger,
-  StateBudgetExhaustedError,
   StateLeaseError,
   StateLedgerConflictError,
   StateLedgerStore,
@@ -38,6 +32,8 @@ import {
   validateApiBudgetPool,
   validateStateLedgerDocument,
   validateTaskIdentity,
+  type ApiBudgetPool,
+  type ApiPriority,
   type StateLedgerDocument,
   type StateLedgerTransport,
 } from "../scripts/state-ledger.ts";
@@ -215,7 +211,7 @@ test("leases isolate owners, renew before expiry, and allow expired takeover", (
   assert.equal(releaseLease(takeover, "lease-b", "runner-b"), null);
 });
 
-test("document leases acquire, renew, release and prune expired entries", () => {
+test("document leases acquire, release and expire", () => {
   const at = Date.parse(nowIso);
   let document = baseDocument();
   const first = acquireDocumentLease(document, "task-a", "runner-a", 60_000, at, () => "la");
@@ -223,44 +219,67 @@ test("document leases acquire, renew, release and prune expired entries", () => 
   const second = acquireDocumentLease(document, "task-b", "runner-b", 60_000, at, () => "lb");
   document = second.document;
   assert.equal(Object.keys(document.leases).length, 2);
-  document = renewDocumentLease(document, "task-a", "la", "runner-a", 120_000, at + 1000).document;
   document = releaseDocumentLease(document, "task-b", "lb", "runner-b");
   assert.equal(document.leases["task-b"], undefined);
-  assert.equal(
-    Object.keys(cleanupExpiredLeases(document, at + 200_000).leases).length,
-    0
+  assert.equal(leaseIsActive(document.leases["task-a"]!, at + 59_999), true);
+  assert.equal(leaseIsActive(document.leases["task-a"]!, at + 60_000), false);
+  // An expired lease is taken over instead of blocking the next owner.
+  const takeover = acquireDocumentLease(
+    document,
+    "task-a",
+    "runner-c",
+    60_000,
+    at + 61_000,
+    () => "lc"
   );
+  assert.equal(takeover.lease.lease_id, "lc");
+  assert.equal(takeover.lease.owner, "runner-c");
 });
 
 test("budget pools protect a quarter reserve for the critical merge path", () => {
   const at = Date.parse(nowIso);
+  const poolWith = (
+    used: number,
+    requests: Partial<Record<ApiPriority, number>> = {},
+    extra: Partial<ApiBudgetPool> = {}
+  ): ApiBudgetPool =>
+    validateApiBudgetPool({
+      pool_id: "app-installation-core",
+      limit: 1000,
+      window_seconds: 3600,
+      window_resets_at: new Date(at + 3_600_000).toISOString(),
+      used,
+      requests: { P0: 0, P1: 0, P2: 0, P3: 0, P4: 0, ...requests },
+      paused_until: null,
+      paused_reason: null,
+      ...extra,
+    });
   assert.equal(apiBudgetReserve(1000), 250);
   assert.equal(apiBudgetReserve(5000), 1250);
-  let pool = createApiBudgetPool("app-installation-core", 1000, 3600, at);
-  assert.equal(budgetAllows(pool, "P4", at), true);
-  for (let index = 0; index < 750; index += 1) {
-    pool = recordApiUsage(pool, "P3", at);
-  }
-  assert.equal(pool.used, 750);
-  assert.equal(pool.requests.P3, 750);
-  assert.equal(budgetAllows(pool, "P3", at), false);
-  assert.equal(budgetAllows(pool, "P2", at), false);
-  assert.equal(budgetAllows(pool, "P0", at), true);
-  pool = recordApiUsage(pool, "P0", at);
-  assert.equal(budgetAllows(pool, "P1", at), true);
-  assert.throws(() => recordApiUsage(pool, "P2", at), StateBudgetExhaustedError);
-  const paused = pauseApiBudgetPool(pool, new Date(at + 60_000).toISOString(), "secondary", at);
+  assert.equal(budgetAllows(poolWith(0), "P4", at), true);
+  const spent = poolWith(750, { P3: 750 });
+  assert.equal(spent.used, 750);
+  assert.equal(spent.requests.P3, 750);
+  assert.equal(budgetAllows(spent, "P3", at), false);
+  assert.equal(budgetAllows(spent, "P2", at), false);
+  assert.equal(budgetAllows(spent, "P0", at), true);
+  const critical = poolWith(751, { P3: 750, P0: 1 });
+  assert.equal(budgetAllows(critical, "P1", at), true);
+  assert.equal(budgetAllows(critical, "P2", at), false);
+  const paused = poolWith(751, { P3: 750, P0: 1 }, {
+    paused_until: new Date(at + 60_000).toISOString(),
+    paused_reason: "secondary",
+  });
   assert.equal(budgetAllows(paused, "P0", at + 1000), false);
-  assert.throws(() => recordApiUsage(paused, "P0", at + 1000), StateBudgetExhaustedError);
   const resumed = normalizeApiBudgetPool(paused, at + 61_000);
   assert.equal(resumed.paused_until, null);
   assert.equal(budgetAllows(resumed, "P0", at + 61_000), true);
-  const reset = normalizeApiBudgetPool(pool, at + 3600 * 1000);
+  const reset = normalizeApiBudgetPool(critical, at + 3600 * 1000);
   assert.equal(reset.used, 0);
   assert.equal(reset.requests.P0, 0);
   assert.equal(budgetAllows(reset, "P4", at + 3600 * 1000), true);
   assert.throws(
-    () => validateApiBudgetPool({ ...pool, requests: { ...pool.requests, P0: 99 } }),
+    () => validateApiBudgetPool({ ...critical, requests: { ...critical.requests, P0: 99 } }),
     /do not match total usage/
   );
 });
@@ -321,7 +340,16 @@ test("store updates increment revisions and retry CAS conflicts", async () => {
       ...base,
       budgets: {
         ...base.budgets,
-        "app-core": createApiBudgetPool("app-core", 100, 60, now.getTime()),
+        "app-core": validateApiBudgetPool({
+          pool_id: "app-core",
+          limit: 100,
+          window_seconds: 60,
+          window_resets_at: new Date(now.getTime() + 60_000).toISOString(),
+          used: 0,
+          requests: { P0: 0, P1: 0, P2: 0, P3: 0, P4: 0 },
+          paused_until: null,
+          paused_reason: null,
+        }),
       },
     };
   });
