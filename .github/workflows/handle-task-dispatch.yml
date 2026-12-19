@@ -87,7 +87,7 @@ jobs:
         id: task_scope
         env:
           TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts task
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope task'
 
       - name: Mint task validation read token
         id: task_read_app
