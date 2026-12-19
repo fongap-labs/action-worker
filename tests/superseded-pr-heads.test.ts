@@ -6,90 +6,85 @@ const CONTROL = "fongap-labs/action-worker";
 const OLD_HEAD = "a".repeat(40);
 const BASE_PARENT = "b".repeat(40);
 const TIP = "c".repeat(40);
-const GATE_CONTEXTS = new Set(["PR Governance", "CI Evidence", "validate-merge"]);
+const HEAD = "d".repeat(40);
+const status = {
+  context: "custom CI Evidence",
+  state: "pending",
+  target_url: `https://github.com/${CONTROL}/actions/runs/42`,
+};
 
-function centralStatus(context = "CI Evidence", runId = 42) {
-  return {
-    context,
-    state: "pending",
-    target_url: `https://github.com/${CONTROL}/actions/runs/${runId}`,
-    description: "Central CI running",
-  };
-}
-
-function discover(overrides: Partial<Parameters<typeof supersededHeadShas>[0]> = {}): string[] {
+function discover({
+  commits = [OLD_HEAD, HEAD],
+  statuses = [status] as unknown,
+  relation = "diverged",
+  signed = true,
+  calls = [] as string[],
+} = {}) {
   return supersededHeadShas({
-    parents: [OLD_HEAD],
-    targetTip: TIP,
-    comparisons: new Map([[OLD_HEAD, "diverged"]]),
-    statuses: new Map([[OLD_HEAD, { statuses: [centralStatus()] }]]),
-    gateContexts: GATE_CONTEXTS,
+    commits,
+    headSha: HEAD,
+    repository: "org/product",
+    targetBranch: "custom",
+    ciContext: status.context,
     controlRepository: CONTROL,
-    attest: () => true,
-    ...overrides,
+    attest: (_item, sha, context) =>
+      signed && commits.includes(sha) && context === status.context,
+    reader: {
+      async get(path) {
+        calls.push(path);
+        if (path.endsWith("/status")) return { statuses };
+        if (path.endsWith("/branches/custom")) return { commit: { sha: TIP } };
+        if (path.endsWith(`/compare/${TIP}...${BASE_PARENT}`)) return { status: "behind" };
+        assert.equal(path, `repos/org/product/compare/${TIP}...${OLD_HEAD}`);
+        return { status: relation };
+      },
+    },
   });
 }
 
-test("a PR-only parent with a signed central status is superseded", () => {
-  assert.deepEqual(discover(), [OLD_HEAD]);
-  assert.deepEqual(discover({ comparisons: new Map([[OLD_HEAD, "ahead"]]) }), [OLD_HEAD]);
-});
-
-test("base history merged into the branch is never superseded", () => {
-  for (const relation of ["behind", "identical", ""]) {
-    assert.deepEqual(discover({ comparisons: new Map([[OLD_HEAD, relation]]) }), [], relation);
+test("only signed pending CI on PR-only commits can cancel, once per head", async () => {
+  for (const relation of ["ahead", "diverged"]) {
+    const calls: string[] = [];
+    assert.deepEqual(await discover({
+      commits: [BASE_PARENT, OLD_HEAD, OLD_HEAD, TIP, HEAD], relation, calls,
+    }), [OLD_HEAD]);
+    assert.equal(calls.filter((path) => path.endsWith("/status")).length, 3);
   }
-  assert.deepEqual(discover({ parents: [TIP] }), []);
+  for (const relation of ["behind", "identical", ""]) {
+    assert.deepEqual(await discover({ relation }), []);
+  }
 });
 
-test("only signed central gate statuses justify a cancellation", () => {
-  assert.deepEqual(
-    discover({ statuses: new Map([[OLD_HEAD, { statuses: [centralStatus("Unrelated")] }]]) }),
-    []
-  );
-  assert.deepEqual(
-    discover({
-      statuses: new Map([
-        [OLD_HEAD, { statuses: [centralStatus("CI Evidence", 42)].map((item) => ({ ...item, target_url: "https://example.com/actions/runs/42" })) }],
-      ]),
-    }),
-    []
-  );
-  assert.deepEqual(discover({ attest: () => false }), []);
-  assert.deepEqual(discover({ statuses: new Map([[OLD_HEAD, { statuses: [] }]]) }), []);
-  assert.deepEqual(discover({ statuses: new Map([[OLD_HEAD, { statuses: "invalid" }]]) }), []);
+test("terminal CI and unrelated pending gates need no branch or comparison requests", async () => {
+  for (const state of ["success", "failure", "error", ""]) {
+    const calls: string[] = [];
+    const statuses = [
+      { ...status, state },
+      ...["PR Governance", "custom PR Governance", "custom validate-merge", "main CI Evidence"]
+        .map((context) => ({ ...status, context })),
+    ];
+    assert.deepEqual(await discover({ statuses, calls }), []);
+    assert.deepEqual(calls, [`repos/org/product/commits/${OLD_HEAD}/status`]);
+  }
 });
 
-test("a status from another repository or a malformed run URL is ignored", () => {
-  for (const url of [
+test("untrusted or malformed statuses cannot schedule cancellation", async () => {
+  assert.deepEqual(await discover({ signed: false }), []);
+  for (const target_url of [
+    "https://example.com/actions/runs/42",
     "https://github.com/fongap-labs/other/actions/runs/42",
-    "https://github.com/fongap-labs/action-worker/actions/runs/not-a-number",
+    `https://github.com/${CONTROL}/actions/runs/not-a-number`,
     "",
   ]) {
-    assert.deepEqual(
-      discover({
-        statuses: new Map([
-          [OLD_HEAD, { statuses: [{ ...centralStatus(), target_url: url }] }],
-        ]),
-      }),
-      [],
-      url
-    );
+    assert.deepEqual(await discover({ statuses: [{ ...status, target_url }] }), []);
   }
+  for (const statuses of [[], "invalid", [null]]) assert.deepEqual(await discover({ statuses }), []);
 });
 
-test("each superseded head is returned once across merge parents", () => {  assert.deepEqual(
-    discover({
-      parents: [BASE_PARENT, OLD_HEAD, OLD_HEAD],
-      comparisons: new Map([
-        [BASE_PARENT, "behind"],
-        [OLD_HEAD, "diverged"],
-      ]),
-      statuses: new Map([
-        [BASE_PARENT, { statuses: [centralStatus()] }],
-        [OLD_HEAD, { statuses: [centralStatus("PR Governance"), centralStatus("validate-merge")] }],
-      ]),
-    }),
-    [OLD_HEAD]
-  );
+test("stale or truncated PR commit lists cannot cancel newer work", async () => {
+  const calls: string[] = [];
+  for (const commits of [[HEAD, OLD_HEAD], [OLD_HEAD], [], [HEAD]]) {
+    assert.deepEqual(await discover({ commits, calls }), []);
+  }
+  assert.deepEqual(calls, []);
 });
