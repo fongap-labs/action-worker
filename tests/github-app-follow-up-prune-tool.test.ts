@@ -29,6 +29,10 @@ function step(steps: Step[], name: string): Step {
 test("CI follow-up has separate status, control-read and dispatch App tokens", async () => {
   const { source, steps } = await workflowSteps("ci-follow-up", "follow-up");
   assert.doesNotMatch(source, /secrets\.AW_CONTROL_TOKEN/);
+  assert.equal(
+    step(steps, "Resolve CI evidence repository scope").run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   assert.equal(step(steps, "Mint control read token").with?.["permission-contents"], "read");
   assert.equal(step(steps, "Mint control read token").with?.["permission-actions"], "read");
   assert.equal(step(steps, "Mint control read token").with?.["permission-pull-requests"], "read");
