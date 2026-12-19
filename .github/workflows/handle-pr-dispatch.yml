@@ -827,7 +827,7 @@ jobs:
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint PR read token
         id: app_read
@@ -952,11 +952,17 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve unfinished status scope
         id: status_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint unfinished status token
         id: status_app
