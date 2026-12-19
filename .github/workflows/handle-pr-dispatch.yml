@@ -77,7 +77,7 @@ jobs:
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint legacy PR read token
         id: app_read
@@ -203,7 +203,7 @@ jobs:
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint PR read token
         id: app_read
