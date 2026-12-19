@@ -8,6 +8,7 @@ type Step = {
   name?: string;
   id?: string;
   uses?: string;
+  run?: string;
   env?: Record<string, string>;
   with?: Record<string, string>;
 };
@@ -29,6 +30,14 @@ test("all seven intake jobs use policy-scoped App reads without personal control
     const steps = workflow.jobs[job]?.steps ?? [];
     const mint = steps.find((step) => step.name === "Mint scoped intake read token");
     assert.equal(mint?.id, "control_read_app", job);
+    const capability = scope === "deploy_scope" ? "deploy" : scope === "task_scope" ? "task" : "pr";
+    const resolveName = scope === "deploy_scope" ? "Resolve deploy repository scope" :
+      scope === "task_scope" ? "Resolve task repository scope" : "Resolve PR repository scope";
+    assert.equal(
+      steps.find((step) => step.name === resolveName)?.run,
+      `"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list ${capability}`,
+      job
+    );
     assert.equal(mint?.uses, "./.github/actions/mint-app-token");
     assert.equal(mint?.with?.repositories, `\${{ steps.${scope}.outputs.read_repositories_csv }}`);
     assert.deepEqual(
