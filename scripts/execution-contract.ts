@@ -13,14 +13,6 @@ export const executionOperations = [
 
 export type ExecutionOperation = (typeof executionOperations)[number];
 
-export type ExecutionRequest = {
-  schema_version: "1";
-  request_id: string;
-  repository: string;
-  source_sha: string;
-  operation: ExecutionOperation;
-};
-
 export type ExecutionArtifact = {
   name: string;
   path: string;

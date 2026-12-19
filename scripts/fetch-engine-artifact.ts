@@ -16,13 +16,6 @@ import {
 export const SOURCE_REPOSITORY = "fongap-labs/action-worker";
 export const DISTRIBUTION_WORKFLOW = "engine-distribution.yml";
 
-export type RetryOptions = {
-  attempts?: number;
-  delaysMs?: readonly number[];
-  sleep?: (milliseconds: number) => void;
-  onRetry?: (attempt: number, error: unknown) => void;
-};
-
 /**
  * Retry one transient operation with bounded attempts and backoff.
  *

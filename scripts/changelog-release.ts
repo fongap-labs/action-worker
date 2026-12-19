@@ -196,37 +196,6 @@ export function entriesFromLines(
   return entries;
 }
 
-// The entries of one version section read back from its category groups, as promoteEntries
-// writes them. Any other line is refused.
-export function entriesOfSection(body: string, categories: readonly string[]): ChangelogEntry[] {
-  const entries: ChangelogEntry[] = [];
-  let category = "";
-  for (const line of body.split("\n")) {
-    if (line.trim() === "") continue;
-    const group = /^### (.+)$/.exec(line);
-    if (group) {
-      category = group[1] ?? "";
-      if (!categories.includes(category)) {
-        throw new CliError(`::error::Release section uses unknown category: ${category}.`, 65);
-      }
-      continue;
-    }
-    const item = /^-(?: \[([^\]]+)\])? (.+)$/.exec(line);
-    if (!item || !categories.includes(category)) {
-      throw new CliError(`::error::Release section holds a line that is not an entry: ${line}`, 65);
-    }
-    entries.push({
-      category,
-      attributes: (item[1] ?? "")
-        .split(",")
-        .map((attribute) => attribute.trim())
-        .filter(Boolean),
-      summary: item[2] ?? "",
-    });
-  }
-  return entries;
-}
-
 const RELEASE_HEADING = /^## \[([^\]]+)\]\((https:\/\/[^)\s]+)\) - (\d{4}-\d{2}-\d{2})$/;
 
 export type ReleaseHeading = { version: string; releaseUrl: string; date: string };
@@ -253,15 +222,3 @@ export function releaseSectionBody(content: string, releaseUrl: string): string 
     .join("\n")
     .trim();
 }
-
-export type ReleaseChangeInput = {
-  baseChangelog: string;
-  headChangelog: string;
-  categories: readonly string[];
-};
-
-export type ScopedReleaseChangeInput = {
-  baseChangelog: string;
-  headChangelog: string;
-  categories: readonly string[];
-};
