@@ -227,9 +227,15 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve repository policy
         id: policy
-        run: node scripts/repository-policy.ts list pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
 
   apply-actions-event-policy:
     needs: resolve-managed

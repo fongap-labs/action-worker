@@ -485,6 +485,8 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["task-source-dispatch.yml", "dispatch", "Resolve task source read scope"],
     ["handle-pr-dispatch.yml", "resolve-unfinished", "Resolve unfinished status scope"],
     ["handle-task-dispatch.yml", "publish", "Resolve publication target App scope"],
+    ["release-tool.yml", "sync", "Resolve release source repositories"],
+    ["apply-repository-settings.yml", "resolve-managed", "Resolve repository policy"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",
