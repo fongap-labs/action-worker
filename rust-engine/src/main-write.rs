@@ -304,7 +304,7 @@ fn require_central_pr_evidence(
     let status = commit_status_history(reader, repository, pr_head_sha)?;
     let control = crate::ci_evidence::control_repository_of();
     let label = format!("{repository}@{}", &pr_head_sha[..pr_head_sha.len().min(12)]);
-    let gate_paths = contract
+    let governance_paths = contract
         .trusted_workflows
         .get("pr_governance")
         .cloned()
@@ -314,7 +314,7 @@ fn require_central_pr_evidence(
         control_repository: &control,
         target_repository: repository,
         target_sha: pr_head_sha,
-        workflow_paths: &gate_paths,
+        workflow_paths: &governance_paths,
         trace: &governance,
         ..Default::default()
     };
@@ -334,10 +334,16 @@ fn require_central_pr_evidence(
         ));
     }
     let evidence = VerificationRecorder::new(&format!("CI Evidence {label}"));
+    let ci_paths = contract
+        .trusted_workflows
+        .get("ci_evidence")
+        .cloned()
+        .unwrap_or_default();
     if !has_verified_ci_evidence(
         reader,
         &status,
         &crate::ci_evidence::VerifiedCiEvidenceOptions {
+            workflow_paths: &ci_paths,
             trace: &evidence,
             ..options
         },
@@ -357,6 +363,7 @@ fn require_central_pr_evidence(
         &status,
         "validate-merge",
         &crate::ci_evidence::VerifiedCiEvidenceOptions {
+            workflow_paths: &ci_paths,
             trace: &merge,
             ..options
         },
@@ -567,6 +574,152 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn merged_pr_ci_evidence_uses_its_own_trusted_workflow_list() {
+        use crate::ci_evidence::GateContract;
+        use crate::github::GithubError;
+        use crate::status::{CommitStatus, Migration, StatusAuthority, parse_status_signing_keys};
+        use base64::Engine;
+        use std::collections::BTreeMap;
+
+        const REPOSITORY: &str = "fongap-labs/action-worker";
+        const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const CONTROL: &str = "fongap-labs/action-worker";
+        const STARTED_AT: &str = "2026-01-01T00:00:00Z";
+        const CREATED_AT: &str = "2026-01-01T00:05:00Z";
+        const UPDATED_AT: &str = "2026-01-01T00:10:00Z";
+
+        struct Reader(BTreeMap<String, Value>);
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.0.get(path).cloned().ok_or_else(|| GithubError {
+                    status: Some(404),
+                    message: format!("HTTP 404 {path}"),
+                })
+            }
+        }
+
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        let migration = Migration::from_policy(&json!({
+            "schema_version": 1,
+            "recorded_before": "2020-01-01T00:00:00Z",
+            "fingerprints": []
+        }))
+        .unwrap();
+        let authority = StatusAuthority::new(migration, keyring);
+
+        let make_status = |context: &str, run_id: u64| {
+            let target_url = format!("https://github.com/{CONTROL}/actions/runs/{run_id}");
+            let description = authority
+                .sign(
+                    &CommitStatus {
+                        repository: REPOSITORY.to_string(),
+                        sha: SHA.to_string(),
+                        state: "success".to_string(),
+                        context: context.to_string(),
+                        description: "Verified test evidence".to_string(),
+                        target_url: target_url.clone(),
+                    },
+                    "1",
+                )
+                .unwrap();
+            json!({
+                "context": context,
+                "state": "success",
+                "description": description,
+                "target_url": target_url,
+                "created_at": CREATED_AT
+            })
+        };
+        let make_run = |run_id: u64, path: &str| {
+            json!({
+                "id": run_id,
+                "repository": {"full_name": CONTROL},
+                "path": path,
+                "head_branch": "main",
+                "run_started_at": STARTED_AT,
+                "updated_at": UPDATED_AT,
+                "status": "completed",
+                "conclusion": "success",
+                "run_attempt": 1
+            })
+        };
+
+        let governance_status = make_status("PR Governance", 41);
+        let ci_status = make_status("CI Evidence", 42);
+        let merge_status = make_status("validate-merge", 43);
+        let status_path = format!("repos/{REPOSITORY}/commits/{SHA}/statuses?per_page=100&page=1");
+        let responses = BTreeMap::from([
+            (
+                status_path,
+                json!([governance_status, ci_status, merge_status]),
+            ),
+            (
+                format!("repos/{CONTROL}/actions/runs/41"),
+                make_run(41, ".github/workflows/handle-pr-dispatch.yml"),
+            ),
+            (
+                format!("repos/{CONTROL}/actions/runs/42"),
+                make_run(42, ".github/workflows/central-ci-dispatch.yml"),
+            ),
+            (
+                format!("repos/{CONTROL}/actions/runs/43"),
+                make_run(43, ".github/workflows/central-ci-dispatch.yml"),
+            ),
+        ]);
+        let reader = Reader(responses);
+        let mut contract = GateContract::default();
+        contract.contexts.insert(
+            REPOSITORY.to_string(),
+            BTreeMap::from([(
+                "main".to_string(),
+                BTreeMap::from([
+                    ("pr_governance".to_string(), "PR Governance".to_string()),
+                    ("ci_evidence".to_string(), "CI Evidence".to_string()),
+                    ("merge_validation".to_string(), "validate-merge".to_string()),
+                ]),
+            )]),
+        );
+        contract.trusted_workflows.insert(
+            "pr_governance".to_string(),
+            vec![".github/workflows/handle-pr-dispatch.yml".to_string()],
+        );
+        contract.trusted_workflows.insert(
+            "ci_evidence".to_string(),
+            vec![".github/workflows/central-ci-dispatch.yml".to_string()],
+        );
+        let branch_policy = json!({
+            "schema_version": 2,
+            "repositories": {
+                REPOSITORY: {
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {
+                            "line_id": "main",
+                            "channels": ["stable"],
+                            "ruleset": {"name": "Main", "template": "protected-branch"}
+                        }
+                    }
+                }
+            }
+        });
+
+        assert!(require_central_pr_evidence(
+            &reader,
+            REPOSITORY,
+            SHA,
+            &contract,
+            &branch_policy,
+            &authority
+        )
+        .is_ok());
     }
 
     #[test]

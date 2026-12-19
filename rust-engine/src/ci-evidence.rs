@@ -483,19 +483,31 @@ pub fn has_verified_control_status(
             Err(error) => return Err(PolicyError::new(error.message, 65)),
         };
         let run_number = run.get("id").and_then(Value::as_f64).unwrap_or(0.0);
+        let repository_matches =
+            text(run.get("repository").unwrap_or(&Value::Null), "full_name")
+                == control_repository;
+        let run_id_matches = run_number == run_id as f64;
+        let workflow_path_matches = options
+            .workflow_paths
+            .iter()
+            .any(|path| path == text(&run, "path"));
+        let branch_matches = text(&run, "head_branch") == stable;
         if !run.is_object()
-            || text(run.get("repository").unwrap_or(&Value::Null), "full_name")
-                != control_repository
-            || run_number != run_id as f64
-            || !options
-                .workflow_paths
-                .iter()
-                .any(|path| path == text(&run, "path"))
-            || text(&run, "head_branch") != stable
+            || !repository_matches
+            || !run_id_matches
+            || !workflow_path_matches
+            || !branch_matches
         {
             options.trace.trace(
                 "run-mismatch",
-                &serde_json::json!({"context": context, "run_id": run_id}),
+                &serde_json::json!({
+                    "context": context,
+                    "run_id": run_id,
+                    "repository_matches": repository_matches,
+                    "run_id_matches": run_id_matches,
+                    "workflow_path_matches": workflow_path_matches,
+                    "branch_matches": branch_matches
+                }),
             );
             return Ok(false);
         }
