@@ -962,7 +962,7 @@ jobs:
 
       - name: Classify failed CI evidence
         if: >-
-          always() && needs.prepare.outputs.target_branch == needs.prepare.outputs.default_branch &&
+          always() && needs.prepare.outputs.branch_role != 'unmanaged' &&
           needs.prepare.outputs.merge_group_ref == '' &&
           (needs.linux.result == 'failure' || needs.security.result == 'failure' ||
           needs.windows.result == 'failure')

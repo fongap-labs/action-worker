@@ -40,6 +40,11 @@ test("central CI classifies failed logs before publishing a signed retry marker"
     workflow.indexOf("  prepare-failure:")
   );
   assert.match(finalize, /Classify failed CI evidence/);
+  assert.match(finalize, /needs\.prepare\.outputs\.branch_role != 'unmanaged'/);
+  assert.doesNotMatch(
+    finalize,
+    /Classify failed CI evidence\n\s+if: >-\n\s+always\(\) && needs\.prepare\.outputs\.target_branch == needs\.prepare\.outputs\.default_branch/
+  );
   assert.match(finalize, /CI_FAILURE_TARGET_REPOSITORY/);
   assert.match(finalize, /CI_FAILURE_SOURCE_SHA/);
   assert.match(finalize, /CI_FAILURE_REPAIR_OPERATION/);
