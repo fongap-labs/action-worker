@@ -478,6 +478,8 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["deploy-source-script.yml", "prepare", "Validate deploy source"],
     ["release-app.yml", "prepare", "Validate release build request"],
     ["handle-pr-dispatch.yml", "auto-merge", "Automatically merge CI-green PR"],
+    ["handle-release-dispatch.yml", "release", "Resolve release source API scope"],
+    ["handle-release-dispatch.yml", "beta-release", "Resolve release source API scope"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",
