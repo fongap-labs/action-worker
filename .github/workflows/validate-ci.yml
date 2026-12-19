@@ -788,6 +788,9 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
+          # Refreshing a behind branch merges the base into the head. When the
+          # base changed workflow files, GitHub refuses that write without it.
+          permission-workflows: write
 
       - name: Merge the exact validated PR head
         if: ${{ steps.eligibility.outputs.eligible == 'true' }}
