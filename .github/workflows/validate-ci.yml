@@ -710,14 +710,63 @@ jobs:
   automatic-squash-merge:
     name: Automatic squash merge after CI
     needs: [change-governance, validate-merge]
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == github.event.repository.default_branch && needs.validate-merge.result == 'success' && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name == 'pull_request' && needs.validate-merge.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     steps:
+      - name: Resolve automatic merge eligibility
+        id: eligibility
+        env:
+          PR_STATE: ${{ github.event.pull_request.state }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ needs.change-governance.outputs.default_branch }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+          VALIDATION_RESULT: ${{ needs.validate-merge.result }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          state_ok=false
+          base_ok=false
+          validation_ok=false
+          draft_ok=false
+          repository_ok=false
+          [[ "$PR_STATE" == "open" ]] && state_ok=true
+          [[ "$PR_BASE_REF" == "$DEFAULT_BRANCH" ]] && base_ok=true
+          [[ "$VALIDATION_RESULT" == "success" ]] && validation_ok=true
+          [[ "$PR_DRAFT" == "false" ]] && draft_ok=true
+          [[ "$HEAD_REPOSITORY" == "$REPOSITORY" ]] && repository_ok=true
+          eligible=false
+          if [[ "$state_ok" == "true" && "$base_ok" == "true" && "$validation_ok" == "true" && "$draft_ok" == "true" && "$repository_ok" == "true" ]]; then
+            eligible=true
+          fi
+          diagnostic="$(jq -cn \
+            --arg event "$GITHUB_EVENT_NAME" \
+            --arg workflow_ref "$WORKFLOW_REF" \
+            --arg state "$PR_STATE" \
+            --arg base "$PR_BASE_REF" \
+            --arg default_branch "$DEFAULT_BRANCH" \
+            --arg validation_result "$VALIDATION_RESULT" \
+            --arg draft "$PR_DRAFT" \
+            --arg head_repository "$HEAD_REPOSITORY" \
+            --arg repository "$REPOSITORY" \
+            --argjson state_ok "$state_ok" \
+            --argjson base_ok "$base_ok" \
+            --argjson validation_ok "$validation_ok" \
+            --argjson draft_ok "$draft_ok" \
+            --argjson repository_ok "$repository_ok" \
+            --argjson eligible "$eligible" \
+            '{event:$event,workflow_ref:$workflow_ref,state:$state,base:$base,default_branch:$default_branch,validation_result:$validation_result,draft:$draft,head_repository:$head_repository,repository:$repository,state_ok:$state_ok,base_ok:$base_ok,validation_ok:$validation_ok,draft_ok:$draft_ok,repository_ok:$repository_ok,eligible:$eligible}')"
+          printf 'automatic-merge-eligibility %s\n' "$diagnostic"
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+
       - name: Checkout trusted stable controller
+        if: ${{ steps.eligibility.outputs.eligible == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -725,6 +774,7 @@ jobs:
 
       - name: Mint narrowly scoped merge token
         id: merge_app
+        if: ${{ steps.eligibility.outputs.eligible == 'true' }}
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -735,6 +785,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Merge the exact validated PR head
+        if: ${{ steps.eligibility.outputs.eligible == 'true' }}
         env:
           GH_TOKEN: ${{ steps.merge_app.outputs.token }}
           REPOSITORY: ${{ github.repository }}
