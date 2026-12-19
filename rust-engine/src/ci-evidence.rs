@@ -750,6 +750,71 @@ fn is_sha_text(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+/// Verify CI evidence for a governed branch, including evidence from its merged queue commit.
+pub fn has_verified_ci_evidence_with_queue_fallback(
+    reader: &dyn GithubRead,
+    response: &Value,
+    options: &VerifiedCiEvidenceOptions<'_>,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    wait: &mut dyn FnMut(u64),
+) -> PolicyResult<bool> {
+    let parsed = crate::policy::parse_branch_policy(branch_policy)?;
+    let branch = match (options.expected_pr_scope, options.expected_branch) {
+        (Some(scope), _) => scope.target_branch.clone(),
+        (None, Some(branch)) => branch.to_string(),
+        (None, None) => parsed
+            .default_branch(options.target_repository)
+            .unwrap_or("")
+            .to_string(),
+    };
+    let context = gate_contexts_for_branch(contract, options.target_repository, &branch)?
+        .get("ci_evidence")
+        .cloned()
+        .unwrap_or_default();
+    let description = latest_ci_status(response, &context)
+        .map(|status| StatusAuthority::original_status_description(&status))
+        .unwrap_or_default();
+    let queue_scope = if options.expected_pr_scope.is_none()
+        && options.expected_merge_group_scope.is_none()
+        && description.starts_with("queue-v1=")
+    {
+        merged_queue_scope(
+            reader,
+            options.target_repository,
+            options.target_sha,
+            &description,
+            branch_policy,
+        )
+    } else {
+        None
+    };
+    let scoped = VerifiedCiEvidenceOptions {
+        control_repository: options.control_repository,
+        target_repository: options.target_repository,
+        target_sha: options.target_sha,
+        expected_pr_scope: options.expected_pr_scope,
+        expected_merge_group_scope: options.expected_merge_group_scope.or(queue_scope.as_ref()),
+        expected_branch: options.expected_branch,
+        approved_status_fingerprint: options.approved_status_fingerprint,
+        workflow_paths: options.workflow_paths,
+        run_attempts: options.run_attempts,
+        status_attempts: options.status_attempts,
+        retry_delay_ms: options.retry_delay_ms,
+        trace: options.trace,
+    };
+    has_verified_ci_evidence(
+        reader,
+        response,
+        &scoped,
+        contract,
+        branch_policy,
+        authority,
+        wait,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn require_verified_ci_evidence(
     reader: &dyn GithubRead,
@@ -765,6 +830,7 @@ pub fn require_verified_ci_evidence(
     let branch = options
         .expected_pr_scope
         .map(|scope| scope.target_branch.clone())
+        .or_else(|| options.expected_branch.map(str::to_string))
         .unwrap_or_else(|| {
             crate::default_branch(repository)
                 .unwrap_or_default()
@@ -783,33 +849,14 @@ pub fn require_verified_ci_evidence(
         let state = text(&latest, "state");
         let run_url = text(&latest, "target_url");
         if state == "success" {
-            let description = StatusAuthority::original_status_description(&latest);
-            let queue_scope = if options.expected_pr_scope.is_none()
-                && options.expected_merge_group_scope.is_none()
-                && description.starts_with("queue-v1=")
-            {
-                merged_queue_scope(reader, repository, sha, &description, branch_policy)
-            } else {
-                None
-            };
-            let scoped = VerifiedCiEvidenceOptions {
-                control_repository: control,
-                target_repository: repository,
-                target_sha: sha,
-                expected_pr_scope: options.expected_pr_scope,
-                expected_merge_group_scope: options
-                    .expected_merge_group_scope
-                    .or(queue_scope.as_ref()),
-                expected_branch: options.expected_branch,
-                approved_status_fingerprint: options.approved_status_fingerprint,
-                workflow_paths: options.workflow_paths,
-                run_attempts: options.run_attempts,
-                status_attempts: options.status_attempts,
-                retry_delay_ms: options.retry_delay_ms,
-                trace: options.trace,
-            };
-            if has_verified_ci_evidence(
-                reader, &response, &scoped, contract, branch_policy, authority, wait,
+            if has_verified_ci_evidence_with_queue_fallback(
+                reader,
+                &response,
+                options,
+                contract,
+                branch_policy,
+                authority,
+                wait,
             )? {
                 return Ok(());
             }
