@@ -62,10 +62,6 @@ function loadSourceImportBaselines(): readonly SourceImportBaseline[] {
 
 export const SOURCE_IMPORT_BASELINES = loadSourceImportBaselines();
 
-export function sourceImportBaselineForBase(base: string): SourceImportBaseline | undefined {
-  return SOURCE_IMPORT_BASELINES.find((entry) => entry.bootstrapSha === base);
-}
-
 /**
  * Make the exact pinned source commit available to read-only Git comparisons.
  * Fetch only the centrally pinned commit from its fixed public source; no

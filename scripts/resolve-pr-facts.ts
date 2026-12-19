@@ -39,10 +39,6 @@ export function pullRepositoryId(pull: unknown): number | undefined {
   return undefined;
 }
 
-export function isManagedBranchRef(ref: string): boolean {
-  return isGovernedBranchName(ref);
-}
-
 /** The entire namespace is excluded from ordinary CI and merge paths, including malformed names. */
 export function isReservedMergeSourceRef(ref: string): boolean {
   return (

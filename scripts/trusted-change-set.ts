@@ -1,11 +1,6 @@
 import { isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
-export type TrustedChangeSet = {
-  acmr_paths: string[];
-  acr_paths: string[];
-};
-
 const isSafePath = (item: unknown): item is string =>
   typeof item === "string" &&
   item.length > 0 &&
