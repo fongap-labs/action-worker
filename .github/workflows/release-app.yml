@@ -527,7 +527,7 @@ jobs:
           "$GITHUB_WORKSPACE/aw-release-privacy/rust-engine/target/debug/aw-engine" artifact-privacy-scan \
             "$RUNNER_TEMP/release-build" \
             "$GITHUB_WORKSPACE/aw-release-privacy/policies/security.json" \
-            --diagnostics --local-report "$RUNNER_TEMP/release-privacy-report.json"
+            --diagnostics --candidate-report "$RUNNER_TEMP/release-privacy-report.json"
 
       - name: Upload release privacy diagnostics
         if: failure()

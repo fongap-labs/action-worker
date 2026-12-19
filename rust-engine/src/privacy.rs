@@ -32,6 +32,7 @@ pub struct Rule {
 pub struct Patterns {
     pub rules: Vec<Rule>,
     pub contexts: BTreeMap<String, BTreeSet<String>>,
+    pub content_contexts: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     pub prefilters: BTreeMap<String, Vec<String>>,
 }
 
@@ -119,10 +120,12 @@ pub fn load_patterns(policy: &Value) -> Result<Patterns, String> {
             .unwrap_or("");
         let reason = item.get("reason").and_then(Value::as_str).unwrap_or("");
         let contexts = item.get("context_sha256").and_then(Value::as_array);
+        let content_sha256 = item.get("content_sha256").and_then(Value::as_str);
         if !item.is_object()
             || !rule_names.contains(rule)
             || source.trim().is_empty()
             || !is_sha256(distribution)
+            || (item.get("content_sha256").is_some() && !content_sha256.is_some_and(is_sha256))
             || reason.trim().is_empty()
             || !contexts.is_some_and(|items| {
                 !items.is_empty()
@@ -133,17 +136,23 @@ pub fn load_patterns(policy: &Value) -> Result<Patterns, String> {
         {
             return Err(invalid());
         }
-        patterns
-            .contexts
-            .entry(rule.to_string())
-            .or_default()
-            .extend(
-                contexts
-                    .unwrap_or(&Vec::new())
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string),
-            );
+        let target = if let Some(content_sha256) = content_sha256 {
+            patterns
+                .content_contexts
+                .entry(rule.to_string())
+                .or_default()
+                .entry(content_sha256.to_string())
+                .or_default()
+        } else {
+            patterns.contexts.entry(rule.to_string()).or_default()
+        };
+        target.extend(
+            contexts
+                .unwrap_or(&Vec::new())
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string),
+        );
     }
     Ok(patterns)
 }
@@ -257,6 +266,16 @@ pub struct DetailRow {
     pub value: Value,
 }
 
+struct DeferredFinding {
+    rule: String,
+    context_hashes: Vec<String>,
+    origin: (String, String),
+    locator: String,
+    source: String,
+    window: u32,
+    names: Vec<String>,
+}
+
 pub struct Scanner<'a> {
     patterns: &'a Patterns,
     strict_opaque: bool,
@@ -312,6 +331,7 @@ impl<'a> Scanner<'a> {
         window: u32,
         names: &[String],
         context_hashes: &[String],
+        content_sha256: Option<&str>,
     ) {
         if !self.diagnostics {
             return;
@@ -338,6 +358,9 @@ impl<'a> Scanner<'a> {
                     hashes.into_iter().map(Value::String).collect(),
                 );
             }
+            if let Some(content_sha256) = content_sha256 {
+                row.value["content_sha256"] = Value::String(content_sha256.to_string());
+            }
             return;
         }
         if self.details.len() >= MAX_DIAGNOSTIC_ROWS {
@@ -361,6 +384,9 @@ impl<'a> Scanner<'a> {
             value["context_sha256"] =
                 Value::Array(hashes.into_iter().map(Value::String).collect());
         }
+        if let Some(content_sha256) = content_sha256 {
+            value["content_sha256"] = Value::String(content_sha256.to_string());
+        }
         if self.local_paths {
             value["relative_archive_chain"] =
                 Value::Array(names.iter().cloned().map(Value::String).collect());
@@ -375,7 +401,7 @@ impl<'a> Scanner<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn check_text(
+    fn check_text(
         &mut self,
         text: &str,
         origin: &(String, String),
@@ -384,6 +410,7 @@ impl<'a> Scanner<'a> {
         window: u32,
         names: &[String],
         final_window: bool,
+        deferred: &mut Vec<DeferredFinding>,
     ) {
         if source == "content" && self.clean_set.contains(text) {
             return;
@@ -427,10 +454,12 @@ impl<'a> Scanner<'a> {
                 continue;
             }
             let mut unapproved = Vec::new();
-            if source == "content"
+            let context_checked = source == "content"
                 && (self.patterns.contexts.contains_key(&rule.name)
-                    || rule.name.starts_with("privacy-"))
-            {
+                    || self.patterns.content_contexts.contains_key(&rule.name)
+                    || rule.name.starts_with("privacy-"));
+            let mut scoped = Vec::new();
+            if context_checked {
                 for (start, end) in &matches {
                     let context = context_slice(text, *start, *end, 64);
                     let digest: String = Sha256::digest(context.as_bytes())
@@ -443,12 +472,32 @@ impl<'a> Scanner<'a> {
                         .get(&rule.name)
                         .is_some_and(|items| items.contains(&digest));
                     if !approved {
-                        unapproved.push(digest);
+                        if self
+                            .patterns
+                            .content_contexts
+                            .get(&rule.name)
+                            .is_some_and(|scopes| scopes.values().any(|items| items.contains(&digest)))
+                        {
+                            scoped.push(digest);
+                        } else {
+                            unapproved.push(digest);
+                        }
                     }
                 }
-                if self.patterns.contexts.contains_key(&rule.name) && unapproved.is_empty() {
-                    continue;
-                }
+            }
+            if !scoped.is_empty() {
+                deferred.push(DeferredFinding {
+                    rule: rule.name.clone(),
+                    context_hashes: scoped,
+                    origin: origin.clone(),
+                    locator: locator.to_string(),
+                    source: source.to_string(),
+                    window,
+                    names: names.to_vec(),
+                });
+            }
+            if context_checked && unapproved.is_empty() {
+                continue;
             }
             *self.counts.entry(rule.name.clone()).or_insert(0) += 1;
             *self
@@ -469,6 +518,7 @@ impl<'a> Scanner<'a> {
                 } else {
                     &[]
                 },
+                None,
             );
         }
         if source == "content" && !has_raw_match {
@@ -500,7 +550,7 @@ impl<'a> Scanner<'a> {
         {
             return Err("unsafe-archive-path".to_string());
         }
-        self.check_text(&normalized, origin, locator, source, 0, names, true);
+        self.check_text(&normalized, origin, locator, source, 0, names, true, &mut Vec::new());
         Ok(())
     }
 
@@ -530,6 +580,7 @@ impl<'a> Scanner<'a> {
                 0,
                 names,
                 &[],
+                None,
             );
             if self.strict_opaque {
                 return Err("opaque-asset-not-verifiable".to_string());
@@ -550,10 +601,14 @@ impl<'a> Scanner<'a> {
             return Err("file-budget-exceeded".to_string());
         }
         let mut tail = String::new();
+        let mut content_hasher = Sha256::new();
+        let mut deferred = Vec::new();
+        let details_start = self.details.len();
         let mut window = 0;
         let mut block = vec![0u8; CHUNK_BYTES];
         let mut read = stream.read(&mut block).map_err(|_| "read-error".to_string())?;
         while read > 0 {
+            content_hasher.update(&block[..read]);
             self.expanded_bytes += read as u64;
             if self.expanded_bytes > MAX_EXPANDED_BYTES {
                 return Err("expanded-size-budget-exceeded".to_string());
@@ -570,6 +625,7 @@ impl<'a> Scanner<'a> {
                 window,
                 names,
                 next_read == 0,
+                &mut deferred,
             );
             tail = {
                 let chars: Vec<char> = text.chars().collect();
@@ -579,6 +635,48 @@ impl<'a> Scanner<'a> {
             };
             block = next;
             read = next_read;
+        }
+        let content_sha256 = content_hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        for finding in deferred {
+            let allowed = self
+                .patterns
+                .content_contexts
+                .get(&finding.rule)
+                .and_then(|scopes| scopes.get(&content_sha256));
+            let unapproved: Vec<String> = finding
+                .context_hashes
+                .into_iter()
+                .filter(|context| !allowed.is_some_and(|items| items.contains(context)))
+                .collect();
+            if unapproved.is_empty() {
+                continue;
+            }
+            *self.counts.entry(finding.rule.clone()).or_insert(0) += 1;
+            *self
+                .origin_counts
+                .entry((
+                    finding.origin.0.clone(),
+                    finding.origin.1.clone(),
+                    finding.rule.clone(),
+                ))
+                .or_insert(0) += 1;
+            self.record_detail(
+                &finding.locator,
+                &finding.origin,
+                &finding.rule,
+                &finding.source,
+                finding.window,
+                &finding.names,
+                &unapproved,
+                Some(&content_sha256),
+            );
+        }
+        for row in &mut self.details[details_start..] {
+            row.value["content_sha256"] = Value::String(content_sha256.clone());
         }
         Ok(())
     }
@@ -765,6 +863,7 @@ impl Scanner<'_> {
                     0,
                     &names,
                     &[],
+                    None,
                 );
                 if self.strict_opaque {
                     return Err("opaque-asset-not-verifiable".to_string());
@@ -883,12 +982,56 @@ pub fn write_local_report(
     writeln!(file, "{report}").map_err(|_| "local-report-write-failed".to_string())
 }
 
+pub fn write_candidate_report(
+    path: &std::path::Path,
+    directory: &std::path::Path,
+    scanner: &Scanner<'_>,
+) -> Result<(), String> {
+    let canonical_path = path.canonicalize().unwrap_or_else(|_| {
+        path.parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .map(|parent| parent.join(path.file_name().unwrap_or_default()))
+            .unwrap_or_else(|| path.to_path_buf())
+    });
+    let canonical_directory = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_path_buf());
+    if canonical_path.starts_with(&canonical_directory) {
+        return Err("candidate-report-inside-release".to_string());
+    }
+    let details: Vec<Value> = scanner
+        .details
+        .iter()
+        .map(|row| {
+            let mut value = row.value.clone();
+            if let Some(object) = value.as_object_mut() {
+                object.remove("relative_archive_chain");
+                object.remove("locator");
+            }
+            value
+        })
+        .collect();
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "truncated": scanner.is_details_truncated,
+        "details": details
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| "candidate-report-write-failed".to_string())?;
+    use std::io::Write;
+    writeln!(file, "{report}").map_err(|_| "candidate-report-write-failed".to_string())
+}
+
 pub fn run_cli(args: &[String]) -> i32 {
     let mut directory: Option<String> = None;
     let mut policy: Option<String> = None;
     let mut strict_opaque = false;
     let mut diagnostics = false;
     let mut local_report: Option<String> = None;
+    let mut candidate_report: Option<String> = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -899,13 +1042,23 @@ pub fn run_cli(args: &[String]) -> i32 {
                 match args.get(index) {
                     Some(value) => local_report = Some(value.clone()),
                     None => {
-                        eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+                        eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>]");
+                        return 64;
+                    }
+                }
+            }
+            "--candidate-report" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => candidate_report = Some(value.clone()),
+                    None => {
+                        eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>]");
                         return 64;
                     }
                 }
             }
             value if value.starts_with("--") => {
-                eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+                eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>]");
                 return 64;
             }
             value => {
@@ -914,7 +1067,7 @@ pub fn run_cli(args: &[String]) -> i32 {
                 } else if policy.is_none() {
                     policy = Some(value.to_string());
                 } else {
-                    eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+                    eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>]");
                     return 64;
                 }
             }
@@ -922,9 +1075,13 @@ pub fn run_cli(args: &[String]) -> i32 {
         index += 1;
     }
     let (Some(directory), Some(policy)) = (directory, policy) else {
-        eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>]");
+        eprintln!("Usage: aw-engine artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>]");
         return 64;
     };
+    if local_report.is_some() && candidate_report.is_some() {
+        eprintln!("::error::Release privacy scan could not verify assets [conflicting-report-options].");
+        return 64;
+    }
     if local_report.is_some()
         && (std::env::var_os("CI").is_some() || std::env::var_os("GITHUB_ACTIONS").is_some())
     {
@@ -935,7 +1092,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         std::path::Path::new(&directory),
         std::path::Path::new(&policy),
         strict_opaque,
-        diagnostics || local_report.is_some(),
+        diagnostics || local_report.is_some() || candidate_report.is_some(),
         local_report.is_some(),
     ) {
         Ok(scanner) => scanner,
@@ -950,6 +1107,16 @@ pub fn run_cli(args: &[String]) -> i32 {
             std::path::Path::new(&directory),
             &scanner,
             std::env::var_os("CI").is_some() || std::env::var_os("GITHUB_ACTIONS").is_some(),
+        ) {
+            eprintln!("::error::Release privacy scan could not verify assets [{code}].");
+            return 1;
+        }
+    }
+    if let Some(path) = candidate_report {
+        if let Err(code) = write_candidate_report(
+            std::path::Path::new(&path),
+            std::path::Path::new(&directory),
+            &scanner,
         ) {
             eprintln!("::error::Release privacy scan could not verify assets [{code}].");
             return 1;
@@ -1060,12 +1227,12 @@ mod tests {
         let patterns = load_patterns(&policy()).unwrap();
         let mut scanner = Scanner::new(&patterns, false, false, false);
         let origin = ("other".to_string(), "text".to_string());
-        scanner.check_text("nothing here", &origin, "1", "content", 1, &[], true);
+        scanner.check_text("nothing here", &origin, "1", "content", 1, &[], true, &mut Vec::new());
         assert!(scanner.counts.is_empty());
         assert_eq!(scanner.clean_windows.len(), 1);
-        scanner.check_text("secret_abc123", &origin, "1", "content", 1, &[], true);
+        scanner.check_text("secret_abc123", &origin, "1", "content", 1, &[], true, &mut Vec::new());
         assert_eq!(scanner.counts.get("token"), Some(&1));
-        scanner.check_text(EMAIL_X, &origin, "1", "content", 1, &[], true);
+        scanner.check_text(EMAIL_X, &origin, "1", "content", 1, &[], true, &mut Vec::new());
         assert_eq!(scanner.counts.get("privacy-email-address"), Some(&1));
     }
 
@@ -1087,9 +1254,9 @@ mod tests {
         let patterns = load_patterns(&policy).unwrap();
         let mut scanner = Scanner::new(&patterns, false, false, false);
         let origin = ("other".to_string(), "text".to_string());
-        scanner.check_text(&context, &origin, "1", "content", 1, &[], true);
+        scanner.check_text(&context, &origin, "1", "content", 1, &[], true, &mut Vec::new());
         assert!(scanner.counts.is_empty());
-        scanner.check_text(&format!("leak: {EMAIL_Y}"), &origin, "1", "content", 1, &[], true);
+        scanner.check_text(&format!("leak: {EMAIL_Y}"), &origin, "1", "content", 1, &[], true, &mut Vec::new());
         assert_eq!(scanner.counts.get("privacy-email-address"), Some(&1));
     }
 
@@ -1115,7 +1282,7 @@ mod tests {
             let patterns = load_patterns(&policy).unwrap();
             let mut scanner = Scanner::new(&patterns, false, false, false);
             let origin = ("other".to_string(), "text".to_string());
-            scanner.check_text(&text, &origin, "1", "content", 1, &[], true);
+            scanner.check_text(&text, &origin, "1", "content", 1, &[], true, &mut Vec::new());
             assert!(scanner.counts.is_empty(), "{character}");
         }
     }
