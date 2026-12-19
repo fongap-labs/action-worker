@@ -150,6 +150,52 @@ test("scheduled targets are the product environments with a schedule, and a revi
   );
 });
 
+test("scheduled dispatch uses the trusted resolver schedule for each discovered environment", async () => {
+  const reader = repositoryReader(
+    productRoutes(alphaManifest, { production: open, nightly: open, manual: open })
+  );
+  const resolvedEnvironments: string[] = [];
+  const targets = await scheduledDeployTargets(
+    reader,
+    repository,
+    head,
+    controlRepository,
+    undefined,
+    undefined,
+    async (_repository, _sha, _runnerPolicy, selection) => {
+      assert.equal(selection?.product, "alpha");
+      const environment = selection?.environment ?? "";
+      resolvedEnvironments.push(environment);
+      const schedule = environment === "nightly" ? ["0 13 * * *"] : [];
+      return {
+        schema_version: "2",
+        repository,
+        source_sha: head,
+        product: "alpha",
+        product_directory: "projects/alpha",
+        environment,
+        adapter: "source-script",
+        automatic: environment === "production",
+        push_paths: environment === "production" ? ["projects/alpha/**"] : null,
+        schedule,
+        declares_triggers: environment !== "manual",
+        root: "projects/alpha",
+        entrypoint: "projects/alpha/deploy.sh",
+        ignore_docs_only: true,
+        runner_profile: "production-deploy",
+        runner_backend: "github-hosted",
+        trust_domain: "privileged",
+        runner_labels_json: "[]",
+      };
+    },
+    { schema_version: 1 }
+  );
+  assert.deepEqual(resolvedEnvironments, ["nightly"]);
+  assert.deepEqual(targets, [
+    { repository, product: "alpha", environment: "nightly", schedule: ["0 13 * * *"] },
+  ]);
+});
+
 test("a due product environment is dispatched once for its latest slot, and an undue one is not", async () => {
   const reader = repositoryReader(
     productRoutes(alphaManifest, { production: open, nightly: open, manual: open })

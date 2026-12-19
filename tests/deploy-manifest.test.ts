@@ -155,8 +155,12 @@ test("deploy manifest resolution requires explicit deploy capability and privile
 test("production deploy manifest resolution uses the trusted Rust engine", async () => {
   const sourceScript = await readFile("scripts/validate-deploy-source.ts", "utf8");
   const centralDeploy = await readFile("scripts/dispatch-central-deploy.ts", "utf8");
+  const scheduledDeploy = await readFile("scripts/dispatch-scheduled-deploys.ts", "utf8");
+  const betaPushDeploy = await readFile("scripts/beta-push-dispatch.ts", "utf8");
   assert.match(sourceScript, /resolveDeployManifestWithTrustedEngine/);
   assert.match(centralDeploy, /resolveDeployManifestWithTrustedEngine/);
+  assert.match(scheduledDeploy, /resolveManifest: resolveDeployManifestWithTrustedEngine/);
+  assert.match(betaPushDeploy, /options\.resolveManifest\(repository, sha, options\.runnerPolicy/);
 
   const deployWorkflow = parse(
     await readFile(".github/workflows/deploy-source-script.yml", "utf8")
