@@ -184,7 +184,7 @@ jobs:
       - name: Encrypt synthetic private task on separate runner
         env:
           AW_PUBLICATION_PUBLIC_KEY: ${{ vars.AW_PUBLICATION_PUBLIC_KEY }}
-          TASK_SOURCE_REPOSITORY: fongap-labs/acceptance-fixture
+          TASK_SOURCE_REPOSITORY: ${{ github.repository }}
           PROJECT: publication-smoke
           BOOTSTRAP_REF: ${{ github.sha }}
           REQUEST_ID: ${{ github.run_id }}-${{ github.run_attempt }}
@@ -254,7 +254,7 @@ jobs:
       - name: Prove request-binding rejection and decrypt
         env:
           AW_PUBLICATION_PRIVATE_KEY: ${{ secrets.AW_PUBLICATION_PRIVATE_KEY }}
-          TASK_SOURCE_REPOSITORY: fongap-labs/acceptance-fixture
+          TASK_SOURCE_REPOSITORY: ${{ github.repository }}
           PROJECT: publication-smoke
           BOOTSTRAP_REF: ${{ github.sha }}
           REQUEST_ID: ${{ github.run_id }}-${{ github.run_attempt }}

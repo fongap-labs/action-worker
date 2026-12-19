@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { findDefaultBranch } from "../scripts/branch-publication-policy.ts";
 import { verifyPublicationKeyPair } from "../scripts/verify-publication-key-pair.ts";
 
 function keys(bits: number) {
@@ -119,6 +120,27 @@ test("trusted main preflight checks a single publication App writer in a protect
   assert.ok(
     publisher.steps.some((step) => step.name === "Verify token has one authorized repository")
   );
+});
+
+test("publication smoke seals and opens one governed task identity", async () => {
+  const source = await readFile(".github/workflows/publication-key-verify.yml", "utf8");
+  const workflow = parse(source) as {
+    jobs: Record<string, { steps: Array<{ name?: string; env?: Record<string, string> }> }>;
+  };
+  const seal = workflow.jobs["smoke-seal"]?.steps.find(
+    (step) => step.name === "Encrypt synthetic private task on separate runner"
+  );
+  const open = workflow.jobs["smoke-open"]?.steps.find(
+    (step) => step.name === "Prove request-binding rejection and decrypt"
+  );
+  assert.ok(seal && open);
+  // The envelope AAD is derived from these fields; seal and open must agree exactly.
+  for (const field of ["TASK_SOURCE_REPOSITORY", "PROJECT", "BOOTSTRAP_REF", "REQUEST_ID"]) {
+    assert.equal(open.env?.[field], seal.env?.[field], field);
+  }
+  assert.equal(seal.env?.TASK_SOURCE_REPOSITORY, "${{ github.repository }}");
+  // Task state only exists on a governed default branch, so the smoke identity must have one.
+  assert.equal(findDefaultBranch("fongap-labs/action-worker"), "main");
 });
 
 test("production keys perform a real encrypted artifact round-trip between clean runners", async () => {
