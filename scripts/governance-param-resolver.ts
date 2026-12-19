@@ -265,40 +265,6 @@ export function getParameter(
   return params.parameters.get(name)?.value ?? defaultValue;
 }
 
-export function requireParameter(params: ParameterSet, name: string): string {
-  assertParameterUsable(params, name);
-  const param = params.parameters.get(name);
-  if (!param || params.missing_required.includes(name)) {
-    throw new CliError("::error::Required parameter is missing: " + name, 65);
-  }
-  return param.value;
-}
-
-export function buildEnvMap(params: ParameterSet, prefix = ""): Record<string, string> {
-  if (
-    params.conflicts.length > 0 ||
-    params.missing_required.length > 0 ||
-    params.invalid_values.length > 0
-  ) {
-    throw new CliError(
-      "::error::Resolved parameter set has conflicts, missing values, or invalid types.",
-      65
-    );
-  }
-  if (prefix !== "" && !PARAMETER_NAME.test(prefix)) {
-    throw new CliError("::error::Invalid environment variable prefix.", 65);
-  }
-  const env: Record<string, string> = {};
-  for (const [name, param] of params.parameters) {
-    const key = prefix + name;
-    if (!PARAMETER_NAME.test(key) || typeof param.value !== "string" || key in env) {
-      throw new CliError("::error::Resolved parameter set cannot be injected safely.", 65);
-    }
-    env[key] = param.value;
-  }
-  return env;
-}
-
 export function validateParameterType(value: string, type: ParameterType): boolean {
   switch (type) {
     case "string":
