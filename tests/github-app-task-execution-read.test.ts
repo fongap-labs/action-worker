@@ -7,6 +7,7 @@ type Step = {
   name?: string;
   if?: string;
   id?: string;
+  run?: string;
   env?: Record<string, string>;
   with?: Record<string, string | boolean>;
 };
@@ -16,7 +17,12 @@ test("task validation reads only with scoped App token and no control PAT", asyn
   const workflow = parse(source) as { jobs: Record<string, { steps: Step[] }> };
   const validation = workflow.jobs.validate?.steps ?? [];
   const find = (name: string) => validation.find((step) => step.name === name);
-  assert.equal(find("Resolve task source read scope")?.id, "task_scope");
+  const scope = find("Resolve task source read scope");
+  assert.equal(scope?.id, "task_scope");
+  assert.equal(
+    scope?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope task'
+  );
   const mint = find("Mint task validation read token");
   assert.equal(mint?.with?.["permission-contents"], "read");
   assert.equal(mint?.with?.["permission-actions"], "read");

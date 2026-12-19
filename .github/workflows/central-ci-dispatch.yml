@@ -130,7 +130,7 @@ jobs:
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       # Same-repository reads use GITHUB_TOKEN; cross-repository reads use a scoped App
       # installation token. No personal PAT fallback when App creation fails.
@@ -180,7 +180,7 @@ jobs:
       - name: Validate central CI target
         env:
           REPOSITORY: ${{ steps.payload.outputs.repository || steps.ref_facts.outputs.repository || steps.queue_facts.outputs.repository }}
-        run: node scripts/repository-policy.ts validate "$REPOSITORY" pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$REPOSITORY" pr'
 
       - name: Resolve target visibility
         id: visibility
@@ -1302,7 +1302,7 @@ jobs:
         id: status_scope
         env:
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint failed CI status token
         id: status_app
