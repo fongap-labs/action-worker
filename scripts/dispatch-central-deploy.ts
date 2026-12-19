@@ -4,7 +4,7 @@ import {
   type DeployAdapter,
   parseDeployPlan,
   type ResolvedDeployManifest,
-  resolveDeployManifest,
+  resolveDeployManifestWithTrustedEngine,
   wholeRepositoryPath,
 } from "./deploy-manifest.ts";
 import {
@@ -330,12 +330,10 @@ async function main(): Promise<void> {
   const runnerPolicy = await readJson(runnerPolicyPath);
 
   for (const [index, target] of targets.entries()) {
-    const manifest: ResolvedDeployManifest = await resolveDeployManifest(
+    const manifest: ResolvedDeployManifest = await resolveDeployManifestWithTrustedEngine(
       repository,
       defaultSha,
-      repositoryPolicy,
       runnerPolicy,
-      reader,
       { product: target.product, environment: target.environment }
     );
     const label = `${repository} ${target.product || "(root)"} ${target.environment}`;
