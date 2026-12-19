@@ -546,19 +546,30 @@ test("engine-dependent steps never outrun their trusted engine condition", async
         .map((step, index) => ({ step, index }))
         .filter(({ step }) => /\baw-engine\b|\$ENGINE_PATH/.test(step.run ?? ""));
       if (users.length === 0) continue;
-      const fetch = steps
+      const fetches = steps
         .map((step, index) => ({ step, index }))
-        .find(({ step }) => step.uses?.endsWith("/fetch-engine"));
-      if (!fetch) continue;
-      const fetchCondition = (fetch.step.if ?? "").trim();
+        .filter(({ step }) => step.uses?.endsWith("/fetch-engine"));
+      if (!fetches.length) continue;
       for (const user of users) {
+        const fetch = fetches.length === 1 ? fetches[0] : fetches.find(({ step }) => {
+          const output = step.with?.output;
+          return typeof output === "string" && user.step.run?.includes(`$GITHUB_WORKSPACE/${output}"`);
+        });
+        assert.ok(fetch, `${name}#${jobName}: no trusted engine for ${user.step.name}`);
+        const fetchCondition = (fetch.step.if ?? "").trim();
         const userCondition = (user.step.if ?? "").trim();
         assert.ok(
           fetch.index < user.index,
           `${name}#${jobName}: ${user.step.name} runs before the trusted engine is fetched`
         );
+        // Accessing a non-null product or a named format implies a packaging object.
+        const packagingOnly = fetchCondition === "${{ matrix.packaging != null }}" && (
+          userCondition === "${{ matrix.packaging.product != null }}" ||
+          userCondition === "${{ matrix.packaging.format == 'aab' }}" ||
+          userCondition === "${{ matrix.packaging.format == 'appimage' || matrix.packaging.format == 'aab' }}"
+        );
         assert.ok(
-          fetchCondition === "" || fetchCondition === "always()" || fetchCondition === userCondition,
+          fetchCondition === "" || fetchCondition === "always()" || fetchCondition === userCondition || packagingOnly,
           `${name}#${jobName}: ${user.step.name} (${userCondition || "success()"}) runs outside the trusted engine condition (${fetchCondition || "success()"})`
         );
       }

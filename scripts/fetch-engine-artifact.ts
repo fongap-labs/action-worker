@@ -192,14 +192,9 @@ function verifyAttestation(binary: string, repository: string): void {
       stdio: ["ignore", "ignore", "pipe"],
       maxBuffer: 8 * 1024 * 1024,
     });
-  } catch (error) {
-    const detail = error instanceof Error && "stderr" in error
-      ? String((error as { stderr?: Buffer }).stderr ?? "").trim()
-      : "";
-    throw new CliError(
-      `Engine build attestation could not be verified${detail ? `: ${detail}` : "."}`,
-      65
-    );
+  } catch {
+    // gh errors may contain temporary signed URLs for private attestation bundles.
+    throw new CliError("Engine build attestation could not be verified.", 65);
   }
 }
 
