@@ -5,11 +5,10 @@ import {
   recoverGovernanceLedger,
 } from "../scripts/governance-reconcile.ts";
 import {
-  createApiBudgetPool,
   createEmptyLedger,
-  recordApiUsage,
   stateShardForRepository,
   taskIdForIdentity,
+  validateApiBudgetPool,
   validateTaskIdentity,
 } from "../scripts/state-ledger.ts";
 
@@ -97,10 +96,16 @@ test("10 consecutive revisions create 10 scoped tasks without collapsing identit
 });
 
 test("50 deliveries deferred by rate-limit pause resume once after reset", () => {
-  let budget = createApiBudgetPool("installation-core", 1000, 3600, now);
-  for (let index = 0; index < 750; index += 1) {
-    budget = recordApiUsage(budget, "P3", now);
-  }
+  const budget = validateApiBudgetPool({
+    pool_id: "installation-core",
+    limit: 1000,
+    window_seconds: 3600,
+    window_resets_at: new Date(now + 3_600_000).toISOString(),
+    used: 750,
+    requests: { P0: 0, P1: 0, P2: 0, P3: 750, P4: 0 },
+    paused_until: null,
+    paused_reason: null,
+  });
   let document = createEmptyLedger(shard, nowIso);
   const current = identity(9, "b".repeat(40));
   for (let index = 0; index < 50; index += 1) {
