@@ -894,3 +894,62 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           AW_GITHUB_API_METRICS: "1"
         run: node scripts/governance-ledger-cli.ts recover-all
+
+  readme-badges:
+    environment:
+      name: governance-policy
+      deployment: false
+    name: Refresh README badge state
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    concurrency:
+      group: readme-badges-state
+      cancel-in-progress: false
+    steps:
+      - name: Checkout control plane
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Resolve public badge repository scope
+        id: badge_scope
+        run: node governance/readme-badges/generate.mjs --public-repositories-csv --github-output "$GITHUB_OUTPUT"
+
+      - name: Mint badge source read token
+        id: source_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.badge_scope.outputs.repositories_csv }}
+          permission-actions: read
+
+      - name: Mint badge state write token
+        id: state_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Refresh badge state
+        env:
+          AW_ACTIONS_READ_TOKEN: ${{ steps.source_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+        run: node governance/readme-badges/refresh-state.mjs

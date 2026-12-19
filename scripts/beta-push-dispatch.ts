@@ -7,7 +7,10 @@ import {
 } from "./beta-deploy-authorization.ts";
 import { findDefaultBranch, repositoryBranches } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
-import { parseDeployPlan } from "./deploy-manifest.ts";
+import {
+  parseDeployPlan,
+  type TrustedDeployManifestResolver,
+} from "./deploy-manifest.ts";
 import { productPolicyKey } from "./deploy-policy-key.ts";
 import { deployDecision } from "./dispatch-central-deploy.ts";
 import { getGithubJsonIfExists, getJsonArray, getJsonString, isJsonRecord } from "./github-api.ts";
@@ -67,6 +70,8 @@ type BetaPushOptions = {
   onlyRepository: string;
   eventType: string;
   statusToken: string;
+  resolveManifest?: TrustedDeployManifestResolver;
+  runnerPolicy?: unknown;
   dispatch(body: string): Promise<void>;
 };
 
@@ -83,7 +88,7 @@ export async function resolveBetaPushCandidates(
   options: Pick<
     BetaPushOptions,
     "reader" | "repositoryPolicy" | "betaPolicy" | "controlRepository" | "onlyRepository"
-  >
+  > & Pick<BetaPushOptions, "resolveManifest" | "runnerPolicy">
 ): Promise<BetaPushCandidate[]> {
   const { reader, repositoryPolicy, betaPolicy, controlRepository, onlyRepository } = options;
   const grants = parseBetaDeployTargets(betaPolicy);
@@ -124,10 +129,27 @@ export async function resolveBetaPushCandidates(
         const text = product.files["deploy.json"];
         if (grant?.allow_push !== true || text === undefined) continue;
         const plan = parseDeployPlan(text, repository);
-        const beta = plan.environments.find((item) => item.environment === "beta");
-        if (!beta || beta.push_paths === null || plan.adapter !== "source-script") continue;
-        assertBetaDeployTrigger(grant, "push", { automatic: true, schedule: beta.schedule });
-        if (deployDecision(beta.push_paths, plan.ignore_docs_only, files) !== "deploy") continue;
+        const declaredBeta = plan.environments.find((item) => item.environment === "beta");
+        if (!declaredBeta) continue;
+        const resolved = options.resolveManifest
+          ? await options.resolveManifest(repository, sha, options.runnerPolicy, {
+              product: product.name,
+              environment: "beta",
+            })
+          : undefined;
+        const automatic = resolved?.automatic ?? declaredBeta.push_paths !== null;
+        const pushPaths = resolved?.push_paths ?? declaredBeta.push_paths;
+        const ignoreDocsOnly = resolved?.ignore_docs_only ?? plan.ignore_docs_only;
+        const schedule = resolved?.schedule ?? declaredBeta.schedule;
+        if (
+          !automatic ||
+          pushPaths === null ||
+          (resolved !== undefined && resolved.adapter !== "source-script")
+        ) {
+          continue;
+        }
+        assertBetaDeployTrigger(grant, "push", { automatic, schedule });
+        if (deployDecision(pushPaths, ignoreDocsOnly, files) !== "deploy") continue;
         candidates.push({
           repository,
           branch: betaRecord.branch,

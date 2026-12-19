@@ -90,6 +90,39 @@ test("Beta push discovery is scoped to current beta head, exact product grants a
   );
 });
 
+test("Beta push discovery uses trigger paths returned by the trusted resolver", async () => {
+  const options = fixture(["projects/alpha/code.ts"]);
+  const candidates = await resolveBetaPushCandidates({
+    ...options,
+    runnerPolicy: { schema_version: 1 },
+    resolveManifest: async (_repository, _sourceSha, _runnerPolicy, selection) => {
+      assert.equal(selection?.product, product);
+      assert.equal(selection?.environment, "beta");
+      return {
+        schema_version: "2",
+        repository,
+        source_sha: sha,
+        product,
+        product_directory: "projects/alpha",
+        environment: "beta",
+        adapter: "source-script",
+        automatic: true,
+        push_paths: ["projects/alpha/protected/**"],
+        schedule: [],
+        declares_triggers: true,
+        root: "projects/alpha",
+        entrypoint: "projects/alpha/deploy.sh",
+        ignore_docs_only: true,
+        runner_profile: "production-deploy",
+        runner_backend: "github-hosted",
+        trust_domain: "privileged",
+        runner_labels_json: "[]",
+      };
+    },
+  });
+  assert.deepEqual(candidates, []);
+});
+
 test("Beta push ingress requires the exact signed reservation and deterministic request", async () => {
   const id = betaPushIdentity(repository, product, sha);
   const status = {

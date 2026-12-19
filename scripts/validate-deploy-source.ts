@@ -23,7 +23,7 @@ import {
   type DeployAdapter,
   isDeployEnvironmentName,
   type ResolvedDeployManifest,
-  resolveDeployManifest,
+  resolveDeployManifestWithTrustedEngine,
 } from "./deploy-manifest.ts";
 import { GithubReader, getJsonString, isJsonRecord } from "./github-api.ts";
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
@@ -266,12 +266,10 @@ async function main(): Promise<void> {
     isBeta
       ? resolveBetaDeployTarget(readBetaDeployPolicy(), request.source_repository, product.name)
       : undefined;
-  const manifest = await resolveDeployManifest(
+  const manifest = await resolveDeployManifestWithTrustedEngine(
     request.source_repository,
     resolvedSha,
-    parseJson(rawRepositoryPolicy, "AW_REPOSITORY_POLICY must be valid JSON.", 65),
     await readJson(runnerPolicyPath),
-    reader,
     { product: product.name, environment: request.environment ?? "" }
   );
   if (manifest.adapter !== expectedAdapter) {

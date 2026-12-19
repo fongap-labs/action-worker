@@ -1,5 +1,6 @@
+import { join } from "node:path";
 import { parseCronSchedule } from "./cron-schedule.ts";
-import { decodeGithubContent, GithubReader, isJsonRecord } from "./github-api.ts";
+import { decodeGithubContent, isJsonRecord } from "./github-api.ts";
 import {
   assertExactKeys,
   isSafeRelativePath as safeRelativePath,
@@ -19,6 +20,7 @@ import {
   isMain,
   parseJson,
   readJson,
+  runCommand,
 } from "./runtime-command.ts";
 
 export type DeployAdapter = "source-script";
@@ -313,6 +315,8 @@ export type ResolvedDeployManifest = {
   runner_labels_json: string;
 };
 
+export type TrustedDeployManifestResolver = typeof resolveDeployManifestWithTrustedEngine;
+
 function selectEnvironment(plan: DeployPlan, requested: string): DeployEnvironmentPlan {
   const names = plan.environments.map((item) => item.environment).join(", ");
   if (requested !== "") {
@@ -397,6 +401,85 @@ export async function resolveDeployManifest(
   };
 }
 
+export async function resolveDeployManifestWithTrustedEngine(
+  repository: string,
+  sourceSha: string,
+  runnerPolicyValue: unknown,
+  selection: DeploySelection = {}
+): Promise<ResolvedDeployManifest> {
+  const workspace = process.env.GITHUB_WORKSPACE;
+  if (!workspace && !process.env.AW_ENGINE_BIN) {
+    throw new CliError("Trusted Rust deploy manifest resolver is unavailable.", 77);
+  }
+  const binary =
+    process.env.AW_ENGINE_BIN ??
+    join(
+      workspace!,
+      "rust-engine",
+      "target",
+      "debug",
+      `aw-engine${process.platform === "win32" ? ".exe" : ""}`
+    );
+  const output = await runCommand(
+    binary,
+    [
+      "resolve-deploy-manifest",
+      repository,
+      sourceSha,
+      selection.product ?? "",
+      selection.environment ?? "",
+    ],
+    {
+      input: JSON.stringify(runnerPolicyValue),
+      maxBuffer: 1024 * 1024,
+      timeoutMs: 5 * 60 * 1000,
+    }
+  );
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output.toString("utf8"));
+  } catch {
+    throw new CliError("Rust deploy manifest resolver returned invalid JSON.", 65);
+  }
+  let runnerLabels: unknown;
+  try {
+    runnerLabels = isJsonRecord(parsed) ? JSON.parse(String(parsed.runner_labels_json)) : undefined;
+  } catch {
+    runnerLabels = undefined;
+  }
+  if (
+    !isJsonRecord(parsed) ||
+    !["1", "2"].includes(String(parsed.schema_version)) ||
+    parsed.repository !== repository ||
+    parsed.source_sha !== sourceSha ||
+    parsed.product !== (selection.product ?? "") ||
+    (selection.environment !== undefined && parsed.environment !== selection.environment) ||
+    typeof parsed.product !== "string" ||
+    typeof parsed.product_directory !== "string" ||
+    typeof parsed.environment !== "string" ||
+    parsed.adapter !== "source-script" ||
+    typeof parsed.automatic !== "boolean" ||
+    (parsed.push_paths !== null &&
+      (!Array.isArray(parsed.push_paths) ||
+        parsed.push_paths.some((path) => typeof path !== "string"))) ||
+    !Array.isArray(parsed.schedule) ||
+    parsed.schedule.some((schedule) => typeof schedule !== "string") ||
+    typeof parsed.declares_triggers !== "boolean" ||
+    typeof parsed.root !== "string" ||
+    typeof parsed.entrypoint !== "string" ||
+    typeof parsed.ignore_docs_only !== "boolean" ||
+    typeof parsed.runner_profile !== "string" ||
+    typeof parsed.runner_backend !== "string" ||
+    parsed.trust_domain !== "privileged" ||
+    typeof parsed.runner_labels_json !== "string" ||
+    !Array.isArray(runnerLabels) ||
+    runnerLabels.some((label) => typeof label !== "string")
+  ) {
+    throw new CliError("Rust deploy manifest resolver returned an invalid result.", 65);
+  }
+  return parsed as ResolvedDeployManifest;
+}
+
 async function main(): Promise<void> {
   const [repository = "", sourceSha = "", runnerPolicyPath = "policies/runner.json"] =
     process.argv.slice(2);
@@ -406,12 +489,10 @@ async function main(): Promise<void> {
     throw new CliError("AW_CONTROL_TOKEN and AW_REPOSITORY_POLICY are required.", 77);
   }
 
-  const resolved = await resolveDeployManifest(
+  const resolved = await resolveDeployManifestWithTrustedEngine(
     repository,
     sourceSha,
-    parseJson(rawRepositoryPolicy, "AW_REPOSITORY_POLICY must be valid JSON.", 65),
-    await readJson(runnerPolicyPath),
-    new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token)
+    await readJson(runnerPolicyPath)
   );
 
   await appendLines(process.env.GITHUB_OUTPUT, [

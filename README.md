@@ -5,7 +5,7 @@
 Fongap Labs 的 GitHub 中央控制平面，统一负责 PR 治理、任务分发、AI 审查与发布部署治理。
 
 <!-- README badges: generated centrally at fongap-labs/action-worker/governance/readme-badges. Do not edit colors locally. -->
-[![CI](https://img.shields.io/github/actions/workflow/status/fongap-labs/action-worker/validate-ci.yml?style=flat-square&labelColor=19283E&label=CI&color=367A48)](https://github.com/fongap-labs/action-worker/actions/workflows/validate-ci.yml) [![License](https://img.shields.io/badge/License-MIT-376D9C?style=flat-square&labelColor=19283E)](LICENSE)
+[![CI](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ffongap-labs%2Faction-worker%2Faw-state%2Fbadges%2Fv1%2Faction-worker%2Fmain%2Fvalidate-ci.yml.json)](https://github.com/fongap-labs/action-worker/actions/workflows/validate-ci.yml) [![License](https://img.shields.io/badge/License-MIT-376D9C?style=flat-square&labelColor=19283E)](LICENSE)
 
 [快速开始](#快速开始) · [系统架构](#系统架构) · [接入指南](docs/05_INTEGRATION_GUIDE.md) · [文档导航](#文档导航) · [安全策略](SECURITY.md)
 

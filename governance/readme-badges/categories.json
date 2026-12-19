@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "max_badges": 3,
   "order": ["ci", "license", "platform", "runtime", "release", "other"],
   "categories": {
@@ -16,7 +16,9 @@
     "platform": {
       "kind": "static",
       "label": "Platform",
-      "paletteKey": "platform"
+      "paletteKey": "platform",
+      "values": ["Windows", "macOS", "Linux", "Android", "iOS"],
+      "separator": " | "
     },
     "runtime": {
       "kind": "static",
@@ -42,7 +44,14 @@
     "waiting": "waiting",
     "pending": "waiting",
     "requested": "waiting",
-    "none": "unknown"
+    "none": "unknown",
+    "default": "unknown"
+  },
+  "semanticMessages": {
+    "success": "passing",
+    "failure": "failing",
+    "waiting": "running",
+    "unknown": "unknown"
   },
   "rules": {
     "adjacentStaticColorsMustDiffer": true,
@@ -50,6 +59,8 @@
     "englishTextOnly": true,
     "noLogos": true,
     "dynamicBadgesOnlyForPublicRepos": true,
-    "dynamicColorMustComeFromRealState": true
+    "dynamicColorMustComeFromRealState": true,
+    "platformValuesFromVocabulary": true,
+    "frozenRefsExcluded": true
   }
 }
