@@ -493,6 +493,35 @@ test("production workflows install a trusted engine before engine-dependent scri
   }
 });
 
+test("engine-dependent steps never outrun their trusted engine condition", async () => {
+  for (const name of await workflowNames()) {
+    const parsed = await workflow(name);
+    for (const [jobName, job] of Object.entries(parsed.jobs)) {
+      const steps = job.steps ?? [];
+      const users = steps
+        .map((step, index) => ({ step, index }))
+        .filter(({ step }) => /\baw-engine\b|\$ENGINE_PATH/.test(step.run ?? ""));
+      if (users.length === 0) continue;
+      const fetch = steps
+        .map((step, index) => ({ step, index }))
+        .find(({ step }) => step.uses?.endsWith("/fetch-engine"));
+      if (!fetch) continue;
+      const fetchCondition = (fetch.step.if ?? "").trim();
+      for (const user of users) {
+        const userCondition = (user.step.if ?? "").trim();
+        assert.ok(
+          fetch.index < user.index,
+          `${name}#${jobName}: ${user.step.name} runs before the trusted engine is fetched`
+        );
+        assert.ok(
+          fetchCondition === "" || fetchCondition === "always()" || fetchCondition === userCondition,
+          `${name}#${jobName}: ${user.step.name} (${userCondition || "success()"}) runs outside the trusted engine condition (${fetchCondition || "success()"})`
+        );
+      }
+    }
+  }
+});
+
 test("every Rust toolchain setup pins the repository toolchain", async () => {
   const toolchain = /^channel\s*=\s*"([^"]+)"/m.exec(
     await readFile("rust-engine/rust-toolchain.toml", "utf8")
