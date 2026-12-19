@@ -125,7 +125,7 @@ jobs:
         id: status_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts release-source
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
 
       - name: Resolve release read repository scope
         id: release_scopes
@@ -271,7 +271,7 @@ jobs:
         id: status_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository }}
-        run: node scripts/resolve-github-api-scope.ts release-source
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
 
       - name: Resolve release read repository scope
         id: release_scopes
