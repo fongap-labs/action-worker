@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  buildEnvMap,
   getParameter,
-  requireParameter,
   resolveParameters,
   validateParameterType,
 } from "../scripts/governance-param-resolver.ts";
@@ -49,15 +47,9 @@ describe("Governance Parameter Resolver Engine", () => {
     assert.strictEqual(getParameter(params, "C"), undefined);
   });
 
-  test("Rejects missing parameters", () => {
-    assert.strictEqual(requireParameter(params, "A"), "1");
-    assert.throws(() => requireParameter(params, "MISSING"), /Required parameter is missing/);
-  });
-
-  test("Prefixes environment keys", () => {
-    const env = buildEnvMap(params, "AW_");
-    assert.strictEqual(env.AW_A, "1");
-    assert.strictEqual(env.AW_B, "true");
+  test("Resolves absent parameters as undefined", () => {
+    assert.strictEqual(getParameter(params, "A"), "1");
+    assert.strictEqual(getParameter(params, "MISSING"), undefined);
   });
 
   test("Checks parameter types", () => {
@@ -124,11 +116,9 @@ describe("Governance Parameter Resolver Engine", () => {
       "repos/fongap-labs/action-worker/environments/review/variables?per_page=100&page=1",
     ]);
     assert.equal(resolved.parameters.size, 3);
-    assert.deepEqual(buildEnvMap(resolved), {
-      PUBLIC_URL: "https://example.test",
-      RETRY_COUNT: "3",
-      FEATURE_FLAG: "true",
-    });
+    assert.equal(getParameter(resolved, "PUBLIC_URL"), "https://example.test");
+    assert.equal(getParameter(resolved, "RETRY_COUNT"), "3");
+    assert.equal(getParameter(resolved, "FEATURE_FLAG"), "true");
     assert.deepEqual(resolved.missing_required, []);
     assert.deepEqual(resolved.invalid_values, []);
   });
@@ -160,8 +150,7 @@ describe("Governance Parameter Resolver Engine", () => {
     assert.deepEqual(resolved.conflicted_names, ["ENDPOINT"]);
     assert.deepEqual(resolved.conflicts, ["ENDPOINT: base -> production"]);
     assert.doesNotMatch(resolved.conflicts.join(" "), /old|new/);
-    assert.throws(() => requireParameter(resolved, "ENDPOINT"), /conflicting values/);
-    assert.throws(() => buildEnvMap(resolved), /conflicts/);
+    assert.throws(() => getParameter(resolved, "ENDPOINT"), /conflicting values/);
   });
 
   test("Propagates API permission failures instead of treating them as empty scopes", async () => {
@@ -255,7 +244,6 @@ describe("Governance Parameter Resolver Engine", () => {
     );
     assert.deepEqual(resolved.missing_required, ["MISSING_URL"]);
     assert.deepEqual(resolved.invalid_values, ["PORT"]);
-    assert.throws(() => requireParameter(resolved, "PORT"), /invalid value/);
-    assert.throws(() => buildEnvMap(resolved), /missing values/);
+    assert.throws(() => getParameter(resolved, "PORT"), /invalid value/);
   });
 });
