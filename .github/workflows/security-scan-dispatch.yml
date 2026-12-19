@@ -44,11 +44,17 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve security scan read scope
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint security scan read token
         id: app_read
@@ -134,6 +140,13 @@ jobs:
           path: control
           persist-credentials: false
 
+      - name: Fetch trusted publisher engine
+        uses: ./control/.github/actions/fetch-engine
+        with:
+          output: control/rust-engine/target/debug/aw-engine
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve central runtime versions
         id: runtime
         run: node control/scripts/resolve-runtime-versions.mjs --github-output control
@@ -155,7 +168,7 @@ jobs:
         working-directory: control
         env:
           TARGET_REPOSITORY: ${{ needs.prepare.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/control/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint target-only code scanning writer
         id: sarif_app

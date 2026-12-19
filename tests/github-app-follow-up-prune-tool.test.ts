@@ -7,6 +7,7 @@ type Step = {
   name?: string;
   id?: string;
   env?: Record<string, string>;
+  run?: string;
   with?: Record<string, string>;
 };
 
@@ -51,6 +52,10 @@ test("CI follow-up has separate status, control-read and dispatch App tokens", a
 test("branch pruning does not reuse the broad control PAT or status signing material", async () => {
   const { source, steps } = await workflowSteps("prune-stale-state", "branches");
   assert.doesNotMatch(source, /secrets\.AW_CONTROL_TOKEN/);
+  assert.equal(
+    step(steps, "Resolve branch prune repository scope").run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
+  );
   assert.equal(step(steps, "Mint branch prune token").with?.["permission-contents"], "write");
   assert.equal(step(steps, "Mint branch prune token").with?.["permission-pull-requests"], "read");
   assert.equal(

@@ -52,11 +52,17 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve dependency repair status scope
         id: status_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint dependency repair status token
         id: status_app
@@ -295,12 +301,19 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted publisher engine
+        uses: ./control/.github/actions/fetch-engine
+        with:
+          output: control/rust-engine/target/debug/aw-engine
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve dependency repair publish scope
         id: publish_scope
         env:
           TARGET_REPOSITORY: ${{ needs.prepare.outputs.repository }}
         working-directory: control
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/control/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint dependency repair publish read token
         id: publish_read_app
@@ -388,11 +401,17 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve final dependency repair status scope
         id: status_scope
         env:
           TARGET_REPOSITORY: ${{ needs.prepare.outputs.repository || github.event.client_payload.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint final dependency repair status token
         id: status_app
