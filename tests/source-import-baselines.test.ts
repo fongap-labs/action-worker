@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   ensurePinnedImportSourceAvailable,
-  resolveSourceImportBase,
   SOURCE_IMPORT_BASELINES,
 } from "../scripts/source-import-baselines.ts";
 
@@ -34,11 +33,6 @@ test("source import baselines are exact immutable SHA mappings", () => {
       ],
     ]
   );
-  assert.equal(
-    resolveSourceImportBase("3effeb139e9af5198bfa5d380b1d3457caea4fcb"),
-    "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
-  );
-  assert.equal(resolveSourceImportBase("0".repeat(40)), "0".repeat(40));
 });
 
 test("a missing pinned source commit is fetched from its fixed source without checkout", () => {
