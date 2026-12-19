@@ -2,52 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
-  jobsForOperation,
   parseExecutionManifest,
-  parseExecutionRequest,
 } from "../scripts/execution-contract.ts";
 import { parseRunnerPolicy, resolveRunnerProfile } from "../scripts/runner-policy.ts";
-
-const sha = "0123456789abcdef0123456789abcdef01234567";
-
-test("execution request is repository-agnostic and exact", () => {
-  assert.deepEqual(
-    parseExecutionRequest({
-      schema_version: "1",
-      request_id: "ci:example:1",
-      repository: "fongap-labs/example",
-      source_sha: sha,
-      operation: "ci",
-    }),
-    {
-      schema_version: "1",
-      request_id: "ci:example:1",
-      repository: "fongap-labs/example",
-      source_sha: sha,
-      operation: "ci",
-    }
-  );
-
-  assert.throws(() =>
-    parseExecutionRequest({
-      schema_version: "1",
-      request_id: "ci:example:1",
-      repository: "fongap-labs/example",
-      source_sha: sha,
-      operation: "ci",
-      runner: "ubuntu-24.04",
-    })
-  );
-  assert.throws(() =>
-    parseExecutionRequest({
-      schema_version: "1",
-      request_id: "ci:example:1",
-      repository: "fongap-labs/example",
-      source_sha: "main",
-      operation: "ci",
-    })
-  );
-});
 
 test("execution manifest supports generic multi-runner jobs without infrastructure secrets", () => {
   const manifest = parseExecutionManifest({
@@ -77,8 +34,8 @@ test("execution manifest supports generic multi-runner jobs without infrastructu
     },
   });
 
-  assert.equal(jobsForOperation(manifest, "ci").length, 2);
-  assert.equal(jobsForOperation(manifest, "ci")[1]?.runner_profile, "windows-build");
+  assert.equal(manifest.operations.ci?.jobs.length, 2);
+  assert.equal(manifest.operations.ci?.jobs[1]?.runner_profile, "windows-build");
 
   assert.throws(() =>
     parseExecutionManifest({

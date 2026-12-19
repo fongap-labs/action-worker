@@ -185,10 +185,6 @@ function sameNames(actual: readonly string[], expected: readonly string[]): bool
   );
 }
 
-export function buildTag(version: string, releaseId = ""): string {
-  return releaseId === "" ? `v${version}` : `${releaseId}-v${version}`;
-}
-
 function compareReleaseVersions(left: string, right: string): number {
   const parse = (version: string) => {
     const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?$/.exec(version);

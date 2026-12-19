@@ -44,9 +44,6 @@ export type ExecutionManifest = {
   operations: Partial<Record<ExecutionOperation, { jobs: ExecutionJob[] }>>;
 };
 
-const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const requestPattern = /^[A-Za-z0-9._:-]{1,128}$/;
-const shaPattern = /^[0-9a-f]{40}$/;
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/;
 const capabilityPattern = /^[a-z][a-z0-9.-]{0,127}$/;
 const artifactNamePattern = /^[A-Za-z0-9._-]{1,128}$/;
@@ -94,31 +91,6 @@ function isSafeRelativePath(value: string): boolean {
     return false;
   }
   return !value.split(/[\\/]+/).includes("..");
-}
-
-export function parseExecutionRequest(value: unknown): ExecutionRequest {
-  if (!isJsonRecord(value)) {
-    throw new CliError("Execution Request must be a JSON object.", 65);
-  }
-  exactKeys(
-    value,
-    ["schema_version", "request_id", "repository", "source_sha", "operation"],
-    ["schema_version", "request_id", "repository", "source_sha", "operation"]
-  );
-  if (
-    value.schema_version !== "1" ||
-    typeof value.request_id !== "string" ||
-    !requestPattern.test(value.request_id) ||
-    typeof value.repository !== "string" ||
-    !repositoryPattern.test(value.repository) ||
-    typeof value.source_sha !== "string" ||
-    !shaPattern.test(value.source_sha) ||
-    typeof value.operation !== "string" ||
-    !operationSet.has(value.operation)
-  ) {
-    throw new CliError("Execution Request does not match contracts/execution-request.json.", 65);
-  }
-  return value as ExecutionRequest;
 }
 
 function parseArtifact(value: unknown): ExecutionArtifact {
@@ -319,15 +291,4 @@ export function parseExecutionManifest(value: unknown): ExecutionManifest {
   }
 
   return { schema_version: "1", operations };
-}
-
-export function jobsForOperation(
-  manifest: ExecutionManifest,
-  operation: ExecutionOperation
-): ExecutionJob[] {
-  const entry = manifest.operations[operation];
-  if (!entry) {
-    throw new CliError(`Execution Manifest does not define operation: ${operation}.`, 65);
-  }
-  return entry.jobs;
 }

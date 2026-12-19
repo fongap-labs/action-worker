@@ -7,7 +7,6 @@ import { newUnreleasedLines } from "../scripts/changelog-release-notes.ts";
 import {
   assertReleaseVersionOrder,
   buildReleaseTitle,
-  buildTag,
   mirrorSourceIsCurrent,
   sha256File,
   shouldRollbackDraftRelease,
@@ -35,10 +34,6 @@ test("a mirror source may lag the default branch only while its own pins are unc
   assert.equal(mirrorSourceIsCurrent({ status: "ahead" }, "doe-base"), false);
   const truncated = Array.from({ length: 300 }, (_, index) => `docs/${index}.md`);
   assert.equal(mirrorSourceIsCurrent(compare("ahead", truncated), "doe-base"), false);
-});
-
-test("release tags use the supplied version", () => {
-  assert.equal(buildTag("1.2.3"), "v1.2.3");
 });
 
 test("published versions are ordered numerically within each source route", () => {
