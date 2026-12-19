@@ -229,20 +229,24 @@ pub fn finding_origin(name: &str, inherited: &str) -> (String, String) {
     (area.to_string(), kind.to_string())
 }
 
-fn safe_slice(text: &str, start: usize, end: usize) -> &str {
-    let mut start = start.min(text.len());
-    let mut end = end.min(text.len());
-    while start > 0 && !text.is_char_boundary(start) {
-        start -= 1;
-    }
-    while end < text.len() && !text.is_char_boundary(end) {
-        end += 1;
-    }
-    if start >= end {
-        ""
-    } else {
-        &text[start..end]
-    }
+/// Character-radius context around a match given in byte offsets.
+///
+/// The policy's allowlisted digests were produced by the legacy scanner, which
+/// measured the context in characters; a byte radius would hash different
+/// bytes for any non-ASCII window and silently invalidate every allowance.
+fn context_slice(text: &str, start: usize, end: usize, radius: usize) -> &str {
+    let from = text[..start]
+        .char_indices()
+        .rev()
+        .nth(radius - 1)
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    let to = text[end..]
+        .char_indices()
+        .nth(radius)
+        .map(|(index, _)| end + index)
+        .unwrap_or(text.len());
+    &text[from..to]
 }
 
 #[derive(Debug, Clone)]
@@ -384,6 +388,22 @@ impl<'a> Scanner<'a> {
         if source == "content" && self.clean_set.contains(text) {
             return;
         }
+        // A match is only decided when at least 64 characters follow it, so the
+        // overlap re-checks it with its complete trailing context. The legacy
+        // scanner counted characters, so the limit is the byte offset of the
+        // character that keeps 64 characters after it.
+        let deferral_limit = if final_window {
+            None
+        } else {
+            let characters = text.chars().count();
+            Some(if characters <= 64 {
+                0
+            } else {
+                text.char_indices()
+                    .nth(characters - 64)
+                    .map_or(0, |(index, _)| index)
+            })
+        };
         let mut has_raw_match = false;
         for rule in &self.patterns.rules {
             if let Some(literals) = self.patterns.prefilters.get(&rule.name) {
@@ -400,8 +420,7 @@ impl<'a> Scanner<'a> {
                 continue;
             }
             has_raw_match = true;
-            if !final_window {
-                let limit = text.len().saturating_sub(64);
+            if let Some(limit) = deferral_limit {
                 matches.retain(|(_, end)| *end <= limit);
             }
             if matches.is_empty() {
@@ -413,11 +432,7 @@ impl<'a> Scanner<'a> {
                     || rule.name.starts_with("privacy-"))
             {
                 for (start, end) in &matches {
-                    let context = safe_slice(
-                        text,
-                        start.saturating_sub(64),
-                        end.saturating_add(64),
-                    );
+                    let context = context_slice(text, *start, *end, 64);
                     let digest: String = Sha256::digest(context.as_bytes())
                         .iter()
                         .map(|byte| format!("{byte:02x}"))
@@ -1076,6 +1091,70 @@ mod tests {
         assert!(scanner.counts.is_empty());
         scanner.check_text(&format!("leak: {EMAIL_Y}"), &origin, "1", "content", 1, &[], true);
         assert_eq!(scanner.counts.get("privacy-email-address"), Some(&1));
+    }
+
+    #[test]
+    fn approved_contexts_are_measured_in_characters_not_bytes() {
+        let mut policy = policy();
+        // Multi-byte characters: a byte radius would hash a different span and
+        // no longer reproduce the digests stored in the policy allowlist.
+        for character in ["Ж", "中"] {
+            let text = format!("{} {EMAIL_X}", character.repeat(100));
+            let expected = format!("{} {EMAIL_X}", character.repeat(63));
+            let digest: String = Sha256::digest(expected.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            policy["artifact_context_allowlist"] = json!([{
+                "rule": "privacy-email-address",
+                "source": "fixture",
+                "distribution_sha256": "0".repeat(64),
+                "reason": "fixture",
+                "context_sha256": [digest]
+            }]);
+            let patterns = load_patterns(&policy).unwrap();
+            let mut scanner = Scanner::new(&patterns, false, false, false);
+            let origin = ("other".to_string(), "text".to_string());
+            scanner.check_text(&text, &origin, "1", "content", 1, &[], true);
+            assert!(scanner.counts.is_empty(), "{character}");
+        }
+    }
+
+    #[test]
+    fn invalid_utf8_decodes_like_the_legacy_scanner() {
+        // The legacy scanner decoded with Python's errors="replace"; each case
+        // lists the exact replacement characters Python produced for the bytes.
+        let cases: [(&[u8], &str); 5] = [
+            (&[0xff, 0xfe], "\u{FFFD}\u{FFFD}"),
+            (&[0xe4, 0xb8], "\u{FFFD}"),
+            (&[0xe0, 0x80, 0x80], "\u{FFFD}\u{FFFD}\u{FFFD}"),
+            (&[0xed, 0xa0, 0x80], "\u{FFFD}\u{FFFD}\u{FFFD}"),
+            (&[0xf0, 0x9f, 0x92], "\u{FFFD}"),
+        ];
+        for (invalid, replacements) in cases {
+            let mut policy = policy();
+            let expected = format!("{replacements} contact {EMAIL_X}");
+            let mut bytes = invalid.to_vec();
+            bytes.extend_from_slice(format!(" contact {EMAIL_X}").as_bytes());
+            let digest: String = Sha256::digest(expected.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            policy["artifact_context_allowlist"] = json!([{
+                "rule": "privacy-email-address",
+                "source": "fixture",
+                "distribution_sha256": "0".repeat(64),
+                "reason": "fixture",
+                "context_sha256": [digest]
+            }]);
+            let patterns = load_patterns(&policy).unwrap();
+            let mut scanner = Scanner::new(&patterns, false, false, false);
+            let mut stream = std::io::Cursor::new(bytes);
+            scanner
+                .inspect_plain("fixture.bin", &mut stream, "1", "other", &[])
+                .unwrap();
+            assert!(scanner.counts.is_empty(), "{invalid:02x?}");
+        }
     }
 
     #[test]
