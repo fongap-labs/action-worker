@@ -29,28 +29,6 @@ export type RetryOptions = {
  * Only network-shaped operations (artifact inventory and download) use this; a
  * deterministic rejection such as a digest mismatch is never retried.
  */
-export function runWithRetries<T>(operation: () => T, options: RetryOptions = {}): T {
-  const attempts = options.attempts ?? 3;
-  const delays = options.delaysMs ?? [1000, 3000];
-  const sleep =
-    options.sleep ??
-    ((milliseconds: number): void => {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-    });
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      return operation();
-    } catch (error) {
-      lastError = error;
-      if (attempt === attempts) break;
-      options.onRetry?.(attempt, error);
-      sleep(delays[Math.min(attempt - 1, delays.length - 1)] ?? 1000);
-    }
-  }
-  throw lastError;
-}
-
 export function engineTarget(platform = process.platform, arch = process.arch): string {
   switch (`${platform}:${arch}`) {
     case "linux:x64":

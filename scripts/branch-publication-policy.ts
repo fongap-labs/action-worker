@@ -245,29 +245,10 @@ export function supportsChannel(
   return governedBranch(repository, branch, policy)?.channels.includes(channel) ?? false;
 }
 
-export function releaseChannelsFor(
-  repository: string,
-  branch: string,
-  policy: unknown = readBranchPolicy()
-): ReleaseChannel[] {
-  return governedBranch(repository, branch, policy)?.channels ?? [];
-}
-
 /** Tag prefix of a line: product release id plus the frozen line segment when non-default. */
 export function releaseTag(record: GovernedBranch, version: string): string {
   const normalized = version.replace(/^v/, "");
   return record.releaseId === "" ? `v${normalized}` : `${record.releaseId}-v${normalized}`;
-}
-
-export function releaseTagFor(
-  repository: string,
-  branch: string,
-  version: string,
-  policy: unknown = readBranchPolicy()
-): string {
-  const record = governedBranch(repository, branch, policy);
-  if (!record) invalid("Release branch is not governed.");
-  return releaseTag(record, version);
 }
 
 const stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;

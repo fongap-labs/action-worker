@@ -147,15 +147,6 @@ export function parseTaskSourceManifest(value: unknown): TaskSourceManifest {
   return { schema_version: "1", push: value.push === true, schedules };
 }
 
-export function projectsForSchedule(manifest: TaskSourceManifest, cron: string): string[] {
-  parseCronSchedule(cron, "Task source");
-  return [
-    ...new Set(
-      manifest.schedules.filter((entry) => entry.cron === cron).flatMap((entry) => entry.projects)
-    ),
-  ].sort();
-}
-
 async function defaultHead(repository: string, reader: GithubReader): Promise<string> {
   const repositoryValue = await reader.get(`repos/${repository}`);
   if (!isJsonRecord(repositoryValue)) {

@@ -6,7 +6,6 @@ import {
   maxLookbackMinutes,
   parseTaskSourceManifest,
   projectsDueAt,
-  projectsForSchedule,
   type ScheduledTask,
   wasDispatched,
 } from "../scripts/dispatch-scheduled-tasks.ts";
@@ -23,12 +22,9 @@ const manifest = {
   ],
 };
 
-test("task source manifest selects projects by schedule without duplicates", () => {
+test("task source manifest parses the push policy", () => {
   const parsed = parseTaskSourceManifest(manifest);
   assert.equal(parsed.push, true);
-  assert.deepEqual(projectsForSchedule(parsed, "30 12 * * *"), ["MarketBrief"]);
-  assert.deepEqual(projectsForSchedule(parsed, "30 12 * * 0"), ["PharmaBrief"]);
-  assert.deepEqual(projectsForSchedule(parsed, "0 6 * * *"), []);
 });
 
 test("source-owned cron is evaluated by the generic scheduler", () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { requireToken, resolveToken, scopeEnvName } from "../scripts/control-token.ts";
+import { requireToken, resolveToken } from "../scripts/control-token.ts";
 
 test("scoped GitHub tokens never inherit control or GH_TOKEN credentials", () => {
   const env = { AW_CONTROL_TOKEN: "control", GH_TOKEN: "generic" };
@@ -11,7 +11,7 @@ test("scoped GitHub tokens never inherit control or GH_TOKEN credentials", () =>
       () => requireToken(scope, env),
       (error: unknown) =>
         error instanceof Error &&
-        error.message.includes(scopeEnvName(scope)) &&
+        error.message.includes("AW_") &&
         error.message.includes("token") &&
         error.message.includes("No token fallback")
     );

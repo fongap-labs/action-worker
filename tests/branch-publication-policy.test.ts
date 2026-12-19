@@ -11,8 +11,6 @@ import {
   isDefaultBranch,
   mergeQueueRule,
   releaseArtifactName,
-  releaseChannelsFor,
-  releaseTagFor,
   repositoryBranches,
   resolveOrdinaryTargetBranch,
 } from "../scripts/branch-publication-policy.ts";
@@ -93,24 +91,17 @@ test("branch records are repository-scoped and default-aware", () => {
     repositoryBranches(repository, policy).map((record) => record.branch),
     ["trunk", "preview"]
   );
-  assert.deepEqual(releaseChannelsFor(repository, "preview", policy), ["beta"]);
+  assert.deepEqual(governedBranch(repository, "preview", policy)!.channels, ["beta"]);
   assert.equal(governedBranch(repository, "missing", policy), undefined);
   assert.deepEqual(governedBranchNames(policy).sort(), ["main", "next", "preview", "trunk"]);
   const other = governedBranch("fongap-labs/other", "next", policy)!;
   assert.equal(other.isDefault, false);
   assert.equal(other.releaseId, "");
-  assert.equal(releaseTagFor("fongap-labs/other", "next", "1.2.3-beta.1", policy), "v1.2.3-beta.1");
   // A line id is derived from the branch name only when it is not frozen in policy.
   const derived = structuredClone(policy);
   delete (derived.repositories[repository]!.governed_branches.preview as { line_id?: string })
     .line_id;
   assert.equal(governedBranch(repository, "preview", derived)!.lineId, "preview");
-});
-
-test("release identity derives the tag from the line record", () => {
-  assert.equal(releaseTagFor(repository, "trunk", "1.2.3", policy), "example-v1.2.3");
-  assert.equal(releaseTagFor(repository, "preview", "1.2.3-beta.1", policy), "example-preview-v1.2.3-beta.1");
-  assert.throws(() => releaseTagFor(repository, "missing", "1.2.3", policy), /not governed/);
 });
 
 test("release version and channel follow the branch record", () => {

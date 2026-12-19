@@ -7,11 +7,7 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
-import {
-  isGovernedPullDirection,
-  isManagedBranchRef,
-  isStagedTransferDirection,
-} from "./resolve-pr-facts.ts";
+import { isGovernedPullDirection } from "./resolve-pr-facts.ts";
 import {
   findDefaultBranch,
   isDefaultBranch,

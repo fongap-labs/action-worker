@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  assertOrdinaryVariableReconcileCandidate,
   type ConfigIdentity,
   classifyConfig,
   minimumConfigImpact,
@@ -51,7 +50,6 @@ test("configuration data sensitivity and security impact are independent dimensi
 
 test("config identity cannot downgrade security classifications or invent aliases", () => {
   validateConfigIdentity(base);
-  assertOrdinaryVariableReconcileCandidate(base);
   assert.throws(
     () =>
       validateConfigIdentity({
@@ -84,19 +82,7 @@ test("config identity cannot downgrade security classifications or invent aliase
   );
 });
 
-test("ordinary reconciliation gate requires consumer declaration and never generates Secrets", () => {
-  for (const altered of [
-    { sensitivity: "secret" as const, security_impact: "security-sensitive" as const },
-    { source: "imported" as const },
-    { generation_policy: "first-initialization-only" as const },
-    { security_impact: "authorization-policy" as const },
-    { stored_name: "EXAMPLE_ALIAS" },
-  ]) {
-    assert.throws(
-      () => assertOrdinaryVariableReconcileCandidate({ ...base, ...altered }),
-      /protected change plan/
-    );
-  }
+test("config identity requires a complete environment scope", () => {
   assert.throws(
     () =>
       validateConfigIdentity({

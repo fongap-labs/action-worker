@@ -7,7 +7,6 @@ import {
   localBuildPlan,
   parseFetchArgs,
   releaseDownloadBase,
-  runWithRetries,
 } from "../scripts/fetch-engine-artifact.ts";
 
 const repository = "fongap-labs/action-worker";
@@ -108,43 +107,4 @@ test("the controlled build is the same locked release build everywhere", () => {
   assert.match(cross.binary, /aarch64-apple-darwin[/\\]release[/\\]aw-engine$/);
   const windows = localBuildPlan("/repo", "x86_64-pc-windows-msvc", "x86_64-pc-windows-msvc");
   assert.match(windows.binary, /aw-engine\.exe$/);
-});
-
-test("transient engine distribution operations retry with bounded backoff", () => {
-  let calls = 0;
-  const sleeps: number[] = [];
-  const retries: number[] = [];
-  const result = runWithRetries(
-    () => {
-      calls += 1;
-      if (calls < 3) throw new Error("transient");
-      return "downloaded";
-    },
-    {
-      sleep: (milliseconds) => sleeps.push(milliseconds),
-      onRetry: (attempt) => retries.push(attempt),
-    }
-  );
-  assert.equal(result, "downloaded");
-  assert.equal(calls, 3);
-  assert.deepEqual(retries, [1, 2]);
-  assert.deepEqual(sleeps, [1000, 3000]);
-});
-
-test("engine distribution retries stop after the bounded attempt count", () => {
-  let calls = 0;
-  const sleeps: number[] = [];
-  assert.throws(
-    () =>
-      runWithRetries(
-        () => {
-          calls += 1;
-          throw new Error("still unavailable");
-        },
-        { sleep: (milliseconds) => sleeps.push(milliseconds) }
-      ),
-    /still unavailable/
-  );
-  assert.equal(calls, 3);
-  assert.deepEqual(sleeps, [1000, 3000]);
 });
