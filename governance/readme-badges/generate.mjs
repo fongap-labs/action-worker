@@ -12,10 +12,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @property {string} [workflow]
  * @property {string} [value]
  * @property {string} [link]
+ * @typedef {Object} TargetSpec
+ * @property {string} ref
+ * @property {BadgeSpec[]} badges
  * @typedef {Object} RepoSpec
  * @property {string} repo
  * @property {'public'|'private'} visibility
- * @property {BadgeSpec[]} badges
+ * @property {TargetSpec[]} targets
+ * @typedef {Object} StateLocation
+ * @property {string} repository
+ * @property {string} branch
+ * @property {string} base_path
  * @typedef {Object} Palette
  * @property {string} style
  * @property {string} labelColor
@@ -25,31 +32,49 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @typedef {Object} Categories
  * @property {string[]} order
  * @property {number} max_badges
- * @property {Record<string, {kind: string, label: string, paletteKey: string|null}>} categories
+ * @property {Record<string, {kind: string, label: string, paletteKey: string|null, values?: string[], separator?: string}>} categories
  * @property {Record<string, string>} statusSemantics
+ * @property {Record<string, string>} semanticMessages
  * @property {Record<string, boolean>} rules
  * @typedef {Object} Config
  * @property {Palette} palette
  * @property {Categories} categories
- * @property {{org: string, repos: RepoSpec[]}} registry
+ * @property {{org: string, state: StateLocation, frozen_ref_patterns?: string[], repos: RepoSpec[]}} registry
+ * @typedef {Object} Target
+ * @property {string} repo
+ * @property {'public'|'private'} visibility
+ * @property {string} ref
+ * @property {BadgeSpec[]} badges
  * @typedef {Object} BuiltBadge
  * @property {string} type
  * @property {'static'|'dynamic'} kind
  * @property {string} label
  * @property {string|null} value
  * @property {string|null} color
+ * @property {string|null} statePath
  * @property {string} markdown
- * @typedef {Object} GeneratedRepo
+ * @typedef {Object} GeneratedTarget
  * @property {string} repo
+ * @property {string} ref
  * @property {'public'|'private'} visibility
  * @property {BuiltBadge[]} badges
  * @property {string} line
  * @typedef {'success'|'failure'|'waiting'|'unknown'} Semantic
  * @typedef {{status?: string|null, conclusion?: string|null}|null} WorkflowRun
- * @typedef {(org: string, repo: string, workflow: string) => Promise<Semantic>} StatusResolver
+ * @typedef {Object} StateDocument
+ * @property {number} schemaVersion
+ * @property {string} label
+ * @property {string} message
+ * @property {string} color
+ * @property {string} labelColor
+ * @property {string} style
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HEX = /^[0-9A-F]{6}$/;
+const REF_NAME = /^[A-Za-z0-9._/-]+$/;
+const PATH_NAME = /^[A-Za-z0-9._/-]+$/;
+const REPOSITORY = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
 
 /** @param {string} [baseDir] @returns {Config} */
 export function loadConfig(baseDir = HERE) {
@@ -62,100 +87,174 @@ export function loadConfig(baseDir = HERE) {
   };
 }
 
-/** @param {string} value @returns {string} */
-const enc = (value) => encodeURIComponent(value);
+/**
+ * Shields.io badge path segment. A single '-' separates fields and a single '_'
+ * renders as a space, so literal characters must be doubled first.
+ * @param {string} value
+ * @returns {string}
+ */
+export function badgeSegment(value) {
+  return encodeURIComponent(value.replaceAll('_', '__').replaceAll('-', '--'));
+}
 
 /**
- * Map a real GitHub Actions run to one of the four legal dynamic semantics.
+ * Flatten repositories into one entry per governed long-lived branch.
+ * @param {Config['registry']} registry
+ * @returns {Target[]}
+ */
+export function targetEntries(registry) {
+  return registry.repos.flatMap((entry) =>
+    entry.targets.map((target) => ({
+      repo: entry.repo,
+      visibility: entry.visibility,
+      ref: target.ref,
+      badges: target.badges,
+    })),
+  );
+}
+
+/** @param {string} ref @returns {string} */
+export function refSlug(ref) {
+  return ref.replace(/[^A-Za-z0-9._-]+/g, '-');
+}
+
+/** @param {string} workflow @returns {string} */
+export function workflowSlug(workflow) {
+  return workflow.replace(/[^A-Za-z0-9._-]+/g, '-');
+}
+
+/**
+ * @param {Config['registry']} registry
+ * @param {string} repo
+ * @param {string} ref
+ * @param {string} workflow
+ * @returns {string}
+ */
+export function statePath(registry, repo, ref, workflow) {
+  return `${registry.state.base_path}/${repo}/${refSlug(ref)}/${workflowSlug(workflow)}.json`;
+}
+
+/**
+ * @param {Config['registry']} registry
+ * @param {string} repo
+ * @param {string} ref
+ * @param {string} workflow
+ * @returns {string}
+ */
+export function stateUrl(registry, repo, ref, workflow) {
+  const { repository, branch } = registry.state;
+  return `https://raw.githubusercontent.com/${repository}/${branch}/${statePath(registry, repo, ref, workflow)}`;
+}
+
+/**
+ * Map a real GitHub Actions run to one semantic using the central mapping.
  * @param {WorkflowRun} run
+ * @param {Record<string, string>} [statusSemantics]
  * @returns {Semantic}
  */
-export function resolveSemantic(run) {
-  if (!run || !run.status) return 'unknown';
-  if (run.status === 'completed') {
-    return run.conclusion === 'success' ? 'success' : 'failure';
-  }
-  if (['in_progress', 'queued', 'waiting', 'pending', 'requested'].includes(run.status)) {
-    return 'waiting';
+export function resolveSemantic(run, statusSemantics = {}) {
+  const status = run?.status ?? 'none';
+  const conclusion = run?.conclusion ?? '';
+  for (const key of [`${status}:${conclusion}`, `${status}:*`, status, 'default']) {
+    const semantic = statusSemantics[key];
+    if (semantic) return /** @type {Semantic} */ (semantic);
   }
   return 'unknown';
 }
 
 /**
- * Fetch the latest run of a workflow on the default branch. Errors resolve to
- * 'unknown' so a badge can never fall back to a non-approved color.
- * @param {string} org
- * @param {string} repo
- * @param {string} workflow
- * @returns {Promise<WorkflowRun>}
+ * Normalize a platform declaration against the central vocabulary, in canonical order.
+ * @param {string} value
+ * @param {Categories} categories
+ * @returns {string}
  */
-export async function fetchLatestRun(org, repo, workflow) {
-  try {
-    /** @type {Record<string, string>} */
-    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'fongap-labs-badge-governance' };
-    const token = process.env.GITHUB_TOKEN;
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const url = `https://api.github.com/repos/${org}/${repo}/actions/workflows/${enc(workflow)}/runs?per_page=1`;
-    const response = await fetch(url, { headers });
-    if (!response.ok) return null;
-    const body = await response.json();
-    const run = body?.workflow_runs?.[0];
-    if (!run) return null;
-    return { status: run.status ?? null, conclusion: run.conclusion ?? null };
-  } catch {
-    return null;
+export function normalizePlatform(value, categories) {
+  const definition = categories.categories.platform;
+  const values = definition?.values ?? [];
+  const separator = definition?.separator ?? ' | ';
+  const parts = String(value)
+    .split('|')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) throw new Error('platform value is empty');
+  for (const part of parts) {
+    if (!values.includes(part)) throw new Error(`platform value not allowed: ${part}`);
   }
+  if (new Set(parts).size !== parts.length) throw new Error('platform value repeats a platform');
+  return values.filter((item) => parts.includes(item)).join(separator);
 }
-
-/** @type {StatusResolver} */
-export const liveStatusResolver = async (org, repo, workflow) =>
-  resolveSemantic(await fetchLatestRun(org, repo, workflow));
 
 /**
  * @param {string} org
- * @param {string} repoName
+ * @param {Target} target
  * @param {BadgeSpec} badge
- * @param {Palette} palette
- * @param {Categories} categories
- * @param {string|null} [ciColor] exact palette color resolved from real state
+ * @param {Config} config
  * @returns {BuiltBadge}
  */
-export function buildBadge(org, repoName, badge, palette, categories, ciColor = null) {
-  const def = categories.categories[badge.type];
-  if (!def) throw new Error(`Unknown badge type: ${badge.type}`);
-  const params = `style=${palette.style}&labelColor=${palette.labelColor}`;
+export function buildBadge(org, target, badge, config) {
+  const { palette, categories, registry } = config;
+  const definition = categories.categories[badge.type];
+  if (!definition) throw new Error(`Unknown badge type: ${badge.type}`);
+  const where = `${target.repo}@${target.ref}`;
 
-  if (badge.type === 'ci') {
-    if (!badge.workflow) throw new Error(`${repoName}: ci badge requires workflow`);
-    if (!ciColor || !Object.values(palette.dynamic).includes(ciColor)) {
-      throw new Error(`${repoName}: CI color must come from the central dynamic palette`);
-    }
-    const img = `https://img.shields.io/github/actions/workflow/status/${org}/${repoName}/${badge.workflow}?${params}&label=CI&color=${ciColor}`;
-    const link = `https://github.com/${org}/${repoName}/actions/workflows/${badge.workflow}`;
+  if (definition.kind === 'dynamic') {
+    if (badge.type !== 'ci' || !badge.workflow) throw new Error(`${where}: CI badge requires a workflow`);
+    const encoded = encodeURIComponent(stateUrl(registry, target.repo, target.ref, badge.workflow));
+    const image = `https://img.shields.io/endpoint?url=${encoded}`;
+    const link = `https://github.com/${org}/${target.repo}/actions/workflows/${badge.workflow}`;
     return {
-      type: 'ci',
+      type: badge.type,
       kind: 'dynamic',
-      label: 'CI',
+      label: definition.label,
       value: null,
-      color: ciColor,
-      markdown: `[![CI](${img})](${link})`,
+      color: null,
+      statePath: statePath(registry, target.repo, target.ref, badge.workflow),
+      markdown: `[![${definition.label}](${image})](${link})`,
     };
   }
 
-  if (!badge.value || !badge.link) {
-    throw new Error(`${repoName}: ${badge.type} badge requires value and link`);
-  }
-  const color = palette.static[def.paletteKey ?? ''];
-  if (!color) throw new Error(`${repoName}: missing palette entry for ${def.paletteKey}`);
-  const img = `https://img.shields.io/badge/${enc(def.label)}-${enc(badge.value)}-${color}?${params}`;
+  if (!badge.value || !badge.link) throw new Error(`${where}: ${badge.type} badge requires value and link`);
+  const value = badge.type === 'platform' ? normalizePlatform(badge.value, categories) : badge.value;
+  const color = palette.static[definition.paletteKey ?? ''];
+  if (!color) throw new Error(`${where}: missing palette entry for ${definition.paletteKey}`);
+  const image = `https://img.shields.io/badge/${badgeSegment(definition.label)}-${badgeSegment(value)}-${color}?style=${palette.style}&labelColor=${palette.labelColor}`;
   return {
     type: badge.type,
     kind: 'static',
-    label: def.label,
-    value: badge.value,
+    label: definition.label,
+    value,
     color,
-    markdown: `[![${def.label}](${img})](${badge.link})`,
+    statePath: null,
+    markdown: `[![${definition.label}](${image})](${badge.link})`,
   };
+}
+
+/**
+ * Shields.io endpoint document for one CI semantic. The document is the only
+ * place a dynamic color lives, so README files never change with CI state.
+ * @param {string} semantic
+ * @param {Config} config
+ * @returns {StateDocument}
+ */
+export function buildStateDocument(semantic, config) {
+  const { palette, categories } = config;
+  const color = palette.dynamic[semantic];
+  if (!color) throw new Error(`Unknown semantic: ${semantic}`);
+  const message = categories.semanticMessages[semantic];
+  if (!message) throw new Error(`Missing message for semantic: ${semantic}`);
+  return {
+    schemaVersion: 1,
+    label: categories.categories.ci?.label ?? 'CI',
+    message,
+    color,
+    labelColor: palette.labelColor,
+    style: palette.style,
+  };
+}
+
+/** @param {StateDocument} document @returns {string} */
+export function serializeStateDocument(document) {
+  return `${JSON.stringify(document, null, 2)}\n`;
 }
 
 /** @param {string} hexA @param {string} hexB @returns {number} */
@@ -177,146 +276,216 @@ export function contrastRatio(hexA, hexB) {
 /** @param {string} value @returns {boolean} */
 const hasNonAscii = (value) => /[^\x00-\x7F]/.test(value);
 
+/**
+ * @param {string} pattern glob with '**' and '*'
+ * @param {string} value
+ * @returns {boolean}
+ */
+export function globMatches(pattern, value) {
+  const source = pattern
+    .split('**')
+    .map((part) => part.split('*').map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*'))
+    .join('.*');
+  return new RegExp(`^${source}$`).test(value);
+}
+
 /** @param {Config} config @returns {string[]} */
 export function validate(config) {
   const issues = [];
   const { palette, categories, registry } = config;
   const order = categories.order;
 
-  if (palette.labelColor.length !== 6 || palette.text.length !== 6) {
-    issues.push('labelColor and text must be 6-digit hex without #');
-  }
+  if (!HEX.test(palette.labelColor)) issues.push('labelColor must be six uppercase hex digits');
+  if (!HEX.test(palette.text)) issues.push('text must be six uppercase hex digits');
+  if (palette.style !== 'flat-square') issues.push('style must be flat-square');
   for (const [key, color] of Object.entries({ ...palette.static, ...palette.dynamic })) {
-    if (!/^[0-9A-Fa-f]{6}$/.test(color)) issues.push(`invalid hex for ${key}: ${color}`);
+    if (!HEX.test(color)) issues.push(`invalid hex for ${key}: ${color}`);
+    if (contrastRatio(palette.text, color) < 4.5) issues.push(`${key} contrast below WCAG AA 4.5:1`);
   }
   if (contrastRatio(palette.text, palette.labelColor) < 4.5) {
     issues.push('label text contrast below WCAG AA 4.5:1');
   }
-  for (const [key, color] of Object.entries({ ...palette.static, ...palette.dynamic })) {
-    if (contrastRatio(palette.text, color) < 4.5) {
-      issues.push(`${key} contrast below WCAG AA 4.5:1`);
-    }
+  const dynamicColors = Object.values(palette.dynamic);
+  if (new Set(dynamicColors).size !== dynamicColors.length) {
+    issues.push('dynamic palette must contain distinct colors');
   }
-  if (new Set(Object.values(palette.dynamic)).size !== 4) {
-    issues.push('dynamic palette must contain exactly four distinct colors');
+  for (const [key, semantic] of Object.entries(categories.statusSemantics)) {
+    if (!(semantic in palette.dynamic)) issues.push(`statusSemantics ${key} points to unknown semantic ${semantic}`);
+  }
+  for (const semantic of Object.keys(palette.dynamic)) {
+    if (!categories.semanticMessages[semantic]) issues.push(`missing semantic message for ${semantic}`);
+  }
+  const platform = categories.categories.platform;
+  if (!platform?.values?.length) issues.push('platform vocabulary is empty');
+  if (new Set(platform?.values ?? []).size !== (platform?.values ?? []).length) {
+    issues.push('platform vocabulary contains duplicates');
   }
 
-  const seenRepos = new Set();
+  const state = registry.state;
+  if (!state || !REPOSITORY.test(state.repository)) issues.push('state.repository must be owner/name');
+  if (!state?.branch || !REF_NAME.test(state.branch)) issues.push('state.branch is invalid');
+  if (!state?.base_path || !PATH_NAME.test(state.base_path) || state.base_path.includes('..')) {
+    issues.push('state.base_path is invalid');
+  }
+
+  const seenTargets = new Set();
+  const seenPaths = new Set();
+  /** @type {Map<string, BuiltBadge[]>} */
+  const builtByTarget = new Map();
   for (const entry of registry.repos) {
-    if (seenRepos.has(entry.repo)) issues.push(`${entry.repo}: duplicate registry entry`);
-    seenRepos.add(entry.repo);
-    if (entry.badges.length > categories.max_badges) {
-      issues.push(`${entry.repo}: more than ${categories.max_badges} badges`);
-    }
-    const sorted = [...entry.badges].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
-    if (sorted.map((b) => b.type).join(',') !== entry.badges.map((b) => b.type).join(',')) {
-      issues.push(`${entry.repo}: badges are not in canonical order`);
-    }
-    /** @type {BuiltBadge[]} */
-    const badges = entry.badges.map((b) => buildBadge(registry.org, entry.repo, b, palette, categories, palette.dynamic.unknown));
-    const statics = badges.filter((b) => b.kind === 'static');
-    for (let i = 1; i < statics.length; i += 1) {
-      const previous = statics[i - 1];
-      const current = statics[i];
-      if (previous && current && previous.color?.toLowerCase() === current.color?.toLowerCase()) {
-        issues.push(`${entry.repo}: adjacent static badges share color ${current.color}`);
+    if (!entry.targets?.length) issues.push(`${entry.repo}: no targets`);
+    for (const target of entry.targets) {
+      const where = `${entry.repo}@${target.ref}`;
+      if (seenTargets.has(where)) issues.push(`${where}: duplicate target`);
+      seenTargets.add(where);
+      if (!REF_NAME.test(target.ref) || target.ref.includes('..')) issues.push(`${where}: invalid ref`);
+      for (const pattern of registry.frozen_ref_patterns ?? []) {
+        if (globMatches(pattern, target.ref)) issues.push(`${where}: frozen ref must not be registered`);
       }
-    }
-    for (const badge of badges) {
-      if (badge.type === 'ci' && entry.visibility !== 'public') {
-        issues.push(`${entry.repo}: CI badge is not available for private repositories`);
+      if (target.badges.length === 0 || target.badges.length > categories.max_badges) {
+        issues.push(`${where}: badge count must be 1..${categories.max_badges}`);
       }
-      if (categories.rules.englishTextOnly && hasNonAscii(badge.value ?? '')) {
-        issues.push(`${entry.repo}: badge value is not English: ${badge.value}`);
+      const sorted = [...target.badges].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+      if (sorted.map((b) => b.type).join(',') !== target.badges.map((b) => b.type).join(',')) {
+        issues.push(`${where}: badges are not in canonical order`);
+      }
+      if (new Set(target.badges.map((b) => b.type)).size !== target.badges.length) {
+        issues.push(`${where}: duplicate badge category`);
+      }
+      /** @type {BuiltBadge[]} */
+      const built = [];
+      for (const badge of target.badges) {
+        try {
+          const item = buildBadge(registry.org, { ...target, repo: entry.repo, visibility: entry.visibility }, badge, config);
+          built.push(item);
+          if (item.statePath) {
+            if (seenPaths.has(item.statePath)) issues.push(`${where}: duplicate state path ${item.statePath}`);
+            seenPaths.add(item.statePath);
+          }
+          if (item.kind === 'dynamic' && entry.visibility !== 'public') {
+            issues.push(`${where}: CI badge is not available for private repositories`);
+          }
+          if (categories.rules.englishTextOnly && hasNonAscii(item.value ?? '')) {
+            issues.push(`${where}: badge value is not English: ${item.value}`);
+          }
+        } catch (error) {
+          issues.push(`${where}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      builtByTarget.set(where, built);
+      const statics = built.filter((b) => b.kind === 'static');
+      for (let i = 1; i < statics.length; i += 1) {
+        const previous = statics[i - 1];
+        const current = statics[i];
+        if (previous && current && previous.color?.toLowerCase() === current.color?.toLowerCase()) {
+          issues.push(`${where}: adjacent static badges share color ${current.color}`);
+        }
       }
     }
   }
 
   /** @type {Map<string, string>} */
   const colorByType = new Map();
-  for (const entry of registry.repos) {
-    for (const badge of entry.badges) {
-      const built = buildBadge(registry.org, entry.repo, badge, palette, categories, palette.dynamic.unknown);
-      if (built.kind !== 'static' || !built.color) continue;
-      const previous = colorByType.get(built.type);
-      if (previous && previous !== built.color.toLowerCase()) {
-        issues.push(`${built.type}: color differs across repositories`);
+  for (const [where, built] of builtByTarget) {
+    for (const badge of built) {
+      if (badge.kind !== 'static' || !badge.color) continue;
+      const previous = colorByType.get(badge.type);
+      if (previous && previous !== badge.color.toLowerCase()) {
+        issues.push(`${badge.type}: color differs across targets (${where})`);
       }
-      colorByType.set(built.type, built.color.toLowerCase());
+      colorByType.set(badge.type, badge.color.toLowerCase());
     }
   }
   return issues;
 }
 
 /**
+ * Deterministic README output. No network access: dynamic CI colors live in
+ * the endpoint state documents, not in the README.
  * @param {Config} [config]
- * @param {StatusResolver} [statusResolver]
- * @returns {Promise<GeneratedRepo[]>}
+ * @returns {GeneratedTarget[]}
  */
-export async function generate(config = loadConfig(), statusResolver = liveStatusResolver) {
+export function generate(config = loadConfig()) {
   const issues = validate(config);
   if (issues.length) throw new Error(`Invalid badge governance config:\n- ${issues.join('\n- ')}`);
   const org = config.registry.org;
-  /** @type {Map<string, string>} */
-  const ciColors = new Map();
-  for (const entry of config.registry.repos) {
-    for (const badge of entry.badges) {
-      if (badge.type !== 'ci' || !badge.workflow) continue;
-      const semantic = await statusResolver(org, entry.repo, badge.workflow);
-      if (!(semantic in config.palette.dynamic)) {
-        throw new Error(`${entry.repo}: invalid dynamic semantic ${semantic}`);
-      }
-      const color = config.palette.dynamic[semantic];
-      if (!color) throw new Error(`${entry.repo}: missing palette color for ${semantic}`);
-      ciColors.set(`${entry.repo}/${badge.workflow}`, color);
-    }
-  }
-  return config.registry.repos.map((entry) => ({
-    repo: entry.repo,
-    visibility: entry.visibility,
-    badges: entry.badges.map((b) =>
-      buildBadge(org, entry.repo, b, config.palette, config.categories, ciColors.get(`${entry.repo}/${b.workflow}`) ?? null),
-    ),
-    line: entry.badges
-      .map((b) =>
-        buildBadge(org, entry.repo, b, config.palette, config.categories, ciColors.get(`${entry.repo}/${b.workflow}`) ?? null).markdown,
-      )
-      .join(' '),
-  }));
+  return targetEntries(config.registry).map((target) => {
+    const badges = target.badges.map((badge) => buildBadge(org, target, badge, config));
+    return {
+      repo: target.repo,
+      ref: target.ref,
+      visibility: target.visibility,
+      badges,
+      line: badges.map((badge) => badge.markdown).join(' '),
+    };
+  });
 }
 
-const PROVENANCE = '<!-- README badges: generated centrally at fongap-labs/action-worker/governance/readme-badges. Do not edit colors locally. -->';
-/** @param {GeneratedRepo} result @returns {string} */
+const PROVENANCE =
+  '<!-- README badges: generated centrally at fongap-labs/action-worker/governance/readme-badges. Do not edit colors locally. -->';
+
+/** @param {GeneratedTarget} result @returns {string} */
 export function annotatedLine(result) {
   return `${PROVENANCE}\n${result.line}`;
+}
+
+/**
+ * Desired state documents for every dynamic badge, given resolved semantics.
+ * @param {Config} config
+ * @param {Map<string, Semantic>} semantics keyed by state path
+ * @returns {Map<string, StateDocument>}
+ */
+export function stateDocuments(config, semantics) {
+  const documents = new Map();
+  for (const target of targetEntries(config.registry)) {
+    for (const badge of target.badges) {
+      if (badge.type !== 'ci' || !badge.workflow) continue;
+      const file = statePath(config.registry, target.repo, target.ref, badge.workflow);
+      const semantic = semantics.get(file) ?? 'unknown';
+      documents.set(file, buildStateDocument(semantic, config));
+    }
+  }
+  return documents;
+}
+
+/** @param {Config} config @returns {string} */
+export function publicRepositoriesCsv(config) {
+  const names = new Set(
+    targetEntries(config.registry)
+      .filter((target) => target.visibility === 'public')
+      .map((target) => target.repo),
+  );
+  return [...names].join(',');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
   const args = process.argv.slice(2);
-  let resolver = liveStatusResolver;
-  const statusIndex = args.indexOf('--status-json');
-  if (statusIndex >= 0) {
-    const statusPath = args[statusIndex + 1];
-    if (!statusPath) throw new Error('--status-json requires a file path');
-    const statuses = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
-    /** @type {StatusResolver} */
-    resolver = async (org, repo) => resolveSemantic(statuses[repo] ?? null);
-  }
-  const results = await generate(config, resolver);
+  const outputIndex = args.indexOf('--github-output');
+  const results = generate(config);
   if (args[0] === '--repo') {
-    const found = results.find((r) => r.repo === args[1]);
-    if (!found) {
+    const selected = results.filter((result) => result.repo === args[1]);
+    const byRef = args[2] === '--ref' ? selected.filter((result) => result.ref === args[3]) : selected;
+    if (!byRef.length) {
       console.error(`Unknown repo: ${args[1]}`);
       process.exitCode = 1;
     } else {
-      console.log(annotatedLine(found));
+      for (const result of byRef) console.log(annotatedLine(result));
     }
   } else if (args[0] === '--json') {
     console.log(JSON.stringify(results, null, 2));
+  } else if (args[0] === '--public-repositories-csv') {
+    const value = publicRepositoriesCsv(config);
+    if (outputIndex >= 0) {
+      const outputPath = args[outputIndex + 1];
+      if (!outputPath) throw new Error('--github-output requires a file path');
+      fs.appendFileSync(outputPath, `repositories_csv=${value}\n`);
+    } else {
+      console.log(value);
+    }
   } else {
     for (const result of results) {
-      console.log(`\n### ${result.repo} (${result.visibility})`);
+      console.log(`\n### ${result.repo}@${result.ref} (${result.visibility})`);
       console.log(annotatedLine(result));
     }
   }

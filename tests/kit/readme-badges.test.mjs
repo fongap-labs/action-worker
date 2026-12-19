@@ -1,23 +1,26 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import {
+  annotatedLine,
+  badgeSegment,
   buildBadge,
+  buildStateDocument,
   contrastRatio,
   generate,
+  globMatches,
   loadConfig,
+  normalizePlatform,
+  publicRepositoriesCsv,
   resolveSemantic,
+  statePath,
+  stateUrl,
   validate,
 } from '../../governance/readme-badges/generate.mjs';
 
-/** @typedef {{repo: string, visibility: string, badges: Array<{kind: string, type: string, color: string|null, markdown: string}>, line: string}} GeneratedRepo */
-/** @typedef {{type: string, value?: string, link?: string, workflow?: string}} BadgeSpec */
-/** @typedef {{repo: string, badges: BadgeSpec[]}} RegistryRepo */
-
 const config = loadConfig();
-/** @type {(org: string, repo: string, workflow: string) => Promise<'success'|'failure'|'waiting'|'unknown'>} */
-const successResolver = async () => 'success';
-const results = await generate(config, successResolver);
+const results = generate(config);
 
 test('central config satisfies badge governance rules', () => {
   assert.deepEqual(validate(config), []);
@@ -42,89 +45,137 @@ test('palette is exactly the mandated set', () => {
   });
 });
 
-test('public-repo coverage and unchanged badge counts', () => {
-  assert.deepEqual(
-    results.map(/** @param {GeneratedRepo} r */ (r) => r.repo).sort(),
-    ['action-worker', 'ai-gateway', 'delta', 'external-vault', 'mcp-hub', 'plugins'],
+test('every registered repository branch is generated exactly once', () => {
+  const keys = results.map((result) => `${result.repo}@${result.ref}`);
+  assert.equal(new Set(keys).size, keys.length);
+  const expected = config.registry.repos.flatMap((entry) =>
+    entry.targets.map((target) => `${entry.repo}@${target.ref}`),
   );
-  /** @type {Record<string, number>} */
-  const currentCounts = {
-    'action-worker': 2,
-    'ai-gateway': 2,
-    'external-vault': 2,
-    plugins: 2,
-    'mcp-hub': 2,
-    delta: 3,
-  };
-  for (const result of results) {
-    assert.equal(result.visibility, 'public', `${result.repo} is not in the public-only scope`);
-    assert.equal(result.badges.length, currentCounts[result.repo], `${result.repo} badge count changed`);
-    assert.ok(result.badges.length <= config.categories.max_badges, `${result.repo} exceeds badge ceiling`);
+  assert.deepEqual(keys, expected);
+  assert.deepEqual(publicRepositoriesCsv(config).split(',').sort(), [...new Set(expected.map((key) => key.split('@')[0]))].sort());
+});
+
+test('long-lived branches keep independent badge state', () => {
+  const delta = results.filter((result) => result.repo === 'delta');
+  assert.deepEqual(delta.map((result) => result.ref).sort(), ['custom', 'main']);
+  const paths = delta.map((result) => statePath(config.registry, result.repo, result.ref, 'notify-action-worker.yml'));
+  assert.equal(new Set(paths).size, paths.length);
+  for (const [index, result] of delta.entries()) {
+    assert.ok(paths[index]?.startsWith(`badges/v1/delta/${result.ref}/`));
   }
 });
 
-test('static category colors are identical across repositories', () => {
+test('dynamic badges point at the exact per-target state document', () => {
+  for (const entry of config.registry.repos) {
+    for (const target of entry.targets) {
+      for (const badge of target.badges.filter((item) => item.type === 'ci')) {
+        const built = buildBadge(
+          config.registry.org,
+          { repo: entry.repo, ref: target.ref, visibility: entry.visibility, badges: target.badges },
+          badge,
+          config,
+        );
+        const match = built.markdown.match(/url=([^)]+)\)/);
+        assert.ok(match, 'endpoint url is missing');
+        assert.ok(badge.workflow, 'CI badge workflow is missing');
+        const decoded = decodeURIComponent(match[1] ?? '');
+        assert.equal(decoded, stateUrl(config.registry, entry.repo, target.ref, badge.workflow));
+        assert.match(decoded, new RegExp(`/aw-state/badges/v1/${entry.repo}/${target.ref}/`));
+        assert.match(built.markdown, new RegExp(`https://github.com/fongap-labs/${entry.repo}/actions/workflows/`));
+      }
+    }
+  }
+});
+
+test('static category colors are identical across targets', () => {
+  /** @type {Map<string, string|null>} */
   const byType = new Map();
   for (const result of results) {
     for (const badge of result.badges) {
       if (badge.kind !== 'static') continue;
       if (byType.has(badge.type)) {
-        assert.equal(badge.color, byType.get(badge.type), `${badge.type} color drift in ${result.repo}`);
+        assert.equal(badge.color, byType.get(badge.type), `${badge.type} color drift in ${result.repo}@${result.ref}`);
       }
       byType.set(badge.type, badge.color);
     }
   }
   assert.equal(byType.get('license'), config.palette.static.license);
-  assert.equal(byType.get('platform'), config.palette.static.platform);
+  if (byType.has('platform')) assert.equal(byType.get('platform'), config.palette.static.platform);
 });
 
 test('adjacent static badges differ in color', () => {
   for (const result of results) {
-    const statics = result.badges.filter(/** @param {GeneratedRepo['badges'][number]} b */ (b) => b.kind === 'static');
+    const statics = result.badges.filter((badge) => badge.kind === 'static');
     for (let i = 1; i < statics.length; i += 1) {
-      const previous = statics[i - 1];
-      const current = statics[i];
-      if (previous && current) assert.notEqual(previous.color, current.color, `${result.repo} adjacent static collision`);
+      assert.notEqual(statics[i - 1]?.color, statics[i]?.color, `${result.repo}@${result.ref} adjacent static collision`);
     }
   }
+});
+
+test('platform values come from the central vocabulary in canonical order', () => {
+  assert.equal(normalizePlatform('macOS | Windows', config.categories), 'Windows | macOS');
+  assert.equal(normalizePlatform('Linux', config.categories), 'Linux');
+  assert.throws(() => normalizePlatform('Windows x64', config.categories), /not allowed/);
+  assert.throws(() => normalizePlatform('Solaris', config.categories), /not allowed/);
+  assert.throws(() => normalizePlatform('Windows | Windows', config.categories), /repeats/);
+  const platform = config.registry.repos
+    .flatMap((entry) => entry.targets)
+    .flatMap((target) => target.badges)
+    .filter((badge) => badge.type === 'platform');
+  for (const badge of platform) {
+    assert.ok(badge.value);
+    assert.ok((config.categories.categories.platform?.values ?? []).includes(badge.value), badge.value);
+  }
+});
+
+test('placeholder values are never registered', () => {
+  const values = config.registry.repos
+    .flatMap((entry) => entry.targets)
+    .flatMap((target) => target.badges)
+    .map((badge) => badge.value)
+    .filter((value) => value !== undefined);
+  for (const value of values) assert.doesNotMatch(value, /^(n\/?a|none|no release|unknown)$/i);
 });
 
 test('style tokens and English text are uniform', () => {
   for (const result of results) {
     for (const badge of result.badges) {
-      assert.match(badge.markdown, /style=flat-square/);
-      assert.match(badge.markdown, /labelColor=19283E/);
-      assert.doesNotMatch(badge.markdown, /logo=|labelColor=1B2A41/);
+      if (badge.kind === 'static') assert.match(badge.markdown, /style=flat-square/);
+      assert.doesNotMatch(badge.markdown, /logo=/);
       if (badge.value) assert.match(badge.value, /^[\x20-\x7E]+$/);
     }
   }
 });
 
-test('dynamic badges use only palette colors from real state', () => {
-  const legal = new Set(Object.values(config.palette.dynamic));
-  for (const result of results) {
-    const dynamic = result.badges.filter(/** @param {GeneratedRepo['badges'][number]} b */ (b) => b.kind === 'dynamic');
-    if (result.visibility === 'private') assert.equal(dynamic.length, 0);
-    for (const badge of dynamic) {
-      assert.ok(badge.color && legal.has(badge.color), `${result.repo} uses a non-palette CI color`);
-      assert.match(badge.markdown, /[?&]color=[0-9A-Fa-f]{6}/);
-      assert.match(badge.markdown, /img\.shields\.io\/github\/actions\/workflow\/status\/fongap-labs\//);
-      assert.ok(badge.markdown.includes(`https://github.com/fongap-labs/${result.repo}/actions/workflows/`));
-    }
-  }
+test('badge segments escape Shields path syntax', () => {
+  assert.equal(badgeSegment('No default'), 'No%20default');
+  assert.equal(badgeSegment('v1.2.3-beta'), 'v1.2.3--beta');
+  assert.equal(badgeSegment('a_b'), 'a__b');
 });
 
-test('real workflow state maps to exactly one legal semantic color', () => {
-  assert.equal(resolveSemantic(null), 'unknown');
-  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'success' }), 'success');
-  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'failure' }), 'failure');
-  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'timed_out' }), 'failure');
-  assert.equal(resolveSemantic({ status: 'in_progress', conclusion: null }), 'waiting');
-  assert.equal(resolveSemantic({ status: 'queued', conclusion: null }), 'waiting');
-  assert.equal(resolveSemantic({ status: 'unknown-state', conclusion: null }), 'unknown');
+test('real workflow state maps through the configured semantics', () => {
+  const semantics = config.categories.statusSemantics;
+  assert.equal(resolveSemantic(null, semantics), 'unknown');
+  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'success' }, semantics), 'success');
+  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'failure' }, semantics), 'failure');
+  assert.equal(resolveSemantic({ status: 'completed', conclusion: 'timed_out' }, semantics), 'failure');
+  assert.equal(resolveSemantic({ status: 'in_progress', conclusion: null }, semantics), 'waiting');
+  assert.equal(resolveSemantic({ status: 'queued', conclusion: null }, semantics), 'waiting');
+  assert.equal(resolveSemantic({ status: 'unknown-state', conclusion: null }, semantics), 'unknown');
+});
+
+test('state documents carry only palette colors and the central style', () => {
+  const legal = new Set([config.palette.labelColor, ...Object.values(config.palette.dynamic)]);
   for (const semantic of ['success', 'failure', 'waiting', 'unknown']) {
-    assert.match(config.palette.dynamic[semantic] ?? '', /^[0-9A-F]{6}$/);
+    const document = buildStateDocument(semantic, config);
+    assert.equal(document.color, config.palette.dynamic[semantic]);
+    assert.equal(document.labelColor, config.palette.labelColor);
+    assert.equal(document.style, 'flat-square');
+    assert.equal(document.label, config.categories.categories.ci?.label);
+    assert.equal(document.message, config.categories.semanticMessages[semantic]);
+    assert.ok(legal.has(document.color));
   }
+  assert.throws(() => buildStateDocument('bogus', config), /Unknown semantic/);
 });
 
 test('all palette backgrounds meet WCAG AA against white text', () => {
@@ -134,22 +185,32 @@ test('all palette backgrounds meet WCAG AA against white text', () => {
   assert.ok(contrastRatio(config.palette.text, config.palette.labelColor) >= 4.5);
 });
 
-test('generator output matches a known canonical line', () => {
-  const entry = config.registry.repos.find(/** @param {RegistryRepo} r */ (r) => r.repo === 'delta');
-  if (!entry) throw new Error('delta missing from registry');
-  const badges = entry.badges.map(/** @param {BadgeSpec} b */ (b) =>
-    buildBadge('fongap-labs', entry.repo, b, config.palette, config.categories, config.palette.dynamic.success),
-  );
-  assert.equal(
-    badges[0]?.color,
-    '367A48',
-  );
-  assert.equal(
-    badges[1]?.markdown,
-    '[![License](https://img.shields.io/badge/License-Apache%202.0-376D9C?style=flat-square&labelColor=19283E)](LICENSE)',
-  );
-  assert.equal(
-    badges[2]?.markdown,
-    '[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-286F78?style=flat-square&labelColor=19283E)](#快速开始)',
-  );
+test('frozen refs match the declared exclusion pattern', () => {
+  assert.equal(globMatches('legacy/**', 'legacy/v0.1.0'), true);
+  assert.equal(globMatches('legacy/**', 'main'), false);
+  const deltaEntry = config.registry.repos.find((entry) => entry.repo === 'delta');
+  assert.ok(deltaEntry);
+  const deltaBadges = deltaEntry.targets[0]?.badges;
+  assert.ok(deltaBadges);
+  assert.deepEqual(validate({
+    ...config,
+    registry: {
+      ...config.registry,
+      repos: config.registry.repos.map((entry) => ({
+        ...entry,
+        targets: [
+          ...entry.targets,
+          ...(entry.repo === 'delta' ? [{ ref: 'legacy/v0.1.0', badges: deltaBadges }] : []),
+        ],
+      })),
+    },
+  }).filter((issue) => issue.includes('frozen')), ['delta@legacy/v0.1.0: frozen ref must not be registered']);
+});
+
+test('action-worker README carries the generated badge line', async () => {
+  const readme = (await readFile('README.md', 'utf8')).replaceAll('\r\n', '\n');
+  const target = results.find((result) => result.repo === 'action-worker' && result.ref === 'main');
+  assert.ok(target);
+  const expected = annotatedLine(target);
+  assert.ok(readme.includes(expected), 'README badge block drifted from the central generator');
 });
