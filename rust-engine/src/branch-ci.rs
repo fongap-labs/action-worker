@@ -2,9 +2,7 @@
 
 use serde_json::Value;
 
-use crate::ci_decision::{
-    should_run_main_ref_ci, wait_for_signed_intake_completion,
-};
+use crate::ci_decision::{should_run_ref_ci, wait_for_signed_intake_completion};
 use crate::ci_evidence::GateContract;
 use crate::github::GithubRead;
 use crate::policy::{parse_branch_policy, GovernedBranch, PolicyError, PolicyResult};
@@ -129,6 +127,7 @@ pub fn current_time_ms() -> i64 {
 pub fn should_run_central_ci(
     reader: &dyn GithubRead,
     repository: &str,
+    branch: &str,
     sha: &str,
     control_repository: &str,
     contract: &GateContract,
@@ -153,11 +152,12 @@ pub fn should_run_central_ci(
     )? {
         response = read(reader, &status_path)?;
     }
-    should_run_main_ref_ci(
+    should_run_ref_ci(
         &response,
         reader,
         control_repository,
         repository,
+        branch,
         sha,
         &control_head,
         current_time_ms(),
@@ -287,21 +287,19 @@ pub fn resolve_branch_ci_ref_facts(
         .and_then(Value::as_str)
         .unwrap_or("");
     let base_sha = if is_sha(parent) { parent } else { requested_sha };
-    // A branch push carries no PR or merge-group scope. Only the default branch is
-    // validated from a push; Beta evidence is consumed through its PR scope.
-    let mut should_run = true;
-    if record.is_default() {
-        should_run = should_run_central_ci(
-            reader,
-            repository,
-            requested_sha,
-            control_repository,
-            contract,
-            branch_policy,
-            authority,
-            wait,
-        )?;
-    }
+    // Every governed branch shares one admission rule: reuse verified evidence
+    // for this exact commit and branch context instead of running CI twice.
+    let should_run = should_run_central_ci(
+        reader,
+        repository,
+        requested_branch,
+        requested_sha,
+        control_repository,
+        contract,
+        branch_policy,
+        authority,
+        wait,
+    )?;
     Ok(BranchCiFacts {
         repository: repository.to_string(),
         branch: requested_branch.to_string(),
@@ -429,6 +427,10 @@ mod tests {
                 format!("repos/{repository}/commits/{sha}"),
                 json!({"sha": sha, "parents": [{"sha": parent}]}),
             ),
+            (
+                format!("repos/{repository}/commits/{sha}/status"),
+                json!({"statuses": []}),
+            ),
         ]))
     }
 
@@ -530,6 +532,10 @@ mod tests {
             (
                 format!("repos/{repository}/commits/{requested}"),
                 json!({"sha": requested, "parents": [{"sha": "b".repeat(40)}]}),
+            ),
+            (
+                format!("repos/{repository}/commits/{requested}/status"),
+                json!({"statuses": []}),
             ),
         ]);
         if let Some(status) = compare {

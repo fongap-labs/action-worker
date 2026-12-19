@@ -40,12 +40,13 @@ pub fn decide_ci_failure_retry(
     control_repository: &str,
     target_repository: &str,
     target_sha: &str,
+    ci_context: &str,
     now_ms: i64,
     contract: &GateContract,
     branch_policy: &Value,
     authority: &StatusAuthority,
 ) -> PolicyResult<CiFailureRetryDecision> {
-    let latest = match latest_ci_status(response, "CI Evidence") {
+    let latest = match latest_ci_status(response, ci_context) {
         Some(latest)
             if text(&latest, "state") == "failure"
                 && authority.validate(
@@ -53,7 +54,7 @@ pub fn decide_ci_failure_retry(
                     &Subject {
                         repository: target_repository.to_string(),
                         sha: target_sha.to_string(),
-                        context: "CI Evidence".to_string(),
+                        context: ci_context.to_string(),
                     },
                     None,
                 ) =>
@@ -75,9 +76,8 @@ pub fn decide_ci_failure_retry(
         Some(history) if history.len() < 100 => history,
         _ => return Ok(CiFailureRetryDecision::Stop),
     };
-    let latest_historical =
-        latest_ci_status(&serde_json::json!({"statuses": history}), "CI Evidence")
-            .unwrap_or(Value::Null);
+    let latest_historical = latest_ci_status(&serde_json::json!({"statuses": history}), ci_context)
+        .unwrap_or(Value::Null);
     if latest_historical.is_null()
         || ["description", "target_url", "created_at", "state"].iter().any(|key| {
             latest_historical.get(*key).and_then(Value::as_str)
@@ -89,14 +89,14 @@ pub fn decide_ci_failure_retry(
     let mut statuses: Vec<&Value> = history
         .iter()
         .filter(|status| {
-            text(status, "context") == "CI Evidence"
+            text(status, "context") == ci_context
                 && text(status, "state") == "failure"
                 && authority.validate(
                     status,
                     &Subject {
                         repository: target_repository.to_string(),
                         sha: target_sha.to_string(),
-                        context: "CI Evidence".to_string(),
+                        context: ci_context.to_string(),
                     },
                     None,
                 )
@@ -139,8 +139,15 @@ pub fn decide_ci_failure_retry(
             workflow_paths: &workflow_paths,
             ..Default::default()
         };
-        if !is_verified_ci_failure_run(&run, status, &options, contract, branch_policy, authority)
-        {
+        if !is_verified_ci_failure_run(
+            &run,
+            status,
+            ci_context,
+            &options,
+            contract,
+            branch_policy,
+            authority,
+        ) {
             return Ok(CiFailureRetryDecision::Stop);
         }
         failure_count += 1;

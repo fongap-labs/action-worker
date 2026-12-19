@@ -265,6 +265,7 @@ pub fn wait_for_central_status(
                 target_sha: head_sha,
                 expected_pr_scope: expected_pr_scope.as_ref(),
                 expected_merge_group_scope: None,
+                expected_branch: None,
                 approved_status_fingerprint: None,
                 workflow_paths: &workflow_paths,
                 run_attempts,

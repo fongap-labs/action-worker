@@ -310,6 +310,7 @@ pub struct VerifiedCiEvidenceOptions<'a> {
     pub target_sha: &'a str,
     pub expected_pr_scope: Option<&'a PrCiScope>,
     pub expected_merge_group_scope: Option<&'a MergeGroupCiScope>,
+    pub expected_branch: Option<&'a str>,
     pub approved_status_fingerprint: Option<&'a str>,
     pub workflow_paths: &'a [String],
     pub run_attempts: u32,
@@ -326,6 +327,7 @@ impl<'a> Default for VerifiedCiEvidenceOptions<'a> {
             target_sha: "",
             expected_pr_scope: None,
             expected_merge_group_scope: None,
+            expected_branch: None,
             approved_status_fingerprint: None,
             workflow_paths: &[],
             run_attempts: 12,
@@ -585,9 +587,10 @@ pub fn has_verified_ci_evidence(
     wait: &mut dyn FnMut(u64),
 ) -> PolicyResult<bool> {
     let parsed = crate::policy::parse_branch_policy(branch_policy)?;
-    let branch = match options.expected_pr_scope {
-        Some(scope) => scope.target_branch.clone(),
-        None => parsed
+    let branch = match (options.expected_pr_scope, options.expected_branch) {
+        (Some(scope), _) => scope.target_branch.clone(),
+        (None, Some(branch)) => branch.to_string(),
+        (None, None) => parsed
             .default_branch(options.target_repository)
             .unwrap_or("")
             .to_string(),
@@ -612,6 +615,7 @@ pub fn has_verified_ci_evidence(
 pub fn is_verified_ci_failure_run(
     run: &Value,
     status: &Value,
+    ci_context: &str,
     options: &VerifiedCiEvidenceOptions<'_>,
     contract: &GateContract,
     branch_policy: &Value,
@@ -620,11 +624,7 @@ pub fn is_verified_ci_failure_run(
     let control = options.control_repository;
     let target_repository = options.target_repository;
     let target_sha = options.target_sha;
-    let default = crate::default_branch(target_repository).unwrap_or("");
-    let context = contract
-        .context(target_repository, default, "ci_evidence")
-        .unwrap_or("")
-        .to_string();
+    let context = ci_context.to_string();
     if !status.is_object()
         || text(status, "state") != "failure"
         || text(status, "context") != context
@@ -788,6 +788,7 @@ pub fn require_verified_ci_evidence(
                 expected_merge_group_scope: options
                     .expected_merge_group_scope
                     .or(queue_scope.as_ref()),
+                expected_branch: options.expected_branch,
                 approved_status_fingerprint: options.approved_status_fingerprint,
                 workflow_paths: options.workflow_paths,
                 run_attempts: options.run_attempts,
