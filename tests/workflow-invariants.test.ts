@@ -490,6 +490,9 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["prune-stale-state.yml", "branches", "Resolve branch prune repository scope"],
     ["security-scan-dispatch.yml", "prepare", "Resolve security scan read scope"],
     ["security-scan-dispatch.yml", "publish", "Resolve SARIF target repository scope"],
+    ["dependency-repair-dispatch.yml", "prepare", "Resolve dependency repair status scope"],
+    ["dependency-repair-dispatch.yml", "publish", "Resolve dependency repair publish scope"],
+    ["dependency-repair-dispatch.yml", "finalize", "Resolve final dependency repair status scope"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",
