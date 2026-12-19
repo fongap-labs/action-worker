@@ -70,19 +70,18 @@ jobs:
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve PR repository scope
         id: pr_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
-        run: node scripts/repository-policy.ts list pr
-
-      - name: Fetch trusted engine
-        if: steps.pr_scope.outputs.scan != 'false'
-        uses: ./.github/actions/fetch-engine
-        with:
-          source_repository: ${{ github.repository }}
-          source_sha: ${{ github.sha }}
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
 
       - name: Mint PR status write token
         if: steps.pr_scope.outputs.scan != 'false'
@@ -173,12 +172,18 @@ jobs:
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve PR repository scope
         id: pr_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
-        run: node scripts/repository-policy.ts list pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
 
       - name: Mint PR status write token
         if: steps.pr_scope.outputs.scan != 'false'
@@ -269,11 +274,17 @@ jobs:
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve PR repository scope
         id: pr_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node scripts/repository-policy.ts list pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
 
       - name: Mint main write status token
         id: status_app
@@ -353,12 +364,18 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve task repository scope
         id: task_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
-        run: node scripts/repository-policy.ts list task
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list task'
 
       - name: Mint scoped intake read token
         if: steps.task_scope.outputs.scan != 'false'
@@ -449,12 +466,18 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve task repository scope
         id: task_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
-        run: node scripts/repository-policy.ts list task
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list task'
 
       - name: Mint scoped intake read token
         if: steps.task_scope.outputs.scan != 'false'
@@ -548,12 +571,18 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve deploy repository scope
         id: deploy_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           AW_INTAKE_TARGET_REPOSITORY: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repository || '' }}
-        run: node scripts/repository-policy.ts list deploy
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list deploy'
 
       - name: Mint scoped intake read token
         if: steps.deploy_scope.outputs.scan != 'false'
@@ -773,11 +802,17 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve PR repository scope
         id: pr_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node scripts/repository-policy.ts list pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
 
       - name: Mint control dispatch token
         id: dispatch_app

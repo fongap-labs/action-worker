@@ -502,6 +502,12 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["dependency-repair-dispatch.yml", "finalize", "Resolve final dependency repair status scope"],
     ["ci-follow-up.yml", "follow-up", "Resolve CI evidence repository scope"],
     ["audit-config-scope.yml", "propose-dependencies", "Resolve managed PR scope"],
+    ["intake.yml", "main-ci", "Resolve PR repository scope"],
+    ["intake.yml", "main-writes", "Resolve PR repository scope"],
+    ["intake.yml", "task-sources", "Resolve task repository scope"],
+    ["intake.yml", "task-schedules", "Resolve task repository scope"],
+    ["intake.yml", "deploy-schedules", "Resolve deploy repository scope"],
+    ["intake.yml", "security-scans", "Resolve PR repository scope"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",
