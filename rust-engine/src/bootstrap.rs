@@ -349,14 +349,6 @@ pub fn build_merge_group_bootstrap_workflow(
     Ok(result)
 }
 
-#[derive(Debug, Clone)]
-pub struct DerivedWorkflowTree {
-    pub base_tree_sha: String,
-    pub base_entries: Vec<TreeEntry>,
-    pub blob_sha: String,
-    pub content: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
