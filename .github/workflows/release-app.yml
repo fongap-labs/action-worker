@@ -526,7 +526,17 @@ jobs:
           set -Eeuo pipefail
           "$GITHUB_WORKSPACE/aw-release-privacy/rust-engine/target/debug/aw-engine" artifact-privacy-scan \
             "$RUNNER_TEMP/release-build" \
-            "$GITHUB_WORKSPACE/aw-release-privacy/policies/security.json"
+            "$GITHUB_WORKSPACE/aw-release-privacy/policies/security.json" \
+            --diagnostics --local-report "$RUNNER_TEMP/release-privacy-report.json"
+
+      - name: Upload release privacy diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-privacy-${{ matrix.id }}
+          path: ${{ runner.temp }}/release-privacy-report.json
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Upload build assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
