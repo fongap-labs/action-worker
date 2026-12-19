@@ -95,47 +95,6 @@ export function parseAiAgentConfig(raw: string): AiAgentConfig {
   return { schema_version: 1, agents };
 }
 
-export function isAiAgentEnabled(config: AiAgentConfig, agentName: string): boolean {
-  return config.agents[agentName]?.enabled === true;
-}
-
-export function aiAgentModel(config: AiAgentConfig, agentName: string, routeName?: string): string {
-  const agent = config.agents[agentName];
-  if (!agent?.enabled) {
-    throw new CliError(`::error::AI agent "${agentName}" is disabled.`, 65);
-  }
-  const routed = routeName ? (agent.routes[routeName]?.model ?? "") : "";
-  const model = routed || agent.model || "";
-  if (!model) {
-    const suffix = routeName ? ` route "${routeName}"` : "";
-    throw new CliError(`::error::AI agent "${agentName}"${suffix} has no configured model.`, 65);
-  }
-  return model;
-}
-
-export function resolveModelsEndpoint(baseUrl: string): string {
-  const gateway = baseUrl.replace(/\/+$/, "");
-  if (gateway.endsWith("/chat/completions")) {
-    return `${gateway.slice(0, -"/chat/completions".length)}/models`;
-  }
-  if (gateway.endsWith("/v1")) return `${gateway}/models`;
-  return `${gateway}/v1/models`;
-}
-
-export function enabledAiModels(config: AiAgentConfig, agentNames?: readonly string[]): string[] {
-  const models = new Set<string>();
-  const selected = agentNames ? new Set(agentNames) : null;
-  for (const [agentName, agent] of Object.entries(config.agents)) {
-    if (selected && !selected.has(agentName)) continue;
-    if (!agent.enabled) continue;
-    if (agent.model) models.add(agent.model);
-    for (const route of Object.values(agent.routes)) {
-      models.add(route.model);
-    }
-  }
-  return [...models].sort();
-}
-
 function runtimeToken(value: string): string {
   return value.toUpperCase().replaceAll("-", "_");
 }
