@@ -8,6 +8,7 @@ type Step = {
   id?: string;
   if?: string;
   uses?: string;
+  run?: string;
   with?: Record<string, string>;
   env?: Record<string, string>;
 };
@@ -16,7 +17,11 @@ test("Central CI reads use GITHUB_TOKEN for the control repository and a scoped 
   const source = await readFile(".github/workflows/central-ci-dispatch.yml", "utf8");
   const parsed = parse(source) as {
     permissions: Record<string, string>;
-    jobs: { prepare: { steps: Step[] }; finalize: { steps: Step[] } };
+    jobs: {
+      prepare: { steps: Step[] };
+      finalize: { steps: Step[] };
+      "prepare-failure": { steps: Step[] };
+    };
   };
   const steps = parsed.jobs.prepare.steps;
   const step = (name: string) => {
@@ -27,6 +32,14 @@ test("Central CI reads use GITHUB_TOKEN for the control repository and a scoped 
   const scope = step("Resolve central CI API scope");
   assert.equal(scope.id, "api_scope");
   assert.equal(scope.env?.TARGET_REPOSITORY, "${{ github.event.client_payload.repository }}");
+  assert.equal(
+    scope.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
+  assert.equal(
+    step("Validate central CI target").run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$REPOSITORY" pr'
+  );
   const mint = step("Mint cross-repository central CI read token");
   assert.equal(mint.id, "app_read");
   assert.equal(mint.if, "steps.api_scope.outputs.is_control_repository == 'false'");
@@ -87,4 +100,11 @@ test("Central CI reads use GITHUB_TOKEN for the control repository and a scoped 
   );
   const publish = parsed.jobs.finalize.steps.find((item) => item.name === "Publish target status");
   assert.equal(publish?.env?.AW_STATUS_API_TOKEN, "${{ steps.status_app.outputs.token }}");
+  const failureScope = parsed.jobs["prepare-failure"].steps.find(
+    (item) => item.name === "Resolve failed CI status scope"
+  );
+  assert.equal(
+    failureScope?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
 });
