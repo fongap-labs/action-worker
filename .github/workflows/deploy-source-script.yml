@@ -372,11 +372,13 @@ jobs:
 
       - name: Explain preflight failure
         if: failure() && github.event_name == 'workflow_dispatch'
+        env:
+          REQUEST_RESULT: ${{ steps.manual_request.outcome }}
         shell: bash
         run: |
           {
             echo '## 预检未通过，未启动部署'
-            if [[ "${{ steps.manual_request.outcome }}" != success ]]; then
+            if [[ "$REQUEST_RESULT" != success ]]; then
               echo '请查看首个失败步骤，确认仓库名、分支、产品和环境。'
             else
               echo '请查看首个失败步骤。若缺少 CI 证明，请等源仓库检查通过后重新运行。若权限不足，请联系仓库管理员。'
@@ -706,11 +708,13 @@ jobs:
           node control/scripts/run-scoped-deploy.ts
 
       - name: Deployment summary
+        env:
+          PUBLISH_RESULT: ${{ steps.publish.outcome }}
         if: always()
         shell: bash
         run: |
           {
-            case "${{ steps.publish.outcome }}" in
+            case "$PUBLISH_RESULT" in
               success) echo "## 部署脚本已成功执行，请核对线上版本和健康状态" ;;
               skipped|'') echo "## 未执行部署脚本，请检查上方失败的准备步骤" ;;
               *) echo "## 部署未确认成功。请先检查线上版本、健康状态和回滚记录，再决定是否重试。" ;;

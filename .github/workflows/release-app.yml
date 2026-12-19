@@ -233,11 +233,13 @@ jobs:
 
       - name: Explain preflight failure
         if: failure() && github.event_name == 'workflow_dispatch'
+        env:
+          REQUEST_RESULT: ${{ steps.ingress.outcome }}
         shell: bash
         run: |
           {
             echo '## 预检未通过，未启动发布'
-            if [[ "${{ steps.ingress.outcome }}" != success ]]; then
+            if [[ "$REQUEST_RESULT" != success ]]; then
               echo '请查看首个失败步骤，确认仓库名、分支、产品和版本号（如 v1.2.3）。'
             else
               echo '请查看首个失败步骤。若缺少 CI 证明，请等源仓库检查通过后重新运行。若权限不足，请联系仓库管理员。'
@@ -1018,11 +1020,14 @@ jobs:
             --input - <<< "$payload"
 
       - name: Report publication handoff
+        env:
+          DISPATCH_RESULT: ${{ steps.dispatch.outcome }}
+          PACKAGE_RESULT: ${{ job.status }}
         if: always()
         shell: bash
         run: |
-          case "${{ steps.dispatch.outcome }}:${{ job.status }}" in
-            success:success) echo '## 已提交发布请求。请在[自动 · 发布分发](${{ github.server_url }}/${{ github.repository }}/actions/workflows/handle-release-dispatch.yml)中核对结果，最终以目标仓库的 Release 为准。' ;;
+          case "$DISPATCH_RESULT:$PACKAGE_RESULT" in
+            success:success) echo "## 已提交发布请求。请在[自动 · 发布分发]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/handle-release-dispatch.yml)中核对结果，最终以目标仓库的 Release 为准。" ;;
             skipped:success) echo '## 仅生成了构建产物。当前渠道未启用自动发布，无需重复提交。' ;;
             failure:*) echo '## 未确认发布请求是否送达。请先检查发布分发记录和目标版本，避免重复发布。' ;;
             *) echo '## 未完成打包，请查看首个失败步骤。' ;;
