@@ -4,6 +4,8 @@ import {
   type DeployAdapter,
   parseDeployPlan,
   type ResolvedDeployManifest,
+  resolveDeployManifestsWithTrustedEngine,
+  type TrustedDeployManifestBatchResolver,
   resolveDeployManifestWithTrustedEngine,
   wholeRepositoryPath,
 } from "./deploy-manifest.ts";
@@ -213,6 +215,7 @@ export async function assertAutomaticCredentialEnvironment(
 export type AutomaticDeployTarget = {
   product: string;
   environment: string;
+  manifest?: ResolvedDeployManifest;
 };
 
 // Every product and environment whose source manifest declares a push trigger, at the current HEAD.
@@ -220,7 +223,9 @@ export async function automaticDeployTargets(
   reader: ContentReader,
   repository: string,
   sha: string,
-  controlRepository: string
+  controlRepository: string,
+  resolveManifests?: TrustedDeployManifestBatchResolver,
+  runnerPolicyValue?: unknown
 ): Promise<AutomaticDeployTarget[]> {
   const discovery = await discoverProducts(reader, repository, sha);
   const targets: AutomaticDeployTarget[] = [];
@@ -229,14 +234,20 @@ export async function automaticDeployTargets(
     if (text === undefined) {
       continue;
     }
-    const plan = parseDeployPlan(text, repository);
-    for (const environment of plan.environments) {
+    const environments = resolveManifests
+      ? await resolveManifests(repository, sha, runnerPolicyValue, product.name)
+      : parseDeployPlan(text, repository).environments;
+    for (const environment of environments) {
       if (environment.environment === "beta") continue;
       if (environment.declares_triggers) {
         await assertNoRequiredReviewers(reader, controlRepository, environment.environment);
       }
       if (environment.push_paths !== null) {
-        targets.push({ product: product.name, environment: environment.environment });
+        targets.push({
+          product: product.name,
+          environment: environment.environment,
+          ...(resolveManifests ? { manifest: environment as ResolvedDeployManifest } : {}),
+        });
       }
     }
   }
@@ -308,8 +319,16 @@ async function main(): Promise<void> {
     throw new CliError(`Automatic deploy source default HEAD is invalid: ${repository}.`, 65);
   }
 
+  const runnerPolicy = await readJson(runnerPolicyPath);
   // The current HEAD decides whether and how each product and environment deploys.
-  const targets = await automaticDeployTargets(reader, repository, defaultSha, controlRepository);
+  const targets = await automaticDeployTargets(
+    reader,
+    repository,
+    defaultSha,
+    controlRepository,
+    resolveDeployManifestsWithTrustedEngine,
+    runnerPolicy
+  );
   if (targets.length === 0) {
     console.log(`Automatic deploy is disabled by source manifest: ${repository}`);
     return;
@@ -327,15 +346,14 @@ async function main(): Promise<void> {
     ? changedFiles(await reader.get(`repos/${repository}/commits/${headSha}`))
     : [];
   const policy = parseDeployPolicy(await readJson(policyPath));
-  const runnerPolicy = await readJson(runnerPolicyPath);
 
   for (const [index, target] of targets.entries()) {
-    const manifest: ResolvedDeployManifest = await resolveDeployManifestWithTrustedEngine(
-      repository,
-      defaultSha,
-      runnerPolicy,
-      { product: target.product, environment: target.environment }
-    );
+    const manifest: ResolvedDeployManifest =
+      target.manifest ??
+      (await resolveDeployManifestWithTrustedEngine(repository, defaultSha, runnerPolicy, {
+        product: target.product,
+        environment: target.environment,
+      }));
     const label = `${repository} ${target.product || "(root)"} ${target.environment}`;
     if (!manifest.automatic) {
       console.log(`Automatic deploy is disabled by source manifest: ${label}`);

@@ -9,7 +9,7 @@ import { findDefaultBranch, repositoryBranches } from "./branch-publication-poli
 import type { JsonReader } from "./ci-evidence.ts";
 import {
   parseDeployPlan,
-  type TrustedDeployManifestResolver,
+  type TrustedDeployManifestBatchResolver,
 } from "./deploy-manifest.ts";
 import { productPolicyKey } from "./deploy-policy-key.ts";
 import { deployDecision } from "./dispatch-central-deploy.ts";
@@ -70,7 +70,7 @@ type BetaPushOptions = {
   onlyRepository: string;
   eventType: string;
   statusToken: string;
-  resolveManifest?: TrustedDeployManifestResolver;
+  resolveManifests?: TrustedDeployManifestBatchResolver;
   runnerPolicy?: unknown;
   dispatch(body: string): Promise<void>;
 };
@@ -88,7 +88,7 @@ export async function resolveBetaPushCandidates(
   options: Pick<
     BetaPushOptions,
     "reader" | "repositoryPolicy" | "betaPolicy" | "controlRepository" | "onlyRepository"
-  > & Pick<BetaPushOptions, "resolveManifest" | "runnerPolicy">
+  > & Pick<BetaPushOptions, "resolveManifests" | "runnerPolicy">
 ): Promise<BetaPushCandidate[]> {
   const { reader, repositoryPolicy, betaPolicy, controlRepository, onlyRepository } = options;
   const grants = parseBetaDeployTargets(betaPolicy);
@@ -128,23 +128,24 @@ export async function resolveBetaPushCandidates(
         const grant = grants.get(productPolicyKey(repository, product.name));
         const text = product.files["deploy.json"];
         if (grant?.allow_push !== true || text === undefined) continue;
-        const plan = parseDeployPlan(text, repository);
-        const declaredBeta = plan.environments.find((item) => item.environment === "beta");
-        if (!declaredBeta) continue;
-        const resolved = options.resolveManifest
-          ? await options.resolveManifest(repository, sha, options.runnerPolicy, {
-              product: product.name,
-              environment: "beta",
-            })
+        const resolvedManifests = options.resolveManifests
+          ? await options.resolveManifests(repository, sha, options.runnerPolicy, product.name)
           : undefined;
-        const automatic = resolved?.automatic ?? declaredBeta.push_paths !== null;
-        const pushPaths = resolved?.push_paths ?? declaredBeta.push_paths;
-        const ignoreDocsOnly = resolved?.ignore_docs_only ?? plan.ignore_docs_only;
-        const schedule = resolved?.schedule ?? declaredBeta.schedule;
+        const plan = resolvedManifests ? undefined : parseDeployPlan(text, repository);
+        const trustedBeta = resolvedManifests?.find((item) => item.environment === "beta");
+        const declaredBeta = plan?.environments.find((item) => item.environment === "beta");
+        if (!trustedBeta && !declaredBeta) continue;
+        const automatic = trustedBeta ? trustedBeta.automatic : declaredBeta!.push_paths !== null;
+        const pushPaths = trustedBeta ? trustedBeta.push_paths : declaredBeta!.push_paths;
+        const ignoreDocsOnly = trustedBeta
+          ? trustedBeta.ignore_docs_only
+          : plan!.ignore_docs_only;
+        const schedule = trustedBeta ? trustedBeta.schedule : declaredBeta!.schedule;
+        const adapter = trustedBeta ? trustedBeta.adapter : plan!.adapter;
         if (
           !automatic ||
           pushPaths === null ||
-          (resolved !== undefined && resolved.adapter !== "source-script")
+          adapter !== "source-script"
         ) {
           continue;
         }

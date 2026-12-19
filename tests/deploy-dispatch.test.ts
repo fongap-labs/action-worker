@@ -328,6 +328,53 @@ test("the automatic targets are the products and environments with a push trigge
   );
 });
 
+test("automatic target discovery trusts the batched Rust manifest result", async () => {
+  const reader = repositoryReader({
+    directories: {
+      projects: [{ name: "alpha", type: "dir", size: 0 }],
+      "projects/alpha": [{ name: "deploy.json", type: "file", size: 400 }],
+    },
+    files: { "projects/alpha/deploy.json": "not parsed by the TypeScript path" },
+    environments: productEnvironments,
+  });
+  const targets = await automaticDeployTargets(
+    reader,
+    "fongap-labs/example",
+    sha,
+    controlRepository,
+    async (_repository, _sourceSha, _runnerPolicy, product) => {
+      assert.equal(product, "alpha");
+      return [
+        {
+          schema_version: "2",
+          repository: "fongap-labs/example",
+          source_sha: sha,
+          product: "alpha",
+          product_directory: "projects/alpha",
+          environment: "production",
+          adapter: "source-script",
+          automatic: true,
+          push_paths: ["projects/alpha/deploy/**"],
+          schedule: [],
+          declares_triggers: true,
+          root: "projects/alpha",
+          entrypoint: "projects/alpha/deploy.sh",
+          ignore_docs_only: true,
+          runner_profile: "production-deploy",
+          runner_backend: "github-hosted",
+          trust_domain: "privileged",
+          runner_labels_json: "[]",
+        },
+      ];
+    },
+    { schema_version: 1 }
+  );
+  assert.deepEqual(targets.map(({ product, environment }) => ({ product, environment })), [
+    { product: "alpha", environment: "production" },
+  ]);
+  assert.equal(targets[0]?.manifest?.push_paths?.[0], "projects/alpha/deploy/**");
+});
+
 test("a root manifest that is automatic targets the root product", async () => {
   const reader = repositoryReader({
     directories: {

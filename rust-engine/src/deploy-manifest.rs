@@ -403,21 +403,19 @@ pub struct ResolvedDeployManifest {
     pub runner_labels_json: String,
 }
 
-fn select_environment(
-    plan: &DeployPlan,
+fn select_resolved_environment(
+    manifests: &[ResolvedDeployManifest],
     requested: &str,
-) -> PolicyResult<DeployEnvironmentPlan> {
-    let names = plan
-        .environments
+) -> PolicyResult<ResolvedDeployManifest> {
+    let names = manifests
         .iter()
-        .map(|item| item.environment.clone())
-        .collect::<Vec<String>>()
+        .map(|manifest| manifest.environment.as_str())
+        .collect::<Vec<_>>()
         .join(", ");
     if !requested.is_empty() {
-        return plan
-            .environments
+        return manifests
             .iter()
-            .find(|item| item.environment == requested)
+            .find(|manifest| manifest.environment == requested)
             .cloned()
             .ok_or_else(|| {
                 PolicyError::new(
@@ -428,8 +426,8 @@ fn select_environment(
                 )
             });
     }
-    if plan.environments.len() == 1 {
-        if let Some(only) = plan.environments.first() {
+    if manifests.len() == 1 {
+        if let Some(only) = manifests.first() {
             return Ok(only.clone());
         }
     }
@@ -439,14 +437,14 @@ fn select_environment(
     ))
 }
 
-pub fn resolve_deploy_manifest(
+pub fn resolve_deploy_manifests(
     repository: &str,
     source_sha: &str,
     repository_policy: &Value,
     runner_policy_value: &Value,
     reader: &dyn crate::github::GithubRead,
-    selection: &DeploySelection,
-) -> PolicyResult<ResolvedDeployManifest> {
+    product: Option<&str>,
+) -> PolicyResult<Vec<ResolvedDeployManifest>> {
     use base64::Engine;
     if !crate::is_repository_name(repository) || !crate::is_full_sha(source_sha) {
         return Err(PolicyError::new(
@@ -455,7 +453,7 @@ pub fn resolve_deploy_manifest(
         ));
     }
     crate::policy::validate_repository_capability(repository, repository_policy, "deploy")?;
-    let product = selection.product.clone().unwrap_or_default();
+    let product = product.unwrap_or_default().to_string();
     if !product.is_empty() && !crate::product::is_product_name(&product) {
         return Err(PolicyError::new(
             format!("Deploy product name is invalid: {product}."),
@@ -498,7 +496,6 @@ pub fn resolve_deploy_manifest(
         PolicyError::new("GitHub deploy manifest response is invalid.", 65)
     })?;
     let plan = parse_deploy_plan(&text, repository)?;
-    let environment = select_environment(&plan, selection.environment.as_deref().unwrap_or(""))?;
     let runner_policy = crate::runner_policy_gate::parse_runner_policy(runner_policy_value)
         .map_err(|error| PolicyError::new(error, 65))?;
     let (_, profile) = crate::runner_policy_gate::resolve_runner_profile(
@@ -523,32 +520,68 @@ pub fn resolve_deploy_manifest(
             ))
             .map_err(|error| PolicyError::new(error.message, 65))?;
     }
-    Ok(ResolvedDeployManifest {
-        schema_version: plan.schema_version,
-        repository: repository.to_string(),
-        source_sha: source_sha.to_string(),
-        product,
-        product_directory,
-        environment: environment.environment,
-        adapter: plan.adapter,
-        automatic: environment.push_paths.is_some(),
-        push_paths: environment.push_paths,
-        schedule: environment.schedule,
-        declares_triggers: environment.declares_triggers,
-        root: plan.root,
-        entrypoint: plan.entrypoint,
-        ignore_docs_only: plan.ignore_docs_only,
-        runner_profile: plan.runner_profile,
-        runner_backend: profile.backend.clone(),
-        trust_domain: profile.trust_domain.clone(),
-        runner_labels_json: serde_json::to_string(&profile.labels).unwrap_or_default(),
-    })
+    Ok(plan
+        .environments
+        .into_iter()
+        .map(|environment| ResolvedDeployManifest {
+            schema_version: plan.schema_version.clone(),
+            repository: repository.to_string(),
+            source_sha: source_sha.to_string(),
+            product: product.clone(),
+            product_directory: product_directory.clone(),
+            environment: environment.environment,
+            adapter: plan.adapter.clone(),
+            automatic: environment.push_paths.is_some(),
+            push_paths: environment.push_paths,
+            schedule: environment.schedule,
+            declares_triggers: environment.declares_triggers,
+            root: plan.root.clone(),
+            entrypoint: plan.entrypoint.clone(),
+            ignore_docs_only: plan.ignore_docs_only,
+            runner_profile: plan.runner_profile.clone(),
+            runner_backend: profile.backend.clone(),
+            trust_domain: profile.trust_domain.clone(),
+            runner_labels_json: serde_json::to_string(&profile.labels).unwrap_or_default(),
+        })
+        .collect())
+}
+
+pub fn resolve_deploy_manifest(
+    repository: &str,
+    source_sha: &str,
+    repository_policy: &Value,
+    runner_policy_value: &Value,
+    reader: &dyn crate::github::GithubRead,
+    selection: &DeploySelection,
+) -> PolicyResult<ResolvedDeployManifest> {
+    let manifests = resolve_deploy_manifests(
+        repository,
+        source_sha,
+        repository_policy,
+        runner_policy_value,
+        reader,
+        selection.product.as_deref(),
+    )?;
+    select_resolved_environment(&manifests, selection.environment.as_deref().unwrap_or(""))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::github::GithubError;
     use serde_json::json;
+    use std::collections::BTreeMap;
+
+    struct Reader(BTreeMap<String, Value>);
+
+    impl crate::github::GithubRead for Reader {
+        fn get(&self, path: &str) -> Result<Value, GithubError> {
+            self.0.get(path).cloned().ok_or_else(|| GithubError {
+                status: Some(404),
+                message: format!("HTTP 404 {path}"),
+            })
+        }
+    }
 
     #[test]
     fn schema_one_and_two_are_parsed() {
@@ -595,18 +628,7 @@ mod tests {
 
     #[test]
     fn remote_manifests_resolve_the_environment_and_privileged_runner() {
-        use crate::github::GithubError;
         use base64::Engine;
-        use std::collections::BTreeMap;
-        struct Reader(BTreeMap<String, Value>);
-        impl crate::github::GithubRead for Reader {
-            fn get(&self, path: &str) -> Result<Value, GithubError> {
-                self.0.get(path).cloned().ok_or_else(|| GithubError {
-                    status: Some(404),
-                    message: format!("HTTP 404 {path}"),
-                })
-            }
-        }
         let repository = "fongap-labs/example";
         let sha = "a".repeat(40);
         let manifest = json!({
@@ -654,6 +676,69 @@ mod tests {
         assert_eq!(resolved.environment, "production");
         assert!(resolved.automatic);
         assert_eq!(resolved.runner_labels_json, "[\"production\"]");
+    }
+
+    #[test]
+    fn remote_manifest_batch_resolves_every_environment_with_one_read_plan() {
+        use base64::Engine;
+        let repository = "fongap-labs/example";
+        let sha = "b".repeat(40);
+        let manifest = json!({
+            "schema_version": "2",
+            "adapter": "source-script",
+            "root": "projects/demo",
+            "entrypoint": "projects/demo/deploy.sh",
+            "runner_profile": "deploy-runner",
+            "ignore_docs_only": true,
+            "environments": {
+                "manual": {},
+                "nightly": {"triggers": {"schedule": ["0 5 * * *"]}},
+                "production": {"triggers": {"push": true}}
+            }
+        });
+        let encoded = base64::engine::general_purpose::STANDARD.encode(manifest.to_string());
+        let reader = Reader(BTreeMap::from([
+            (
+                format!("repos/{repository}/contents/projects/demo/deploy.json?ref={sha}"),
+                json!({"encoding": "base64", "content": encoded}),
+            ),
+            (
+                format!("repos/{repository}/contents/projects/demo/deploy.sh?ref={sha}"),
+                json!({"type": "file"}),
+            ),
+        ]));
+        let policy = json!({repository: ["deploy"]});
+        let runner_policy = json!({
+            "schema_version": 1,
+            "profiles": {
+                "deploy-runner": {
+                    "enabled": true,
+                    "backend": "self-hosted",
+                    "trust_domain": "privileged",
+                    "labels": ["production"],
+                    "fallback_profiles": []
+                }
+            }
+        });
+        let resolved = resolve_deploy_manifests(
+            repository,
+            &sha,
+            &policy,
+            &runner_policy,
+            &reader,
+            Some("demo"),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved
+                .iter()
+                .map(|manifest| manifest.environment.as_str())
+                .collect::<Vec<_>>(),
+            ["manual", "nightly", "production"]
+        );
+        assert_eq!(resolved[1].schedule, ["0 5 * * *"]);
+        assert_eq!(resolved[2].push_paths, Some(vec!["projects/demo/**".to_string()]));
+        assert!(resolved.iter().all(|manifest| manifest.source_sha == sha));
     }
 
     #[test]
