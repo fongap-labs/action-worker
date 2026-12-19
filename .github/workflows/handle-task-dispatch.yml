@@ -1266,6 +1266,12 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Verify protected publication key pair
         env:
           AW_PUBLICATION_PUBLIC_KEY: ${{ vars.AW_PUBLICATION_PUBLIC_KEY }}
@@ -1301,7 +1307,7 @@ jobs:
         id: target_scope
         env:
           TARGET_REPOSITORY: ${{ steps.publication.outputs.target_repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint target publication App token
         id: target_app

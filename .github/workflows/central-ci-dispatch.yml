@@ -721,12 +721,18 @@ jobs:
       - name: Install trusted fast-screen parser
         run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve private security checkout scope
         id: security_scope
         if: needs.prepare.outputs.is_private == 'true'
         env:
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint private security checkout read token
         id: security_read_app
@@ -791,12 +797,6 @@ jobs:
           [[ "$(git rev-parse --verify "$CONTROL_SHA^{commit}")" == "$CONTROL_SHA" ]]
           git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"
           [[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]
-
-      - name: Fetch trusted engine
-        uses: ./.github/actions/fetch-engine
-        with:
-          source_repository: ${{ github.repository }}
-          source_sha: ${{ github.sha }}
 
       - name: Fast source syntax screen
         env:
@@ -911,11 +911,20 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      # Publish target status always runs and always executes the engine, so engine
+      # availability must not depend on the event shape (branch push, PR, queue).
+      - name: Fetch trusted engine
+        if: always()
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve status publication scope
         id: status_scope
         env:
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint status write token
         id: status_app
@@ -950,15 +959,6 @@ jobs:
           permission-contents: read
           permission-pull-requests: read
           permission-statuses: read
-
-      # Publish target status always runs and always executes the engine, so engine
-      # availability must not depend on the event shape (branch push, PR, queue).
-      - name: Fetch trusted engine
-        if: always()
-        uses: ./.github/actions/fetch-engine
-        with:
-          source_repository: ${{ github.repository }}
-          source_sha: ${{ github.sha }}
 
       - name: Classify failed CI evidence
         if: >-
