@@ -153,7 +153,8 @@ jobs:
         id: evidence_scope
         env:
           TARGET_REPOSITORY: ${{ needs.prepare.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: >-
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr
 
       - name: Mint CI evidence read token
         id: evidence_app
@@ -322,7 +323,8 @@ jobs:
         if: ${{ always() && !cancelled() && needs.prepare.outputs.repository != '' }}
         env:
           TARGET_REPOSITORY: ${{ needs.prepare.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: >-
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr
 
       - name: Mint final PR review read token
         id: review_app
