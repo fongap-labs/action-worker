@@ -5,7 +5,7 @@
 //! ran.
 
 use serde_json::Value;
-use crate::clean_root::{DELTA_CLEAN_ROOT_TREE_SHA, DELTA_REPOSITORY};
+use crate::clean_root::DELTA_CLEAN_ROOT_TREE_SHA;
 use crate::policy::{PolicyError, PolicyResult};
 
 pub const BRIDGE_PATH: &str = ".github/workflows/notify-action-worker.yml";
@@ -148,10 +148,6 @@ pub fn verify_delta_docs_trust_anchor(
         ));
     }
     Ok(())
-}
-
-pub fn is_delta_docs_repository(repository: &str) -> bool {
-    repository == DELTA_REPOSITORY
 }
 
 pub const NATIVE_CALLER_PATH: &str = ".github/workflows/private-source-ci.yml";

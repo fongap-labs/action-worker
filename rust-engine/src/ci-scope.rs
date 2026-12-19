@@ -495,89 +495,7 @@ pub fn list_pull_queue_refs(
     Ok(groups)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn verify_central_merge_group_evidence(
-    reader: &dyn crate::github::GithubRead,
-    approved: &PrCiScope,
-    control_repository: &str,
-    read_current: &dyn Fn() -> PolicyResult<Option<PrCiScope>>,
-    contract: &crate::ci_evidence::GateContract,
-    branch_policy: &Value,
-    authority: &crate::status::StatusAuthority,
-) -> PolicyResult<Option<MergeGroupSnapshot>> {
-    if !parse_branch_policy(branch_policy)?
-        .is_governed(&approved.repository, &approved.target_branch)
-    {
-        return Err(PolicyError::new("Invalid gate target branch.", 65));
-    }
-    let context = contract
-        .context(&approved.repository, &approved.target_branch, "ci_evidence")
-        .map(str::to_string)
-        .ok_or_else(|| PolicyError::new("Invalid gate contract.", 65))?;
-    for group in list_pull_queue_refs(reader, approved)? {
-        if !verify_merge_group_snapshot(reader, approved, &group, read_current, branch_policy)? {
-            continue;
-        }
-        // A dequeued combined commit may vanish; a missing status list is no evidence.
-        let Some(statuses) = optional(
-            reader,
-            &format!(
-                "repos/{}/commits/{}/status",
-                approved.repository, group.head_sha
-            ),
-        )?
-        else {
-            continue;
-        };
-        let options = crate::ci_evidence::VerifiedCiEvidenceOptions {
-            control_repository,
-            target_repository: &approved.repository,
-            target_sha: &group.head_sha,
-            expected_merge_group_scope: Some(&MergeGroupCiScope {
-                repository: approved.repository.clone(),
-                target_branch: approved.target_branch.clone(),
-                head_ref: group.head_ref.clone(),
-                base_sha: group.base_sha.clone(),
-                head_sha: group.head_sha.clone(),
-            }),
-            run_attempts: 1,
-            ..Default::default()
-        };
-        let verified = crate::ci_evidence::has_verified_control_status(
-            reader,
-            &statuses,
-            &context,
-            &options,
-            contract,
-            branch_policy,
-            authority,
-            &mut |_| {},
-        )?;
-        if verified {
-            return Ok(Some(group));
-        }
-    }
-    Ok(None)
-}
-
 pub const MERGE_GROUP_WORKFLOW_PATH: &str = ".github/workflows/notify-action-worker.yml";
-
-fn decode_workflow_content(value: &Value) -> Option<String> {
-    use base64::Engine;
-    let encoding = value.get("encoding").and_then(Value::as_str)?;
-    let content = value.get("content").and_then(Value::as_str)?;
-    if encoding != "base64" {
-        return None;
-    }
-    let compact: String = content
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(compact.as_bytes())
-        .ok()?;
-    String::from_utf8(bytes).ok()
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeGroupRunIdentity {
@@ -627,48 +545,6 @@ pub fn merge_group_run_identity(repository: &str, run: &Value) -> Option<MergeGr
         head_ref,
         head_sha,
     })
-}
-
-pub fn verify_merge_group_run(
-    reader: &dyn crate::github::GithubRead,
-    approved: &PrCiScope,
-    run: &Value,
-    approved_bridge: &str,
-    read_current: &dyn Fn() -> PolicyResult<Option<PrCiScope>>,
-    branch_policy: &Value,
-) -> PolicyResult<Option<MergeGroupSnapshot>> {
-    let Some(identity) = merge_group_run_identity(&approved.repository, run) else {
-        return Ok(None);
-    };
-    if identity.pr_number != approved.pr_number
-        || identity.target_branch != approved.target_branch
-    {
-        return Ok(None);
-    }
-    let group = MergeGroupSnapshot {
-        base_ref: format!("refs/heads/{}", identity.target_branch),
-        base_sha: approved.base_sha.clone(),
-        head_ref: identity.head_ref,
-        head_sha: identity.head_sha,
-    };
-    let workflow = optional(
-        reader,
-        &format!(
-            "repos/{}/contents/{MERGE_GROUP_WORKFLOW_PATH}?ref={}",
-            approved.repository, group.head_sha
-        ),
-    )?;
-    let Some(workflow) = workflow else {
-        return Ok(None);
-    };
-    if decode_workflow_content(&workflow).as_deref() != Some(approved_bridge) {
-        return Ok(None);
-    }
-    if verify_merge_group_snapshot(reader, approved, &group, read_current, branch_policy)? {
-        Ok(Some(group))
-    } else {
-        Ok(None)
-    }
 }
 
 #[cfg(test)]

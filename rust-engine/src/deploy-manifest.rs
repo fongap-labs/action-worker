@@ -83,10 +83,6 @@ fn name_pattern(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
 }
 
-pub fn is_deploy_environment_name(value: &str) -> bool {
-    name_pattern(value)
-}
-
 fn exact_keys(object: &serde_json::Map<String, Value>, expected: &[&str]) -> PolicyResult<()> {
     let mut actual: Vec<&str> = object.keys().map(String::as_str).collect();
     actual.sort_unstable();

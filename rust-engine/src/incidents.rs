@@ -231,20 +231,6 @@ pub fn incident_title(
     Ok(format!("{prefix} {}", &sha[..12]))
 }
 
-pub fn should_create_incident(
-    reader: &dyn GithubRead,
-    repository: &str,
-    sha: &str,
-    branch: &str,
-    branch_policy: &Value,
-) -> PolicyResult<bool> {
-    let title = incident_title(sha, branch, repository, branch_policy)?;
-    let incidents = find_incidents(reader, repository, "all", branch, branch_policy)?;
-    Ok(!incidents
-        .iter()
-        .any(|incident| text(incident, "title") == title))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

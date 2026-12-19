@@ -490,34 +490,6 @@ pub fn derive_merge_group_bootstrap_tree(
     })
 }
 
-pub fn verify_merge_group_bootstrap_tree(
-    reader: &dyn crate::github::GithubRead,
-    repository: &str,
-    base_sha: &str,
-    source_sha: &str,
-    tree_sha: &str,
-    path: &str,
-    expected_blob_sha: &str,
-    approved_template: &str,
-) -> PolicyResult<String> {
-    if path != MERGE_GROUP_BOOTSTRAP_PATH || !is_sha(tree_sha) {
-        return Err(fail());
-    }
-    let derived =
-        derive_merge_group_bootstrap_tree(reader, repository, base_sha, source_sha, path, approved_template)?;
-    if derived.blob_sha != expected_blob_sha {
-        return Err(fail());
-    }
-    let promoted = read_tree_rows(
-        &reader
-            .get(&format!("repos/{repository}/git/trees/{tree_sha}?recursive=1"))
-            .map_err(|error| PolicyError::new(error.message, 75))?,
-        tree_sha,
-    )?;
-    assert_only_workflow_changed(&derived.base_entries, &promoted, path, expected_blob_sha)?;
-    Ok(derived.base_tree_sha)
-}
-
 pub fn materialize_merge_group_bootstrap_tree(
     reader: &dyn crate::github::GithubRead,
     writer: &dyn Fn(&str, &str, Option<&Value>) -> PolicyResult<Value>,

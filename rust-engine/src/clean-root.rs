@@ -47,52 +47,6 @@ pub fn verify_delta_clean_root_commit(
     Ok(())
 }
 
-/// This is an actual static baseline check, never an assertion that app tests ran.
-pub fn verify_delta_clean_root_checkout(
-    repository: &str,
-    sha: &str,
-    checkout_root: &str,
-) -> PolicyResult<()> {
-    if !is_delta_clean_root_target(repository, sha) || checkout_root.is_empty() {
-        return Err(PolicyError::new(
-            "Delta clean-root checkout is not an approved target.",
-            65,
-        ));
-    }
-    let git = |args: &[&str]| -> PolicyResult<String> {
-        let output = std::process::Command::new("git")
-            .args(args)
-            .current_dir(checkout_root)
-            .output()
-            .map_err(|_| {
-                PolicyError::new("Delta clean-root checkout is unreadable.", 65)
-            })?;
-        if !output.status.success() {
-            return Err(PolicyError::new(
-                "Delta clean-root checkout is unreadable.",
-                65,
-            ));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    };
-    let actual_sha = git(&["rev-parse", "HEAD"])?;
-    let tree = git(&["rev-parse", "HEAD^{tree}"])?;
-    let files = git(&["ls-tree", "-r", "--name-only", "HEAD"])?;
-    if actual_sha != DELTA_CLEAN_ROOT_SHA
-        || tree != DELTA_CLEAN_ROOT_TREE_SHA
-        || files != "LICENSE\nREADME.md"
-    {
-        return Err(PolicyError::new(
-            "Delta clean-root checkout differs from the approved two-file baseline.",
-            65,
-        ));
-    }
-    println!(
-        "Delta initial root verified: immutable tree with LICENSE and README.md; no application tests exist."
-    );
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
