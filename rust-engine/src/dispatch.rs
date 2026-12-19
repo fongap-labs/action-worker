@@ -268,6 +268,7 @@ pub fn run_dispatch_central_ci(
             control_repository,
             &inputs.repository,
             &inputs.head_sha,
+            &context,
             now_ms,
             contract,
             branch_policy,

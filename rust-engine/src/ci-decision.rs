@@ -184,11 +184,12 @@ pub fn wait_for_signed_intake_completion(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn should_run_main_ref_ci(
+pub fn should_run_ref_ci(
     response: &Value,
     reader: &dyn GithubRead,
     control_repository: &str,
     target_repository: &str,
+    target_branch: &str,
     target_sha: &str,
     control_head_sha: &str,
     now_ms: i64,
@@ -197,10 +198,6 @@ pub fn should_run_main_ref_ci(
     branch_policy: &Value,
     authority: &StatusAuthority,
 ) -> PolicyResult<bool> {
-    let target_branch = parse_branch_policy(branch_policy)?
-        .default_branch(target_repository)
-        .unwrap_or("")
-        .to_string();
     let ci_context = contract
         .context(target_repository, &target_branch, "ci_evidence")
         .unwrap_or("")
@@ -214,6 +211,7 @@ pub fn should_run_main_ref_ci(
         control_repository,
         target_repository,
         target_sha,
+        expected_branch: Some(target_branch),
         workflow_paths: &workflow_paths,
         run_attempts: 1,
         retry_delay_ms: 0,
@@ -303,6 +301,7 @@ pub fn should_run_main_ref_ci(
                 control_repository,
                 target_repository,
                 target_sha,
+                &ci_context,
                 now_ms,
                 contract,
                 branch_policy,
@@ -373,11 +372,12 @@ mod tests {
         }
         let policy = fixture_policy();
         let contract = fixture_contract();
-        assert!(!should_run_main_ref_ci(
+        assert!(!should_run_ref_ci(
             &response,
             &ActiveReader,
             "fongap-labs/action-worker",
             target,
+            "main",
             sha,
             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             0,
@@ -455,11 +455,12 @@ mod tests {
         let policy = fixture_policy();
         let contract = fixture_contract();
         let decide = |path: &'static str| {
-            should_run_main_ref_ci(
+            should_run_ref_ci(
                 &response,
                 &RunReader(path, now),
                 "fongap-labs/action-worker",
                 target,
+                "main",
                 &sha,
                 &controller,
                 0,
@@ -472,6 +473,89 @@ mod tests {
         };
         assert!(!decide(".github/workflows/central-ci-dispatch.yml"));
         assert!(decide(".github/workflows/handle-task-dispatch.yml"));
+    }
+
+    #[test]
+    fn evidence_reuse_reads_the_requested_branch_context() {
+        use crate::status::CommitStatus;
+        let authority = fixture_authority();
+        let policy = fixture_policy();
+        let contract = fixture_contract();
+        let target = "fongap-labs/delta";
+        let sha = "a".repeat(40);
+        let controller = "b".repeat(40);
+        let now = "2026-01-01T00:00:00Z";
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/1234";
+        let signed = |context: &str| {
+            let description = authority
+                .sign(
+                    &CommitStatus {
+                        repository: target.to_string(),
+                        sha: sha.clone(),
+                        state: "success".to_string(),
+                        context: context.to_string(),
+                        description: "Central CI passed".to_string(),
+                        target_url: target_url.to_string(),
+                    },
+                    "1",
+                )
+                .unwrap();
+            serde_json::json!({"statuses": [{
+                "context": context,
+                "state": "success",
+                "description": description,
+                "target_url": target_url,
+                "created_at": now,
+                "updated_at": now
+            }]})
+        };
+        struct RunReader(&'static str);
+        impl GithubRead for RunReader {
+            fn get(&self, _path: &str) -> Result<Value, crate::github::GithubError> {
+                Ok(serde_json::json!({
+                    "id": 1234,
+                    "run_attempt": 1,
+                    "repository": {"full_name": "fongap-labs/action-worker"},
+                    "path": ".github/workflows/central-ci-dispatch.yml",
+                    "event": "repository_dispatch",
+                    "head_branch": "main",
+                    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "run_started_at": self.0,
+                    "updated_at": self.0
+                }))
+            }
+        }
+        let decide = |response: &Value, branch: &str| {
+            should_run_ref_ci(
+                response,
+                &RunReader(now),
+                "fongap-labs/action-worker",
+                target,
+                branch,
+                &sha,
+                &controller,
+                0,
+                false,
+                &contract,
+                &policy,
+                &authority,
+            )
+            .unwrap()
+        };
+        assert!(
+            decide(&signed("CI Evidence"), "next"),
+            "main evidence must not satisfy next"
+        );
+        assert!(
+            !decide(&signed("Next CI Evidence"), "next"),
+            "next evidence is reused for next"
+        );
+        assert!(
+            !decide(&signed("CI Evidence"), "main"),
+            "main evidence is reused for main"
+        );
     }
 
     fn fixture_authority() -> StatusAuthority {
@@ -637,14 +721,14 @@ mod tests {
         let controller = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let old = control_run(serde_json::json!({"head_sha": "cccccccccccccccccccccccccccccccccccccccc"}));
         let failure = serde_json::json!({"statuses": [fixture_signed(&authority, "failure", "Central CI failed", "2026-01-01T00:00:00Z")]});
-        assert!(should_run_main_ref_ci(
-            &failure, &Fixed(old), "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+        assert!(should_run_ref_ci(
+            &failure, &Fixed(old), "fongap-labs/action-worker", "fongap-labs/delta", "main", &"a".repeat(40),
             controller, parse_timestamp("2026-01-01T00:10:00Z").unwrap(), false, &contract, &policy, &authority
         ).unwrap());
         let cancelled = control_run(serde_json::json!({"conclusion": "cancelled"}));
         let expired = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI failed", "2026-01-01T00:00:00Z")]});
-        assert!(should_run_main_ref_ci(
-            &expired, &Fixed(cancelled), "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
+        assert!(should_run_ref_ci(
+            &expired, &Fixed(cancelled), "fongap-labs/action-worker", "fongap-labs/delta", "main", &"a".repeat(40),
             controller, parse_timestamp("2026-01-01T00:10:00Z").unwrap(), false, &contract, &policy, &authority
         ).unwrap());
     }
@@ -729,11 +813,12 @@ mod tests {
             contexts: fixture_contexts(),
             trusted_workflows: std::collections::BTreeMap::new(),
         };
-        assert!(should_run_main_ref_ci(
+        assert!(should_run_ref_ci(
             &serde_json::json!({"statuses": []}),
             &Reader,
             "fongap-labs/action-worker",
             "fongap-labs/example",
+            "main",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             0,

@@ -39,10 +39,12 @@ test("PR Governance retains independently scoped read, status, dispatch and issu
     Object.keys(refresh.with ?? {})
       .filter((key) => key.startsWith("permission-"))
       .sort(),
-    ["permission-contents", "permission-pull-requests"]
+    ["permission-contents", "permission-pull-requests", "permission-workflows"]
   );
   assert.equal(refresh.with?.["permission-contents"], "write");
   assert.equal(refresh.with?.["permission-pull-requests"], "write");
+  // Updating a behind branch that brings in workflow changes needs this.
+  assert.equal(refresh.with?.["permission-workflows"], "write");
   assert.equal(refresh.with?.repositories, "${{ steps.api_scope.outputs.repository_name }}");
   assert.equal(
     requireStep(steps, "Mint pending status token").with?.["permission-statuses"],

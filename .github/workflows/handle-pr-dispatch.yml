@@ -426,6 +426,9 @@ jobs:
           repositories: ${{ steps.api_scope.outputs.repository_name }}
           permission-contents: write
           permission-pull-requests: write
+          # Refreshing a behind branch merges the base into the head. When the
+          # base changed workflow files, GitHub refuses that write without it.
+          permission-workflows: write
 
       - name: Refresh behind branch before expensive CI
         if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
@@ -886,6 +889,9 @@ jobs:
           repositories: ${{ steps.api_scope.outputs.repository_name }}
           permission-contents: write
           permission-pull-requests: write
+          # A behind branch is refreshed before merging. When the base changed
+          # workflow files, GitHub refuses that write without this permission.
+          permission-workflows: write
 
       - name: Automatically merge CI-green PR
         # A governed target is required by the payload contract.

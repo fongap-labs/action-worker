@@ -2,9 +2,7 @@
 
 use serde_json::Value;
 
-use crate::ci_decision::{
-    should_run_main_ref_ci, wait_for_signed_intake_completion,
-};
+use crate::ci_decision::{should_run_ref_ci, wait_for_signed_intake_completion};
 use crate::ci_evidence::GateContract;
 use crate::github::GithubRead;
 use crate::policy::{parse_branch_policy, GovernedBranch, PolicyError, PolicyResult};
@@ -80,6 +78,21 @@ fn get_optional(reader: &dyn GithubRead, path: &str) -> PolicyResult<Option<Valu
     }
 }
 
+/// True when `commit` is the branch head or one of its ancestors. Both sides are
+/// commit SHAs, so the compare path never interpolates a branch name.
+fn is_branch_ancestor(
+    reader: &dyn GithubRead,
+    repository: &str,
+    commit: &str,
+    branch_head: &str,
+) -> PolicyResult<bool> {
+    let path = format!("repos/{repository}/compare/{commit}...{branch_head}");
+    let Some(comparison) = get_optional(reader, &path)? else {
+        return Ok(false);
+    };
+    Ok(matches!(text(&comparison, "status"), "ahead" | "identical"))
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -114,6 +127,7 @@ pub fn current_time_ms() -> i64 {
 pub fn should_run_central_ci(
     reader: &dyn GithubRead,
     repository: &str,
+    branch: &str,
     sha: &str,
     control_repository: &str,
     contract: &GateContract,
@@ -138,11 +152,12 @@ pub fn should_run_central_ci(
     )? {
         response = read(reader, &status_path)?;
     }
-    should_run_main_ref_ci(
+    should_run_ref_ci(
         &response,
         reader,
         control_repository,
         repository,
+        branch,
         sha,
         &control_head,
         current_time_ms(),
@@ -197,12 +212,6 @@ pub fn resolve_branch_ci_ref_facts(
             requested_sha,
         ));
     }
-    if is_revalidation && !record.is_default() {
-        return Err(PolicyError::new(
-            "Historical CI revalidation is available only for the default branch.",
-            64,
-        ));
-    }
     let metadata = read(reader, &format!("repos/{repository}"))?;
     if text(&metadata, "full_name") != repository {
         return Err(PolicyError::new(
@@ -252,19 +261,22 @@ pub fn resolve_branch_ci_ref_facts(
     if !is_sha(current_sha) {
         return Err(PolicyError::new("Branch CI head is invalid.", 75));
     }
-    if !record.is_default() && current_sha != requested_sha {
-        return Ok(BranchCiFacts::skipped(
-            repository,
-            requested_branch,
-            &role,
-            requested_sha,
-        ));
-    }
-    if record.is_default() && current_sha != requested_sha && !is_revalidation {
-        return Err(PolicyError::new(
-            "Default branch CI request is stale; the branch has moved.",
-            75,
-        ));
+    // Revalidation is a governed-branch capability, not a default-branch privilege:
+    // any governed branch may re-run an exact historical commit while it remains in
+    // the branch history. The receiver still re-verifies the original signed failure.
+    if current_sha != requested_sha {
+        if !is_revalidation {
+            return Err(PolicyError::new(
+                "Branch CI request is stale; the branch has moved.",
+                75,
+            ));
+        }
+        if !is_branch_ancestor(reader, repository, requested_sha, current_sha)? {
+            return Err(PolicyError::new(
+                "Historical CI revalidation must target a commit in the branch history.",
+                75,
+            ));
+        }
     }
     let commit = read(reader, &format!("repos/{repository}/commits/{requested_sha}"))?;
     let parent = commit
@@ -275,21 +287,19 @@ pub fn resolve_branch_ci_ref_facts(
         .and_then(Value::as_str)
         .unwrap_or("");
     let base_sha = if is_sha(parent) { parent } else { requested_sha };
-    // A branch push carries no PR or merge-group scope. Only the default branch is
-    // validated from a push; Beta evidence is consumed through its PR scope.
-    let mut should_run = true;
-    if record.is_default() {
-        should_run = should_run_central_ci(
-            reader,
-            repository,
-            requested_sha,
-            control_repository,
-            contract,
-            branch_policy,
-            authority,
-            wait,
-        )?;
-    }
+    // Every governed branch shares one admission rule: reuse verified evidence
+    // for this exact commit and branch context instead of running CI twice.
+    let should_run = should_run_central_ci(
+        reader,
+        repository,
+        requested_branch,
+        requested_sha,
+        control_repository,
+        contract,
+        branch_policy,
+        authority,
+        wait,
+    )?;
     Ok(BranchCiFacts {
         repository: repository.to_string(),
         branch: requested_branch.to_string(),
@@ -417,6 +427,10 @@ mod tests {
                 format!("repos/{repository}/commits/{sha}"),
                 json!({"sha": sha, "parents": [{"sha": parent}]}),
             ),
+            (
+                format!("repos/{repository}/commits/{sha}/status"),
+                json!({"statuses": []}),
+            ),
         ]))
     }
 
@@ -499,4 +513,126 @@ mod tests {
         }
     }
 
+    fn historical_reader(
+        branch: &str,
+        head: &str,
+        requested: &str,
+        compare: Option<&str>,
+    ) -> FakeReader {
+        let repository = "fongap-labs/delta";
+        let mut entries = BTreeMap::from([
+            (
+                format!("repos/{repository}"),
+                json!({"full_name": repository, "private": false, "default_branch": "main"}),
+            ),
+            (
+                format!("repos/{repository}/branches/{branch}"),
+                json!({"name": branch, "commit": {"sha": head}}),
+            ),
+            (
+                format!("repos/{repository}/commits/{requested}"),
+                json!({"sha": requested, "parents": [{"sha": "b".repeat(40)}]}),
+            ),
+            (
+                format!("repos/{repository}/commits/{requested}/status"),
+                json!({"statuses": []}),
+            ),
+        ]);
+        if let Some(status) = compare {
+            entries.insert(
+                format!("repos/{repository}/compare/{requested}...{head}"),
+                json!({"status": status}),
+            );
+        }
+        FakeReader(entries)
+    }
+
+    #[test]
+    fn historical_revalidation_is_admitted_on_a_managed_non_default_branch() {
+        let head = "a".repeat(40);
+        let requested = "c".repeat(40);
+        let facts = resolve_branch_ci_ref_facts(
+            &historical_reader("next", &head, &requested, Some("ahead")),
+            "fongap-labs/delta",
+            &requested,
+            "next",
+            &branch_policy(),
+            &contract(),
+            &authority(),
+            true,
+            "fongap-labs/action-worker",
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(facts.role, "beta");
+        assert!(facts.is_revalidation);
+        assert!(facts.is_historical);
+        assert!(facts.should_run);
+    }
+
+    #[test]
+    fn historical_revalidation_requires_the_commit_in_branch_history() {
+        let head = "a".repeat(40);
+        let requested = "c".repeat(40);
+        for compare in [Some("diverged"), Some("behind"), None] {
+            let error = resolve_branch_ci_ref_facts(
+                &historical_reader("next", &head, &requested, compare),
+                "fongap-labs/delta",
+                &requested,
+                "next",
+                &branch_policy(),
+                &contract(),
+                &authority(),
+                true,
+                "fongap-labs/action-worker",
+                &mut |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(error.code, 75, "{compare:?}");
+        }
+    }
+
+    #[test]
+    fn stale_branch_requests_are_rejected_uniformly() {
+        let head = "a".repeat(40);
+        let requested = "c".repeat(40);
+        for branch in ["main", "next"] {
+            let error = resolve_branch_ci_ref_facts(
+                &historical_reader(branch, &head, &requested, None),
+                "fongap-labs/delta",
+                &requested,
+                branch,
+                &branch_policy(),
+                &contract(),
+                &authority(),
+                false,
+                "fongap-labs/action-worker",
+                &mut |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(error.code, 75, "{branch}");
+        }
+    }
+
+    #[test]
+    fn ancestor_comparison_accepts_only_ahead_or_identical() {
+        let base = "a".repeat(40);
+        let head = "b".repeat(40);
+        for (status, expected) in [
+            ("ahead", true),
+            ("identical", true),
+            ("behind", false),
+            ("diverged", false),
+        ] {
+            let reader = FakeReader(BTreeMap::from([(
+                format!("repos/fongap-labs/delta/compare/{base}...{head}"),
+                json!({"status": status}),
+            )]));
+            assert_eq!(
+                is_branch_ancestor(&reader, "fongap-labs/delta", &base, &head).unwrap(),
+                expected,
+                "{status}"
+            );
+        }
+    }
 }

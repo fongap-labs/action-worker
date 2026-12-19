@@ -415,6 +415,13 @@ test("automatic control PR merge atomically pins the validated head SHA", async 
     "${{ steps.eligibility.outputs.eligible == 'true' }}");
   assert.equal(steps.find((step) => step.name === "Mint narrowly scoped merge token")?.if,
     "${{ steps.eligibility.outputs.eligible == 'true' }}");
+  // Refreshing a behind branch writes the base's workflow changes into the head.
+  assert.equal(
+    steps.find((step) => step.name === "Mint narrowly scoped merge token")?.with?.[
+      "permission-workflows"
+    ],
+    "write"
+  );
   assert.equal(steps.find((step) => step.name === "Merge the exact validated PR head")?.if,
     "${{ steps.eligibility.outputs.eligible == 'true' }}");
   const merge = config.jobs["automatic-squash-merge"]?.steps?.find(
