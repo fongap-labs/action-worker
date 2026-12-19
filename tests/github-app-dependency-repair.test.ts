@@ -47,7 +47,10 @@ test("dependency repair isolates reads, publishing and sandbox source checkout",
 
   const scope = inJob("publish", "Resolve dependency repair publish scope");
   assert.equal(scope["working-directory"], "control");
-  assert.equal(scope.run, "node scripts/resolve-github-api-scope.ts pr");
+  assert.equal(
+    scope.run,
+    '"$GITHUB_WORKSPACE/control/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   const pubRead = inJob("publish", "Mint dependency repair publish read token");
   const pubPush = inJob("publish", "Mint dependency repair publish push token");
   assert.equal(pubRead.with?.["permission-contents"], "read");
