@@ -1,0 +1,140 @@
+name: Propose release privacy allowlist
+
+on:
+  workflow_dispatch:
+    inputs:
+      scan_run_id:
+        description: Failed release workflow run containing the diagnostic artifact
+        required: true
+        type: string
+      diagnostic_artifact:
+        description: Exact release-privacy diagnostic artifact name
+        required: true
+        type: string
+      source:
+        description: Verified upstream package and version
+        required: true
+        type: string
+      distribution_sha256:
+        description: Official upstream distribution SHA-256
+        required: true
+        type: string
+      reason:
+        description: Review evidence explaining why these exact contexts are safe
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  propose:
+    name: Create reviewed allowlist candidate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment:
+      name: governance-policy
+      deployment: false
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Validate request metadata
+        env:
+          SCAN_RUN_ID: ${{ inputs.scan_run_id }}
+          ARTIFACT_NAME: ${{ inputs.diagnostic_artifact }}
+          SOURCE: ${{ inputs.source }}
+          DISTRIBUTION_SHA256: ${{ inputs.distribution_sha256 }}
+          REASON: ${{ inputs.reason }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$SCAN_RUN_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$ARTIFACT_NAME" =~ ^release-privacy-[a-zA-Z0-9_-]{1,80}$ ]]
+          [[ "$SOURCE" =~ ^[[:print:]]{1,240}$ ]]
+          [[ "$DISTRIBUTION_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$REASON" =~ ^[[:print:]]{1,500}$ ]]
+
+      - name: Checkout trusted policy repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Download failed run diagnostics
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCAN_RUN_ID: ${{ inputs.scan_run_id }}
+          ARTIFACT_NAME: ${{ inputs.diagnostic_artifact }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCAN_RUN_ID")"
+          [[ "$(jq -r '.repository.full_name' <<<"$run")" == "$GITHUB_REPOSITORY" ]]
+          [[ "$(jq -r '.path' <<<"$run")" == ".github/workflows/release-app.yml" ]]
+          [[ "$(jq -r '.conclusion' <<<"$run")" == "failure" ]]
+          mkdir -p "$RUNNER_TEMP/privacy-candidate"
+          gh run download "$SCAN_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "$ARTIFACT_NAME" --dir "$RUNNER_TEMP/privacy-candidate"
+          mapfile -t reports < <(find "$RUNNER_TEMP/privacy-candidate" -type f -name 'release-privacy-report.json' -print)
+          [[ "${#reports[@]}" -eq 1 ]]
+          printf '%s\n' "${reports[0]}" > "$RUNNER_TEMP/privacy-candidate/report-path"
+
+      - name: Add exact-file, low-risk candidates
+        env:
+          SOURCE: ${{ inputs.source }}
+          DISTRIBUTION_SHA256: ${{ inputs.distribution_sha256 }}
+          REASON: ${{ inputs.reason }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          report="$(cat "$RUNNER_TEMP/privacy-candidate/report-path")"
+          node scripts/propose-artifact-privacy-allowlist.mjs \
+            "$report" policies/security.json "$SOURCE" "$DISTRIBUTION_SHA256" "$REASON"
+
+      - name: Mint policy pull request token
+        id: policy_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Create candidate pull request
+        env:
+          GH_TOKEN: ${{ steps.policy_app.outputs.token }}
+          SCAN_RUN_ID: ${{ inputs.scan_run_id }}
+          SOURCE: ${{ inputs.source }}
+          DISTRIBUTION_SHA256: ${{ inputs.distribution_sha256 }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          branch="automation/privacy-allowlist-${SCAN_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git config user.name "action-worker policy bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add policies/security.json
+          git commit -m "security: propose verified release privacy contexts"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push origin "HEAD:refs/heads/$branch"
+          cat > "$RUNNER_TEMP/privacy-candidate/pr-body.md" <<EOF
+          A release privacy scan found low-risk privacy-pattern matches. This PR adds exact-file-scoped candidate fingerprints for review.
+
+          - Source: $SOURCE
+          - Official distribution SHA-256: $DISTRIBUTION_SHA256
+          - Diagnostic run: https://github.com/$REPOSITORY/actions/runs/$SCAN_RUN_ID
+          - Candidate generation excludes secret rules and rejects truncated reports.
+
+          Review the upstream source and each reported rule before approving. Approval is tied to this exact PR head; the approval workflow validates append-only policy changes and enables merge only after required checks pass.
+          EOF
+          gh pr create \
+            --repo "$REPOSITORY" --base main --head "$branch" \
+            --title "security: review privacy allowlist for $SOURCE" \
+            --body-file "$RUNNER_TEMP/privacy-candidate/pr-body.md"
