@@ -382,19 +382,6 @@ export async function isApprovedPrivateCiBootstrap(
   );
 }
 
-export async function hasAdmittedPrivateDevCi(
-  reader: { get(path: string): Promise<unknown> },
-  repository: string,
-  prNumber: number,
-  baseSha: string,
-  headSha: string
-): Promise<boolean> {
-  return (
-    (await hasApprovedPrivateCiCaller(reader, repository, baseSha)) ||
-    (await isApprovedPrivateCiBootstrap(reader, repository, prNumber, baseSha, headSha))
-  );
-}
-
 export async function isApprovedPrivateCiCallerBootstrapPull(
   reader: { get(path: string): Promise<unknown> },
   repository: string,

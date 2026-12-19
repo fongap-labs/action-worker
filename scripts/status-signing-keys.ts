@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -37,55 +36,4 @@ export function parseStatusSigningKeys(raw: string): StatusSigningKeys | null {
   )
     throw new CliError("Invalid AW_STATUS_KEYRING keyring.", 65);
   return value as StatusSigningKeys;
-}
-
-export function prepareStatusSigningKeys(
-  raw: string,
-  desiredId = "k1",
-  generate = () => randomBytes(32).toString("base64url"),
-  legacyToken = ""
-): { keys: StatusSigningKeys; changed: boolean } {
-  if (!/^[A-Za-z0-9_-]{1,12}$/.test(desiredId))
-    throw new CliError("Signing bootstrap requires a valid key ID.", 77);
-  const existing = parseStatusSigningKeys(raw);
-  const legacyTokens = [...(existing?.legacy_tokens ?? [])];
-  if (legacyToken && !legacyTokens.includes(legacyToken)) legacyTokens.push(legacyToken);
-  if (existing?.active === desiredId && legacyTokens.length === existing.legacy_tokens.length)
-    return { keys: existing, changed: false };
-  if (existing?.active === desiredId) {
-    const keys = { ...existing, legacy_tokens: legacyTokens };
-    parseStatusSigningKeys(JSON.stringify(keys));
-    return { keys, changed: true };
-  }
-  if (existing && Object.hasOwn(existing.keys, desiredId))
-    throw new CliError("Refusing to reactivate an old signing key ID.", 65);
-  const keys: StatusSigningKeys = {
-    schema_version: 1,
-    active: desiredId,
-    keys: { ...existing?.keys, [desiredId]: generate() },
-    legacy_tokens: legacyTokens,
-  };
-  parseStatusSigningKeys(JSON.stringify(keys));
-  return { keys, changed: true };
-}
-
-export function signingSnapshotIsFresh(
-  raw: string,
-  metadata: unknown | null,
-  runCreatedAt: string
-): boolean {
-  const queuedAt = Date.parse(runCreatedAt);
-  if (!Number.isFinite(queuedAt))
-    throw new CliError("Cannot establish signing bootstrap queue time.", 75);
-  if (metadata === null) return raw === "";
-  if (
-    !isJsonRecord(metadata) ||
-    metadata.name !== "AW_STATUS_KEYRING" ||
-    typeof metadata.updated_at !== "string" ||
-    !Number.isFinite(Date.parse(metadata.updated_at))
-  )
-    throw new CliError("Invalid signing secret metadata.", 75);
-  // Repository secret values are snapshotted when a run is queued. A later queued initializer
-  // must never overwrite the key installed by the first run.
-  return raw !== "" && Date.parse(metadata.updated_at) < queuedAt;
 }

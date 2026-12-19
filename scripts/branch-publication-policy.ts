@@ -531,15 +531,3 @@ export function releaseArtifactName(
   }
   return result;
 }
-
-export function releaseArtifactNameFor(
-  repository: string,
-  branch: string,
-  channel: ReleaseChannel,
-  name: string,
-  policy: unknown = readBranchPolicy()
-): string {
-  const record = governedBranch(repository, branch, policy);
-  if (!record) invalid("Release branch is not governed.");
-  return releaseArtifactName(record, channel, name, policy);
-}

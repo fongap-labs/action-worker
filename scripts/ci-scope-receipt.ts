@@ -302,51 +302,6 @@ export async function verifyMergeGroupRun(
   return (await verifyMergeGroupSnapshot(reader, approved, group, readCurrent)) ? group : undefined;
 }
 
-export async function readCurrentTransferScope(
-  reader: { get(path: string): Promise<unknown> },
-  repository: string,
-  prNumber: number,
-  headSha: string
-): Promise<PrCiScope | undefined> {
-  return readPrSnapshot(
-    reader,
-    repository,
-    prNumber,
-    headSha,
-    (pull) => {
-      const head = isJsonRecord(pull.head) ? pull.head : {};
-      const base = isJsonRecord(pull.base) ? pull.base : {};
-      const source = getJsonString(head, "ref");
-      const target = getJsonString(base, "ref");
-      return (
-        isManagedBranchRef(source) &&
-        isManagedBranchRef(target) &&
-        source !== target &&
-        getJsonString(head.repo, "full_name") === repository
-      );
-    },
-    true
-  );
-}
-
-export async function readCurrentStagedTransferScope(
-  reader: { get(path: string): Promise<unknown> },
-  repository: string,
-  prNumber: number,
-  headSha: string,
-  ref: string
-): Promise<PrCiScope | undefined> {
-  return readPrSnapshot(
-    reader,
-    repository,
-    prNumber,
-    headSha,
-    (pull) =>
-      isStagedTransferDirection(pull, repository) && getJsonString(pull.head, "ref") === ref,
-    true
-  );
-}
-
 async function readPrSnapshot(
   reader: { get(path: string): Promise<unknown> },
   repository: string,
