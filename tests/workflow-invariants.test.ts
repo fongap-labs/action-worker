@@ -401,14 +401,16 @@ test("manual release and deploy cannot bypass unresolved main-write incidents", 
 test("automatic control PR merge atomically pins the validated head SHA", async () => {
   const config = await workflow("validate-ci.yml");
   const automaticMerge = config.jobs["automatic-squash-merge"];
+  assert.match(automaticMerge?.if ?? "", /always\(\)/);
   assert.match(automaticMerge?.if ?? "", /github\.event_name == 'pull_request'/);
-  assert.match(automaticMerge?.if ?? "", /needs\.validate-merge\.result == 'success'/);
+  assert.doesNotMatch(automaticMerge?.if ?? "", /needs\.validate-merge\.result/);
   assert.doesNotMatch(automaticMerge?.if ?? "", /workflow_ref/);
   const steps = automaticMerge?.steps ?? [];
   const eligibility = steps.find((step) => step.name === "Resolve automatic merge eligibility");
   assert.ok(eligibility?.run);
   assert.match(eligibility.run, /automatic-merge-eligibility/);
   assert.match(eligibility.run, /WORKFLOW_REF/);
+  assert.match(eligibility.run, /GOVERNANCE_RESULT/);
   assert.equal(steps.find((step) => step.name === "Checkout trusted stable controller")?.if,
     "${{ steps.eligibility.outputs.eligible == 'true' }}");
   assert.equal(steps.find((step) => step.name === "Mint narrowly scoped merge token")?.if,

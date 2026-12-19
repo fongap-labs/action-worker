@@ -8,6 +8,7 @@ type Step = {
   id?: string;
   if?: string;
   uses?: string;
+  run?: string;
   with?: Record<string, string>;
   env?: Record<string, string>;
 };
@@ -27,6 +28,15 @@ test("PR API reads use GITHUB_TOKEN locally and a scoped App token across manage
   const scope = findStep("Resolve PR API scope");
   assert.equal(scope.id, "api_scope");
   assert.match(scope.env?.TARGET_REPOSITORY ?? "", /steps\.payload\.outputs\.repository/);
+  assert.equal(
+    scope.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
+  assert.equal(
+    (source.match(/"\$GITHUB_WORKSPACE\/rust-engine\/target\/debug\/aw-engine" resolve-github-api-scope pr/g) ?? [])
+      .length,
+    2
+  );
   const mint = findStep("Mint PR read token");
   assert.equal(mint.id, "app_read");
   assert.equal(mint.if, undefined);
@@ -91,6 +101,10 @@ test("PR API reads use GITHUB_TOKEN locally and a scoped App token across manage
     )?.env?.AW_CONTROL_TOKEN,
     "${{ steps.unfinished_read_app.outputs.token }}"
   );
+  const unfinishedScope = workflow.jobs["resolve-unfinished"].steps.find(
+    (step) => step.name === "Resolve unfinished status scope"
+  );
+  assert.equal(unfinishedScope?.run, "node scripts/resolve-github-api-scope.ts pr");
   assert.doesNotMatch(
     source,
     /secrets\.AW_CONTROL_TOKEN/,
