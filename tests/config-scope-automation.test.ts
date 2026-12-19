@@ -37,6 +37,7 @@ test("organization configuration scope audit is automatic and bound to protected
     if?: string;
     env?: Record<string, string>;
     run?: string;
+    uses?: string;
   }>;
   const metadata = steps.find(
     (step) => step.name === "Read configuration metadata using existing protected admin identity"
@@ -78,7 +79,13 @@ test("public no-op proposals do not mint target-scoped credentials", () => {
     id?: string;
     if?: string;
     env?: Record<string, string>;
+    name?: string;
+    run?: string;
   }>;
+  assert.equal(
+    steps.find((step) => step.name === "Resolve managed PR scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
   const plan = steps.find((step) => step.id === "plan");
   assert.equal(plan?.env?.AW_PROPOSAL_READ_TOKEN, "${{ github.token }}");
   for (const id of ["scope", "read", "writer"]) {
