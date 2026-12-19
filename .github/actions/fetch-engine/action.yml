@@ -2,6 +2,10 @@ name: Fetch trusted engine
 description: Resolve the engine for this exact central commit from a verified cache, a fingerprint-addressed release, or a controlled locked build.
 
 inputs:
+  use_cache:
+    description: Allow a verified Actions cache hit instead of fetching the signed release again.
+    default: "true"
+    required: false
   output:
     description: Destination path for the executable.
     required: false
@@ -54,6 +58,7 @@ runs:
 
     - name: Restore verified engine cache
       id: cache
+      if: inputs.use_cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/aw-engine-cache
@@ -68,15 +73,20 @@ runs:
         ROOT: ${{ steps.inputs.outputs.root }}
         SOURCE_REPOSITORY: ${{ inputs.source_repository }}
         SOURCE_SHA: ${{ inputs.source_sha }}
+        USE_CACHE: ${{ inputs.use_cache }}
         CACHE_DIR: ${{ runner.temp }}/aw-engine-cache
         GH_TOKEN: ${{ github.token }}
       run: |
         set -Eeuo pipefail
+        cache_args=()
+        if [[ "$USE_CACHE" == true ]]; then
+          cache_args=(--cached-dir "$CACHE_DIR/$TARGET")
+        fi
         binary="$(node "$ROOT/scripts/fetch-engine-artifact.ts" "$TARGET" "$RUNNER_TEMP/aw-engine-download" \
           --source-repository "$SOURCE_REPOSITORY" \
           --source-sha "$SOURCE_SHA" \
           --root "$ROOT" \
-          --cached-dir "$CACHE_DIR/$TARGET")"
+          "${cache_args[@]}")"
         output="$ENGINE_OUTPUT"
         if [[ "$output" != /* && ! "$output" =~ ^[A-Za-z]:[\\/] ]]; then
           output="$GITHUB_WORKSPACE/$output"
