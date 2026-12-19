@@ -397,18 +397,6 @@ pub fn pin_value_at(path: &str, text: &str, key: &str) -> PolicyResult<Value> {
     Ok(get_at(&document, &segments_of(format, key, path)?))
 }
 
-pub fn group_pin_edits(pins: &[FollowPin], value_for: &dyn Fn(&FollowPin) -> String) -> std::collections::BTreeMap<String, Vec<PinEdit>> {
-    let mut groups: std::collections::BTreeMap<String, Vec<PinEdit>> = std::collections::BTreeMap::new();
-    for pin in pins {
-        groups.entry(pin.path.clone()).or_default().push(PinEdit {
-            key: pin.key.clone(),
-            kind: pin.value.clone(),
-            to: value_for(pin),
-        });
-    }
-    groups
-}
-
 fn semver_tag(value: &str) -> bool {
     regex::Regex::new(
         r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
