@@ -301,27 +301,3 @@ export type ScopedReleaseChangeInput = {
   headChangelog: string;
   categories: readonly string[];
 };
-
-// A release that owns its entries adds one version section and changes nothing else. The section
-// must be exactly what promoteEntries writes from the entries it carries.
-export function assertScopedReleaseChange(input: ScopedReleaseChangeInput): ReleaseHeading {
-  const heading = addedReleaseHeading(input.baseChangelog, input.headChangelog);
-  const entries = entriesOfSection(
-    releaseSectionBody(input.headChangelog, heading.releaseUrl),
-    input.categories
-  );
-  const expected = promoteEntries(input.baseChangelog, {
-    version: heading.version,
-    date: heading.date,
-    releaseUrl: heading.releaseUrl,
-    categories: input.categories,
-    entries,
-  });
-  if (input.headChangelog.trimEnd() !== expected.trimEnd()) {
-    throw new CliError(
-      "::error::The scoped release change does not match the entries of its own section.",
-      65
-    );
-  }
-  return heading;
-}
