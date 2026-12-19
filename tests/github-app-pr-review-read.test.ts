@@ -71,8 +71,12 @@ test("final review re-check mints a fresh read token after long-running AI work"
     jobs: { review: { steps: Step[] } };
   };
   const steps = workflow.jobs.review.steps;
+  const rustScopeCommand =
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr';
+  assert.equal(steps.find((step) => step.name === "Resolve CI evidence API scope")?.run, rustScopeCommand);
   const scope = steps.find((step) => step.name === "Resolve final PR review API scope");
   assert.equal(scope?.id, "review_scope");
+  assert.equal(scope?.run, rustScopeCommand);
   const mint = steps.find((step) => step.name === "Mint final PR review read token");
   assert.equal(mint?.id, "review_app");
   assert.equal(mint?.with?.["permission-statuses"], "read");
