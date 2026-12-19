@@ -315,6 +315,8 @@ export type ResolvedDeployManifest = {
   runner_labels_json: string;
 };
 
+export type TrustedDeployManifestResolver = typeof resolveDeployManifestWithTrustedEngine;
+
 function selectEnvironment(plan: DeployPlan, requested: string): DeployEnvironmentPlan {
   const names = plan.environments.map((item) => item.environment).join(", ");
   if (requested !== "") {
