@@ -400,6 +400,10 @@ test("manual release and deploy cannot bypass unresolved main-write incidents", 
 
 test("automatic control PR merge atomically pins the validated head SHA", async () => {
   const config = await workflow("validate-ci.yml");
+  const automaticMerge = config.jobs["automatic-squash-merge"];
+  assert.match(automaticMerge?.if ?? "", /github\.event_name == 'pull_request'/);
+  assert.match(automaticMerge?.if ?? "", /needs\.validate-merge\.result == 'success'/);
+  assert.doesNotMatch(automaticMerge?.if ?? "", /workflow_ref/);
   const merge = config.jobs["automatic-squash-merge"]?.steps?.find(
     (step) => step.name === "Merge the exact validated PR head"
   );

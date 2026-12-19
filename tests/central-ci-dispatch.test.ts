@@ -416,15 +416,15 @@ test("private managed CI requires native evidence and resumes managed pull reque
   }
 });
 
-test("retired controller dev path is absent while self PR merge keeps the pinned workflow ref", () => {
+test("retired controller dev path is absent while self PR merge pins the live PR snapshot", () => {
   assert.equal(workflow.includes("controller-dev-ci"), false);
   assert.equal(workflow.includes("controller_dev"), false);
   const self = readFileSync(".github/workflows/validate-ci.yml", "utf8");
   assert.doesNotMatch(self, /dev_merge_sha/);
   assert.doesNotMatch(self, /workflow_call:/);
   assert.ok(self.includes("github.event_name == 'pull_request'"));
-  assert.ok(self.includes("startsWith(github.workflow_ref"));
-  assert.ok(self.includes(".github/workflows/validate-ci.yml@refs/pull/"));
+  assert.ok(self.includes("github.event.pull_request.head.sha"));
+  assert.ok(self.includes(".head.sha == $head and .base.sha == $base"));
   assert.doesNotMatch(self, /Require private inventory validation before controller contract changes/);
 });
 
