@@ -39,6 +39,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch trusted engine
+        uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+
       - name: Resolve central runtime versions
         id: runtime
         run: node scripts/resolve-runtime-versions.mjs --github-output .
@@ -56,7 +62,7 @@ jobs:
         id: source_read_scope
         env:
           TARGET_REPOSITORY: ${{ github.event.client_payload.repository || inputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts task
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope task'
 
       - name: Mint task source read token
         id: app_read
@@ -85,7 +91,7 @@ jobs:
           set -Eeuo pipefail
 
           repository="$PAYLOAD_REPOSITORY"
-          node scripts/repository-policy.ts validate "$repository" task
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$repository" task
 
           default_branch="$(gh api "repos/$repository" --jq '.default_branch')"
           [ -n "$default_branch" ] || {
@@ -135,7 +141,7 @@ jobs:
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.source.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts managed
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope managed'
 
       - name: Mint task source status token
         id: status_app
@@ -175,7 +181,7 @@ jobs:
         id: audit_scope
         env:
           TARGET_REPOSITORY: ${{ steps.source.outputs.repository }}
-        run: node scripts/resolve-github-api-scope.ts pr
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
 
       - name: Mint source audit status token
         id: audit_status_app

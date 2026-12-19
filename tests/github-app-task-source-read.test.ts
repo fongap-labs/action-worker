@@ -7,6 +7,7 @@ type Step = {
   name?: string;
   id?: string;
   env?: Record<string, string>;
+  run?: string;
   with?: Record<string, string>;
 };
 
@@ -18,6 +19,10 @@ test("task source resolves policy before minting a scoped App read token", async
   assert.doesNotMatch(source, /secrets\.AW_CONTROL_TOKEN/);
   const scope = step("Resolve task source read scope");
   assert.equal(scope?.id, "source_read_scope");
+  assert.equal(
+    scope?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope task'
+  );
   assert.equal(
     scope?.env?.TARGET_REPOSITORY,
     "${{ github.event.client_payload.repository || inputs.repository }}"
@@ -39,4 +44,13 @@ test("task source resolves policy before minting a scoped App read token", async
   assert.equal(step("Attest the source main write")?.env?.AW_CONTROL_TOKEN, token);
   assert.equal(step("Checkout source repository")?.with?.token, token);
   assert.equal(step("Checkout source repository")?.with?.["persist-credentials"], false);
+  assert.equal(
+    step("Resolve task source API scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope managed'
+  );
+  assert.equal(
+    step("Resolve source audit scope")?.run,
+    '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
+  );
+  assert.match(step("Resolve source request")?.run ?? "", /aw-engine" repository-policy validate "\$repository" task/);
 });

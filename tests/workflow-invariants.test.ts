@@ -482,6 +482,7 @@ test("production workflows install a trusted engine before engine-dependent scri
     ["handle-release-dispatch.yml", "release", "Resolve release source API scope"],
     ["handle-release-dispatch.yml", "beta-release", "Resolve release source API scope"],
     ["cancel-pr-work.yml", "validate", "Resolve cancellation read scope"],
+    ["task-source-dispatch.yml", "dispatch", "Resolve task source read scope"],
     [
       "apply-repository-settings.yml",
       "verify-ai-gateway",
