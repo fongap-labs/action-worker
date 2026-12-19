@@ -270,16 +270,6 @@ pub struct MergeGroupSnapshot {
     pub head_sha: String,
 }
 
-pub const MERGE_GROUP_WORKFLOW_PATH: &str = ".github/workflows/notify-action-worker.yml";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MergeGroupRunIdentity {
-    pub target_branch: String,
-    pub pr_number: u64,
-    pub head_ref: String,
-    pub head_sha: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
