@@ -13,6 +13,7 @@ type Workflow = { jobs: Record<string, { steps: Step[] }> };
 
 const source = await readFile("templates/bridge/notify-action-worker.yml", "utf8");
 const workflow = parse(source) as Workflow;
+const bashAvailable = spawnSync("bash", ["-c", "exit 0"]).status === 0;
 const dispatched = Object.values(workflow.jobs)
   .flatMap((job) => job.steps)
   .filter((step) =>
@@ -98,44 +99,52 @@ test("all three thin bridge entries share bounded dispatch diagnostics", () => {
   }
 });
 
-test("the bridge preserves successful dispatches and fails closed on rate limits", () => {
-  for (const step of dispatched) {
-    const helper = helperFrom(step);
-    const success = execute(helper, { status: 204 });
-    assert.equal(success.status, 0, step.name ?? "dispatch entry");
-    const limited = execute(helper, {
+test(
+  "the bridge preserves successful dispatches and fails closed on rate limits",
+  { skip: bashAvailable ? false : "Bash is unavailable on this runner" },
+  () => {
+    for (const step of dispatched) {
+      const helper = helperFrom(step);
+      const success = execute(helper, { status: 204 });
+      assert.equal(success.status, 0, step.name ?? "dispatch entry");
+      const limited = execute(helper, {
+        status: 403,
+        message:
+          "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+        headers:
+          "HTTP/2 403\r\nx-ratelimit-remaining: 0\r\nretry-after: 60\r\nX-Unsafe: secret-metadata\r\n",
+      });
+      assert.equal(limited.status, 1, step.name ?? "dispatch entry");
+      assert.match(limited.stderr, /HTTP 403, reason=secondary-rate-limit/);
+      assert.match(limited.stderr, /x-ratelimit-remaining=0/);
+      assert.match(limited.stderr, /retry-after=60/);
+      assert.doesNotMatch(
+        limited.stderr + limited.stdout,
+        /secret-metadata|SENTINEL-SECRET-NEVER-PRINT/
+      );
+    }
+  }
+);
+
+test(
+  "the bridge categorizes authorization errors without logging API response bodies",
+  { skip: bashAvailable ? false : "Bash is unavailable on this runner" },
+  () => {
+    const helper = helperFrom(dispatched[0] ?? {});
+    const result = execute(helper, {
       status: 403,
-      message:
-        "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
-      headers:
-        "HTTP/2 403\r\nx-ratelimit-remaining: 0\r\nretry-after: 60\r\nX-Unsafe: secret-metadata\r\n",
+      message: "Resource not accessible by personal access token",
+      headers: "HTTP/2 403\r\nx-ratelimit-remaining: 49\r\n",
     });
-    assert.equal(limited.status, 1, step.name ?? "dispatch entry");
-    assert.match(limited.stderr, /HTTP 403, reason=secondary-rate-limit/);
-    assert.match(limited.stderr, /x-ratelimit-remaining=0/);
-    assert.match(limited.stderr, /retry-after=60/);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /reason=token-access-denied/);
+    assert.match(result.stderr, /x-ratelimit-remaining=49/);
     assert.doesNotMatch(
-      limited.stderr + limited.stdout,
-      /secret-metadata|SENTINEL-SECRET-NEVER-PRINT/
+      result.stderr + result.stdout,
+      /SENTINEL-SECRET-NEVER-PRINT|Resource not accessible by personal access token/
     );
   }
-});
-
-test("the bridge categorizes authorization errors without logging API response bodies", () => {
-  const helper = helperFrom(dispatched[0] ?? {});
-  const result = execute(helper, {
-    status: 403,
-    message: "Resource not accessible by personal access token",
-    headers: "HTTP/2 403\r\nx-ratelimit-remaining: 49\r\n",
-  });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /reason=token-access-denied/);
-  assert.match(result.stderr, /x-ratelimit-remaining=49/);
-  assert.doesNotMatch(
-    result.stderr + result.stdout,
-    /SENTINEL-SECRET-NEVER-PRINT|Resource not accessible by personal access token/
-  );
-});
+);
 
 test("merge group bridge dispatches the queue identity without checkout", async () => {
   const queue = workflow.jobs["merge-group"];
