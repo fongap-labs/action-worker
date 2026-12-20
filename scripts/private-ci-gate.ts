@@ -77,11 +77,14 @@ export function parseNativePrivateCiArgs(args: readonly string[]): NativePrivate
 
 export async function verifyPrivateCiSnapshot<T>(
   verify: () => Promise<T>
-): Promise<{ pending: true } | { result: T }> {
+): Promise<{ pending: true } | { superseded: true } | { result: T }> {
   try {
     return { result: await verify() };
   } catch (error) {
     if (error instanceof PrivateCiPendingError) return { pending: true };
+    // A completion event may carry an older immutable PR snapshot than the
+    // current PR event. It is superseded, not a failed source build.
+    if (error instanceof CliError && error.exitCode === 75) return { superseded: true };
     throw error;
   }
 }
@@ -108,6 +111,11 @@ async function main(): Promise<void> {
   if ("pending" in result) {
     await appendLines(process.env.GITHUB_OUTPUT, ["native_private_ci_pending=true"]);
     console.log(JSON.stringify({ pending: true }));
+    return;
+  }
+  if ("superseded" in result) {
+    await appendLines(process.env.GITHUB_OUTPUT, ["native_private_ci_superseded=true"]);
+    console.log(JSON.stringify({ superseded: true }));
     return;
   }
   const verified = result.result;

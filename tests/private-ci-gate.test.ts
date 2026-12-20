@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseNativePrivateCiArgs, verifyPrivateCiSnapshot } from "../scripts/private-ci-gate.ts";
 import { PrivateCiPendingError } from "../scripts/private-ci-wait.ts";
+import { CliError } from "../scripts/runtime-command.ts";
 
 const valid = [
   "fongap-labs/ai-gateway",
@@ -61,5 +62,14 @@ test("snapshot verification defers only pending evidence and never retries", asy
       throw failure;
     }),
     (caught: unknown) => caught === failure
+  );
+});
+
+test("snapshot verification ignores a superseded completion event", async () => {
+  assert.deepEqual(
+    await verifyPrivateCiSnapshot(async () => {
+      throw new CliError("Private CI verification snapshot is no longer current.", 75);
+    }),
+    { superseded: true },
   );
 });
