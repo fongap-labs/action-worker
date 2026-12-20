@@ -518,6 +518,7 @@ jobs:
     if: needs.prepare.outputs.should_run != 'false' && needs.prepare.outputs.native_private_pilot == 'true'
     outputs:
       private_ci_pending: ${{ steps.verify.outputs.native_private_ci_pending }}
+      private_ci_superseded: ${{ steps.verify.outputs.native_private_ci_superseded }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
@@ -1002,6 +1003,7 @@ jobs:
           NATIVE_PRIVATE_PILOT: ${{ needs.prepare.outputs.native_private_pilot }}
           NATIVE_PRIVATE_RESULT: ${{ needs['native-private-pilot'].result }}
           NATIVE_PRIVATE_PENDING: ${{ needs['native-private-pilot'].outputs.private_ci_pending || '' }}
+          NATIVE_PRIVATE_SUPERSEDED: ${{ needs['native-private-pilot'].outputs.private_ci_superseded || '' }}
           NATIVE_PRIVATE_REF: ${{ needs.prepare.outputs.native_private_ref }}
           NATIVE_PRIVATE_REF_RESULT: ${{ needs['native-private-ref'].result }}
           HISTORICAL: ${{ needs.prepare.outputs.historical }}
@@ -1013,6 +1015,11 @@ jobs:
           # A cancelled run carries no verdict: a newer dispatch of the same head cancelled it, or
           # the pull request closed. Writing failure here would replace the pending status of the
           # newer run, and PR Governance would fail on a run that was superseded.
+          if [[ "$NATIVE_PRIVATE_PILOT" == "true" && "$NATIVE_PRIVATE_SUPERSEDED" == "true" ]]; then
+            echo "Private CI completion event is superseded by a newer PR snapshot; leaving the current verdict to that run."
+            exit 0
+          fi
+
           if [[ "$NATIVE_PRIVATE_PILOT" != "true" && "$NATIVE_PRIVATE_REF" != "true" ]] && [[ "$LINUX_RESULT" == "cancelled" || "$SECURITY_RESULT" == "cancelled" || "$WINDOWS_RESULT" == "cancelled" ]]; then
             echo "Central CI was cancelled for $REPOSITORY@$HEAD_SHA; CI Evidence is left to the run that replaces it."
             exit 0
