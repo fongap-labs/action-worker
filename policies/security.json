@@ -563,6 +563,149 @@
       "context_sha256": [
         "75d4c04ed650b447f56b4c4dd22564622dacc53ec62f63f6ad3fd252fda65947"
       ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "1a967738a234a3bd90e8fa8b925e20a994326e1eb8b74913026a9449a933e6db",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "ff5e48d4205e8f5a2e38fb2be76a9a8b327b7983c50f47c4398e10202df9b7ff"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "46561f1d4e29afed8db6b8bcde7be110d56d6598ae78cc0cf10b2db8360d9c5e",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "77f5dd494431738d8d750b124a3212d2bb6e3c6f686a5aca3ef7a5a74195c392",
+        "aee208d85aca44a973124c8b4f44bf8f16e9a4e2426526b1acfc2ed7754508db"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "9f8994b0dae525935f62749023202b79e7937d010bb884cf97172148ef372712",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "898fa8ae9eecc4bcb1d92a5cb1f3d0d0b23dbab75beb7aa73dc74b5ae202bf33"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "5fd873e09786a1eaabaa44261e9e30609d88745da040ebb702c1a5069ab345ca",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "f53920b67271df4407f2e99926ef6d407644e669be64209c87c51e9ff9410d16"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "81f7936c6d05cadd4a185bb9a8a64abe9a72c937ad979ea5afe672de59123fcc",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "65f74340a73746748031a0dd1d5ec6bb49b21aa1980d2138c3d6a0891f0a4e7d"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "f27b3724964ff524e837374847d2856f7d10a884516fc34200d0a2332a739789",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "7b02f2f86ea2c92b74c1e13a55f9663dd33aba2e0f88778e078dc2a3e3e093fe"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "f6704d3a1022f69ad6b7e604a927d00ce2f9dae515bfad5a7df9a2e3e4bd2448",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "77e38927547a3ad97bdc8981d4088aa7468917320336b8e747585617eb1fa15f"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "cf07f9f0b1c635bdc20a5c81e0808986e14eede4329d2994ccab417f59550638",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "cf9270fca7d998ad45030f77066d630fbf131d3cc521b35687f15c05087d19fd"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "e43567beb7f3f9b9b89c6a40e21790170cf0fc98efcad25e6b074c60b73240eb",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "7b2916e4cf6f3db7dbb94646275ecf61eabbb80eb40830349437ee93a727d102"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "56440369c73cc7378adcfff3da6338e2e7c937ed62fd60dbcb92bcda0699b8f6",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "aa7f2655758cbf5874f94cd27341f64480b7583364a3f7413bf85e1b36669112"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "4e7c647350cf4cffec72191e4aa4d51bbe2bb2e8ae79fe9e1135857909067cc7",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "23979116d1b6d13577019c00910679f5134e9fbbb83391038aba963b4bbb39a2"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "eb5bcb191c7f2096b6967b01a8eebe70ddd61d9290b9a50413276c043612d45a",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "5ec1267703d3db6ed67719aaff48a5a07f30b788dc1e47e850beee828e030d8a"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "14f024dd8fe2490109f812522daebf61a2f5f8cff80513813db246d6455fcf3f",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "df14508b0cd997f7795efed89e81856cd1ee86945136a20d227e7ef85ba4a3c3"
+      ]
+    },
+    {
+      "rule": "privacy-windows-home-path",
+      "source": "Delta custom primary runtime payload at source 96e33bf (Node.js 24.22.3, CPython 3.12.14, pnpm 11.28.5, locked Windows x64 wheels)",
+      "distribution_sha256": "2b3f001d2591893b2ccf7980ade3a400f93f972e9d0337cc1227bb89546fb74a",
+      "content_sha256": "370cdee825881d1f0c3e87a85df5589ee51f1a7eec3bca3c252255b6521224dc",
+      "reason": "The diagnostic findings are exact file and context fingerprints from the Delta custom release. The bundled primary-runtime inputs are locked in scripts/primary-runtime/lock.json at source SHA 96e33bf; this payload SHA identifies the exact Node, CPython, pnpm, and Windows wheel input set. Review before merge; no secret-pattern findings are included.",
+      "context_sha256": [
+        "16f7db96300e6f516c7e9cf7d406f7fbf4d97bd0240a3f88aedd7f436877aadc",
+        "1d848e23fcf24a3bc02d2f18b5b7809c5c2d99a5d02fb30a5bf2b2293721a924",
+        "c54bc02e66e588397c4cc9a602a010ad478a5b040a9660ccb5b67cac833e8676"
+      ]
     }
   ]
 }
