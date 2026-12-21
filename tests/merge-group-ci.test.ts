@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { hasVerifiedCiEvidence } from "../scripts/ci-evidence.ts";
 import { mergeGroupCiScopeDescription } from "../scripts/ci-scope-receipt.ts";
 import { CliError } from "../scripts/runtime-command.ts";
@@ -176,4 +180,66 @@ test("central CI validates a merge group without release, deploy or PR evidence 
   assert.match(failure, /"\$QUEUE_VERIFIED" == "true" .*exit 0/);
   assert.match(failure, /MERGE_GROUP_REF=.*client_payload\.head_ref.*GITHUB_EVENT_PATH/);
   assert.match(failure, /gate=merge_validation/);
+});
+
+test("merge-group routing survives a dropped masked queue output", () => {
+  const parsed = parse(readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8")) as {
+    jobs: Record<
+      string,
+      {
+        outputs?: Record<string, unknown>;
+        steps?: Array<{
+          id?: string;
+          name?: string;
+          if?: string;
+          env?: Record<string, unknown>;
+          run?: string;
+        }>;
+      }
+    >;
+  };
+  const prepare = parsed.jobs.prepare;
+  const finalize = parsed.jobs.finalize;
+  const prepareFailure = parsed.jobs["prepare-failure"];
+  assert.ok(prepare && finalize && prepareFailure);
+
+  // Simulate Actions omitting an output because its value contains a masked SHA.
+  const availableOutputs = { ...prepare.outputs, merge_group_ref: undefined };
+  assert.equal(availableOutputs.merge_group_ref, undefined);
+  assert.equal(prepare.outputs?.merge_group_ref, undefined);
+
+  const publish = finalize.steps?.find((step) => step.id === "ci_publish");
+  assert.ok(publish);
+  assert.equal(publish.env?.CI_ACTION, "${{ github.event.action }}");
+  assert.match(publish.run ?? "", /CI_ACTION.*run-central-ci-merge-group/);
+  assert.match(publish.run ?? "", /client_payload\.head_ref.*GITHUB_EVENT_PATH/);
+  assert.doesNotMatch(JSON.stringify(finalize), /needs\.prepare\.outputs\.merge_group_ref/);
+
+  const failure = prepareFailure.steps?.find((step) => step.id === "prepare_publish");
+  assert.ok(failure);
+  assert.equal(failure.env?.CI_ACTION, "${{ github.event.action }}");
+  assert.equal(failure.env?.QUEUE_VERIFIED, "${{ needs.prepare.outputs.queue_verified }}");
+  assert.match(failure.run ?? "", /client_payload\.head_ref.*GITHUB_EVENT_PATH/);
+
+  const eventPath = join(mkdtempSync(join(tmpdir(), "merge-group-routing-")), "event.json");
+  try {
+    const expectedRef = `refs/heads/gh-readonly-queue/${stableBranch}/pr-638-${prHeadSha}`;
+    writeFileSync(eventPath, JSON.stringify({ client_payload: { head_ref: expectedRef } }));
+    for (const step of [publish, failure]) {
+      const readRef = step.run?.split("\n").find((line) =>
+        line.includes('MERGE_GROUP_REF="$(jq -er')
+      );
+      assert.ok(readRef);
+      const outputVariable = readRef.split("=", 1)[0]?.trim();
+      assert.ok(outputVariable);
+      const result = spawnSync("bash", ["-c", `${readRef}\nprintf '%s' "$${outputVariable}"`], {
+        encoding: "utf8",
+        env: { ...process.env, GITHUB_EVENT_PATH: eventPath },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, expectedRef);
+    }
+  } finally {
+    rmSync(join(eventPath, ".."), { recursive: true, force: true });
+  }
 });
