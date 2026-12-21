@@ -57,7 +57,7 @@ jobs:
       historical: ${{ steps.ref_facts.outputs.historical || 'false' }}
       native_private_pilot: ${{ steps.native_pilot.outputs.enabled || 'false' }}
       native_private_ref: ${{ steps.native_ref.outputs.enabled || 'false' }}
-      merge_group_ref: ${{ steps.queue_facts.outputs.merge_group_ref || '' }}
+      queue_verified: ${{ steps.queue_facts.outcome == 'success' }}
       source: ${{ steps.request_metadata.outputs.source || 'event' }}
       request_id: ${{ steps.request_metadata.outputs.request_id || github.run_id }}
 
@@ -1061,7 +1061,7 @@ jobs:
           permission-pull-requests: read
 
       - name: Mint queued commit verdict read token
-        if: needs.prepare.outputs.merge_group_ref != ''
+        if: github.event.action == 'run-central-ci-merge-group'
         id: queue_read_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -1076,7 +1076,7 @@ jobs:
       - name: Classify failed CI evidence
         if: >-
           always() && needs.prepare.outputs.branch_role != 'unmanaged' &&
-          needs.prepare.outputs.merge_group_ref == '' &&
+          github.event.action != 'run-central-ci-merge-group' &&
           (needs.linux.result == 'failure' || needs.security.result == 'failure' ||
           needs.windows.result == 'failure')
         continue-on-error: true
@@ -1104,7 +1104,7 @@ jobs:
           MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
           AW_CI_SCOPE_BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.base_sha] || needs.prepare.outputs.base_sha }}
           AW_CI_SCOPE_MERGE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.merge_sha] || needs.prepare.outputs.merge_sha }}
-          AW_CI_SCOPE_MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
+          CI_ACTION: ${{ github.event.action }}
           QUEUE_READ_TOKEN: ${{ steps.queue_read_app.outputs.token }}
           LINUX_RESULT: ${{ needs.linux.result }}
           SECURITY_RESULT: ${{ needs.security.result }}
@@ -1146,7 +1146,11 @@ jobs:
           # A rebuilt queue entry never lands, so its discarded commit still gets no verdict.
           # The queue gate is published only while the queue still holds the commit.
           queue_gate=false
-          if [[ -n "$AW_CI_SCOPE_MERGE_GROUP_REF" ]]; then
+          # GitHub may redact job outputs containing a masked SHA. Read the same
+          # event validated by queue_facts and recheck the live ref below.
+          if [[ "$CI_ACTION" == "run-central-ci-merge-group" ]]; then
+            AW_CI_SCOPE_MERGE_GROUP_REF="$(jq -er '.client_payload.head_ref | strings | select(length > 0)' "$GITHUB_EVENT_PATH")"
+            export AW_CI_SCOPE_MERGE_GROUP_REF
             queue_path="${AW_CI_SCOPE_MERGE_GROUP_REF#refs/heads/gh-readonly-queue/}"
             queue_branch="${queue_path%%/*}"
             queue_id="${queue_path#*/}"
@@ -1282,7 +1286,7 @@ jobs:
           echo "Central CI audit repository=$REPOSITORY pr=$PR_NUMBER base_sha=$AW_CI_SCOPE_BASE_SHA head_sha=$HEAD_SHA action_worker_sha=$ACTION_WORKER_SHA source=$CENTRAL_SOURCE request_id=$CENTRAL_REQUEST_ID run_id=$GITHUB_RUN_ID result=$state"
 
       - name: Dispatch asynchronous CI follow-ups
-        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && github.event.action != 'run-central-ci-merge-group' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
         uses: ./.github/actions/mint-app-token
         id: followup_dispatch_app
         with:
@@ -1293,7 +1297,7 @@ jobs:
           permission-contents: write
 
       - name: Send CI follow-up event
-        if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && github.event.action != 'run-central-ci-merge-group' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
@@ -1462,7 +1466,8 @@ jobs:
           TARGET_BRANCH_ROLE: ${{ needs.prepare.outputs.branch_role }}
           DEFAULT_BRANCH: ${{ needs.prepare.outputs.default_branch }}
           MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
-          MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
+          CI_ACTION: ${{ github.event.action }}
+          QUEUE_VERIFIED: ${{ needs.prepare.outputs.queue_verified }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
@@ -1473,7 +1478,9 @@ jobs:
           # A failed PREPARE has no Linux/Windows verdict. Only the immutable
           # source revision that remains current may receive its signed red gate.
           gate=""
-          if [[ -n "$MERGE_GROUP_REF" ]]; then
+          if [[ "$CI_ACTION" == "run-central-ci-merge-group" ]]; then
+            [[ "$QUEUE_VERIFIED" == "true" ]] || exit 0
+            MERGE_GROUP_REF="$(jq -er '.client_payload.head_ref | strings | select(length > 0)' "$GITHUB_EVENT_PATH")"
             queue_path="${MERGE_GROUP_REF#refs/heads/gh-readonly-queue/}"
             queue_branch="${queue_path%%/*}"
             queue_id="${queue_path#*/}"
