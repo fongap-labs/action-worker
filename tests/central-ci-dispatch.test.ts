@@ -20,7 +20,7 @@ test("PR preflight refreshes a stable head missing the current base even when Gi
 test("Central CI never cancels an active test for the same head SHA", () => {
   assert.match(
     workflow,
-    /group: central-ci-\$\{\{ github\.event\.client_payload\.repository \}\}-\$\{\{ github\.event\.client_payload\.head_sha \}\}/
+    /group: central-ci-\$\{\{ github\.event\.client_payload\.repository \}\}-\$\{\{ github\.event\.client_payload\.base_sha \|\| github\.event\.client_payload\.merge_group_base_sha \|\| github\.event\.client_payload\.head_sha \}\}-\$\{\{ github\.event\.client_payload\.head_sha \}\}/
   );
   assert.match(workflow, /cancel-in-progress: false/);
   assert.doesNotMatch(workflow, /cancel-in-progress: true/);
@@ -57,7 +57,7 @@ test("central CI classifies failed logs before publishing a signed retry marker"
 test("Central CI skips expensive jobs when current evidence can be reused", () => {
   assert.match(
     workflow,
-    /should_run: \$\{\{ steps\.ref_facts\.outputs\.should_run \|\| steps\.queue_facts\.outputs\.should_run \|\| 'true' \}\}/
+    /should_run: \$\{\{ steps\.central_dedupe\.outputs\.should_run == 'false'/
   );
   assert.match(
     workflow,
@@ -296,7 +296,7 @@ test("branch CI transfers intake's short lease to the active Central CI run", ()
   assert.match(prepareSection, /Attach branch CI lease to active Central CI run/);
   assert.match(
     prepareSection,
-    /if: github\.event\.action == 'run-central-ci-ref' && steps\.ref_facts\.outputs\.should_run == 'true'/
+    /if: steps\.central_dedupe\.outputs\.should_run == 'true' && \(github\.event\.action == 'run-central-ci-ref' \|\| \(github\.event\.action == 'run-central-ci' && github\.event\.client_payload\.pr_number == 0\)\) && steps\.ref_facts\.outputs\.should_run == 'true'/
   );
   assert.match(
     prepareSection,

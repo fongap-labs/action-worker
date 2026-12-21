@@ -181,6 +181,10 @@
     {
       "path": ".github/workflows/private-ref-ci.yml",
       "sha256": "db585983c18eae89b3185294d250583b0c4aa12479b59cc4cca30850883ed2b7"
+    },
+    {
+      "path": ".github/workflows/notify-action-worker.yml",
+      "sha256": "6c5f6aa0671e33553df23fae15a07d9261cd19b4b8003af3475aa1fa2ba4f47c"
     }
   ],
   "privacy_patterns": [

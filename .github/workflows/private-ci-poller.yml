@@ -1,0 +1,102 @@
+name: 自动 · 私有 CI 轮询补偿
+
+on:
+  schedule:
+    - cron: "7/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Registered private repository owner/name"
+        required: false
+        type: string
+      pr_number:
+        description: "Open PR number; leave empty to inspect the default branch"
+        required: false
+        type: string
+      base_sha:
+        description: "Expected complete base SHA"
+        required: false
+        type: string
+      head_sha:
+        description: "Expected complete head SHA"
+        required: false
+        type: string
+      target_branch:
+        description: "Expected target branch"
+        required: false
+        type: string
+      force:
+        description: "Revalidate a completed task for the selected identity"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  statuses: read
+
+jobs:
+  poll:
+    name: Poll registered private CI
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Action Worker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Mint registered private repository token
+        id: target_read
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: delta-suite,app-source,internal-vault
+          permission-actions: read
+          permission-checks: read
+          permission-contents: read
+          permission-pull-requests: read
+          permission-statuses: write
+
+      - name: Mint central dispatch token
+        id: central_dispatch
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Reconcile private CI evidence
+        env:
+          AW_CONTROL_REPOSITORY: ${{ github.repository }}
+          AW_CONTROL_TOKEN: ${{ github.token }}
+          AW_DISPATCH_API_TOKEN: ${{ steps.central_dispatch.outputs.token }}
+          AW_POLLER_TARGET_READ_TOKEN: ${{ steps.target_read.outputs.token }}
+          AW_POLLER_STATUS_TOKEN: ${{ steps.target_read.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_POLLER_REPOSITORY: ${{ inputs.repository || '' }}
+          AW_POLLER_PR_NUMBER: ${{ inputs.pr_number || '' }}
+          AW_POLLER_BASE_SHA: ${{ inputs.base_sha || '' }}
+          AW_POLLER_HEAD_SHA: ${{ inputs.head_sha || '' }}
+          AW_POLLER_TARGET_BRANCH: ${{ inputs.target_branch || '' }}
+          AW_POLLER_FORCE: ${{ inputs.force || 'false' }}
+          AW_POLLER_MAX_TASKS: "4"
+        run: node scripts/private-ci-poller.ts
