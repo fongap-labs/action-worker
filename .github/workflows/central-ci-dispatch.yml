@@ -39,11 +39,11 @@ jobs:
       default_branch: ${{ steps.branch_policy.outputs.DEFAULT_BRANCH }}
       managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
       pr_title: ${{ steps.facts.outputs.title }}
-      base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
-      diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
-      head_sha: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
-      merge_sha: ${{ steps.merge_ref.outputs.merge_sha || '' }}
-      control_ref: ${{ steps.merge_ref.outputs.control_ref || steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
+      base_sha: ${{ steps.revisions.outputs.base_sha }}
+      diff_base_sha: ${{ steps.revisions.outputs.diff_base_sha }}
+      head_sha: ${{ steps.revisions.outputs.head_sha }}
+      merge_sha: ${{ steps.revisions.outputs.merge_sha }}
+      control_ref: ${{ steps.revisions.outputs.control_ref }}
       candidate_control: ${{ steps.ci_control.outputs.candidate_control || 'false' }}
       is_private: ${{ steps.visibility.outputs.is_private }}
       has_windows: ${{ steps.capabilities.outputs.has_windows }}
@@ -77,15 +77,10 @@ jobs:
               public_repository="$target_repository"
             fi
           fi
-          # Valid commit SHAs remain available for downstream integrity checks.
+          # Job outputs use field names for matching revisions, so even valid SHAs stay masked.
           jq -r '
             (.client_payload // {}) |
-            [
-              .repository, .base_sha, .merge_sha,
-              (if (.head_sha | type) != "string" then .head_sha
-               elif (.head_sha | test("^[0-9a-f]{40}$")) then null
-               else .head_sha end)
-            ] |
+            [.repository, .head_sha, .base_sha, .merge_sha, .merge_group_base_sha] |
             .[]? | select(type == "string" and length > 0)
           ' "$GITHUB_EVENT_PATH" | while IFS= read -r identity; do
             if [[ -n "$public_repository" && "$identity" == "$public_repository" ]]; then
@@ -172,21 +167,6 @@ jobs:
           permission-pull-requests: read
           permission-checks: read
 
-      - name: Deduplicate central CI task
-        id: central_dedupe
-        env:
-          GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
-          REPOSITORY: ${{ github.event.client_payload.repository }}
-          BASE_SHA: ${{ github.event.client_payload.base_sha || github.event.client_payload.merge_group_base_sha || github.event.client_payload.head_sha }}
-          HEAD_SHA: ${{ github.event.client_payload.head_sha }}
-          TARGET_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
-          REQUEST_ID: ${{ steps.request_metadata.outputs.request_id }}
-          FORCE: ${{ github.event.client_payload.force == true && 'true' || 'false' }}
-          AW_CONTROL_REPOSITORY: ${{ github.repository }}
-          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
-        if: github.event.action == 'run-central-ci' || github.event.action == 'run-central-ci-ref' || github.event.action == 'run-central-ci-merge-group'
-        run: node scripts/central-ci-dedupe.ts
-
       # A merge group is a GitHub-built combined commit, not a PR snapshot. Its facts are re-read
       # live; a rebuilt or removed queue entry is never tested and never receives a verdict.
       - name: Resolve the queued combined commit for CI
@@ -216,8 +196,25 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-ci-ref "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$REQUESTED_BRANCH"
 
+      # Branch policy may reject an unmanaged push or a queue shadow ref before
+      # it has a gate context. Only runnable refs require status deduplication.
+      - name: Deduplicate central CI task
+        id: central_dedupe
+        env:
+          GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+          REPOSITORY: ${{ github.event.client_payload.repository }}
+          BASE_SHA: ${{ github.event.client_payload.base_sha || github.event.client_payload.merge_group_base_sha || github.event.client_payload.head_sha }}
+          HEAD_SHA: ${{ github.event.client_payload.head_sha }}
+          TARGET_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
+          REQUEST_ID: ${{ steps.request_metadata.outputs.request_id }}
+          FORCE: ${{ github.event.client_payload.force == true && 'true' || 'false' }}
+          AW_CONTROL_REPOSITORY: ${{ github.repository }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+        if: steps.ref_facts.outputs.should_run != 'false' && (github.event.action == 'run-central-ci' || github.event.action == 'run-central-ci-ref' || github.event.action == 'run-central-ci-merge-group')
+        run: node scripts/central-ci-dedupe.ts
+
       - name: Validate requested branch base revision
-        if: (github.event.action == 'run-central-ci-ref' || (github.event.action == 'run-central-ci' && github.event.client_payload.pr_number == 0)) && github.event.client_payload.base_sha != ''
+        if: steps.ref_facts.outputs.should_run != 'false' && (github.event.action == 'run-central-ci-ref' || (github.event.action == 'run-central-ci' && github.event.client_payload.pr_number == 0)) && github.event.client_payload.base_sha != ''
         env:
           REQUESTED_BASE_SHA: ${{ github.event.client_payload.base_sha }}
           RESOLVED_BASE_SHA: ${{ steps.ref_facts.outputs.base_sha }}
@@ -446,6 +443,34 @@ jobs:
             exit 75
           fi
 
+      # Compare only against trusted, resolved revisions. Never write a masked SHA
+      # across jobs. A different reviewed diff base must keep its own identity.
+      - name: Bind verified revisions to the original event
+        id: revisions
+        if: always()
+        shell: bash
+        env:
+          base_sha: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+          diff_base_sha: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+          head_sha: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
+          merge_sha: ${{ steps.merge_ref.outputs.merge_sha || '' }}
+          control_ref: ${{ steps.merge_ref.outputs.control_ref || steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
+        run: |
+          set -Eeuo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from "node:fs";
+          const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).client_payload ?? {};
+          const fields = ["head_sha", "base_sha", "merge_sha", "merge_group_base_sha"];
+          for (const name of ["base_sha", "diff_base_sha", "head_sha", "merge_sha", "control_ref"]) {
+            const sha = process.env[name];
+            if (!sha) continue;
+            if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("Invalid resolved revision");
+            const key = fields.find(field => event[field] === sha);
+            if (name === "head_sha" && event.head_sha !== sha) throw new Error("Head revision mismatch");
+            appendFileSync(process.env.GITHUB_OUTPUT, name + "=" + (key ?? sha) + "\n");
+          }
+          NODE
+
       - name: Resolve CI capabilities
         id: capabilities
         env:
@@ -592,17 +617,22 @@ jobs:
 
     steps:
       - name: Mask target repository and commit identities
+        id: identities
         shell: bash
         run: |
           set -Eeuo pipefail
           # Never put unmasked client_payload values into a workflow expression or step env.
           jq -r '
             (.client_payload // {}) |
-            [.repository, .head_sha, .base_sha, .merge_sha] |
+            [.repository, .head_sha, .base_sha, .merge_sha, .merge_group_base_sha] |
             .[]? | select(type == "string" and length > 0)
           ' "$GITHUB_EVENT_PATH" | while IFS= read -r identity; do
             printf '::add-mask::%s\n' "$identity"
           done
+          # Only same-job steps can read these masked, strictly validated event values.
+          jq -r '.client_payload | {head_sha, base_sha, merge_sha, merge_group_base_sha}
+            | to_entries[] | select(.value | strings | length == 40 and test("^[0-9a-f]{40}$"))
+            | "\(.key)=\(.value)"' "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Checkout trusted controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -639,9 +669,9 @@ jobs:
           AW_NATIVE_PRIVATE_CI_READ_TOKEN: ${{ steps.source_read_app.outputs.token }}
           REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
-          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
-          MERGE_SHA: ${{ needs.prepare.outputs.merge_sha }}
+          BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.base_sha] || needs.prepare.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
+          MERGE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.merge_sha] || needs.prepare.outputs.merge_sha }}
           LINUX_SHARDS: ${{ needs.prepare.outputs.linux_shards }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
@@ -663,17 +693,22 @@ jobs:
 
     steps:
       - name: Mask target repository and commit identities
+        id: identities
         shell: bash
         run: |
           set -Eeuo pipefail
           # Never put unmasked client_payload values into a workflow expression or step env.
           jq -r '
             (.client_payload // {}) |
-            [.repository, .head_sha, .base_sha, .merge_sha] |
+            [.repository, .head_sha, .base_sha, .merge_sha, .merge_group_base_sha] |
             .[]? | select(type == "string" and length > 0)
           ' "$GITHUB_EVENT_PATH" | while IFS= read -r identity; do
             printf '::add-mask::%s\n' "$identity"
           done
+          # Only same-job steps can read these masked, strictly validated event values.
+          jq -r '.client_payload | {head_sha, base_sha, merge_sha, merge_group_base_sha}
+            | to_entries[] | select(.value | strings | length == 40 and test("^[0-9a-f]{40}$"))
+            | "\(.key)=\(.value)"' "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Checkout trusted controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -706,8 +741,8 @@ jobs:
           AW_NATIVE_PRIVATE_CI_READ_TOKEN: ${{ steps.source_read_app.outputs.token }}
           AW_NATIVE_PRIVATE_CI_WAIT_SECONDS: "2400"
           REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.base_sha] || needs.prepare.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           LINUX_SHARDS: ${{ needs.prepare.outputs.linux_shards }}
           HAS_WINDOWS: ${{ needs.prepare.outputs.has_windows }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
@@ -758,17 +793,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Mask target repository and commit identities
+        id: identities
         shell: bash
         run: |
           set -Eeuo pipefail
           # Never put unmasked client_payload values into a workflow expression or step env.
           jq -r '
             (.client_payload // {}) |
-            [.repository, .head_sha, .base_sha, .merge_sha] |
+            [.repository, .head_sha, .base_sha, .merge_sha, .merge_group_base_sha] |
             .[]? | select(type == "string" and length > 0)
           ' "$GITHUB_EVENT_PATH" | while IFS= read -r identity; do
             printf '::add-mask::%s\n' "$identity"
           done
+          # Only same-job steps can read these masked, strictly validated event values.
+          jq -r '.client_payload | {head_sha, base_sha, merge_sha, merge_group_base_sha}
+            | to_entries[] | select(.value | strings | length == 40 and test("^[0-9a-f]{40}$"))
+            | "\(.key)=\(.value)"' "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Checkout control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -829,7 +869,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          ref: ${{ needs.prepare.outputs.head_sha }}
+          ref: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           token: ${{ steps.security_read_app.outputs.token }}
           path: target
           fetch-depth: 0
@@ -840,7 +880,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          ref: ${{ needs.prepare.outputs.head_sha }}
+          ref: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           token: ${{ github.token }}
           path: target
           fetch-depth: 0
@@ -850,9 +890,9 @@ jobs:
         shell: bash
         working-directory: target
         env:
-          CONTROL_SHA: ${{ needs.prepare.outputs.control_ref }}
-          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          CONTROL_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.control_ref] || needs.prepare.outputs.control_ref }}
+          BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.base_sha] || needs.prepare.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
         run: |
           set -Eeuo pipefail
@@ -869,16 +909,16 @@ jobs:
       - name: Fast source syntax screen
         env:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
-          BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.diff_base_sha] || needs.prepare.outputs.diff_base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
         run: node scripts/fast-screen-target.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA" "$TARGET_PRIVATE"
 
       - name: Scan the change for secrets
         env:
           AW_GITLEAKS_MODE: enforce
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
-          SCAN_BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
-          SCAN_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          SCAN_BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.diff_base_sha] || needs.prepare.outputs.diff_base_sha }}
+          SCAN_HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
         shell: bash
         run: |
@@ -892,15 +932,15 @@ jobs:
       - name: Validate security gate
         env:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
-          BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.diff_base_sha] || needs.prepare.outputs.diff_base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies/security.json"
 
       - name: Check dependency lockfile integrity
         env:
-          BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.diff_base_sha] || needs.prepare.outputs.diff_base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" dependency-lock-integrity "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA"
 
@@ -952,17 +992,22 @@ jobs:
 
     steps:
       - name: Mask target repository and commit identities
+        id: identities
         shell: bash
         run: |
           set -Eeuo pipefail
           # Never put unmasked client_payload values into a workflow expression or step env.
           jq -r '
             (.client_payload // {}) |
-            [.repository, .head_sha, .base_sha, .merge_sha] |
+            [.repository, .head_sha, .base_sha, .merge_sha, .merge_group_base_sha] |
             .[]? | select(type == "string" and length > 0)
           ' "$GITHUB_EVENT_PATH" | while IFS= read -r identity; do
             printf '::add-mask::%s\n' "$identity"
           done
+          # Only same-job steps can read these masked, strictly validated event values.
+          jq -r '.client_payload | {head_sha, base_sha, merge_sha, merge_group_base_sha}
+            | to_entries[] | select(.value | strings | length == 40 and test("^[0-9a-f]{40}$"))
+            | "\(.key)=\(.value)"' "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Checkout control plane
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1038,7 +1083,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CI_FAILURE_TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          CI_FAILURE_SOURCE_SHA: ${{ needs.prepare.outputs.head_sha }}
+          CI_FAILURE_SOURCE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           CI_FAILURE_WORKFLOW_PATH: .github/workflows/central-ci-dispatch.yml
           CI_FAILURE_REPAIR_OPERATION: central_ci_retry
         run: |
@@ -1051,14 +1096,14 @@ jobs:
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           GH_TOKEN: ${{ steps.verdict_read_app.outputs.token }}
           PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           AW_CI_SCOPE_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           AW_CI_SCOPE_BRANCH: ${{ needs.prepare.outputs.target_branch }}
           MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
-          AW_CI_SCOPE_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
-          AW_CI_SCOPE_MERGE_SHA: ${{ needs.prepare.outputs.merge_sha }}
+          AW_CI_SCOPE_BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.base_sha] || needs.prepare.outputs.base_sha }}
+          AW_CI_SCOPE_MERGE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.merge_sha] || needs.prepare.outputs.merge_sha }}
           AW_CI_SCOPE_MERGE_GROUP_REF: ${{ needs.prepare.outputs.merge_group_ref }}
           QUEUE_READ_TOKEN: ${{ steps.queue_read_app.outputs.token }}
           LINUX_RESULT: ${{ needs.linux.result }}
@@ -1252,7 +1297,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          TARGET_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          TARGET_HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           TARGET_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
         shell: bash
@@ -1298,7 +1343,7 @@ jobs:
           GH_TOKEN: ${{ steps.failed_pr_dispatch_app.outputs.token }}
           PR_READ_TOKEN: ${{ steps.failed_pr_read_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}
-          TARGET_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          TARGET_HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           TARGET_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
           MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}

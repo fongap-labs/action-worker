@@ -80,16 +80,21 @@ jobs:
 
     steps:
       - name: Mask target repository and commit identities
+        id: identities
         shell: bash
         run: |
           set -Eeuo pipefail
           jq -r '
             (.client_payload // {}) |
-            [.repository, .head_sha, .base_sha, .merge_sha] |
+            [.repository, .head_sha, .base_sha, .merge_sha, .merge_group_base_sha] |
             .[]? | select(type == "string" and length > 0)
           ' "$GITHUB_EVENT_PATH" | while IFS= read -r identity; do
             printf '::add-mask::%s\n' "$identity"
           done
+          # Only same-job steps can read these masked, strictly validated event values.
+          jq -r '.client_payload | {head_sha, base_sha, merge_sha, merge_group_base_sha}
+            | to_entries[] | select(.value | strings | length == 40 and test("^[0-9a-f]{40}$"))
+            | "\(.key)=\(.value)"' "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
 
       # A pull request is tested as it would merge into the default branch, so the central test pack
       # from the control ref never runs against code that the default branch has already moved past.
@@ -122,7 +127,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.pr_number != '0' && inputs.merge_sha || inputs.head_sha }}
+          ref: ${{ inputs.pr_number != '0' && (steps.identities.outputs[inputs.merge_sha] || inputs.merge_sha) || (steps.identities.outputs[inputs.head_sha] || inputs.head_sha) }}
           token: ${{ steps.private_read.outputs.token }}
           path: target
           fetch-depth: 0
@@ -133,7 +138,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.pr_number != '0' && inputs.merge_sha || inputs.head_sha }}
+          ref: ${{ inputs.pr_number != '0' && (steps.identities.outputs[inputs.merge_sha] || inputs.merge_sha) || (steps.identities.outputs[inputs.head_sha] || inputs.head_sha) }}
           token: ${{ github.token }}
           path: target
           fetch-depth: 0
@@ -143,9 +148,9 @@ jobs:
         shell: bash
         working-directory: target
         env:
-          CONTROL_SHA: ${{ inputs.control_ref }}
-          BASE_SHA: ${{ inputs.base_sha }}
-          HEAD_SHA: ${{ inputs.head_sha }}
+          CONTROL_SHA: ${{ steps.identities.outputs[inputs.control_ref] || inputs.control_ref }}
+          BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -Eeuo pipefail
@@ -207,9 +212,9 @@ jobs:
       - name: Verify pinned CI checkout
         env:
           PINNED_PR_NUMBER: ${{ inputs.pr_number }}
-          PINNED_BASE_SHA: ${{ inputs.base_sha }}
-          PINNED_HEAD_SHA: ${{ inputs.head_sha }}
-          PINNED_MERGE_SHA: ${{ inputs.merge_sha }}
+          PINNED_BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}
+          PINNED_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
+          PINNED_MERGE_SHA: ${{ steps.identities.outputs[inputs.merge_sha] || inputs.merge_sha }}
         run: node aw/scripts/verify-ci-checkout.ts "$GITHUB_WORKSPACE/target" "$PINNED_PR_NUMBER" "$PINNED_BASE_SHA" "$PINNED_HEAD_SHA" "$PINNED_MERGE_SHA"
 
       - name: Pin central test pack
@@ -314,8 +319,8 @@ jobs:
       - name: Run trusted Linux CI
         env:
           CENTRAL_CI_AW_ROOT: ${{ github.workspace }}/aw
-          CENTRAL_CI_BASE_SHA: ${{ inputs.base_sha }}
-          CENTRAL_CI_HEAD_SHA: ${{ inputs.head_sha }}
+          CENTRAL_CI_BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}
+          CENTRAL_CI_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           CENTRAL_CI_SHARD: ${{ inputs.shard }}
           CENTRAL_CI_TARGET_BRANCH: ${{ inputs.target_branch }}
@@ -468,7 +473,7 @@ jobs:
         shell: bash
         env:
           TARGET_REPOSITORY: ${{ inputs.repository }}
-          EXPECTED_HEAD_SHA: ${{ inputs.head_sha }}
+          EXPECTED_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
         run: |
           set -Eeuo pipefail
           [[ "$TARGET_REPOSITORY" =~ ^fongap-labs/[a-z0-9-]+$ ]] || exit 0
@@ -497,7 +502,7 @@ jobs:
         shell: bash
         env:
           TARGET_REPOSITORY: ${{ inputs.repository }}
-          EXPECTED_HEAD_SHA: ${{ inputs.head_sha }}
+          EXPECTED_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
         run: |
           set -Eeuo pipefail
           [[ "$TARGET_REPOSITORY" =~ ^fongap-labs/[a-z0-9-]+$ ]] || exit 0
@@ -529,15 +534,22 @@ jobs:
 
     steps:
       - name: Mask target repository and commit identities
+        id: identities
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $eventData = Get-Content -Raw -Path $env:GITHUB_EVENT_PATH | ConvertFrom-Json
           $client = $eventData.client_payload
           if ($null -eq $client) { exit 0 }
-          foreach ($identity in @($client.repository, $client.head_sha, $client.base_sha, $client.merge_sha)) {
+          foreach ($identity in @($client.repository, $client.head_sha, $client.base_sha, $client.merge_sha, $client.merge_group_base_sha)) {
             if ($identity -is [string] -and $identity.Length -gt 0) {
               Write-Output "::add-mask::$identity"
+            }
+          }
+          foreach ($key in @("head_sha", "base_sha", "merge_sha", "merge_group_base_sha")) {
+            $sha = $client.$key
+            if ($sha -is [string] -and $sha -cmatch '^[0-9a-f]{40}\z') {
+              Add-Content -Path $env:GITHUB_OUTPUT -Value "$key=$sha"
             }
           }
 
@@ -569,7 +581,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.pr_number != '0' && inputs.merge_sha || inputs.head_sha }}
+          ref: ${{ inputs.pr_number != '0' && (steps.identities.outputs[inputs.merge_sha] || inputs.merge_sha) || (steps.identities.outputs[inputs.head_sha] || inputs.head_sha) }}
           token: ${{ steps.private_read.outputs.token }}
           path: target
           fetch-depth: 0
@@ -580,7 +592,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.pr_number != '0' && inputs.merge_sha || inputs.head_sha }}
+          ref: ${{ inputs.pr_number != '0' && (steps.identities.outputs[inputs.merge_sha] || inputs.merge_sha) || (steps.identities.outputs[inputs.head_sha] || inputs.head_sha) }}
           token: ${{ github.token }}
           path: target
           fetch-depth: 0
@@ -590,9 +602,9 @@ jobs:
         shell: bash
         working-directory: target
         env:
-          CONTROL_SHA: ${{ inputs.control_ref }}
-          BASE_SHA: ${{ inputs.base_sha }}
-          HEAD_SHA: ${{ inputs.head_sha }}
+          CONTROL_SHA: ${{ steps.identities.outputs[inputs.control_ref] || inputs.control_ref }}
+          BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -Eeuo pipefail
@@ -653,9 +665,9 @@ jobs:
         shell: pwsh
         env:
           PINNED_PR_NUMBER: ${{ inputs.pr_number }}
-          PINNED_BASE_SHA: ${{ inputs.base_sha }}
-          PINNED_HEAD_SHA: ${{ inputs.head_sha }}
-          PINNED_MERGE_SHA: ${{ inputs.merge_sha }}
+          PINNED_BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}
+          PINNED_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
+          PINNED_MERGE_SHA: ${{ steps.identities.outputs[inputs.merge_sha] || inputs.merge_sha }}
         run: node aw/scripts/verify-ci-checkout.ts "$env:GITHUB_WORKSPACE/target" "$env:PINNED_PR_NUMBER" "$env:PINNED_BASE_SHA" "$env:PINNED_HEAD_SHA" "$env:PINNED_MERGE_SHA"
 
       - name: Pin central test pack
@@ -690,8 +702,8 @@ jobs:
           AW_NODE_VERSION: ${{ steps.runtime.outputs.node }}
           AW_PNPM_VERSION: ${{ steps.runtime.outputs.pnpm }}
           CENTRAL_CI_AW_ROOT: ${{ github.workspace }}/aw
-          CENTRAL_CI_BASE_SHA: ${{ inputs.base_sha }}
-          CENTRAL_CI_HEAD_SHA: ${{ inputs.head_sha }}
+          CENTRAL_CI_BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}
+          CENTRAL_CI_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           CENTRAL_CI_TARGET_BRANCH: ${{ inputs.target_branch }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
@@ -806,7 +818,7 @@ jobs:
         continue-on-error: true
         shell: pwsh
         env:
-          EXPECTED_HEAD_SHA: ${{ inputs.head_sha }}
+          EXPECTED_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $expected = $env:EXPECTED_HEAD_SHA

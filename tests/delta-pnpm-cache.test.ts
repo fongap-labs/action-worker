@@ -40,7 +40,7 @@ test("PR cache writes are forbidden; only a trusted default branch CI may save",
   assert.match(windows, /steps\.delta_pnpm_cache\.outputs\.cache-hit != 'true'/);
   assert.match(windows, /if: success\(\) && inputs\.repository == 'fongap-labs\/delta'/);
   assert.match(windows, /steps\.delta_stable_cache_seed\.outputs\.eligible == 'true'/);
-  assert.match(windows, /EXPECTED_HEAD_SHA: \$\{\{ inputs\.head_sha \}\}/);
+  assert.ok(windows.includes("EXPECTED_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}"));
   assert.match(windows, /rev-parse HEAD/);
   assert.match(
     windows,
