@@ -171,7 +171,9 @@ merge
 
 Intake 的 PR 对账对于相同的 `repository + PR + head SHA` 必须幂等。在发送 Governance 或 Dependency Repair 分发之前，Intake 先发布一个带有短租约的待处理预留；只要租约仍有效或对应的中央运行仍在进行，后续扫描不得再次分发。同一 head 的重复分发，不能依赖运行之间互相取消来保证幂等，因为这会产生误报失败并浪费 CI 分钟数。
 
-重新分发由 PR head 状态变化触发；对于已登记的私有源仓 PR CI，源仓 `Private source CI` 完成事件也可以唤醒同一 head 的中央复核，但不由默认分支（控制版本）的移动触发：head 已有完整的 `PR Governance`、`CI Evidence` 与 `validate-merge` 结论时，即使 main 已前进，Intake 也不再为该 head 分发。私有 CI 完成通知只携带当前 PR 的 target branch/head SHA，作为唤醒信号而非通过证据；中央必须重新读取 PR、精确匹配源工作流运行及全部必需 job 后才能发布最终结论。私有 CI 尚未完成时，中央只做一次有界证据快照，写入带签名的 pending `CI Evidence` 后结束本次 Runner；源仓现有通知工作流通过 `workflow_run.completed` 触发复核，不再占用中央 Runner 进行 90 秒轮询。待处理预留所指向的运行若已被取消，同样不再分发；除上述已验证的私有 CI 完成唤醒外，只有租约已过期、且对应运行已结束但没有留下结论的预留，才会被重新分发。
+私有 PR 默认由 Action Worker 中央沙箱检查：中央用限于目标仓库的只读 token 检出固定 PR 快照，测试步骤不接收管理凭据，私有测试输出不会写进公开日志。只有明确列在 `policies/private-ci-pilots.json` 的仓库才走源仓自己的 Actions 并要求中央核验其结果；当前该清单为空。因此目标仓库 Actions 额度耗尽时，中央 PR CI 仍可以运行。
+
+中央轮询器每五分钟补发缺失或过期的 CI 请求。它按 repository、PR、base SHA 和 head SHA 精确识别运行；旧 base 的失败结果不能阻止当前 base 的新请求。轮询器不要求目标仓库预先存在 `.github/scripts/central-ci.sh`，由中央沙箱按可信控制清单决定执行或拒绝该快照；单个仓库缺少控制文件不能中断其他仓库的扫描。
 
 中央 main 分支 CI 对不可变的 `repository + head SHA` 同样必须幂等。Intake 的 main CI 对账（以及 Release、Deploy、Task 入口为源仓库申请 CI 时使用的同一脚本）在发送 `run-central-ci-ref` 之前，先发布一个 `CI Evidence=pending` 的预留并带有短租约；只要租约仍有效或对应的中央运行仍在进行，不得再次分发。针对同一 main SHA 的重复请求，不得互相取消；如果后来的请求发现该 SHA 已有成功的 `CI Evidence`，则复用该证据并跳过重型 CI。PR CI 仍允许新 head 取消旧 head，因为旧 head 是源身份已经改变的过期工作。
 

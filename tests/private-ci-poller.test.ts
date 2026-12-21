@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { GithubHttpError } from "../scripts/github-api.ts";
+import { gateContextsForBranch, loadGateContract } from "../scripts/governance-gate-contract.ts";
 import {
   candidateFromPullRequest,
   decidePollerTask,
   deduplicateCandidates,
   dispatchWithRetry,
   errorReason,
+  observePollerCandidate,
   parsePollerInput,
   pollerPayload,
+  readDefaultCandidates,
   requestIdForTask,
   resolvePollerRepositories,
   selectCandidates,
@@ -17,6 +20,7 @@ import {
   taskKey,
   type PollerCandidate,
 } from "../scripts/private-ci-poller.ts";
+import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
 const baseSha = "a".repeat(40);
 const headSha = "b".repeat(40);
@@ -63,6 +67,104 @@ test("a private task with no central result is dispatched", () => {
   const decision = decidePollerTask(noResult());
   assert.equal(decision.state, "pending");
   assert.equal(decision.shouldDispatch, true);
+});
+
+test("a missing source branch workflow does not block central PR polling", async () => {
+  const repository = "fongap-labs/delta-suite";
+  const targetReader = {
+    async get(path: string): Promise<unknown> {
+      if (path === `repos/${repository}`) {
+        return { full_name: repository, default_branch: "main", private: true };
+      }
+      if (path === `repos/${repository}/branches/main`) {
+        return { commit: { sha: baseSha } };
+      }
+      if (path === `repos/${repository}/git/commits/${baseSha}`) {
+        return { parents: [{ sha: nextBaseSha }] };
+      }
+      if (path === `repos/${repository}/contents/.github/scripts/central-ci.sh?ref=${baseSha}`) {
+        throw new GithubHttpError(404);
+      }
+      if (path === `repos/${repository}/pulls?state=open&per_page=100&page=1`) {
+        return [
+          {
+            number: 7,
+            state: "open",
+            base: { repo: { full_name: repository }, ref: "main", sha: baseSha },
+            head: { repo: { full_name: repository }, sha: headSha },
+          },
+        ];
+      }
+      throw new Error(`Unexpected target API request: ${path}`);
+    },
+  };
+
+  const candidates = await readDefaultCandidates(targetReader, [repository]);
+
+  assert.deepEqual(candidates, [candidate({ repository, prNumber: 7 })]);
+});
+
+test("a signed failure for an older base does not suppress the current PR dispatch", async () => {
+  const previousCandidate = candidate();
+  const currentCandidate = candidate({ baseSha: nextBaseSha });
+  const context = gateContextsForBranch(
+    loadGateContract(),
+    currentCandidate.repository,
+    currentCandidate.targetBranch
+  ).ci_evidence;
+  const runId = 42001;
+  const targetUrl = `https://github.com/fongap-labs/action-worker/actions/runs/${runId}`;
+  const statuses = attestFixtureStatuses(
+    [
+      {
+        state: "failure",
+        context,
+        description: "Central CI stopped before running tests",
+        target_url: targetUrl,
+        created_at: "2026-12-21T10:00:00Z",
+      },
+    ],
+    currentCandidate.repository,
+    currentCandidate.headSha
+  );
+  const previousRun = {
+    id: runId,
+    name: `Central CI ${requestIdForTask(previousCandidate)}`,
+    display_title: `Central CI ${requestIdForTask(previousCandidate)}`,
+    path: ".github/workflows/central-ci-dispatch.yml",
+    event: "repository_dispatch",
+    status: "completed",
+    conclusion: "failure",
+    repository: { full_name: "fongap-labs/action-worker" },
+  };
+  const targetReader = {
+    async get(path: string): Promise<unknown> {
+      if (path.endsWith("/status")) return { statuses };
+      if (path.endsWith("/statuses?per_page=100")) return statuses;
+      if (path.endsWith("/check-runs?per_page=100")) return { check_runs: [] };
+      throw new Error(`Unexpected target API request: ${path}`);
+    },
+  };
+  const controlReader = {
+    async get(path: string): Promise<unknown> {
+      if (path.includes("/actions/workflows/central-ci-dispatch.yml/runs?")) {
+        return { workflow_runs: [] };
+      }
+      if (path === `repos/fongap-labs/action-worker/actions/runs/${runId}`) return previousRun;
+      throw new Error(`Unexpected control API request: ${path}`);
+    },
+  };
+
+  const observation = await observePollerCandidate(
+    targetReader,
+    controlReader,
+    currentCandidate,
+    requestIdForTask(currentCandidate),
+    "fongap-labs/action-worker"
+  );
+
+  assert.equal(observation.finalState, undefined);
+  assert.equal(decidePollerTask(observation).shouldDispatch, true);
 });
 
 test("repeated scans are idempotent for the same immutable task", () => {

@@ -443,17 +443,10 @@ async function requireCentralCiScript(
     `repos/${candidate.repository}/contents/.github/scripts/central-ci.sh?ref=${ref}`
   );
   if (!isJsonRecord(response) || response.type !== "file") {
-    throw new PollerError(
-      `Repository ${candidate.repository} is missing .github/scripts/central-ci.sh at the required SHA.`,
-      65
-    );
+    throw new PollerError("Private branch CI control is unavailable at the required SHA.", 65);
   }
-  const content = decodeGithubContent(response);
-  if (!content.trim()) {
-    throw new PollerError(
-      `Repository ${candidate.repository} has an empty .github/scripts/central-ci.sh.`,
-      65
-    );
+  if (!decodeGithubContent(response).trim()) {
+    throw new PollerError("Private branch CI control is empty at the required SHA.", 65);
   }
 }
 
@@ -464,9 +457,7 @@ async function readPullCandidate(
   requested: PollerInput
 ): Promise<PollerCandidate> {
   const pull = await reader.get(`repos/${repository}/pulls/${prNumber}`);
-  const candidate = pullRequestCandidate(repository, pull, requested);
-  await requireCentralCiScript(reader, candidate, candidate.baseSha);
-  return candidate;
+  return pullRequestCandidate(repository, pull, requested);
 }
 
 async function readBranchCandidate(
@@ -492,6 +483,8 @@ async function readBranchCandidate(
     shaPattern.test(parent) ? parent : headSha,
     requested
   );
+  // Default-branch private CI still verifies source-owned workflow evidence.
+  // PRs use the central sandbox and deliberately do not require this file.
   await requireCentralCiScript(reader, candidate, candidate.headSha);
   return candidate;
 }
@@ -528,8 +521,7 @@ function centralRunRequestId(value: unknown): string {
 function centralRunFact(
   value: unknown,
   requestId: string,
-  controlRepository: string,
-  requireRequestId = true
+  controlRepository: string
 ): PollerRunFact | undefined {
   if (!isJsonRecord(value)) return undefined;
   const id = getJsonNumber(value, "id");
@@ -540,7 +532,7 @@ function centralRunFact(
     repository !== controlRepository ||
     getJsonString(value, "path") !== centralWorkflowPath ||
     getJsonString(value, "event") !== "repository_dispatch" ||
-    (requireRequestId && centralRunRequestId(value) !== requestId)
+    centralRunRequestId(value) !== requestId
   ) {
     return undefined;
   }
@@ -620,7 +612,7 @@ function hasAttestation(value: JsonRecord, candidate: PollerCandidate, context: 
   });
 }
 
-async function observeCandidate(
+export async function observePollerCandidate(
   targetReader: { get(path: string): Promise<unknown> },
   controlReader: { get(path: string): Promise<unknown> },
   candidate: PollerCandidate,
@@ -673,7 +665,9 @@ async function observeCandidate(
 
   if (status?.runId) {
     const run = await controlReader.get(`repos/${controlRepository}/actions/runs/${status.runId}`);
-    const fact = centralRunFact(run, requestId, controlRepository, false);
+    // A signed result belongs to one exact base/head request. A failed run from
+    // an older base must not suppress the fresh dispatch for the current PR.
+    const fact = centralRunFact(run, requestId, controlRepository);
     if (fact) {
       activeRun ||= activeStatus(fact.status);
       if (status.attested && fact.status === "completed" && finalConclusion(fact.conclusion)) {
@@ -740,7 +734,7 @@ async function candidateForInput(
   return [await readBranchCandidate(targetReader, input.repository, metadata.defaultBranch, input)];
 }
 
-async function defaultCandidates(
+export async function readDefaultCandidates(
   targetReader: { get(path: string): Promise<unknown> },
   repositories: readonly string[]
 ): Promise<PollerCandidate[]> {
@@ -751,15 +745,20 @@ async function defaultCandidates(
       console.log(`Private CI poller skipped public repository ${repository}.`);
       continue;
     }
-    candidates.push(
-      await readBranchCandidate(targetReader, repository, metadata.defaultBranch, {
-        repository,
-        force: false,
-      })
-    );
+    try {
+      candidates.push(
+        await readBranchCandidate(targetReader, repository, metadata.defaultBranch, {
+          repository,
+          force: false,
+        })
+      );
+    } catch {
+      // A broken source-owned branch workflow must not block centrally-run PR CI
+      // for this repository or other private repositories in the scan.
+      console.log("Private branch CI candidate was skipped after validation failed.");
+    }
     for (const pull of await readOpenPullRequests(targetReader, repository)) {
       const candidate = pullRequestCandidate(repository, pull, { repository, force: false });
-      await requireCentralCiScript(targetReader, candidate, candidate.baseSha);
       candidates.push(candidate);
     }
   }
@@ -863,7 +862,7 @@ async function main(): Promise<void> {
   const manual = Boolean(input.repository);
   const candidates = manual
     ? await candidateForInput(targetReader, input)
-    : await defaultCandidates(targetReader, repositories);
+    : await readDefaultCandidates(targetReader, repositories);
   const rotation = Number(process.env.GITHUB_RUN_NUMBER ?? "0");
   const selected = selectCandidates(candidates, maxTasks, Number.isSafeInteger(rotation) ? rotation : 0);
   const source: PollerSource = manual ? "manual" : "poller";
@@ -872,7 +871,7 @@ async function main(): Promise<void> {
   let failed = 0;
   for (const candidate of selected) {
     try {
-      const observation = await observeCandidate(
+      const observation = await observePollerCandidate(
         targetReader,
         controlReader,
         candidate,
