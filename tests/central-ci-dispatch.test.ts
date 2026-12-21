@@ -434,3 +434,16 @@ test("retired controller dev path is absent while self PR merge pins the live PR
 });
 
 
+
+test("branch policy resolves non-runnable pushes before branch-specific gate lookup", () => {
+  const resolver = workflow.indexOf("id: ref_facts");
+  const dedupe = workflow.indexOf("id: central_dedupe");
+  assert.ok(resolver >= 0 && resolver < dedupe);
+  const step = workflow.slice(dedupe, workflow.indexOf("run: node scripts/central-ci-dedupe.ts"));
+  assert.match(step, /if: steps\.ref_facts\.outputs\.should_run != 'false' && \(/);
+  assert.match(step, /github\.event\.action == 'run-central-ci-merge-group'/);
+  assert.match(step, /github\.event\.action == 'run-central-ci'/);
+  assert.match(step, /github\.event\.action == 'run-central-ci-ref'/);
+  assert.match(workflow, /Validate requested branch base revision\n +if: steps\.ref_facts\.outputs\.should_run != 'false' && /);
+  assert.match(workflow, /should_run: .*steps\.ref_facts\.outputs\.should_run == 'false' && 'false'/);
+});
