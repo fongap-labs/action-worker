@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { GithubHttpError } from "../scripts/github-api.ts";
 import {
   candidateFromPullRequest,
   decidePollerTask,
@@ -10,6 +12,8 @@ import {
   pollerPayload,
   requestIdForTask,
   resolvePollerRepositories,
+  selectCandidates,
+  statusHistoryValues,
   taskKey,
   type PollerCandidate,
 } from "../scripts/private-ci-poller.ts";
@@ -64,13 +68,30 @@ test("a private task with no central result is dispatched", () => {
 test("repeated scans are idempotent for the same immutable task", () => {
   const one = candidate();
   assert.deepEqual(deduplicateCandidates([one, { ...one }]), [one]);
-  assert.equal(taskKey(one), "fongap-labs/app-source|pull_request|" + baseSha + "|" + headSha);
+  assert.equal(taskKey(one), "fongap-labs/app-source|pull_request|7|main|" + baseSha + "|" + headSha);
   assert.equal(requestIdForTask(one), requestIdForTask({ ...one }));
 });
 
-test("a new head or base creates a separate task key", () => {
+test("PR number, target branch, head and base create separate task keys", () => {
+  assert.notEqual(taskKey(candidate()), taskKey(candidate({ prNumber: 8 })));
+  assert.notEqual(taskKey(candidate()), taskKey(candidate({ targetBranch: "stable" })));
   assert.notEqual(taskKey(candidate()), taskKey(candidate({ headSha: nextHeadSha })));
   assert.notEqual(taskKey(candidate()), taskKey(candidate({ baseSha: nextBaseSha })));
+  assert.equal(deduplicateCandidates([candidate(), candidate({ prNumber: 8 })]).length, 2);
+});
+
+test("bounded poller windows rotate so later private tasks are selected", () => {
+  const candidates = Array.from({ length: 6 }, (_, index) => candidate({ prNumber: index + 1 }));
+  assert.deepEqual(selectCandidates(candidates, 4, 0).map((item) => item.prNumber), [1, 2, 3, 4]);
+  assert.deepEqual(selectCandidates(candidates, 4, 1).map((item) => item.prNumber), [2, 3, 4, 5]);
+  assert.deepEqual(selectCandidates(candidates, 4, 2).map((item) => item.prNumber), [3, 4, 5, 6]);
+});
+
+test("poller accepts both the statuses endpoint array and combined status object", () => {
+  const pending = { state: "pending", context: "ci_evidence" };
+  assert.deepEqual(statusHistoryValues([pending]), [pending]);
+  assert.deepEqual(statusHistoryValues({ statuses: [pending] }), [pending]);
+  assert.deepEqual(statusHistoryValues({}), []);
 });
 
 test("closed PRs fail closed", () => {
@@ -90,17 +111,28 @@ test("closed PRs fail closed", () => {
   );
 });
 
-test("dispatch retries are bounded and stop after success", async () => {
+test("dispatch retries transient server errors and stop after success", async () => {
   let calls = 0;
   await dispatchWithRetry(
     async () => {
       calls += 1;
-      if (calls < 3) throw new Error("temporary dispatch failure");
+      if (calls < 3) throw new GithubHttpError(503);
     },
     3,
     async () => undefined
   );
   assert.equal(calls, 3);
+});
+
+test("dispatch does not retry permission or validation failures", async () => {
+  for (const status of [401, 403, 404, 422]) {
+    let calls = 0;
+    await assert.rejects(
+      dispatchWithRetry(async () => { calls += 1; throw new GithubHttpError(status); }, 3, async () => undefined),
+      /bounded retry policy/
+    );
+    assert.equal(calls, 1, String(status));
+  }
 });
 
 test("an active central run suppresses a duplicate scan", () => {
@@ -113,6 +145,14 @@ test("permission failures are classified without exposing credentials", () => {
   const reason = errorReason(new Error("Bearer private-token-value was rejected"), "private-token-value");
   assert.equal(reason, "Error");
   assert.doesNotMatch(reason, /private-token-value/);
+});
+
+test("poller diagnostics use opaque task IDs and omit private repository and commit identities", () => {
+  const source = readFileSync("scripts/private-ci-poller.ts", "utf8");
+  assert.match(source, /Private CI poller task id=\$\{taskId\}/);
+  assert.match(source, /Private CI poller failed task_id=\$\{requestIdForTask\(candidate\)\}/);
+  assert.doesNotMatch(source, /Private CI poller task repository=\$\{candidate\.repository\}/);
+  assert.doesNotMatch(source, /failed repository=\$\{candidate\.repository\}.*base_sha=/);
 });
 
 test("manual force requests revalidate a completed result", () => {

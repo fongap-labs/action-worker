@@ -110,7 +110,7 @@ function assertPrNumber(value: number): void {
 }
 
 export function taskKey(candidate: PollerCandidate): string {
-  return [candidate.repository, candidate.eventType, candidate.baseSha, candidate.headSha].join("|");
+  return [candidate.repository, candidate.eventType, candidate.prNumber, candidate.targetBranch, candidate.baseSha, candidate.headSha].join("|");
 }
 
 export function requestIdForTask(candidate: PollerCandidate): string {
@@ -128,6 +128,20 @@ export function deduplicateCandidates(candidates: readonly PollerCandidate[]): P
     unique.push(candidate);
   }
   return unique;
+}
+
+export function selectCandidates(
+  candidates: readonly PollerCandidate[],
+  limit: number,
+  rotation: number
+): PollerCandidate[] {
+  if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(rotation) || rotation < 0) {
+    throw new PollerError("Private CI poller selection window is invalid.", 64);
+  }
+  const unique = deduplicateCandidates(candidates);
+  if (unique.length <= limit) return unique;
+  const start = rotation % unique.length;
+  return Array.from({ length: limit }, (_, index) => unique[(start + index) % unique.length]!);
 }
 
 export function candidateFromPullRequest(
@@ -255,8 +269,12 @@ export async function dispatchWithRetry(
     try {
       await dispatch();
       return;
-    } catch {
-      if (attempt === attempts) break;
+    } catch (error) {
+      const retryable =
+        (error instanceof GithubHttpError && [408, 429, 500, 502, 503, 504].includes(error.status)) ||
+        (error instanceof CliError && error.exitCode === 75) ||
+        (error instanceof Error && /\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b/.test(error.message));
+      if (!retryable || attempt === attempts) throw new PollerError("repository_dispatch failed after a bounded retry policy.", 75);
       await wait(attempt * 1_000);
     }
   }
@@ -569,6 +587,11 @@ function latestStatus(
   };
 }
 
+export function statusHistoryValues(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  return isJsonRecord(value) && Array.isArray(value.statuses) ? value.statuses : [];
+}
+
 function hasVerifiedStatus(
   value: unknown,
   candidate: PollerCandidate,
@@ -617,7 +640,7 @@ async function observeCandidate(
       `repos/${controlRepository}/actions/workflows/central-ci-dispatch.yml/runs?event=repository_dispatch&per_page=100`
     ),
   ]);
-  const statusValues = isJsonRecord(statusHistory) ? getJsonArray(statusHistory, "statuses") : [];
+  const statusValues = statusHistoryValues(statusHistory);
   const combinedValues = isJsonRecord(statusResponse) ? getJsonArray(statusResponse, "statuses") : [];
   const status = latestStatus(
     statusValues.length > 0 ? statusValues : combinedValues,
@@ -719,8 +742,7 @@ async function candidateForInput(
 
 async function defaultCandidates(
   targetReader: { get(path: string): Promise<unknown> },
-  repositories: readonly string[],
-  maxTasks: number
+  repositories: readonly string[]
 ): Promise<PollerCandidate[]> {
   const candidates: PollerCandidate[] = [];
   for (const repository of repositories) {
@@ -741,7 +763,7 @@ async function defaultCandidates(
       candidates.push(candidate);
     }
   }
-  return deduplicateCandidates(candidates).slice(0, maxTasks);
+  return deduplicateCandidates(candidates);
 }
 
 export function errorReason(error: unknown, token = ""): string {
@@ -841,14 +863,14 @@ async function main(): Promise<void> {
   const manual = Boolean(input.repository);
   const candidates = manual
     ? await candidateForInput(targetReader, input)
-    : await defaultCandidates(targetReader, repositories, maxTasks);
-  const selected = deduplicateCandidates(candidates).slice(0, maxTasks);
+    : await defaultCandidates(targetReader, repositories);
+  const rotation = Number(process.env.GITHUB_RUN_NUMBER ?? "0");
+  const selected = selectCandidates(candidates, maxTasks, Number.isSafeInteger(rotation) ? rotation : 0);
   const source: PollerSource = manual ? "manual" : "poller";
   const runUrl = `${(process.env.GITHUB_SERVER_URL ?? "https://github.com").replace(/\/+$/, "")}/${controlRepository}/actions/runs/${process.env.GITHUB_RUN_ID ?? "0"}`;
   let dispatched = 0;
   let failed = 0;
   for (const candidate of selected) {
-    const key = taskKey(candidate);
     try {
       const observation = await observeCandidate(
         targetReader,
@@ -858,8 +880,9 @@ async function main(): Promise<void> {
         controlRepository
       );
       const decision = decidePollerTask(observation, input.force);
+      const taskId = requestIdForTask(candidate);
       console.log(
-        `Private CI poller task repository=${candidate.repository} pr=${candidate.prNumber} base_sha=${candidate.baseSha} head_sha=${candidate.headSha} state=${decision.state} checks=${observation.checkCount} central_checks=${observation.centralCheckCount} key=${key}`
+        `Private CI poller task id=${taskId} state=${decision.state} checks=${observation.checkCount} central_checks=${observation.centralCheckCount}`
       );
       if (!decision.shouldDispatch) continue;
       await dispatchCandidate(candidate, source, input.force, controlRepository, dispatchToken);
@@ -869,13 +892,13 @@ async function main(): Promise<void> {
       failed += 1;
       const reason = errorReason(error, targetToken);
       console.error(
-        `::error::Private CI poller failed repository=${candidate.repository} pr=${candidate.prNumber} base_sha=${candidate.baseSha} head_sha=${candidate.headSha} request_id=${requestIdForTask(candidate)} reason=${reason}`
+        `::error::Private CI poller failed task_id=${requestIdForTask(candidate)} reason=${reason}`
       );
       try {
         await writePollerFailure(candidate, statusToken, reason, runUrl);
       } catch {
         console.error(
-          `::error::Private CI poller could not write failure status repository=${candidate.repository} head_sha=${candidate.headSha}.`
+          `::error::Private CI poller could not write failure status task_id=${requestIdForTask(candidate)}.`
         );
       }
     }

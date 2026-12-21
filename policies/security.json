@@ -184,7 +184,7 @@
     },
     {
       "path": ".github/workflows/notify-action-worker.yml",
-      "sha256": "6c5f6aa0671e33553df23fae15a07d9261cd19b4b8003af3475aa1fa2ba4f47c"
+      "sha256": "70c8f6bf18c3ef28d88a1c289a9209d5d3e40ed4d2788f60ce8dc7001b8e7445"
     }
   ],
   "privacy_patterns": [
