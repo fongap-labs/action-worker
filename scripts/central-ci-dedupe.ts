@@ -49,6 +49,22 @@ function finalConclusion(conclusion: string): boolean {
   );
 }
 
+export function isReusableStatusRun(
+  run: unknown,
+  requestId: string,
+  controlRepository: string,
+  force: boolean,
+  status: string
+): boolean {
+  return (
+    !force &&
+    validRun(run, requestId, controlRepository) &&
+    getJsonString(run, "status") === "completed" &&
+    finalConclusion(getJsonString(run, "conclusion")) &&
+    ["success", "failure", "error"].includes(status)
+  );
+}
+
 async function main(): Promise<void> {
   const repository = required("REPOSITORY");
   const headSha = required("HEAD_SHA");
@@ -98,18 +114,12 @@ async function main(): Promise<void> {
     hasValidStatusAttestation(latest, { repository, sha: headSha, context })
   ) {
     const statusRun = await reader.get(`repos/${controlRepository}/actions/runs/${statusRunId}`);
-    if (validRun(statusRun, requestId, controlRepository, false) && activeStatus(getJsonString(statusRun, "status"))) {
+    if (validRun(statusRun, requestId, controlRepository) && activeStatus(getJsonString(statusRun, "status"))) {
       console.log("Central CI duplicate task is already active through its signed status.");
       await writeDecision(false);
       return;
     }
-    if (
-      !force &&
-      validRun(statusRun, requestId, controlRepository, false) &&
-      getJsonString(statusRun, "status") === "completed" &&
-      finalConclusion(getJsonString(statusRun, "conclusion")) &&
-      ["success", "failure", "error"].includes(getJsonString(latest, "state"))
-    ) {
+    if (isReusableStatusRun(statusRun, requestId, controlRepository, force, getJsonString(latest, "state"))) {
       console.log(`Central CI duplicate task suppressed state=${getJsonString(latest, "state")}.`);
       await writeDecision(false);
       return;

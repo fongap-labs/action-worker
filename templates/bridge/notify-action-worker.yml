@@ -372,9 +372,8 @@ jobs:
               --arg request_id "push-${GITHUB_REPOSITORY_ID}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
               --arg repository "$GITHUB_REPOSITORY" \
               --arg head_sha "$GITHUB_SHA" \
-              --arg base_sha "$BASE_SHA" \
               --arg target_branch "$GITHUB_REF_NAME" \
-              '{event_type:"run-central-ci-ref",client_payload:{schema_version:"1",request_id:$request_id,repository:$repository,base_sha:$base_sha,head_sha:$head_sha,target_branch:$target_branch,source:"event"}}')"
+              '{event_type:"run-central-ci-ref",client_payload:{schema_version:"1",request_id:$request_id,repository:$repository,head_sha:$head_sha,target_branch:$target_branch,source:"event"}}')"
           fi
 
           dispatch_with_diagnostics "$payload"

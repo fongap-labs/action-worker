@@ -167,3 +167,13 @@ test("merge group bridge dispatches the queue identity without checkout", async 
     )
   );
 });
+
+test("branch push bridge does not interpolate an unset base revision", () => {
+  const push = workflow.jobs.push;
+  assert.ok(push);
+  const step = push.steps.find((candidate) => candidate.name === "Wake Action Worker");
+  assert.ok(step?.run);
+  assert.doesNotMatch(step.run, /--arg base_sha "\$BASE_SHA"/);
+  assert.doesNotMatch(step.run, /base_sha:\$base_sha/);
+  assert.match(step.run, /head_sha:\$head_sha,target_branch:\$target_branch/);
+});

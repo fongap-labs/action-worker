@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { isCurrentCentralRun } from "../scripts/central-ci-dedupe.ts";
+import { isCurrentCentralRun, isReusableStatusRun } from "../scripts/central-ci-dedupe.ts";
 
 test("private CI poller is scheduled only on the Action Worker default branch", async () => {
   const source = await readFile(".github/workflows/private-ci-poller.yml", "utf8");
@@ -44,4 +44,20 @@ test("central CI deduplication ignores the current workflow run", () => {
   assert.equal(isCurrentCentralRun(42, "42"), true);
   assert.equal(isCurrentCentralRun(41, "42"), false);
   assert.equal(isCurrentCentralRun(42, "invalid"), false);
+});
+
+test("a final status from a previous base or request cannot suppress the current run", () => {
+  const reusable = {
+    id: 42,
+    name: "Central CI central-ci-current-snapshot",
+    display_title: "Central CI central-ci-current-snapshot",
+    path: ".github/workflows/central-ci-dispatch.yml",
+    event: "repository_dispatch",
+    status: "completed",
+    conclusion: "success",
+    repository: { full_name: "fongap-labs/action-worker" },
+  };
+  assert.equal(isReusableStatusRun(reusable, "central-ci-current-snapshot", "fongap-labs/action-worker", false, "success"), true);
+  assert.equal(isReusableStatusRun(reusable, "central-ci-new-base", "fongap-labs/action-worker", false, "success"), false);
+  assert.equal(isReusableStatusRun(reusable, "central-ci-current-snapshot", "fongap-labs/action-worker", true, "success"), false);
 });
