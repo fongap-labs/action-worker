@@ -121,18 +121,18 @@ test("central CI validates a merge group without release, deploy or PR evidence 
     prepare,
     /Require a public repository for queued commit CI[\s\S]*?run: test "\$IS_PRIVATE" = "false"/
   );
-  assert.match(
-    prepare,
-    /merge_group_ref: \$\{\{ steps\.queue_facts\.outputs\.merge_group_ref \|\| '' \}\}/
-  );
+  assert.doesNotMatch(workflow, /needs\.prepare\.outputs\.merge_group_ref/);
+  assert.match(prepare, /queue_verified: .*steps\.queue_facts\.outcome == 'success'/);
   const finalize = workflow.slice(
     workflow.indexOf("  finalize:"),
     workflow.indexOf("  prepare-failure:")
   );
   assert.match(
     finalize,
-    /AW_CI_SCOPE_MERGE_GROUP_REF: \$\{\{ needs\.prepare\.outputs\.merge_group_ref \}\}/
+    /Mint queued commit verdict read token\s+if: github\.event\.action == 'run-central-ci-merge-group'/
   );
+  assert.match(finalize, /AW_CI_SCOPE_MERGE_GROUP_REF=.*client_payload\.head_ref.*GITHUB_EVENT_PATH/);
+  assert.match(finalize, /export AW_CI_SCOPE_MERGE_GROUP_REF/);
   assert.match(finalize, /no verdict for the stale queue commit\./);
   // A queue commit that actually merged keeps its verdict: GitHub deletes the queue ref on
   // merge, so the publish step distinguishes a landed commit from a rebuilt queue entry.
@@ -145,7 +145,7 @@ test("central CI validates a merge group without release, deploy or PR evidence 
   // ordinary branch run publishes CI Evidence alone.
   assert.match(
     finalize,
-    /queue_gate=false\n\s+if \[\[ -n "\$AW_CI_SCOPE_MERGE_GROUP_REF" \]\]; then/
+    /queue_gate=false[\s\S]*?if .*CI_ACTION.*run-central-ci-merge-group/
   );
   assert.match(finalize, /if \[\[ "\$queue_head" == "\$HEAD_SHA" \]\]; then\n\s+queue_gate=true/);
   assert.match(
@@ -169,10 +169,11 @@ test("central CI validates a merge group without release, deploy or PR evidence 
     const start = finalize.indexOf(`- name: ${name}`);
     assert.notEqual(start, -1, name);
     const step = finalize.slice(start, finalize.indexOf("- name:", start + 1));
-    assert.match(step, /needs\.prepare\.outputs\.merge_group_ref == ''/, name);
+    assert.match(step, /github\.event\.action != 'run-central-ci-merge-group'/, name);
   }
   const failure = workflow.slice(workflow.indexOf("  prepare-failure:"));
   assert.match(failure, /github\.event\.action == 'run-central-ci-merge-group'/);
-  assert.match(failure, /MERGE_GROUP_REF: \$\{\{ needs\.prepare\.outputs\.merge_group_ref \}\}/);
+  assert.match(failure, /"\$QUEUE_VERIFIED" == "true" .*exit 0/);
+  assert.match(failure, /MERGE_GROUP_REF=.*client_payload\.head_ref.*GITHUB_EVENT_PATH/);
   assert.match(failure, /gate=merge_validation/);
 });
