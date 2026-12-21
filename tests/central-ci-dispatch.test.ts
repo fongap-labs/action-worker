@@ -265,7 +265,7 @@ test("a pull request CI that fails in prepare still publishes a failure verdict"
 
 test("a pull request is tested at a pinned merge SHA, not at a mutable merge ref", () => {
   const checkoutTemplate =
-    "ref: ${{ inputs.pr_number != '0' && inputs.merge_sha || inputs.head_sha }}";
+    "ref: ${{ inputs.pr_number != '0' && (steps.identities.outputs[inputs.merge_sha] || inputs.merge_sha) || (steps.identities.outputs[inputs.head_sha] || inputs.head_sha) }}";
   assert.equal(sandbox.split(checkoutTemplate).length, 5);
   assert.doesNotMatch(sandbox, /format\('refs\/pull\/\{0\}\/merge'/);
   assert.doesNotMatch(sandbox, /ref: \$\{\{ inputs\.head_sha \}\}/);
@@ -285,7 +285,7 @@ test("a pull request is tested at a pinned merge SHA, not at a mutable merge ref
     workflow.indexOf("  security:\n"),
     workflow.indexOf("\n  windows:\n")
   );
-  assert.match(security, /ref: \$\{\{ needs\.prepare\.outputs\.head_sha \}\}/);
+  assert.ok(security.includes("ref: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}"));
 });
 
 test("branch CI transfers intake's short lease to the active Central CI run", () => {
@@ -348,10 +348,10 @@ test("PR diff base and pinned merge base remain separate", () => {
   assert.ok(pinStep.includes('"$merge_head_sha" != "$EXPECTED_HEAD_SHA"'));
   assert.ok(pinStep.includes('echo "base_sha=$merge_base_sha"'));
   assert.ok(workflow.includes("diff_base_sha: ${{ needs.prepare.outputs.diff_base_sha }}"));
-  assert.ok(workflow.includes("BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}"));
-  assert.ok(workflow.includes("SCAN_BASE_SHA: ${{ needs.prepare.outputs.diff_base_sha }}"));
-  assert.ok(workflow.includes("SCAN_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}"));
-  assert.ok(sandbox.includes("PINNED_BASE_SHA: ${{ inputs.base_sha }}"));
+  assert.ok(workflow.includes("BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.diff_base_sha] || needs.prepare.outputs.diff_base_sha }}"));
+  assert.ok(workflow.includes("SCAN_BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.diff_base_sha] || needs.prepare.outputs.diff_base_sha }}"));
+  assert.ok(workflow.includes("SCAN_HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}"));
+  assert.ok(sandbox.includes("PINNED_BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}"));
 });
 
 test("central CI downstream jobs reconstruct masked repository from validated API scope", () => {
@@ -371,8 +371,8 @@ test("CI verdict receives the immutable PR snapshot for signed scope receipts", 
   );
   assert.ok(finalize.includes("AW_CI_SCOPE_BRANCH: ${{ needs.prepare.outputs.target_branch }}"));
   assert.ok(finalize.includes("AW_CI_SCOPE_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}"));
-  assert.ok(finalize.includes("AW_CI_SCOPE_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}"));
-  assert.ok(finalize.includes("AW_CI_SCOPE_MERGE_SHA: ${{ needs.prepare.outputs.merge_sha }}"));
+  assert.ok(finalize.includes("AW_CI_SCOPE_BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.base_sha] || needs.prepare.outputs.base_sha }}"));
+  assert.ok(finalize.includes("AW_CI_SCOPE_MERGE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.merge_sha] || needs.prepare.outputs.merge_sha }}"));
 });
 
 test("PR CI reuse and final merge require the current signed snapshot", () => {

@@ -43,10 +43,9 @@ test("sensitive public control-plane jobs mask private identity before any check
       if (first?.shell === "bash") {
         if (file.endsWith("central-ci-dispatch.yml") && name === "prepare") {
           // The job output cannot contain a value previously passed to ::add-mask::.
-          // Public commit object IDs must remain available to downstream security jobs.
-          assert.match(code, /\.repository, \.base_sha, \.merge_sha/);
-          assert.ok(code.includes('test("^[0-9a-f]{40}$")'));
-          assert.ok(code.includes("then null"));
+          // The prepare job sends verified field names across jobs instead of masked values.
+          assert.match(code, /\.repository, \.head_sha, \.base_sha, \.merge_sha, \.merge_group_base_sha/);
+          assert.doesNotMatch(code, /then null/);
           assert.ok(code.includes("public_repository="));
           assert.ok(code.includes("https://api.github.com/repos/$target_repository"));
           // jq's // operator drops false, so it cannot verify a public repository.
@@ -54,7 +53,6 @@ test("sensitive public control-plane jobs mask private identity before any check
           assert.ok(!code.includes(".private // empty"));
           assert.ok(code.includes('$is_private" == "false"'));
           assert.ok(code.includes('$identity" == "$public_repository"'));
-          assert.doesNotMatch(code, /\[\.repository, \.head_sha, \.base_sha, \.merge_sha\]/);
         } else {
           assert.match(code, /\.repository, \.head_sha, \.base_sha, \.merge_sha/);
         }
