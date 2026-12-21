@@ -58,10 +58,17 @@ test("Central CI reads use GITHUB_TOKEN for the control repository and a scoped 
     Object.keys(mint.with ?? {})
       .filter((key) => key.startsWith("permission-"))
       .sort(),
-    ["permission-actions", "permission-contents", "permission-pull-requests", "permission-statuses"]
+    [
+      "permission-actions",
+      "permission-checks",
+      "permission-contents",
+      "permission-pull-requests",
+      "permission-statuses",
+    ]
   );
   assert.equal(mint.with?.["permission-contents"], "read");
   assert.equal(mint.with?.["permission-actions"], "read");
+  assert.equal(mint.with?.["permission-checks"], "read");
   assert.equal(mint.with?.["permission-pull-requests"], "read");
   assert.equal(mint.with?.["permission-statuses"], "read");
 

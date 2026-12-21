@@ -1228,6 +1228,9 @@ pub fn validate_pr_payload(
     let required = ["pr_number", "repository", "request_id", "schema_version"];
     let mut allowed: BTreeSet<&str> = required.into_iter().collect();
     allowed.insert("head_sha");
+    allowed.insert("base_sha");
+    allowed.insert("source");
+    allowed.insert("force");
     if allow_target_branch {
         allowed.insert("target_branch");
     }
@@ -1247,6 +1250,14 @@ pub fn validate_pr_payload(
         .get("repository")
         .and_then(Value::as_str)
         .unwrap_or("");
+    let branch_request = object
+        .get("pr_number")
+        .and_then(Value::as_f64)
+        .is_some_and(|number| number == 0.0)
+        && allow_target_branch
+        && object.contains_key("target_branch")
+        && object.get("base_sha").and_then(Value::as_str).is_some_and(is_sha)
+        && object.get("head_sha").and_then(Value::as_str).is_some_and(is_sha);
     let target = parsed.get(target_repository, target_branch);
     if object.contains_key("target_branch")
         && (!allow_target_branch
@@ -1267,16 +1278,34 @@ pub fn validate_pr_payload(
     {
         return Err(invalid());
     }
-    if !object
-        .get("pr_number")
-        .and_then(Value::as_f64)
-        .is_some_and(|number| number >= 1.0 && number.fract() == 0.0 && number <= 9_007_199_254_740_991.0)
-    {
+    if !object.get("pr_number").and_then(Value::as_f64).is_some_and(|number| {
+        (number >= 1.0 && number.fract() == 0.0 && number <= 9_007_199_254_740_991.0)
+            || (branch_request && number == 0.0)
+    }) {
+        return Err(invalid());
+    }
+    if branch_request && object.get("source").and_then(Value::as_str).is_none() {
         return Err(invalid());
     }
     if object.contains_key("head_sha")
         && !object.get("head_sha").and_then(Value::as_str).is_some_and(is_sha)
     {
+        return Err(invalid());
+    }
+    if object.contains_key("base_sha")
+        && !object.get("base_sha").and_then(Value::as_str).is_some_and(is_sha)
+    {
+        return Err(invalid());
+    }
+    if object.contains_key("source")
+        && !object
+            .get("source")
+            .and_then(Value::as_str)
+            .is_some_and(|source| matches!(source, "event" | "poller" | "manual"))
+    {
+        return Err(invalid());
+    }
+    if object.contains_key("force") && !object.get("force").is_some_and(Value::is_boolean) {
         return Err(invalid());
     }
     Ok(())
@@ -1606,6 +1635,29 @@ mod tests {
         main_target["target_branch"] = json!("main");
         assert!(validate_pr_payload(&main_target, &branch_policy_fixture(), true, false).is_ok());
         assert!(validate_pr_payload(&json!({"schema_version": "1"}), &branch_policy_fixture(), false, false).is_err());
+    }
+
+    #[test]
+    fn central_branch_payload_requires_complete_revision_identity() {
+        let branch = json!({
+            "schema_version": "1",
+            "request_id": "central-ci-branch",
+            "repository": CONTROL,
+            "pr_number": 0,
+            "base_sha": "a".repeat(40),
+            "head_sha": "b".repeat(40),
+            "target_branch": "main",
+            "source": "poller"
+        });
+        assert!(validate_pr_payload(&branch, &branch_policy_fixture(), true, true).is_ok());
+
+        let mut missing_source = branch.clone();
+        missing_source.as_object_mut().unwrap().remove("source");
+        assert!(validate_pr_payload(&missing_source, &branch_policy_fixture(), true, true).is_err());
+
+        let mut missing_base = branch;
+        missing_base.as_object_mut().unwrap().remove("base_sha");
+        assert!(validate_pr_payload(&missing_base, &branch_policy_fixture(), true, true).is_err());
     }
 
     #[test]

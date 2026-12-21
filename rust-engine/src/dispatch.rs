@@ -23,6 +23,41 @@ pub struct DispatchInputs {
     pub target_branch: String,
 }
 
+fn read_current_pr_base_sha(
+    reader: &dyn GithubRead,
+    repository: &str,
+    pr_number: u64,
+    expected_head_sha: &str,
+    expected_branch: &str,
+) -> PolicyResult<String> {
+    let pull = reader
+        .get(&format!("repos/{repository}/pulls/{pr_number}"))
+        .map_err(|error| PolicyError::new(error.message, 65))?;
+    let base = pull
+        .get("base")
+        .and_then(|value| value.as_object())
+        .ok_or_else(|| PolicyError::new("Central CI PR base metadata is unavailable.", 75))?;
+    let head = pull
+        .get("head")
+        .and_then(|value| value.as_object())
+        .and_then(|value| value.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let branch = base.get("ref").and_then(Value::as_str).unwrap_or("");
+    let sha = base.get("sha").and_then(Value::as_str).unwrap_or("");
+    if pull.get("state").and_then(Value::as_str) != Some("open")
+        || head != expected_head_sha
+        || branch != expected_branch
+        || !crate::is_full_sha(sha)
+    {
+        return Err(PolicyError::new(
+            "Central CI PR base/head changed before dispatch.",
+            75,
+        ));
+    }
+    Ok(sha.to_string())
+}
+
 pub fn parse_dispatch_args(args: &[String], branch_policy: &Value) -> PolicyResult<DispatchInputs> {
     if args.len() != 6 && args.len() != 7 {
         return Err(PolicyError::new(
@@ -198,6 +233,13 @@ pub fn run_dispatch_central_ci(
             });
         }
     }
+    let base_sha = read_current_pr_base_sha(
+        reader,
+        &inputs.repository,
+        inputs.pr_number,
+        &inputs.head_sha,
+        &inputs.target_branch,
+    )?;
     let private_wake = is_private_ci_completion_wake(&inputs.request_id);
     if !private_wake
         && has_active_ci_evidence_reservation(
@@ -333,10 +375,14 @@ pub fn run_dispatch_central_ci(
     client_payload.insert("request_id".to_string(), json!(inputs.request_id));
     client_payload.insert("repository".to_string(), json!(inputs.repository));
     client_payload.insert("pr_number".to_string(), json!(inputs.pr_number));
+    client_payload.insert("base_sha".to_string(), json!(base_sha));
     client_payload.insert("head_sha".to_string(), json!(inputs.head_sha));
-    if !target.is_default() {
-        client_payload.insert("target_branch".to_string(), json!(inputs.target_branch));
+    client_payload.insert("target_branch".to_string(), json!(inputs.target_branch));
+    let source = std::env::var("AW_CI_SOURCE").unwrap_or_else(|_| "event".to_string());
+    if !matches!(source.as_str(), "event" | "poller" | "manual") {
+        return Err(PolicyError::new("Invalid central CI request source.", 65));
     }
+    client_payload.insert("source".to_string(), json!(source));
     dispatch_client
         .request(
             "POST",

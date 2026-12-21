@@ -27,7 +27,7 @@ type GithubGet = {
   get(path: string): Promise<unknown>;
 };
 
-type Dispatch = (repository: string, headSha: string) => Promise<void>;
+type Dispatch = (repository: string, headSha: string, baseSha?: string) => Promise<void>;
 type Reserve = (repository: string, headSha: string) => Promise<void>;
 
 export type CiIntakeResult = {
@@ -163,18 +163,25 @@ async function ciState(
   return pendingLeaseActive(fact) ? "in-flight" : "dispatch";
 }
 
-async function defaultHead(reader: GithubGet, repository: string): Promise<string> {
+async function defaultHead(
+  reader: GithubGet,
+  repository: string
+): Promise<{ headSha: string; baseSha: string }> {
   // GitHub defaults the List commits endpoint to the repository's default branch.
   // Request only its first commit so the default HEAD is resolved in one read.
   const commits = await reader.get(`repos/${repository}/commits?per_page=1`);
   if (!Array.isArray(commits) || !isJsonRecord(commits[0])) {
     throw new CliError(`GitHub default-branch commit list response is invalid: ${repository}.`, 65);
   }
-  const sha = getJsonString(commits[0], "sha");
-  if (!shaPattern.test(sha)) {
+  const headSha = getJsonString(commits[0], "sha");
+  const baseSha = getJsonString(
+    Array.isArray(commits[0].parents) ? commits[0].parents[0] : undefined,
+    "sha"
+  );
+  if (!shaPattern.test(headSha)) {
     throw new CliError(`Repository default head SHA is invalid: ${repository}.`, 65);
   }
-  return sha;
+  return { headSha, baseSha: shaPattern.test(baseSha) ? baseSha : headSha };
 }
 
 export async function scanMainCi(
@@ -208,7 +215,7 @@ export async function scanMainCi(
 
   for (const repository of repositories) {
     try {
-      const headSha = await defaultHead(reader, repository);
+      const { headSha, baseSha } = await defaultHead(reader, repository);
       const status = await reader.get(`repos/${repository}/commits/${headSha}/status`);
       if (revalidate) {
         const recovery = await revalidate(repository, headSha, status);
@@ -234,7 +241,7 @@ export async function scanMainCi(
       if (reserve) {
         await reserve(repository, headSha);
       }
-      await dispatch(repository, headSha);
+      await dispatch(repository, headSha, baseSha);
       result.dispatched += 1;
     } catch (error) {
       result.failed_repositories.push(repository);
@@ -280,6 +287,7 @@ async function dispatchCentralCi(
   token: string,
   repository: string,
   headSha: string,
+  baseSha: string,
   isRevalidation = false
 ): Promise<void> {
   const safeRepository = repository.replace(/[^A-Za-z0-9_.-]/g, "-");
@@ -289,7 +297,9 @@ async function dispatchCentralCi(
       schema_version: "1",
       request_id: `ci-intake:${safeRepository}:${headSha.slice(0, 12)}`,
       repository,
+      base_sha: baseSha,
       head_sha: headSha,
+      source: "event",
       ...(isRevalidation ? { revalidation: true } : {}),
     },
   };
@@ -350,8 +360,8 @@ async function main(): Promise<void> {
   const result = await scanMainCi(
     policy,
     reader,
-    async (repository, headSha) => {
-      await dispatchCentralCi(controlRepository, ingressToken, repository, headSha);
+    async (repository, headSha, baseSha) => {
+      await dispatchCentralCi(controlRepository, ingressToken, repository, headSha, baseSha ?? headSha);
     },
     controlRepository,
     async (repository, headSha) => {
@@ -385,7 +395,19 @@ async function main(): Promise<void> {
             ) {
               // The receiver must recheck the original signed failure before taking the lease.
               // A newer verdict (including a pending run) cannot authorize another revalidation.
-              await dispatchCentralCi(controlRepository, ingressToken, repository, sha, true);
+              const commit = await reader.get(`repos/${repository}/commits/${sha}`);
+              const parent =
+                isJsonRecord(commit) && Array.isArray(commit.parents) && isJsonRecord(commit.parents[0])
+                  ? getJsonString(commit.parents[0], "sha")
+                  : sha;
+              await dispatchCentralCi(
+                controlRepository,
+                ingressToken,
+                repository,
+                sha,
+                shaPattern.test(parent) ? parent : sha,
+                true
+              );
               count += 1;
               if (sha === headSha) isCurrentDispatched = true;
             }

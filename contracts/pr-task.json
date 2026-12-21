@@ -4,6 +4,15 @@
   "type": "object",
   "additionalProperties": false,
   "dependentRequired": { "target_branch": ["head_sha"] },
+  "allOf": [
+    {
+      "if": {
+        "required": ["pr_number"],
+        "properties": { "pr_number": { "const": 0 } }
+      },
+      "then": { "required": ["base_sha", "head_sha", "target_branch", "source"] }
+    }
+  ],
   "required": ["schema_version", "request_id", "repository", "pr_number"],
   "properties": {
     "schema_version": {
@@ -21,7 +30,7 @@
     },
     "pr_number": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 0
     },
     "target_branch": {
       "description": "Explicit central CI request only; the branch must be governed by its repository record.",
@@ -33,6 +42,17 @@
     "head_sha": {
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
+    },
+    "base_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "source": {
+      "type": "string",
+      "enum": ["event", "poller", "manual"]
+    },
+    "force": {
+      "type": "boolean"
     }
   }
 }

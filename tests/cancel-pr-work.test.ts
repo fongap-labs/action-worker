@@ -22,7 +22,7 @@ test("central CI cleanup uses the pinned head and preserves merged revisions", (
   );
   assert.match(
     ci,
-    /group: central-ci-\$\{\{ github\.event\.client_payload\.repository \}\}-\$\{\{ github\.event\.client_payload\.head_sha \}\}/
+    /group: central-ci-\$\{\{ github\.event\.client_payload\.repository \}\}-\$\{\{ github\.event\.client_payload\.base_sha \|\| github\.event\.client_payload\.merge_group_base_sha \|\| github\.event\.client_payload\.head_sha \}\}-\$\{\{ github\.event\.client_payload\.head_sha \}\}/
   );
   const section = cleanup.slice(cleanup.indexOf("  central-ci:"));
   assert.match(

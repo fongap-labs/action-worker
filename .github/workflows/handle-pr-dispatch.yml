@@ -538,6 +538,7 @@ jobs:
           AW_STATUS_API_TOKEN: ${{ steps.ci_dispatch_status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           AW_DISPATCH_API_TOKEN: ${{ steps.ci_dispatch_app.outputs.token }}
+          AW_CI_SOURCE: event
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           REQUEST_ID: ${{ github.event.client_payload.request_id }}

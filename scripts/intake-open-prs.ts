@@ -63,7 +63,8 @@ type Dispatch = (
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch?: string
+  targetBranch?: string,
+  baseSha?: string
 ) => Promise<void>;
 type Reserve = (
   repository: string,
@@ -772,7 +773,13 @@ export async function scanOpenPullRequests(
             "Next PR CI queued by central intake"
           )
         ) {
-          await dispatch(repository, pull.number, pull.headSha, baseRef);
+          await dispatch(
+            repository,
+            pull.number,
+            pull.headSha,
+            baseRef,
+            getJsonString(pull.pull.base, "sha")
+          );
           result.dispatched += 1;
         }
         continue;
@@ -934,7 +941,13 @@ export async function scanOpenPullRequests(
               ))
             )
               continue;
-            await dispatch(repository, pull.number, pull.headSha);
+            await dispatch(
+              repository,
+              pull.number,
+              pull.headSha,
+              stableBranch,
+              getJsonString(base, "sha")
+            );
             result.dispatched += 1;
             continue;
           }
@@ -999,7 +1012,13 @@ export async function scanOpenPullRequests(
         ))
       )
         continue;
-      await dispatch(repository, pull.number, pull.headSha);
+      await dispatch(
+        repository,
+        pull.number,
+        pull.headSha,
+        baseRef,
+        getJsonString(pull.pull.base, "sha")
+      );
       result.dispatched += 1;
     }
     if (observe) await observe(repository, pulls);
@@ -1035,7 +1054,8 @@ async function dispatchEvent(
   repository: string,
   prNumber: number,
   headSha: string,
-  targetBranch = defaultBranch(repository)
+  targetBranch = defaultBranch(repository),
+  baseSha = ""
 ): Promise<void> {
   const safeRepository = repository.replace(/[^A-Za-z0-9_.-]/g, "-");
   const body = {
@@ -1046,6 +1066,8 @@ async function dispatchEvent(
       repository,
       pr_number: prNumber,
       head_sha: headSha,
+      ...(shaPattern.test(baseSha) ? { base_sha: baseSha } : {}),
+      source: "event",
       ...(!isDefaultBranch(repository, targetBranch) ? { target_branch: targetBranch } : {}),
     },
   };
@@ -1109,7 +1131,7 @@ async function main(): Promise<void> {
   const result = await scanOpenPullRequests(
     policy,
     reader,
-    async (repository, prNumber, headSha, targetBranch) => {
+    async (repository, prNumber, headSha, targetBranch, baseSha) => {
       const branch = targetBranch ?? defaultBranch(repository);
       await dispatchEvent(
         controlRepository,
@@ -1120,7 +1142,8 @@ async function main(): Promise<void> {
         repository,
         prNumber,
         headSha,
-        targetBranch
+        targetBranch,
+        baseSha
       );
     },
     controlRepository,

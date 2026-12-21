@@ -1,5 +1,7 @@
 name: 自动 · CI 分发
 
+run-name: Central CI ${{ github.event.client_payload.request_id || github.run_id }}
+
 on:
   repository_dispatch:
     types: [run-central-ci, run-central-ci-ref, run-central-ci-merge-group]
@@ -9,11 +11,12 @@ permissions:
   actions: read
   pull-requests: read
   statuses: read
+  checks: read
 
 concurrency:
-  # Isolate revisions; a duplicate request for the same head must never cancel running tests.
-  # GitHub keeps one running and one pending run per group, replacing older pending duplicates.
-  group: central-ci-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.head_sha }}-${{ github.event.client_payload.target_branch || github.event.repository.default_branch }}
+  # The central workflow is the single serialization point for event and poller requests.
+  # GitHub keeps one running and one pending run per immutable repository/base/head identity.
+  group: central-ci-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.base_sha || github.event.client_payload.merge_group_base_sha || github.event.client_payload.head_sha }}-${{ github.event.client_payload.head_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -49,12 +52,14 @@ jobs:
       full_ci_required: ${{ steps.execution_plan.outputs.full_ci_required }}
       run_linux: ${{ steps.execution_plan.outputs.run_linux }}
       run_windows: ${{ steps.execution_plan.outputs.run_windows }}
-      should_run: ${{ steps.ref_facts.outputs.should_run || steps.queue_facts.outputs.should_run || 'true' }}
+      should_run: ${{ steps.central_dedupe.outputs.should_run == 'false' && 'false' || steps.ref_facts.outputs.should_run == 'false' && 'false' || steps.queue_facts.outputs.should_run == 'false' && 'false' || 'true' }}
       revalidation: ${{ steps.ref_facts.outputs.revalidation || 'false' }}
       historical: ${{ steps.ref_facts.outputs.historical || 'false' }}
       native_private_pilot: ${{ steps.native_pilot.outputs.enabled || 'false' }}
       native_private_ref: ${{ steps.native_ref.outputs.enabled || 'false' }}
       merge_group_ref: ${{ steps.queue_facts.outputs.merge_group_ref || '' }}
+      source: ${{ steps.request_metadata.outputs.source || 'event' }}
+      request_id: ${{ steps.request_metadata.outputs.request_id || github.run_id }}
 
     steps:
       - name: Mask target repository and commit identities
@@ -126,6 +131,24 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD" --central-ci
 
+      - name: Resolve central request metadata
+        id: request_metadata
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source="$(jq -r '.client_payload.source // "event"' "$GITHUB_EVENT_PATH")"
+          case "$source" in
+            event|poller|manual) ;;
+            *) echo "::error::Central CI request source is invalid." >&2; exit 65 ;;
+          esac
+          request_id="$(jq -r '.client_payload.request_id // empty' "$GITHUB_EVENT_PATH")"
+          if [[ -z "$request_id" || ! "$request_id" =~ ^[A-Za-z0-9._:-]{1,128}$ ]]; then
+            echo "::error::Central CI request_id is invalid." >&2
+            exit 65
+          fi
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          echo "request_id=$request_id" >> "$GITHUB_OUTPUT"
+
       - name: Resolve central CI API scope
         id: api_scope
         env:
@@ -147,6 +170,22 @@ jobs:
           permission-actions: read
           permission-statuses: read
           permission-pull-requests: read
+          permission-checks: read
+
+      - name: Deduplicate central CI task
+        id: central_dedupe
+        env:
+          GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+          REPOSITORY: ${{ github.event.client_payload.repository }}
+          BASE_SHA: ${{ github.event.client_payload.base_sha || github.event.client_payload.merge_group_base_sha || github.event.client_payload.head_sha }}
+          HEAD_SHA: ${{ github.event.client_payload.head_sha }}
+          TARGET_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
+          REQUEST_ID: ${{ steps.request_metadata.outputs.request_id }}
+          FORCE: ${{ github.event.client_payload.force == true && 'true' || 'false' }}
+          AW_CONTROL_REPOSITORY: ${{ github.repository }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+        if: github.event.action == 'run-central-ci' || github.event.action == 'run-central-ci-ref' || github.event.action == 'run-central-ci-merge-group'
+        run: node scripts/central-ci-dedupe.ts
 
       # A merge group is a GitHub-built combined commit, not a PR snapshot. Its facts are re-read
       # live; a rebuilt or removed queue entry is never tested and never receives a verdict.
@@ -162,7 +201,7 @@ jobs:
 
       - name: Resolve branch CI request
         id: ref_facts
-        if: github.event.action == 'run-central-ci-ref'
+        if: github.event.action == 'run-central-ci-ref' || (github.event.action == 'run-central-ci' && github.event.client_payload.pr_number == 0)
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
@@ -176,6 +215,20 @@ jobs:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-ci-ref "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$REQUESTED_BRANCH"
+
+      - name: Validate requested branch base revision
+        if: (github.event.action == 'run-central-ci-ref' || (github.event.action == 'run-central-ci' && github.event.client_payload.pr_number == 0)) && github.event.client_payload.base_sha != ''
+        env:
+          REQUESTED_BASE_SHA: ${{ github.event.client_payload.base_sha }}
+          RESOLVED_BASE_SHA: ${{ steps.ref_facts.outputs.base_sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$REQUESTED_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$RESOLVED_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 65
+          [[ "$REQUESTED_BASE_SHA" == "$RESOLVED_BASE_SHA" ]] || {
+            echo "::error::Central CI request is stale; branch base changed after dispatch." >&2
+            exit 75
+          }
 
       - name: Validate central CI target
         env:
@@ -200,7 +253,7 @@ jobs:
         run: test "$IS_PRIVATE" = "false"
 
       - name: Validate control credential
-        if: github.event.action == 'run-central-ci'
+        if: github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -210,7 +263,7 @@ jobs:
 
       # Re-checked here because this workflow is the one that executes change code.
       - name: Enforce PR trust
-        if: github.event.action == 'run-central-ci'
+        if: github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -220,7 +273,7 @@ jobs:
 
       - name: Resolve PR CI control
         id: ci_control
-        if: github.event.action == 'run-central-ci'
+        if: github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         env:
           AW_CONTROL_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -260,7 +313,7 @@ jobs:
 
       - name: Resolve PR facts
         id: facts
-        if: github.event.action == 'run-central-ci'
+        if: github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -270,7 +323,7 @@ jobs:
 
       - name: Pin PR merge snapshot
         id: merge_ref
-        if: github.event.action == 'run-central-ci'
+        if: github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -365,8 +418,22 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Pinned PR merge snapshot: $merge_sha (base: $merge_base_sha, head: $merge_head_sha)"
 
+      - name: Validate requested PR base revision
+        if: github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0 && github.event.client_payload.base_sha != ''
+        env:
+          REQUESTED_BASE_SHA: ${{ github.event.client_payload.base_sha }}
+          RESOLVED_BASE_SHA: ${{ steps.merge_ref.outputs.base_sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$REQUESTED_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$RESOLVED_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 65
+          [[ "$REQUESTED_BASE_SHA" == "$RESOLVED_BASE_SHA" ]] || {
+            echo "::error::Central CI request is stale; PR base changed after dispatch." >&2
+            exit 75
+          }
+
       - name: Validate requested revision
-        if: github.event.action == 'run-central-ci'
+        if: github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         env:
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           RESOLVED_HEAD_SHA: ${{ steps.facts.outputs.head_sha }}
@@ -390,7 +457,7 @@ jobs:
 
       - name: Mint CI lease status token
         id: lease_status_app
-        if: (github.event.action == 'run-central-ci-ref' && steps.ref_facts.outputs.should_run == 'true') || (github.event.action == 'run-central-ci-merge-group' && steps.queue_facts.outputs.should_run == 'true')
+        if: steps.central_dedupe.outputs.should_run == 'true' && (((github.event.action == 'run-central-ci-ref' || (github.event.action == 'run-central-ci' && github.event.client_payload.pr_number == 0)) && steps.ref_facts.outputs.should_run == 'true') || (github.event.action == 'run-central-ci-merge-group' && steps.queue_facts.outputs.should_run == 'true'))
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -403,7 +470,7 @@ jobs:
       # starts, transfer CI Evidence ownership to this long-running run so later intakes see
       # an active verdict job even after the original lease expires.
       - name: Attach branch CI lease to active Central CI run
-        if: github.event.action == 'run-central-ci-ref' && steps.ref_facts.outputs.should_run == 'true'
+        if: steps.central_dedupe.outputs.should_run == 'true' && (github.event.action == 'run-central-ci-ref' || (github.event.action == 'run-central-ci' && github.event.client_payload.pr_number == 0)) && steps.ref_facts.outputs.should_run == 'true'
         env:
           AW_STATUS_API_TOKEN: ${{ steps.lease_status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
@@ -424,7 +491,7 @@ jobs:
       # Intake reserves a short lease on the queued commit. Transfer it to this run so later
       # intakes see an active verdict job instead of dispatching the same commit again.
       - name: Attach queued commit CI lease to active Central CI run
-        if: github.event.action == 'run-central-ci-merge-group' && steps.queue_facts.outputs.should_run == 'true'
+        if: steps.central_dedupe.outputs.should_run == 'true' && github.event.action == 'run-central-ci-merge-group' && steps.queue_facts.outputs.should_run == 'true'
         env:
           AW_STATUS_API_TOKEN: ${{ steps.lease_status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
@@ -446,7 +513,7 @@ jobs:
       # continues. Transfer the pending lease to the real Central CI run.
       - name: Mint active PR CI lease token
         id: pr_lease_status_app
-        if: github.event.action == 'run-central-ci'
+        if: steps.central_dedupe.outputs.should_run == 'true' && github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -456,7 +523,7 @@ jobs:
           permission-statuses: write
 
       - name: Attach PR CI lease to active Central CI run
-        if: github.event.action == 'run-central-ci'
+        if: steps.central_dedupe.outputs.should_run == 'true' && github.event.action == 'run-central-ci' && github.event.client_payload.pr_number != 0
         env:
           AW_STATUS_API_TOKEN: ${{ steps.pr_lease_status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
@@ -471,7 +538,7 @@ jobs:
       # Plan before launching independent security and platform jobs.
       # Private source remains on this runner and credentials are never persisted.
       - name: Require target checkout credentials
-        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
+        if: steps.central_dedupe.outputs.should_run == 'true' && steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
         env:
           CONTROL_REPOSITORY: ${{ steps.api_scope.outputs.is_control_repository }}
           TARGET_TOKEN: ${{ steps.app_read.outputs.token }}
@@ -482,7 +549,7 @@ jobs:
           fi
 
       - name: Checkout target for CI planning
-        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
+        if: steps.central_dedupe.outputs.should_run == 'true' && steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ format('{0}/{1}', steps.api_scope.outputs.owner, steps.api_scope.outputs.repository_name) }}
@@ -493,7 +560,7 @@ jobs:
           persist-credentials: false
 
       - name: Resolve trusted CI execution plan
-        if: steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
+        if: steps.central_dedupe.outputs.should_run == 'true' && steps.ref_facts.outputs.should_run != 'false' && steps.queue_facts.outputs.should_run != 'false' && steps.native_pilot.outputs.enabled != 'true' && steps.native_ref.outputs.enabled != 'true'
         id: execution_plan
         env:
           BASE_SHA: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
@@ -1009,6 +1076,9 @@ jobs:
           HISTORICAL: ${{ needs.prepare.outputs.historical }}
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CENTRAL_SOURCE: ${{ needs.prepare.outputs.source }}
+          CENTRAL_REQUEST_ID: ${{ needs.prepare.outputs.request_id }}
+          ACTION_WORKER_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -1164,6 +1234,7 @@ jobs:
             echo "::error::Central CI did not pass for $REPOSITORY@$HEAD_SHA: state=$state linux=$LINUX_RESULT security=$SECURITY_RESULT windows=$WINDOWS_RESULT"
             exit 1
           fi
+          echo "Central CI audit repository=$REPOSITORY pr=$PR_NUMBER base_sha=$AW_CI_SCOPE_BASE_SHA head_sha=$HEAD_SHA action_worker_sha=$ACTION_WORKER_SHA source=$CENTRAL_SOURCE request_id=$CENTRAL_REQUEST_ID run_id=$GITHUB_RUN_ID result=$state"
 
       - name: Dispatch asynchronous CI follow-ups
         if: success() && needs.prepare.outputs.merge_group_ref == '' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
