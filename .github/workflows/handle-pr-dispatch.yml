@@ -1004,9 +1004,9 @@ jobs:
           REPOSITORY: ${{ github.event.client_payload.repository }}
           PR_NUMBER: ${{ github.event.client_payload.pr_number }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          AW_PR_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch || github.event.repository.default_branch }}
+          AW_PR_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch || github.event.client_payload.target_branch }}
           AW_EXPECTED_PR_HEAD: ${{ github.event.client_payload.head_sha }}
-          REQUESTED_BRANCH: ${{ needs.govern.outputs.target_branch || github.event.client_payload.target_branch || github.event.repository.default_branch }}
+          REQUESTED_BRANCH: ${{ needs.govern.outputs.target_branch || github.event.client_payload.target_branch }}
         run: |
-          if [[ "$AW_PR_TARGET_BRANCH" != "$REQUESTED_BRANCH" ]]; then exit 0; fi
+          [[ -n "$AW_PR_TARGET_BRANCH" && "$AW_PR_TARGET_BRANCH" == "$REQUESTED_BRANCH" ]] || exit 0
           node scripts/resolve-unfinished-governance.ts "$REPOSITORY" "$PR_NUMBER" "$RUN_URL"

@@ -30,7 +30,7 @@ import {
   shouldCreateIncident,
 } from "./main-write-incidents.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
-import { defaultBranch } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
@@ -157,7 +157,8 @@ export async function auditRepositoryMain(
   isCentralStatusRequired = true,
   onMainSha?: (sha: string) => void,
   issueToken?: string,
-  skipIncidentCheck = false
+  skipIncidentCheck = false,
+  requestedBranch = ""
 ): Promise<{
   main_sha: string;
   pr_number: number;
@@ -165,11 +166,10 @@ export async function auditRepositoryMain(
   source?: "delta-clean-root";
 }> {
   const repositoryValue = await reader.get(`repos/${repository}`);
-  const liveDefaultBranch = getJsonString(repositoryValue, "default_branch");
-  const stableBranch = defaultBranch(repository);
-  if (liveDefaultBranch !== stableBranch) {
+  const stableBranch = requestedBranch || getJsonString(repositoryValue, "default_branch");
+  if (!isGovernedBranch(repository, stableBranch)) {
     throw new CliError(
-      `::error::Managed repository default branch must be governed: ${repository}.`,
+      `::error::Managed repository target branch must be governed: ${repository}.`,
       65
     );
   }
@@ -184,10 +184,11 @@ export async function auditRepositoryMain(
     repository,
     mainSha,
     isCentralStatusRequired,
-    { repositoryValue, mainCommit }
+    { repositoryValue, mainCommit },
+    stableBranch
   );
   if (!skipIncidentCheck) {
-    await assertNoOpenMainWriteIncidents(reader, repository, issueToken);
+    await assertNoOpenMainWriteIncidents(reader, repository, issueToken, stableBranch);
   }
   return {
     main_sha: mainSha,
@@ -269,33 +270,44 @@ async function main(): Promise<void> {
   const reader = prefetched.reader;
   const results: AuditResult[] = [];
   const statusPublicationErrors: string[] = [];
+  const requestedBranch = (process.env.MAIN_WRITE_AUDIT_BRANCH ?? "").trim();
+  if (requestedBranch && repositories.length > 1) {
+    throw new CliError(
+      "::error::MAIN_WRITE_AUDIT_BRANCH requires a single targeted repository.",
+      64
+    );
+  }
 
   for (const repository of repositories) {
     let mainSha = "";
     let hasVerifiedProvenance = false;
-    const stableBranch = defaultBranch(repository);
+    let stableBranch = "";
     try {
       const repositoryValue = await reader.get(`repos/${repository}`);
-      if (
-        !isJsonRecord(repositoryValue) ||
-        getJsonString(repositoryValue, "default_branch") !== stableBranch
-      ) {
+      const liveDefaultBranch = isJsonRecord(repositoryValue)
+        ? getJsonString(repositoryValue, "default_branch")
+        : "";
+      stableBranch = requestedBranch || liveDefaultBranch;
+      if (!isGovernedBranch(repository, stableBranch)) {
         throw new CliError(
-          `::error::Managed repository default branch must be governed: ${repository}.`,
+          `::error::Managed repository target branch must be governed: ${repository}.`,
           65
         );
       }
       const snapshot = prefetched.snapshots.get(repository);
-      let prefetchedMainSha = snapshot?.headSha ?? "";
+      let prefetchedMainSha =
+        snapshot && snapshot.defaultBranch === stableBranch ? snapshot.headSha : "";
       if (!shaPattern.test(prefetchedMainSha)) {
-        const mainCommit = await reader.get(`repos/${repository}/commits/${stableBranch}`);
+        const mainCommit = await reader.get(
+          `repos/${repository}/commits/${encodeURIComponent(stableBranch)}`
+        );
         prefetchedMainSha = getJsonString(mainCommit, "sha");
       }
       if (!shaPattern.test(prefetchedMainSha)) {
         throw new CliError(`::error::Managed repository main SHA is invalid: ${repository}.`, 65);
       }
       mainSha = prefetchedMainSha;
-      await assertNoOpenMainWriteIncidents(reader, repository, issueToken);
+      await assertNoOpenMainWriteIncidents(reader, repository, issueToken, stableBranch);
       const prefetchedStatuses = await reader.get(
         `repos/${repository}/commits/${prefetchedMainSha}/status`
       );
@@ -335,7 +347,8 @@ async function main(): Promise<void> {
           mainSha = sha;
         },
         issueToken,
-        true
+        true,
+        stableBranch
       );
       hasVerifiedProvenance = true;
       if (!(await hasReusableSuccessfulMainGuard(reader, repository, mainSha))) {

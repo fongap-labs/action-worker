@@ -97,11 +97,14 @@ pub fn verify_current_beta_source(
         .get(&format!("repos/{repository}"))
         .map_err(|error| PolicyError::new(error.message, 75))?;
     let private = source.get("private").and_then(Value::as_bool);
+    let live_default = source
+        .get("default_branch")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if !source.is_object()
         || (private != Some(false) && !(is_private_allowed && private == Some(true)))
         || source.get("full_name").and_then(Value::as_str) != Some(repository)
-        || source.get("default_branch").and_then(Value::as_str)
-            != parsed.default_branch(repository)
+        || !parsed.is_governed(repository, live_default)
     {
         return Err(PolicyError::new(
             if is_private_allowed {

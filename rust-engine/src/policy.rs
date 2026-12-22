@@ -196,6 +196,21 @@ impl BranchPolicy {
     pub fn entries(&self) -> &[GovernedBranch] {
         &self.entries
     }
+
+    /// A line keeps the unprefixed stable artifact namespace only when it owns
+    /// the repository's frozen unprefixed release identity. Repositories without
+    /// per-line release identities retain the historical default behavior.
+    pub fn uses_plain_stable_namespace(&self, record: &GovernedBranch) -> bool {
+        let has_release_ids = self
+            .entries
+            .iter()
+            .any(|entry| entry.repository.eq_ignore_ascii_case(&record.repository) && !entry.release_id.is_empty());
+        if has_release_ids {
+            !record.release_key.is_empty() && record.release_id == record.release_key
+        } else {
+            record.is_default()
+        }
+    }
 }
 
 fn valid_branch_name(branch: &str) -> bool {
@@ -296,19 +311,14 @@ pub fn parse_branch_policy(policy: &Value) -> PolicyResult<BranchPolicy> {
             if parsed_channels.is_empty() || !is_release_identity(&line_id) {
                 return Err(invalid());
             }
-            let is_default = branch == default_branch;
-            if !release_id.is_empty()
-                && (!is_release_identity(release_id)
-                    || release_id
-                        != format!(
-                            "{release_key}{}",
-                            if is_default {
-                                String::new()
-                            } else {
-                                format!("-{line_id}")
-                            }
-                        ))
-            {
+            // Release identity is frozen per governed line and independent of the
+            // repository default branch. Switching the default branch must not
+            // rename an existing tag or artifact namespace.
+            let release_identity_valid = release_id.is_empty()
+                || (!release_key.is_empty()
+                    && (release_id == release_key
+                        || release_id == format!("{release_key}-{line_id}")));
+            if !release_identity_valid || !is_release_identity(&line_id) {
                 return Err(invalid());
             }
             if !line_ids.insert(line_id.to_string())
@@ -760,15 +770,17 @@ pub fn resolve_repository_owner(repository: &str, owner_value: Option<&str>) -> 
     Ok(owner.to_string())
 }
 
-/// Privileged publication paths require the governed default branch of the repository.
+/// The live repository default branch must be one of its governed branches.
+/// The declarative record does not need to change when GitHub switches the
+/// default branch between governed candidate branches.
 pub fn assert_default_publication_branch(
     branch_policy: &Value,
     repository: &str,
     branch: &str,
 ) -> PolicyResult<()> {
-    if !parse_branch_policy(branch_policy)?.is_default(repository, branch) {
+    if !parse_branch_policy(branch_policy)?.is_governed(repository, branch) {
         return Err(PolicyError::new(
-            "Publication requires the repository default branch.",
+            "Publication requires a governed repository default branch.",
             75,
         ));
     }
@@ -812,7 +824,7 @@ pub fn release_artifact_name(
             65,
         ));
     }
-    let result = if channel == "stable" && record.is_default() {
+    let result = if channel == "stable" && parsed.uses_plain_stable_namespace(record) {
         name.to_string()
     } else {
         format!("{}-{channel}-{name}", record.line_id)
@@ -1250,6 +1262,11 @@ pub fn validate_pr_payload(
         .get("repository")
         .and_then(Value::as_str)
         .unwrap_or("");
+    if allow_target_branch && target_branch.is_empty() {
+        // Callers must name the real task target. Never fall back to a static
+        // default branch when resolving a PR or branch CI task.
+        return Err(invalid());
+    }
     let branch_request = object
         .get("pr_number")
         .and_then(Value::as_f64)
@@ -1530,6 +1547,39 @@ mod tests {
         assert_eq!(release_artifact_name(&policy, CONTROL, "next", "beta", "pkg").unwrap(), "next-beta-pkg");
         assert!(release_artifact_name(&policy, CONTROL, "next", "stable", "pkg").is_err());
         assert!(release_artifact_name(&policy, CONTROL, "main", "stable", "next-beta-pkg").is_err());
+    }
+
+    #[test]
+    fn switching_the_declared_default_branch_preserves_frozen_release_identity() {
+        let mut policy = branch_policy_fixture();
+        policy["repositories"][CONTROL]["default_branch"] = json!("next");
+        policy["repositories"][CONTROL]["governed_branches"]["next"]["channels"] =
+            json!(["stable", "beta"]);
+        let parsed = parse_branch_policy(&policy).unwrap();
+        assert_eq!(parsed.get(CONTROL, "main").unwrap().release_id, "control");
+        assert_eq!(parsed.get(CONTROL, "next").unwrap().release_id, "control-next");
+        assert_eq!(
+            release_tag(&policy, CONTROL, "main", "1.2.3").unwrap(),
+            "control-v1.2.3"
+        );
+        assert_eq!(
+            release_tag(&policy, CONTROL, "next", "1.2.3-beta.1").unwrap(),
+            "control-next-v1.2.3-beta.1"
+        );
+        assert_eq!(
+            release_artifact_name(&policy, CONTROL, "main", "stable", "pkg").unwrap(),
+            "pkg"
+        );
+        assert_eq!(
+            release_artifact_name(&policy, CONTROL, "next", "stable", "pkg").unwrap(),
+            "next-stable-pkg"
+        );
+        // Switching back must not rewrite either line's frozen identity or namespace.
+        policy["repositories"][CONTROL]["default_branch"] = json!("main");
+        assert_eq!(
+            release_artifact_name(&policy, CONTROL, "next", "stable", "pkg").unwrap(),
+            "next-stable-pkg"
+        );
     }
 
     #[test]

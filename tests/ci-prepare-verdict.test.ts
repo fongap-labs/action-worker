@@ -25,7 +25,8 @@ test("main and PR prepare failures both enter a signed fail-closed evidence publ
   assert.match(prepare.if ?? "", /needs\.prepare\.outputs\.head_sha != ''/);
   const failed = getStep("Publish failed CI Evidence for the current head");
   assert.match(failed.run ?? "", /PR_NUMBER" = "0"/);
-  assert.match(failed.run ?? "", /default_branch=/);
+  assert.doesNotMatch(failed.run ?? "", /default_branch=/);
+  assert.match(failed.run ?? "", /encoded_branch=.*TARGET_BRANCH/);
   assert.match(failed.run ?? "", /commits\/\$encoded_branch/);
   assert.match(failed.run ?? "", /pulls\/\$PR_NUMBER/);
   assert.match(failed.run ?? "", /"\$current_head" != "\$REQUESTED_HEAD_SHA"/);

@@ -38,7 +38,9 @@ export function parseFollowUpRequest(value: unknown): FollowUpRequest {
     ].includes(Object.keys(value).sort().join(",")) ||
     (value.target_branch !== undefined && typeof value.target_branch !== "string") ||
     !isGovernedBranch(repository, targetBranch) ||
-    (supportsChannel(repository, targetBranch, "beta") && value.pr_number === 0) ||
+    (!supportsChannel(repository, targetBranch, "stable") &&
+      supportsChannel(repository, targetBranch, "beta") &&
+      value.pr_number === 0) ||
     typeof value.repository !== "string" ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repository) ||
     typeof value.head_sha !== "string" ||
@@ -94,7 +96,7 @@ export function isCurrentFollowUpTarget(
   if (!isJsonRecord(target)) return false;
   if (request.pr_number === 0) {
     return (
-      isDefaultBranch(request.repository, targetBranch) &&
+      isGovernedBranch(request.repository, targetBranch) &&
       getJsonString(target, "sha") === request.head_sha
     );
   }
@@ -197,20 +199,20 @@ async function main(): Promise<void> {
       return;
     }
   } else {
-    const source = await reader.get(`repos/${request.repository}`);
-    const branch = getJsonString(source, "default_branch");
-    if (branch !== (findDefaultBranch(request.repository) ?? "")) {
+    // Push follow-ups are bound to the explicit governed target branch, not
+    // to whichever branch is currently the repository default.
+    if (!isGovernedBranch(request.repository, targetBranch)) {
       await skipStaleFollowUp(request);
       return;
     }
     const currentCommit = await reader.get(
-      `repos/${request.repository}/commits/${encodeURIComponent(branch)}`
+      `repos/${request.repository}/commits/${encodeURIComponent(targetBranch)}`
     );
     if (
       !isJsonRecord(currentCommit) ||
       !/^[0-9a-f]{40}$/.test(getJsonString(currentCommit, "sha"))
     ) {
-      throw new CliError("CI follow-up received an invalid default-branch head SHA.", 65);
+      throw new CliError("CI follow-up received an invalid target-branch head SHA.", 65);
     }
     if (!isCurrentFollowUpTarget(request, currentCommit, targetBranch)) {
       await skipStaleFollowUp(request);

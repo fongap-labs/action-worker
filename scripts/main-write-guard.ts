@@ -21,11 +21,8 @@ import {
 import type { MergeGroupCiScope } from "./ci-scope-receipt.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { assertNoOpenMainWriteIncidents } from "./main-write-incidents.ts";
-import { defaultBranch, isGovernedBranch } from "./branch-publication-policy.ts";
-import {
-  managedBranchWriteContext,
-  resolveManagedBranchMerge,
-} from "./managed-branch-provenance.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
+import { resolveManagedBranchMerge } from "./managed-branch-provenance.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { CliError } from "./runtime-command.ts";
 import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
@@ -106,7 +103,7 @@ export async function hasVerifiedMainWriteGuard(
 ): Promise<boolean> {
   const controlRepository = getControlRepository();
   const selfRunId = currentControlRunId();
-  const context = managedBranchWriteContext(repository, defaultBranch(repository));
+  const context = "Main Write Guard";
   const statuses = getJsonArray(value, "statuses")
     .filter(isJsonRecord)
     .filter((item) => getJsonString(item, "context") === context)
@@ -170,7 +167,8 @@ export async function commitStatusHistory(
 async function requireCentralPrEvidence(
   reader: GithubReader,
   repository: string,
-  prHeadSha: string
+  prHeadSha: string,
+  targetBranch: string
 ): Promise<void> {
   const status = await commitStatusHistory(reader, repository, prHeadSha);
   const controlRepository = getControlRepository();
@@ -179,7 +177,7 @@ async function requireCentralPrEvidence(
   const gateContexts = gateContextsForBranch(
     loadGateContract(),
     repository,
-    defaultBranch(repository)
+    targetBranch
   );
   const governance = verificationRecorder(`PR Governance ${label}`);
   if (
@@ -338,7 +336,8 @@ export async function validateMainWriteProvenance(
   repository: string,
   mainSha: string,
   isCentralStatusRequired: boolean,
-  auditSnapshot?: MainWriteAuditSnapshot
+  auditSnapshot?: MainWriteAuditSnapshot,
+  requestedBranch?: string
 ): Promise<MainWriteProvenance> {
   if (!repositoryPattern.test(repository) || !shaPattern.test(mainSha)) {
     throw new CliError("::error::Main write provenance input is invalid.", 64);
@@ -346,10 +345,13 @@ export async function validateMainWriteProvenance(
 
   const repositoryValue =
     auditSnapshot?.repositoryValue ?? (await reader.get(`repos/${repository}`));
-  const defaultBranchName = getJsonString(repositoryValue, "default_branch");
+  const liveDefaultBranch = getJsonString(repositoryValue, "default_branch");
+  const defaultBranchName = requestedBranch || liveDefaultBranch;
   if (!isGovernedBranch(repository, defaultBranchName)) {
     throw new CliError(
-      `::error::Managed repository default branch must be governed: ${repository}/${defaultBranchName}.`,
+      requestedBranch && requestedBranch !== liveDefaultBranch
+        ? `::error::Managed repository target branch must be governed: ${repository}/${defaultBranchName}.`
+        : `::error::Managed repository default branch must be governed: ${repository}/${defaultBranchName}.`,
       65
     );
   }
@@ -389,7 +391,7 @@ export async function validateMainWriteProvenance(
     throw new CliError("Invalid protected main transfer source.", 65);
   } else if (isCentralStatusRequired) {
     try {
-      await requireCentralPrEvidence(reader, repository, prHeadSha);
+      await requireCentralPrEvidence(reader, repository, prHeadSha, defaultBranchName);
     } catch (error) {
       // A merge-queue merge commits the combined queue commit itself; its PR head
       // gates may already be invalidated after the base advanced, while the signed
@@ -424,15 +426,18 @@ export async function assertTrustedMainWrite(
   reader: GithubReader,
   repository: string,
   mainSha: string,
-  isCentralStatusRequired = true
+  isCentralStatusRequired = true,
+  targetBranch?: string
 ): Promise<MainWriteProvenance> {
   const provenance = await validateMainWriteProvenance(
     reader,
     repository,
     mainSha,
-    isCentralStatusRequired
+    isCentralStatusRequired,
+    undefined,
+    targetBranch
   );
-  await assertNoOpenMainWriteIncidents(reader, repository);
+  await assertNoOpenMainWriteIncidents(reader, repository, undefined, targetBranch);
   const label = `Main Write Guard ${repository}@${mainSha.slice(0, 12)}`;
   const guard = verificationRecorder(label);
   let observed: JsonRecord[] = [];

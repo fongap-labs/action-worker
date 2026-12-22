@@ -10,6 +10,7 @@ import { dispatchBetaPushDeploys } from "./beta-push-dispatch.ts";
 import {
   assertDefaultPublicationBranch,
   isDefaultBranch,
+  isGovernedBranch,
   repositoryBranches,
   supportsChannel,
 } from "./branch-publication-policy.ts";
@@ -265,7 +266,7 @@ export async function resolveScheduledDeploys(
       !isJsonRecord(metadata) ||
       metadata.private !== false ||
       metadata.full_name !== repository ||
-      !isDefaultBranch(repository, getJsonString(metadata, "default_branch")) ||
+      !isGovernedBranch(repository, getJsonString(metadata, "default_branch")) ||
       betaBranch === undefined
     ) {
       continue;

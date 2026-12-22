@@ -16,17 +16,29 @@ const failureFingerprint = "f".repeat(62);
 // Unit fixtures use ungoverned repository names. A repository without a branch
 // record keeps the control plane's default record, so run every scan as the
 // control plane unless a test names another excluded repository.
-const scan = (...args: Parameters<typeof scanMainCi>): ReturnType<typeof scanMainCi> =>
-  scanMainCi(
-    args[0],
-    args[1],
-    args[2],
-    args[3] || controlRepository,
-    args[4],
-    args[5],
-    args[6],
-    args[7]
+const scan = (...args: Parameters<typeof scanMainCi>): ReturnType<typeof scanMainCi> => {
+  const reader = args[1];
+  const withMetadata = {
+    async get(path: string): Promise<unknown> {
+      const repository = /^repos\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(path)?.[1];
+      if (repository) {
+        return { full_name: repository, private: false, default_branch: "main" };
+      }
+      return reader.get(path);
+    },
+  };
+  const [policy, , dispatch, excluded, reserve, only, controlSha, revalidate] = args;
+  return scanMainCi(
+    policy,
+    withMetadata,
+    dispatch,
+    excluded || controlRepository,
+    reserve,
+    only,
+    controlSha,
+    revalidate
   );
+};
 
 function signedFailures(
   repository: string,

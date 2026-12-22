@@ -260,7 +260,7 @@ mod tests {
             "Main write incident: aaaaaaaaaaaa"
         );
         assert!(incident_title("main", "main", REPOSITORY, &policy).is_err());
-        assert!(incident_title(&"a".repeat(40), "next", REPOSITORY, &policy).is_err());
+        assert!(incident_title(&"a".repeat(40), "next", REPOSITORY, &policy).is_ok());
         assert!(incident_title(&"a".repeat(40), "dev", REPOSITORY, &policy).is_err());
     }
 

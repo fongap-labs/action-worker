@@ -389,11 +389,15 @@ test("manual release and deploy cannot bypass unresolved main-write incidents", 
     if (name.endsWith("audit-main-writes.ts")) {
       assert.match(
         code,
-        /await assertNoOpenMainWriteIncidents\(reader, repository, issueToken\)/,
+        /await assertNoOpenMainWriteIncidents\(reader, repository, issueToken(?:, \w+)?\)/,
         name
       );
     } else if (name.endsWith("main-write-guard.ts")) {
-      assert.match(code, /await assertNoOpenMainWriteIncidents\(reader, repository\)/, name);
+      assert.match(
+        code,
+        /await assertNoOpenMainWriteIncidents\(reader, repository(?:, \w+)?(?:, \w+)?\)/,
+        name
+      );
     }
   }
 });

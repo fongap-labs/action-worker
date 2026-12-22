@@ -34,9 +34,8 @@ jobs:
       owner: ${{ steps.api_scope.outputs.owner }}
       repository_name: ${{ steps.api_scope.outputs.repository_name }}
       pr_number: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number }}
-      target_branch: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
-      branch_role: ${{ steps.payload.outputs.target_is_default == 'true' && 'stable' || steps.payload.outputs.target_is_default == 'false' && 'beta' || steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || 'stable' }}
-      default_branch: ${{ steps.branch_policy.outputs.DEFAULT_BRANCH }}
+      target_branch: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch }}
+      branch_role: ${{ steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || (contains(steps.payload.outputs.target_channels, 'stable') && 'stable') || (contains(steps.payload.outputs.target_channels, 'beta') && 'beta') || 'unmanaged' }}
       managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
       pr_title: ${{ steps.facts.outputs.title }}
       base_sha: ${{ steps.revisions.outputs.base_sha }}
@@ -190,10 +189,15 @@ jobs:
           REPOSITORY: ${{ github.event.client_payload.repository }}
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           SCHEMA_VERSION: ${{ github.event.client_payload.schema_version }}
-          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
+          REQUESTED_BRANCH: ${{ github.event.client_payload.target_branch }}
           REVALIDATION: ${{ github.event.client_payload.revalidation == true }}
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
         run: |
+          set -Eeuo pipefail
+          [[ -n "$REQUESTED_BRANCH" ]] || {
+            echo "::error::Branch CI requires an explicit target_branch." >&2
+            exit 65
+          }
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-ci-ref "$REPOSITORY" "$REQUESTED_HEAD_SHA" "$REQUESTED_BRANCH"
 
       # Branch policy may reject an unmanaged push or a queue shadow ref before
@@ -205,7 +209,7 @@ jobs:
           REPOSITORY: ${{ github.event.client_payload.repository }}
           BASE_SHA: ${{ github.event.client_payload.base_sha || github.event.client_payload.merge_group_base_sha || github.event.client_payload.head_sha }}
           HEAD_SHA: ${{ github.event.client_payload.head_sha }}
-          TARGET_BRANCH: ${{ github.event.client_payload.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
+          TARGET_BRANCH: ${{ github.event.client_payload.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch }}
           REQUEST_ID: ${{ steps.request_metadata.outputs.request_id }}
           FORCE: ${{ github.event.client_payload.force == true && 'true' || 'false' }}
           AW_CONTROL_REPOSITORY: ${{ github.repository }}
@@ -288,7 +292,7 @@ jobs:
           IS_PRIVATE: ${{ steps.visibility.outputs.is_private }}
           EVENT_ACTION: ${{ github.event.action }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number || '0' }}
-          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch || steps.branch_policy.outputs.DEFAULT_BRANCH }}
+          TARGET_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" native-ci-enrollment "$REPOSITORY" "$IS_PRIVATE" "$EVENT_ACTION" "$PR_NUMBER" "$TARGET_BRANCH"
 
@@ -1464,7 +1468,6 @@ jobs:
           REQUESTED_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
           TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
           TARGET_BRANCH_ROLE: ${{ needs.prepare.outputs.branch_role }}
-          DEFAULT_BRANCH: ${{ needs.prepare.outputs.default_branch }}
           MANAGED_BRANCHES: ${{ needs.prepare.outputs.managed_branches }}
           CI_ACTION: ${{ github.event.action }}
           QUEUE_VERIFIED: ${{ needs.prepare.outputs.queue_verified }}
@@ -1490,9 +1493,7 @@ jobs:
             gate=merge_validation
           elif [ "$PR_NUMBER" = "0" ]; then
             [ "$TARGET_BRANCH_ROLE" = "stable" ] || exit 0
-            default_branch="$(gh api "repos/$REPOSITORY" --jq '.default_branch')"
-            [ "$default_branch" = "$DEFAULT_BRANCH" ] || exit 0
-            encoded_branch="$(jq -rn --arg branch "$default_branch" '$branch | @uri')"
+            encoded_branch="$(jq -rn --arg branch "$TARGET_BRANCH" '$branch | @uri')"
             current_head="$(gh api "repos/$REPOSITORY/commits/$encoded_branch" --jq '.sha')"
           elif [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
             pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"

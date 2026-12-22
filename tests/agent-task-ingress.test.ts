@@ -137,9 +137,10 @@ test("task target SHA is resolved from central branch policy, never from caller 
   const received: string[] = [];
   const fakeFetch = async (_token: string, path: string) => {
     received.push(path);
-    return path.endsWith(`/branches/${stableBranch}`)
-      ? { name: stableBranch, commit: { sha, commit: { tree: { sha } } } }
-      : { default_branch: stableBranch };
+    if (path.endsWith(`/branches/${stableBranch}`)) {
+      return { name: stableBranch, commit: { sha, commit: { tree: { sha } } } };
+    }
+    return { full_name: "fongap-labs/ai-gateway", private: false, default_branch: stableBranch };
   };
   assert.deepEqual(
     await resolveTrustedTaskSource("fongap-labs/ai-gateway", "read-only", fakeFetch),

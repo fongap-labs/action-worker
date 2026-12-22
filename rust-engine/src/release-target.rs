@@ -41,8 +41,8 @@ pub fn release_target_from_artifact(
     let branch = request
         .get("source_branch")
         .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && parsed.is_governed(source_repository, value))
         .map(str::to_string)
-        .or_else(|| parsed.default_branch(source_repository).map(str::to_string))
         .ok_or_else(|| PolicyError::new("Release source branch is not governed.", 65))?;
     assert_release_tag(
         branch_policy,
