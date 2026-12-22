@@ -8,7 +8,6 @@ import { assertBetaPushReceipt } from "./beta-push-dispatch.ts";
 import {
   assertDeployEnvironment,
   assertDefaultPublicationBranch,
-  defaultBranch,
   findDefaultBranch,
   isDefaultWorkflowRef,
   isGovernedBranch,
@@ -218,7 +217,7 @@ async function main(): Promise<void> {
   const repository = await reader.get(`repos/${request.source_repository}`);
   const defaultBranchName = getJsonString(repository, "default_branch");
   assertDefaultPublicationBranch(request.source_repository, defaultBranchName);
-  const branch = request.source_branch ?? defaultBranch(request.source_repository);
+  const branch = request.source_branch ?? defaultBranchName;
   const isBeta = request.environment === "beta";
   if (request.environment) {
     assertDeployEnvironment(request.source_repository, branch, request.environment);

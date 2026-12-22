@@ -5,7 +5,7 @@ import {
   parseBetaDeployTargets,
   verifyBetaDeploySource,
 } from "./beta-deploy-authorization.ts";
-import { findDefaultBranch, repositoryBranches } from "./branch-publication-policy.ts";
+import { isGovernedBranch, repositoryBranches } from "./branch-publication-policy.ts";
 import type { JsonReader } from "./ci-evidence.ts";
 import {
   parseDeployPlan,
@@ -106,7 +106,7 @@ export async function resolveBetaPushCandidates(
       !isJsonRecord(repo) ||
       repo.full_name !== repository ||
       repo.private !== false ||
-      repo.default_branch !== (findDefaultBranch(repository) ?? "")
+      !isGovernedBranch(repository, getJsonString(repo, "default_branch"))
     ) {
       continue;
     }

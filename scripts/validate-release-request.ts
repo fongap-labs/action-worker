@@ -2,6 +2,7 @@ import {
   assertReleaseVersion,
   governedBranch,
   governedBranches,
+  usesPlainStableNamespace,
 } from "./branch-publication-policy.ts";
 import { isJsonRecord } from "./github-api.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
@@ -107,7 +108,7 @@ export function validateRelease(
   if (!record.channels.includes(channel)) {
     throw new CliError("Release source branch does not support the requested channel.", 65);
   }
-  const plainArtifact = channel === "stable" && record.isDefault;
+  const plainArtifact = channel === "stable" && usesPlainStableNamespace(record);
   if (
     plainArtifact
       ? governedBranches().some((item) =>

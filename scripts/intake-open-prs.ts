@@ -1068,7 +1068,7 @@ async function dispatchEvent(
       head_sha: headSha,
       ...(shaPattern.test(baseSha) ? { base_sha: baseSha } : {}),
       source: "event",
-      ...(!isDefaultBranch(repository, targetBranch) ? { target_branch: targetBranch } : {}),
+      ...(eventType === "run-dependency-repair" ? {} : { target_branch: targetBranch }),
     },
   };
 

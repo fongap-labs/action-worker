@@ -275,7 +275,7 @@ test("Node lock repair grants use central tools and one exact lockfile in the wo
   }
 });
 
-test("Node lock repair is restricted to public main PRs and never managed head branches", () => {
+test("Node lock repair is restricted to public governed-branch PRs and never managed head branches", () => {
   const rule = {
     ...manifest.repairs[0],
     id: "npm-lock",
@@ -297,7 +297,8 @@ test("Node lock repair is restricted to public main PRs and never managed head b
     changed_paths: ["package.json"],
   };
   assert.equal(selectDependencyRepair(grant, facts)?.adapter, "npm-lock");
-  assert.equal(selectDependencyRepair(grant, { ...facts, base_ref: "next" }), null);
+  assert.equal(selectDependencyRepair(grant, { ...facts, base_ref: "next" })?.adapter, "npm-lock");
+  assert.equal(selectDependencyRepair(grant, { ...facts, base_ref: "feature" }), null);
   assert.equal(selectDependencyRepair(grant, { ...facts, is_public: false }), null);
   assert.equal(selectDependencyRepair(grant, { ...facts, head_ref: "main" }), null);
   assert.equal(selectDependencyRepair(grant, { ...facts, head_ref: "next" }), null);

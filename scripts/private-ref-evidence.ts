@@ -7,7 +7,7 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
-import { findDefaultBranch, isGovernedBranch } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 import { isPendingPrivateCiRun, PrivateCiPendingError } from "./private-ci-wait.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -159,7 +159,7 @@ export async function fetchAndVerifyPrivateRef(
     !isJsonRecord(repository) ||
     repository.private !== true ||
     getJsonString(repository, "full_name") !== repo ||
-    getJsonString(repository, "default_branch") !== (findDefaultBranch(repo) ?? "") ||
+    !isGovernedBranch(repo, getJsonString(repository, "default_branch")) ||
     !isJsonRecord(branch) ||
     !isJsonRecord(branch.object) ||
     !shaPattern.test(getJsonString(branch.object, "sha")) ||

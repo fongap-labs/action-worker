@@ -596,7 +596,7 @@ test("retired Delta history target no longer grants main write authorization", a
   );
 });
 
-test("managed branch attribution only accepts the stable branch", async () => {
+test("managed branch attribution accepts every governed branch and rejects unmanaged refs", async () => {
   const commit = { sha: mainSha, commit: { message: "fix: example (#44)" } };
   const { reader } = fixture("fix: example (#44)", [goodPr], goodPr);
   assert.deepEqual(await resolveManagedBranchMerge(reader, repository, "main", mainSha, commit), {
@@ -604,7 +604,7 @@ test("managed branch attribution only accepts the stable branch", async () => {
     pr_head_sha: headSha,
   });
   await assert.rejects(
-    resolveManagedBranchMerge(reader, repository, "next", mainSha, commit),
+    resolveManagedBranchMerge(reader, repository, "feature", mainSha, commit),
     /Invalid managed branch merge attribution input/
   );
 });

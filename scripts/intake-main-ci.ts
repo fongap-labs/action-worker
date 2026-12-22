@@ -4,7 +4,11 @@ import {
   trustedControlRunId,
 } from "./ci-evidence.ts";
 import { decideCiFailureRetry, hasUnresolvedCiEvidenceFailure } from "./ci-failure-budget.ts";
-import { defaultBranchCiContext, loadGateContract } from "./governance-gate-contract.ts";
+import {
+  defaultBranchCiContext,
+  gateContextsForBranch,
+  loadGateContract,
+} from "./governance-gate-contract.ts";
 import { parseCiFailureMarker } from "./ci-failure-fingerprint.ts";
 import { readJobLog } from "./diagnose-ci-failure.ts";
 import {
@@ -27,8 +31,13 @@ type GithubGet = {
   get(path: string): Promise<unknown>;
 };
 
-type Dispatch = (repository: string, headSha: string, baseSha?: string) => Promise<void>;
-type Reserve = (repository: string, headSha: string) => Promise<void>;
+type Dispatch = (
+  repository: string,
+  headSha: string,
+  baseSha: string | undefined,
+  targetBranch: string
+) => Promise<void>;
+type Reserve = (repository: string, headSha: string, targetBranch: string) => Promise<void>;
 
 export type CiIntakeResult = {
   repositories: number;
@@ -76,9 +85,17 @@ function pendingLeaseActive(fact: StatusFact, nowMs = Date.now()): boolean {
   );
 }
 
-/** The main CI status context this repository's default branch is governed by. */
-function mainCiContext(repository: string, controlRepository: string): string {
-  return defaultBranchCiContext(loadGateContract(), repository, controlRepository);
+/** The CI status context for the live default branch targeted by this task. */
+function mainCiContext(
+  repository: string,
+  targetBranch: string,
+  controlRepository: string
+): string {
+  const contract = loadGateContract();
+  if (!(repository in contract.branch_status_contexts)) {
+    return defaultBranchCiContext(contract, repository, controlRepository);
+  }
+  return gateContextsForBranch(contract, repository, targetBranch).ci_evidence;
 }
 
 async function ciState(
@@ -87,9 +104,10 @@ async function ciState(
   controlRepository: string,
   repository: string,
   sha: string,
+  targetBranch: string,
   currentControlHeadSha = ""
 ): Promise<"dispatch" | "in-flight" | "processed"> {
-  const context = mainCiContext(repository, controlRepository);
+  const context = mainCiContext(repository, targetBranch, controlRepository);
   const fact = latestStatus(value, context, repository, sha);
   if (!fact) return "dispatch";
   // Main CI is required even when a signed PR gate is allowed to skip PR CI.
@@ -166,9 +184,20 @@ async function ciState(
 async function defaultHead(
   reader: GithubGet,
   repository: string
-): Promise<{ headSha: string; baseSha: string }> {
-  // GitHub defaults the List commits endpoint to the repository's default branch.
-  // Request only its first commit so the default HEAD is resolved in one read.
+): Promise<{ headSha: string; baseSha: string; targetBranch: string }> {
+  // Resolve the live default branch from GitHub metadata. This is the one task
+  // whose semantics explicitly require the repository default branch; the
+  // branch name is then carried explicitly as target_branch end to end.
+  const metadata = await reader.get(`repos/${repository}`);
+  const targetBranch = isJsonRecord(metadata) ? getJsonString(metadata, "default_branch") : "";
+  if (
+    !isJsonRecord(metadata) ||
+    metadata.full_name !== repository ||
+    !/^[A-Za-z0-9._/-]{1,200}$/.test(targetBranch) ||
+    targetBranch.includes("..")
+  ) {
+    throw new CliError(`Repository default branch metadata is invalid: ${repository}.`, 65);
+  }
   const commits = await reader.get(`repos/${repository}/commits?per_page=1`);
   if (!Array.isArray(commits) || !isJsonRecord(commits[0])) {
     throw new CliError(`GitHub default-branch commit list response is invalid: ${repository}.`, 65);
@@ -181,7 +210,11 @@ async function defaultHead(
   if (!shaPattern.test(headSha)) {
     throw new CliError(`Repository default head SHA is invalid: ${repository}.`, 65);
   }
-  return { headSha, baseSha: shaPattern.test(baseSha) ? baseSha : headSha };
+  return {
+    headSha,
+    baseSha: shaPattern.test(baseSha) ? baseSha : headSha,
+    targetBranch,
+  };
 }
 
 export async function scanMainCi(
@@ -195,7 +228,8 @@ export async function scanMainCi(
   revalidate?: (
     repository: string,
     headSha: string,
-    status: unknown
+    status: unknown,
+    targetBranch: string
   ) => Promise<{
     count: number;
     isCurrentDispatched: boolean;
@@ -215,10 +249,10 @@ export async function scanMainCi(
 
   for (const repository of repositories) {
     try {
-      const { headSha, baseSha } = await defaultHead(reader, repository);
+      const { headSha, baseSha, targetBranch } = await defaultHead(reader, repository);
       const status = await reader.get(`repos/${repository}/commits/${headSha}/status`);
       if (revalidate) {
-        const recovery = await revalidate(repository, headSha, status);
+        const recovery = await revalidate(repository, headSha, status, targetBranch);
         result.dispatched += recovery.count;
         if (recovery.isCurrentDispatched) continue;
       }
@@ -228,6 +262,7 @@ export async function scanMainCi(
         excludedRepository,
         repository,
         headSha,
+        targetBranch,
         currentControlHeadSha
       );
       if (state === "in-flight") {
@@ -239,9 +274,9 @@ export async function scanMainCi(
         continue;
       }
       if (reserve) {
-        await reserve(repository, headSha);
+        await reserve(repository, headSha, targetBranch);
       }
-      await dispatch(repository, headSha, baseSha);
+      await dispatch(repository, headSha, baseSha, targetBranch);
       result.dispatched += 1;
     } catch (error) {
       result.failed_repositories.push(repository);
@@ -264,7 +299,8 @@ async function reserveCiStatus(
   controlRepository: string,
   token: string,
   repository: string,
-  headSha: string
+  headSha: string,
+  targetBranch: string
 ): Promise<void> {
   const runId = process.env.GITHUB_RUN_ID ?? "";
   const serverUrl = (process.env.GITHUB_SERVER_URL ?? "https://github.com").replace(/\/+$/, "");
@@ -276,7 +312,7 @@ async function reserveCiStatus(
     token,
     repository,
     headSha,
-    mainCiContext(repository, controlRepository),
+    mainCiContext(repository, targetBranch, controlRepository),
     "Central CI queued by central intake",
     targetUrl
   );
@@ -288,6 +324,7 @@ async function dispatchCentralCi(
   repository: string,
   headSha: string,
   baseSha: string,
+  targetBranch: string,
   isRevalidation = false
 ): Promise<void> {
   const safeRepository = repository.replace(/[^A-Za-z0-9_.-]/g, "-");
@@ -299,6 +336,7 @@ async function dispatchCentralCi(
       repository,
       base_sha: baseSha,
       head_sha: headSha,
+      target_branch: targetBranch,
       source: "event",
       ...(isRevalidation ? { revalidation: true } : {}),
     },
@@ -315,6 +353,7 @@ async function dispatchCentralCi(
     }
   );
 }
+
 
 async function main(): Promise<void> {
   const policyRaw = readRepositoryPolicyText() ?? "";
@@ -360,17 +399,24 @@ async function main(): Promise<void> {
   const result = await scanMainCi(
     policy,
     reader,
-    async (repository, headSha, baseSha) => {
-      await dispatchCentralCi(controlRepository, ingressToken, repository, headSha, baseSha ?? headSha);
+    async (repository, headSha, baseSha, targetBranch) => {
+      await dispatchCentralCi(
+        controlRepository,
+        ingressToken,
+        repository,
+        headSha,
+        baseSha ?? headSha,
+        targetBranch
+      );
     },
     controlRepository,
-    async (repository, headSha) => {
-      await reserveCiStatus(controlRepository, statusToken, repository, headSha);
+    async (repository, headSha, targetBranch) => {
+      await reserveCiStatus(controlRepository, statusToken, repository, headSha, targetBranch);
     },
     onlyRepository || target,
     controlSha,
     shouldRevalidate
-      ? async (repository, headSha, status) => {
+      ? async (repository, headSha, status, targetBranch) => {
           const history = await reader.get(`repos/${repository}/commits?sha=${headSha}&per_page=2`);
           const previousSha = previousMainCommitSha(history, headSha);
           let count = 0;
@@ -406,6 +452,7 @@ async function main(): Promise<void> {
                 repository,
                 sha,
                 shaPattern.test(parent) ? parent : sha,
+                targetBranch,
                 true
               );
               count += 1;

@@ -125,11 +125,17 @@ function parseBranchPolicy(policy: unknown): Map<string, RepositoryBranchPolicy>
       }
       const mergeQueue = entry.merge_queue === true;
       const isDefault = branch === defaultBranch;
+      // Release identity is frozen per governed line and never depends on which
+      // branch happens to be the repository default. Switching the default branch
+      // must not rename an existing tag or artifact namespace.
+      const releaseIdentityValid =
+        releaseId === "" ||
+        (releaseKey !== "" &&
+          (releaseId === releaseKey || releaseId === `${releaseKey}-${lineId}`));
       if (
         lineIds.has(lineId) ||
-        (releaseId !== "" && releaseIds.has(releaseId)) ||
-        (releaseId !== "" &&
-          releaseId !== `${releaseKey}${isDefault ? "" : `-${lineId}`}`)
+        !releaseIdentityValid ||
+        (releaseId !== "" && releaseIds.has(releaseId))
       ) {
         invalid();
       }
@@ -315,15 +321,36 @@ export function assertDeployEnvironment(
   invalid("Deploy channel mismatch: stable uses production; beta uses beta.");
 }
 
-/** Privileged publication paths require a governed default branch of the repository. */
+/**
+ * The live repository default branch must be one of its governed branches.
+ * The declarative branch record does not need to change when GitHub switches
+ * the default branch between governed candidate branches.
+ */
 export function assertDefaultPublicationBranch(
   repository: string,
   branch: string,
   policy: unknown = readBranchPolicy()
 ): void {
-  if (!isDefaultBranch(repository, branch, policy)) {
-    throw new CliError("Publication requires the repository default branch.", 75);
+  if (!isGovernedBranch(repository, branch, policy)) {
+    throw new CliError("Publication requires a governed repository default branch.", 75);
   }
+}
+
+/**
+ * A branch keeps the unprefixed stable artifact namespace only when it owns the
+ * repository's frozen unprefixed release identity. Repositories that have not
+ * declared per-line release identities retain the historical default-branch
+ * behavior until they opt into line identities.
+ */
+export function usesPlainStableNamespace(
+  record: GovernedBranch,
+  policy: unknown = readBranchPolicy()
+): boolean {
+  const branches = repositoryBranches(record.repository, policy);
+  if (branches.some((item) => item.releaseId !== "")) {
+    return record.releaseKey !== "" && record.releaseId === record.releaseKey;
+  }
+  return record.isDefault;
 }
 
 /** Workflow refs restricted to the default branch of the running repository. */
@@ -342,13 +369,22 @@ export function isDefaultWorkflowRef(
   return env.GITHUB_REF === `refs/heads/${expected}`;
 }
 
-/** Ordinary pull requests target the repository default branch. */
+/** Ordinary pull requests target the live repository default branch. */
 export async function resolveOrdinaryTargetBranch(
   get: (path: string) => Promise<unknown>,
   repository: string,
   policy: unknown = readBranchPolicy()
 ): Promise<{ branch: string; sha: string; tree: string }> {
-  const branch = defaultBranch(repository, policy);
+  const metadata = await get(`repos/${repository}`);
+  const branch = isJsonRecord(metadata) ? getJsonString(metadata, "default_branch") : "";
+  if (
+    !isJsonRecord(metadata) ||
+    metadata.full_name !== repository ||
+    branch === "" ||
+    !isGovernedBranch(repository, branch, policy)
+  ) {
+    throw new CliError("Managed repository default branch is not governed.", 75);
+  }
   const value = await get(`repos/${repository}/branches/${branch}`);
   if (!isJsonRecord(value) || value.name !== branch || !isJsonRecord(value.commit)) {
     throw new CliError("Managed branch snapshot is unavailable.", 75);
@@ -361,6 +397,20 @@ export async function resolveOrdinaryTargetBranch(
     throw new CliError("Managed branch snapshot is invalid.", 75);
   }
   return { branch, sha, tree };
+}
+
+/** Whether a branch is the live GitHub default branch (semantics that truly require it). */
+export async function isLiveDefaultBranch(
+  get: (path: string) => Promise<unknown>,
+  repository: string,
+  branch: string
+): Promise<boolean> {
+  const metadata = await get(`repos/${repository}`);
+  return (
+    isJsonRecord(metadata) &&
+    metadata.full_name === repository &&
+    getJsonString(metadata, "default_branch") === branch
+  );
 }
 
 function repositoryGrants(value?: unknown): unknown {
@@ -504,7 +554,7 @@ export function releaseArtifactName(
     throw new CliError("Release artifact channel or name length is invalid.", 65);
   }
   const result =
-    channel === "stable" && record.isDefault
+    channel === "stable" && usesPlainStableNamespace(record, policy)
       ? name
       : `${record.lineId}-${channel}-${name}`;
   if (result.length > 128) {

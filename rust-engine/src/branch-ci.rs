@@ -105,9 +105,10 @@ fn is_sha(value: &str) -> bool {
 }
 
 /// Compatibility label for workflow outputs. Roles no longer exist in the
-/// branch policy; the label is derived from the governed branch record.
+/// branch policy; the label is derived from the branch's channel capabilities,
+/// never from its current default-branch status.
 fn branch_label(record: &GovernedBranch) -> String {
-    if record.is_default() {
+    if record.supports("stable") {
         "stable".to_string()
     } else if record.supports("beta") {
         "beta".to_string()
@@ -184,6 +185,12 @@ pub fn resolve_branch_ci_ref_facts(
     if !crate::is_repository_name(repository) || !is_sha(requested_sha) {
         return Err(PolicyError::new("Branch CI identity is invalid.", 64));
     }
+    if requested_branch.is_empty() {
+        return Err(PolicyError::new(
+            "Branch CI requires an explicit target branch.",
+            64,
+        ));
+    }
     let branches = parse_branch_policy(branch_policy)?;
     // The native merge queue pushes a temporary copy of its base branch. That ref is
     // the base branch's CI, not an unmanaged branch, so resolve the record from the
@@ -219,12 +226,8 @@ pub fn resolve_branch_ci_ref_facts(
             75,
         ));
     }
-    if record.is_default() && text(&metadata, "default_branch") != record.branch {
-        return Err(PolicyError::new(
-            "Formal CI requires the repository's default branch.",
-            75,
-        ));
-    }
+    // Default-branch status is a repository setting, not a CI capability. Every
+    // governed branch runs central CI from the event's explicit target ref.
     if record.is_beta_only() && metadata.get("private").and_then(Value::as_bool) != Some(false) {
         return Ok(BranchCiFacts::skipped(
             repository,

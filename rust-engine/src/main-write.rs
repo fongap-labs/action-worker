@@ -96,15 +96,7 @@ pub fn has_verified_main_write_guard(
         .ok()
         .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
         .and_then(|value| value.parse::<u64>().ok());
-    let parsed = crate::policy::parse_branch_policy(branch_policy)?;
-    let stable = parsed
-        .default_branch(repository)
-        .ok_or_else(|| {
-            PolicyError::new("Managed repository has no governed default branch.", 65)
-        })?
-        .to_string();
-    let context =
-        crate::provenance::managed_branch_write_context(&stable, repository, branch_policy)?;
+    let context = "Main Write Guard";
     let statuses = value
         .get("statuses")
         .and_then(Value::as_array)
@@ -191,17 +183,12 @@ pub fn validate_main_write_provenance(
             .map_err(|error| PolicyError::new(error.message, 65))
     };
     let parsed = crate::policy::parse_branch_policy(branch_policy)?;
-    let stable = parsed
-        .default_branch(repository)
-        .ok_or_else(|| {
-            PolicyError::new("Managed repository has no governed default branch.", 65)
-        })?
-        .to_string();
     let repository_value = read(format!("repos/{repository}"))?;
-    if text(&repository_value, "default_branch") != stable {
+    let stable = text(&repository_value, "default_branch").to_string();
+    if !parsed.is_governed(repository, &stable) {
         return Err(PolicyError::new(
             format!(
-                "::error::Managed repository default branch must be the governed default ({stable}): {repository}."
+                "::error::Managed repository default branch must be governed ({stable}): {repository}."
             ),
             65,
         ));

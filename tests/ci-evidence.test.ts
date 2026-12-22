@@ -975,10 +975,11 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
   }
 });
 
-test("signed write guard identities are scoped to the stable branch", () => {
+test("signed write guard identities are scoped to governed branches", () => {
   assert.equal(managedBranchWriteContext(controlRepository, stableBranch), "Main Write Guard");
+  assert.equal(managedBranchWriteContext(controlRepository, betaBranch), "Main Write Guard");
   assert.throws(
-    () => managedBranchWriteContext(controlRepository, betaBranch),
+    () => managedBranchWriteContext(controlRepository, "unmanaged-feature"),
     /Invalid managed branch/
   );
   const context = managedBranchWriteContext(controlRepository, stableBranch);

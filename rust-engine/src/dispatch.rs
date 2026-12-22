@@ -59,9 +59,9 @@ fn read_current_pr_base_sha(
 }
 
 pub fn parse_dispatch_args(args: &[String], branch_policy: &Value) -> PolicyResult<DispatchInputs> {
-    if args.len() != 6 && args.len() != 7 {
+    if args.len() != 7 {
         return Err(PolicyError::new(
-            "Usage: aw-engine dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch]",
+            "Usage: aw-engine dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> <managed-branch>",
             64,
         ));
     }
@@ -78,13 +78,13 @@ pub fn parse_dispatch_args(args: &[String], branch_policy: &Value) -> PolicyResu
         ));
     }
     let branches = parse_branch_policy(branch_policy)?;
-    let target_branch = match args.get(6) {
-        Some(branch) => branch.clone(),
-        None => branches
-            .default_branch(repository)
-            .unwrap_or_default()
-            .to_string(),
-    };
+    let target_branch = args[6].clone();
+    if target_branch.is_empty() {
+        return Err(PolicyError::new(
+            "Central CI target branch must be explicit and governed.",
+            64,
+        ));
+    }
     if !branches.is_governed(repository, &target_branch) {
         return Err(PolicyError::new(
             "Central CI target is not a managed branch.",
@@ -428,6 +428,7 @@ mod tests {
             "a".repeat(40),
             "https://github.com/fongap-labs/action-worker/actions/runs/1".to_string(),
             "policies/execution.json".to_string(),
+            "main".to_string(),
         ];
         assert_eq!(
             parse_dispatch_args(&valid, &policy()).unwrap().target_branch,
@@ -438,8 +439,9 @@ mod tests {
             |args: &mut Vec<String>| args[1] = "0".to_string(),
             |args: &mut Vec<String>| args[2] = String::new(),
             |args: &mut Vec<String>| args[3] = "main".to_string(),
-            |args: &mut Vec<String>| args.truncate(5),
-            |args: &mut Vec<String>| args.push("feature".to_string()),
+            |args: &mut Vec<String>| args.truncate(6),
+            |args: &mut Vec<String>| args[6] = "feature".to_string(),
+            |args: &mut Vec<String>| args.push("extra".to_string()),
         ] {
             let mut candidate = valid.clone();
             mutate(&mut candidate);

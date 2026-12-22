@@ -26,12 +26,14 @@ test("Central CI never cancels an active test for the same head SHA", () => {
   assert.doesNotMatch(workflow, /cancel-in-progress: true/);
 });
 
-test("branch ref CI falls back to the governed default branch", () => {
+test("branch ref CI requires an explicit governed target branch", () => {
   assert.match(
     workflow,
-    /REQUESTED_BRANCH: \$\{\{ github\.event\.client_payload\.target_branch \|\| steps\.branch_policy\.outputs\.DEFAULT_BRANCH \}\}/
+    /REQUESTED_BRANCH: \$\{\{ github\.event\.client_payload\.target_branch \}\}/
   );
+  assert.doesNotMatch(workflow, /outputs\.DEFAULT_BRANCH/);
   assert.doesNotMatch(workflow, /outputs\.STABLE_BRANCH/);
+  assert.match(workflow, /Branch CI requires an explicit target_branch/);
 });
 
 test("central CI classifies failed logs before publishing a signed retry marker", () => {
@@ -252,7 +254,8 @@ test("a pull request CI that fails in prepare still publishes a failure verdict"
   assert.match(job, /permissions: \{\}/);
   assert.match(job, /\[ "\$current_head" != "\$REQUESTED_HEAD_SHA" \]/);
   assert.match(job, /if \[ "\$PR_NUMBER" = "0" \]; then/);
-  assert.match(job, /default_branch=.*gh api/);
+  assert.match(job, /encoded_branch=.*TARGET_BRANCH/);
+  assert.doesNotMatch(job, /default_branch=/);
   assert.match(job, /permission-contents: read/);
   assert.match(
     job,

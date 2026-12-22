@@ -6,7 +6,7 @@ import {
   isSafeRelativePath as safeRelativePath,
 } from "./lib/manifest-input-validation.ts";
 import { CliError } from "./runtime-command.ts";
-import { isDefaultBranch, isGovernedBranch } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 
 /** The PR changed or is ineligible for repair while intake was scanning it. */
 export class DependencyRepairUnavailable extends CliError {
@@ -324,7 +324,7 @@ export function hasPotentialDependencyRepair(
   return manifest.repairs.some(
     (repair) =>
       (repair.adapter === "uv-lock" ||
-        (isDefaultBranch(facts.repository, facts.base_ref ?? "") && facts.is_public === true)) &&
+        (isGovernedBranch(facts.repository, facts.base_ref ?? "") && facts.is_public === true)) &&
       !isGovernedBranch(facts.repository, facts.head_ref) &&
       repair.trusted_actor === facts.actor &&
       facts.head_ref.startsWith(repair.head_prefix)
@@ -354,7 +354,7 @@ export function selectDependencyRepair(
   const matches = manifest.repairs.filter(
     (repair) =>
       (repair.adapter === "uv-lock" ||
-        (isDefaultBranch(facts.repository, facts.base_ref ?? "") && facts.is_public === true)) &&
+        (isGovernedBranch(facts.repository, facts.base_ref ?? "") && facts.is_public === true)) &&
       !isGovernedBranch(facts.repository, facts.head_ref) &&
       repair.trusted_actor === facts.actor &&
       facts.head_ref.startsWith(repair.head_prefix) &&

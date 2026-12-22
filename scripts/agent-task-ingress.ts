@@ -3,9 +3,8 @@ import {
   findDefaultBranch,
   isDefaultBranch,
   isGovernedBranch,
-  resolveOrdinaryTargetBranch,
 } from "./branch-publication-policy.ts";
-import { GithubHttpError, isJsonRecord } from "./github-api.ts";
+import { GithubHttpError, getJsonString, isJsonRecord } from "./github-api.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
@@ -163,18 +162,30 @@ export async function resolveTrustedTaskSource(
 ): Promise<{ branch: string; sha: string }> {
   if (!REPO.test(repository)) throw new CliError("Invalid repository.", 64);
   const metadata = await fetcher(token, `repos/${repository}`);
+  const branch = typeof metadata.default_branch === "string" ? metadata.default_branch : "";
   if (
-    metadata.default_branch !== findDefaultBranch(repository) ||
+    metadata.full_name !== repository ||
+    !branch ||
+    !isGovernedBranch(repository, branch) ||
     metadata.archived === true ||
     metadata.disabled === true
   ) {
-    throw new CliError("Target repository is not an active main-branch project.", 77);
+    throw new CliError("Target repository is not an active governed-branch project.", 77);
   }
-  const target = await resolveOrdinaryTargetBranch((path) => fetcher(token, path), repository);
-  if (metadata.private !== false && !isGovernedBranch(repository, target.branch)) {
+  const snapshot = await fetcher(token, `repos/${repository}/branches/${branch}`);
+  const commit = isJsonRecord(snapshot) && isJsonRecord(snapshot.commit) ? snapshot.commit : undefined;
+  const sha = commit ? getJsonString(commit, "sha") : "";
+  if (
+    !isJsonRecord(snapshot) ||
+    getJsonString(snapshot, "name") !== branch ||
+    !SHA.test(sha)
+  ) {
+    throw new CliError("Target repository default branch snapshot is invalid.", 75);
+  }
+  if (metadata.private !== false && !isGovernedBranch(repository, branch)) {
     throw new CliError("Private task execution requires an admitted branch.", 77);
   }
-  return { branch: target.branch, sha: target.sha };
+  return { branch, sha };
 }
 
 export function agentDispatchPayload(

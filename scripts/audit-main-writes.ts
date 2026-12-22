@@ -30,7 +30,7 @@ import {
   shouldCreateIncident,
 } from "./main-write-incidents.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
-import { defaultBranch } from "./branch-publication-policy.ts";
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
@@ -165,9 +165,8 @@ export async function auditRepositoryMain(
   source?: "delta-clean-root";
 }> {
   const repositoryValue = await reader.get(`repos/${repository}`);
-  const liveDefaultBranch = getJsonString(repositoryValue, "default_branch");
-  const stableBranch = defaultBranch(repository);
-  if (liveDefaultBranch !== stableBranch) {
+  const stableBranch = getJsonString(repositoryValue, "default_branch");
+  if (!isGovernedBranch(repository, stableBranch)) {
     throw new CliError(
       `::error::Managed repository default branch must be governed: ${repository}.`,
       65
@@ -273,13 +272,13 @@ async function main(): Promise<void> {
   for (const repository of repositories) {
     let mainSha = "";
     let hasVerifiedProvenance = false;
-    const stableBranch = defaultBranch(repository);
+    let stableBranch = "";
     try {
       const repositoryValue = await reader.get(`repos/${repository}`);
-      if (
-        !isJsonRecord(repositoryValue) ||
-        getJsonString(repositoryValue, "default_branch") !== stableBranch
-      ) {
+      stableBranch = isJsonRecord(repositoryValue)
+        ? getJsonString(repositoryValue, "default_branch")
+        : "";
+      if (!isGovernedBranch(repository, stableBranch)) {
         throw new CliError(
           `::error::Managed repository default branch must be governed: ${repository}.`,
           65
