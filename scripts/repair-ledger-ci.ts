@@ -82,6 +82,7 @@ export async function verifiedRepairCiDigest(
     controlRepository,
     targetRepository: repository,
     targetSha: headSha,
+    expectedBranch: branch,
     runAttempts: 1,
     retryDelayMs: 0,
   };

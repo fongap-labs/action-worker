@@ -178,7 +178,14 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
       continue;
     }
     try {
-      await verifyBetaDeploySource(reader, repository, sha, controlRepository, repositoryPolicy);
+      await verifyBetaDeploySource(
+        reader,
+        repository,
+        sha,
+        controlRepository,
+        repositoryPolicy,
+        branch
+      );
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       console.log(`Beta push source proof not ready: ${repository}@${sha}`);

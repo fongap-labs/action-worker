@@ -182,6 +182,7 @@ async function main(): Promise<void> {
       targetRepository: request.repository,
       targetSha: request.head_sha,
       expectedPrScope,
+      expectedBranch: targetBranch,
       workflowPaths: [".github/workflows/central-ci-dispatch.yml"],
       runAttempts: 18,
       retryDelayMs: 5_000,

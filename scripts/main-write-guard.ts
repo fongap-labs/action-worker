@@ -197,6 +197,7 @@ async function requireCentralPrEvidence(
       controlRepository,
       targetRepository: repository,
       targetSha: prHeadSha,
+      expectedBranch: targetBranch,
       trace: evidence.trace,
     }))
   ) {

@@ -498,7 +498,8 @@ async function main(): Promise<void> {
       controlRepository,
       betaPolicy,
       betaRepositoryPolicy,
-      approvedTarget
+      approvedTarget,
+      sourceBranch
     );
     writeEvidence = "Beta branch CI evidence: verified";
   } else {
@@ -569,6 +570,7 @@ async function main(): Promise<void> {
       controlRepository: controlRepositoryOf(),
       targetRepository: sourceRepository,
       targetSha: sourceSha,
+      expectedBranch: sourceBranch,
     }))
   ) {
     throw new CliError(
