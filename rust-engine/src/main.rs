@@ -4204,6 +4204,7 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
             control_repository: &control,
             target_repository: &request.source_repository,
             target_sha: &request.source_sha,
+            expected_branch: Some(branch.as_str()),
             workflow_paths: &workflow_paths,
             // Read-only previews do not dispatch CI. Only inspect existing evidence.
             status_attempts: if std::env::var("AW_VALIDATION_ONLY").as_deref() == Ok("true") {

@@ -104,3 +104,12 @@ test("central CI requires explicit targets and branch ref payloads carry target_
   const prIntake = await readFile("scripts/intake-open-prs.ts", "utf8");
   assert.match(prIntake, /target_branch: targetBranch/);
 });
+
+test("release validation binds CI evidence to the explicit source branch", async () => {
+  const source = await readFile("rust-engine/src/main.rs", "utf8");
+  const start = source.indexOf("fn validate_release_build_request_command");
+  assert.ok(start >= 0, "release validation command must exist");
+  const next = source.indexOf("\nfn ", start + 1);
+  const body = source.slice(start, next < 0 ? undefined : next);
+  assert.match(body, /expected_branch: Some\(branch\.as_str\(\)\)/);
+});
