@@ -72,7 +72,7 @@ test("Beta producer must be the exact completed central manual build", () => {
   };
   assert.doesNotThrow(() => assertBetaProducer(request, run, control));
   for (const invalid of [
-    { head_branch: betaBranch },
+    { head_branch: betaBranch === stableBranch ? `${stableBranch}-other` : betaBranch },
     { run_attempt: 2 },
     { path: ".github/workflows/ci.yml" },
     { event: "repository_dispatch" },
