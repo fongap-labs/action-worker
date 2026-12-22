@@ -9,8 +9,10 @@ import { readDshValidationPolicy } from "../scripts/dsh-upstream-validation.ts";
 import {
   dshRejectionsForPolicy,
   dshTagHistoryForPolicy,
+  markDshCandidatePrOpen,
   recordDshDiscovery,
   rejectDshCandidate,
+  supersedeDshCandidate,
 } from "../scripts/dsh-upstream-state.ts";
 import {
   createEmptyLedger,
@@ -134,6 +136,32 @@ test("tag movement does not erase an open candidate pull request", () => {
   assert.doesNotThrow(() =>
     validateStateLedgerDocument({ ...moved, revision: 1 }),
   );
+});
+
+test("candidate PR lifecycle records the PR identity and is idempotent", () => {
+  const assessment = assessments([release()]);
+  const first = recordDshDiscovery(empty(), policy, assessment, now);
+  const key = assessment[0]!.candidate_key;
+  const opened = markDshCandidatePrOpen(first, key, 27, now);
+  assert.equal(opened.dsh_upstream.candidates[key]?.status, "PR_OPEN");
+  assert.equal(opened.dsh_upstream.candidates[key]?.pr_number, 27);
+  assert.equal(markDshCandidatePrOpen(opened, key, 27, now), opened);
+  assert.throws(() => markDshCandidatePrOpen(opened, key, 28, now), /different pull request/u);
+  assert.throws(() => markDshCandidatePrOpen(first, key, 0, now), /PR number/u);
+  assert.doesNotThrow(() =>
+    validateStateLedgerDocument({ ...opened, revision: 1 }),
+  );
+});
+
+test("stale discovered candidates are superseded and cannot reopen", () => {
+  const assessment = assessments([release()]);
+  const first = recordDshDiscovery(empty(), policy, assessment, now);
+  const key = assessment[0]!.candidate_key;
+  const superseded = supersedeDshCandidate(first, key, "TARGET_BASELINE_ADVANCED", now);
+  assert.equal(superseded.dsh_upstream.candidates[key]?.status, "SUPERSEDED");
+  assert.equal(superseded.dsh_upstream.candidates[key]?.reason, "TARGET_BASELINE_ADVANCED");
+  assert.throws(() => markDshCandidatePrOpen(superseded, key, 31, now), /not eligible/u);
+  assert.doesNotThrow(() => validateStateLedgerDocument({ ...superseded, revision: 1 }));
 });
 
 test("explicit candidate rejection survives discovery and applies to the exact target identity", () => {

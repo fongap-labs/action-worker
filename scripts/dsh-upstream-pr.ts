@@ -1,0 +1,587 @@
+import {
+  decodeGithubContent,
+  getJsonNumber,
+  getJsonString,
+  GithubReader,
+  isGithubMissing,
+  isJsonRecord,
+} from "./github-api.ts";
+import {
+  compareDshVersions,
+  createDshStateStore,
+} from "./dsh-upstream-discovery.ts";
+import { readDshValidationPolicy } from "./dsh-upstream-validation.ts";
+import {
+  markDshCandidateMerged,
+  markDshCandidatePrOpen,
+  rejectDshCandidate,
+  supersedeDshCandidate,
+} from "./dsh-upstream-state.ts";
+import type {
+  DshCandidateRecord,
+  StateLedgerDocument,
+} from "./state-ledger.ts";
+import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
+
+const shaPattern = /^[0-9a-f]{40}$/u;
+const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+
+type EngineLock = {
+  schema_version: 1;
+  engine: Record<string, unknown> & {
+    repository: string;
+    version: string;
+    commit: string;
+  };
+  source: Record<string, unknown> & { mode: "fixed-commit" };
+  [key: string]: unknown;
+};
+
+function parseEngineLock(raw: string, repository: string): EngineLock {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw) as unknown;
+  } catch {
+    throw new CliError("Delta DSH engine lock is invalid JSON.", 65);
+  }
+  if (
+    !isJsonRecord(value) ||
+    value.schema_version !== 1 ||
+    !isJsonRecord(value.engine) ||
+    value.engine.repository !== `https://github.com/${repository}` ||
+    typeof value.engine.version !== "string" ||
+    typeof value.engine.commit !== "string" ||
+    !shaPattern.test(value.engine.commit) ||
+    !isJsonRecord(value.source) ||
+    value.source.mode !== "fixed-commit"
+  ) {
+    throw new CliError("Delta DSH engine lock does not identify the configured fixed upstream.", 65);
+  }
+  return value as EngineLock;
+}
+
+export function dshCandidateBranchName(version: string, commitSha: string): string {
+  if (
+    !version ||
+    version.length > 128 ||
+    /[\r\n\0]/u.test(version) ||
+    !shaPattern.test(commitSha)
+  ) {
+    throw new CliError("DSH candidate branch identity is invalid.", 65);
+  }
+  const safeVersion = version.replace(/[^A-Za-z0-9._-]/gu, "-");
+  return `automation/dsh-upgrade-${safeVersion}-${commitSha.slice(0, 12)}`;
+}
+
+export function prepareDshCandidateEngineLock(
+  raw: string,
+  candidate: Pick<DshCandidateRecord, "version" | "tag" | "commit_sha">,
+  upstreamRepository: string,
+  tagPrefix: string,
+  selectedAt: string,
+): string {
+  const lock = parseEngineLock(raw, upstreamRepository);
+  if (
+    !shaPattern.test(candidate.commit_sha) ||
+    candidate.tag !== `${tagPrefix}${candidate.version}` ||
+    !/^\d{4}-\d{2}-\d{2}$/u.test(selectedAt) ||
+    new Date(`${selectedAt}T00:00:00Z`).toISOString().slice(0, 10) !== selectedAt
+  ) {
+    throw new CliError("DSH candidate does not identify a valid release tag and commit.", 65);
+  }
+  return `${JSON.stringify(
+    {
+      ...lock,
+      engine: {
+        ...lock.engine,
+        ref: candidate.tag,
+        commit: candidate.commit_sha,
+        version: candidate.version,
+        selected_at: selectedAt,
+        selection: `Candidate DSH ${candidate.tag} resolved to immutable commit ${candidate.commit_sha}; validation and review are required before merge.`,
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+export function selectDshCandidateForPr(
+  document: StateLedgerDocument,
+): DshCandidateRecord | null {
+  if (
+    Object.values(document.dsh_upstream.candidates).some((candidate) =>
+      ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status)
+    )
+  ) {
+    return null;
+  }
+  return Object.values(document.dsh_upstream.candidates)
+    .filter((candidate) => candidate.status === "DISCOVERED" && candidate.reason === null)
+    .sort((left, right) => {
+      const compared = compareDshVersions(right.version, left.version);
+      return compared || left.commit_sha.localeCompare(right.commit_sha);
+    })[0] ?? null;
+}
+
+function objectSha(value: unknown, description: string): string {
+  if (!isJsonRecord(value) || !isJsonRecord(value.object)) {
+    throw new CliError(`GitHub ${description} response is invalid.`, 65);
+  }
+  const sha = getJsonString(value.object, "sha");
+  if (!shaPattern.test(sha)) throw new CliError(`GitHub ${description} SHA is invalid.`, 65);
+  return sha;
+}
+
+function readPullNumber(value: unknown): number {
+  const number = getJsonNumber(value, "number");
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new CliError("GitHub DSH pull request response is invalid.", 65);
+  }
+  return number;
+}
+
+async function writeGithubApi(path: string, payload: Record<string, unknown>): Promise<unknown> {
+  const token = process.env.AW_DSH_TARGET_WRITE_TOKEN ?? "";
+  if (!token) throw new CliError("DSH candidate PR creation requires its scoped target token.", 77);
+  const output = await runText(
+    "gh",
+    ["api", path, "--method", "POST", "--input", "-"],
+    {
+      env: { ...process.env, GH_TOKEN: token },
+      input: JSON.stringify(payload),
+      maxBuffer: 2 * 1024 * 1024,
+      timeoutMs: 30_000,
+    },
+  );
+  try {
+    return JSON.parse(output) as unknown;
+  } catch {
+    throw new CliError("GitHub DSH candidate write returned invalid JSON.", 65);
+  }
+}
+
+async function dispatchCandidateValidation(input: {
+  repository: string;
+  branch: string;
+  candidate: DshCandidateRecord;
+  prNumber: number;
+  baseSha: string;
+  headSha: string;
+}): Promise<void> {
+  const token = process.env.AW_DSH_TARGET_ACTIONS_TOKEN ?? "";
+  if (!token) {
+    throw new CliError("DSH candidate validation dispatch requires its scoped Actions token.", 77);
+  }
+  if (!shaPattern.test(input.baseSha) || !shaPattern.test(input.headSha)) {
+    throw new CliError("DSH candidate validation target identity is invalid.", 65);
+  }
+  await runText(
+    "gh",
+    [
+      "api",
+      `repos/${input.repository}/actions/workflows/dsh-upstream-validation.yml/dispatches`,
+      "--method",
+      "POST",
+      "--input",
+      "-",
+    ],
+    {
+      env: { ...process.env, GH_TOKEN: token },
+      input: JSON.stringify({
+        ref: input.branch,
+        inputs: {
+          candidate_tag: input.candidate.tag,
+          candidate_version: input.candidate.version,
+          candidate_sha: input.candidate.commit_sha,
+          tier: "L1",
+          target_branch: input.branch,
+          target_pr_number: String(input.prNumber),
+          target_base_sha: input.baseSha,
+          target_head_sha: input.headSha,
+        },
+      }),
+      maxBuffer: 64 * 1024,
+      timeoutMs: 30_000,
+    },
+  );
+}
+
+async function targetLockAt(
+  reader: GithubReader,
+  repository: string,
+  commitSha: string,
+): Promise<string> {
+  const value = await reader.get(
+    `repos/${repository}/contents/engine/lock.json?ref=${commitSha}`,
+  );
+  return decodeGithubContent(value, "Delta engine lock is unavailable.");
+}
+
+async function commitCandidateBranch(
+  reader: GithubReader,
+  repository: string,
+  branch: string,
+  baseSha: string,
+  candidateLock: string,
+  candidate: DshCandidateRecord,
+  upstreamRepository: string,
+): Promise<string> {
+  const refPath = `repos/${repository}/git/ref/heads/${branch}`;
+  try {
+    const existingSha = objectSha(await reader.get(refPath), "candidate branch");
+    const comparison = await reader.get(
+      `repos/${repository}/compare/${baseSha}...${existingSha}`,
+    );
+    const changedFiles = isJsonRecord(comparison) && Array.isArray(comparison.files)
+      ? comparison.files
+      : [];
+    if (
+      !isJsonRecord(comparison) ||
+      getJsonNumber(comparison, "ahead_by") !== 1 ||
+      getJsonNumber(comparison, "behind_by") !== 0 ||
+      changedFiles.length !== 1 ||
+      !isJsonRecord(changedFiles[0]) ||
+      getJsonString(changedFiles[0], "filename") !== "engine/lock.json"
+    ) {
+      throw new CliError("Existing DSH candidate branch contains unexpected commits or files.", 65);
+    }
+    const existingLock = parseEngineLock(
+      await targetLockAt(reader, repository, existingSha),
+      upstreamRepository,
+    );
+    const expectedLock = parseEngineLock(candidateLock, upstreamRepository);
+    if (
+      existingLock.engine.version !== candidate.version ||
+      existingLock.engine.commit !== candidate.commit_sha ||
+      existingLock.engine.ref !== candidate.tag ||
+      expectedLock.engine.commit !== existingLock.engine.commit
+    ) {
+      throw new CliError("Existing DSH candidate branch has a different lock; automatic update is blocked.", 65);
+    }
+    return existingSha;
+  } catch (error) {
+    if (!isGithubMissing(error)) throw error;
+  }
+
+  const baseCommit = await reader.get(`repos/${repository}/git/commits/${baseSha}`);
+  const baseTreeSha = getJsonString(
+    isJsonRecord(baseCommit) && isJsonRecord(baseCommit.tree) ? baseCommit.tree : null,
+    "sha",
+  );
+  if (!shaPattern.test(baseTreeSha)) throw new CliError("Delta target base tree SHA is invalid.", 65);
+  const tree = await writeGithubApi(`repos/${repository}/git/trees`, {
+    base_tree: baseTreeSha,
+    tree: [
+      {
+        path: "engine/lock.json",
+        mode: "100644",
+        type: "blob",
+        content: candidateLock,
+      },
+    ],
+  });
+  const treeSha = getJsonString(tree, "sha");
+  if (!shaPattern.test(treeSha)) throw new CliError("Created DSH candidate tree SHA is invalid.", 65);
+  const commit = await writeGithubApi(`repos/${repository}/git/commits`, {
+    message: `chore(deps): propose DSH ${candidate.version}\n\n候选锁定指向 ${candidate.tag} 与 ${candidate.commit_sha}；通过验证和审核前不得合并。`,
+    tree: treeSha,
+    parents: [baseSha],
+  });
+  const commitSha = getJsonString(commit, "sha");
+  if (!shaPattern.test(commitSha)) throw new CliError("Created DSH candidate commit SHA is invalid.", 65);
+  const ref = await writeGithubApi(`repos/${repository}/git/refs`, {
+    ref: `refs/heads/${branch}`,
+    sha: commitSha,
+  });
+  if (objectSha(ref, "created candidate branch") !== commitSha) {
+    throw new CliError("GitHub created an unexpected DSH candidate branch head.", 65);
+  }
+  return commitSha;
+}
+
+async function assertPullChangesOnlyEngineLock(
+  reader: GithubReader,
+  repository: string,
+  prNumber: number,
+): Promise<void> {
+  const files = await reader.get(
+    `repos/${repository}/pulls/${prNumber}/files?per_page=100`,
+  );
+  if (
+    !Array.isArray(files) ||
+    files.length !== 1 ||
+    !isJsonRecord(files[0]) ||
+    getJsonString(files[0], "filename") !== "engine/lock.json"
+  ) {
+    throw new CliError("Existing DSH candidate PR contains changes beyond the authoritative engine lock.", 65);
+  }
+}
+
+function pullRequestBody(candidate: DshCandidateRecord, baseline: EngineLock): string {
+  return [
+    "由 Action Worker 根据 DSH 上游 release tag 自动生成的候选锁定 PR。",
+    "",
+    `- 上游 tag：${candidate.tag}`,
+    `- 上游版本：${candidate.version}`,
+    `- 上游 commit：${candidate.commit_sha}`,
+    `- 当前稳定基线：${baseline.engine.version} (${baseline.engine.commit})`,
+    "- 只修改权威运行时锁 engine/lock.json；未通过可信验证及中央门禁前不得合并。",
+    "- 本候选不会自动合并或提升为正式稳定版本。",
+  ].join("\n");
+}
+
+async function recordPullRequest(
+  store: NonNullable<ReturnType<typeof createDshStateStore>>,
+  candidateKey: string,
+  prNumber: number,
+): Promise<void> {
+  await store.update(
+    "dsh-upstream",
+    (current, now) => {
+      if (!current) throw new CliError("DSH durable candidate state disappeared.", 65);
+      return markDshCandidatePrOpen(current, candidateKey, prNumber, now.toISOString());
+    },
+    "Record DSH candidate pull request",
+  );
+}
+
+async function reconcileClosedCandidate(
+  store: NonNullable<ReturnType<typeof createDshStateStore>>,
+  reader: GithubReader,
+  repository: string,
+  candidate: DshCandidateRecord,
+): Promise<void> {
+  if (candidate.pr_number === null) return;
+  let pull: unknown;
+  try {
+    pull = await reader.get(`repos/${repository}/pulls/${candidate.pr_number}`);
+  } catch (error) {
+    if (!isGithubMissing(error)) throw error;
+    pull = null;
+  }
+  if (isJsonRecord(pull) && pull.state === "open") {
+    console.log(`DSH candidate PR #${candidate.pr_number} remains active; no competing candidate is opened.`);
+    return;
+  }
+  if (isJsonRecord(pull) && pull.merged === true) {
+    await store.update(
+      "dsh-upstream",
+      (current, now) => {
+        if (!current) throw new CliError("DSH durable candidate state disappeared.", 65);
+        return markDshCandidateMerged(
+          current,
+          candidate.candidate_key,
+          candidate.pr_number!,
+          now.toISOString(),
+        );
+      },
+      "Record merged DSH candidate pull request",
+    );
+    console.log(`DSH candidate PR #${candidate.pr_number} is merged; discovery will reconcile the new baseline next cycle.`);
+    return;
+  }
+  await store.update(
+    "dsh-upstream",
+    (current, now) => {
+      if (!current) throw new CliError("DSH durable candidate state disappeared.", 65);
+      return rejectDshCandidate(
+        current,
+        candidate.candidate_key,
+        "CANDIDATE_PR_CLOSED_WITHOUT_MERGE",
+        now.toISOString(),
+      );
+    },
+    "Reject closed DSH candidate pull request",
+  );
+  console.log(`DSH candidate PR #${candidate.pr_number} was closed without merge and is recorded as rejected.`);
+}
+
+async function recordDiscoveredCandidatePrClosure(
+  store: NonNullable<ReturnType<typeof createDshStateStore>>,
+  candidate: DshCandidateRecord,
+  prNumber: number,
+  merged: boolean,
+): Promise<void> {
+  await store.update(
+    "dsh-upstream",
+    (current, now) => {
+      if (!current) throw new CliError("DSH durable candidate state disappeared.", 65);
+      return merged
+        ? markDshCandidateMerged(current, candidate.candidate_key, prNumber, now.toISOString())
+        : rejectDshCandidate(
+          current,
+          candidate.candidate_key,
+          "CANDIDATE_PR_CLOSED_WITHOUT_MERGE",
+          now.toISOString(),
+        );
+    },
+    merged ? "Record merged DSH candidate pull request" : "Reject closed DSH candidate pull request",
+  );
+  console.log(
+    merged
+      ? `DSH candidate PR #${prNumber} was already merged and is recorded in durable state.`
+      : `DSH candidate PR #${prNumber} was already closed without merge and is recorded as rejected.`,
+  );
+}
+
+async function main(): Promise<void> {
+  const policy = readDshValidationPolicy();
+  if (!repositoryPattern.test(policy.target_repository)) {
+    throw new CliError("DSH target repository policy is invalid.", 65);
+  }
+  const readToken = process.env.AW_DSH_TARGET_READ_TOKEN ?? "";
+  if (!readToken) throw new CliError("DSH candidate PR creation requires a scoped target read token.", 77);
+  const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", readToken);
+  const store = createDshStateStore();
+  if (!store) throw new CliError("DSH candidate PR creation requires durable discovery state.", 77);
+  const current = await store.read("dsh-upstream");
+  if (!current) {
+    console.log("DSH candidate PR creation skipped: no durable discovery state exists.");
+    return;
+  }
+  const active = Object.values(current.document.dsh_upstream.candidates).find((candidate) =>
+    ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status),
+  );
+  if (active) {
+    await reconcileClosedCandidate(store, reader, policy.target_repository, active);
+    return;
+  }
+  const candidate = selectDshCandidateForPr(current.document);
+  if (!candidate) {
+    console.log("DSH candidate PR creation skipped: no eligible undispatched candidate exists.");
+    return;
+  }
+
+  const baseCommit = await reader.get(
+    `repos/${policy.target_repository}/commits/${encodeURIComponent(policy.target_branch)}`,
+  );
+  const baseSha = getJsonString(baseCommit, "sha");
+  if (!shaPattern.test(baseSha)) throw new CliError("Delta Custom branch head SHA is invalid.", 65);
+  const baseRaw = await targetLockAt(reader, policy.target_repository, baseSha);
+  const baseline = parseEngineLock(baseRaw, policy.upstream_repository);
+  const order = compareDshVersions(candidate.version, baseline.engine.version);
+  if (order < 0) {
+    await store.update(
+      "dsh-upstream",
+      (document, now) => {
+        if (!document) throw new CliError("DSH durable candidate state disappeared.", 65);
+        return supersedeDshCandidate(
+          document,
+          candidate.candidate_key,
+          "TARGET_BASELINE_ADVANCED",
+          now.toISOString(),
+        );
+      },
+      "Supersede stale DSH candidate",
+    );
+    console.log(`DSH candidate ${candidate.version} is no longer newer than the current baseline; no PR opened.`);
+    return;
+  }
+  if (order === 0 && candidate.commit_sha === baseline.engine.commit) {
+    await store.update(
+      "dsh-upstream",
+      (document, now) => {
+        if (!document) throw new CliError("DSH durable candidate state disappeared.", 65);
+        return supersedeDshCandidate(
+          document,
+          candidate.candidate_key,
+          "CANDIDATE_ALREADY_BASELINE",
+          now.toISOString(),
+        );
+      },
+      "Supersede already-applied DSH candidate",
+    );
+    console.log(`DSH candidate ${candidate.version} is already the current baseline; no PR opened.`);
+    return;
+  }
+  if (order === 0) {
+    throw new CliError("DSH candidate reuses the baseline version with a different commit; review is required.", 65);
+  }
+  const candidateLock = prepareDshCandidateEngineLock(
+    baseRaw,
+    candidate,
+    policy.upstream_repository,
+    policy.release_tag_prefix,
+    new Date().toISOString().slice(0, 10),
+  );
+  const branch = dshCandidateBranchName(candidate.version, candidate.commit_sha);
+  const pulls = await reader.get(
+    `repos/${policy.target_repository}/pulls?state=all&base=${encodeURIComponent(policy.target_branch)}&head=${encodeURIComponent(`${policy.target_repository.split("/")[0]}:${branch}`)}&per_page=100`,
+  );
+  if (!Array.isArray(pulls)) throw new CliError("GitHub DSH pull request inventory is invalid.", 65);
+  const matchingPulls = pulls.filter((pull) => isJsonRecord(pull) && getJsonNumber(pull, "number") > 0);
+  const openPulls = matchingPulls.filter((pull) => isJsonRecord(pull) && pull.state === "open");
+  if (openPulls.length > 1) {
+    throw new CliError("Multiple open DSH candidate pull requests exist for the same immutable candidate.", 65);
+  }
+  const existingPull = openPulls[0] ?? matchingPulls.sort((left, right) =>
+    getJsonNumber(right, "number") - getJsonNumber(left, "number"),
+  )[0];
+  let prNumber: number;
+  let prHeadSha: string;
+  if (existingPull) {
+    prNumber = readPullNumber(existingPull);
+    if (isJsonRecord(existingPull) && existingPull.state !== "open") {
+      await recordDiscoveredCandidatePrClosure(
+        store,
+        candidate,
+        prNumber,
+        existingPull.merged === true,
+      );
+      return;
+    }
+    const headSha = getJsonString(
+      isJsonRecord(existingPull) && isJsonRecord(existingPull.head) ? existingPull.head : null,
+      "sha",
+    );
+    if (!shaPattern.test(headSha)) throw new CliError("Existing DSH candidate PR head SHA is invalid.", 65);
+    const lock = parseEngineLock(
+      await targetLockAt(reader, policy.target_repository, headSha),
+      policy.upstream_repository,
+    );
+    if (lock.engine.version !== candidate.version || lock.engine.commit !== candidate.commit_sha) {
+      throw new CliError("Existing DSH candidate PR no longer pins the discovered candidate.", 65);
+    }
+    await assertPullChangesOnlyEngineLock(reader, policy.target_repository, prNumber);
+    prHeadSha = headSha;
+  } else {
+    const headSha = await commitCandidateBranch(
+      reader,
+      policy.target_repository,
+      branch,
+      baseSha,
+      candidateLock,
+      candidate,
+      policy.upstream_repository,
+    );
+    const created = await writeGithubApi(`repos/${policy.target_repository}/pulls`, {
+      title: `chore(deps): propose DSH ${candidate.version}`,
+      head: branch,
+      base: policy.target_branch,
+      body: pullRequestBody(candidate, baseline),
+      draft: false,
+    });
+    prNumber = readPullNumber(created);
+    const createdHeadSha = getJsonString(
+      isJsonRecord(created) && isJsonRecord(created.head) ? created.head : null,
+      "sha",
+    );
+    if (createdHeadSha !== headSha) {
+      throw new CliError("Created DSH candidate PR head does not match the generated commit.", 65);
+    }
+    prHeadSha = createdHeadSha;
+  }
+  await dispatchCandidateValidation({
+    repository: policy.target_repository,
+    branch: policy.target_branch,
+    candidate,
+    prNumber,
+    baseSha,
+    headSha: prHeadSha,
+  });
+  await recordPullRequest(store, candidate.candidate_key, prNumber);
+  console.log(`DSH candidate PR #${prNumber} recorded and L1 validation dispatched for ${candidate.tag}@${candidate.commit_sha}; merge remains gated.`);
+}
+
+if (isMain(import.meta.url)) void main().catch(handleError);

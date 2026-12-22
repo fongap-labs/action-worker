@@ -488,7 +488,7 @@ export async function discoverDshUpstreamCandidates(
   };
 }
 
-function createDshStateStore(): StateLedgerStore | null {
+export function createDshStateStore(): StateLedgerStore | null {
   const namespace = process.env.AW_STATE_NAMESPACE || process.env.GITHUB_REPOSITORY || "";
   const readToken = process.env.AW_STATE_READ_TOKEN ?? "";
   const writeToken = process.env.AW_STATE_WRITE_TOKEN ?? "";

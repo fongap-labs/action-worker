@@ -233,6 +233,23 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   const targetTokenWith = targetToken.with as Record<string, unknown>;
   assert.deepEqual(targetTokenWith.repositories, "${{ steps.dsh_scope.outputs.repository_name }}");
   assert.deepEqual(targetTokenWith["permission-contents"], "read");
+  const candidatePr = steps.find((step) => step.run === "node scripts/dsh-upstream-pr.ts");
+  assert.ok(candidatePr);
+  const candidatePrEnv = candidatePr.env as Record<string, unknown>;
+  assert.deepEqual(candidatePrEnv.AW_DSH_TARGET_READ_TOKEN, "${{ steps.dsh_target_app.outputs.token }}");
+  assert.deepEqual(candidatePrEnv.AW_DSH_TARGET_WRITE_TOKEN, "${{ steps.dsh_write_app.outputs.token }}");
+  assert.deepEqual(candidatePrEnv.AW_DSH_TARGET_ACTIONS_TOKEN, "${{ steps.dsh_actions_app.outputs.token }}");
+  const writeToken = steps.find((step) => step.id === "dsh_write_app");
+  assert.ok(writeToken);
+  const writeTokenWith = writeToken.with as Record<string, unknown>;
+  assert.deepEqual(writeTokenWith.repositories, "${{ steps.dsh_scope.outputs.repository_name }}");
+  assert.deepEqual(writeTokenWith["permission-contents"], "write");
+  assert.deepEqual(writeTokenWith["permission-pull-requests"], "write");
+  const actionsToken = steps.find((step) => step.id === "dsh_actions_app");
+  assert.ok(actionsToken);
+  const actionsTokenWith = actionsToken.with as Record<string, unknown>;
+  assert.deepEqual(actionsTokenWith.repositories, "${{ steps.dsh_scope.outputs.repository_name }}");
+  assert.deepEqual(actionsTokenWith["permission-actions"], "write");
   assert.equal(steps.some((step) => step.id === "dsh_scope"), true);
   assert.deepEqual(
     (workflow.on as Record<string, unknown>).schedule,

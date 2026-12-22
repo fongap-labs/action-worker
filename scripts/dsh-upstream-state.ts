@@ -282,3 +282,125 @@ export function rejectDshCandidate(
     },
   };
 }
+
+/** Record the PR identity after a candidate branch has been proposed. */
+export function markDshCandidatePrOpen(
+  document: StateLedgerDocument,
+  candidateKey: string,
+  prNumber: number,
+  now: string,
+): StateLedgerDocument {
+  const existing = document.dsh_upstream.candidates[candidateKey];
+  if (!existing) {
+    throw new CliError("DSH candidate is not present in the durable ledger.", 66);
+  }
+  if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
+    throw new CliError("DSH candidate PR number is invalid.", 65);
+  }
+  if (!Number.isFinite(Date.parse(now)) || !/^\d{4}-\d{2}-\d{2}T/u.test(now)) {
+    throw new CliError("DSH candidate PR timestamp is invalid.", 65);
+  }
+  if (existing.status === "PR_OPEN") {
+    if (existing.pr_number === prNumber) return document;
+    throw new CliError("DSH candidate is already linked to a different pull request.", 65);
+  }
+  if (existing.status !== "DISCOVERED") {
+    throw new CliError("DSH candidate is not eligible to open a pull request.", 65);
+  }
+  return {
+    ...document,
+    dsh_upstream: {
+      ...document.dsh_upstream,
+      candidates: {
+        ...document.dsh_upstream.candidates,
+        [candidateKey]: {
+          ...existing,
+          status: "PR_OPEN",
+          pr_number: prNumber,
+          updated_at: now,
+        },
+      },
+    },
+  };
+}
+
+/** Reconcile a candidate PR merge whether its prior state write succeeded or not. */
+export function markDshCandidateMerged(
+  document: StateLedgerDocument,
+  candidateKey: string,
+  prNumber: number,
+  now: string,
+): StateLedgerDocument {
+  const existing = document.dsh_upstream.candidates[candidateKey];
+  if (!existing) {
+    throw new CliError("DSH candidate is not present in the durable ledger.", 66);
+  }
+  if (
+    !Number.isSafeInteger(prNumber) ||
+    prNumber < 1 ||
+    !Number.isFinite(Date.parse(now)) ||
+    !/^\d{4}-\d{2}-\d{2}T/u.test(now)
+  ) {
+    throw new CliError("DSH candidate merge identity is invalid.", 65);
+  }
+  if (existing.status === "MERGED" && existing.pr_number === prNumber) return document;
+  if (existing.status !== "DISCOVERED" && existing.status !== "PR_OPEN") {
+    throw new CliError("DSH candidate is not eligible to record a merged pull request.", 65);
+  }
+  return {
+    ...document,
+    dsh_upstream: {
+      ...document.dsh_upstream,
+      candidates: {
+        ...document.dsh_upstream.candidates,
+        [candidateKey]: {
+          ...existing,
+          status: "MERGED",
+          pr_number: prNumber,
+          updated_at: now,
+        },
+      },
+    },
+  };
+}
+
+/** Retire candidates that are already behind the target branch's current pin. */
+export function supersedeDshCandidate(
+  document: StateLedgerDocument,
+  candidateKey: string,
+  reason: string,
+  now: string,
+): StateLedgerDocument {
+  const existing = document.dsh_upstream.candidates[candidateKey];
+  if (!existing) {
+    throw new CliError("DSH candidate is not present in the durable ledger.", 66);
+  }
+  if (
+    !reason.trim() ||
+    reason.length > 512 ||
+    /[\r\n\0]/.test(reason) ||
+    !Number.isFinite(Date.parse(now)) ||
+    !/^\d{4}-\d{2}-\d{2}T/u.test(now)
+  ) {
+    throw new CliError("DSH candidate supersession record is invalid.", 65);
+  }
+  if (existing.status === "SUPERSEDED" && existing.reason === reason) return document;
+  if (["PR_OPEN", "VALIDATING", "VALIDATED", "MERGED", "REJECTED"].includes(existing.status)) {
+    throw new CliError("DSH candidate lifecycle state cannot be superseded.", 65);
+  }
+  return {
+    ...document,
+    dsh_upstream: {
+      ...document.dsh_upstream,
+      candidates: {
+        ...document.dsh_upstream.candidates,
+        [candidateKey]: {
+          ...existing,
+          status: "SUPERSEDED",
+          reason,
+          updated_at: now,
+        },
+      },
+    },
+  };
+}
