@@ -73,9 +73,33 @@
           "upstream": {
             "properties": { "commit_sha": { "$ref": "#/$defs/sha1" } }
           },
-          "candidate": {
+          "baseline": {
             "properties": {
               "commit_sha": { "$ref": "#/$defs/sha1" },
+              "lock_digest": { "$ref": "#/$defs/sha256" }
+            }
+          },
+          "candidate": {
+            "properties": { "commit_sha": { "$ref": "#/$defs/sha1" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "overall_status": { "const": "PASS" },
+          "execution": {
+            "properties": { "mode": { "const": "ci" } },
+            "required": ["mode"]
+          }
+        },
+        "required": ["overall_status", "execution"]
+      },
+      "then": {
+        "properties": {
+          "candidate": {
+            "properties": {
               "digest": { "$ref": "#/$defs/sha256" },
               "lock_digest": { "$ref": "#/$defs/sha256" }
             }

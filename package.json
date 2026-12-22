@@ -27,6 +27,8 @@
     "#kit/*": "./tests/kit/*"
   },
   "dependencies": {
+    "ajv": "8.17.1",
+    "ajv-formats": "3.0.1",
     "smol-toml": "1.9.1",
     "yaml": "2.9.1"
   }
