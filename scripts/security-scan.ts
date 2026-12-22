@@ -1,3 +1,4 @@
+import { isGovernedBranch } from "./branch-publication-policy.ts";
 import { getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -17,6 +18,7 @@ export type SecurityScanRequest = {
   repository: string;
   source_sha: string;
   pr_number: number;
+  target_branch?: string;
 };
 
 export type SecurityScanFacts = {
@@ -106,11 +108,14 @@ export function parseSecurityScanRequest(value: unknown): SecurityScanRequest {
   if (!isJsonRecord(value)) {
     throw new CliError("Security scan request must be an object.", 64);
   }
-  exactKeys(
-    value,
-    ["pr_number", "repository", "request_id", "schema_version", "source_sha"],
-    "Security scan request"
-  );
+  const required = ["pr_number", "repository", "request_id", "schema_version", "source_sha"];
+  const allowed = [...required, "target_branch"];
+  if (
+    !required.every((key) => key in value) ||
+    !Object.keys(value).every((key) => allowed.includes(key))
+  ) {
+    throw new CliError("Security scan request keys are invalid.", 64);
+  }
   if (
     value.schema_version !== "1" ||
     typeof value.request_id !== "string" ||
@@ -120,7 +125,11 @@ export function parseSecurityScanRequest(value: unknown): SecurityScanRequest {
     typeof value.source_sha !== "string" ||
     !shaPattern.test(value.source_sha) ||
     !Number.isInteger(value.pr_number) ||
-    Number(value.pr_number) < 0
+    Number(value.pr_number) < 0 ||
+    (value.target_branch !== undefined &&
+      (typeof value.target_branch !== "string" ||
+        !/^[A-Za-z0-9._/-]{1,200}$/.test(value.target_branch) ||
+        value.target_branch.includes("..")))
   ) {
     throw new CliError("Security scan request is invalid.", 64);
   }
@@ -165,9 +174,15 @@ export async function resolveSecurityScanFacts(
     };
   }
 
-  const commit = await reader.get(`repos/${request.repository}/commits/${defaultBranch}`);
+  const targetBranch = request.target_branch ?? defaultBranch;
+  if (request.target_branch !== undefined && !isGovernedBranch(request.repository, targetBranch)) {
+    throw new CliError("Security scan target branch is not governed.", 65);
+  }
+  const commit = await reader.get(
+    `repos/${request.repository}/commits/${encodeURIComponent(targetBranch)}`
+  );
   if (!isJsonRecord(commit)) {
-    throw new CliError("GitHub default branch commit response is invalid.", 65);
+    throw new CliError("GitHub branch commit response is invalid.", 65);
   }
   const defaultSha = getJsonString(commit, "sha");
   if (defaultSha !== request.source_sha) {
@@ -178,7 +193,7 @@ export async function resolveSecurityScanFacts(
     source_sha: request.source_sha,
     pr_number: 0,
     config_ref: request.source_sha,
-    ref: `refs/heads/${defaultBranch}`,
+    ref: `refs/heads/${targetBranch}`,
     default_branch: defaultBranch,
     is_private: isPrivate,
   };

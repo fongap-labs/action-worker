@@ -331,7 +331,8 @@ async function main(): Promise<void> {
       reader,
       request.source_repository,
       resolvedSha,
-      true
+      true,
+      branch
     );
     writeEvidence = `Main Write Guard: success via PR #${mainWrite.pr_number}`;
   }

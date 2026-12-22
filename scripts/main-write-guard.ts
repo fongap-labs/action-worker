@@ -336,7 +336,8 @@ export async function validateMainWriteProvenance(
   repository: string,
   mainSha: string,
   isCentralStatusRequired: boolean,
-  auditSnapshot?: MainWriteAuditSnapshot
+  auditSnapshot?: MainWriteAuditSnapshot,
+  requestedBranch?: string
 ): Promise<MainWriteProvenance> {
   if (!repositoryPattern.test(repository) || !shaPattern.test(mainSha)) {
     throw new CliError("::error::Main write provenance input is invalid.", 64);
@@ -344,10 +345,13 @@ export async function validateMainWriteProvenance(
 
   const repositoryValue =
     auditSnapshot?.repositoryValue ?? (await reader.get(`repos/${repository}`));
-  const defaultBranchName = getJsonString(repositoryValue, "default_branch");
+  const liveDefaultBranch = getJsonString(repositoryValue, "default_branch");
+  const defaultBranchName = requestedBranch || liveDefaultBranch;
   if (!isGovernedBranch(repository, defaultBranchName)) {
     throw new CliError(
-      `::error::Managed repository default branch must be governed: ${repository}/${defaultBranchName}.`,
+      requestedBranch && requestedBranch !== liveDefaultBranch
+        ? `::error::Managed repository target branch must be governed: ${repository}/${defaultBranchName}.`
+        : `::error::Managed repository default branch must be governed: ${repository}/${defaultBranchName}.`,
       65
     );
   }
@@ -422,15 +426,18 @@ export async function assertTrustedMainWrite(
   reader: GithubReader,
   repository: string,
   mainSha: string,
-  isCentralStatusRequired = true
+  isCentralStatusRequired = true,
+  targetBranch?: string
 ): Promise<MainWriteProvenance> {
   const provenance = await validateMainWriteProvenance(
     reader,
     repository,
     mainSha,
-    isCentralStatusRequired
+    isCentralStatusRequired,
+    undefined,
+    targetBranch
   );
-  await assertNoOpenMainWriteIncidents(reader, repository);
+  await assertNoOpenMainWriteIncidents(reader, repository, undefined, targetBranch);
   const label = `Main Write Guard ${repository}@${mainSha.slice(0, 12)}`;
   const guard = verificationRecorder(label);
   let observed: JsonRecord[] = [];

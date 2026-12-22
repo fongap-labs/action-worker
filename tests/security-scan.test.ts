@@ -112,6 +112,50 @@ test("default branch security scans require the current default head", async () 
   );
 });
 
+test("governed non-default branch security scans bind the explicit target head", async () => {
+  const repository = "fongap-labs/delta";
+  const request = parseSecurityScanRequest({
+    schema_version: "1",
+    request_id: "scan-branch",
+    repository,
+    source_sha: sourceSha,
+    pr_number: 0,
+    target_branch: "main",
+  });
+  const facts = await resolveSecurityScanFacts(
+    {
+      async get(path: string): Promise<unknown> {
+        if (path === `repos/${repository}`) return { default_branch: "custom", private: false };
+        if (path === `repos/${repository}/commits/main`) return { sha: sourceSha };
+        throw new Error(`unexpected path: ${path}`);
+      },
+    },
+    request
+  );
+  assert.equal(facts.config_ref, sourceSha);
+  assert.equal(facts.ref, "refs/heads/main");
+  assert.equal(facts.default_branch, "custom");
+  await assert.rejects(
+    resolveSecurityScanFacts(
+      {
+        async get(path: string): Promise<unknown> {
+          if (path === `repos/${repository}`) return { default_branch: "custom", private: false };
+          throw new Error(`unexpected path: ${path}`);
+        },
+      },
+      parseSecurityScanRequest({
+        schema_version: "1",
+        request_id: "scan-unmanaged",
+        repository,
+        source_sha: sourceSha,
+        pr_number: 0,
+        target_branch: "feature",
+      })
+    ),
+    /not governed/
+  );
+});
+
 test("security scan facts carry repository visibility", async () => {
   const request = parseSecurityScanRequest({
     schema_version: "1",
