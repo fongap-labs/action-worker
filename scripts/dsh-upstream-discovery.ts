@@ -14,6 +14,19 @@ import {
   readRepositoryPolicyText,
   validateRepositoryCapability,
 } from "./repository-policy.ts";
+import {
+  createEmptyLedger,
+  createGithubContentsTransport,
+  deriveStateLedgerKeyFromStatusKeyring,
+  parseStateLedgerKey,
+  STATE_LEDGER_BRANCH,
+  StateLedgerStore,
+} from "./state-ledger.ts";
+import {
+  dshRejectionsForPolicy,
+  dshTagHistoryForPolicy,
+  recordDshDiscovery,
+} from "./dsh-upstream-state.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/u;
@@ -43,7 +56,7 @@ export type DshCandidateIdentity = {
   commit_sha: string;
 };
 
-export type DshTagObservation = { tag: string; commit_sha: string };
+export type DshTagObservation = { tag: string; commit_sha: string; moved_at?: string | null };
 
 export type DshCandidateRejection = DshCandidateIdentity & {
   rejected_at: string;
@@ -218,16 +231,22 @@ export function assessDshCandidates(
   if (!parseSemver(baseline.version) || !shaPattern.test(baseline.commit_sha)) {
     throw new CliError("DSH baseline identity is invalid.", 65);
   }
-  const observations = new Map<string, string>();
+  const observations = new Map<string, DshTagObservation>();
   for (const item of previousTags) {
-    if (!item.tag || !shaPattern.test(item.commit_sha)) {
+    if (
+      !item.tag ||
+      !shaPattern.test(item.commit_sha) ||
+      (item.moved_at !== undefined &&
+        item.moved_at !== null &&
+        !Number.isFinite(Date.parse(item.moved_at)))
+    ) {
       throw new CliError("DSH upstream tag history is invalid.", 65);
     }
     const prior = observations.get(item.tag);
-    if (prior && prior !== item.commit_sha) {
+    if (prior && prior.commit_sha !== item.commit_sha) {
       throw new CliError("DSH upstream tag history contains conflicting observations.", 65);
     }
-    observations.set(item.tag, item.commit_sha);
+    observations.set(item.tag, item);
   }
   const rejected = new Set(rejectedCandidates.map(identityKey));
   const inputTags = new Set<string>();
@@ -258,7 +277,11 @@ export function assessDshCandidates(
       };
     }
     const previouslyObserved = observations.get(tag.tag);
-    if (previouslyObserved !== undefined && previouslyObserved !== tag.commit_sha) {
+    if (
+      previouslyObserved !== undefined &&
+      ((previouslyObserved.moved_at ?? null) !== null ||
+        previouslyObserved.commit_sha !== tag.commit_sha)
+    ) {
       return {
         ...identity,
         candidate_key: candidateKey,
@@ -416,6 +439,7 @@ export async function discoverDshUpstreamCandidates(
     listTags?: (policy: DshValidationPolicy) => Promise<DshReleaseTag[]>;
     previousTags?: readonly DshTagObservation[];
     rejectedCandidates?: readonly DshCandidateRejection[];
+    upstreamReader?: Pick<GithubReader, "get">;
   } = {}
 ): Promise<DshDiscoveryResult> {
   validatePolicy(policy);
@@ -432,7 +456,7 @@ export async function discoverDshUpstreamCandidates(
     if (candidate.status !== "CANDIDATE") continue;
     let upstreamCommit: unknown;
     try {
-      upstreamCommit = await reader.get(
+      upstreamCommit = await (dependencies.upstreamReader ?? reader).get(
         `repos/${policy.upstream_repository}/commits/${candidate.commit_sha}`
       );
     } catch (error) {
@@ -464,22 +488,81 @@ export async function discoverDshUpstreamCandidates(
   };
 }
 
+function createDshStateStore(): StateLedgerStore | null {
+  const namespace = process.env.AW_STATE_NAMESPACE || process.env.GITHUB_REPOSITORY || "";
+  const readToken = process.env.AW_STATE_READ_TOKEN ?? "";
+  const writeToken = process.env.AW_STATE_WRITE_TOKEN ?? "";
+  const rawKey = process.env.AW_STATE_LEDGER_KEY ?? "";
+  const rawKeyring = process.env.AW_STATUS_KEYRING ?? "";
+  if (
+    !process.env.AW_STATE_NAMESPACE &&
+    !readToken &&
+    !writeToken &&
+    !rawKey &&
+    process.env.GITHUB_ACTIONS !== "true"
+  ) {
+    return null;
+  }
+  if (!repositoryPattern.test(namespace) || !readToken || !writeToken || (!rawKey && !rawKeyring)) {
+    throw new CliError("DSH durable discovery requires state namespace, read/write tokens, and a ledger key.", 77);
+  }
+  const key = rawKey ? parseStateLedgerKey(rawKey) : deriveStateLedgerKeyFromStatusKeyring(rawKeyring);
+  const transport = createGithubContentsTransport({
+    repository: namespace,
+    branch: process.env.AW_STATE_BRANCH || STATE_LEDGER_BRANCH,
+    readToken,
+    writeToken,
+    apiUrl: process.env.GITHUB_API_URL,
+  });
+  return new StateLedgerStore({ key, namespace, transport });
+}
+
 async function main(): Promise<void> {
   const policy = readDshValidationPolicy();
   const accessPolicy = JSON.parse(readRepositoryPolicyText()) as unknown;
   validateRepositoryCapability(policy.target_repository, accessPolicy, "pr");
-  const token = process.env.AW_CONTROL_TOKEN ?? process.env.GITHUB_TOKEN ?? "";
-  const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
-  const result = await discoverDshUpstreamCandidates(policy, reader);
+  const targetToken = process.env.AW_DSH_TARGET_READ_TOKEN ?? process.env.AW_CONTROL_TOKEN ?? "";
+  const targetReader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", targetToken);
+  const upstreamReader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", "");
+  const store = createDshStateStore();
+  const shard = "dsh-upstream";
+  const initialState = await store?.read(shard);
+  const baselineState = initialState?.document ?? createEmptyLedger(shard, new Date().toISOString());
+  const result = await discoverDshUpstreamCandidates(policy, targetReader, {
+    previousTags: store ? dshTagHistoryForPolicy(baselineState.dsh_upstream, policy) : undefined,
+    rejectedCandidates: store ? dshRejectionsForPolicy(baselineState.dsh_upstream, policy) : undefined,
+    upstreamReader,
+  });
+  let stateWrite: "updated" | "unchanged" | "disabled" = "disabled";
+  if (store) {
+    const next = recordDshDiscovery(baselineState, policy, result.candidates, new Date().toISOString());
+    if (next === baselineState) {
+      stateWrite = "unchanged";
+    } else {
+      await store.update(
+        shard,
+        (current, now) =>
+          recordDshDiscovery(
+            current ?? createEmptyLedger(shard, now.toISOString()),
+            policy,
+            result.candidates,
+            now.toISOString()
+          ),
+        "Record DSH upstream discovery"
+      );
+      stateWrite = "updated";
+    }
+  }
+  result.tag_history_available = store !== null;
   const candidates = result.candidates.filter(
     (candidate) => candidate.status !== "NOT_NEWER" && candidate.status !== "BASELINE"
   );
-  console.log(JSON.stringify({ ...result, candidates }, null, 2));
+  console.log(JSON.stringify({ ...result, candidates, durable_state: stateWrite }, null, 2));
   const ready = candidates.filter((candidate) => candidate.status === "CANDIDATE").length;
   const review = candidates.filter((candidate) => candidate.status === "REVIEW_REQUIRED").length;
   console.log(`DSH upstream discovery found ${ready} configured candidate(s) and ${review} review item(s).`);
-  if (!result.tag_history_available) {
-    console.log("DSH tag movement history is not connected to durable state yet.");
+  if (!store) {
+    console.log("DSH durable state is disabled for this local discovery run.");
   }
 }
 

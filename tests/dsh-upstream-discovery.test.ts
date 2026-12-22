@@ -213,18 +213,27 @@ test("a DSH tag resolving to a non-commit object requires review", async () => {
   assert.equal(result.candidates[0]?.reason, "UPSTREAM_TAG_NOT_COMMIT");
 });
 
-test("existing hourly intake runs DSH discovery with contents-read permission only", () => {
+test("hourly state recovery runs DSH discovery with state and exact-target scopes", () => {
   const raw = readFileSync(".github/workflows/intake.yml", "utf8");
   const workflow = parseYaml(raw) as Record<string, unknown>;
   const jobs = workflow.jobs as Record<string, unknown>;
-  const job = jobs["dsh-upstream-discovery"] as Record<string, unknown>;
+  const job = jobs["state-recovery"] as Record<string, unknown>;
   assert.equal(
     job.if,
-    "github.event_name == 'schedule' && github.event.schedule == '17 * * * *'"
+    "(github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery')"
   );
   assert.deepEqual(job.permissions, { contents: "read" });
   const steps = job.steps as Array<Record<string, unknown>>;
-  assert.ok(steps.some((step) => step.run === "node scripts/dsh-upstream-discovery.ts"));
+  const discovery = steps.find((step) => step.run === "node scripts/dsh-upstream-discovery.ts");
+  assert.ok(discovery);
+  assert.deepEqual((discovery.env as Record<string, unknown>).AW_STATE_READ_TOKEN, "${{ steps.state_app.outputs.token }}");
+  assert.deepEqual((discovery.env as Record<string, unknown>).AW_DSH_TARGET_READ_TOKEN, "${{ steps.dsh_target_app.outputs.token }}");
+  const targetToken = steps.find((step) => step.id === "dsh_target_app");
+  assert.ok(targetToken);
+  const targetTokenWith = targetToken.with as Record<string, unknown>;
+  assert.deepEqual(targetTokenWith.repositories, "${{ steps.dsh_scope.outputs.repository_name }}");
+  assert.deepEqual(targetTokenWith["permission-contents"], "read");
+  assert.equal(steps.some((step) => step.id === "dsh_scope"), true);
   assert.deepEqual(
     (workflow.on as Record<string, unknown>).schedule,
     [{ cron: "17 * * * *" }, { cron: "17 3 * * 1" }]

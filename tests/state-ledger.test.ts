@@ -32,11 +32,13 @@ import {
   validateApiBudgetPool,
   validateStateLedgerDocument,
   validateTaskIdentity,
+  STATE_LEDGER_SCHEMA_VERSION,
   type ApiBudgetPool,
   type ApiPriority,
   type StateLedgerDocument,
   type StateLedgerTransport,
 } from "../scripts/state-ledger.ts";
+import { sealBytes } from "../scripts/task-state.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 
 const key = Buffer.alloc(32, 7);
@@ -309,6 +311,28 @@ test("sealed ledger round-trips per shard and rejects cross-boundary envelopes",
     CliError
   );
   assert.throws(() => openStateLedger(key, namespace, shard, "{"), /not valid JSON/);
+});
+
+test("sealed v1 ledgers migrate in memory to the current schema", () => {
+  const current = baseDocument();
+  const { dsh_upstream: _ignored, ...legacy } = current;
+  const legacyBody = { ...legacy, revision: 1, schema_version: "1" };
+  const sealed = sealBytes(
+    key,
+    "state-ledger",
+    namespace,
+    shard,
+    Buffer.from(JSON.stringify(legacyBody), "utf8")
+  );
+  const envelope = JSON.stringify({
+    schema_version: "1",
+    shard,
+    sealed: sealed.toString("base64"),
+  });
+  const opened = openStateLedger(key, namespace, shard, envelope);
+  assert.equal(opened.schema_version, STATE_LEDGER_SCHEMA_VERSION);
+  assert.deepEqual(opened.dsh_upstream, { candidates: {}, observed_tags: {} });
+  assert.equal(opened.revision, current.revision);
 });
 
 test("store updates increment revisions and retry CAS conflicts", async () => {

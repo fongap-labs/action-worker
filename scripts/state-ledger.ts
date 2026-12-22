@@ -17,7 +17,8 @@ import { openBytes, sealBytes, type SealKind } from "./task-state.ts";
  * compare-and-swap token, so no external database or server is required.
  */
 
-export const STATE_LEDGER_SCHEMA_VERSION = "1";
+export const STATE_LEDGER_SCHEMA_VERSION = "2";
+const previousStateLedgerSchemaVersion = "1";
 export const STATE_LEDGER_BRANCH = "aw-state";
 export const STATE_LEDGER_PATH_PREFIX = "state/v1";
 export const STATE_LEDGER_MAX_PLAINTEXT_BYTES = 256 * 1024;
@@ -102,6 +103,52 @@ export type RecoveryEntry = {
   event: string;
 };
 
+export const dshCandidateStatuses = [
+  "DISCOVERED",
+  "REVIEW_REQUIRED",
+  "PR_OPEN",
+  "VALIDATING",
+  "VALIDATED",
+  "REJECTED",
+  "MERGED",
+  "SUPERSEDED",
+] as const;
+export type DshCandidateStatus = (typeof dshCandidateStatuses)[number];
+
+export type DshCandidateRecord = {
+  candidate_key: string;
+  target_repository: string;
+  target_branch: string;
+  upstream_repository: string;
+  version: string;
+  tag: string;
+  commit_sha: string;
+  status: DshCandidateStatus;
+  first_seen_at: string;
+  updated_at: string;
+  pr_number: number | null;
+  reason: string | null;
+  rejected_at: string | null;
+};
+
+export type DshTagObservationRecord = {
+  tag_key: string;
+  target_repository: string;
+  target_branch: string;
+  upstream_repository: string;
+  tag: string;
+  original_commit_sha: string;
+  current_commit_sha: string;
+  first_seen_at: string;
+  moved_at: string | null;
+  moved_to_sha: string | null;
+};
+
+export type DshUpstreamLedgerState = {
+  candidates: Record<string, DshCandidateRecord>;
+  observed_tags: Record<string, DshTagObservationRecord>;
+};
+
 export type StateLedgerDocument = {
   schema_version: typeof STATE_LEDGER_SCHEMA_VERSION;
   shard: string;
@@ -112,6 +159,7 @@ export type StateLedgerDocument = {
   budgets: Record<string, ApiBudgetPool>;
   dedupe: Record<string, DedupeEntry>;
   recovery: RecoveryEntry[];
+  dsh_upstream: DshUpstreamLedgerState;
 };
 
 export class StateLedgerConflictError extends Error {
@@ -605,6 +653,156 @@ export function budgetAllows(pool: ApiBudgetPool, priority: ApiPriority, nowMs: 
   return critical ? remaining > 0 : remaining > apiBudgetReserve(current.limit);
 }
 
+const DSH_CANDIDATE_KEY = /^dsh-[0-9a-f]{64}$/;
+const DIGEST_KEY = /^[0-9a-f]{64}$/;
+const DSH_CANDIDATE_STATUS = new Set<string>(dshCandidateStatuses);
+
+function emptyDshUpstreamLedgerState(): DshUpstreamLedgerState {
+  return { candidates: {}, observed_tags: {} };
+}
+
+function validateDshCandidateRecord(value: unknown): DshCandidateRecord {
+  if (
+    !isJsonRecord(value) ||
+    Object.keys(value).sort().join(",") !==
+      "candidate_key,commit_sha,first_seen_at,pr_number,reason,rejected_at,status,tag,target_branch,target_repository,updated_at,upstream_repository,version" ||
+    typeof value.candidate_key !== "string" ||
+    !DSH_CANDIDATE_KEY.test(value.candidate_key) ||
+    typeof value.target_repository !== "string" ||
+    !REPOSITORY.test(value.target_repository) ||
+    typeof value.target_branch !== "string" ||
+    !/^[A-Za-z0-9._/-]{1,255}$/.test(value.target_branch) ||
+    typeof value.upstream_repository !== "string" ||
+    !REPOSITORY.test(value.upstream_repository) ||
+    typeof value.version !== "string" ||
+    value.version.length < 1 ||
+    value.version.length > 128 ||
+    /[\r\n\0]/.test(value.version) ||
+    typeof value.tag !== "string" ||
+    value.tag.length < 1 ||
+    value.tag.length > 255 ||
+    /[\r\n\0]/.test(value.tag) ||
+    typeof value.commit_sha !== "string" ||
+    !SHA.test(value.commit_sha) ||
+    typeof value.status !== "string" ||
+    !DSH_CANDIDATE_STATUS.has(value.status) ||
+    !isIsoTime(value.first_seen_at) ||
+    !isIsoTime(value.updated_at)
+  ) {
+    throw new CliError("State ledger DSH candidate record is invalid.", 65);
+  }
+  if (
+    value.pr_number !== null &&
+    (typeof value.pr_number !== "number" ||
+      !Number.isSafeInteger(value.pr_number) ||
+      value.pr_number < 1)
+  ) {
+    throw new CliError("State ledger DSH candidate PR number is invalid.", 65);
+  }
+  const reason = value.reason === null ? null : requireText(value.reason, "DSH candidate reason", 512);
+  const rejectedAt =
+    value.rejected_at === null ? null : requireIsoTime(value.rejected_at, "DSH candidate rejection");
+  if (
+    (value.status === "REJECTED" && (reason === null || rejectedAt === null)) ||
+    (value.status !== "REJECTED" && rejectedAt !== null) ||
+    (["PR_OPEN", "VALIDATING", "VALIDATED", "MERGED"].includes(value.status) && value.pr_number === null)
+  ) {
+    throw new CliError("State ledger DSH candidate lifecycle state is inconsistent.", 65);
+  }
+  return {
+    candidate_key: value.candidate_key,
+    target_repository: value.target_repository,
+    target_branch: value.target_branch,
+    upstream_repository: value.upstream_repository,
+    version: value.version,
+    tag: value.tag,
+    commit_sha: value.commit_sha,
+    status: value.status as DshCandidateStatus,
+    first_seen_at: value.first_seen_at,
+    updated_at: value.updated_at,
+    pr_number: value.pr_number as number | null,
+    reason,
+    rejected_at: rejectedAt,
+  };
+}
+
+function validateDshTagObservationRecord(value: unknown): DshTagObservationRecord {
+  if (
+    !isJsonRecord(value) ||
+    Object.keys(value).sort().join(",") !==
+      "current_commit_sha,first_seen_at,moved_at,moved_to_sha,original_commit_sha,tag,tag_key,target_branch,target_repository,upstream_repository" ||
+    typeof value.tag_key !== "string" ||
+    !DIGEST_KEY.test(value.tag_key) ||
+    typeof value.target_repository !== "string" ||
+    !REPOSITORY.test(value.target_repository) ||
+    typeof value.target_branch !== "string" ||
+    !/^[A-Za-z0-9._/-]{1,255}$/.test(value.target_branch) ||
+    typeof value.upstream_repository !== "string" ||
+    !REPOSITORY.test(value.upstream_repository) ||
+    typeof value.tag !== "string" ||
+    value.tag.length < 1 ||
+    value.tag.length > 255 ||
+    /[\r\n\0]/.test(value.tag) ||
+    typeof value.original_commit_sha !== "string" ||
+    !SHA.test(value.original_commit_sha) ||
+    typeof value.current_commit_sha !== "string" ||
+    !SHA.test(value.current_commit_sha) ||
+    !isIsoTime(value.first_seen_at)
+  ) {
+    throw new CliError("State ledger DSH tag observation is invalid.", 65);
+  }
+  const movedAt = value.moved_at === null ? null : requireIsoTime(value.moved_at, "DSH tag movement");
+  const movedToSha = value.moved_to_sha === null ? null : value.moved_to_sha;
+  if (
+    (movedAt === null && movedToSha !== null) ||
+    (movedAt !== null && (typeof movedToSha !== "string" || !SHA.test(movedToSha)))
+  ) {
+    throw new CliError("State ledger DSH tag movement identity is invalid.", 65);
+  }
+  return {
+    tag_key: value.tag_key,
+    target_repository: value.target_repository,
+    target_branch: value.target_branch,
+    upstream_repository: value.upstream_repository,
+    tag: value.tag,
+    original_commit_sha: value.original_commit_sha,
+    current_commit_sha: value.current_commit_sha,
+    first_seen_at: value.first_seen_at,
+    moved_at: movedAt,
+    moved_to_sha: movedToSha as string | null,
+  };
+}
+
+export function validateDshUpstreamLedgerState(value: unknown): DshUpstreamLedgerState {
+  if (
+    !isJsonRecord(value) ||
+    Object.keys(value).sort().join(",") !== "candidates,observed_tags" ||
+    !isJsonRecord(value.candidates) ||
+    !isJsonRecord(value.observed_tags) ||
+    Object.keys(value.candidates).length > 1000 ||
+    Object.keys(value.observed_tags).length > 1000
+  ) {
+    throw new CliError("State ledger DSH upstream section is invalid.", 65);
+  }
+  const candidates: Record<string, DshCandidateRecord> = {};
+  for (const [key, raw] of Object.entries(value.candidates)) {
+    const record = validateDshCandidateRecord(raw);
+    if (key !== record.candidate_key) {
+      throw new CliError("State ledger DSH candidate map key does not match its record.", 65);
+    }
+    candidates[key] = record;
+  }
+  const observedTags: Record<string, DshTagObservationRecord> = {};
+  for (const [key, raw] of Object.entries(value.observed_tags)) {
+    const record = validateDshTagObservationRecord(raw);
+    if (key !== record.tag_key) {
+      throw new CliError("State ledger DSH tag map key does not match its record.", 65);
+    }
+    observedTags[key] = record;
+  }
+  return { candidates, observed_tags: observedTags };
+}
+
 export function createEmptyLedger(shard: string, now: string): StateLedgerDocument {
   validateShard(shard);
   requireIsoTime(now, "ledger");
@@ -618,6 +816,7 @@ export function createEmptyLedger(shard: string, now: string): StateLedgerDocume
     budgets: {},
     dedupe: {},
     recovery: [],
+    dsh_upstream: emptyDshUpstreamLedgerState(),
   };
 }
 
@@ -627,13 +826,17 @@ export function validateStateLedgerDocument(
 ): StateLedgerDocument {
   if (!isJsonRecord(value)) throw new CliError("State ledger document is invalid.", 65);
   const keys = Object.keys(value).sort().join(",");
-  if (
-    keys !==
-    "budgets,dedupe,leases,recovery,revision,schema_version,shard,tasks,updated_at"
-  ) {
+  const legacyKeys = "budgets,dedupe,leases,recovery,revision,schema_version,shard,tasks,updated_at";
+  const currentKeys = "budgets,dedupe,dsh_upstream,leases,recovery,revision,schema_version,shard,tasks,updated_at";
+  if (keys !== legacyKeys && keys !== currentKeys) {
     throw new CliError("State ledger document has an unsupported schema.", 65);
   }
-  if (value.schema_version !== STATE_LEDGER_SCHEMA_VERSION) {
+  if (
+    (value.schema_version !== previousStateLedgerSchemaVersion &&
+      value.schema_version !== STATE_LEDGER_SCHEMA_VERSION) ||
+    (value.schema_version === previousStateLedgerSchemaVersion && keys !== legacyKeys) ||
+    (value.schema_version === STATE_LEDGER_SCHEMA_VERSION && keys !== currentKeys)
+  ) {
     throw new CliError("State ledger document schema version is unsupported.", 65);
   }
   const shard = validateShard(requireText(value.shard, "shard", 64));
@@ -652,6 +855,10 @@ export function validateStateLedgerDocument(
   if (!Array.isArray(value.recovery) || value.recovery.length > 1000) {
     throw new CliError("State ledger recovery log is invalid.", 65);
   }
+  const dshUpstream =
+    value.schema_version === previousStateLedgerSchemaVersion
+      ? emptyDshUpstreamLedgerState()
+      : validateDshUpstreamLedgerState(value.dsh_upstream);
   const tasks: Record<string, TaskRecord> = {};
   for (const [key, raw] of Object.entries(value.tasks as Record<string, unknown>)) {
     const record = validateTaskRecord(raw);
@@ -711,6 +918,7 @@ export function validateStateLedgerDocument(
     budgets,
     dedupe,
     recovery,
+    dsh_upstream: dshUpstream,
   };
 }
 
@@ -851,7 +1059,8 @@ export function openStateLedger(
     throw new CliError("State ledger envelope has an unsupported schema.", 65);
   }
   if (
-    envelope.schema_version !== STATE_LEDGER_SCHEMA_VERSION ||
+    (envelope.schema_version !== previousStateLedgerSchemaVersion &&
+      envelope.schema_version !== STATE_LEDGER_SCHEMA_VERSION) ||
     envelope.shard !== validShard ||
     typeof envelope.sealed !== "string" ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.sealed)
@@ -868,6 +1077,9 @@ export function openStateLedger(
     parsed = JSON.parse(plain.toString("utf8"));
   } catch {
     throw new CliError("State ledger plaintext is not valid JSON.", 65);
+  }
+  if (!isJsonRecord(parsed) || parsed.schema_version !== envelope.schema_version) {
+    throw new CliError("State ledger envelope and document versions do not match.", 65);
   }
   return validateStateLedgerDocument(parsed, validShard);
 }
