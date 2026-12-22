@@ -177,7 +177,8 @@ export async function verifyBetaDeploySource(
   repository: string,
   sha: string,
   controlRepository: string,
-  repositoryPolicy?: unknown
+  repositoryPolicy?: unknown,
+  branch?: string
 ): Promise<void> {
   return verifyCurrentBetaSource(
     reader,
@@ -186,6 +187,7 @@ export async function verifyBetaDeploySource(
     controlRepository,
     undefined,
     false,
-    repositoryPolicy
+    repositoryPolicy,
+    branch
   );
 }
