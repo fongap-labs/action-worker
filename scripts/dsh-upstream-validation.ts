@@ -6,11 +6,16 @@ import { fileURLToPath } from "node:url";
 
 export type DshValidationTier = "L1" | "L2" | "L3";
 export type DshValidationDecision = "PASS" | "FAIL" | "BLOCKED" | "REVIEW_REQUIRED";
+export type DshReleaseChannel = "stable" | "alpha" | "beta" | "rc" | "other_prerelease";
 
 export interface DshValidationPolicy {
   readonly target_repository: string;
   readonly target_branch: string;
   readonly upstream_repository: string;
+  readonly baseline_lock_path: string;
+  readonly release_tag_prefix: string;
+  readonly candidate_channels: readonly DshReleaseChannel[];
+  readonly automatic_upgrade_channels: readonly DshReleaseChannel[];
   readonly required_checks_by_tier: Readonly<Record<DshValidationTier, readonly string[]>>;
   readonly required_platform_by_check: Readonly<Record<string, string>>;
 }
@@ -102,10 +107,34 @@ export function parseDshValidationPolicy(value: unknown): DshValidationPolicy {
     !nonEmptyText(value.target_repository) ||
     !nonEmptyText(value.target_branch) ||
     !nonEmptyText(value.upstream_repository) ||
+    value.baseline_lock_path !== "engine/lock.json" ||
+    !nonEmptyText(value.release_tag_prefix) ||
+    !Array.isArray(value.candidate_channels) ||
+    !Array.isArray(value.automatic_upgrade_channels) ||
     !isRecord(value.required_checks_by_tier) ||
     !isRecord(value.required_platform_by_check)
   ) {
     throw new Error("DSH upstream validation policy is invalid.");
+  }
+  const releaseChannels: readonly DshReleaseChannel[] = [
+    "stable",
+    "alpha",
+    "beta",
+    "rc",
+    "other_prerelease",
+  ];
+  const candidateChannels = value.candidate_channels;
+  const automaticChannels = value.automatic_upgrade_channels;
+  if (
+    candidateChannels.length === 0 ||
+    !candidateChannels.every((channel) => releaseChannels.includes(channel as DshReleaseChannel)) ||
+    new Set(candidateChannels).size !== candidateChannels.length ||
+    !automaticChannels.every((channel) =>
+      candidateChannels.includes(channel as DshReleaseChannel)
+    ) ||
+    new Set(automaticChannels).size !== automaticChannels.length
+  ) {
+    throw new Error("DSH upstream validation release channel policy is invalid.");
   }
   const checks: Record<DshValidationTier, readonly string[]> = {
     L1: [],
@@ -146,6 +175,10 @@ export function parseDshValidationPolicy(value: unknown): DshValidationPolicy {
     target_repository: value.target_repository,
     target_branch: value.target_branch,
     upstream_repository: value.upstream_repository,
+    baseline_lock_path: value.baseline_lock_path,
+    release_tag_prefix: value.release_tag_prefix,
+    candidate_channels: candidateChannels as DshReleaseChannel[],
+    automatic_upgrade_channels: automaticChannels as DshReleaseChannel[],
     required_checks_by_tier: checks,
     required_platform_by_check: platforms,
   };

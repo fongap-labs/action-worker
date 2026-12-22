@@ -10,6 +10,7 @@
   "scripts": {
     "build:rust": "node scripts/build-rust-engine.ts",
     "check": "npm run typecheck && npm run lint && npm test",
+    "dsh:upstream:discover": "node scripts/dsh-upstream-discovery.ts",
     "ingress:staging-config": "node scripts/build-direct-ingress-staging-config.ts",
     "preflight": "node scripts/local-preflight.ts",
     "verify:engine-contract": "node scripts/verify-engine-contract.ts",

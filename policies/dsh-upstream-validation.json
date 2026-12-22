@@ -3,6 +3,10 @@
   "target_repository": "fongap-labs/delta",
   "target_branch": "custom",
   "upstream_repository": "deepseek-ai/deepseek-harness",
+  "baseline_lock_path": "engine/lock.json",
+  "release_tag_prefix": "dsh-v",
+  "candidate_channels": ["stable", "beta", "rc"],
+  "automatic_upgrade_channels": ["stable"],
   "required_checks_by_tier": {
     "L1": [
       "candidate.identity",
