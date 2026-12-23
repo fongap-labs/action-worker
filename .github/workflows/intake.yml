@@ -909,14 +909,12 @@ jobs:
         run: node scripts/governance-ledger-cli.ts recover-all
 
       - name: Resolve exact DSH target read scope
-        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
         id: dsh_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/resolve-dsh-target-scope.ts
 
       - name: Mint DSH target contents read token
-        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
         id: dsh_target_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -929,7 +927,6 @@ jobs:
           permission-pull-requests: read
 
       - name: Discover configured DSH releases and persist tag history
-        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -939,7 +936,6 @@ jobs:
         run: node scripts/dsh-upstream-discovery.ts
 
       - name: Mint DSH candidate pull request token
-        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
         id: dsh_write_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -951,7 +947,6 @@ jobs:
           permission-pull-requests: write
 
       - name: Mint DSH validation dispatch token
-        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
         id: dsh_actions_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -962,7 +957,6 @@ jobs:
           permission-actions: write
 
       - name: Open one governed DSH candidate pull request
-        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -974,7 +968,6 @@ jobs:
         run: node scripts/dsh-upstream-pr.ts
 
       - name: Consume identity-bound DSH validation reports
-        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
