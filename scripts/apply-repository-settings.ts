@@ -346,7 +346,7 @@ export async function readQueueConfiguration(
   token: string,
   managed: readonly RulesetPayload[],
   request: typeof ghJson = ghJson
-): Promise<{ visibility: "public" | "private" | "internal"; branches: Set<string> }> {
+): Promise<{ visibility: "public" | "private" | "internal"; branches: Set<string>; archived: boolean }> {
   const metadata = await request("GET", `repos/${repository}`, token);
   if (!isJsonRecord(metadata) || metadata.full_name !== repository || typeof metadata.private !== "boolean" ||
     (metadata.visibility !== undefined && !["public", "private", "internal"].includes(String(metadata.visibility))) ||
@@ -356,11 +356,12 @@ export async function readQueueConfiguration(
   }
   const visibility = metadata.private ? (metadata.visibility === "internal" ? "internal" : "private") : "public";
   const branches = new Set<string>();
+  if (metadata.archived === true) return { visibility, branches, archived: true };
   let list: unknown;
   try {
     list = await request("GET", `repos/${repository}/rulesets?includes_parents=false&per_page=100`, token);
   } catch (error) {
-    if (isUnsupportedPrivateRuleset(error, metadata.private)) return { visibility, branches };
+    if (isUnsupportedPrivateRuleset(error, metadata.private)) return { visibility, branches, archived: false };
     throw error;
   }
   if (!Array.isArray(list) || list.length >= 100) throw new CliError("Repository ruleset list is invalid.", 75);
@@ -381,7 +382,7 @@ export async function readQueueConfiguration(
     }
     branches.add(rule.branch);
   }
-  return { visibility, branches };
+  return { visibility, branches, archived: false };
 }
 
 /** Only the explicit GitHub plan restriction permits an unenforceable private repository. */
@@ -573,9 +574,11 @@ async function main(): Promise<void> {
   }
 
   const token = process.env.GH_TOKEN ?? "";
+  let archived = false;
   if (token) {
     validateRepositoryCapability(repository, repositoryPolicy, "pr");
     const queue = await readQueueConfiguration(repository, token, rulesets);
+    archived = queue.archived;
     rulesets = managedRepositoryRulesets(
       rulesetPolicy, repository, controlRepository, repositoryPolicy, undefined, queue.visibility, queue.branches
     );
@@ -587,6 +590,7 @@ async function main(): Promise<void> {
           repository: payload,
           rulesets,
           queue_configuration_verified: Boolean(token),
+          archived,
         },
         null,
         2
@@ -601,6 +605,14 @@ async function main(): Promise<void> {
   }
 
   validateRepositoryCapability(repository, repositoryPolicy, "pr");
+  if (archived) {
+    console.log(`::notice::${repository} is archived; managed settings were not applied.`);
+    await appendLines(process.env.GITHUB_OUTPUT, ["branch_protection_applied=false"]);
+    await appendLines(process.env.GITHUB_STEP_SUMMARY, [
+      `- ${repository}: archived; managed settings skipped`,
+    ]);
+    return;
+  }
   const response = await ghJson("PATCH", `repos/${repository}`, token, payload);
   if (!isJsonRecord(response)) {
     throw new CliError("repository settings response is invalid");
