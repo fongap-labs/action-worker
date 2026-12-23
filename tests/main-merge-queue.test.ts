@@ -67,10 +67,32 @@ test("synchronization only selects existing active queues on the matching branch
   };
   const queue = await readQueueConfiguration(repository, "test", managed, request);
   assert.equal(queue.visibility, "public");
+  assert.equal(queue.archived, false);
   assert.deepEqual([...queue.branches], [stableBranch]);
   const rules = managedRepositoryRulesets(policy, repository, control, { [repository]: ["pr", "merge-queue"] }, undefined, queue.visibility, queue.branches);
   assert.ok(rules.find((rule) => rule.branch === stableBranch)?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"));
   assert.equal(rules.find((rule) => rule.branch === betaBranch)?.rules.some((rule) => (rule as { type: string }).type === "merge_queue"), false);
+});
+
+test("archived repositories are reported without reading repository rulesets", async () => {
+  const repository = queueRepository;
+  const managed = managedRepositoryRulesets(policy, repository, control, { [repository]: ["pr"] });
+  const requested: string[] = [];
+  const request = async (
+    _method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    path: string
+  ): Promise<unknown> => {
+    requested.push(path);
+    if (path === `repos/${repository}`) {
+      return { full_name: repository, private: true, visibility: "private", archived: true };
+    }
+    throw new Error(`Unexpected path ${path}`);
+  };
+  const queue = await readQueueConfiguration(repository, "test", managed, request);
+  assert.equal(queue.visibility, "private");
+  assert.equal(queue.archived, true);
+  assert.deepEqual([...queue.branches], []);
+  assert.deepEqual(requested, [`repos/${repository}`]);
 });
 
 function strictRequiredChecks(rule: { rules?: unknown } | undefined): unknown {
