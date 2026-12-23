@@ -319,7 +319,9 @@ async function assertPullChangesOnlyEngineLock(
   }
 }
 
-function pullRequestBody(candidate: DshCandidateRecord, baseline: EngineLock): string {
+type CandidatePullIdentity = Pick<DshCandidateRecord, "version" | "tag" | "commit_sha">;
+
+function pullRequestBody(candidate: CandidatePullIdentity, baseline: EngineLock): string {
   return [
     "由 Action Worker 根据 DSH 上游 release tag 自动生成的候选锁定 PR。",
     "",
@@ -330,6 +332,29 @@ function pullRequestBody(candidate: DshCandidateRecord, baseline: EngineLock): s
     "- 只修改权威运行时锁 engine/lock.json；未通过可信验证及中央门禁前不得合并。",
     "- 本候选不会自动合并或提升为正式稳定版本。",
   ].join("\n");
+}
+
+/** Draft candidates cannot be auto-merged before L1-L3 validation completes. */
+export function buildDshCandidatePullRequest(
+  candidate: CandidatePullIdentity,
+  baseline: EngineLock,
+  branch: string,
+  targetBranch: string,
+): Record<string, unknown> {
+  return {
+    title: `chore(deps): propose DSH ${candidate.version}`,
+    head: branch,
+    base: targetBranch,
+    body: pullRequestBody(candidate, baseline),
+    draft: true,
+  };
+}
+
+/** Post-merge validation is still required until the durable candidate is VALIDATED. */
+export function mergedCandidateRequiresValidation(
+  candidate: Pick<DshCandidateRecord, "status">,
+): boolean {
+  return candidate.status !== "VALIDATED";
 }
 
 async function recordPullRequest(
@@ -366,6 +391,12 @@ async function reconcileClosedCandidate(
     return;
   }
   if (isJsonRecord(pull) && pull.merged === true) {
+    if (mergedCandidateRequiresValidation(candidate)) {
+      console.log(
+        `DSH candidate PR #${candidate.pr_number} was merged before validation completed; retaining ${candidate.status} for report consumption.`,
+      );
+      return;
+    }
     await store.update(
       "dsh-upstream",
       (current, now) => {
@@ -557,13 +588,10 @@ async function main(): Promise<void> {
       candidate,
       policy.upstream_repository,
     );
-    const created = await writeGithubApi(`repos/${policy.target_repository}/pulls`, {
-      title: `chore(deps): propose DSH ${candidate.version}`,
-      head: branch,
-      base: policy.target_branch,
-      body: pullRequestBody(candidate, baseline),
-      draft: false,
-    });
+    const created = await writeGithubApi(
+      `repos/${policy.target_repository}/pulls`,
+      buildDshCandidatePullRequest(candidate, baseline, branch, policy.target_branch),
+    );
     prNumber = readPullNumber(created);
     const createdHeadSha = getJsonString(
       isJsonRecord(created) && isJsonRecord(created.head) ? created.head : null,
