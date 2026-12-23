@@ -134,7 +134,9 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 - 恢复点：`refs/tags/aw-state-recovery-<epoch>` 指向旧 HEAD，保留 7 天后自动删除。
 - 切换：`git push --force-with-lease=refs/heads/aw-state:<旧 HEAD>`，有任何并发写入即拒绝，不丢状态。
 - 切换后验证远端 HEAD 与树对象，失败保留恢复点并告警。
-- 模式：默认自动；仓库变量 `AW_STATE_HISTORY_COMPACTION` 可设 `rehearse`（只预演）或 `off`（关闭），留空即自动。
+- 模式：默认自动；`AW_STATE_HISTORY_COMPACTION` 可设 `rehearse`（只预演）或 `off`（关闭），留空即自动。
+  需要覆盖时优先设在 `governance-policy` 环境变量（本任务已使用该环境），环境级优先于仓库级；
+  默认无需任何手动设置。
 - 切换后验证远端 HEAD 与树对象，失败保留恢复点并告警。
 
 自动整理仍受条件切换保护：状态账本使用 Contents API CAS，Badge 刷新使用非强推 ref 更新，

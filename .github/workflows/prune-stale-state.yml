@@ -193,6 +193,9 @@ jobs:
           AW_STATE_MAIN_BRANCH: origin/${{ github.event.repository.default_branch }}
         run: node scripts/state-history-audit.ts "$GITHUB_WORKSPACE" --json
 
+      # Maintenance override lives on the governance-policy environment, not in
+      # this repository: AW_STATE_HISTORY_COMPACTION=rehearse|off. Leave unset for
+      # the automatic default.
       - name: Rehearse aw-state history compaction
         if: vars.AW_STATE_HISTORY_COMPACTION == 'rehearse'
         env:
