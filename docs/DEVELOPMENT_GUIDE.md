@@ -111,16 +111,18 @@ node scripts/resolve-runtime-versions.mjs ../plugins
 安装和启用模式支持 Windows x64、ARM64；Python 安装包是否存在由 Windows Package Manager 决定。
 Node.js 使用中央精确版本的官方便携包并检查官方 SHA-256 清单；
 pnpm 使用中央精确版本的独立目录，禁止安装生命周期脚本。
-Python 优先复用符合中央版本系列且具备 pip、venv 的现有解释器，否则使用 WinGet 的 Python 用户级安装包，
+Python 优先复用符合中央精确版本且具备 pip、venv 的现有解释器，否则使用 WinGet 的 Python 用户级安装包，
 保留标准库和开发头文件，关闭 IDLE、Tk、文档、测试、调试组件、快捷方式、文件关联及启动器。
-中央尚未固定 Python 补丁版本，因此复用或安装的是相应系列，不承诺最新安全补丁或特定补丁版本。
+Python 补丁版本由中央目录按 runner 平台精确锁定：Linux 当前为 3.12.16，Windows/macOS 当前为 3.12.10。
+Action 的 Python 版本清单目前只提供 3.12.16 的 Linux/RHEL 构建；3.12.10 是当前可用于 Windows x64/ARM64 和 macOS x64/ARM64 的版本。
+Rust 版本也由中央目录锁定；该 Windows helper 只输出 Rust 版本计划，不安装 Rust。
 
 安装通过实际版本验证后，才为当前 PowerShell 会话设置共用 PATH。
 用此会话启动各 Agent，避免其独立配置不同的工具路径；新会话可直接使用启用模式。
 显式增加 `-PersistPath` 才更新当前用户 PATH 和 pnpm 版本不匹配策略，不修改系统 PATH 或 PowerShell 配置文件。
 若机器级 PATH、Agent 自带工具或项目配置覆盖该环境，仍需调整 Agent 启动方式或项目声明；
 用户级 PATH 不保证优先于机器级 PATH。pnpm 版本不匹配应报告问题而非自动下载，存量项目声明仍待整改。
-没有中央版本基准的 Git、Rust、uv 等不会自动安装。各项目的依赖、虚拟环境、锁文件继续独立管理。
+Git 和 uv 没有中央版本基准，不会自动安装。各项目的依赖、虚拟环境、锁文件继续独立管理。
 已存在的管理目录不会自动覆盖或删除，版本不符时明确失败；安装失败可能留下已成功安装的工具，修复后可重试。
 此脚本不运行目标仓库安装命令，不获取 GitHub 凭据，也不修改任何远端仓库。
 

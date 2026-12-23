@@ -12,9 +12,15 @@ import {
 
 const policy = JSON.parse(readFileSync("policies/dependency-versions.json", "utf8"));
 
-test("central runtime catalog supplies one exact Node version to every project", () => {
+test("central runtime catalog supplies exact toolchain versions to every project", () => {
   const runtime = parseRuntimeCatalog(policy);
   assert.equal(runtime.node, "26.13.1");
+  assert.equal(runtime.python, process.platform === "linux" ? "3.12.16" : "3.12.10");
+  assert.equal(runtime.pnpm, "11.28.5");
+  assert.equal(runtime.rust, "1.100.1");
+  assert.equal(parseRuntimeCatalog(policy, "linux").python, "3.12.16");
+  assert.equal(parseRuntimeCatalog(policy, "win32").python, "3.12.10");
+  assert.equal(parseRuntimeCatalog(policy, "darwin").python, "3.12.10");
   assert.deepEqual(resolveRuntimeVersions(policy, undefined), {
     ...runtime,
     requires_pnpm: false,
@@ -33,6 +39,30 @@ test("central runtime catalog supplies one exact Node version to every project",
     };
     assert.throws(() => parseRuntimeCatalog(invalid));
   }
+  const invalidVersions: Array<[string, string]> = [
+    ["tool:python", "3.12"],
+    ["tool:python", "3.14.x"],
+    ["tool:rust", "latest"],
+  ];
+  for (const [key, version] of invalidVersions) {
+    const invalid = {
+      ...policy,
+      catalog: {
+        ...policy.catalog,
+        [key]: { class: "toolchain", version },
+      },
+    };
+    assert.throws(() => parseRuntimeCatalog(invalid));
+  }
+  const invalidLinuxPython = {
+    ...policy,
+    catalog: {
+      ...policy.catalog,
+      "tool:python-linux": { class: "toolchain", version: "3.12" },
+    },
+  };
+  assert.throws(() => parseRuntimeCatalog(invalidLinuxPython));
+  assert.throws(() => parseRuntimeCatalog(policy, "freebsd"));
 });
 
 test("local runtime plan ignores project version overrides and never executes commands", () => {

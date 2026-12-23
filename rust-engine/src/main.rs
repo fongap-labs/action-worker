@@ -1428,7 +1428,11 @@ fn runtime_versions(
             }
         }
     };
-    let plan = resolve_runtime_versions(&policy, package_manager.as_deref())?;
+    let plan = resolve_runtime_versions(
+        &policy,
+        package_manager.as_deref(),
+        std::env::consts::OS,
+    )?;
     if should_write_output {
         let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
         if path.is_empty() {
@@ -1446,6 +1450,10 @@ fn runtime_versions(
             format!(
                 "pnpm={}",
                 plan.get("pnpm").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
+                "rust={}",
+                plan.get("rust").and_then(Value::as_str).unwrap_or("")
             ),
             format!(
                 "requires_pnpm={}",

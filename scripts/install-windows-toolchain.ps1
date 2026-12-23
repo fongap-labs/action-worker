@@ -33,8 +33,9 @@ function Get-CatalogVersion([string]$Name, [string]$Pattern) {
 }
 
 $nodeVersion = Get-CatalogVersion 'tool:node' '^\d+\.\d+\.\d+$'
-$pythonVersion = Get-CatalogVersion 'tool:python' '^\d+\.\d+(?:\.\d+)?$'
+$pythonVersion = Get-CatalogVersion 'tool:python' '^\d+\.\d+\.\d+$'
 $pnpmVersion = Get-CatalogVersion 'tool:pnpm' '^\d+\.\d+\.\d+$'
+$rustVersion = Get-CatalogVersion 'tool:rust' '^\d+\.\d+\.\d+$'
 $nodeDir = Join-Path $Root "node\$nodeVersion"
 $pnpmDir = Join-Path $Root "pnpm\$pnpmVersion"
 $pythonDir = Join-Path $Root "python\$pythonVersion"
@@ -49,13 +50,14 @@ if ($Mode -eq 'Plan') {
         node = $nodeVersion
         pnpm = $pnpmVersion
         python = $pythonVersion
+        rust = $rustVersion
         node_directory = $nodeDir
         pnpm_directory = $pnpmDir
         python_directory = $pythonDir
         scope = 'current-user'
         python_components = @('interpreter', 'standard-library', 'pip', 'venv', 'development-headers')
         python_excluded = @('idle', 'tkinter', 'documentation', 'tests', 'debug-binaries', 'launcher', 'shortcuts')
-        unpinned_tools = @('git', 'rust', 'uv')
+        unpinned_tools = @('git', 'uv')
         automatic_install = $false
     } | ConvertTo-Json -Depth 4
     return
@@ -223,8 +225,9 @@ try {
         [Environment]::SetEnvironmentVariable('npm_config_pm_on_fail', 'error', 'User')
     }
     Write-Host "Shared toolchain ready: $Root"
-    Write-Host "Node $nodeVersion; pnpm $pnpmVersion; Python $pythonVersion series."
-    Write-Host "Launch agents from this shell to inherit the managed PATH."
+    Write-Host "Node $nodeVersion; pnpm $pnpmVersion; Python $pythonVersion."
+    Write-Host "Rust $rustVersion is centrally pinned; this helper does not install Rust."
+    Write-Host "Launch agents from this shell to inherit the managed Node, pnpm, and Python PATH."
     if ($PersistPath) {
         Write-Host 'Restart desktop agents; machine PATH entries may still take precedence.'
     }

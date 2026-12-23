@@ -3,6 +3,7 @@ use serde_json::Value;
 pub fn resolve_runtime_versions(
     policy: &Value,
     package_manager: Option<&str>,
+    platform: &str,
 ) -> Result<Value, String> {
     let catalog = policy
         .get("catalog")
@@ -26,26 +27,28 @@ pub fn resolve_runtime_versions(
             .ok_or("Required runtime baseline is missing.".to_string())
     };
     let node = version("tool:node")?;
-    let python = version("tool:python")?;
+    let python_key = match platform {
+        "linux" => "tool:python-linux",
+        "windows" | "macos" => "tool:python",
+        _ => return Err("Central runtime catalog contains an invalid platform.".to_string()),
+    };
+    let python = version(python_key)?;
     let pnpm = version("tool:pnpm")?;
+    let rust = version("tool:rust")?;
     let exact = |value: &str| {
         value.split('.').count() == 3
             && value
                 .split('.')
                 .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
     };
-    let python_ok = python.split('.').count() >= 2
-        && python.split('.').count() <= 3
-        && python
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
-    if !exact(&node) || !python_ok || !exact(&pnpm) {
+    if !exact(&node) || !exact(&python) || !exact(&pnpm) || !exact(&rust) {
         return Err("Central runtime catalog contains an invalid version.".to_string());
     }
     Ok(serde_json::json!({
         "node": node,
         "python": python,
         "pnpm": pnpm,
+        "rust": rust,
         "requires_pnpm": package_manager.unwrap_or("").starts_with("pnpm@"),
     }))
 }

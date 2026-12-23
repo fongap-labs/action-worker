@@ -274,13 +274,34 @@
       "branch": "main",
       "key": "tool:python",
       "version": "3.12",
-      "status": "matching"
+      "status": "different"
     },
     {
       "repository": "fongap-labs/action-worker",
       "branch": "main",
       "key": "tool:python",
       "version": "3.12.3",
+      "status": "different"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:python",
+      "version": "3.12.16",
+      "status": "different"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:python",
+      "version": "3.12.10",
+      "status": "matching"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:python-linux",
+      "version": "3.12.16",
       "status": "matching"
     },
     {
