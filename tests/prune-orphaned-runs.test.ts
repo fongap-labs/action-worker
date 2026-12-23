@@ -89,7 +89,7 @@ test("only completed runs are deleted, within the token's hourly budget", () => 
 
 test("the prune workflow deletes runs only from the stable branch checkout", async () => {
   const workflow = await readFile(".github/workflows/prune-stale-state.yml", "utf8");
-  const runs = workflow.slice(workflow.indexOf("  runs:"));
+  const runs = workflow.slice(workflow.indexOf("  runs:"), workflow.indexOf("  deployments:"));
   assert.match(runs, /permissions:\n\s+actions: write\n\s+contents: read\n/);
   assert.match(runs, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(runs, /secrets\./);

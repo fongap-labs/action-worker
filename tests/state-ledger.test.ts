@@ -11,6 +11,8 @@ import {
   createGithubContentsTransport,
   deriveStateLedgerKeyFromStatusKeyring,
   isCasConflictError,
+  maintainStateLedger,
+  measureStateLedgerCapacity,
   parseStateLedgerKey,
   leaseIsActive,
   lookupDedupe,
@@ -21,6 +23,8 @@ import {
   releaseLease,
   renewLease,
   sealStateLedger,
+  stateLedgerDocumentsEquivalent,
+  supersedeOlderTasks,
   StateLeaseError,
   StateLedgerConflictError,
   StateLedgerStore,
@@ -48,7 +52,8 @@ const nowIso = "2026-12-17T00:00:00.000Z";
 const headSha = "a".repeat(40);
 const mergeSha = "b".repeat(40);
 
-function identity(overrides: Record<string, unknown> = {}) {
+function identity(overrides: Record<string, unknown> | number = {}) {
+  const extra = typeof overrides === "number" ? { pr_number: overrides } : overrides;
   return validateTaskIdentity({
     repository_id: 1810,
     target_ref: "refs/heads/main",
@@ -59,7 +64,7 @@ function identity(overrides: Record<string, unknown> = {}) {
     workflow_version: "v1",
     policy_digest: "sha256:policy",
     execution_scope: "ci",
-    ...overrides,
+    ...extra,
   });
 }
 
@@ -315,7 +320,7 @@ test("sealed ledger round-trips per shard and rejects cross-boundary envelopes",
 
 test("sealed v1 ledgers migrate in memory to the current schema", () => {
   const current = baseDocument();
-  const { dsh_upstream: _ignored, ...legacy } = current;
+  const { dsh_upstream: _ignored, terminal: _terminal, ...legacy } = current;
   const legacyBody = { ...legacy, revision: 1, schema_version: "1" };
   const sealed = sealBytes(
     key,
@@ -386,6 +391,7 @@ test("store updates increment revisions and retry CAS conflicts", async () => {
   assert.equal(loaded?.version, "v2");
 
   let exhausted = 0;
+  let conflictingCall = 0;
   transport.conflictNext = true;
   const conflictingStore = new StateLedgerStore({
     key,
@@ -404,7 +410,15 @@ test("store updates increment revisions and retry CAS conflicts", async () => {
     now: () => new Date(clock),
   });
   await assert.rejects(
-    () => conflictingStore.update(shard, (current) => current ?? baseDocument()),
+    () =>
+      conflictingStore.update(shard, (current) =>
+        appendRecovery(
+          current ?? baseDocument(),
+          "task-conflict",
+          `attempt-${conflictingCall++}`,
+          nowIso
+        )
+      ),
     StateLedgerConflictError
   );
   assert.equal(exhausted, 2);
@@ -528,4 +542,238 @@ test("GitHub contents transport reads blobs by file SHA and classifies CAS confl
   assert.equal(isCasConflictError(new Error("gh: HTTP 409 Conflict")), true);
   assert.equal(isCasConflictError(new Error('gh: "sha" wasn\'t supplied')), true);
   assert.equal(isCasConflictError(new Error("gh: HTTP 500")), false);
+});
+
+test("T01/T02: an unchanged ledger skips the write while real changes persist", async () => {
+  const transport = new MemoryTransport();
+  let clock = Date.parse(nowIso);
+  const store = new StateLedgerStore({
+    key,
+    namespace,
+    transport,
+    now: () => new Date(clock),
+  });
+  const first = await store.update(shard, (current, now) =>
+    upsertTask(current ?? createEmptyLedger(shard, now.toISOString()), createTaskRecord(identity(), now.toISOString()))
+  );
+  assert.equal(first.written, true);
+  assert.equal(transport.writes, 1);
+  clock += 60_000;
+  // Same business content, only the envelope clock moved.
+  const second = await store.update(shard, (current, now) =>
+    current ?? createEmptyLedger(shard, now.toISOString())
+  );
+  assert.equal(second.written, false);
+  assert.equal(transport.writes, 1);
+  assert.equal(second.version, first.version);
+  assert.equal(second.document.revision, first.document.revision);
+  const equivalent = validateStateLedgerDocument({
+    ...first.document,
+    revision: first.document.revision + 9,
+    updated_at: new Date(clock + 9000).toISOString(),
+  });
+  assert.equal(stateLedgerDocumentsEquivalent(first.document, equivalent), true);
+  clock += 60_000;
+  const third = await store.update(shard, (current, now) => {
+    const base = current ?? createEmptyLedger(shard, now.toISOString());
+    return appendRecovery(base, "task-observed", "manual-retry", now.toISOString());
+  });
+  assert.equal(third.written, true);
+  assert.equal(transport.writes, 2);
+  assert.equal(third.document.revision, first.document.revision + 1);
+});
+
+test("T03: a CAS retry re-reads the latest ledger and can still decide not to write", async () => {
+  const initial = upsertTask(baseDocument(), createTaskRecord(identity(), nowIso));
+  const external = appendRecovery(initial, "task-external", "external-writer", nowIso);
+  let reads = 0;
+  let writes = 0;
+  const transport: StateLedgerTransport = {
+    read: async () => {
+      reads += 1;
+      return reads === 1
+        ? { content: sealStateLedger(key, namespace, shard, initial), version: "v1" }
+        : { content: sealStateLedger(key, namespace, shard, external), version: "v2" };
+    },
+    write: async () => {
+      writes += 1;
+      throw new StateLedgerConflictError();
+    },
+  };
+  const store = new StateLedgerStore({ key, namespace, transport, now: () => new Date(nowIso) });
+  let calls = 0;
+  const result = await store.update(shard, (current) => {
+    calls += 1;
+    if (!current) throw new Error("missing ledger");
+    // First attempt proposes a change; the retry sees the external version and
+    // finds nothing left to do after re-evaluating the latest state.
+    return calls === 1 ? appendRecovery(current, "task-local", "local", nowIso) : current;
+  });
+  assert.equal(calls, 2);
+  assert.equal(writes, 1);
+  assert.equal(result.written, false);
+  assert.equal(result.retries, 1);
+  assert.deepEqual(result.document, external);
+});
+
+test("T03b: supersession retires older heads but keeps active leases and terminal evidence", () => {
+  const oldIdentity = identity({ head_sha: "c".repeat(40), effective_merge_sha: "c".repeat(40) });
+  const newIdentity = identity({ head_sha: "d".repeat(40), effective_merge_sha: "d".repeat(40) });
+  let document = baseDocument();
+  document = upsertTask(document, createTaskRecord(oldIdentity, nowIso));
+  const oldId = taskIdForIdentity(oldIdentity);
+  const leased = acquireDocumentLease(
+    document,
+    oldId,
+    "runner",
+    60_000,
+    Date.parse(nowIso),
+    () => "lease-old"
+  );
+  const result = supersedeOlderTasks(leased.document, newIdentity, Date.parse(nowIso) + 1000);
+  assert.deepEqual(result.superseded, []);
+  const afterExpiry = supersedeOlderTasks(leased.document, newIdentity, Date.parse(nowIso) + 61_000);
+  assert.deepEqual(afterExpiry.superseded, [oldId]);
+  assert.equal(afterExpiry.document.tasks[oldId]?.state, "Superseded");
+
+  let passedDoc = baseDocument();
+  let passed = createTaskRecord(oldIdentity, nowIso);
+  passed = transitionTaskRecord(passed, "Running", { now: nowIso });
+  passed = transitionTaskRecord(passed, "Passed", { now: nowIso });
+  passedDoc = upsertTask(passedDoc, passed);
+  const kept = supersedeOlderTasks(passedDoc, newIdentity, Date.parse(nowIso) + 1000);
+  assert.deepEqual(kept.superseded, []);
+});
+
+test("T04/T08/T09: maintenance archives only eligible records and preserves live ones", () => {
+  const at = Date.parse(nowIso);
+  const later = at + 31 * 24 * 60 * 60 * 1000;
+  let document = baseDocument();
+
+  // Active work is never reclaimed, whatever its age.
+  const pending = createTaskRecord(identity(40), nowIso);
+  document = upsertTask(document, pending);
+  const retry = createTaskRecord(identity(41), nowIso);
+  const retryId = retry.task_id;
+  document = upsertTask(
+    document,
+    transitionTaskRecord(
+      transitionTaskRecord(retry, "Running", { now: nowIso }),
+      "Retryable",
+      { now: nowIso, failureClass: "infrastructure", resumeAt: new Date(at + 60_000).toISOString() }
+    )
+  );
+
+  // Old terminal records become minimal summaries.
+  const makeMerged = (pr: number) => {
+    let record = createTaskRecord(identity(pr), nowIso);
+    record = transitionTaskRecord(record, "Running", { now: nowIso });
+    record = transitionTaskRecord(record, "Passed", { now: nowIso });
+    record = transitionTaskRecord(record, "Queued", { now: nowIso });
+    return transitionTaskRecord(record, "Merged", { now: nowIso });
+  };
+  const merged = makeMerged(42);
+  document = upsertTask(document, merged);
+  const superseded = transitionTaskRecord(createTaskRecord(identity(43), nowIso), "Superseded", {
+    now: nowIso,
+  });
+  document = upsertTask(document, superseded);
+  const failed = transitionTaskRecord(
+    transitionTaskRecord(createTaskRecord(identity(44), nowIso), "Running", { now: nowIso }),
+    "Failed",
+    { now: nowIso, failureClass: "code", lastError: "compile error" }
+  );
+  document = upsertTask(document, failed);
+
+  // A merged task with a still-active lease is protected.
+  const leasedMerged = makeMerged(45);
+  document = upsertTask(document, leasedMerged);
+  document = acquireDocumentLease(
+    document,
+    leasedMerged.task_id,
+    "owner",
+    90 * 24 * 60 * 60 * 1000,
+    at,
+    () => "lease-merged"
+  ).document;
+
+  document = recordDedupe(document, "event-old", "task-1", new Date(at + 5000).toISOString(), at);
+  document = appendRecovery(document, "task-1", "old-event", nowIso);
+  const idleBudget = validateApiBudgetPool({
+    pool_id: "idle",
+    limit: 100,
+    window_seconds: 3600,
+    window_resets_at: new Date(at + 3_600_000).toISOString(),
+    used: 0,
+    requests: { P0: 0, P1: 0, P2: 0, P3: 0, P4: 0 },
+    paused_until: null,
+    paused_reason: null,
+  });
+  const currentBudget = validateApiBudgetPool({
+    ...idleBudget,
+    pool_id: "current",
+    window_resets_at: new Date(later + 3_600_000).toISOString(),
+  });
+  document = validateStateLedgerDocument({
+    ...document,
+    budgets: { idle: idleBudget, current: currentBudget },
+  });
+
+  const summary = maintainStateLedger(document, { now_ms: later });
+  assert.equal(summary.changed, true);
+  assert.deepEqual(summary.archived_tasks.sort(), [merged.task_id, superseded.task_id, failed.task_id].sort());
+  assert.equal(summary.document.tasks[pending.task_id]?.state, "Pending");
+  assert.equal(summary.document.tasks[retryId]?.state, "Retryable");
+  assert.equal(summary.document.tasks[merged.task_id], undefined);
+  assert.equal(summary.document.terminal[merged.task_id]?.state, "Merged");
+  assert.equal(summary.document.terminal[failed.task_id]?.reason, "compile error");
+  assert.equal(summary.document.tasks[leasedMerged.task_id]?.state, "Merged");
+  assert.equal(summary.document.leases[leasedMerged.task_id]?.lease_id, "lease-merged");
+  assert.deepEqual(Object.keys(summary.document.dedupe), []);
+  assert.deepEqual(summary.document.recovery, []);
+  assert.deepEqual(Object.keys(summary.document.budgets), ["current"]);
+  assert.deepEqual(summary.pruned_budgets, ["idle"]);
+
+  // Idempotent: a second sweep changes nothing.
+  const again = maintainStateLedger(summary.document, { now_ms: later });
+  assert.equal(again.changed, false);
+  assert.deepEqual(again.archived_tasks, []);
+});
+
+test("T11: capacity reports exact plaintext bytes and the 80% warning line", () => {
+  const capacity = measureStateLedgerCapacity(baseDocument());
+  assert.equal(capacity.max_plaintext_bytes, 256 * 1024);
+  assert.equal(capacity.level, "ok");
+  assert.equal(capacity.plaintext_bytes, Buffer.byteLength(JSON.stringify(baseDocument())));
+  const tasks: Record<string, ReturnType<typeof createTaskRecord>> = {};
+  for (let index = 0; index < 300; index += 1) {
+    const sha = index.toString(16).padStart(40, "0");
+    const record = createTaskRecord(identity({ head_sha: sha, effective_merge_sha: sha }), nowIso);
+    tasks[record.task_id] = record;
+  }
+  const large = validateStateLedgerDocument({ ...baseDocument(), tasks });
+  const largeCapacity = measureStateLedgerCapacity(large);
+  assert.equal(largeCapacity.level, largeCapacity.ratio >= 0.8 ? "warning" : "ok");
+  assert.ok(largeCapacity.plaintext_bytes > capacity.plaintext_bytes);
+});
+
+test("T15: sealed v2 ledgers migrate with an empty terminal summary map", () => {
+  const current = baseDocument();
+  const { terminal: _terminal, ...v2 } = current;
+  const sealed = sealBytes(
+    key,
+    "state-ledger",
+    namespace,
+    shard,
+    Buffer.from(JSON.stringify({ ...v2, schema_version: "2" }), "utf8")
+  );
+  const envelope = JSON.stringify({
+    schema_version: "2",
+    shard,
+    sealed: sealed.toString("base64"),
+  });
+  const opened = openStateLedger(key, namespace, shard, envelope);
+  assert.equal(opened.schema_version, STATE_LEDGER_SCHEMA_VERSION);
+  assert.deepEqual(opened.terminal, {});
+  assert.deepEqual(opened.tasks, {});
 });
