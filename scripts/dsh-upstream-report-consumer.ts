@@ -94,6 +94,30 @@ function assertCurrentPullRepository(pull: unknown, repository: string): boolean
 }
 
 
+/**
+ * A candidate PR may be consumed while open or after merge. Merged PRs keep
+ * their immutable review snapshot and still need the L1-L3 report chain.
+ */
+export function candidatePullIsConsumable(
+  pull: unknown,
+  prNumber: number,
+  repository: string,
+  branch: string,
+): pull is Record<string, unknown> {
+  if (
+    !isJsonRecord(pull) ||
+    getJsonNumber(pull, "number") !== prNumber ||
+    !isJsonRecord(pull.base) ||
+    !isJsonRecord(pull.head) ||
+    getJsonString(pull.base, "ref") !== branch ||
+    !assertCurrentPullRepository(pull, repository)
+  ) {
+    return false;
+  }
+  const state = getJsonString(pull, "state");
+  return state === "open" || (state === "closed" && pull.merged === true);
+}
+
 async function readTargetFile(
   reader: GithubReader,
   repository: string,
@@ -347,16 +371,8 @@ async function main(): Promise<void> {
   const branch = policy.target_branch;
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", readToken);
   const pull = await reader.get(`repos/${repository}/pulls/${candidate.pr_number}`);
-  if (
-    !isJsonRecord(pull) ||
-    pull.state !== "open" ||
-    getJsonNumber(pull, "number") !== candidate.pr_number ||
-    !isJsonRecord(pull.base) ||
-    !isJsonRecord(pull.head) ||
-    getJsonString(pull.base, "ref") !== branch ||
-    !assertCurrentPullRepository(pull, repository)
-  ) {
-    console.log(`DSH candidate PR #${candidate.pr_number} is not open on the configured target branch; report consumption skipped.`);
+  if (!candidatePullIsConsumable(pull, candidate.pr_number, repository, branch)) {
+    console.log(`DSH candidate PR #${candidate.pr_number} is neither open nor merged on the configured target branch; report consumption skipped.`);
     return;
   }
   const headSha = getJsonString(pull.head, "sha");

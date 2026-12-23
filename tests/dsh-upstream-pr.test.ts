@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildDshCandidatePullRequest,
   dshCandidateBranchName,
+  mergedCandidateRequiresValidation,
   prepareDshCandidateEngineLock,
   selectDshCandidateForPr,
 } from "../scripts/dsh-upstream-pr.ts";
@@ -14,7 +16,7 @@ const candidate = {
 };
 
 const baseline = {
-  schema_version: 1,
+  schema_version: 1 as const,
   engine: {
     repository: "https://github.com/deepseek-ai/deepseek-harness",
     ref: "master",
@@ -24,7 +26,7 @@ const baseline = {
     selected_at: "2026-12-22",
     selection: "Existing baseline selection.",
   },
-  source: { mode: "fixed-commit", tarball_integrity: null },
+  source: { mode: "fixed-commit" as const, tarball_integrity: null },
   excluded: ["packages/experimental"],
   patches: [],
 };
@@ -74,6 +76,24 @@ test("candidate lock rejects a mismatched tag, SHA, source, or date", () => {
     () => prepareDshCandidateEngineLock(raw, candidate, "deepseek-ai/deepseek-harness", "dsh-v", "not-a-date"),
     /release tag and commit/u,
   );
+});
+
+test("candidate pull requests are created as drafts and retain validation after an early merge", () => {
+  const payload = buildDshCandidatePullRequest(
+    candidate,
+    baseline,
+    "automation/dsh-upgrade-0.3.0-rc.4-aaaaaaaaaaaa",
+    "custom",
+  );
+  assert.equal(payload.draft, true);
+  assert.equal(payload.title, "chore(deps): propose DSH 0.3.0-rc.4");
+  assert.equal(payload.head, "automation/dsh-upgrade-0.3.0-rc.4-aaaaaaaaaaaa");
+  assert.equal(payload.base, "custom");
+  assert.match(String(payload.body), /不会自动合并/u);
+  assert.equal(mergedCandidateRequiresValidation({ status: "REVIEW_REQUIRED" }), true);
+  assert.equal(mergedCandidateRequiresValidation({ status: "PR_OPEN" }), true);
+  assert.equal(mergedCandidateRequiresValidation({ status: "VALIDATING" }), true);
+  assert.equal(mergedCandidateRequiresValidation({ status: "VALIDATED" }), false);
 });
 
 test("only the newest discovered candidate is selected and an open PR serializes candidates", () => {

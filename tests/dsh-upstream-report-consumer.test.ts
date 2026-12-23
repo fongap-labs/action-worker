@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import {
   artifactName,
+  candidatePullIsConsumable,
   expectedDigests,
   expectedRunName,
   trustedRunMatches,
@@ -74,6 +75,37 @@ test("only the exact trusted custom workflow run matches the candidate identity"
   );
   assert.equal(
     trustedRunMatches({ ...run, head_branch: "main" }, runName, "fongap-labs/delta", "custom"),
+    false,
+  );
+});
+
+test("candidate PR consumption accepts open drafts and merged snapshots with the exact target identity", () => {
+  const pull = (overrides: Record<string, unknown> = {}) => ({
+    number: 27,
+    state: "open",
+    merged: false,
+    draft: true,
+    base: { ref: "custom", sha: baseSha, repo: { full_name: "fongap-labs/delta" } },
+    head: { sha: headSha, repo: { full_name: "fongap-labs/delta" } },
+    ...overrides,
+  });
+  assert.equal(candidatePullIsConsumable(pull(), 27, "fongap-labs/delta", "custom"), true);
+  assert.equal(
+    candidatePullIsConsumable(pull({ state: "closed", merged: true }), 27, "fongap-labs/delta", "custom"),
+    true,
+  );
+  assert.equal(
+    candidatePullIsConsumable(pull({ state: "closed", merged: false }), 27, "fongap-labs/delta", "custom"),
+    false,
+  );
+  assert.equal(candidatePullIsConsumable(pull({ number: 28 }), 27, "fongap-labs/delta", "custom"), false);
+  assert.equal(
+    candidatePullIsConsumable(
+      pull({ base: { ref: "main", sha: baseSha, repo: { full_name: "fongap-labs/delta" } } }),
+      27,
+      "fongap-labs/delta",
+      "custom",
+    ),
     false,
   );
 });
