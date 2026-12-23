@@ -12,7 +12,7 @@ import {
   rewrite,
 } from "../governance/readme-badges/composition.ts";
 import { countLanguages, git } from "../governance/readme-badges/languages.ts";
-import { changes } from "../governance/readme-badges/reconcile.ts";
+import { changes, isDeferredReview } from "../governance/readme-badges/reconcile.ts";
 
 function fixture(t: import("node:test").TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "languages-"));
@@ -174,3 +174,10 @@ test("single-line cleanup requires intact provenance and never removes reference
   write(asset, svg + "manual");
   assert.deepEqual(changes(dir, commit(), null), {});
 });
+
+test("deferred reconciliations retry on a later intake instead of failing the run", () => {
+  assert.equal(isDeferredReview("Inventory changed; defer"), true);
+  assert.equal(isDeferredReview("Rate limited; defer to next intake"), true);
+  assert.equal(isDeferredReview("API unavailable"), false);
+});
+
