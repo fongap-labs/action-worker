@@ -116,9 +116,12 @@ test(
         [
           "#!/usr/bin/env bash",
           "set -Eeuo pipefail",
-          `if [[ -e ${JSON.stringify(join(workspace, "host-marker"))} || -e ${JSON.stringify(join(runnerTemp, "host-marker"))} || -e ${JSON.stringify(join(home, "host-marker"))} ]]; then exit 91; fi`,
-          'if [[ -n "${AW_PRIVATE_CI_READ_TOKEN:-}" ]]; then exit 92; fi',
-          "if touch /sandbox/ci-control/should-not-write 2>/dev/null; then exit 93; fi",
+          "trace=/sandbox/target/integration-trace.txt",
+          "printf 'entered\\n' > \"$trace\"",
+          `if [[ -e ${JSON.stringify(join(workspace, "host-marker"))} || -e ${JSON.stringify(join(runnerTemp, "host-marker"))} || -e ${JSON.stringify(join(home, "host-marker"))} ]]; then printf 'runner-file-visible\\n' >> "$trace"; exit 91; fi`,
+          'if [[ -n "${AW_PRIVATE_CI_READ_TOKEN:-}" ]]; then printf \'runner-token-visible\\n\' >> "$trace"; exit 92; fi',
+          "if touch /sandbox/ci-control/should-not-write 2>/dev/null; then printf 'control-mount-writable\\n' >> \"$trace\"; exit 93; fi",
+          "printf 'runner-files-hidden-and-control-read-only\\n' >> \"$trace\"",
           "printf 'bubblewrap-integration-passed' > /sandbox/target/result.txt",
         ].join("\n"),
         { mode: 0o500 }
@@ -138,7 +141,10 @@ test(
         },
       });
 
-      assert.equal(exitCode, 0);
+      const trace = await readFile(join(target, "integration-trace.txt"), "utf8").catch(
+        () => "trace unavailable"
+      );
+      assert.equal(exitCode, 0, `Bubblewrap integration exit ${exitCode}; ${trace}`);
       assert.equal(
         await readFile(join(target, "result.txt"), "utf8"),
         "bubblewrap-integration-passed"
