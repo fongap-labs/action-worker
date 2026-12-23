@@ -247,6 +247,22 @@ test("the CI sandbox references only the App key used to mint a scoped read toke
   );
   assert.equal(privateTokenStep?.with?.["permission-contents"], "read");
   assert.equal(privateTokenStep?.with?.repositories, "${{ inputs.repository_name }}");
+  assert.equal(privateTokenStep?.with?.["skip-token-revoke"], true);
+  for (const platform of ["linux", "windows"] as const) {
+    const steps = sandbox.jobs[platform]?.steps ?? [];
+    const mint = steps.find((step) => step.name === "Mint scoped private target read token");
+    const revoke = steps.findIndex(
+      (step) => step.name === "Revoke private target read token before CI execution"
+    );
+    const execute = steps.findIndex((step) => step.name?.startsWith("Run trusted "));
+    assert.equal(mint?.with?.["skip-token-revoke"], true, `${platform} owns token revocation`);
+    assert.ok(revoke >= 0 && execute > revoke, `${platform} revokes before target CI`);
+    assert.equal(
+      steps[revoke]?.env?.AW_PRIVATE_CI_READ_TOKEN,
+      "${{ steps.private_read.outputs.token }}"
+    );
+    assert.equal(steps[execute]?.env?.AW_PRIVATE_CI_READ_TOKEN, undefined);
+  }
 });
 
 test("the CI dispatch hands the sandbox the App key only for private targets", async () => {

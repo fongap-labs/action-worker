@@ -110,6 +110,7 @@ jobs:
           owner: ${{ inputs.owner }}
           repositories: ${{ inputs.repository_name }}
           permission-contents: read
+          skip-token-revoke: true
 
       - name: Require scoped private target read token
         if: inputs.is_private == 'true'
@@ -310,6 +311,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/public-pnpm-store
           key: ${{ steps.public_pnpm_key.outputs.baseline }}
+
+      - name: Revoke private target read token before CI execution
+        if: inputs.is_private == 'true'
+        env:
+          AW_PRIVATE_CI_READ_TOKEN: ${{ steps.private_read.outputs.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+        run: node aw/scripts/revoke-private-ci-read-token.ts
 
       - name: Install Bubblewrap for Linux sandbox tests
         run: |
@@ -564,6 +572,7 @@ jobs:
           owner: ${{ inputs.owner }}
           repositories: ${{ inputs.repository_name }}
           permission-contents: read
+          skip-token-revoke: true
 
       - name: Require scoped private target read token
         if: inputs.is_private == 'true'
@@ -696,6 +705,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/delta-pnpm-store
           key: delta-win-x64-node${{ steps.runtime.outputs.node }}-pnpm${{ steps.runtime.outputs.pnpm }}-${{ hashFiles('ci-control/pnpm-lock.yaml', 'ci-control/pnpm-workspace.yaml') }}
+
+      - name: Revoke private target read token before CI execution
+        if: inputs.is_private == 'true'
+        env:
+          AW_PRIVATE_CI_READ_TOKEN: ${{ steps.private_read.outputs.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+        run: node aw/scripts/revoke-private-ci-read-token.ts
 
       - name: Run trusted Windows CI
         env:
