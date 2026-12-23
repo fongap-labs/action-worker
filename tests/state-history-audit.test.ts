@@ -23,6 +23,8 @@ test("T12/T14: history audit is read-only, counts versions and plans a verified 
     writeFileSync(join(directory, "main.txt"), "main\n");
     git(directory, ["add", "."]);
     git(directory, ["commit", "-q", "-m", "main"]);
+    // Pin the main branch name: git init may default to master on CI runners.
+    git(directory, ["branch", "-m", "main"]);
     git(directory, ["checkout", "-q", "--orphan", "aw-state"]);
     git(directory, ["rm", "-r", "-q", "--cached", "."]);
     rmSync(join(directory, "main.txt"));
