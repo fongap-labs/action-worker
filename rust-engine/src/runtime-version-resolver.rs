@@ -28,24 +28,21 @@ pub fn resolve_runtime_versions(
     let node = version("tool:node")?;
     let python = version("tool:python")?;
     let pnpm = version("tool:pnpm")?;
+    let rust = version("tool:rust")?;
     let exact = |value: &str| {
         value.split('.').count() == 3
             && value
                 .split('.')
                 .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
     };
-    let python_ok = python.split('.').count() >= 2
-        && python.split('.').count() <= 3
-        && python
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
-    if !exact(&node) || !python_ok || !exact(&pnpm) {
+    if !exact(&node) || !exact(&python) || !exact(&pnpm) || !exact(&rust) {
         return Err("Central runtime catalog contains an invalid version.".to_string());
     }
     Ok(serde_json::json!({
         "node": node,
         "python": python,
         "pnpm": pnpm,
+        "rust": rust,
         "requires_pnpm": package_manager.unwrap_or("").starts_with("pnpm@"),
     }))
 }

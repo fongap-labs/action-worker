@@ -29,10 +29,16 @@ export function parseRuntimeCatalog(value) {
   const node = versionFor(value.catalog, "tool:node");
   const python = versionFor(value.catalog, "tool:python");
   const pnpm = versionFor(value.catalog, "tool:pnpm");
-  if (!isExactVersion(node) || !/^\d+\.\d+(?:\.\d+)?$/.test(python) || !isExactVersion(pnpm)) {
+  const rust = versionFor(value.catalog, "tool:rust");
+  if (
+    !isExactVersion(node) ||
+    !isExactVersion(python) ||
+    !isExactVersion(pnpm) ||
+    !isExactVersion(rust)
+  ) {
     throw new Error("Central runtime catalog contains an invalid version.");
   }
-  return { node, python, pnpm };
+  return { node, python, pnpm, rust };
 }
 
 /**

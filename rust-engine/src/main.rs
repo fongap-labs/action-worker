@@ -1448,6 +1448,10 @@ fn runtime_versions(
                 plan.get("pnpm").and_then(Value::as_str).unwrap_or("")
             ),
             format!(
+                "rust={}",
+                plan.get("rust").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
                 "requires_pnpm={}",
                 plan.get("requires_pnpm")
                     .and_then(Value::as_bool)

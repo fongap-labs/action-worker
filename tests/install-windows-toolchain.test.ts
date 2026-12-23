@@ -31,6 +31,8 @@ test("the Windows installer produces a read-only plan from the central catalog",
     assert.equal(plan.node, runtime.node);
     assert.equal(plan.python, runtime.python);
     assert.equal(plan.pnpm, runtime.pnpm);
+    assert.equal(plan.rust, runtime.rust);
+    assert.deepEqual(plan.unpinned_tools, ["git", "uv"]);
     assert.equal(plan.scope, "current-user");
     assert.equal(plan.automatic_install, false);
     assert.ok(plan.python_components.includes("venv"));
