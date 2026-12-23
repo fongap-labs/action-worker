@@ -254,6 +254,9 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   assert.deepEqual(actionsTokenWith["permission-actions"], "write");
   const reportConsumer = steps.find((step) => step.run === "node scripts/dsh-upstream-report-consumer.ts");
   assert.ok(reportConsumer);
+  assert.equal(discovery.if, undefined);
+  assert.equal(candidatePr.if, undefined);
+  assert.equal(reportConsumer.if, undefined);
   const reportConsumerEnv = reportConsumer.env as Record<string, unknown>;
   assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_READ_TOKEN, "${{ steps.dsh_target_app.outputs.token }}");
   assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_ACTIONS_TOKEN, "${{ steps.dsh_actions_app.outputs.token }}");
