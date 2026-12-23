@@ -320,6 +320,7 @@ jobs:
         run: node aw-runtime/scripts/revoke-private-ci-read-token.ts
 
       - name: Install Bubblewrap for private Linux CI sandbox
+        if: inputs.is_private == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap
@@ -735,6 +736,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          if ($env:TARGET_PRIVATE -eq "true") {
+            throw "Private Windows CI is blocked because this runner has no enforced process and filesystem sandbox."
+          }
           $awRoot = Join-Path $env:GITHUB_WORKSPACE 'aw'
           $targetRoot = Join-Path $env:GITHUB_WORKSPACE 'target'
           $controlRoot = Join-Path $env:GITHUB_WORKSPACE 'ci-control'

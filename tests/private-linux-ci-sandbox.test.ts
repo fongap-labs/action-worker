@@ -38,6 +38,9 @@ test("private Linux CI gets isolated process namespaces and only scoped mounts",
   assert.ok(args.includes(home));
   assert.ok(args.includes(runnerTemp));
   assert.ok(args.includes(workspace));
+  for (const hidden of ["/home", "/root", "/run", "/var/tmp", "/tmp"]) {
+    assert.ok(args.includes(hidden), `runner-sensitive path ${hidden} is hidden`);
+  }
   assert.ok(args.includes("/sandbox/ci-control/.github/scripts/central-ci.sh"));
   assert.ok(args.includes("/sandbox/target"));
   assert.ok(!args.join(" ").includes(`ghs_${"c".repeat(32)}`));

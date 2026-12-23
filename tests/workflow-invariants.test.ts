@@ -234,6 +234,17 @@ test("Windows command resolution uses the current control plane with a pinned te
   assert.ok(source.includes("$awRoot"));
 });
 
+test("private Windows CI fails closed before resolving or launching target commands", async () => {
+  const sandbox = await workflow("central-ci-sandbox.yml");
+  const run = sandbox.jobs.windows?.steps?.find((step) => step.name === "Run trusted Windows CI");
+  const source = run?.run ?? "";
+  const guard = source.indexOf('if ($env:TARGET_PRIVATE -eq "true")');
+  const resolve = source.indexOf("resolve-ci-capabilities.ts");
+  const launch = source.indexOf("& $executable");
+  assert.ok(guard >= 0 && resolve > guard && launch > guard);
+  assert.match(source, /no enforced process and filesystem sandbox/);
+});
+
 test("the CI sandbox references only the App key used to mint a scoped read token", async () => {
   const sandbox = await workflow("central-ci-sandbox.yml");
   assert.deepEqual([...new Set(secretNames(sandbox))], ["app_private_key"]);
@@ -272,6 +283,10 @@ test("the CI sandbox references only the App key used to mint a scoped read toke
 test("private Linux target CI runs through the Bubblewrap namespace wrapper", async () => {
   const sandbox = await workflow("central-ci-sandbox.yml");
   const linuxRun = sandbox.jobs.linux?.steps?.find((step) => step.name === "Run trusted Linux CI");
+  const install = sandbox.jobs.linux?.steps?.find(
+    (step) => step.name === "Install Bubblewrap for private Linux CI sandbox"
+  );
+  assert.equal(install?.if, "inputs.is_private == 'true'");
   assert.match(linuxRun?.run ?? "", /TARGET_PRIVATE.*true/);
   assert.match(linuxRun?.run ?? "", /run-private-linux-ci\.ts/);
   assert.match(linuxRun?.run ?? "", /bash "\$wrapper"/);
