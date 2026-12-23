@@ -15,9 +15,9 @@ fn central_catalog_determines_the_runtime_plan() {
     let plan = resolve_runtime_versions(&policy(), None, "linux").expect("plan");
     assert_eq!(plan["node"], "24.24.0");
     assert_eq!(plan["python"], "3.14.11");
-    assert_eq!(plan["pnpm"], "11.28.5");
+    assert_eq!(plan["pnpm"], "11.29.1");
     assert_eq!(plan["rust"], "1.100.1");
-    assert_eq!(plan["actionlint"], "1.17.0");
+    assert_eq!(plan["actionlint"], "1.17.1");
     assert_eq!(plan["wrangler"], "4.158.0");
     assert_eq!(plan["requires_pnpm"], false);
     let windows_plan = resolve_runtime_versions(&policy(), None, "windows").expect("plan");
@@ -25,7 +25,7 @@ fn central_catalog_determines_the_runtime_plan() {
     let macos_plan = resolve_runtime_versions(&policy(), None, "macos").expect("plan");
     assert_eq!(macos_plan["python"], "3.14.11");
     let pnpm_plan =
-        resolve_runtime_versions(&policy(), Some("pnpm@11.28.5"), "linux").expect("plan");
+        resolve_runtime_versions(&policy(), Some("pnpm@11.29.1"), "linux").expect("plan");
     assert_eq!(pnpm_plan["requires_pnpm"], true);
 }
 
@@ -75,9 +75,9 @@ fn cli_exports_every_exact_runtime_version() {
     );
     let expected_lines = vec![
         "node=24.24.0".to_string(),
-        "pnpm=11.28.5".to_string(),
+        "pnpm=11.29.1".to_string(),
         "rust=1.100.1".to_string(),
-        "actionlint=1.17.0".to_string(),
+        "actionlint=1.17.1".to_string(),
         "wrangler=4.158.0".to_string(),
         "requires_pnpm=false".to_string(),
         format!("central_sha={}", "a".repeat(40)),
