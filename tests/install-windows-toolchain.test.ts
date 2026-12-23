@@ -7,9 +7,9 @@ import { test } from "node:test";
 import { parseRuntimeCatalog } from "../scripts/resolve-runtime-versions.mjs";
 
 const script = resolve("scripts/install-windows-toolchain.ps1");
-const runtime = parseRuntimeCatalog(
-  JSON.parse(readFileSync("policies/dependency-versions.json", "utf8"))
-);
+const policy = JSON.parse(readFileSync("policies/dependency-versions.json", "utf8"));
+const runtime = parseRuntimeCatalog(policy);
+const windowsRuntime = parseRuntimeCatalog(policy, "win32");
 const hasPowerShell =
   spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"]).status ===
   0;
@@ -29,7 +29,7 @@ test("the Windows installer produces a read-only plan from the central catalog",
     assert.equal(result.status, 0, result.stderr);
     const plan = JSON.parse(result.stdout);
     assert.equal(plan.node, runtime.node);
-    assert.equal(plan.python, runtime.python);
+    assert.equal(plan.python, windowsRuntime.python);
     assert.equal(plan.pnpm, runtime.pnpm);
     assert.equal(plan.rust, runtime.rust);
     assert.deepEqual(plan.unpinned_tools, ["git", "uv"]);
