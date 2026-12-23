@@ -20,6 +20,8 @@ import {
   evaluateDshValidationReport,
   readDshValidationPolicy,
   type DshValidationDecision,
+  type DshValidationPolicy,
+  type DshValidationTier,
 } from "./dsh-upstream-validation.ts";
 import { recordDshValidationDecision } from "./dsh-upstream-state.ts";
 import type { DshCandidateRecord } from "./state-ledger.ts";
@@ -104,17 +106,41 @@ async function readTargetFile(
   return decodeGithubContent(value, `Delta ${path} is unavailable at the verified commit.`);
 }
 
+export const DSH_VALIDATION_TIERS: readonly DshValidationTier[] = ["L1", "L2", "L3"];
+
+export type DshValidationStage = {
+  tier: DshValidationTier;
+  expectedName: string;
+  expectedArtifact: string;
+};
+
 export function expectedRunName(
   candidate: DshCandidateRecord,
+  tier: DshValidationTier,
   prNumber: number,
   baseSha: string,
   headSha: string,
 ): string {
-  return `DSH ${candidate.version} L1 PR #${prNumber} base-${baseSha} head-${headSha}`;
+  return `DSH ${candidate.version} ${tier} PR #${prNumber} base-${baseSha} head-${headSha}`;
 }
 
-export function artifactName(prNumber: number, headSha: string): string {
-  return `dsh-validation-${prNumber}-${headSha}-L1`;
+export function artifactName(prNumber: number, headSha: string, tier: DshValidationTier): string {
+  return `dsh-validation-${prNumber}-${headSha}-${tier}`;
+}
+
+/** Ordered validation stages required by the centrally owned tier policy. */
+export function validationStages(
+  candidate: DshCandidateRecord,
+  prNumber: number,
+  baseSha: string,
+  headSha: string,
+  policy: DshValidationPolicy = readDshValidationPolicy(),
+): DshValidationStage[] {
+  return DSH_VALIDATION_TIERS.filter((tier) => policy.required_checks_by_tier[tier].length > 0).map((tier) => ({
+    tier,
+    expectedName: expectedRunName(candidate, tier, prNumber, baseSha, headSha),
+    expectedArtifact: artifactName(prNumber, headSha, tier),
+  }));
 }
 
 export function trustedRunMatches(
@@ -148,10 +174,11 @@ export function trustedRunMatches(
   );
 }
 
-async function dispatchL1(
+async function dispatchStage(
   repository: string,
   branch: string,
   candidate: DshCandidateRecord,
+  tier: DshValidationTier,
   prNumber: number,
   baseSha: string,
   headSha: string,
@@ -176,7 +203,7 @@ async function dispatchL1(
           candidate_tag: candidate.tag,
           candidate_version: candidate.version,
           candidate_sha: candidate.commit_sha,
-          tier: "L1",
+          tier,
           target_branch: branch,
           target_pr_number: String(prNumber),
           target_base_sha: baseSha,
@@ -276,6 +303,7 @@ async function readRunReport(
 async function recordDecision(
   candidate: DshCandidateRecord,
   prNumber: number,
+  tier: DshValidationTier,
   decision: DshValidationDecision,
   reasons: readonly string[],
 ): Promise<void> {
@@ -294,7 +322,7 @@ async function recordDecision(
         now.toISOString(),
       );
     },
-    "Record central DSH L1 validation decision",
+    `Record central DSH ${tier} validation decision`,
   );
 }
 
@@ -336,102 +364,117 @@ async function main(): Promise<void> {
   if (!shaPattern.test(headSha) || !shaPattern.test(baseSha)) {
     throw new CliError("Current DSH candidate PR has an invalid base or head SHA.", 65);
   }
-  const expectedName = expectedRunName(candidate, candidate.pr_number, baseSha, headSha);
+  const stages = validationStages(candidate, candidate.pr_number, baseSha, headSha, policy);
   const runs = await reader.get(
     `repos/${repository}/actions/workflows/dsh-upstream-validation.yml/runs?event=workflow_dispatch&branch=${encodeURIComponent(branch)}&per_page=100`,
   );
-  const matchingRuns = getJsonArray(runs, "workflow_runs")
-    .filter((run) => trustedRunMatches(run, expectedName, repository, branch))
-    .sort((left, right) => getJsonNumber(right, "run_number") - getJsonNumber(left, "run_number"));
-  const latest = matchingRuns[0];
-  if (!latest) {
-    const age = Date.now() - Date.parse(candidate.updated_at);
-    if (Number.isFinite(age) && age < 10 * 60 * 1000) {
-      console.log(`DSH L1 run for PR #${candidate.pr_number} is still propagating; the next scheduled pass will check again.`);
+  const workflowRuns = getJsonArray(runs, "workflow_runs");
+  const workflowRef = `${repository}/${workflowPath}@refs/heads/${branch}`;
+  for (const stage of stages) {
+    const matchingRuns = workflowRuns
+      .filter((run) => trustedRunMatches(run, stage.expectedName, repository, branch))
+      .sort((left, right) => getJsonNumber(right, "run_number") - getJsonNumber(left, "run_number"));
+    const latest = matchingRuns[0];
+    if (!latest) {
+      if (stage.tier === "L1") {
+        const age = Date.now() - Date.parse(candidate.updated_at);
+        if (Number.isFinite(age) && age < 10 * 60 * 1000) {
+          console.log(`DSH L1 run for PR #${candidate.pr_number} is still propagating; the next scheduled pass will check again.`);
+          return;
+        }
+      }
+      await dispatchStage(repository, branch, candidate, stage.tier, candidate.pr_number, baseSha, headSha);
+      console.log(`DSH ${stage.tier} validation was dispatched for PR #${candidate.pr_number} at ${headSha}.`);
       return;
     }
-    await dispatchL1(repository, branch, candidate, candidate.pr_number, baseSha, headSha);
-    console.log(`DSH L1 validation was dispatched for PR #${candidate.pr_number} at ${headSha}.`);
-    return;
-  }
-  if (getJsonString(latest, "status") !== "completed") {
-    console.log(`DSH L1 workflow run ${getJsonNumber(latest, "id")} is still running.`);
-    return;
-  }
-  const runId = getJsonNumber(latest, "id");
-  const runAttempt = getJsonNumber(latest, "run_attempt");
-  const verifierSha = getJsonString(latest, "head_sha");
-  if (!shaPattern.test(verifierSha)) throw new CliError("Trusted DSH verifier SHA is invalid.", 65);
-  const expectedArtifact = artifactName(candidate.pr_number, headSha);
-  const report = await readRunReport(reader, repository, runId, expectedArtifact);
-  if (report === null) {
-    await recordDecision(candidate, candidate.pr_number, "REVIEW_REQUIRED", [
-      "REPORT_ARTIFACT_MISSING",
-    ]);
-    console.log(`DSH L1 run ${runId} completed without its report artifact; candidate marked for review.`);
-    return;
-  }
+    if (getJsonString(latest, "status") !== "completed") {
+      console.log(`DSH ${stage.tier} workflow run ${getJsonNumber(latest, "id")} is still running.`);
+      return;
+    }
+    const runId = getJsonNumber(latest, "id");
+    const runAttempt = getJsonNumber(latest, "run_attempt");
+    const verifierSha = getJsonString(latest, "head_sha");
+    if (!shaPattern.test(verifierSha)) throw new CliError("Trusted DSH verifier SHA is invalid.", 65);
+    const report = await readRunReport(reader, repository, runId, stage.expectedArtifact);
+    if (report === null) {
+      await recordDecision(candidate, candidate.pr_number, stage.tier, "REVIEW_REQUIRED", [
+        "REPORT_ARTIFACT_MISSING",
+      ]);
+      console.log(`DSH ${stage.tier} run ${runId} completed without its report artifact; candidate marked for review.`);
+      return;
+    }
 
-  const [baselineLock, candidateLock, reviewedSurface, capabilityDecisions, verifier, surfaceAudit, decisionAudit, nodeVersion] =
-    await Promise.all([
-      readTargetFile(reader, repository, "engine/lock.json", baseSha),
-      readTargetFile(reader, repository, "engine/lock.json", headSha),
-      readTargetFile(reader, repository, "scripts/acceptance/upstream-surface.json", verifierSha),
-      readTargetFile(reader, repository, "scripts/acceptance/upstream-decisions.json", verifierSha),
-      readTargetFile(reader, repository, "scripts/acceptance/dsh-upstream-candidate-report.mjs", verifierSha),
-      readTargetFile(reader, repository, "scripts/acceptance/upstream-surface.mjs", verifierSha),
-      readTargetFile(reader, repository, "scripts/acceptance/upstream-decisions.mjs", verifierSha),
-      readTargetFile(reader, repository, ".node-version", verifierSha),
-    ]);
-  const baseline = parseEngineLock(baselineLock, candidate.upstream_repository);
-  const candidateLockValue = parseCandidateLock(candidateLock, candidate);
-  const digests = expectedDigests({
-    baselineLock,
-    candidateLock,
-    reviewedSurface,
-    capabilityDecisions,
-    verifier,
-    upstreamSurfaceAudit: surfaceAudit,
-    capabilityDecisionAudit: decisionAudit,
-    nodeVersion: nodeVersion.trim(),
-  });
-  const workflowRef = `${repository}/${workflowPath}@refs/heads/${branch}`;
-  const evaluation = evaluateDshValidationReport(
-    report,
-    {
-      run_id: String(runId),
-      run_attempt: runAttempt,
-      pr_number: candidate.pr_number,
-      head_sha: headSha,
-      base_sha: baseSha,
-      expected_candidate_sha: candidate.commit_sha,
-      expected_candidate_lock_digest: sha256(candidateLock),
-      expected_baseline_commit_sha: baseline.engine.commit,
-      expected_baseline_lock_digest: sha256(baselineLock),
-      trusted_workflow_ref: workflowRef,
-      trusted_verifier_sha: verifierSha,
-      expected_policy_digest: digests.policy,
-      expected_test_digest: digests.tests,
-      expected_environment_digest: digests.environment,
-      required_tier: "L1",
-    },
-    policy,
-  );
-  if (candidateLockValue.engine.commit !== candidate.commit_sha) {
-    throw new CliError("Candidate lock changed while its report was being consumed.", 65);
+    const [baselineLock, candidateLock, reviewedSurface, capabilityDecisions, verifier, surfaceAudit, decisionAudit, nodeVersion] =
+      await Promise.all([
+        readTargetFile(reader, repository, "engine/lock.json", baseSha),
+        readTargetFile(reader, repository, "engine/lock.json", headSha),
+        readTargetFile(reader, repository, "scripts/acceptance/upstream-surface.json", verifierSha),
+        readTargetFile(reader, repository, "scripts/acceptance/upstream-decisions.json", verifierSha),
+        readTargetFile(reader, repository, "scripts/acceptance/dsh-upstream-candidate-report.mjs", verifierSha),
+        readTargetFile(reader, repository, "scripts/acceptance/upstream-surface.mjs", verifierSha),
+        readTargetFile(reader, repository, "scripts/acceptance/upstream-decisions.mjs", verifierSha),
+        readTargetFile(reader, repository, ".node-version", verifierSha),
+      ]);
+    const baseline = parseEngineLock(baselineLock, candidate.upstream_repository);
+    const candidateLockValue = parseCandidateLock(candidateLock, candidate);
+    const digests = expectedDigests({
+      baselineLock,
+      candidateLock,
+      reviewedSurface,
+      capabilityDecisions,
+      verifier,
+      upstreamSurfaceAudit: surfaceAudit,
+      capabilityDecisionAudit: decisionAudit,
+      nodeVersion: nodeVersion.trim(),
+    });
+    const evaluation = evaluateDshValidationReport(
+      report,
+      {
+        run_id: String(runId),
+        run_attempt: runAttempt,
+        pr_number: candidate.pr_number,
+        head_sha: headSha,
+        base_sha: baseSha,
+        expected_candidate_sha: candidate.commit_sha,
+        expected_candidate_lock_digest: sha256(candidateLock),
+        expected_baseline_commit_sha: baseline.engine.commit,
+        expected_baseline_lock_digest: sha256(baselineLock),
+        trusted_workflow_ref: workflowRef,
+        trusted_verifier_sha: verifierSha,
+        expected_policy_digest: digests.policy,
+        expected_test_digest: digests.tests,
+        expected_environment_digest: digests.environment,
+        required_tier: stage.tier,
+      },
+      policy,
+    );
+    if (candidateLockValue.engine.commit !== candidate.commit_sha) {
+      throw new CliError("Candidate lock changed while its report was being consumed.", 65);
+    }
+    if (evaluation.decision !== "PASS") {
+      const nextStatus = "REVIEW_REQUIRED";
+      const nextReason = `${evaluation.decision}: ${evaluation.reasons.join("; ")}`.slice(0, 512);
+      if (candidate.status === nextStatus && candidate.reason === nextReason) {
+        console.log(`DSH ${stage.tier} central decision for PR #${candidate.pr_number} remains ${evaluation.decision}; no state write needed.`);
+        return;
+      }
+      await recordDecision(candidate, candidate.pr_number, stage.tier, evaluation.decision, evaluation.reasons);
+      console.log(
+        `DSH ${stage.tier} central decision for PR #${candidate.pr_number}: ${evaluation.decision}${evaluation.reasons.length ? ` (${evaluation.reasons.join("; ")})` : ""}`,
+      );
+      return;
+    }
+    if (stage.tier === stages[stages.length - 1]?.tier) {
+      if (candidate.status === "VALIDATED" && candidate.reason === null) {
+        console.log(`DSH ${stage.tier} central decision for PR #${candidate.pr_number} remains PASS; no state write needed.`);
+        return;
+      }
+      await recordDecision(candidate, candidate.pr_number, stage.tier, "PASS", []);
+      console.log(`DSH ${stage.tier} central decision for PR #${candidate.pr_number}: PASS`);
+      return;
+    }
+    console.log(`DSH ${stage.tier} report for PR #${candidate.pr_number} passed; continuing to the next validation tier.`);
   }
-  const nextStatus = evaluation.decision === "PASS" ? "VALIDATED" : "REVIEW_REQUIRED";
-  const nextReason = evaluation.decision === "PASS"
-    ? null
-    : `${evaluation.decision}: ${evaluation.reasons.join("; ")}`.slice(0, 512);
-  if (candidate.status === nextStatus && candidate.reason === nextReason) {
-    console.log(`DSH L1 central decision for PR #${candidate.pr_number} remains ${evaluation.decision}; no state write needed.`);
-    return;
-  }
-  await recordDecision(candidate, candidate.pr_number, evaluation.decision, evaluation.reasons);
-  console.log(
-    `DSH L1 central decision for PR #${candidate.pr_number}: ${evaluation.decision}${evaluation.reasons.length ? ` (${evaluation.reasons.join("; ")})` : ""}`,
-  );
 }
 
 if (isMain(import.meta.url)) void main().catch(handleError);
