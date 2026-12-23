@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  dshCandidateBranchName,
+  prepareDshCandidateEngineLock,
+  selectDshCandidateForPr,
+} from "../scripts/dsh-upstream-pr.ts";
+import { createEmptyLedger, type DshCandidateRecord } from "../scripts/state-ledger.ts";
+
+const candidate = {
+  version: "0.3.0-rc.4",
+  tag: "dsh-v0.3.0-rc.4",
+  commit_sha: "a".repeat(40),
+};
+
+const baseline = {
+  schema_version: 1,
+  engine: {
+    repository: "https://github.com/deepseek-ai/deepseek-harness",
+    ref: "master",
+    commit: "b".repeat(40),
+    version: "0.2.3-alpha.2",
+    contract_version: "0.2",
+    selected_at: "2026-12-22",
+    selection: "Existing baseline selection.",
+  },
+  source: { mode: "fixed-commit", tarball_integrity: null },
+  excluded: ["packages/experimental"],
+  patches: [],
+};
+
+test("candidate branch is deterministic and bound to the immutable SHA", () => {
+  const branch = dshCandidateBranchName(candidate.version, candidate.commit_sha);
+  assert.equal(branch, "automation/dsh-upgrade-0.3.0-rc.4-aaaaaaaaaaaa");
+  assert.equal(dshCandidateBranchName(candidate.version, candidate.commit_sha), branch);
+  assert.throws(() => dshCandidateBranchName("0.3.0\ninvalid", candidate.commit_sha), /identity/u);
+  assert.throws(() => dshCandidateBranchName(candidate.version, "bad"), /identity/u);
+});
+
+test("candidate lock changes only the authoritative engine pin and preserves product policy", () => {
+  const output = prepareDshCandidateEngineLock(
+    `${JSON.stringify(baseline, null, 2)}\n`,
+    candidate,
+    "deepseek-ai/deepseek-harness",
+    "dsh-v",
+    "2026-12-23",
+  );
+  const updated = JSON.parse(output) as typeof baseline;
+  assert.equal(updated.engine.version, candidate.version);
+  assert.equal(updated.engine.ref, candidate.tag);
+  assert.equal(updated.engine.commit, candidate.commit_sha);
+  assert.equal(updated.engine.selected_at, "2026-12-23");
+  assert.deepEqual(updated.excluded, baseline.excluded);
+  assert.deepEqual(updated.patches, baseline.patches);
+  assert.deepEqual(updated.source, baseline.source);
+  assert.match(updated.engine.selection, /validation and review are required/u);
+});
+
+test("candidate lock rejects a mismatched tag, SHA, source, or date", () => {
+  const raw = JSON.stringify(baseline);
+  assert.throws(
+    () => prepareDshCandidateEngineLock(raw, { ...candidate, tag: "dsh-v0.3.0-rc.3" }, "deepseek-ai/deepseek-harness", "dsh-v", "2026-12-23"),
+    /release tag and commit/u,
+  );
+  assert.throws(
+    () => prepareDshCandidateEngineLock(raw, { ...candidate, commit_sha: "bad" }, "deepseek-ai/deepseek-harness", "dsh-v", "2026-12-23"),
+    /release tag and commit/u,
+  );
+  assert.throws(
+    () => prepareDshCandidateEngineLock(raw, candidate, "another-owner/dsh", "dsh-v", "2026-12-23"),
+    /configured fixed upstream/u,
+  );
+  assert.throws(
+    () => prepareDshCandidateEngineLock(raw, candidate, "deepseek-ai/deepseek-harness", "dsh-v", "not-a-date"),
+    /release tag and commit/u,
+  );
+});
+
+test("only the newest discovered candidate is selected and an open PR serializes candidates", () => {
+  const candidateRecord = (
+    version: string,
+    status: DshCandidateRecord["status"] = "DISCOVERED",
+  ): DshCandidateRecord => ({
+    candidate_key: `dsh-${"a".repeat(64)}`,
+    target_repository: "fongap-labs/delta",
+    target_branch: "custom",
+    upstream_repository: "deepseek-ai/deepseek-harness",
+    version,
+    tag: `dsh-v${version}`,
+    commit_sha: "c".repeat(40),
+    status,
+    first_seen_at: "2026-12-23T12:00:00.000Z",
+    updated_at: "2026-12-23T12:00:00.000Z",
+    pr_number: status === "PR_OPEN" ? 27 : null,
+    reason: null,
+    rejected_at: null,
+  });
+  const empty = createEmptyLedger("dsh-upstream", "2026-12-23T12:00:00.000Z");
+  const queued = {
+    ...empty,
+    dsh_upstream: {
+      candidates: {
+        first: candidateRecord("0.4.0-rc.1"),
+        second: {
+          ...candidateRecord("0.3.1"),
+          candidate_key: `dsh-${"d".repeat(64)}`,
+        },
+      },
+      observed_tags: {},
+    },
+  };
+  assert.equal(selectDshCandidateForPr(queued)?.version, "0.4.0-rc.1");
+  const serialized = {
+    ...queued,
+    dsh_upstream: {
+      ...queued.dsh_upstream,
+      candidates: {
+        ...queued.dsh_upstream.candidates,
+        first: candidateRecord("0.4.0-rc.1", "PR_OPEN"),
+      },
+    },
+  };
+  assert.equal(selectDshCandidateForPr(serialized), null);
+});

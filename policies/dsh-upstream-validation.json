@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "target_repository": "fongap-labs/delta",
+  "target_branch": "custom",
+  "upstream_repository": "deepseek-ai/deepseek-harness",
+  "baseline_lock_path": "engine/lock.json",
+  "release_tag_prefix": "dsh-v",
+  "candidate_channels": ["stable", "beta", "rc"],
+  "automatic_upgrade_channels": ["stable"],
+  "required_checks_by_tier": {
+    "L1": [
+      "candidate.identity",
+      "baseline.lock",
+      "upstream.surface",
+      "upstream.source_diff",
+      "upstream.decisions"
+    ],
+    "L2": [
+      "candidate.identity",
+      "baseline.lock",
+      "upstream.surface",
+      "upstream.source_diff",
+      "upstream.decisions",
+      "runtime.candidate_build",
+      "runtime.start.linux",
+      "runtime.start.windows",
+      "runtime.connection.linux",
+      "runtime.connection.windows"
+    ],
+    "L3": [
+      "candidate.identity",
+      "baseline.lock",
+      "upstream.surface",
+      "upstream.source_diff",
+      "upstream.decisions",
+      "runtime.candidate_build",
+      "runtime.start.linux",
+      "runtime.start.windows",
+      "runtime.connection.linux",
+      "runtime.connection.windows",
+      "security.permissions.linux",
+      "security.permissions.windows",
+      "product.regression.linux",
+      "product.regression.windows",
+      "performance.regression.linux",
+      "data.compatibility.linux",
+      "data.compatibility.windows"
+    ]
+  },
+  "required_platform_by_check": {
+    "runtime.candidate_build": "linux-x64",
+    "runtime.start.linux": "linux-x64",
+    "runtime.start.windows": "windows-x64",
+    "runtime.connection.linux": "linux-x64",
+    "runtime.connection.windows": "windows-x64",
+    "security.permissions.linux": "linux-x64",
+    "security.permissions.windows": "windows-x64",
+    "product.regression.linux": "linux-x64",
+    "product.regression.windows": "windows-x64",
+    "performance.regression.linux": "linux-x64",
+    "data.compatibility.linux": "linux-x64",
+    "data.compatibility.windows": "windows-x64"
+  }
+}

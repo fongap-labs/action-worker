@@ -851,10 +851,12 @@ jobs:
     environment:
       name: governance-policy
       deployment: false
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Recover persisted governance tasks
     if: (github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     concurrency:
@@ -876,6 +878,9 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Install production dependencies
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
       - name: Mint state ledger token
         id: state_app
         uses: ./.github/actions/mint-app-token
@@ -894,6 +899,82 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           AW_GITHUB_API_METRICS: "1"
         run: node scripts/governance-ledger-cli.ts recover-all
+
+      - name: Resolve exact DSH target read scope
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        id: dsh_scope
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/resolve-dsh-target-scope.ts
+
+      - name: Mint DSH target contents read token
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        id: dsh_target_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.dsh_scope.outputs.repository_name }}
+          permission-contents: read
+          permission-actions: read
+          permission-pull-requests: read
+
+      - name: Discover configured DSH releases and persist tag history
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
+        run: node scripts/dsh-upstream-discovery.ts
+
+      - name: Mint DSH candidate pull request token
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        id: dsh_write_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.dsh_scope.outputs.repository_name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Mint DSH validation dispatch token
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        id: dsh_actions_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.dsh_scope.outputs.repository_name }}
+          permission-actions: write
+
+      - name: Open one governed DSH candidate pull request
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
+          AW_DSH_TARGET_WRITE_TOKEN: ${{ steps.dsh_write_app.outputs.token }}
+          AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
+        run: node scripts/dsh-upstream-pr.ts
+
+      - name: Consume identity-bound DSH validation reports
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
+          AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
+        run: node scripts/dsh-upstream-report-consumer.ts
 
   readme-badges:
     environment:
