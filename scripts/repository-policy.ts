@@ -104,18 +104,25 @@ function readVersionedRepositoryPolicy(owner: string): RepositoryPolicyContext {
   return parseVersionedRepositoryPolicy(data, owner);
 }
 
-/** Reject split policy state while the versioned mapping remains a migration fallback. */
+/**
+ * Reject split policy state while the versioned mapping remains a migration fallback.
+ * The Actions Environment variable is synchronized after the policy commit lands, so it
+ * briefly lags behind on the default branch. A lagging value only narrows access, which is
+ * accepted; any grant absent from the versioned policy is still rejected.
+ */
 export function assertRepositoryPoliciesMatch(configured: unknown, versioned: unknown): void {
-  const normalize = (value: unknown): string =>
-    JSON.stringify(
+  const normalize = (value: unknown): Record<string, RepositoryCapability[]> =>
+    Object.fromEntries(
       Object.entries(parseRepositoryPolicy(value))
-        .map(([repository, capabilities]) => ({
-          repository,
-          capabilities: [...capabilities].sort(),
-        }))
-        .sort((left, right) => left.repository.localeCompare(right.repository))
+        .map(([repository, capabilities]) => [repository, [...capabilities].sort()] as const)
+        .sort(([left], [right]) => left.localeCompare(right))
     );
-  if (normalize(configured) !== normalize(versioned)) {
+  const configuredPolicy = normalize(configured);
+  const versionedPolicy = normalize(versioned);
+  const widened = Object.entries(configuredPolicy).some(([repository, capabilities]) =>
+    capabilities.some((capability) => !versionedPolicy[repository]?.includes(capability))
+  );
+  if (widened) {
     throw new CliError(
       "::error::AW_REPOSITORY_POLICY differs from the versioned migration fallback.",
       65
