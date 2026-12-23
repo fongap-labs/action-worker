@@ -192,3 +192,37 @@ jobs:
           AW_STATE_BRANCH: origin/aw-state
           AW_STATE_MAIN_BRANCH: origin/${{ github.event.repository.default_branch }}
         run: node scripts/state-history-audit.ts "$GITHUB_WORKSPACE" --json
+
+      - name: Rehearse aw-state history compaction
+        if: vars.AW_STATE_HISTORY_COMPACTION == 'rehearse'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_AUDIT_REF: origin/aw-state
+          AW_STATE_MAIN_BRANCH: origin/${{ github.event.repository.default_branch }}
+        run: node scripts/state-history-compact.ts
+
+      - name: Mint state maintenance token
+        if: vars.AW_STATE_HISTORY_COMPACTION != 'rehearse' && vars.AW_STATE_HISTORY_COMPACTION != 'off'
+        id: maintenance_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-actions: read
+
+      - name: Maintain aw-state history when due
+        if: vars.AW_STATE_HISTORY_COMPACTION != 'rehearse' && vars.AW_STATE_HISTORY_COMPACTION != 'off'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.maintenance_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.maintenance_app.outputs.token }}
+          AW_STATE_ACTIONS_TOKEN: ${{ steps.maintenance_app.outputs.token }}
+          AW_STATE_AUDIT_REF: origin/aw-state
+          AW_STATE_MAIN_BRANCH: origin/${{ github.event.repository.default_branch }}
+          AW_STATE_COMPACTION_MODE: apply
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+        run: node scripts/state-history-compact.ts
