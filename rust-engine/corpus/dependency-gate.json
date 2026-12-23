@@ -2,7 +2,7 @@
   "manifests": [
     {
       "path": "package.json",
-      "content": "{\"dependencies\":{\"react\":\"^19.0.0\",\"zod\":\"3.24.1\"},\"devDependencies\":{\"typescript\":\"7.0.2\",\"@biomejs/biome\":\"2.6.9\"},\"peerDependencies\":{\"vite\":\"^6.0.0\"},\"optionalDependencies\":{\"electron\":\"30.0.0\"},\"engines\":{\"node\":\"26.13.1\",\"npm\":\"11.0.0\"},\"packageManager\":\"pnpm@11.28.5+sha512.abc\"}",
+      "content": "{\"dependencies\":{\"react\":\"^19.0.0\",\"zod\":\"3.24.1\"},\"devDependencies\":{\"typescript\":\"7.0.2\",\"@biomejs/biome\":\"2.6.9\"},\"peerDependencies\":{\"vite\":\"^6.0.0\"},\"optionalDependencies\":{\"electron\":\"30.0.0\"},\"engines\":{\"node\":\"24.24.0\",\"npm\":\"11.0.0\"},\"packageManager\":\"pnpm@11.28.5+sha512.abc\"}",
       "ok": {
         "declarations": [
           {
@@ -31,7 +31,7 @@
           },
           {
             "key": "tool:node",
-            "version": "26.13.1"
+            "version": "24.24.0"
           },
           {
             "key": "tool:npm",
@@ -185,12 +185,12 @@
     },
     {
       "path": ".node-version",
-      "content": "26.13.1\n",
+      "content": "24.24.0\n",
       "ok": {
         "declarations": [
           {
             "key": "tool:node",
-            "version": "26.13.1"
+            "version": "24.24.0"
           }
         ],
         "unsupported": 0
@@ -259,7 +259,7 @@
       "repository": "fongap-labs/action-worker",
       "branch": "main",
       "key": "tool:node",
-      "version": "26.13.1",
+      "version": "24.24.0",
       "status": "matching"
     },
     {
@@ -295,13 +295,27 @@
       "branch": "main",
       "key": "tool:python",
       "version": "3.12.10",
-      "status": "matching"
+      "status": "different"
     },
     {
       "repository": "fongap-labs/action-worker",
       "branch": "main",
       "key": "tool:python-linux",
       "version": "3.12.16",
+      "status": "different"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:python",
+      "version": "3.14.11",
+      "status": "matching"
+    },
+    {
+      "repository": "fongap-labs/action-worker",
+      "branch": "main",
+      "key": "tool:python-linux",
+      "version": "3.14.11",
       "status": "matching"
     },
     {

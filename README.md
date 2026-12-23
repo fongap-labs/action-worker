@@ -68,7 +68,7 @@ flowchart LR
 
 ### 本地开发
 
-Node.js 26.13.1（以 `package.json` 为准）：
+Node.js 24.24.0（以 `package.json` 为准）：
 
 ```sh
 npm ci
