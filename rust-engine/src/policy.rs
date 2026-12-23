@@ -682,13 +682,26 @@ fn normalized_grants(value: &Value) -> PolicyResult<RepositoryGrants> {
     Ok(policy)
 }
 
+/// Reject split policy state while the versioned mapping remains a migration fallback.
+/// The Actions Environment variable is synchronized after the policy commit lands, so it
+/// briefly lags behind on the default branch. A lagging value only narrows access, which is
+/// accepted; any grant absent from the versioned policy is still rejected.
 pub fn assert_repository_policies_match(configured: &Value, versioned: &Value) -> PolicyResult<()> {
-    if normalized_grants(configured)? == normalized_grants(versioned)? {
-        Ok(())
-    } else {
+    let configured = normalized_grants(configured)?;
+    let versioned = normalized_grants(versioned)?;
+    let widened = configured.iter().any(|(repository, capabilities)| {
+        capabilities.iter().any(|capability| {
+            !versioned
+                .get(repository)
+                .is_some_and(|allowed| allowed.contains(capability))
+        })
+    });
+    if widened {
         Err(PolicyError::contract(
             "::error::AW_REPOSITORY_POLICY differs from the versioned migration fallback.",
         ))
+    } else {
+        Ok(())
     }
 }
 
@@ -1627,6 +1640,31 @@ mod tests {
             effective_repository_grants(matching, &versioned, "fongap-labs", true).unwrap();
         assert_eq!(grants["fongap-labs/action-worker"], vec!["pr".to_string()]);
         assert!(effective_repository_grants("", &versioned, "fongap-labs", true).is_err());
+    }
+
+    #[test]
+    fn lagging_repository_policy_is_accepted_until_synchronized() {
+        let versioned = json!({
+            "schema_version": 1,
+            "organization": "fongap-labs",
+            "grants": {
+                "fongap-labs/action-worker": ["pr", "task"],
+                "fongap-labs/new-repository": ["pr"]
+            },
+            "excluded_repositories": []
+        });
+        // The Environment variable still holds the previous grants while the commit adds a repository.
+        let lagging = r#"{"fongap-labs/action-worker": ["task", "pr"]}"#;
+        let (grants, _) =
+            effective_repository_grants(lagging, &versioned, "fongap-labs", true).unwrap();
+        assert_eq!(grants.len(), 1);
+        // Grants that the versioned policy does not declare are still rejected.
+        let widened = r#"{"fongap-labs/action-worker": ["pr", "task"], "fongap-labs/revoked-repository": ["pr"]}"#;
+        assert!(effective_repository_grants(widened, &versioned, "fongap-labs", true).is_err());
+        let extra_capability = r#"{"fongap-labs/action-worker": ["pr", "task", "deploy"]}"#;
+        assert!(
+            effective_repository_grants(extra_capability, &versioned, "fongap-labs", true).is_err()
+        );
     }
 
     #[test]

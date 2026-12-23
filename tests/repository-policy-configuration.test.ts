@@ -142,6 +142,27 @@ test("configured policy matches the migration fallback independent of key and ca
   assert.doesNotThrow(() => assertRepositoryPoliciesMatch(validPolicy, fallbackPolicy));
 });
 
+test("lagging configured policy is accepted until the Environment variable is synchronized", () => {
+  const versioned = {
+    "fongap-labs/action-worker": ["pr", "task"],
+    "fongap-labs/new-fixture": ["pr"],
+  };
+  // The variable still holds the previous grants while the commit adds a repository.
+  assert.doesNotThrow(() =>
+    assertRepositoryPoliciesMatch({ "fongap-labs/action-worker": ["task", "pr"] }, versioned)
+  );
+  // Grants the versioned policy does not declare are still rejected.
+  assert.throws(() =>
+    assertRepositoryPoliciesMatch(
+      { "fongap-labs/action-worker": ["pr", "task"], "fongap-labs/revoked-fixture": ["pr"] },
+      versioned
+    )
+  );
+  assert.throws(() =>
+    assertRepositoryPoliciesMatch({ "fongap-labs/action-worker": ["pr", "task", "deploy"] }, versioned)
+  );
+});
+
 test("configured policy drift fails without echoing repository names", () => {
   const stalePolicy = {
     "fongap-labs/action-worker": ["pr", "task"],
