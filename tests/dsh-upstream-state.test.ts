@@ -7,8 +7,10 @@ import {
 } from "../scripts/dsh-upstream-discovery.ts";
 import { readDshValidationPolicy } from "../scripts/dsh-upstream-validation.ts";
 import {
+  dshCandidateHasPendingValidation,
   dshRejectionsForPolicy,
   dshTagHistoryForPolicy,
+  markDshCandidateMerged,
   markDshCandidatePrOpen,
   recordDshDiscovery,
   recordDshValidationDecision,
@@ -188,6 +190,62 @@ test("central validation decisions stay bound to the candidate PR lifecycle", ()
   assert.equal(review.dsh_upstream.candidates[key]?.status, "REVIEW_REQUIRED");
   assert.equal(review.dsh_upstream.candidates[key]?.reason, "REVIEW_REQUIRED: UPSTREAM_SOURCE_CHANGED");
   assert.doesNotThrow(() => validateStateLedgerDocument({ ...review, revision: 1 }));
+});
+
+test("merged candidates with unresolved review reasons remain in validation until a final PASS", () => {
+  const assessment = assessments([release()]);
+  const discovered = recordDshDiscovery(empty(), policy, assessment, now);
+  const key = assessment[0]!.candidate_key;
+  const open = markDshCandidatePrOpen(discovered, key, 42, now);
+  const blocked = recordDshValidationDecision(
+    open,
+    key,
+    42,
+    "BLOCKED",
+    ["REPORT_SCHEMA_INVALID"],
+    now,
+  );
+  const mergedPending = markDshCandidateMerged(
+    blocked,
+    key,
+    42,
+    "2026-12-23T14:00:00.000Z",
+  );
+  const pending = mergedPending.dsh_upstream.candidates[key]!;
+  assert.equal(pending.status, "MERGED");
+  assert.notEqual(pending.reason, null);
+  assert.equal(dshCandidateHasPendingValidation(pending), true);
+  assert.equal(dshCandidateHasPendingValidation({ ...pending, reason: null }), false);
+
+  const rejected = recordDshValidationDecision(
+    mergedPending,
+    key,
+    42,
+    "REVIEW_REQUIRED",
+    ["REPORT_MISSING"],
+    "2026-12-23T14:06:00.000Z",
+  );
+  assert.equal(rejected.dsh_upstream.candidates[key]?.status, "REVIEW_REQUIRED");
+  assert.equal(dshCandidateHasPendingValidation(rejected.dsh_upstream.candidates[key]!), true);
+
+  const validated = recordDshValidationDecision(
+    mergedPending,
+    key,
+    42,
+    "PASS",
+    [],
+    "2026-12-23T14:05:00.000Z",
+  );
+  assert.equal(validated.dsh_upstream.candidates[key]?.status, "VALIDATED");
+  assert.equal(validated.dsh_upstream.candidates[key]?.reason, null);
+  const mergedDone = markDshCandidateMerged(
+    validated,
+    key,
+    42,
+    "2026-12-23T14:10:00.000Z",
+  );
+  assert.equal(mergedDone.dsh_upstream.candidates[key]?.status, "MERGED");
+  assert.equal(dshCandidateHasPendingValidation(mergedDone.dsh_upstream.candidates[key]!), false);
 });
 
 test("explicit candidate rejection survives discovery and applies to the exact target identity", () => {
