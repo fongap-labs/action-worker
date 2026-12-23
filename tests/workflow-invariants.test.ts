@@ -244,7 +244,9 @@ test("Linux contract tests install Bubblewrap before running the sandbox integra
   const tests = steps.findIndex((step) => step.name === "Run TypeScript unit tests");
   assert.equal(contract?.["runs-on"], "ubuntu-24.04");
   assert.ok(install >= 0 && tests > install);
-  assert.match(steps[install]?.run ?? "", /apt-get install -y bubblewrap/);
+  const setup = steps[install]?.run ?? "";
+  assert.match(setup, /sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/);
+  assert.match(setup, /apt-get install -y bubblewrap/);
 });
 
 test("private Windows CI builds and invokes the AppContainer engine", async () => {
