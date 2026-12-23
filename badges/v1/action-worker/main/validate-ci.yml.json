@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "label": "CI",
-  "message": "running",
-  "color": "8C682B",
+  "message": "failing",
+  "color": "B84242",
   "labelColor": "19283E",
   "style": "flat-square"
 }
