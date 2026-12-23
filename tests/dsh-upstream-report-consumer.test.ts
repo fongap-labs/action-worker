@@ -6,6 +6,7 @@ import {
   expectedDigests,
   expectedRunName,
   trustedRunMatches,
+  validationStages,
 } from "../scripts/dsh-upstream-report-consumer.ts";
 import type { DshCandidateRecord } from "../scripts/state-ledger.ts";
 
@@ -28,14 +29,29 @@ const candidate: DshCandidateRecord = {
 const baseSha = "c".repeat(40);
 const headSha = "d".repeat(40);
 const verifierSha = "e".repeat(40);
-const runName = expectedRunName(candidate, 27, baseSha, headSha);
+const runName = expectedRunName(candidate, "L1", 27, baseSha, headSha);
 
-test("run and artifact identities include candidate, PR base, and PR head", () => {
+test("run and artifact identities include candidate, tier, PR base, and PR head", () => {
   assert.equal(
     runName,
     `DSH 0.3.0-rc.4 L1 PR #27 base-${baseSha} head-${headSha}`,
   );
-  assert.equal(artifactName(27, headSha), `dsh-validation-27-${headSha}-L1`);
+  assert.equal(artifactName(27, headSha, "L1"), `dsh-validation-27-${headSha}-L1`);
+});
+
+test("validation stages require ordered L1, L2, and L3 reports bound to the candidate PR", () => {
+  const stages = validationStages(candidate, 27, baseSha, headSha);
+  assert.deepEqual(stages.map((stage) => stage.tier), ["L1", "L2", "L3"]);
+  for (const stage of stages) {
+    assert.equal(
+      stage.expectedName,
+      `DSH 0.3.0-rc.4 ${stage.tier} PR #27 base-${baseSha} head-${headSha}`,
+    );
+    assert.equal(
+      stage.expectedArtifact,
+      `dsh-validation-27-${headSha}-${stage.tier}`,
+    );
+  }
 });
 
 test("only the exact trusted custom workflow run matches the candidate identity", () => {
