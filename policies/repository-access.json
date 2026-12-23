@@ -52,9 +52,6 @@
       "deploy",
       "merge-queue"
     ],
-    "fongap-labs/nexus": [
-      "pr"
-    ],
     "fongap-labs/plugins": [
       "pr",
       "release-source",
