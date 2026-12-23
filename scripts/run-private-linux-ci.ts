@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
+const SANDBOX_ROOT = "/tmp/aw-private-ci";
+
 export type PrivateLinuxSandboxOptions = {
   workspace: string;
   runnerTemp: string;
@@ -22,7 +24,7 @@ function sandboxPath(path: string, workspace: string): string {
   const resolved = resolve(path);
   if (!isWithin(workspace, resolved)) return path;
   const value = relative(workspace, resolved).split(sep).join("/");
-  return value ? `/sandbox/${value}` : "/sandbox";
+  return value ? `${SANDBOX_ROOT}/${value}` : SANDBOX_ROOT;
 }
 
 export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions): string[] {
@@ -54,28 +56,30 @@ export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions
     "--ro-bind",
     "/",
     "/",
+    "--tmpfs",
+    "/tmp",
     "--dir",
-    "/sandbox",
+    SANDBOX_ROOT,
     "--dir",
-    "/sandbox/target",
+    `${SANDBOX_ROOT}/target`,
     "--bind",
     target,
-    "/sandbox/target",
+    `${SANDBOX_ROOT}/target`,
     "--dir",
-    "/sandbox/ci-control",
+    `${SANDBOX_ROOT}/ci-control`,
     "--ro-bind",
     control,
-    "/sandbox/ci-control",
+    `${SANDBOX_ROOT}/ci-control`,
     "--dir",
-    "/sandbox/aw",
+    `${SANDBOX_ROOT}/aw`,
     "--ro-bind",
     worker,
-    "/sandbox/aw",
+    `${SANDBOX_ROOT}/aw`,
     "--dir",
-    "/sandbox/runner-output",
+    `${SANDBOX_ROOT}/runner-output`,
     "--bind",
     output,
-    "/sandbox/runner-output",
+    `${SANDBOX_ROOT}/runner-output`,
     "--tmpfs",
     options.runnerTemp,
     "--tmpfs",
@@ -90,8 +94,6 @@ export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions
     "/run",
     "--tmpfs",
     "/var/tmp",
-    "--tmpfs",
-    "/tmp",
     "--dir",
     "/tmp/home",
     "--dir",
@@ -127,13 +129,13 @@ export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions
     "TARGET_REPOSITORY",
   ] as const;
   const safeEnvironment: Record<string, string> = {
-    CENTRAL_CI_AW_ROOT: "/sandbox/aw",
-    CENTRAL_CI_FAILURE_FILE: "/sandbox/runner-output/central-ci-linux.failure",
+    CENTRAL_CI_AW_ROOT: `${SANDBOX_ROOT}/aw`,
+    CENTRAL_CI_FAILURE_FILE: `${SANDBOX_ROOT}/runner-output/central-ci-linux.failure`,
     GITHUB_ENV: "/tmp/runner/github-env",
     GITHUB_OUTPUT: "/tmp/runner/github-output",
     GITHUB_PATH: "/tmp/runner/github-path",
     GITHUB_STEP_SUMMARY: "/tmp/runner/step-summary",
-    GITHUB_WORKSPACE: "/sandbox",
+    GITHUB_WORKSPACE: SANDBOX_ROOT,
     HOME: "/tmp/home",
     RUNNER_TEMP: "/tmp/runner",
     TARGET_PRIVATE: "true",
@@ -151,7 +153,7 @@ export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions
   args.push(
     "--",
     "/bin/bash",
-    "/sandbox/runner-output/ci-wrapper.sh",
+    `${SANDBOX_ROOT}/runner-output/ci-wrapper.sh`,
     sandboxPath(options.command, workspace),
     ...options.commandArgs.map((argument) => sandboxPath(argument, workspace))
   );

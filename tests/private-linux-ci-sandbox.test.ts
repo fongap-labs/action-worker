@@ -35,7 +35,7 @@ test("private Linux CI gets isolated process namespaces and only scoped mounts",
   assert.ok(args.includes("--unshare-uts"));
   assert.deepEqual(args.slice(args.indexOf("--bind") + 1, args.indexOf("--bind") + 3), [
     join(workspace, "target"),
-    "/sandbox/target",
+    "/tmp/aw-private-ci/target",
   ]);
   assert.ok(args.includes(join(workspace, "ci-control")));
   assert.ok(args.includes(join(workspace, "aw")));
@@ -45,8 +45,8 @@ test("private Linux CI gets isolated process namespaces and only scoped mounts",
   for (const hidden of ["/home", "/root", "/run", "/var/tmp", "/tmp"]) {
     assert.ok(args.includes(hidden), `runner-sensitive path ${hidden} is hidden`);
   }
-  assert.ok(args.includes("/sandbox/ci-control/.github/scripts/central-ci.sh"));
-  assert.ok(args.includes("/sandbox/target"));
+  assert.ok(args.includes("/tmp/aw-private-ci/ci-control/.github/scripts/central-ci.sh"));
+  assert.ok(args.includes("/tmp/aw-private-ci/target"));
   assert.ok(!args.join(" ").includes(`ghs_${"c".repeat(32)}`));
   assert.ok(!args.includes("--unshare-net"), "CI dependencies still require outbound network access");
 });
@@ -116,13 +116,13 @@ test(
         [
           "#!/usr/bin/env bash",
           "set -Eeuo pipefail",
-          "trace=/sandbox/target/integration-trace.txt",
+          "trace=/tmp/aw-private-ci/target/integration-trace.txt",
           "printf 'entered\\n' > \"$trace\"",
           `if [[ -e ${JSON.stringify(join(workspace, "host-marker"))} || -e ${JSON.stringify(join(runnerTemp, "host-marker"))} || -e ${JSON.stringify(join(home, "host-marker"))} ]]; then printf 'runner-file-visible\\n' >> "$trace"; exit 91; fi`,
           'if [[ -n "${AW_PRIVATE_CI_READ_TOKEN:-}" ]]; then printf \'runner-token-visible\\n\' >> "$trace"; exit 92; fi',
-          "if touch /sandbox/ci-control/should-not-write 2>/dev/null; then printf 'control-mount-writable\\n' >> \"$trace\"; exit 93; fi",
+          "if touch /tmp/aw-private-ci/ci-control/should-not-write 2>/dev/null; then printf 'control-mount-writable\\n' >> \"$trace\"; exit 93; fi",
           "printf 'runner-files-hidden-and-control-read-only\\n' >> \"$trace\"",
-          "printf 'bubblewrap-integration-passed' > /sandbox/target/result.txt",
+          "printf 'bubblewrap-integration-passed' > /tmp/aw-private-ci/target/result.txt",
         ].join("\n"),
         { mode: 0o500 }
       );
