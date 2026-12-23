@@ -3,10 +3,10 @@
   "mode": "ratchet",
   "default_class": "project",
   "catalog": {
-    "tool:node": { "class": "toolchain", "version": "26.13.1" },
+    "tool:node": { "class": "toolchain", "version": "24.24.0" },
     "runtime:node": { "class": "project", "version": null },
-    "tool:python": { "class": "toolchain", "version": "3.12.10" },
-    "tool:python-linux": { "class": "toolchain", "version": "3.12.16" },
+    "tool:python": { "class": "toolchain", "version": "3.14.11" },
+    "tool:python-linux": { "class": "toolchain", "version": "3.14.11" },
     "tool:pnpm": { "class": "toolchain", "version": "11.28.5" },
     "tool:npm": { "class": "toolchain", "version": null },
     "tool:rust": { "class": "toolchain", "version": "1.100.1" },

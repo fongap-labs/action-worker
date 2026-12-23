@@ -14,13 +14,13 @@ const policy = JSON.parse(readFileSync("policies/dependency-versions.json", "utf
 
 test("central runtime catalog supplies exact toolchain versions to every project", () => {
   const runtime = parseRuntimeCatalog(policy);
-  assert.equal(runtime.node, "26.13.1");
-  assert.equal(runtime.python, process.platform === "linux" ? "3.12.16" : "3.12.10");
+  assert.equal(runtime.node, "24.24.0");
+  assert.equal(runtime.python, "3.14.11");
   assert.equal(runtime.pnpm, "11.28.5");
   assert.equal(runtime.rust, "1.100.1");
-  assert.equal(parseRuntimeCatalog(policy, "linux").python, "3.12.16");
-  assert.equal(parseRuntimeCatalog(policy, "win32").python, "3.12.10");
-  assert.equal(parseRuntimeCatalog(policy, "darwin").python, "3.12.10");
+  assert.equal(parseRuntimeCatalog(policy, "linux").python, "3.14.11");
+  assert.equal(parseRuntimeCatalog(policy, "win32").python, "3.14.11");
+  assert.equal(parseRuntimeCatalog(policy, "darwin").python, "3.14.11");
   assert.deepEqual(resolveRuntimeVersions(policy, undefined), {
     ...runtime,
     requires_pnpm: false,
@@ -29,7 +29,7 @@ test("central runtime catalog supplies exact toolchain versions to every project
     ...runtime,
     requires_pnpm: true,
   });
-  for (const version of ["", "latest", "26", "26.13.1\nnode=22"]) {
+  for (const version of ["", "latest", "24", "24.24.0\nnode=22"]) {
     const invalid = {
       ...policy,
       catalog: {
