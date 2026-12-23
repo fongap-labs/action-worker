@@ -75,6 +75,24 @@
         }
       }
     },
+    "fongap-labs/app-private": {
+      "release_key": "app-private",
+      "default_branch": "main",
+      "governed_branches": {
+        "main": {
+          "line_id": "main",
+          "release_id": "",
+          "channels": ["stable"],
+          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+        },
+        "next": {
+          "line_id": "next",
+          "release_id": "",
+          "channels": ["beta"],
+          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+        }
+      }
+    },
     "fongap-labs/app-source": {
       "release_key": "app-source",
       "default_branch": "main",
