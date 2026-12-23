@@ -42,7 +42,7 @@ test("central version catalog validates and enforces the ratchet mode", () => {
   );
   assert.equal(policy.mode, "ratchet");
   assert.equal(policy.default_class, "project");
-  assert.equal(policy.catalog.get("tool:node")?.version, "26.13.1");
+  assert.equal(policy.catalog.get("tool:node")?.version, "24.24.0");
   assert.equal(policy.catalog.get("tool:pnpm")?.version, "11.28.5");
   assert.equal(policy.catalog.get("npm:react")?.version, null);
   assert.equal(policy.catalog.get("npm:typescript")?.version, "7.0.2");

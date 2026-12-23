@@ -12,15 +12,15 @@ fn policy() -> Value {
 #[test]
 fn central_catalog_determines_the_runtime_plan() {
     let plan = resolve_runtime_versions(&policy(), None, "linux").expect("plan");
-    assert_eq!(plan["node"], "26.13.1");
-    assert_eq!(plan["python"], "3.12.16");
+    assert_eq!(plan["node"], "24.24.0");
+    assert_eq!(plan["python"], "3.14.11");
     assert_eq!(plan["pnpm"], "11.28.5");
     assert_eq!(plan["rust"], "1.100.1");
     assert_eq!(plan["requires_pnpm"], false);
     let windows_plan = resolve_runtime_versions(&policy(), None, "windows").expect("plan");
-    assert_eq!(windows_plan["python"], "3.12.10");
+    assert_eq!(windows_plan["python"], "3.14.11");
     let macos_plan = resolve_runtime_versions(&policy(), None, "macos").expect("plan");
-    assert_eq!(macos_plan["python"], "3.12.10");
+    assert_eq!(macos_plan["python"], "3.14.11");
     let pnpm_plan =
         resolve_runtime_versions(&policy(), Some("pnpm@11.28.5"), "linux").expect("plan");
     assert_eq!(pnpm_plan["requires_pnpm"], true);
@@ -54,17 +54,13 @@ fn cli_exports_every_exact_runtime_version() {
     );
     let output = std::fs::read_to_string(&output_path).expect("runtime output file");
     let _ = std::fs::remove_file(output_path);
-    let expected_python = if cfg!(target_os = "linux") {
-        "python=3.12.16"
-    } else {
-        "python=3.12.10"
-    };
+    let expected_python = "python=3.14.11";
     assert!(
         output.lines().any(|line| line == expected_python),
         "missing {expected_python}"
     );
     for expected in [
-        "node=26.13.1",
+        "node=24.24.0",
         "pnpm=11.28.5",
         "rust=1.100.1",
         "requires_pnpm=false",
