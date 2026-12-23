@@ -115,7 +115,7 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 无法安全清理时输出明确告警，不截断有效状态，也不会因此停止所有治理任务。
 单分片达到上限时，`sealStateLedger` 按现有安全失败策略拒绝写入。
 
-## 6. Git 历史安全整理（P5，受限预演）
+## 6. Git 历史安全整理（P5，受控自动化）
 
 `aw-state` 是运行状态分支。`scripts/state-history-audit.ts` 只读地测量提交、无变化提交、
 每路径版本、独占对象字节和当前快照，并生成整理预演：
@@ -125,11 +125,23 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 - 切换必须使用“旧 HEAD 校验”的条件更新；HEAD 变化就放弃。
 - 不得强推、不得覆盖并发写入、不得保留大量备份分支、不得把明文写入日志或公开分支。
 
-当前**不启用自动生产历史重建**：状态账本使用 Contents API CAS，Badge 刷新使用非强推 ref 更新，
-DSH 写入也走同一账本，但三者没有共享的维护锁。在证明所有写入者都受同一维护锁保护之前，
-`state-history-audit.ts --apply` 会明确拒绝，只输出检查和预演结果。
+`scripts/state-history-compact.ts` 把整理做成受控自动化，默认**只预演**：
 
-人工流程（需要组织授权与维护窗口）：
+- 触发条件：aw-state 历史 ≥ 64 MiB 且整个仓库 ≥ 300 MiB，距上次整理 ≥ 30 天。
+- 整理前要求：没有正在运行的状态写入工作流（`intake.yml`、`handle-pr-dispatch.yml`）；
+  无法确认活动运行时拒绝执行。
+- 维护锁：`refs/tags/aw-state-maintenance-<epoch>`，1 小时 TTL，陈旧锁自动清理。
+- 恢复点：`refs/tags/aw-state-recovery-<epoch>` 指向旧 HEAD，保留 7 天后自动删除。
+- 切换：`git push --force-with-lease=refs/heads/aw-state:<旧 HEAD>`，有任何并发写入即拒绝，不丢状态。
+- 切换后验证远端 HEAD 与树对象，失败保留恢复点并告警。
+- 一次性开启：仓库变量 `AW_STATE_HISTORY_COMPACTION=enabled`；未设置时每周只预演。
+  默认不开启是遵守“未证明所有写入者受维护锁保护前不自动重建”的安全边界。
+
+当前**不默认启用生产历史重建**：状态账本使用 Contents API CAS，Badge 刷新使用非强推 ref 更新，
+DSH 写入也走同一账本，但三者没有共享的、由写入者主动检查的维护锁。条件切换保证不覆盖并发状态，
+但默认仍只预演。设置上述变量即表示接受该自动化。
+
+人工流程（需要组织授权与维护窗口）仍可用：
 
 1. 获取并持有维护锁，确认没有正在运行的状态写入者。
 2. 记录 `aw-state` HEAD 与 tree；在本地创建恢复引用与 bundle。
@@ -151,6 +163,7 @@ DSH 写入也走同一账本，但三者没有共享的维护锁。在证明所�
 | T10 | `tests/kit/readme-badges.test.mjs`：Badge 语义不变时不产生写入 |
 | T11 | 容量测量与 80% 预警线测试 |
 | T12/T14 | `tests/state-history-audit.test.ts`：只读审计、版本统计、整理预演不改变 ref |
+| T13/T14 | `tests/state-history-compact.test.ts`：维护锁、恢复点过期清理、等价替换提交不移动原 ref |
 | T15 | v1/v2 加密文档向 v3 兼容迁移；跨仓库/分片/密钥拒绝测试 |
 | T16 | 私有仓库轮询补偿工作流未改动 |
 | T17 | 迁移测试保证整理后可正常打开与更新 |
@@ -163,5 +176,5 @@ DSH 写入也走同一账本，但三者没有共享的维护锁。在证明所�
 | 生产 `aw-state` 实际明文构成统计 | BLOCKED | 生产密钥只存在于仓库 Secret，本地无法解密；不输出密钥或私有数据 |
 | 无实质变化提交比例的精确历史值 | BLOCKED | 同上；改动前没有明文可比，只能给出结构性分析 |
 | API 请求与并发冲突的精确计数 | BLOCKED | 历史上没有聚合指标；本次改动只在 `reconcile` 输出中新增 `retries`/`written` |
-| 生产历史重建 | 未启用 | 没有覆盖全部写入者的共享维护锁证明；只提供只读审计与预演 |
+| 生产历史重建 | 受控自动化，默认预演 | 条件切换、维护锁与恢复点已实现；默认不开启自动重建，设置仓库变量 `AW_STATE_HISTORY_COMPACTION=enabled` 后每周自动执行 |
 | `aw-state` 分支保护 | 未修改 | 需要组织管理员权限；本次不改组织设置 |

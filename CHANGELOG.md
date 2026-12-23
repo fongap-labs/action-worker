@@ -4,6 +4,7 @@
 ## [Unreleased]
 
 - 维护: `aw-state` 状态存储优化：加密前语义去重（无实质变化不再提交）、任务终态摘要与生命周期清理、旧 head 自动 Superseded、分片容量预警与只读历史审计/整理预演；不新增外部存储或付费资源，不降低加密与权限控制。详见 `docs/STATE_LEDGER_LIFECYCLE.md`。
+- 维护: `aw-state` 历史整理自动化（默认预演）：达到容量控制线且无活动写入者时，用维护锁、7 天恢复点和 `--force-with-lease` 条件切换重建等价历史；仓库变量 `AW_STATE_HISTORY_COMPACTION=enabled` 一次性开启后每周自动执行，失败只告警不破坏原状态。
 
 - 新增: README 徽标改为中央多目标治理：按仓库与长期分支（如 delta 的 `main`/`custom`）分别生成；CI 动态色通过 `aw-state` 上的 Shields endpoint JSON 自动刷新，由现有 intake 调度更新，不再因状态变化提交 README；平台词表统一为 Windows/macOS/Linux/Android/iOS，模板不再复制色值。
 
