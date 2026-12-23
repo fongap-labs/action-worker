@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use crate::policy::{
-    assert_release_version, parse_branch_policy, validate_repository_capability, PolicyError,
-    PolicyResult,
+    assert_default_publication_branch, assert_release_version, parse_branch_policy,
+    validate_repository_capability, PolicyError, PolicyResult,
 };
 
 fn exact_keys(
@@ -433,6 +433,59 @@ pub fn parse_release_build_request(
         product: product.and_then(Value::as_str).map(str::to_string),
         release_notes: release_notes.and_then(Value::as_str).map(str::to_string),
     })
+}
+
+/// Validates release-source metadata and, for Beta requests, the trusted manual
+/// control entry. The control ref comes from the control repository's policy
+/// default branch; the source repository's default branch is source-only.
+pub fn validate_release_build_request_source(
+    branch_policy: &Value,
+    request: &ReleaseBuildRequest,
+    source_metadata: &Value,
+    control_repository: &str,
+    control_event_name: &str,
+    control_ref: &str,
+) -> PolicyResult<()> {
+    let parsed = parse_branch_policy(branch_policy)?;
+    let source_default_branch = source_metadata
+        .get("default_branch")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert_default_publication_branch(
+        branch_policy,
+        &request.source_repository,
+        source_default_branch,
+    )?;
+    let is_beta = request.requested_version.contains("-beta.");
+    assert_release_version(
+        branch_policy,
+        &request.source_repository,
+        &request.branch,
+        &request.requested_version,
+        is_beta,
+    )?;
+    if is_beta {
+        let trusted_control = crate::ci_evidence::DEFAULT_CONTROL_REPOSITORY;
+        let control_default_branch = parsed.default_branch(trusted_control).ok_or_else(|| {
+            PolicyError::new(
+                "Trusted control repository branch policy is unavailable.",
+                65,
+            )
+        })?;
+        let expected_control_ref = format!("refs/heads/{control_default_branch}");
+        let source_visibility = source_metadata.get("private").and_then(Value::as_bool);
+        if control_repository != trusted_control
+            || control_event_name != "workflow_dispatch"
+            || control_ref != expected_control_ref.as_str()
+            || source_visibility.is_none()
+        {
+            return Err(PolicyError::new(
+                "Beta build requires trusted manual control and known source visibility.",
+                75,
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn is_relative_path(value: &str) -> bool {
@@ -1442,5 +1495,231 @@ mod tests {
         beta_manifest["version"] = json!("1.2.3-beta.1");
         beta_manifest["prerelease"] = json!(true);
         assert!(validate_release(&beta, Some(&beta_manifest), &repository, &branch).is_ok());
+    }
+
+    fn beta_release_branch_policy() -> Value {
+        json!({
+            "schema_version": 2,
+            "repositories": {
+                "fongap-labs/action-worker": {
+                    "release_key": "action-worker",
+                    "default_branch": "main",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "", "channels": ["stable"], "ruleset": {"name": "Protect control main", "template": "protected"}},
+                        "next": {"line_id": "next", "release_id": "", "channels": ["beta"], "ruleset": {"name": "Protect control next", "template": "protected"}}
+                    }
+                },
+                "fongap-labs/delta": {
+                    "release_key": "delta",
+                    "default_branch": "custom",
+                    "governed_branches": {
+                        "main": {"line_id": "main", "release_id": "delta", "channels": ["stable", "beta"], "ruleset": {"name": "Protect delta main", "template": "protected"}},
+                        "custom": {"line_id": "custom", "release_id": "delta-custom", "channels": ["stable", "beta"], "ruleset": {"name": "Protect delta custom", "template": "protected"}}
+                    }
+                }
+            }
+        })
+    }
+
+    fn beta_release_request(policy: &Value) -> ReleaseBuildRequest {
+        parse_release_build_request(
+            &json!({
+                "schema_version": "1",
+                "request_id": "manual:fongap-labs-delta:51246817042:1",
+                "source_repository": "fongap-labs/delta",
+                "source_branch": "custom",
+                "source_sha": "a".repeat(40),
+                "requested_version": "0.1.0-beta.1"
+            }),
+            policy,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn beta_release_validation_accepts_normal_beta_release_with_distinct_defaults() {
+        let policy = beta_release_branch_policy();
+        let request = beta_release_request(&policy);
+        let metadata = json!({"default_branch": "custom", "private": false});
+        validate_release_build_request_source(
+            &policy,
+            &request,
+            &metadata,
+            "fongap-labs/action-worker",
+            "workflow_dispatch",
+            "refs/heads/main",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn beta_release_validation_rejects_forged_control_repository() {
+        let policy = beta_release_branch_policy();
+        let request = beta_release_request(&policy);
+        let metadata = json!({"default_branch": "custom", "private": false});
+        for repository in ["fongap-labs/delta", "fongap-labs/other", ""] {
+            assert_eq!(
+                validate_release_build_request_source(
+                    &policy,
+                    &request,
+                    &metadata,
+                    repository,
+                    "workflow_dispatch",
+                    "refs/heads/main",
+                )
+                .unwrap_err()
+                .code,
+                75,
+                "control repository {repository}"
+            );
+        }
+    }
+
+    #[test]
+    fn beta_release_validation_requires_manual_workflow_dispatch() {
+        let policy = beta_release_branch_policy();
+        let request = beta_release_request(&policy);
+        let metadata = json!({"default_branch": "custom", "private": false});
+        for event in ["repository_dispatch", "push", ""] {
+            assert_eq!(
+                validate_release_build_request_source(
+                    &policy,
+                    &request,
+                    &metadata,
+                    "fongap-labs/action-worker",
+                    event,
+                    "refs/heads/main",
+                )
+                .unwrap_err()
+                .code,
+                75,
+                "control event {event}"
+            );
+        }
+    }
+
+    #[test]
+    fn beta_release_validation_rejects_untrusted_control_branch() {
+        let policy = beta_release_branch_policy();
+        let request = beta_release_request(&policy);
+        let metadata = json!({"default_branch": "custom", "private": false});
+        for git_ref in [
+            "refs/heads/custom",
+            "refs/heads/next",
+            "refs/heads/feature",
+            "refs/tags/main",
+            "",
+        ] {
+            assert_eq!(
+                validate_release_build_request_source(
+                    &policy,
+                    &request,
+                    &metadata,
+                    "fongap-labs/action-worker",
+                    "workflow_dispatch",
+                    git_ref,
+                )
+                .unwrap_err()
+                .code,
+                75,
+                "control ref {git_ref}"
+            );
+        }
+    }
+
+    #[test]
+    fn beta_release_validation_requires_known_source_visibility() {
+        let policy = beta_release_branch_policy();
+        let request = beta_release_request(&policy);
+        for metadata in [
+            json!({"default_branch": "custom"}),
+            json!({"default_branch": "custom", "private": null}),
+            json!({"default_branch": "custom", "private": "false"}),
+        ] {
+            assert_eq!(
+                validate_release_build_request_source(
+                    &policy,
+                    &request,
+                    &metadata,
+                    "fongap-labs/action-worker",
+                    "workflow_dispatch",
+                    "refs/heads/main",
+                )
+                .unwrap_err()
+                .code,
+                75
+            );
+        }
+    }
+
+    #[test]
+    fn beta_release_validation_still_requires_a_governed_source_default_branch() {
+        let policy = beta_release_branch_policy();
+        let request = beta_release_request(&policy);
+        let metadata = json!({"default_branch": "feature", "private": false});
+        assert_eq!(
+            validate_release_build_request_source(
+                &policy,
+                &request,
+                &metadata,
+                "fongap-labs/action-worker",
+                "workflow_dispatch",
+                "refs/heads/main",
+            )
+            .unwrap_err()
+            .code,
+            75
+        );
+    }
+
+    #[test]
+    fn beta_release_validation_requires_trusted_control_branch_policy() {
+        let mut policy = beta_release_branch_policy();
+        policy["repositories"]
+            .as_object_mut()
+            .unwrap()
+            .remove("fongap-labs/action-worker");
+        let request = beta_release_request(&policy);
+        let metadata = json!({"default_branch": "custom", "private": false});
+        assert_eq!(
+            validate_release_build_request_source(
+                &policy,
+                &request,
+                &metadata,
+                "fongap-labs/action-worker",
+                "workflow_dispatch",
+                "refs/heads/main",
+            )
+            .unwrap_err()
+            .code,
+            65
+        );
+    }
+
+    #[test]
+    fn stable_release_validation_keeps_automated_dispatch_supported() {
+        let policy = beta_release_branch_policy();
+        let request = parse_release_build_request(
+            &json!({
+                "schema_version": "1",
+                "request_id": "dispatch:fongap-labs-delta:1:1",
+                "source_repository": "fongap-labs/delta",
+                "source_branch": "custom",
+                "source_sha": "a".repeat(40),
+                "requested_version": "0.1.0"
+            }),
+            &policy,
+        )
+        .unwrap();
+        let metadata = json!({"default_branch": "custom", "private": false});
+        validate_release_build_request_source(
+            &policy,
+            &request,
+            &metadata,
+            "fongap-labs/action-worker",
+            "repository_dispatch",
+            "refs/heads/main",
+        )
+        .unwrap();
     }
 }
