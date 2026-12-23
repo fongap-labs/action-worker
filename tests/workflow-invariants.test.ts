@@ -234,15 +234,20 @@ test("Windows command resolution uses the current control plane with a pinned te
   assert.ok(source.includes("$awRoot"));
 });
 
-test("private Windows CI fails closed before resolving or launching target commands", async () => {
+test("private Windows CI builds and invokes the AppContainer engine", async () => {
   const sandbox = await workflow("central-ci-sandbox.yml");
-  const run = sandbox.jobs.windows?.steps?.find((step) => step.name === "Run trusted Windows CI");
-  const source = run?.run ?? "";
-  const guard = source.indexOf('if ($env:TARGET_PRIVATE -eq "true")');
-  const resolve = source.indexOf("resolve-ci-capabilities.ts");
-  const launch = source.indexOf("& $executable");
-  assert.ok(guard >= 0 && resolve > guard && launch > guard);
-  assert.match(source, /no enforced process and filesystem sandbox/);
+  const steps = sandbox.jobs.windows?.steps ?? [];
+  const rust = steps.findIndex((step) => step.name === "Install pinned Rust toolchain for private Windows sandbox");
+  const build = steps.findIndex((step) => step.name === "Build trusted Windows sandbox engine");
+  const run = steps.findIndex((step) => step.name === "Run trusted Windows CI");
+  assert.ok(rust >= 0 && build > rust && run > build);
+  assert.equal(steps[rust]?.if, "inputs.is_private == 'true'");
+  assert.equal(steps[build]?.if, "inputs.is_private == 'true'");
+  const source = steps[run]?.run ?? "";
+  assert.match(source, /aw-security\/rust-engine\/target\/release\/aw-engine\.exe/);
+  assert.match(source, /private-windows-ci \$configPath/);
+  assert.match(source, /write_roots = @\(\$targetRoot\)/);
+  assert.ok(source.indexOf("private-windows-ci $configPath") < source.indexOf("& $executable"));
 });
 
 test("the CI sandbox references only the App key used to mint a scoped read token", async () => {

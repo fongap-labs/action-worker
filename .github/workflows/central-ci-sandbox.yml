@@ -670,6 +670,17 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Install pinned Rust toolchain for private Windows sandbox
+        if: inputs.is_private == 'true'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
+        with:
+          toolchain: 1.100.1
+
+      - name: Build trusted Windows sandbox engine
+        if: inputs.is_private == 'true'
+        shell: pwsh
+        run: cargo build --locked --release --manifest-path aw-security/rust-engine/Cargo.toml
+
       - name: Install central package manager
         if: steps.runtime.outputs.requires_pnpm == 'true'
         env:
@@ -736,9 +747,6 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if ($env:TARGET_PRIVATE -eq "true") {
-            throw "Private Windows CI is blocked because this runner has no enforced process and filesystem sandbox."
-          }
           $awRoot = Join-Path $env:GITHUB_WORKSPACE 'aw'
           $targetRoot = Join-Path $env:GITHUB_WORKSPACE 'target'
           $controlRoot = Join-Path $env:GITHUB_WORKSPACE 'ci-control'
@@ -767,6 +775,46 @@ jobs:
           $relative = [string]$resolved.script_relative
 
           $log = Join-Path $env:RUNNER_TEMP "central-ci-windows.log"
+          if ($env:TARGET_PRIVATE -eq "true") {
+            $engine = Join-Path $env:GITHUB_WORKSPACE 'aw-security/rust-engine/target/release/aw-engine.exe'
+            if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) {
+              throw "Trusted Windows AppContainer engine is unavailable."
+            }
+            $pathRoots = @($env:PATH -split ';' | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) })
+            $readRoots = @($controlRoot, $awRoot, (Join-Path $env:GITHUB_WORKSPACE 'aw-security')) + $pathRoots
+            $safeEnvironment = [ordered]@{}
+            foreach ($name in @(
+              'CI', 'CENTRAL_CI_AW_ROOT', 'CENTRAL_CI_BASE_SHA', 'CENTRAL_CI_HEAD_SHA',
+              'CENTRAL_CI_PR_NUMBER', 'CENTRAL_CI_TARGET_BRANCH', 'COMSPEC', 'AW_NODE_VERSION',
+              'AW_PNPM_VERSION', 'GITHUB_ACTIONS', 'GITHUB_API_URL', 'GITHUB_EVENT_NAME',
+              'GITHUB_REF', 'GITHUB_REF_NAME', 'GITHUB_REPOSITORY', 'GITHUB_RUN_ATTEMPT',
+              'GITHUB_RUN_ID', 'GITHUB_SERVER_URL', 'GITHUB_SHA', 'GITHUB_WORKSPACE',
+              'PATHEXT', 'PATH', 'RUNNER_ARCH', 'RUNNER_OS', 'SystemDrive', 'SystemRoot', 'WINDIR',
+              'TARGET_PRIVATE', 'TARGET_REPOSITORY'
+            )) {
+              $value = [Environment]::GetEnvironmentVariable($name)
+              if (-not [string]::IsNullOrEmpty($value)) { $safeEnvironment[$name] = $value }
+            }
+            $sandboxConfig = @{
+              program = (Get-Command $executable -CommandType Application -ErrorAction Stop).Source
+              arguments = @($commandArguments)
+              current_dir = $targetRoot
+              read_roots = @($readRoots | Select-Object -Unique)
+              write_roots = @($targetRoot)
+              environment = $safeEnvironment
+              timeout_secs = 8400
+            } | ConvertTo-Json -Depth 6
+            $configPath = Join-Path $env:RUNNER_TEMP 'private-windows-ci.json'
+            [System.IO.File]::WriteAllText($configPath, $sandboxConfig, [System.Text.UTF8Encoding]::new($false))
+            & $engine private-windows-ci $configPath *> $log
+            $sandboxExitCode = $LASTEXITCODE
+            if ($sandboxExitCode -ne 0) {
+              Write-Error "Central Windows CI sandbox failed for $env:TARGET_REPOSITORY. Detailed output is suppressed because the target repository is private."
+              exit $sandboxExitCode
+            }
+            Write-Host "Central Windows CI passed for $env:TARGET_REPOSITORY."
+            exit 0
+          }
           $isPublicDelta = $env:TARGET_PRIVATE -eq "false" -and
             $relative -eq 'tests/packs/delta/windows-desktop-ci.ps1'
           $liveStages = @(
