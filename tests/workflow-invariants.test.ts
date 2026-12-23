@@ -263,6 +263,16 @@ test("private Windows CI builds and invokes the AppContainer engine", async () =
   assert.match(source, /aw-security\/rust-engine\/target\/release\/aw-engine\.exe/);
   assert.match(source, /private-windows-ci \$configPath/);
   assert.match(source, /write_roots = @\(\$targetRoot\)/);
+  for (const variable of [
+    "AW_PYTHON_VERSION",
+    "AW_RUST_VERSION",
+    "AW_ACTIONLINT_VERSION",
+    "AW_WRANGLER_VERSION",
+    "AW_TOOLCHAIN_POLICY_SHA256",
+    "AW_TOOLCHAIN_CENTRAL_SHA",
+  ]) {
+    assert.ok(source.includes(`'${variable}'`), `private Windows sandbox must forward ${variable}`);
+  }
   assert.ok(source.indexOf("private-windows-ci $configPath") < source.indexOf("& $executable"));
 });
 

@@ -125,6 +125,12 @@ const PRIVATE_CI_ENVIRONMENT: &[&str] = &[
     "CENTRAL_CI_TARGET_BRANCH",
     "AW_NODE_VERSION",
     "AW_PNPM_VERSION",
+    "AW_PYTHON_VERSION",
+    "AW_RUST_VERSION",
+    "AW_ACTIONLINT_VERSION",
+    "AW_WRANGLER_VERSION",
+    "AW_TOOLCHAIN_POLICY_SHA256",
+    "AW_TOOLCHAIN_CENTRAL_SHA",
     "COMSPEC",
     "GITHUB_ACTIONS",
     "GITHUB_API_URL",
@@ -1538,7 +1544,7 @@ mod tests {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                format!("if ((Test-Path Env:GH_TOKEN) -or (Test-Path Env:GITHUB_OUTPUT)) {{ exit 20 }}; Set-Content -LiteralPath '{}' -Value 'isolated'", output.to_string_lossy().replace('\'', "''"))
+                format!("if ((Test-Path Env:GH_TOKEN) -or (Test-Path Env:GITHUB_OUTPUT)) {{ exit 20 }}; if ($env:AW_PYTHON_VERSION -cne '3.14.11' -or $env:AW_RUST_VERSION -cne '1.100.1' -or $env:AW_ACTIONLINT_VERSION -cne '1.17.0' -or $env:AW_WRANGLER_VERSION -cne '4.158.0' -or $env:AW_TOOLCHAIN_POLICY_SHA256 -cne '{}' -or $env:AW_TOOLCHAIN_CENTRAL_SHA -cne '{}') {{ exit 21 }}; Set-Content -LiteralPath '{}' -Value 'isolated'", "a".repeat(64), "a".repeat(40), output.to_string_lossy().replace('\'', "''"))
             ],
             "current_dir": workspace,
             "read_roots": read_roots,
@@ -1548,7 +1554,13 @@ mod tests {
                 "PATH": std::env::var("PATH").unwrap_or_default(),
                 "PATHEXT": std::env::var("PATHEXT").unwrap_or_default(),
                 "GH_TOKEN": "test-only-secret",
-                "GITHUB_OUTPUT": output
+                "GITHUB_OUTPUT": output,
+                "AW_PYTHON_VERSION": "3.14.11",
+                "AW_RUST_VERSION": "1.100.1",
+                "AW_ACTIONLINT_VERSION": "1.17.0",
+                "AW_WRANGLER_VERSION": "4.158.0",
+                "AW_TOOLCHAIN_POLICY_SHA256": "a".repeat(64),
+                "AW_TOOLCHAIN_CENTRAL_SHA": "a".repeat(40)
             },
             "timeout_secs": 30
         });
