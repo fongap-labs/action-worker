@@ -234,6 +234,22 @@ test("Windows command resolution uses the current control plane with a pinned te
   assert.ok(source.includes("$awRoot"));
 });
 
+test("private Windows CI builds and invokes the AppContainer engine", async () => {
+  const sandbox = await workflow("central-ci-sandbox.yml");
+  const steps = sandbox.jobs.windows?.steps ?? [];
+  const rust = steps.findIndex((step) => step.name === "Install pinned Rust toolchain for private Windows sandbox");
+  const build = steps.findIndex((step) => step.name === "Build trusted Windows sandbox engine");
+  const run = steps.findIndex((step) => step.name === "Run trusted Windows CI");
+  assert.ok(rust >= 0 && build > rust && run > build);
+  assert.equal(steps[rust]?.if, "inputs.is_private == 'true'");
+  assert.equal(steps[build]?.if, "inputs.is_private == 'true'");
+  const source = steps[run]?.run ?? "";
+  assert.match(source, /aw-security\/rust-engine\/target\/release\/aw-engine\.exe/);
+  assert.match(source, /private-windows-ci \$configPath/);
+  assert.match(source, /write_roots = @\(\$targetRoot\)/);
+  assert.ok(source.indexOf("private-windows-ci $configPath") < source.indexOf("& $executable"));
+});
+
 test("the CI sandbox references only the App key used to mint a scoped read token", async () => {
   const sandbox = await workflow("central-ci-sandbox.yml");
   assert.deepEqual([...new Set(secretNames(sandbox))], ["app_private_key"]);
@@ -247,6 +263,38 @@ test("the CI sandbox references only the App key used to mint a scoped read toke
   );
   assert.equal(privateTokenStep?.with?.["permission-contents"], "read");
   assert.equal(privateTokenStep?.with?.repositories, "${{ inputs.repository_name }}");
+  assert.equal(privateTokenStep?.with?.["skip-token-revoke"], true);
+  for (const platform of ["linux", "windows"] as const) {
+    const steps = sandbox.jobs[platform]?.steps ?? [];
+    const mint = steps.find((step) => step.name === "Mint scoped private target read token");
+    const revoke = steps.findIndex(
+      (step) => step.name === "Revoke private target read token before CI execution"
+    );
+    const execute = steps.findIndex((step) => step.name?.startsWith("Run trusted "));
+    assert.equal(mint?.with?.["skip-token-revoke"], true, `${platform} owns token revocation`);
+    assert.ok(revoke >= 0 && execute > revoke, `${platform} revokes before target CI`);
+    assert.equal(
+      steps[revoke]?.env?.AW_PRIVATE_CI_READ_TOKEN,
+      "${{ steps.private_read.outputs.token }}"
+    );
+    assert.equal(
+      steps[revoke]?.run,
+      `node ${platform === "linux" ? "aw-runtime" : "aw-security"}/scripts/revoke-private-ci-read-token.ts`
+    );
+    assert.equal(steps[execute]?.env?.AW_PRIVATE_CI_READ_TOKEN, undefined);
+  }
+});
+
+test("private Linux target CI runs through the Bubblewrap namespace wrapper", async () => {
+  const sandbox = await workflow("central-ci-sandbox.yml");
+  const linuxRun = sandbox.jobs.linux?.steps?.find((step) => step.name === "Run trusted Linux CI");
+  const install = sandbox.jobs.linux?.steps?.find(
+    (step) => step.name === "Install Bubblewrap for private Linux CI sandbox"
+  );
+  assert.equal(install?.if, "inputs.is_private == 'true'");
+  assert.match(linuxRun?.run ?? "", /TARGET_PRIVATE.*true/);
+  assert.match(linuxRun?.run ?? "", /run-private-linux-ci\.ts/);
+  assert.match(linuxRun?.run ?? "", /bash "\$wrapper"/);
 });
 
 test("the CI dispatch hands the sandbox the App key only for private targets", async () => {
