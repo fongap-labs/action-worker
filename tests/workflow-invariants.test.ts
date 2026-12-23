@@ -16,6 +16,7 @@ type Step = {
 };
 type Job = {
   needs?: string | string[];
+  outputs?: Record<string, unknown>;
   permissions?: Record<string, unknown>;
   "runs-on"?: unknown;
   steps?: Step[];
@@ -262,6 +263,16 @@ test("private Windows CI builds and invokes the AppContainer engine", async () =
   assert.match(source, /aw-security\/rust-engine\/target\/release\/aw-engine\.exe/);
   assert.match(source, /private-windows-ci \$configPath/);
   assert.match(source, /write_roots = @\(\$targetRoot\)/);
+  for (const variable of [
+    "AW_PYTHON_VERSION",
+    "AW_RUST_VERSION",
+    "AW_ACTIONLINT_VERSION",
+    "AW_WRANGLER_VERSION",
+    "AW_TOOLCHAIN_POLICY_SHA256",
+    "AW_TOOLCHAIN_CENTRAL_SHA",
+  ]) {
+    assert.ok(source.includes(`'${variable}'`), `private Windows sandbox must forward ${variable}`);
+  }
   assert.ok(source.indexOf("private-windows-ci $configPath") < source.indexOf("& $executable"));
 });
 
@@ -649,20 +660,48 @@ test("every Rust toolchain setup pins the repository toolchain", async () => {
     await readFile("rust-engine/rust-toolchain.toml", "utf8")
   )?.[1];
   assert.ok(toolchain, "the repository must declare one Rust toolchain");
+  const policy = JSON.parse(await readFile("policies/dependency-versions.json", "utf8")) as {
+    catalog: Record<string, { version: string | null }>;
+  };
+  assert.equal(toolchain, policy.catalog["tool:rust"]?.version);
   for (const name of await workflowNames()) {
     const parsed = await workflow(name);
     for (const [jobName, job] of Object.entries(parsed.jobs)) {
-      for (const step of job.steps ?? []) {
+      const steps = job.steps ?? [];
+      for (const [index, step] of steps.entries()) {
         if (!step.uses?.startsWith("dtolnay/rust-toolchain")) continue;
         const resolved = step.with?.toolchain;
         // The distribution resolves the channel from rust-toolchain.toml itself.
         if (name === "engine-distribution.yml" && resolved === "${{ needs.fingerprint.outputs.toolchain_channel }}") {
           continue;
         }
-        assert.equal(resolved, toolchain, `${name}#${jobName}`);
+        if (name === "release-app.yml") {
+          assert.equal(resolved, "${{ needs.prepare.outputs.rust_version }}", `${name}#${jobName}`);
+          continue;
+        }
+        assert.equal(resolved, "${{ steps.runtime.outputs.rust }}", `${name}#${jobName}`);
+        const resolverIndex = steps.findIndex((candidate) => candidate.id === "runtime");
+        assert.ok(resolverIndex >= 0 && resolverIndex < index, `${name}#${jobName}: runtime must resolve before Rust setup`);
       }
     }
   }
+});
+
+test("release builds verify and preserve the central toolchain snapshot", async () => {
+  const parsed = await workflow("release-app.yml");
+  const prepare = parsed.jobs.prepare;
+  const build = parsed.jobs.build;
+  assert.ok(prepare?.outputs?.toolchain_snapshot_json);
+  assert.ok(prepare?.outputs?.toolchain_snapshot_sha256);
+  const snapshotValidation = (build?.steps ?? []).find(
+    (step) => step.name === "Validate central toolchain snapshot"
+  );
+  assert.ok(snapshotValidation?.run?.includes("SNAPSHOT_SHA256"));
+  assert.ok(snapshotValidation?.run?.includes("central-toolchain-snapshot.json"));
+  const snapshotArtifact = (build?.steps ?? []).find(
+    (step) => step.name === "Upload central toolchain snapshot"
+  );
+  assert.equal(snapshotArtifact?.with?.["retention-days"], 90);
 });
 
 test("bash-style environment variables require an explicit bash shell", async () => {

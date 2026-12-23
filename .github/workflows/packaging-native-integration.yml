@@ -33,10 +33,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ steps.runtime.outputs.rust }}
       - name: Cache Rust build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -50,10 +54,6 @@ jobs:
       - name: Build Rust governance engine
         run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
-      - name: Resolve runtime versions
-        id: runtime
-        run: node scripts/resolve-runtime-versions.mjs --github-output .
-
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -66,6 +66,9 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Verify installed central Node, Python and Rust
+        run: node scripts/resolve-runtime-versions.mjs --verify node,python,rust .
 
       - name: Install native archive inspection tools
         run: |
@@ -101,10 +104,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ steps.runtime.outputs.rust }}
       - name: Cache Rust build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -118,10 +125,6 @@ jobs:
       - name: Build Rust governance engine
         run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
-      - name: Resolve runtime versions
-        id: runtime
-        run: node scripts/resolve-runtime-versions.mjs --github-output .
-
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -134,6 +137,9 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Verify installed central Node, Python and Rust
+        run: node scripts/resolve-runtime-versions.mjs --verify node,python,rust .
 
       - name: Register QEMU for OCI multi-architecture builds
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -175,10 +181,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ steps.runtime.outputs.rust }}
       - name: Cache Rust build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -192,10 +202,6 @@ jobs:
       - name: Build Rust governance engine
         run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
-      - name: Resolve runtime versions
-        id: runtime
-        run: node scripts/resolve-runtime-versions.mjs --github-output .
-
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -208,6 +214,10 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Verify installed central Node, Python and Rust
+        shell: pwsh
+        run: node scripts/resolve-runtime-versions.mjs --verify node,python,rust .
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts tests/release-packaging-integration.test.ts
@@ -231,10 +241,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ steps.runtime.outputs.rust }}
       - name: Cache Rust build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -248,10 +262,6 @@ jobs:
       - name: Build Rust governance engine
         run: cargo build --manifest-path "${{ github.workspace }}/rust-engine/Cargo.toml"
 
-      - name: Resolve runtime versions
-        id: runtime
-        run: node scripts/resolve-runtime-versions.mjs --github-output .
-
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -264,6 +274,9 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.runtime.outputs.python }}
+
+      - name: Verify installed central Node, Python and Rust
+        run: node scripts/resolve-runtime-versions.mjs --verify node,python,rust .
 
       - name: Run packaging contract and hostile archive tests
         run: node --test tests/release-packaging-target.test.ts

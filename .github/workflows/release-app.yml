@@ -65,6 +65,15 @@ jobs:
       node_version_file: ${{ steps.request.outputs.node_version_file }}
       node_version: ${{ steps.runtime.outputs.node }}
       python_version: ${{ steps.runtime.outputs.python }}
+      pnpm_version: ${{ steps.runtime.outputs.pnpm }}
+      rust_version: ${{ steps.runtime.outputs.rust }}
+      toolchain_central_sha: ${{ steps.runtime.outputs.central_sha }}
+      toolchain_repository: ${{ steps.runtime.outputs.repository }}
+      toolchain_policy_sha256: ${{ steps.runtime.outputs.policy_sha256 }}
+      toolchain_snapshot_json: ${{ steps.runtime.outputs.snapshot_json }}
+      toolchain_snapshot_sha256: ${{ steps.runtime.outputs.snapshot_sha256 }}
+      actionlint_version: ${{ steps.runtime.outputs.actionlint }}
+      wrangler_version: ${{ steps.runtime.outputs.wrangler }}
       python_version_file: ${{ steps.request.outputs.python_version_file }}
       sbom_asset: ${{ steps.request.outputs.sbom_asset }}
       manifest_path: ${{ steps.request.outputs.manifest_path }}
@@ -282,6 +291,49 @@ jobs:
             }
           }
 
+      - name: Validate central toolchain snapshot
+        shell: pwsh
+        env:
+          TOOLCHAIN_SNAPSHOT_JSON: ${{ needs.prepare.outputs.toolchain_snapshot_json }}
+          CENTRAL_SHA: ${{ needs.prepare.outputs.toolchain_central_sha }}
+          TOOLCHAIN_REPOSITORY: ${{ needs.prepare.outputs.toolchain_repository }}
+          POLICY_SHA256: ${{ needs.prepare.outputs.toolchain_policy_sha256 }}
+          SNAPSHOT_SHA256: ${{ needs.prepare.outputs.toolchain_snapshot_sha256 }}
+          NODE_VERSION: ${{ needs.prepare.outputs.node_version }}
+          PYTHON_VERSION: ${{ needs.prepare.outputs.python_version }}
+          PNPM_VERSION: ${{ needs.prepare.outputs.pnpm_version }}
+          RUST_VERSION: ${{ needs.prepare.outputs.rust_version }}
+          ACTIONLINT_VERSION: ${{ needs.prepare.outputs.actionlint_version }}
+          WRANGLER_VERSION: ${{ needs.prepare.outputs.wrangler_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $snapshot = $env:TOOLCHAIN_SNAPSHOT_JSON | ConvertFrom-Json
+          if ($snapshot.schema_version -ne 1 -or
+              $snapshot.repository -cne $env:TOOLCHAIN_REPOSITORY -or
+              $snapshot.repository -cne $env:GITHUB_REPOSITORY -or
+              $snapshot.central_sha -cne $env:CENTRAL_SHA -or
+              $snapshot.central_sha -cne $env:GITHUB_SHA -or
+              $snapshot.policy_path -cne "policies/dependency-versions.json" -or
+              $snapshot.policy_sha256 -cne $env:POLICY_SHA256 -or
+              $snapshot.toolchain.node -cne $env:NODE_VERSION -or
+              $snapshot.toolchain.python -cne $env:PYTHON_VERSION -or
+              $snapshot.toolchain.pnpm -cne $env:PNPM_VERSION -or
+              $snapshot.toolchain.rust -cne $env:RUST_VERSION -or
+              $snapshot.toolchain.actionlint -cne $env:ACTIONLINT_VERSION -or
+              $snapshot.toolchain.wrangler -cne $env:WRANGLER_VERSION) {
+            throw "Release toolchain snapshot does not match the trusted prepare outputs."
+          }
+          $snapshotBytes = [System.Text.Encoding]::UTF8.GetBytes($env:TOOLCHAIN_SNAPSHOT_JSON)
+          $snapshotHash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($snapshotBytes)).ToLowerInvariant()
+          if ($snapshotHash -cne $env:SNAPSHOT_SHA256) {
+            throw "Release toolchain snapshot digest is invalid."
+          }
+          [System.IO.File]::WriteAllText(
+            (Join-Path $env:RUNNER_TEMP "central-toolchain-snapshot.json"),
+            "$env:TOOLCHAIN_SNAPSHOT_JSON`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
       - name: Require dedicated private release checkout credential
         if: needs.prepare.outputs.is_private == 'true'
         env:
@@ -317,7 +369,7 @@ jobs:
         if: ${{ needs.prepare.outputs.python_version_file != '' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version-file: source/${{ needs.prepare.outputs.product_root && format('{0}/', needs.prepare.outputs.product_root) || '' }}${{ needs.prepare.outputs.python_version_file }}
+          python-version: ${{ needs.prepare.outputs.python_version }}
 
       - name: Setup Node
         if: ${{ needs.prepare.outputs.node_version_file != '' || matrix.runner_profile == 'windows-chromium-build' || matrix.packaging != null }}
@@ -340,19 +392,54 @@ jobs:
       - name: Install pinned pnpm for Brave source build
         if: ${{ matrix.runner_profile == 'windows-chromium-build' }}
         shell: pwsh
+        env:
+          AW_PNPM_VERSION: ${{ needs.prepare.outputs.pnpm_version }}
         run: |
           $ErrorActionPreference = "Stop"
-          npm install --global pnpm@11.28.11
+          npm install --global "pnpm@$env:AW_PNPM_VERSION"
           if ($LASTEXITCODE -ne 0) { throw "Cannot install pinned pnpm." }
-          pnpm --version
-          if ($LASTEXITCODE -ne 0) { throw "Pinned pnpm is unavailable." }
+          $pnpmVersion = pnpm --version
+          if ($LASTEXITCODE -ne 0 -or $pnpmVersion -cne $env:AW_PNPM_VERSION) {
+            throw "Installed pnpm does not match the central toolchain."
+          }
 
       - name: Setup Rust
         if: ${{ matrix.setup_rust }}
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable snapshot
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ needs.prepare.outputs.rust_version }}
           targets: ${{ matrix.target }}
+
+      - name: Verify installed central toolchain
+        if: ${{ needs.prepare.outputs.node_version_file != '' || needs.prepare.outputs.python_version_file != '' || matrix.runner_profile == 'windows-chromium-build' || matrix.packaging != null || matrix.setup_rust }}
+        shell: pwsh
+        env:
+          NODE_VERSION: ${{ needs.prepare.outputs.node_version }}
+          PYTHON_VERSION: ${{ needs.prepare.outputs.python_version }}
+          RUST_VERSION: ${{ needs.prepare.outputs.rust_version }}
+          VERIFY_NODE: ${{ needs.prepare.outputs.node_version_file != '' || matrix.runner_profile == 'windows-chromium-build' || matrix.packaging != null }}
+          VERIFY_PYTHON: ${{ needs.prepare.outputs.python_version_file != '' || matrix.runner_profile == 'windows-chromium-build' || matrix.packaging != null }}
+          VERIFY_RUST: ${{ matrix.setup_rust }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:VERIFY_NODE -eq "true") {
+            $actualNode = node -p "process.versions.node"
+            if ($LASTEXITCODE -ne 0 -or $actualNode -cne $env:NODE_VERSION) {
+              throw "Installed Node.js does not match the central toolchain."
+            }
+          }
+          if ($env:VERIFY_PYTHON -eq "true") {
+            $actualPython = python --version
+            if ($LASTEXITCODE -ne 0 -or $actualPython -cne "Python $env:PYTHON_VERSION") {
+              throw "Installed Python does not match the central toolchain."
+            }
+          }
+          if ($env:VERIFY_RUST -eq "true") {
+            $actualRust = rustc --version
+            if ($LASTEXITCODE -ne 0 -or $actualRust -notmatch "^rustc $([regex]::Escape($env:RUST_VERSION))(\s|$)") {
+              throw "Installed Rust does not match the central toolchain."
+            }
+          }
 
       - name: 检出中央打包工具
         if: ${{ matrix.packaging != null }}
@@ -591,6 +678,14 @@ jobs:
           path: ${{ runner.temp }}/release-build/*
           if-no-files-found: error
           retention-days: 7
+
+      - name: Upload central toolchain snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: toolchain-snapshot-${{ matrix.id }}
+          path: ${{ runner.temp }}/central-toolchain-snapshot.json
+          if-no-files-found: error
+          retention-days: 90
 
   verify:
     name: Verify package / ${{ matrix.id }}

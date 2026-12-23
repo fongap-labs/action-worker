@@ -35,13 +35,21 @@ pub fn resolve_runtime_versions(
     let python = version(python_key)?;
     let pnpm = version("tool:pnpm")?;
     let rust = version("tool:rust")?;
+    let actionlint = version("tool:actionlint")?;
+    let wrangler = version("tool:wrangler")?;
     let exact = |value: &str| {
         value.split('.').count() == 3
             && value
                 .split('.')
                 .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
     };
-    if !exact(&node) || !exact(&python) || !exact(&pnpm) || !exact(&rust) {
+    if !exact(&node)
+        || !exact(&python)
+        || !exact(&pnpm)
+        || !exact(&rust)
+        || !exact(&actionlint)
+        || !exact(&wrangler)
+    {
         return Err("Central runtime catalog contains an invalid version.".to_string());
     }
     Ok(serde_json::json!({
@@ -49,6 +57,8 @@ pub fn resolve_runtime_versions(
         "python": python,
         "pnpm": pnpm,
         "rust": rust,
+        "actionlint": actionlint,
+        "wrangler": wrangler,
         "requires_pnpm": package_manager.unwrap_or("").starts_with("pnpm@"),
     }))
 }

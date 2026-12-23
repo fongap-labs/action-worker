@@ -10,6 +10,8 @@
     "tool:pnpm": { "class": "toolchain", "version": "11.28.5" },
     "tool:npm": { "class": "toolchain", "version": null },
     "tool:rust": { "class": "toolchain", "version": "1.100.1" },
+    "tool:actionlint": { "class": "toolchain", "version": "1.17.0" },
+    "tool:wrangler": { "class": "toolchain", "version": "4.158.0" },
     "tool:uv": { "class": "toolchain", "version": null },
     "tool:git": { "class": "toolchain", "version": null },
     "npm:typescript": { "class": "engineering", "version": "7.0.2" },
