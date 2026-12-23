@@ -514,6 +514,119 @@ fn pe_u32(data: &[u8], offset: usize) -> Result<u32, String> {
         .ok_or_else(|| "PE headers are truncated or oversized.".to_string())
 }
 
+fn pe_rva_file_offset(
+    data: &[u8],
+    section_table: usize,
+    sections: usize,
+    rva: u32,
+    length: u64,
+    file_size: u64,
+) -> Result<Option<usize>, String> {
+    if rva == 0 || length == 0 {
+        return Ok(None);
+    }
+    for index in 0..sections {
+        let section = section_table + index * 40;
+        let virtual_size = pe_u32(data, section + 8)?;
+        let virtual_address = pe_u32(data, section + 12)?;
+        let raw_size = pe_u32(data, section + 16)?;
+        let raw_offset = pe_u32(data, section + 20)?;
+        let span = virtual_size.max(raw_size);
+        let Some(virtual_end) = virtual_address.checked_add(span) else {
+            return Err("PE section virtual range overflows.".to_string());
+        };
+        if rva < virtual_address || rva >= virtual_end {
+            continue;
+        }
+        let section_offset = (rva - virtual_address) as u64;
+        if section_offset + length > raw_size as u64 {
+            return Ok(None);
+        }
+        let Some(file_offset) = raw_offset.checked_add(rva - virtual_address) else {
+            return Err("PE section file offset overflows.".to_string());
+        };
+        let file_end = file_offset as u64 + length;
+        if file_end > file_size || file_end > data.len() as u64 {
+            return Ok(None);
+        }
+        return Ok(Some(file_offset as usize));
+    }
+    Ok(None)
+}
+
+fn pe64_managed_entry_is_valid(
+    data: &[u8],
+    optional: usize,
+    optional_size: usize,
+    section_table: usize,
+    sections: usize,
+    file_size: u64,
+) -> Result<bool, String> {
+    const CLI_DIRECTORY_INDEX: usize = 14;
+    const PE64_DIRECTORY_START: usize = 112;
+    const CLI_HEADER_SIZE: u32 = 72;
+
+    if optional_size < PE64_DIRECTORY_START + (CLI_DIRECTORY_INDEX + 1) * 8 {
+        return Ok(false);
+    }
+    let directory_count = pe_u32(data, optional + 108)? as usize;
+    let available_directories = (optional_size - PE64_DIRECTORY_START) / 8;
+    if directory_count <= CLI_DIRECTORY_INDEX || directory_count > available_directories {
+        return Ok(false);
+    }
+    let cli_directory = optional + PE64_DIRECTORY_START + CLI_DIRECTORY_INDEX * 8;
+    let cli_rva = pe_u32(data, cli_directory)?;
+    let cli_size = pe_u32(data, cli_directory + 4)?;
+    if cli_rva == 0 || cli_size < CLI_HEADER_SIZE {
+        return Ok(false);
+    }
+
+    let Some(cli_offset) =
+        pe_rva_file_offset(data, section_table, sections, cli_rva, 20, file_size)?
+    else {
+        return Ok(false);
+    };
+    let header_size = pe_u32(data, cli_offset)?;
+    if header_size < CLI_HEADER_SIZE || header_size > cli_size {
+        return Ok(false);
+    }
+    if pe_rva_file_offset(
+        data,
+        section_table,
+        sections,
+        cli_rva,
+        header_size as u64,
+        file_size,
+    )?
+    .is_none()
+    {
+        return Ok(false);
+    }
+    let flags = pe_u32(data, cli_offset + 16)?;
+    let metadata_rva = pe_u32(data, cli_offset + 8)?;
+    let metadata_size = pe_u32(data, cli_offset + 12)?;
+    let entry_point_token = pe_u32(data, cli_offset + 20)?;
+    let Some(metadata_offset) = pe_rva_file_offset(
+        data,
+        section_table,
+        sections,
+        metadata_rva,
+        metadata_size as u64,
+        file_size,
+    )?
+    else {
+        return Ok(false);
+    };
+    Ok(
+        data.get(metadata_offset..)
+            .is_some_and(|metadata| metadata.starts_with(b"BSJB"))
+            && flags & 0x0000_0001 != 0
+            && flags & (0x0000_0002 | 0x0000_0010 | 0x0002_0000) == 0
+            && entry_point_token >> 24 == 0x06
+            && entry_point_token & 0x00FF_FFFF != 0,
+    )
+}
+
 pub fn verify_pe_header(
     data: &[u8],
     arch: &str,
@@ -548,20 +661,42 @@ pub fn verify_pe_header(
         return Err("PE headers are truncated or oversized.".to_string());
     }
     let magic = pe_u16(data, optional)?;
+    let minimum_optional_size = match magic {
+        0x020B => 112,
+        _ => return Err("PE optional header format is unsupported.".to_string()),
+    };
+    if optional_size < minimum_optional_size {
+        return Err("PE optional header is truncated.".to_string());
+    }
     let entry_point = pe_u32(data, optional + 16)?;
     let size_of_image = pe_u32(data, optional + 56)?;
     let size_of_headers = pe_u32(data, optional + 60)?;
     if sections == 0
         || sections > 96
-        || optional_size < 112
         || characteristics & 0x0002 == 0
         || characteristics & 0x2000 != 0
-        || magic != 0x020B
-        || entry_point == 0
         || !(section_table_end as u64 <= size_of_headers as u64)
         || size_of_headers as u64 > file_size
         || size_of_headers >= size_of_image
     {
+        return Err(
+            "PE executable structure is invalid or does not contain a 64-bit executable image."
+                .to_string(),
+        );
+    }
+    let managed_entry_point = if entry_point == 0 {
+        pe64_managed_entry_is_valid(
+            data,
+            optional,
+            optional_size,
+            optional_end,
+            sections,
+            file_size,
+        )?
+    } else {
+        false
+    };
+    if entry_point == 0 && !managed_entry_point {
         return Err(
             "PE executable structure is invalid or does not contain a 64-bit executable image."
                 .to_string(),
@@ -1035,14 +1170,11 @@ pub fn verify_portable(
                 return Err("Portable Windows application entry is missing.".to_string());
             }
             let application_data = read_prefix(path, &application, MAX_PE_HEADER_BYTES)?;
-            verify_pe_header(
-                &application_data,
-                arch,
-                entries[&application].1,
-                contract,
-            )?;
+            verify_pe_header(&application_data, arch, entries[&application].1, contract)
+                .map_err(|error| format!("{application}: {error}"))?;
             let launcher_data = read_prefix(path, &launcher_path, MAX_PE_HEADER_BYTES)?;
-            verify_pe_header(&launcher_data, arch, entries[&launcher_path].1, contract)?;
+            verify_pe_header(&launcher_data, arch, entries[&launcher_path].1, contract)
+                .map_err(|error| format!("{launcher_path}: {error}"))?;
             if signature_required && mode == "native" {
                 if !cfg!(windows) {
                     return Err("Authenticode verification requires a Windows runner.".to_string());
@@ -2081,6 +2213,60 @@ mod tests {
         );
         assert!(verify_macho(&fat, "universal", "macos", &contract).is_ok());
         assert!(macho_architectures(b"nope").is_err());
+    }
+
+    #[test]
+    fn amd64_managed_pe_plus_launchers_with_a_zero_native_entrypoint_are_verified() {
+        let contract = serde_json::json!({"properties": {"builds": {"items": {"properties": {"packaging": {
+            "x-native-architectures": {"windows": {"x64": 0x8664}}
+        }}}}}});
+        let mut data = vec![0u8; 0x400];
+        let write_u16 = |data: &mut [u8], offset: usize, value: u16| {
+            data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        };
+        let write_u32 = |data: &mut [u8], offset: usize, value: u32| {
+            data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        };
+
+        let pe = 0x80;
+        let optional = pe + 24;
+        let optional_size = 240;
+        let section = optional + optional_size;
+        data[..2].copy_from_slice(b"MZ");
+        write_u32(&mut data, 0x3C, pe as u32);
+        data[pe..pe + 4].copy_from_slice(b"PE\0\0");
+        write_u16(&mut data, pe + 4, 0x8664);
+        write_u16(&mut data, pe + 6, 1);
+        write_u16(&mut data, pe + 20, optional_size as u16);
+        write_u16(&mut data, pe + 22, 0x0022);
+        write_u16(&mut data, optional, 0x020B);
+        write_u32(&mut data, optional + 56, 0x2000);
+        write_u32(&mut data, optional + 60, 0x0200);
+        write_u32(&mut data, optional + 108, 16);
+        let cli_directory = optional + 112 + 14 * 8;
+        write_u32(&mut data, cli_directory, 0x1000);
+        write_u32(&mut data, cli_directory + 4, 72);
+        write_u32(&mut data, section + 8, 0x1000);
+        write_u32(&mut data, section + 12, 0x1000);
+        write_u32(&mut data, section + 16, 0x0200);
+        write_u32(&mut data, section + 20, 0x0200);
+        write_u32(&mut data, 0x0200, 72);
+        write_u32(&mut data, 0x0208, 0x1048);
+        write_u32(&mut data, 0x020C, 16);
+        write_u32(&mut data, 0x0210, 0x0001);
+        write_u32(&mut data, 0x0214, 0x0600_0001);
+        data[0x0248..0x024C].copy_from_slice(b"BSJB");
+
+        assert!(verify_pe_header(&data, "x64", data.len() as u64, &contract).is_ok());
+
+        write_u32(&mut data, 0x0210, 0x0003);
+        assert!(verify_pe_header(&data, "x64", data.len() as u64, &contract).is_err());
+        write_u32(&mut data, 0x0210, 0x0001);
+        write_u32(&mut data, 0x0214, 0);
+        assert!(verify_pe_header(&data, "x64", data.len() as u64, &contract).is_err());
+        write_u32(&mut data, 0x0214, 0x0600_0001);
+        data[0x0248..0x024C].copy_from_slice(b"NOPE");
+        assert!(verify_pe_header(&data, "x64", data.len() as u64, &contract).is_err());
     }
 
     #[test]
