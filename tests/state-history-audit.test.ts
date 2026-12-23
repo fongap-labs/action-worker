@@ -18,7 +18,7 @@ test("T12/T14: history audit is read-only, counts versions and plans a verified 
   const directory = mkdtempSync(join(tmpdir(), "aw-state-audit-"));
   try {
     git(directory, ["init", "-q"]);
-    git(directory, ["config", "user.email", "audit@example.invalid"]);
+    git(directory, ["config", "user.email", "audit-test"]);
     git(directory, ["config", "user.name", "Audit Test"]);
     writeFileSync(join(directory, "main.txt"), "main\n");
     git(directory, ["add", "."]);
