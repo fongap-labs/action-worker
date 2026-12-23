@@ -3,6 +3,7 @@ use serde_json::Value;
 pub fn resolve_runtime_versions(
     policy: &Value,
     package_manager: Option<&str>,
+    platform: &str,
 ) -> Result<Value, String> {
     let catalog = policy
         .get("catalog")
@@ -26,7 +27,12 @@ pub fn resolve_runtime_versions(
             .ok_or("Required runtime baseline is missing.".to_string())
     };
     let node = version("tool:node")?;
-    let python = version("tool:python")?;
+    let python_key = match platform {
+        "linux" => "tool:python-linux",
+        "windows" | "macos" => "tool:python",
+        _ => return Err("Central runtime catalog contains an invalid platform.".to_string()),
+    };
+    let python = version(python_key)?;
     let pnpm = version("tool:pnpm")?;
     let rust = version("tool:rust")?;
     let exact = |value: &str| {

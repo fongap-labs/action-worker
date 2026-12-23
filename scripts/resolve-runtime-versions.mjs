@@ -22,16 +22,25 @@ function versionFor(catalog, key) {
 }
 
 /** @param {unknown} value */
-export function parseRuntimeCatalog(value) {
+export function parseRuntimeCatalog(value, platform = process.platform) {
   if (!isRecord(value) || value.schema_version !== 1 || !isRecord(value.catalog)) {
     throw new Error("Central runtime catalog is invalid.");
   }
   const node = versionFor(value.catalog, "tool:node");
-  const python = versionFor(value.catalog, "tool:python");
+  const pythonDefault = versionFor(value.catalog, "tool:python");
+  const pythonLinux = versionFor(value.catalog, "tool:python-linux");
   const pnpm = versionFor(value.catalog, "tool:pnpm");
   const rust = versionFor(value.catalog, "tool:rust");
+  const python =
+    platform === "linux"
+      ? pythonLinux
+      : platform === "win32" || platform === "darwin"
+        ? pythonDefault
+        : undefined;
   if (
     !isExactVersion(node) ||
+    !isExactVersion(pythonDefault) ||
+    !isExactVersion(pythonLinux) ||
     !isExactVersion(python) ||
     !isExactVersion(pnpm) ||
     !isExactVersion(rust)
@@ -47,8 +56,8 @@ export function parseRuntimeCatalog(value) {
  * @param {unknown} policy
  * @param {string | undefined} packageManager
  */
-export function resolveRuntimeVersions(policy, packageManager) {
-  const runtime = parseRuntimeCatalog(policy);
+export function resolveRuntimeVersions(policy, packageManager, platform = process.platform) {
+  const runtime = parseRuntimeCatalog(policy, platform);
   return {
     ...runtime,
     requires_pnpm: packageManager?.startsWith("pnpm@") === true,

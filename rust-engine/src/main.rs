@@ -1428,7 +1428,11 @@ fn runtime_versions(
             }
         }
     };
-    let plan = resolve_runtime_versions(&policy, package_manager.as_deref())?;
+    let plan = resolve_runtime_versions(
+        &policy,
+        package_manager.as_deref(),
+        std::env::consts::OS,
+    )?;
     if should_write_output {
         let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
         if path.is_empty() {

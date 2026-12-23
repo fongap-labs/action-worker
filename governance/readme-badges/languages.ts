@@ -4,6 +4,9 @@ import { parse } from "yaml";
 
 // Pinned LinguistJS adapter. Its public raw API cannot accept per-blob Git attributes.
 const dist = import.meta.resolve("linguist-js");
+const linguistPackage = JSON.parse(
+  readFileSync(new URL("../package.json", dist), "utf8"),
+) as { version: string };
 const load = async (path: string) =>
   (await import(new URL(path, dist).href)).default;
 const analyse = await load("analyser/index.js");
@@ -22,7 +25,7 @@ const rules: RegExp[][] = [
     (pattern: string) => new RegExp(pattern),
   ),
 );
-export const version = "linguist-js-3.0.5-v1";
+export const version = `linguist-js-${linguistPackage.version}-v1`;
 export type Language = { name: string; bytes: number; color: string };
 export function git(cwd: string, args: string[], input?: string): string;
 export function git(

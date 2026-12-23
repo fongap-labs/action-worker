@@ -113,8 +113,9 @@ Node.js 使用中央精确版本的官方便携包并检查官方 SHA-256 清单
 pnpm 使用中央精确版本的独立目录，禁止安装生命周期脚本。
 Python 优先复用符合中央精确版本且具备 pip、venv 的现有解释器，否则使用 WinGet 的 Python 用户级安装包，
 保留标准库和开发头文件，关闭 IDLE、Tk、文档、测试、调试组件、快捷方式、文件关联及启动器。
-Python 补丁版本由中央目录精确锁定；当前基线为 3.12.16。Rust 版本也由中央目录锁定，
-该 Windows helper 只输出 Rust 版本计划，不安装 Rust。
+Python 补丁版本由中央目录按 runner 平台精确锁定：Linux 当前为 3.12.16，Windows/macOS 当前为 3.12.10。
+Action 的 Python 版本清单目前只提供 3.12.16 的 Linux/RHEL 构建；3.12.10 是当前可用于 Windows x64/ARM64 和 macOS x64/ARM64 的版本。
+Rust 版本也由中央目录锁定；该 Windows helper 只输出 Rust 版本计划，不安装 Rust。
 
 安装通过实际版本验证后，才为当前 PowerShell 会话设置共用 PATH。
 用此会话启动各 Agent，避免其独立配置不同的工具路径；新会话可直接使用启用模式。
