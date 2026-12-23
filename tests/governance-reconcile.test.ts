@@ -9,6 +9,10 @@ import {
   acquireDocumentLease,
   createEmptyLedger,
   createTaskRecord,
+  maintainStateLedger,
+  measureStateLedgerCapacity,
+  StateLedgerConflictError,
+  StateLedgerStore,
   stateShardForRepository,
   taskIdForIdentity,
   transitionTaskRecord,
@@ -16,6 +20,7 @@ import {
   validateApiBudgetPool,
   validateTaskIdentity,
   type StateLedgerDocument,
+  type StateLedgerTransport,
 } from "../scripts/state-ledger.ts";
 
 const nowIso = "2026-12-17T00:00:00.000Z";
@@ -24,7 +29,7 @@ const headSha = "a".repeat(40);
 const mergeSha = "b".repeat(40);
 const shard = stateShardForRepository(1810);
 
-function identity(prNumber = 1) {
+function identity(prNumber = 1, overrides: Record<string, unknown> = {}) {
   return validateTaskIdentity({
     repository_id: 1810,
     target_ref: "refs/heads/main",
@@ -35,6 +40,7 @@ function identity(prNumber = 1) {
     workflow_version: "v1",
     policy_digest: "sha256:policy",
     execution_scope: "ci",
+    ...overrides,
   });
 }
 
@@ -388,4 +394,176 @@ test("recovery sweep requeues orphaned and due tasks without touching active wor
       (entry) => entry.task_id === dueRetryId && entry.event === "retry-due"
     )
   );
+});
+
+test("T04/T05: a new head retires older attempts and terminal summaries block replays", () => {
+  const oldIdentity = identity(30, {
+    head_sha: "c".repeat(40),
+    effective_merge_sha: "c".repeat(40),
+  });
+  const newIdentity = identity(30, {
+    head_sha: "d".repeat(40),
+    effective_merge_sha: "d".repeat(40),
+  });
+  const first = reconcileGovernanceEvent(
+    baseDocument(),
+    event({ identity: oldIdentity, request_id: "old-1" }),
+    { owner: "a", lease_ttl_ms: 60_000, now_ms: nowMs, new_lease_id: () => "lease-old" }
+  );
+  assert.equal(first.action, "dispatch");
+  const oldId = taskIdForIdentity(oldIdentity);
+  const second = reconcileGovernanceEvent(
+    first.document,
+    event({ identity: newIdentity, request_id: "new-1" }),
+    {
+      owner: "b",
+      lease_ttl_ms: 60_000,
+      now_ms: nowMs + 120_000,
+      new_lease_id: () => "lease-new",
+    }
+  );
+  assert.equal(second.action, "dispatch");
+  assert.equal(second.document.tasks[oldId]?.state, "Superseded");
+  const newId = taskIdForIdentity(newIdentity);
+
+  // A late replay of the old event must not supersede the current running head.
+  const replay = reconcileGovernanceEvent(
+    second.document,
+    event({ identity: oldIdentity, request_id: "old-replay" }),
+    { owner: "c", lease_ttl_ms: 60_000, now_ms: nowMs + 180_000 }
+  );
+  assert.equal(replay.action, "superseded");
+  assert.equal(replay.document.tasks[newId]?.state, "Running");
+
+  const maintained = maintainStateLedger(replay.document, {
+    now_ms: nowMs + 8 * 24 * 60 * 60 * 1000,
+  });
+  assert.equal(maintained.document.tasks[oldId], undefined);
+  assert.equal(maintained.document.terminal[oldId]?.state, "Superseded");
+  const afterRetention = reconcileGovernanceEvent(
+    maintained.document,
+    event({ identity: oldIdentity, request_id: "old-replay-2" }),
+    { owner: "d", lease_ttl_ms: 60_000, now_ms: nowMs + 9 * 24 * 60 * 60 * 1000 }
+  );
+  assert.equal(afterRetention.action, "superseded");
+  assert.equal(afterRetention.document.tasks[newId]?.state, "Running");
+
+  let failedDoc = baseDocument();
+  const failedIdentity = identity(31);
+  const failedId = taskIdForIdentity(failedIdentity);
+  failedDoc = upsertTask(
+    failedDoc,
+    transitionTaskRecord(
+      transitionTaskRecord(createTaskRecord(failedIdentity, nowIso), "Running", { now: nowIso }),
+      "Failed",
+      { now: nowIso, failureClass: "code", lastError: "compile error" }
+    )
+  );
+  const failedMaintained = maintainStateLedger(failedDoc, {
+    now_ms: nowMs + 31 * 24 * 60 * 60 * 1000,
+  });
+  assert.equal(failedMaintained.document.tasks[failedId], undefined);
+  assert.equal(failedMaintained.document.terminal[failedId]?.state, "Failed");
+  const blocked = reconcileGovernanceEvent(
+    failedMaintained.document,
+    event({ identity: failedIdentity, request_id: "failed-replay" }),
+    { owner: "e", lease_ttl_ms: 60_000, now_ms: nowMs + 31 * 24 * 60 * 60 * 1000 }
+  );
+  assert.equal(blocked.action, "blocked-failed");
+  assert.equal(blocked.reason, "compile error");
+  const retried = reconcileGovernanceEvent(
+    failedMaintained.document,
+    event({ identity: failedIdentity, request_id: "failed-retry", valid_input_changed: true }),
+    {
+      owner: "e",
+      lease_ttl_ms: 60_000,
+      now_ms: nowMs + 31 * 24 * 60 * 60 * 1000,
+      new_lease_id: () => "lease-retry",
+    }
+  );
+  assert.equal(retried.action, "dispatch");
+  assert.equal(retried.document.terminal[failedId], undefined);
+});
+
+test("P7: replayed events and hourly sweeps stay bounded instead of growing forever", async () => {
+  class CountingTransport implements StateLedgerTransport {
+    readonly files = new Map<string, { content: string; version: string }>();
+    writes = 0;
+    #counter = 0;
+    async read(path: string) {
+      return this.files.get(path) ?? null;
+    }
+    async write(path: string, content: string, expectedVersion: string | null) {
+      const existing = this.files.get(path);
+      if ((existing?.version ?? null) !== expectedVersion) {
+        throw new StateLedgerConflictError();
+      }
+      this.writes += 1;
+      this.#counter += 1;
+      const version = `v${this.#counter}`;
+      this.files.set(path, { content, version });
+      return { version };
+    }
+  }
+  const transport = new CountingTransport();
+  const key = Buffer.alloc(32, 7);
+  const namespace = "fongap-labs/action-worker";
+  const shard = stateShardForRepository(1810);
+  let clock = nowMs;
+  const store = new StateLedgerStore({ key, namespace, transport, now: () => new Date(clock) });
+  const dispatched: GovernanceEvent[] = [];
+  for (let pr = 100; pr < 110; pr += 1) {
+    for (let head = 0; head < 5; head += 1) {
+      const sha = head.toString(16).repeat(40).slice(0, 40);
+      dispatched.push(
+        event({
+          identity: identity(pr, { head_sha: sha, effective_merge_sha: sha }),
+          request_id: `pr-${pr}-${head}`,
+        })
+      );
+    }
+  }
+  const sequence = [];
+  for (const entry of dispatched) {
+    // Three redeliveries arrive while the first attempt is still fresh, then
+    // the next head of the same pull request arrives two minutes later.
+    sequence.push(entry);
+    for (let index = 1; index <= 3; index += 1) {
+      sequence.push({ ...entry, request_id: `${entry.request_id}-replay-${index}` });
+    }
+  }
+  for (const [index, entry] of sequence.entries()) {
+    clock += index % 4 === 0 ? 120_000 : 1000;
+    await store.update(shard, (current, now) => {
+      const ledger = current ?? createEmptyLedger(shard, now.toISOString());
+      const reconciled = reconcileGovernanceEvent(ledger, entry, {
+        owner: `run-${clock}`,
+        lease_ttl_ms: 60_000,
+        now_ms: now.getTime(),
+        new_lease_id: () => `lease-${clock}`,
+      }).document;
+      return maintainStateLedger(reconciled, { now_ms: now.getTime() }).document;
+    });
+  }
+  const eventWrites = transport.writes;
+  assert.equal(
+    eventWrites,
+    dispatched.length,
+    `one write per real change expected, got ${eventWrites} for ${sequence.length} calls`
+  );
+  for (let hour = 0; hour < 24 * 30; hour += 1) {
+    clock += 3_600_000;
+    await store.update(shard, (current, now) =>
+      maintainStateLedger(current ?? createEmptyLedger(shard, now.toISOString()), {
+        now_ms: now.getTime(),
+      }).document
+    );
+  }
+  const final = (await store.read(shard))?.document;
+  assert.ok(final);
+  const capacity = measureStateLedgerCapacity(final);
+  assert.equal(capacity.level, "ok");
+  assert.equal(Object.keys(final.tasks).length, 10);
+  assert.equal(Object.keys(final.terminal).length, 40);
+  assert.ok(transport.writes < sequence.length, "optimized writes must stay below one per call");
 });

@@ -10,6 +10,7 @@ import {
   recordDedupe,
   releaseDocumentLease,
   StateLeaseError,
+  supersedeOlderTasks,
   taskIdForIdentity,
   transitionTaskRecord,
   upsertTask,
@@ -145,8 +146,38 @@ export function reconcileGovernanceEvent(
     }
   }
 
+  let terminalHandled = false;
+  const terminal = ledger.terminal[taskId];
+  if (terminal) {
+    if (terminal.state === "Merged") {
+      return { document: ledger, action: "already-merged", task_id: taskId };
+    }
+    if (terminal.state === "Superseded") {
+      return { document: ledger, action: "superseded", task_id: taskId };
+    }
+    if (event.valid_input_changed !== true) {
+      return {
+        document: ledger,
+        action: "blocked-failed",
+        task_id: taskId,
+        reason: terminal.reason ?? "deterministic failure",
+      };
+    }
+    const summaries = { ...ledger.terminal };
+    delete summaries[taskId];
+    ledger = validateStateLedgerDocument({ ...ledger, terminal: summaries });
+    terminalHandled = true;
+  }
+
   let task = ledger.tasks[taskId];
   if (!task) {
+    if (!terminalHandled && event.kind !== "recovery") {
+      // A newer head for the same pull request or merge group retires older
+      // attempts so recovery stops re-queueing work nobody will consume. This
+      // only runs for a genuinely new identity: a late replay of an old event
+      // can never supersede the current head.
+      ledger = supersedeOlderTasks(ledger, identity, options.now_ms).document;
+    }
     ledger = upsertTask(ledger, createTaskRecord(identity, nowIso));
     task = taskFor(ledger, taskId);
   }

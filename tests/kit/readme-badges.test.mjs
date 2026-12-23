@@ -14,10 +14,13 @@ import {
   normalizePlatform,
   publicRepositoriesCsv,
   resolveSemantic,
+  serializeStateDocument,
   statePath,
   stateUrl,
+  targetEntries,
   validate,
 } from '../../governance/readme-badges/generate.mjs';
+import { planState } from '../../governance/readme-badges/refresh-state.mjs';
 
 const config = loadConfig();
 const results = generate(config);
@@ -213,4 +216,38 @@ test('action-worker README carries the generated badge line', async () => {
   assert.ok(target);
   const expected = annotatedLine(target);
   assert.ok(readme.includes(expected), 'README badge block drifted from the central generator');
+});
+
+test('T10: unchanged badge semantics plan no writes', () => {
+  const current = new Map();
+  const semantics = new Map();
+  for (const target of targetEntries(config.registry)) {
+    for (const badge of target.badges) {
+      if (badge.type !== 'ci' || !badge.workflow) continue;
+      const file = statePath(config.registry, target.repo, target.ref, badge.workflow);
+      current.set(file, {
+        sha: 'b'.repeat(40),
+        text: serializeStateDocument(buildStateDocument('success', config)),
+      });
+      semantics.set(file, 'success');
+    }
+  }
+  const unchanged = planState({ config, current, semantics });
+  assert.deepEqual(unchanged.writes, []);
+  assert.deepEqual(unchanged.deletes, []);
+
+  const [firstFile] = current.keys();
+  semantics.set(firstFile, 'failure');
+  const changed = planState({ config, current, semantics });
+  assert.equal(changed.writes.length, 1);
+  assert.equal(changed.writes[0]?.path, firstFile);
+  assert.equal(changed.deletes.length, 0);
+
+  const removed = new Map(current);
+  removed.delete(firstFile);
+  semantics.set(firstFile, null);
+  const recreated = planState({ config, current: removed, semantics });
+  assert.equal(recreated.writes.length, 1);
+  assert.equal(recreated.writes[0]?.path, firstFile);
+  assert.match(recreated.writes[0]?.text ?? '', /unknown/);
 });

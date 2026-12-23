@@ -3,6 +3,8 @@
 
 ## [Unreleased]
 
+- 维护: `aw-state` 状态存储优化：加密前语义去重（无实质变化不再提交）、任务终态摘要与生命周期清理、旧 head 自动 Superseded、分片容量预警与只读历史审计/整理预演；不新增外部存储或付费资源，不降低加密与权限控制。详见 `docs/STATE_LEDGER_LIFECYCLE.md`。
+
 - 新增: README 徽标改为中央多目标治理：按仓库与长期分支（如 delta 的 `main`/`custom`）分别生成；CI 动态色通过 `aw-state` 上的 Shields endpoint JSON 自动刷新，由现有 intake 调度更新，不再因状态变化提交 README；平台词表统一为 Windows/macOS/Linux/Android/iOS，模板不再复制色值。
 
 - 维护: 收紧 README 徽标色板为唯一合法色值（CI 成功 #367A48、失败 #B84242、等待 #8C682B、未知 #64748B，静态类别色不变）；生成器按真实 workflow 状态解析动态色并写入 Shields.io color 参数，禁止默认配色；同步更新 README 模板、规范文档与一致性测试，保持公开仓库徽标数量不变。
