@@ -52,11 +52,11 @@ jobs:
         if: steps.scope.outputs.scan != 'false'
         with:
           path: ${{ runner.temp }}/language-cache
-          key: readme-languages-${{ hashFiles('governance/readme-badges/*.mjs', 'package-lock.json') }}-${{ github.run_id }}
-          restore-keys: readme-languages-${{ hashFiles('governance/readme-badges/*.mjs', 'package-lock.json') }}-
+          key: readme-languages-${{ hashFiles('governance/readme-badges/*', 'package-lock.json') }}-${{ github.run_id }}
+          restore-keys: readme-languages-${{ hashFiles('governance/readme-badges/*', 'package-lock.json') }}-
       - if: steps.scope.outputs.scan != 'false'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           AW_LANGUAGE_SCOPE: ${{ steps.scope.outputs.repositories_csv }}
           AW_LANGUAGE_CACHE: ${{ runner.temp }}/language-cache
-        run: node governance/readme-badges/reconcile.mjs --apply
+        run: node governance/readme-badges/reconcile.ts --apply
