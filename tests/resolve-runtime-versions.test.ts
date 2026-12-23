@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +17,7 @@ import {
   parseRuntimeCatalog,
   readRuntimePlan,
   resolveRuntimeVersions,
+  syncDerivedRuntimeFiles,
 } from "../scripts/resolve-runtime-versions.mjs";
 
 const policy = JSON.parse(readFileSync("policies/dependency-versions.json", "utf8"));
@@ -18,6 +28,8 @@ test("central runtime catalog supplies exact toolchain versions to every project
   assert.equal(runtime.python, "3.14.11");
   assert.equal(runtime.pnpm, "11.28.5");
   assert.equal(runtime.rust, "1.100.1");
+  assert.equal(runtime.actionlint, "1.17.0");
+  assert.equal(runtime.wrangler, "4.158.0");
   assert.equal(parseRuntimeCatalog(policy, "linux").python, "3.14.11");
   assert.equal(parseRuntimeCatalog(policy, "win32").python, "3.14.11");
   assert.equal(parseRuntimeCatalog(policy, "darwin").python, "3.14.11");
@@ -43,6 +55,8 @@ test("central runtime catalog supplies exact toolchain versions to every project
     ["tool:python", "3.12"],
     ["tool:python", "3.14.x"],
     ["tool:rust", "latest"],
+    ["tool:actionlint", "stable"],
+    ["tool:wrangler", "4.158"],
   ];
   for (const [key, version] of invalidVersions) {
     const invalid = {
@@ -63,6 +77,116 @@ test("central runtime catalog supplies exact toolchain versions to every project
   };
   assert.throws(() => parseRuntimeCatalog(invalidLinuxPython));
   assert.throws(() => parseRuntimeCatalog(policy, "freebsd"));
+});
+
+test("derived central toolchain files synchronize idempotently", () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-derived-"));
+  try {
+    mkdirSync(join(root, "rust-engine"));
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ engines: { node: "22.0.0" }, name: "fixture" }, null, 2) + "\n"
+    );
+    writeFileSync(
+      join(root, "package-lock.json"),
+      JSON.stringify(
+        { lockfileVersion: 3, packages: { "": { engines: { node: "22.0.0" } } } },
+        null,
+        2
+      ) + "\n"
+    );
+    writeFileSync(
+      join(root, "rust-engine/rust-toolchain.toml"),
+      '[toolchain]\nchannel = "1.99.0"\ncomponents = ["rustfmt", "clippy"]\nprofile = "minimal"\n'
+    );
+
+    const runtime = parseRuntimeCatalog(policy);
+    assert.deepEqual(syncDerivedRuntimeFiles(root, runtime), [
+      "package-lock.json",
+      "package.json",
+      "rust-engine/rust-toolchain.toml",
+    ]);
+    assert.deepEqual(syncDerivedRuntimeFiles(root, runtime), []);
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ engines: { node: "22.0.0" }, name: "fixture" }, null, 2) + "\n"
+    );
+    assert.deepEqual(syncDerivedRuntimeFiles(root, runtime, { write: false }), ["package.json"]);
+    assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).engines.node, "22.0.0");
+    assert.deepEqual(syncDerivedRuntimeFiles(root, runtime), ["package.json"]);
+    assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).engines.node, runtime.node);
+    assert.equal(
+      JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")).packages[""].engines.node,
+      runtime.node
+    );
+    assert.match(
+      readFileSync(join(root, "rust-engine/rust-toolchain.toml"), "utf8"),
+      new RegExp(`channel = "${runtime.rust}"`)
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("GitHub runtime output binds installed versions to a central policy snapshot", () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-output-"));
+  try {
+    const output = join(root, "output.txt");
+    const environment = join(root, "environment.txt");
+    const summary = join(root, "summary.md");
+    writeFileSync(output, "");
+    writeFileSync(environment, "");
+    writeFileSync(summary, "");
+    execFileSync(
+      process.execPath,
+      ["scripts/resolve-runtime-versions.mjs", "--github-output", "."],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: "fongap-labs/action-worker",
+          GITHUB_SHA: "a".repeat(40),
+          GITHUB_OUTPUT: output,
+          GITHUB_ENV: environment,
+          GITHUB_STEP_SUMMARY: summary,
+        },
+      }
+    );
+    const lines = readFileSync(output, "utf8").trim().split("\n");
+    const values = Object.fromEntries(lines.map((line) => {
+      const separator = line.indexOf("=");
+      return [line.slice(0, separator), line.slice(separator + 1)];
+    }));
+    const policyBytes = readFileSync("policies/dependency-versions.json", "utf8");
+    const expectedPolicyHash = createHash("sha256").update(policyBytes, "utf8").digest("hex");
+    const snapshot = JSON.parse(values.snapshot_json!);
+    assert.equal(values.central_sha, "a".repeat(40));
+    assert.equal(values.repository, "fongap-labs/action-worker");
+    assert.equal(values.policy_sha256, expectedPolicyHash);
+    assert.equal(snapshot.central_sha, values.central_sha);
+    assert.equal(snapshot.repository, values.repository);
+    assert.equal(snapshot.policy_sha256, expectedPolicyHash);
+    assert.equal(snapshot.toolchain.node, "24.24.0");
+    assert.equal(snapshot.toolchain.rust, "1.100.1");
+    assert.equal(values.snapshot_sha256, createHash("sha256").update(values.snapshot_json!, "utf8").digest("hex"));
+    const envText = readFileSync(environment, "utf8");
+    for (const expected of [
+      "AW_NODE_VERSION=24.24.0",
+      "AW_PNPM_VERSION=11.28.5",
+      "AW_PYTHON_VERSION=3.14.11",
+      "AW_RUST_VERSION=1.100.1",
+      "AW_ACTIONLINT_VERSION=1.17.0",
+      "AW_WRANGLER_VERSION=4.158.0",
+      `AW_TOOLCHAIN_POLICY_SHA256=${expectedPolicyHash}`,
+      `AW_TOOLCHAIN_CENTRAL_SHA=${"a".repeat(40)}`,
+    ]) {
+      assert.ok(envText.includes(expected), `missing ${expected}`);
+    }
+    assert.match(readFileSync(summary, "utf8"), /Central toolchain snapshot/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("local runtime plan ignores project version overrides and never executes commands", () => {

@@ -1,4 +1,5 @@
 use base64::Engine;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs::{read_to_string, write, OpenOptions};
 use std::io::{Read, Write};
@@ -32,7 +33,7 @@ use aw_engine::{
         compare_dependency_trees, dependency_gate_failure_message, parse_dependency_policy,
         Blob, DependencyPolicy, GateErrorKind, Tree,
     },
-    is_active_branch, is_full_sha, is_safe_relative_path, parse_change_set,
+    is_active_branch, is_full_sha, is_repository_name, is_safe_relative_path, parse_change_set,
     parse_queue_head,
     pr_plan::{
         load_policies, parse_ai_agent_config_or_default, read_context_argument, resolve_plan,
@@ -1428,11 +1429,40 @@ fn runtime_versions(
             }
         }
     };
-    let plan = resolve_runtime_versions(
-        &policy,
-        package_manager.as_deref(),
-        std::env::consts::OS,
-    )?;
+    let mut plan =
+        resolve_runtime_versions(&policy, package_manager.as_deref(), std::env::consts::OS)?;
+    let policy_sha256 = format!("{:x}", Sha256::digest(raw.as_bytes()));
+    let central_sha = std::env::var("GITHUB_SHA").unwrap_or_default();
+    let repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    if (!central_sha.is_empty() && !is_full_sha(&central_sha))
+        || (!repository.is_empty() && !is_repository_name(&repository))
+        || (std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true")
+            && !is_full_sha(&central_sha))
+    {
+        return Err("Central toolchain snapshot identity is invalid.".to_string());
+    }
+    let snapshot = json!({
+        "schema_version": 1,
+        "repository": if repository.is_empty() { Value::Null } else { json!(repository.clone()) },
+        "central_sha": if central_sha.is_empty() { Value::Null } else { json!(central_sha.clone()) },
+        "policy_path": "policies/dependency-versions.json",
+        "policy_sha256": policy_sha256.clone(),
+        "toolchain": {
+            "node": plan.get("node").and_then(Value::as_str).unwrap_or(""),
+            "pnpm": plan.get("pnpm").and_then(Value::as_str).unwrap_or(""),
+            "python": plan.get("python").and_then(Value::as_str).unwrap_or(""),
+            "rust": plan.get("rust").and_then(Value::as_str).unwrap_or(""),
+            "actionlint": plan.get("actionlint").and_then(Value::as_str).unwrap_or(""),
+            "wrangler": plan.get("wrangler").and_then(Value::as_str).unwrap_or(""),
+        }
+    });
+    let snapshot_json = serde_json::to_string(&snapshot).map_err(|error| error.to_string())?;
+    let snapshot_sha256 = format!("{:x}", Sha256::digest(snapshot_json.as_bytes()));
+    plan["policy_sha256"] = json!(policy_sha256.clone());
+    plan["central_sha"] = json!(central_sha.clone());
+    plan["repository"] = json!(repository.clone());
+    plan["snapshot_json"] = json!(snapshot_json.clone());
+    plan["snapshot_sha256"] = json!(snapshot_sha256.clone());
     if should_write_output {
         let path = std::env::var("GITHUB_OUTPUT").unwrap_or_default();
         if path.is_empty() {
@@ -1456,11 +1486,24 @@ fn runtime_versions(
                 plan.get("rust").and_then(Value::as_str).unwrap_or("")
             ),
             format!(
+                "actionlint={}",
+                plan.get("actionlint").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
+                "wrangler={}",
+                plan.get("wrangler").and_then(Value::as_str).unwrap_or("")
+            ),
+            format!(
                 "requires_pnpm={}",
                 plan.get("requires_pnpm")
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
             ),
+            format!("central_sha={central_sha}"),
+            format!("policy_sha256={policy_sha256}"),
+            format!("repository={repository}"),
+            format!("snapshot_json={snapshot_json}"),
+            format!("snapshot_sha256={snapshot_sha256}"),
         ];
         let mut file = OpenOptions::new()
             .create(true)
@@ -1469,6 +1512,56 @@ fn runtime_versions(
             .map_err(|error| format!("Unable to open GitHub output: {error}"))?;
         writeln!(file, "{}", lines.join("\n"))
             .map_err(|error| format!("Unable to write GitHub output: {error}"))?;
+        let environment_path = std::env::var("GITHUB_ENV").unwrap_or_default();
+        if !environment_path.is_empty() {
+            let environment_lines = [
+                format!("AW_NODE_VERSION={}", plan["node"].as_str().unwrap_or("")),
+                format!("AW_PNPM_VERSION={}", plan["pnpm"].as_str().unwrap_or("")),
+                format!(
+                    "AW_PYTHON_VERSION={}",
+                    plan["python"].as_str().unwrap_or("")
+                ),
+                format!("AW_RUST_VERSION={}", plan["rust"].as_str().unwrap_or("")),
+                format!(
+                    "AW_ACTIONLINT_VERSION={}",
+                    plan["actionlint"].as_str().unwrap_or("")
+                ),
+                format!(
+                    "AW_WRANGLER_VERSION={}",
+                    plan["wrangler"].as_str().unwrap_or("")
+                ),
+                format!("AW_TOOLCHAIN_POLICY_SHA256={policy_sha256}"),
+                format!("AW_TOOLCHAIN_CENTRAL_SHA={central_sha}"),
+            ];
+            let mut environment = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(environment_path)
+                .map_err(|error| format!("Unable to open GitHub environment file: {error}"))?;
+            writeln!(environment, "{}", environment_lines.join("\n"))
+                .map_err(|error| format!("Unable to write GitHub environment file: {error}"))?;
+        }
+        let summary_path = std::env::var("GITHUB_STEP_SUMMARY").unwrap_or_default();
+        if !summary_path.is_empty() {
+            let summary = format!(
+                "## Central toolchain snapshot\n\n- Control revision: `{}`\n- Policy SHA-256: `{policy_sha256}`\n- Snapshot SHA-256: `{snapshot_sha256}`\n- Node.js {}; pnpm {}; Python {}; Rust {}; actionlint {}; Wrangler {}\n\n",
+                if central_sha.is_empty() { "local" } else { &central_sha },
+                plan["node"].as_str().unwrap_or(""),
+                plan["pnpm"].as_str().unwrap_or(""),
+                plan["python"].as_str().unwrap_or(""),
+                plan["rust"].as_str().unwrap_or(""),
+                plan["actionlint"].as_str().unwrap_or(""),
+                plan["wrangler"].as_str().unwrap_or(""),
+            );
+            let mut summary_file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(summary_path)
+                .map_err(|error| format!("Unable to open GitHub summary file: {error}"))?;
+            summary_file
+                .write_all(summary.as_bytes())
+                .map_err(|error| format!("Unable to write GitHub summary file: {error}"))?;
+        }
     }
     println!(
         "{}",

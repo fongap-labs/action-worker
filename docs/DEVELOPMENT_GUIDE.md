@@ -84,15 +84,32 @@ Node.js 统一使用中央目录的精确版本，不再按仓库区分，不再
 项目根目录 `.node-version` 等声明仍纳入盘点，但不能覆盖中央安装版本。
 声明 `packageManager` 使用 pnpm 的项目由中央目录指定安装版本。
 缓存键使用实际选择的工具链版本，不从候选代码接收安装命令。
+工作流解析器同时写入 `AW_NODE_VERSION`、`AW_PNPM_VERSION`、`AW_PYTHON_VERSION`、
+`AW_RUST_VERSION` 及需要的工具版本环境变量，并记录中央提交 SHA、策略文件 SHA-256
+和快照 SHA-256。需要在脚本中使用 Wrangler 或 actionlint 时，读取 `AW_WRANGLER_VERSION`
+或 `AW_ACTIONLINT_VERSION`，不要另行写版本号。
+
+Action Worker 自身的 Node engine、npm lockfile engine 与 Rust toolchain channel
+由中央目录派生。改动中央版本后运行 `npm run toolchain:sync`，CI 通过
+`npm run toolchain:check` 检查是否同步。对其他仓库，从 Action Worker 目录运行
+`node scripts/resolve-runtime-versions.mjs --sync-derived ../plugins`。
+此命令仅更新目标中的 `package.json`、`package-lock.json` 的 Node engine 和
+`rust-engine/rust-toolchain.toml` 的 channel，不改产品运行时版本。
+
+发布构建会保留 90 天的中央工具链快照 artifact。历史复现时先检出快照中的中央提交，
+再用对应的 `policies/dependency-versions.json`；解析器输出应与快照中的策略 SHA-256
+和各工具精确版本一致。若当前策略与快照不同，不要用当前版本覆盖历史构建。
 
 Windows 11 或其他本机环境在 Action Worker 检出目录中运行：
 
 ```powershell
 node scripts/resolve-runtime-versions.mjs
 node scripts/resolve-runtime-versions.mjs ../plugins
+node scripts/resolve-runtime-versions.mjs --verify node,python,pnpm,rust .
 ```
 
 两条均使用同一中央工具链版本，第二条额外判断项目是否需要 pnpm。
+工具已安装后，可用 `--verify node,python,pnpm,rust .` 精确检查实际版本。
 从当前受信任分支检出项目后再生成计划；所有智能体共享同一份输出，不各自维护版本。
 该入口只需已安装的 Node.js，不安装工具、不修改 PATH、不升级依赖。
 中央调度、私有仓库持续集成及发布构建的 Node.js 安装同样读取该目录；发布清单的版本文件仅用于判断是否需要 Node.js，不覆盖实际安装版本。受管分支的中央自检读取当前可信控制版本，不从另一受管分支复制源码。Windows 11 本机安装与启用见下节。

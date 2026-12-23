@@ -13,6 +13,8 @@
     "dsh:upstream:discover": "node scripts/dsh-upstream-discovery.ts",
     "ingress:staging-config": "node scripts/build-direct-ingress-staging-config.ts",
     "preflight": "node scripts/local-preflight.ts",
+    "toolchain:check": "node scripts/resolve-runtime-versions.mjs --check-derived .",
+    "toolchain:sync": "node scripts/resolve-runtime-versions.mjs --sync-derived .",
     "verify:engine-contract": "node scripts/verify-engine-contract.ts",
     "test": "node --test \"tests/*.test.ts\" \"tests/kit/*.test.mjs\"",
     "typecheck": "tsc --noEmit",
