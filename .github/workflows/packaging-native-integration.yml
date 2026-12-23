@@ -218,16 +218,10 @@ jobs:
         run: node scripts/native-packaging-integration.ts
 
   apple-native-packages:
-    name: macOS DMG, ZIP and iOS IPA packages (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15-intel
-            arch: x64
-          - runner: macos-15
-            arch: arm64
+    name: macOS DMG, ZIP and iOS IPA packages
+    # GitHub's hosted arm64 macOS pool can cancel queued jobs after 15 minutes.
+    # Cross-compile and verify every declared Apple architecture on the Intel image.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
@@ -276,6 +270,6 @@ jobs:
 
       - name: Build and verify real macOS and iOS packages
         env:
-          PACKAGING_INTEGRATION_RUNNER_ARCH: ${{ matrix.arch }}
+          PACKAGING_INTEGRATION_RUNNER_ARCH: x64
         run: node scripts/native-packaging-integration.ts
 
