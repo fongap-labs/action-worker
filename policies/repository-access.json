@@ -14,6 +14,9 @@
       "deploy",
       "merge-queue"
     ],
+    "fongap-labs/app-private": [
+      "pr"
+    ],
     "fongap-labs/app-source": [
       "pr",
       "task",
