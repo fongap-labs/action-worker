@@ -4084,40 +4084,30 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
     let metadata = client
         .get(&format!("repos/{}", request.source_repository))
         .map_err(|error| PolicyError::new(error.message, 65))?;
-    let default_branch = metadata.get("default_branch").and_then(Value::as_str).unwrap_or("");
-    aw_engine::policy::assert_default_publication_branch(
+    // Beta requests must prove the trusted manual control entry from the raw
+    // environment and the control repository's policy default branch. The
+    // source repository's default branch validates only the source policy.
+    let control_repository = std::env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    let control_event_name = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
+    let control_ref = std::env::var("GITHUB_REF").unwrap_or_default();
+    aw_engine::release::validate_release_build_request_source(
         &branch_policy,
-        &request.source_repository,
-        default_branch,
+        &request,
+        &metadata,
+        &control_repository,
+        &control_event_name,
+        &control_ref,
     )?;
     let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
     let branch = request.branch.clone();
     let is_beta = request.requested_version.contains("-beta.");
     let release_channel = if is_beta { "beta" } else { "stable" };
-    aw_engine::policy::assert_release_version(
-        &branch_policy,
-        &request.source_repository,
-        &branch,
-        &request.requested_version,
-        is_beta,
-    )?;
     let source_record = parsed_branches
         .get(&request.source_repository, &branch)
         .ok_or_else(|| {
             PolicyError::new("::error::Release source branch is not governed.", 65)
         })?;
     let private = metadata.get("private").and_then(Value::as_bool);
-    let default_ref = format!("refs/heads/{default_branch}");
-    if is_beta
-        && (std::env::var("GITHUB_EVENT_NAME").as_deref() != Ok("workflow_dispatch")
-            || std::env::var("GITHUB_REF").as_deref() != Ok(default_ref.as_str())
-            || private.is_none())
-    {
-        return Err(PolicyError::new(
-            "Beta build requires trusted manual control and known source visibility.",
-            75,
-        ));
-    }
     let commit = client
         .get(&format!(
             "repos/{}/commits/{branch}",
@@ -4166,9 +4156,12 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
         &release_contract,
     )?;
     let authority = StatusAuthority::from_env()?;
-    let control = match std::env::var("GITHUB_REPOSITORY") {
-        Ok(value) if !value.is_empty() => value,
-        _ => aw_engine::ci_evidence::DEFAULT_CONTROL_REPOSITORY.to_string(),
+    // Beta requests were just validated against the trusted control repository.
+    // Keep the existing stable-channel fallback when GITHUB_REPOSITORY is absent.
+    let control = if control_repository.is_empty() {
+        aw_engine::ci_evidence::DEFAULT_CONTROL_REPOSITORY.to_string()
+    } else {
+        control_repository
     };
     if is_beta {
         if product
