@@ -319,7 +319,7 @@ jobs:
           GITHUB_API_URL: ${{ github.api_url }}
         run: node aw-runtime/scripts/revoke-private-ci-read-token.ts
 
-      - name: Install Bubblewrap for Linux sandbox tests
+      - name: Install Bubblewrap for private Linux CI sandbox
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap
@@ -405,9 +405,17 @@ jobs:
           chmod 700 "$wrapper"
 
           set +e
-          CENTRAL_CI_FAILURE_FILE="$failure_meta" \
-            bash "$wrapper" "$script" "${script_args[@]}" >"$log" 2>&1
-          code=$?
+          if [ "$TARGET_PRIVATE" = "true" ]; then
+            failure_meta="$RUNNER_TEMP/aw-private-ci-output/central-ci-linux.failure"
+            CENTRAL_CI_FAILURE_FILE="$failure_meta" \
+              node "$GITHUB_WORKSPACE/aw-runtime/scripts/run-private-linux-ci.ts" \
+                "$wrapper" "$script" "${script_args[@]}" >"$log" 2>&1
+            code=$?
+          else
+            CENTRAL_CI_FAILURE_FILE="$failure_meta" \
+              bash "$wrapper" "$script" "${script_args[@]}" >"$log" 2>&1
+            code=$?
+          fi
           set -e
 
           if [ "$code" -ne 0 ]; then

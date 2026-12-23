@@ -269,6 +269,14 @@ test("the CI sandbox references only the App key used to mint a scoped read toke
   }
 });
 
+test("private Linux target CI runs through the Bubblewrap namespace wrapper", async () => {
+  const sandbox = await workflow("central-ci-sandbox.yml");
+  const linuxRun = sandbox.jobs.linux?.steps?.find((step) => step.name === "Run trusted Linux CI");
+  assert.match(linuxRun?.run ?? "", /TARGET_PRIVATE.*true/);
+  assert.match(linuxRun?.run ?? "", /run-private-linux-ci\.ts/);
+  assert.match(linuxRun?.run ?? "", /bash "\$wrapper"/);
+});
+
 test("the CI dispatch hands the sandbox the App key only for private targets", async () => {
   const dispatch = await workflow("central-ci-dispatch.yml");
   const callers = Object.entries(dispatch.jobs).filter(
