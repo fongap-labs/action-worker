@@ -1,0 +1,62 @@
+name: 中央 README 语言构成
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: readme-language-${{ github.event.client_payload.repository || 'scheduled' }}
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    environment:
+      name: governance-policy
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      AW_INTAKE_TARGET_REPOSITORY: ${{ github.event.client_payload.repository || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+          cache: npm
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - uses: ./.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+      - id: scope
+        env:
+          AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
+      - id: app
+        if: steps.scope.outputs.scan != 'false'
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.scope.outputs.repositories_csv }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.scope.outputs.scan != 'false'
+        with:
+          path: ${{ runner.temp }}/language-cache
+          key: readme-languages-${{ hashFiles('governance/readme-badges/*.mjs', 'package-lock.json') }}-${{ github.run_id }}
+          restore-keys: readme-languages-${{ hashFiles('governance/readme-badges/*.mjs', 'package-lock.json') }}-
+      - if: steps.scope.outputs.scan != 'false'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          AW_LANGUAGE_SCOPE: ${{ steps.scope.outputs.repositories_csv }}
+          AW_LANGUAGE_CACHE: ${{ runner.temp }}/language-cache
+        run: node governance/readme-badges/reconcile.mjs --apply

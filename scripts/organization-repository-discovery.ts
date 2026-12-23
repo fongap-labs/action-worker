@@ -12,6 +12,8 @@ export type OrganizationRepositoryMetadata = {
   id: number;
   fullName: string;
   isPrivate: boolean;
+  isFork?: boolean;
+  visibility?: string;
   isArchived: boolean;
   defaultBranch: string | null;
 };
@@ -44,6 +46,8 @@ function parseRepository(value: unknown, organization: string): OrganizationRepo
     id: id as number,
     fullName,
     isPrivate: value.private,
+    ...(typeof value.fork === "boolean" ? { isFork: value.fork } : {}),
+    ...(typeof value.visibility === "string" ? { visibility: value.visibility } : {}),
     isArchived: value.archived,
     defaultBranch: typeof defaultBranch === "string" ? defaultBranch : null,
   };

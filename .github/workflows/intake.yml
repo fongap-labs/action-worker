@@ -27,6 +27,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  readme-languages:
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 3 * * 1') || (github.event.action == 'run-intake' && github.event.client_payload.repository != '')
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/readme-languages.yml
+    secrets: inherit
+
   pull-requests:
     # Serialize reservations across scheduled and event-driven scans.
     concurrency:
