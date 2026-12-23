@@ -2,6 +2,9 @@
 
 use serde_json::Value;
 
+#[cfg(windows)]
+pub mod private_windows_ci;
+
 #[path = "artifact-manifest-builder.rs"]
 pub mod artifact_manifest;
 #[path = "change-record-validator.rs"]

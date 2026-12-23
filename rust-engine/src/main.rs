@@ -4727,6 +4727,16 @@ fn run() -> ExitCode {
                 ExitCode::from(75)
             }
         },
+        #[cfg(windows)]
+        [command, config_path] if command == "private-windows-ci" => {
+            match aw_engine::private_windows_ci::run_config_file(std::path::Path::new(config_path)) {
+                Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+                Err(error) => {
+                    eprintln!("Private Windows CI sandbox failed: {error}");
+                    ExitCode::from(77)
+                }
+            }
+        }
         [command, policy] if command == "resolve-runtime-versions" => {
             match runtime_versions(policy, false, None) {
                 Ok(()) => ExitCode::SUCCESS,
