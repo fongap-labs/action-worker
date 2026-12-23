@@ -336,8 +336,7 @@ async function review(meta: Meta, dir: string, report: Report) {
             )
           : [];
         const svg = chart(data);
-        const plan: Plan =
-          report.multiple && !svg ? {} : changes(dir, r.sha, svg);
+        const plan: Plan = changes(dir, r.sha, svg);
         return { data, plan, legacy };
       },
     );

@@ -30,7 +30,7 @@ function fixture(t: import("node:test").TestContext) {
       "-c",
       "user.name=fixture",
       "-c",
-      "user.email=fixture@example.com",
+      "user.email=fixture",
       "commit-tree",
       tree,
       ...(parent ? ["-p", parent] : []),
