@@ -11,6 +11,7 @@ import {
   dshTagHistoryForPolicy,
   markDshCandidatePrOpen,
   recordDshDiscovery,
+  recordDshValidationDecision,
   rejectDshCandidate,
   supersedeDshCandidate,
 } from "../scripts/dsh-upstream-state.ts";
@@ -162,6 +163,31 @@ test("stale discovered candidates are superseded and cannot reopen", () => {
   assert.equal(superseded.dsh_upstream.candidates[key]?.reason, "TARGET_BASELINE_ADVANCED");
   assert.throws(() => markDshCandidatePrOpen(superseded, key, 31, now), /not eligible/u);
   assert.doesNotThrow(() => validateStateLedgerDocument({ ...superseded, revision: 1 }));
+});
+
+test("central validation decisions stay bound to the candidate PR lifecycle", () => {
+  const assessment = assessments([release()]);
+  const discovered = recordDshDiscovery(empty(), policy, assessment, now);
+  const key = assessment[0]!.candidate_key;
+  const open = markDshCandidatePrOpen(discovered, key, 42, now);
+  const validated = recordDshValidationDecision(open, key, 42, "PASS", [], now);
+  assert.equal(validated.dsh_upstream.candidates[key]?.status, "VALIDATED");
+  assert.equal(validated.dsh_upstream.candidates[key]?.reason, null);
+  assert.throws(
+    () => recordDshValidationDecision(open, key, 43, "PASS", [], now),
+    /recorded candidate PR/u,
+  );
+  const review = recordDshValidationDecision(
+    open,
+    key,
+    42,
+    "REVIEW_REQUIRED",
+    ["UPSTREAM_SOURCE_CHANGED"],
+    now,
+  );
+  assert.equal(review.dsh_upstream.candidates[key]?.status, "REVIEW_REQUIRED");
+  assert.equal(review.dsh_upstream.candidates[key]?.reason, "REVIEW_REQUIRED: UPSTREAM_SOURCE_CHANGED");
+  assert.doesNotThrow(() => validateStateLedgerDocument({ ...review, revision: 1 }));
 });
 
 test("explicit candidate rejection survives discovery and applies to the exact target identity", () => {

@@ -5,7 +5,10 @@ import type {
   DshCandidateAssessment,
   DshTagObservation,
 } from "./dsh-upstream-discovery.ts";
-import type { DshValidationPolicy } from "./dsh-upstream-validation.ts";
+import type {
+  DshValidationDecision,
+  DshValidationPolicy,
+} from "./dsh-upstream-validation.ts";
 import type {
   DshCandidateRecord,
   DshTagObservationRecord,
@@ -17,6 +20,7 @@ const protectedStatuses = new Set([
   "PR_OPEN",
   "VALIDATING",
   "VALIDATED",
+  "REVIEW_REQUIRED",
   "MERGED",
   "SUPERSEDED",
   "REJECTED",
@@ -344,7 +348,12 @@ export function markDshCandidateMerged(
     throw new CliError("DSH candidate merge identity is invalid.", 65);
   }
   if (existing.status === "MERGED" && existing.pr_number === prNumber) return document;
-  if (existing.status !== "DISCOVERED" && existing.status !== "PR_OPEN") {
+  if (
+    existing.status !== "DISCOVERED" &&
+    existing.status !== "PR_OPEN" &&
+    existing.status !== "VALIDATED" &&
+    existing.status !== "REVIEW_REQUIRED"
+  ) {
     throw new CliError("DSH candidate is not eligible to record a merged pull request.", 65);
   }
   return {
@@ -359,6 +368,45 @@ export function markDshCandidateMerged(
           pr_number: prNumber,
           updated_at: now,
         },
+      },
+    },
+  };
+}
+
+/** Persist the central decision for a report tied to this exact candidate PR. */
+export function recordDshValidationDecision(
+  document: StateLedgerDocument,
+  candidateKey: string,
+  prNumber: number,
+  decision: DshValidationDecision,
+  reasons: readonly string[],
+  now: string,
+): StateLedgerDocument {
+  const existing = document.dsh_upstream.candidates[candidateKey];
+  if (!existing || existing.pr_number !== prNumber) {
+    throw new CliError("DSH validation report does not match the recorded candidate PR.", 65);
+  }
+  if (
+    !["PASS", "FAIL", "BLOCKED", "REVIEW_REQUIRED"].includes(decision) ||
+    !Number.isFinite(Date.parse(now)) ||
+    !/^\d{4}-\d{2}-\d{2}T/u.test(now) ||
+    !reasons.every((reason) => typeof reason === "string" && !/[\r\n\0]/.test(reason))
+  ) {
+    throw new CliError("DSH validation decision is invalid.", 65);
+  }
+  if (!["PR_OPEN", "VALIDATING", "VALIDATED", "REVIEW_REQUIRED"].includes(existing.status)) {
+    throw new CliError("DSH candidate is not awaiting validation.", 65);
+  }
+  const status = decision === "PASS" ? "VALIDATED" : "REVIEW_REQUIRED";
+  const reason = decision === "PASS" ? null : `${decision}: ${reasons.join("; ")}`.slice(0, 512);
+  if (existing.status === status && existing.reason === reason) return document;
+  return {
+    ...document,
+    dsh_upstream: {
+      ...document.dsh_upstream,
+      candidates: {
+        ...document.dsh_upstream.candidates,
+        [candidateKey]: { ...existing, status, reason, updated_at: now },
       },
     },
   };

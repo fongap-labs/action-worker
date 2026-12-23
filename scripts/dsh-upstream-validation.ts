@@ -27,6 +27,7 @@ export interface TrustedDshValidationContext {
   readonly head_sha: string;
   readonly base_sha: string;
   readonly expected_candidate_sha: string;
+  readonly expected_candidate_lock_digest: string;
   readonly expected_baseline_commit_sha: string;
   readonly expected_baseline_lock_digest: string;
   readonly trusted_workflow_ref: string;
@@ -65,7 +66,13 @@ interface DshValidationReport {
   };
   upstream: { repository: string; version: string | null; tag: string | null; commit_sha: string | null };
   baseline: { commit_sha: string | null; lock_digest: string | null };
-  candidate: { version: string | null; tag: string | null; commit_sha: string | null };
+  candidate: {
+    version: string | null;
+    tag: string | null;
+    commit_sha: string | null;
+    digest: string | null;
+    lock_digest: string | null;
+  };
   execution: {
     mode: "local" | "ci";
     run_id: string | null;
@@ -255,6 +262,7 @@ export function evaluateDshValidationReport(
     report.upstream.repository !== policy.upstream_repository ||
     report.upstream.commit_sha !== context.expected_candidate_sha ||
     report.candidate.commit_sha !== context.expected_candidate_sha ||
+    report.candidate.lock_digest !== context.expected_candidate_lock_digest ||
     (report.upstream.tag !== null && report.candidate.tag !== report.upstream.tag) ||
     (report.upstream.version !== null && report.candidate.version !== report.upstream.version)
   ) {

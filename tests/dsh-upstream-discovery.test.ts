@@ -233,6 +233,8 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   const targetTokenWith = targetToken.with as Record<string, unknown>;
   assert.deepEqual(targetTokenWith.repositories, "${{ steps.dsh_scope.outputs.repository_name }}");
   assert.deepEqual(targetTokenWith["permission-contents"], "read");
+  assert.deepEqual(targetTokenWith["permission-actions"], "read");
+  assert.deepEqual(targetTokenWith["permission-pull-requests"], "read");
   const candidatePr = steps.find((step) => step.run === "node scripts/dsh-upstream-pr.ts");
   assert.ok(candidatePr);
   const candidatePrEnv = candidatePr.env as Record<string, unknown>;
@@ -250,6 +252,11 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   const actionsTokenWith = actionsToken.with as Record<string, unknown>;
   assert.deepEqual(actionsTokenWith.repositories, "${{ steps.dsh_scope.outputs.repository_name }}");
   assert.deepEqual(actionsTokenWith["permission-actions"], "write");
+  const reportConsumer = steps.find((step) => step.run === "node scripts/dsh-upstream-report-consumer.ts");
+  assert.ok(reportConsumer);
+  const reportConsumerEnv = reportConsumer.env as Record<string, unknown>;
+  assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_READ_TOKEN, "${{ steps.dsh_target_app.outputs.token }}");
+  assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_ACTIONS_TOKEN, "${{ steps.dsh_actions_app.outputs.token }}");
   assert.equal(steps.some((step) => step.id === "dsh_scope"), true);
   assert.deepEqual(
     (workflow.on as Record<string, unknown>).schedule,

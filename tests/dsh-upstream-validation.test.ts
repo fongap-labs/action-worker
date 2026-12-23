@@ -25,6 +25,7 @@ const context: TrustedDshValidationContext = {
   head_sha: head,
   base_sha: base,
   expected_candidate_sha: candidate,
+  expected_candidate_lock_digest: digest,
   expected_baseline_commit_sha: stable,
   expected_baseline_lock_digest: digest,
   trusted_workflow_ref: workflowRef,
@@ -151,6 +152,12 @@ test("report and execution identities must match the trusted PR snapshot", () =>
   const badCandidate = passingReport();
   (badCandidate.candidate as Record<string, unknown>).commit_sha = stable;
   assert.equal(evaluateDshValidationReport(badCandidate, context, policy).decision, "BLOCKED");
+
+  const badCandidateLock = passingReport();
+  (badCandidateLock.candidate as Record<string, unknown>).lock_digest = `sha256:${"9".repeat(64)}`;
+  const lockEvaluation = evaluateDshValidationReport(badCandidateLock, context, policy);
+  assert.equal(lockEvaluation.decision, "BLOCKED");
+  assert.ok(lockEvaluation.reasons.includes("CANDIDATE_IDENTITY_MISMATCH"));
 });
 
 test("central status follows required failures and review blocks", () => {

@@ -111,7 +111,8 @@ export function selectDshCandidateForPr(
 ): DshCandidateRecord | null {
   if (
     Object.values(document.dsh_upstream.candidates).some((candidate) =>
-      ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status)
+      ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status) ||
+      (candidate.status === "REVIEW_REQUIRED" && candidate.pr_number !== null)
     )
   ) {
     return null;
@@ -441,7 +442,8 @@ async function main(): Promise<void> {
     return;
   }
   const active = Object.values(current.document.dsh_upstream.candidates).find((candidate) =>
-    ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status),
+    ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status) ||
+    (candidate.status === "REVIEW_REQUIRED" && candidate.pr_number !== null),
   );
   if (active) {
     await reconcileClosedCandidate(store, reader, policy.target_repository, active);

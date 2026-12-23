@@ -917,6 +917,8 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.dsh_scope.outputs.repository_name }}
           permission-contents: read
+          permission-actions: read
+          permission-pull-requests: read
 
       - name: Discover configured DSH releases and persist tag history
         if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
@@ -962,6 +964,17 @@ jobs:
           AW_DSH_TARGET_WRITE_TOKEN: ${{ steps.dsh_write_app.outputs.token }}
           AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
         run: node scripts/dsh-upstream-pr.ts
+
+      - name: Consume identity-bound DSH validation reports
+        if: github.event_name == 'schedule' && github.event.schedule == '17 * * * *'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
+          AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
+        run: node scripts/dsh-upstream-report-consumer.ts
 
   readme-badges:
     environment:
