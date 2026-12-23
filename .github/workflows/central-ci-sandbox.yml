@@ -317,7 +317,7 @@ jobs:
         env:
           AW_PRIVATE_CI_READ_TOKEN: ${{ steps.private_read.outputs.token }}
           GITHUB_API_URL: ${{ github.api_url }}
-        run: node aw/scripts/revoke-private-ci-read-token.ts
+        run: node aw-runtime/scripts/revoke-private-ci-read-token.ts
 
       - name: Install Bubblewrap for Linux sandbox tests
         run: |
@@ -711,7 +711,7 @@ jobs:
         env:
           AW_PRIVATE_CI_READ_TOKEN: ${{ steps.private_read.outputs.token }}
           GITHUB_API_URL: ${{ github.api_url }}
-        run: node aw/scripts/revoke-private-ci-read-token.ts
+        run: node aw-security/scripts/revoke-private-ci-read-token.ts
 
       - name: Run trusted Windows CI
         env:

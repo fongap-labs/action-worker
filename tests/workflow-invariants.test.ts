@@ -261,6 +261,10 @@ test("the CI sandbox references only the App key used to mint a scoped read toke
       steps[revoke]?.env?.AW_PRIVATE_CI_READ_TOKEN,
       "${{ steps.private_read.outputs.token }}"
     );
+    assert.equal(
+      steps[revoke]?.run,
+      `node ${platform === "linux" ? "aw-runtime" : "aw-security"}/scripts/revoke-private-ci-read-token.ts`
+    );
     assert.equal(steps[execute]?.env?.AW_PRIVATE_CI_READ_TOKEN, undefined);
   }
 });
