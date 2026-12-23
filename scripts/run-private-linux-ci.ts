@@ -103,7 +103,7 @@ export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions
     "--dev",
     "/dev",
     "--chdir",
-    "/sandbox/target",
+    `${SANDBOX_ROOT}/target`,
     "--clearenv",
   ];
   const safeEnvironmentNames = [
