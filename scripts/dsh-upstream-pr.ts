@@ -12,6 +12,7 @@ import {
 } from "./dsh-upstream-discovery.ts";
 import { readDshValidationPolicy } from "./dsh-upstream-validation.ts";
 import {
+  dshCandidateHasPendingValidation,
   markDshCandidateMerged,
   markDshCandidatePrOpen,
   rejectDshCandidate,
@@ -110,9 +111,8 @@ export function selectDshCandidateForPr(
   document: StateLedgerDocument,
 ): DshCandidateRecord | null {
   if (
-    Object.values(document.dsh_upstream.candidates).some((candidate) =>
-      ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status) ||
-      (candidate.status === "REVIEW_REQUIRED" && candidate.pr_number !== null)
+    Object.values(document.dsh_upstream.candidates).some(
+      dshCandidateHasPendingValidation,
     )
   ) {
     return null;
@@ -472,9 +472,8 @@ async function main(): Promise<void> {
     console.log("DSH candidate PR creation skipped: no durable discovery state exists.");
     return;
   }
-  const active = Object.values(current.document.dsh_upstream.candidates).find((candidate) =>
-    ["PR_OPEN", "VALIDATING", "VALIDATED"].includes(candidate.status) ||
-    (candidate.status === "REVIEW_REQUIRED" && candidate.pr_number !== null),
+  const active = Object.values(current.document.dsh_upstream.candidates).find(
+    dshCandidateHasPendingValidation,
   );
   if (active) {
     await reconcileClosedCandidate(store, reader, policy.target_repository, active);

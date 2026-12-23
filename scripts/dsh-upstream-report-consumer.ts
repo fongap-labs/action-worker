@@ -23,18 +23,15 @@ import {
   type DshValidationPolicy,
   type DshValidationTier,
 } from "./dsh-upstream-validation.ts";
-import { recordDshValidationDecision } from "./dsh-upstream-state.ts";
+import {
+  dshCandidateHasPendingValidation,
+  recordDshValidationDecision,
+} from "./dsh-upstream-state.ts";
 import type { DshCandidateRecord } from "./state-ledger.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/u;
 const workflowPath = ".github/workflows/dsh-upstream-validation.yml";
-const activeCandidateStatuses = new Set([
-  "PR_OPEN",
-  "VALIDATING",
-  "VALIDATED",
-  "REVIEW_REQUIRED",
-]);
 
 type EngineLock = { engine: { repository: string; version: string; commit: string; ref?: string } };
 
@@ -359,8 +356,8 @@ async function main(): Promise<void> {
   }
   const state = await store.read("dsh-upstream");
   const candidate = state
-    ? Object.values(state.document.dsh_upstream.candidates).find((item) =>
-      activeCandidateStatuses.has(item.status) && item.pr_number !== null,
+    ? Object.values(state.document.dsh_upstream.candidates).find(
+      (item) => item.pr_number !== null && dshCandidateHasPendingValidation(item),
     )
     : undefined;
   if (!candidate || candidate.pr_number === null) {

@@ -373,6 +373,27 @@ export function markDshCandidateMerged(
   };
 }
 
+/** Candidate records that still participate in the L1-L3 validation loop. */
+export function dshCandidateHasPendingValidation(
+  candidate: Pick<DshCandidateRecord, "status" | "reason" | "pr_number">,
+): boolean {
+  if (
+    candidate.status === "PR_OPEN" ||
+    candidate.status === "VALIDATING" ||
+    candidate.status === "VALIDATED"
+  ) {
+    return true;
+  }
+  if (candidate.status === "REVIEW_REQUIRED") {
+    return candidate.pr_number !== null;
+  }
+  return (
+    candidate.status === "MERGED" &&
+    candidate.pr_number !== null &&
+    candidate.reason !== null
+  );
+}
+
 /** Persist the central decision for a report tied to this exact candidate PR. */
 export function recordDshValidationDecision(
   document: StateLedgerDocument,
@@ -394,7 +415,10 @@ export function recordDshValidationDecision(
   ) {
     throw new CliError("DSH validation decision is invalid.", 65);
   }
-  if (!["PR_OPEN", "VALIDATING", "VALIDATED", "REVIEW_REQUIRED"].includes(existing.status)) {
+  if (
+    !["PR_OPEN", "VALIDATING", "VALIDATED", "REVIEW_REQUIRED"].includes(existing.status) &&
+    !(existing.status === "MERGED" && existing.reason !== null)
+  ) {
     throw new CliError("DSH candidate is not awaiting validation.", 65);
   }
   const status = decision === "PASS" ? "VALIDATED" : "REVIEW_REQUIRED";
