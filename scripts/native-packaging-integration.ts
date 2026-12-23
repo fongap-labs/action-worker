@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import releaseBuild from "../contracts/release-build.json" with { type: "json" };
 import { archivePortable } from "./archive-portable-package.ts";
+import { sleep } from "./lib/promise-delay-runtime.ts";
 import { preflightPackagingToolchain } from "./packaging-toolchain-preflight.ts";
 import { createReleaseArchive } from "./release-archive-engine.ts";
 import {
@@ -75,6 +76,54 @@ function assertRunnerArchitecture(): void {
   }
 }
 
+export function runnerExecutesTarget(
+  platform: string,
+  runnerArch: string,
+  targetArch: string
+): boolean {
+  const runnerToolArch = nativeToolArchitectureValues(platform, runnerArch)[0];
+  return (
+    runnerToolArch !== undefined &&
+    nativeToolArchitectureValues(platform, targetArch).includes(runnerToolArch)
+  );
+}
+
+export function applePackagingTargets(): {
+  portable: PackagingTarget[];
+  dmg: PackagingTarget[];
+  cli: PackagingTarget[];
+  ipa: PackagingTarget;
+} {
+  return {
+    portable: targetsFor("portable", "macos", "zip"),
+    dmg: targetsFor("installer", "macos", "dmg"),
+    cli: targetsFor("cli", "macos", "tar.gz"),
+    ipa: targetFor("installer", "ios", "ipa", "arm64"),
+  };
+}
+
+export async function retryTransientOperation<T>(
+  operation: () => Promise<T>,
+  wait: (milliseconds: number) => Promise<void> = sleep,
+  attempts = 3,
+  baseDelayMs = 30_000
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!(error instanceof CliError) || error.exitCode !== 75 || attempt >= attempts) {
+        throw error;
+      }
+      const delayMs = baseDelayMs * attempt;
+      process.stdout.write(
+        `Transient dependency failure; retrying in ${delayMs / 1000}s (attempt ${attempt + 1}/${attempts}).\n`
+      );
+      await wait(delayMs);
+    }
+  }
+}
+
 function assetPath(directory: string, target: PackagingTarget): string {
   return join(directory, resolvePackagingNames(target).archive);
 }
@@ -97,13 +146,20 @@ async function extractAndRunPortable(
   target: PackagingTarget,
   asset: string,
   destination: string,
-  executableRelativePath: string
+  executableRelativePath: string,
+  execute = true
 ): Promise<void> {
   await extractArchive(asset, destination);
   const productRoot = join(destination, target.product ?? "");
   const dataDirectory = join(productRoot, "Data");
   if ((await readdir(dataDirectory)).length !== 0) {
     throw new CliError("The portable integration archive must keep its Data directory empty.", 66);
+  }
+  if (!execute) {
+    process.stdout.write(
+      `Verified portable archive layout for cross-compiled ${target.platform}-${target.arch} without executing it on ${process.arch}.\n`
+    );
+    return;
   }
   const output = await runCommand(join(productRoot, executableRelativePath), [], {
     cwd: destination,
@@ -337,11 +393,13 @@ async function buildAndroid(root: string): Promise<void> {
     const taskArch = `${target.arch[0]?.toUpperCase()}${target.arch.slice(1)}`;
     return [`:app:assemble${taskArch}Debug`, `:app:bundle${taskArch}Debug`];
   });
-  await runCommand("gradle", ["--no-daemon", "--stacktrace", ...variantTasks], {
-    cwd: project,
-    timeoutMs: 1_200_000,
-    maxBuffer: 25 * 1024 * 1024,
-  });
+  await retryTransientOperation(() =>
+    runCommand("gradle", ["--no-daemon", "--stacktrace", ...variantTasks], {
+      cwd: project,
+      timeoutMs: 1_200_000,
+      maxBuffer: 25 * 1024 * 1024,
+    })
+  );
 
   const findByVariant = async (
     directory: string,
@@ -678,22 +736,39 @@ async function buildMacApp(root: string, arch: string): Promise<string> {
   return appBundle;
 }
 
+async function verifyMountedMacArchitecture(
+  executable: string,
+  target: PackagingTarget
+): Promise<void> {
+  const output = await runCommand("xcrun", ["lipo", "-archs", executable], {
+    timeoutMs: 60_000,
+    maxBuffer: 16_384,
+  });
+  const actual = output.toString("utf8").trim().split(/\s+/).filter(Boolean).sort();
+  const expected = [...nativeToolArchitectureValues("macos", target.arch)].sort();
+  if (actual.length !== expected.length || actual.some((value, index) => value !== expected[index])) {
+    throw new CliError(
+      `Mounted DMG executable architecture is ${actual.join(", ") || "missing"}, expected ${expected.join(", ")}.`,
+      66
+    );
+  }
+}
+
 async function buildMac(root: string): Promise<void> {
   assertRunnerArchitecture();
   const runnerArch = process.arch;
-  const runnerToolArch = nativeToolArchitectureValues("macos", runnerArch)[0];
-  if (!runnerToolArch) throw new CliError("macOS runner architecture is not in the contract.", 65);
-  const nativeTargets = (targets: PackagingTarget[]) =>
-    targets.filter((target) =>
-      nativeToolArchitectureValues("macos", target.arch).includes(runnerToolArch)
-    );
-  const portableTargets = nativeTargets(targetsFor("portable", "macos", "zip"));
-  const dmgTargets = nativeTargets(targetsFor("installer", "macos", "dmg"));
-  const cliTargets = nativeTargets(targetsFor("cli", "macos", "tar.gz"));
-  const ipaTarget = targetFor("installer", "ios", "ipa", "arm64");
+  if (!nativeToolArchitectureValues("macos", runnerArch)[0]) {
+    throw new CliError("macOS runner architecture is not in the contract.", 65);
+  }
+  const {
+    portable: portableTargets,
+    dmg: dmgTargets,
+    cli: cliTargets,
+    ipa: ipaTarget,
+  } = applePackagingTargets();
   await preflightPackagingToolchain(portableTargets[0] as PackagingTarget);
   await preflightPackagingToolchain(dmgTargets[0] as PackagingTarget);
-  if (runnerArch === "arm64") await preflightPackagingToolchain(ipaTarget);
+  await preflightPackagingToolchain(ipaTarget);
 
   const appBundles = new Map<string, string>();
   for (const target of portableTargets) {
@@ -720,7 +795,8 @@ async function buildMac(root: string): Promise<void> {
       target,
       portableAsset,
       join(root, `relocated-macos-${target.arch}-迁移 package`),
-      join(resolvePackagingNames(target).launcher, "Contents", "MacOS", "Integration")
+      join(resolvePackagingNames(target).launcher, "Contents", "MacOS", "Integration"),
+      runnerExecutesTarget("macos", runnerArch, target.arch)
     );
   }
 
@@ -761,13 +837,17 @@ async function buildMac(root: string): Promise<void> {
       if (!(await readdir(mount)).includes("Integration.app")) {
         throw new CliError("Mounted DMG does not contain the generated native application.", 66);
       }
-      const launched = await runCommand(
-        join(mount, "Integration.app", "Contents", "MacOS", "Integration"),
-        [],
-        { cwd: root, timeoutMs: 30_000 }
-      );
-      if (!launched.toString("utf8").includes("native-macos-integration")) {
-        throw new CliError("The mounted DMG application did not run.", 66);
+      const executable = join(mount, "Integration.app", "Contents", "MacOS", "Integration");
+      await verifyMountedMacArchitecture(executable, target);
+      if (runnerExecutesTarget("macos", runnerArch, target.arch)) {
+        const launched = await runCommand(executable, [], { cwd: root, timeoutMs: 30_000 });
+        if (!launched.toString("utf8").includes("native-macos-integration")) {
+          throw new CliError("The mounted DMG application did not run.", 66);
+        }
+      } else {
+        process.stdout.write(
+          `Verified mounted DMG layout and architecture for cross-compiled macos-${target.arch} without executing it on ${runnerArch}.\n`
+        );
       }
     } finally {
       await runCommand("hdiutil", ["detach", mount], { timeoutMs: 120_000 }).catch(() => undefined);
@@ -794,7 +874,7 @@ async function buildMac(root: string): Promise<void> {
     await verifyNative(target, cliAsset);
   }
 
-  if (runnerArch === "arm64") await buildIpa(root, ipaTarget);
+  await buildIpa(root, ipaTarget);
 }
 
 async function buildIpa(root: string, target: PackagingTarget): Promise<void> {
