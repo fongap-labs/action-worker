@@ -367,6 +367,14 @@ async function review(meta: Meta, dir: string, report: Report) {
     throw Error("Inventory changed; defer");
   for (const [r, plan] of plans) r.pr = publish(repo, r, plan);
 }
+/** Deferred reviews are retried by the next intake; only real errors fail the run. */
+export function isDeferredReview(message: string): boolean {
+  return (
+    message === "Inventory changed; defer" ||
+    message === "Rate limited; defer to next intake"
+  );
+}
+
 async function run() {
   if (
     target &&
@@ -395,7 +403,7 @@ async function run() {
       report.error = error instanceof Error ? error.message : "Unknown error";
       for (const ref of report.branches ?? [])
         ref.decision ??= ["UNKNOWN", report.error];
-      process.exitCode = 1;
+      if (!isDeferredReview(report.error)) process.exitCode = 1;
     } finally {
       rmSync(dir, { recursive: true, force: true });
       console.log(
@@ -404,7 +412,7 @@ async function run() {
             ? {
                 private: true,
                 products: report.products,
-                failed: Boolean(report.error),
+                failed: Boolean(report.error) && !isDeferredReview(report.error ?? ""),
               }
             : report,
         ),
