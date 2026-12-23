@@ -17,14 +17,31 @@ import { openBytes, sealBytes, type SealKind } from "./task-state.ts";
  * compare-and-swap token, so no external database or server is required.
  */
 
-export const STATE_LEDGER_SCHEMA_VERSION = "2";
-const previousStateLedgerSchemaVersion = "1";
+export const STATE_LEDGER_SCHEMA_VERSION = "3";
+const supportedStateLedgerSchemaVersions = ["1", "2", "3"] as const;
 export const STATE_LEDGER_BRANCH = "aw-state";
 export const STATE_LEDGER_PATH_PREFIX = "state/v1";
 export const STATE_LEDGER_MAX_PLAINTEXT_BYTES = 256 * 1024;
+export const STATE_LEDGER_WARNING_RATIO = 0.8;
+export const STATE_LEDGER_SNAPSHOT_WARNING_BYTES = 5 * 1024 * 1024;
+export const STATE_LEDGER_REPOSITORY_WARNING_BYTES = 300 * 1024 * 1024;
+export const STATE_LEDGER_REPOSITORY_GOVERNANCE_BYTES = 500 * 1024 * 1024;
 export const STATE_LEDGER_MAX_RETRIES = 4;
 export const API_BUDGET_RESERVE_RATIO = 0.25;
 export const MAX_TASK_ATTEMPTS = 5;
+
+// Retention is counted from the last real state change, never from first sight.
+// Terminal task summaries stay longer than their full records so an old event
+// replay cannot execute external work twice after the record was reclaimed.
+export const TERMINAL_TASK_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const FAILED_TASK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const TERMINAL_SUMMARY_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
+export const TERMINAL_SUMMARY_MAX = 1000;
+export const RECOVERY_LOG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const RECOVERY_LOG_MAX = 200;
+export const DSH_CANDIDATE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const DSH_OBSERVED_TAG_MAX = 300;
+export const IDLE_BUDGET_RETENTION_WINDOWS = 2;
 
 const sealKind: SealKind = "state-ledger";
 const SHA = /^[0-9a-f]{40}$/;
@@ -103,6 +120,21 @@ export type RecoveryEntry = {
   event: string;
 };
 
+export const terminalTaskStates = ["Merged", "Superseded", "Failed"] as const;
+export type TerminalTaskState = (typeof terminalTaskStates)[number];
+
+/**
+ * Minimal terminal summary left behind after a full task record is reclaimed.
+ * It keeps the task id (the dedupe identity), the terminal verdict and a short
+ * diagnostic so a replay is answered without repeating external work.
+ */
+export type TerminalTaskSummary = {
+  task_id: string;
+  state: TerminalTaskState;
+  at: string;
+  reason: string | null;
+};
+
 export const dshCandidateStatuses = [
   "DISCOVERED",
   "REVIEW_REQUIRED",
@@ -155,6 +187,7 @@ export type StateLedgerDocument = {
   revision: number;
   updated_at: string;
   tasks: Record<string, TaskRecord>;
+  terminal: Record<string, TerminalTaskSummary>;
   leases: Record<string, StateLease>;
   budgets: Record<string, ApiBudgetPool>;
   dedupe: Record<string, DedupeEntry>;
@@ -812,11 +845,37 @@ export function createEmptyLedger(shard: string, now: string): StateLedgerDocume
     revision: 1,
     updated_at: now,
     tasks: {},
+    terminal: {},
     leases: {},
     budgets: {},
     dedupe: {},
     recovery: [],
     dsh_upstream: emptyDshUpstreamLedgerState(),
+  };
+}
+
+function validateTerminalSummary(value: unknown): TerminalTaskSummary {
+  if (!isJsonRecord(value)) throw new CliError("State ledger terminal summary is invalid.", 65);
+  if (Object.keys(value).sort().join(",") !== "at,reason,state,task_id") {
+    throw new CliError("State ledger terminal summary has an unsupported schema.", 65);
+  }
+  const taskId = requireText(value.task_id, "terminal task id", 128);
+  if (!/^task-[0-9a-f]{64}$/.test(taskId)) {
+    throw new CliError("State ledger terminal task id is invalid.", 65);
+  }
+  if (
+    typeof value.state !== "string" ||
+    !terminalTaskStates.includes(value.state as TerminalTaskState)
+  ) {
+    throw new CliError("State ledger terminal state is invalid.", 65);
+  }
+  const reason =
+    value.reason === null ? null : requireText(value.reason, "terminal reason", 256);
+  return {
+    task_id: taskId,
+    state: value.state as TerminalTaskState,
+    at: requireIsoTime(value.at, "terminal"),
+    reason,
   };
 }
 
@@ -826,18 +885,20 @@ export function validateStateLedgerDocument(
 ): StateLedgerDocument {
   if (!isJsonRecord(value)) throw new CliError("State ledger document is invalid.", 65);
   const keys = Object.keys(value).sort().join(",");
-  const legacyKeys = "budgets,dedupe,leases,recovery,revision,schema_version,shard,tasks,updated_at";
-  const currentKeys = "budgets,dedupe,dsh_upstream,leases,recovery,revision,schema_version,shard,tasks,updated_at";
-  if (keys !== legacyKeys && keys !== currentKeys) {
-    throw new CliError("State ledger document has an unsupported schema.", 65);
-  }
+  const v1Keys = "budgets,dedupe,leases,recovery,revision,schema_version,shard,tasks,updated_at";
+  const v2Keys = "budgets,dedupe,dsh_upstream,leases,recovery,revision,schema_version,shard,tasks,updated_at";
+  const v3Keys = "budgets,dedupe,dsh_upstream,leases,recovery,revision,schema_version,shard,tasks,terminal,updated_at";
+  const schemaVersion = value.schema_version;
   if (
-    (value.schema_version !== previousStateLedgerSchemaVersion &&
-      value.schema_version !== STATE_LEDGER_SCHEMA_VERSION) ||
-    (value.schema_version === previousStateLedgerSchemaVersion && keys !== legacyKeys) ||
-    (value.schema_version === STATE_LEDGER_SCHEMA_VERSION && keys !== currentKeys)
+    typeof schemaVersion !== "string" ||
+    !supportedStateLedgerSchemaVersions.includes(
+      schemaVersion as (typeof supportedStateLedgerSchemaVersions)[number]
+    ) ||
+    (schemaVersion === "1" && keys !== v1Keys) ||
+    (schemaVersion === "2" && keys !== v2Keys) ||
+    (schemaVersion === "3" && keys !== v3Keys)
   ) {
-    throw new CliError("State ledger document schema version is unsupported.", 65);
+    throw new CliError("State ledger document has an unsupported schema.", 65);
   }
   const shard = validateShard(requireText(value.shard, "shard", 64));
   if (expectedShard !== undefined && shard !== expectedShard) {
@@ -856,9 +917,22 @@ export function validateStateLedgerDocument(
     throw new CliError("State ledger recovery log is invalid.", 65);
   }
   const dshUpstream =
-    value.schema_version === previousStateLedgerSchemaVersion
+    schemaVersion === "1"
       ? emptyDshUpstreamLedgerState()
       : validateDshUpstreamLedgerState(value.dsh_upstream);
+  const terminal: Record<string, TerminalTaskSummary> = {};
+  if (schemaVersion === "3") {
+    if (!isJsonRecord(value.terminal) || Object.keys(value.terminal).length > 10000) {
+      throw new CliError("State ledger terminal summaries are invalid.", 65);
+    }
+    for (const [key, raw] of Object.entries(value.terminal)) {
+      const summary = validateTerminalSummary(raw);
+      if (key !== summary.task_id) {
+        throw new CliError("State ledger terminal map key does not match its summary.", 65);
+      }
+      terminal[key] = summary;
+    }
+  }
   const tasks: Record<string, TaskRecord> = {};
   for (const [key, raw] of Object.entries(value.tasks as Record<string, unknown>)) {
     const record = validateTaskRecord(raw);
@@ -914,6 +988,7 @@ export function validateStateLedgerDocument(
     revision: value.revision as number,
     updated_at: value.updated_at as string,
     tasks,
+    terminal,
     leases,
     budgets,
     dedupe,
@@ -1017,6 +1092,329 @@ export function appendRecovery(
   });
 }
 
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (isJsonRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Semantic identity of a ledger document for write dedupe. The envelope
+ * revision and timestamp change on every attempted write and carry no business
+ * meaning; everything else, including task, lease and budget timestamps that
+ * drive scheduling or recovery, stays significant.
+ */
+export function stateLedgerContentFingerprint(document: StateLedgerDocument): string {
+  const valid = validateStateLedgerDocument(document);
+  const { revision: _revision, updated_at: _updatedAt, ...content } = valid;
+  return stableStringify(content);
+}
+
+export function stateLedgerDocumentsEquivalent(
+  left: StateLedgerDocument,
+  right: StateLedgerDocument
+): boolean {
+  return stateLedgerContentFingerprint(left) === stateLedgerContentFingerprint(right);
+}
+
+export type StateMaintenanceOptions = {
+  now_ms: number;
+  terminal_retention_ms?: number;
+  failed_retention_ms?: number;
+  summary_retention_ms?: number;
+  recovery_retention_ms?: number;
+  dsh_candidate_retention_ms?: number;
+  max_summaries?: number;
+  max_recovery_entries?: number;
+  max_dsh_observed_tags?: number;
+};
+
+export type StateMaintenanceSummary = {
+  document: StateLedgerDocument;
+  archived_tasks: string[];
+  pruned_leases: string[];
+  pruned_dedupe: string[];
+  pruned_recovery_entries: number;
+  pruned_budgets: string[];
+  pruned_summaries: number;
+  pruned_dsh_candidates: number;
+  pruned_dsh_tags: number;
+  capacity: StateLedgerCapacity;
+  changed: boolean;
+};
+
+function terminalSummaryFor(task: TaskRecord, nowIso: string): TerminalTaskSummary {
+  return {
+    task_id: task.task_id,
+    state: task.state as TerminalTaskState,
+    at: nowIso,
+    reason: task.last_error === null ? null : task.last_error.slice(0, 160),
+  };
+}
+
+/**
+ * Low-cost, idempotent lifecycle sweep meant to run inside an ordinary ledger
+ * update. It only reclaims records whose safety window has passed: active or
+ * resumable tasks and live leases are never removed, and terminal tasks leave a
+ * minimal summary that still blocks a later replay.
+ */
+export function maintainStateLedger(
+  document: StateLedgerDocument,
+  options: StateMaintenanceOptions
+): StateMaintenanceSummary {
+  if (!Number.isFinite(options.now_ms)) {
+    throw new CliError("State ledger maintenance time is invalid.", 65);
+  }
+  const nowMs = options.now_ms;
+  const nowIso = new Date(nowMs).toISOString();
+  const terminalRetention = options.terminal_retention_ms ?? TERMINAL_TASK_RETENTION_MS;
+  const failedRetention = options.failed_retention_ms ?? FAILED_TASK_RETENTION_MS;
+  const summaryRetention = options.summary_retention_ms ?? TERMINAL_SUMMARY_RETENTION_MS;
+  const recoveryRetention = options.recovery_retention_ms ?? RECOVERY_LOG_RETENTION_MS;
+  const dshRetention = options.dsh_candidate_retention_ms ?? DSH_CANDIDATE_RETENTION_MS;
+  const maxSummaries = options.max_summaries ?? TERMINAL_SUMMARY_MAX;
+  const maxRecovery = options.max_recovery_entries ?? RECOVERY_LOG_MAX;
+  const maxDshTags = options.max_dsh_observed_tags ?? DSH_OBSERVED_TAG_MAX;
+  for (const [label, value] of [
+    ["terminal retention", terminalRetention],
+    ["failed retention", failedRetention],
+    ["summary retention", summaryRetention],
+    ["recovery retention", recoveryRetention],
+    ["DSH retention", dshRetention],
+    ["summary bound", maxSummaries],
+    ["recovery bound", maxRecovery],
+    ["DSH tag bound", maxDshTags],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new CliError(`State ledger ${label} is invalid.`, 65);
+    }
+  }
+  const current = validateStateLedgerDocument(document);
+  const tasks = { ...current.tasks };
+  const terminal = { ...current.terminal };
+  const archivedTasks: string[] = [];
+
+  for (const [taskId, task] of Object.entries(tasks)) {
+    const retention =
+      task.state === "Merged" || task.state === "Superseded"
+        ? terminalRetention
+        : task.state === "Failed"
+          ? failedRetention
+          : null;
+    if (retention === null) continue;
+    const lease = current.leases[taskId];
+    if (lease && leaseIsActive(lease, nowMs)) continue;
+    if (nowMs - Date.parse(task.updated_at) < retention) continue;
+    terminal[taskId] = terminalSummaryFor(task, nowIso);
+    delete tasks[taskId];
+    archivedTasks.push(taskId);
+  }
+
+  let prunedSummaries = 0;
+  for (const [taskId, summary] of Object.entries(terminal)) {
+    if (nowMs - Date.parse(summary.at) >= summaryRetention) {
+      delete terminal[taskId];
+      prunedSummaries += 1;
+    }
+  }
+  if (Object.keys(terminal).length > maxSummaries) {
+    const ordered = Object.values(terminal).sort(
+      (left, right) => Date.parse(left.at) - Date.parse(right.at)
+    );
+    const excess = ordered.length - maxSummaries;
+    for (const summary of ordered.slice(0, excess)) {
+      delete terminal[summary.task_id];
+      prunedSummaries += 1;
+    }
+  }
+
+  const leases = { ...current.leases };
+  const prunedLeases: string[] = [];
+  for (const [key, lease] of Object.entries(leases)) {
+    if (leaseIsActive(lease, nowMs)) continue;
+    delete leases[key];
+    prunedLeases.push(key);
+  }
+
+  const dedupe = { ...current.dedupe };
+  const prunedDedupe: string[] = [];
+  for (const [key, entry] of Object.entries(dedupe)) {
+    if (Date.parse(entry.expires_at) > nowMs) continue;
+    delete dedupe[key];
+    prunedDedupe.push(key);
+  }
+
+  const retainedRecovery = current.recovery.filter(
+    (entry) => nowMs - Date.parse(entry.at) < recoveryRetention
+  );
+  const recovery =
+    retainedRecovery.length > maxRecovery
+      ? retainedRecovery.slice(retainedRecovery.length - maxRecovery)
+      : retainedRecovery;
+
+  const budgets = { ...current.budgets };
+  const prunedBudgets: string[] = [];
+  for (const [poolId, pool] of Object.entries(budgets)) {
+    const idleSince =
+      Date.parse(pool.window_resets_at) +
+      pool.window_seconds * 1000 * IDLE_BUDGET_RETENTION_WINDOWS;
+    const paused = pool.paused_until !== null && Date.parse(pool.paused_until) > nowMs;
+    if (!paused && idleSince <= nowMs) {
+      delete budgets[poolId];
+      prunedBudgets.push(poolId);
+      continue;
+    }
+    budgets[poolId] = normalizeApiBudgetPool(pool, nowMs);
+  }
+
+  const candidates = { ...current.dsh_upstream.candidates };
+  let prunedDshCandidates = 0;
+  for (const [key, candidate] of Object.entries(candidates)) {
+    const terminalCandidate = ["MERGED", "SUPERSEDED", "REJECTED"].includes(candidate.status);
+    if (
+      terminalCandidate &&
+      nowMs - Date.parse(candidate.updated_at) >= dshRetention
+    ) {
+      delete candidates[key];
+      prunedDshCandidates += 1;
+    }
+  }
+  const observedTags = { ...current.dsh_upstream.observed_tags };
+  let prunedDshTags = 0;
+  if (Object.keys(observedTags).length > maxDshTags) {
+    const ordered = Object.values(observedTags).sort(
+      (left, right) => Date.parse(left.first_seen_at) - Date.parse(right.first_seen_at)
+    );
+    const excess = ordered.length - maxDshTags;
+    for (const tag of ordered.slice(0, excess)) {
+      delete observedTags[tag.tag_key];
+      prunedDshTags += 1;
+    }
+  }
+
+  const next = validateStateLedgerDocument({
+    ...current,
+    tasks,
+    terminal,
+    leases,
+    budgets,
+    dedupe,
+    recovery,
+    dsh_upstream: { candidates, observed_tags: observedTags },
+  });
+  return {
+    document: next,
+    archived_tasks: archivedTasks,
+    pruned_leases: prunedLeases,
+    pruned_dedupe: prunedDedupe,
+    pruned_recovery_entries: current.recovery.length - recovery.length,
+    pruned_budgets: prunedBudgets,
+    pruned_summaries: prunedSummaries,
+    pruned_dsh_candidates: prunedDshCandidates,
+    pruned_dsh_tags: prunedDshTags,
+    capacity: measureStateLedgerCapacity(next),
+    changed: stateLedgerContentFingerprint(next) !== stateLedgerContentFingerprint(current),
+  };
+}
+
+export type TaskSupersessionResult = {
+  document: StateLedgerDocument;
+  superseded: string[];
+};
+
+/**
+ * Retire older task records of the same pull request or merge group. A task
+ * that still holds an active lease is left alone so recovery, not a newer
+ * event, decides its fate.
+ */
+export function supersedeOlderTasks(
+  document: StateLedgerDocument,
+  identity: TaskIdentity,
+  now_ms: number
+): TaskSupersessionResult {
+  const valid = validateTaskIdentity(identity);
+  if (!Number.isFinite(now_ms)) {
+    throw new CliError("State ledger supersession time is invalid.", 65);
+  }
+  const nowIso = new Date(now_ms).toISOString();
+  const current = validateStateLedgerDocument(document);
+  const currentTaskId = taskIdForIdentity(valid);
+  const tasks = { ...current.tasks };
+  const superseded: string[] = [];
+  for (const [taskId, task] of Object.entries(tasks)) {
+    if (taskId === currentTaskId) continue;
+    if (["Passed", "Queued", "Merged", "Superseded"].includes(task.state)) continue;
+    if (
+      task.identity.repository_id !== valid.repository_id ||
+      task.identity.target_ref !== valid.target_ref
+    ) {
+      continue;
+    }
+    const sameGroup =
+      valid.pr_number !== null
+        ? task.identity.pr_number === valid.pr_number
+        : valid.merge_group_id !== null
+          ? task.identity.merge_group_id === valid.merge_group_id
+          : false;
+    if (!sameGroup) continue;
+    if (
+      task.identity.head_sha === valid.head_sha &&
+      task.identity.effective_merge_sha === valid.effective_merge_sha
+    ) {
+      continue;
+    }
+    const lease = current.leases[taskId];
+    if (lease && leaseIsActive(lease, now_ms)) continue;
+    let record = task;
+    if (record.state === "Retryable") {
+      record = transitionTaskRecord(record, "Pending", { now: nowIso });
+    } else if (record.state === "Failed") {
+      record = transitionTaskRecord(record, "Pending", {
+        now: nowIso,
+        validInputChanged: true,
+      });
+    }
+    const supersededRecord = transitionTaskRecord(record, "Superseded", { now: nowIso });
+    // Keep the failure diagnostic until the terminal summary is written.
+    tasks[taskId] =
+      task.last_error === null
+        ? supersededRecord
+        : validateTaskRecord({ ...supersededRecord, last_error: task.last_error });
+    superseded.push(taskId);
+  }
+  return {
+    document: validateStateLedgerDocument({ ...current, tasks }),
+    superseded,
+  };
+}
+
+export type StateLedgerCapacity = {
+  shard: string;
+  plaintext_bytes: number;
+  max_plaintext_bytes: number;
+  ratio: number;
+  level: "ok" | "warning" | "limit";
+};
+
+/** Measure the exact plaintext bound used by sealStateLedger without sealing. */
+export function measureStateLedgerCapacity(document: StateLedgerDocument): StateLedgerCapacity {
+  const valid = validateStateLedgerDocument(document);
+  const plaintext = Buffer.byteLength(JSON.stringify(valid), "utf8");
+  const ratio = plaintext / STATE_LEDGER_MAX_PLAINTEXT_BYTES;
+  return {
+    shard: valid.shard,
+    plaintext_bytes: plaintext,
+    max_plaintext_bytes: STATE_LEDGER_MAX_PLAINTEXT_BYTES,
+    ratio,
+    level: plaintext >= STATE_LEDGER_MAX_PLAINTEXT_BYTES ? "limit" : ratio >= STATE_LEDGER_WARNING_RATIO ? "warning" : "ok",
+  };
+}
+
 export function sealStateLedger(
   key: Buffer,
   namespace: string,
@@ -1059,8 +1457,10 @@ export function openStateLedger(
     throw new CliError("State ledger envelope has an unsupported schema.", 65);
   }
   if (
-    (envelope.schema_version !== previousStateLedgerSchemaVersion &&
-      envelope.schema_version !== STATE_LEDGER_SCHEMA_VERSION) ||
+    typeof envelope.schema_version !== "string" ||
+    !supportedStateLedgerSchemaVersions.includes(
+      envelope.schema_version as (typeof supportedStateLedgerSchemaVersions)[number]
+    ) ||
     envelope.shard !== validShard ||
     typeof envelope.sealed !== "string" ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.sealed)
@@ -1095,6 +1495,11 @@ export type LedgerTransportEntry = {
   version: string;
 };
 
+export type LedgerTransportEntryInfo = {
+  path: string;
+  size: number;
+};
+
 export interface StateLedgerTransport {
   read(path: string): Promise<LedgerTransportEntry | null>;
   write(
@@ -1104,6 +1509,7 @@ export interface StateLedgerTransport {
     message: string
   ): Promise<{ version: string }>;
   listPaths?(): Promise<string[]>;
+  listEntries?(): Promise<LedgerTransportEntryInfo[]>;
 }
 
 export type StateLedgerStoreOptions = {
@@ -1162,6 +1568,31 @@ export class StateLedgerStore {
     return [...shards].sort();
   }
 
+  async listEntries(): Promise<LedgerTransportEntryInfo[]> {
+    if (!this.transport.listEntries) {
+      throw new CliError("State ledger transport cannot list entry sizes.", 65);
+    }
+    const prefix = `${this.pathPrefix}/`;
+    const entries: LedgerTransportEntryInfo[] = [];
+    for (const entry of await this.transport.listEntries()) {
+      if (
+        !entry ||
+        typeof entry.path !== "string" ||
+        !entry.path.startsWith(prefix) ||
+        !entry.path.endsWith(".json")
+      ) {
+        continue;
+      }
+      const shard = entry.path.slice(prefix.length, -".json".length);
+      if (!SHARD.test(shard)) continue;
+      if (!Number.isSafeInteger(entry.size) || entry.size < 0) {
+        throw new CliError("State ledger transport returned an invalid entry size.", 65);
+      }
+      entries.push({ path: entry.path, size: entry.size });
+    }
+    return entries.sort((left, right) => left.path.localeCompare(right.path));
+  }
+
   async read(shard: string): Promise<
     { document: StateLedgerDocument; version: string; path: string } | null
   > {
@@ -1183,7 +1614,12 @@ export class StateLedgerStore {
     shard: string,
     mutate: (current: StateLedgerDocument | null, now: Date) => StateLedgerDocument,
     message = "Update Action Worker state ledger"
-  ): Promise<{ document: StateLedgerDocument; version: string; retries: number }> {
+  ): Promise<{
+    document: StateLedgerDocument;
+    version: string;
+    retries: number;
+    written: boolean;
+  }> {
     const validShard = validateShard(shard);
     const path = this.pathFor(validShard);
     let lastConflict: unknown;
@@ -1199,6 +1635,16 @@ export class StateLedgerStore {
         revision: (existing?.document.revision ?? 0) + 1,
         updated_at: nowIso,
       });
+      if (existing && stateLedgerDocumentsEquivalent(existing.document, next)) {
+        // Nothing meaningful changed: skip encryption and the commit entirely.
+        // A concurrent writer is still detected by the next read/compare.
+        return {
+          document: existing.document,
+          version: existing.version,
+          retries: attempt,
+          written: false,
+        };
+      }
       const content = sealStateLedger(this.key, this.namespace, validShard, next);
       try {
         const written = await this.transport.write(
@@ -1210,7 +1656,12 @@ export class StateLedgerStore {
         if (typeof written.version !== "string" || written.version.length === 0) {
           throw new CliError("State ledger transport did not return a version.", 65);
         }
-        return { document: next, version: written.version, retries: attempt };
+        return {
+          document: next,
+          version: written.version,
+          retries: attempt,
+          written: true,
+        };
       } catch (error) {
         if (isCasConflictError(error) && attempt + 1 < this.maxRetries) {
           lastConflict = error;
@@ -1258,6 +1709,26 @@ export function createGithubContentsTransport(
       throw new CliError("State ledger file path is invalid.", 65);
     }
     return path;
+  };
+  const listTree = async (): Promise<LedgerTransportEntryInfo[]> => {
+    const response = await reader.get(
+      `repos/${options.repository}/git/trees/${encodeURIComponent(branch)}?recursive=1`
+    );
+    if (!isJsonRecord(response) || response.truncated === true || !Array.isArray(response.tree)) {
+      throw new CliError("State ledger GitHub tree response is invalid or truncated.", 65);
+    }
+    if (response.tree.length > 5000) {
+      throw new CliError("State ledger GitHub tree is too large.", 65);
+    }
+    const entries: LedgerTransportEntryInfo[] = [];
+    for (const item of response.tree) {
+      if (!isJsonRecord(item) || item.type !== "blob" || typeof item.path !== "string") continue;
+      if (!Number.isSafeInteger(item.size) || (item.size as number) < 0) {
+        throw new CliError("State ledger GitHub tree entry size is invalid.", 65);
+      }
+      entries.push({ path: item.path, size: item.size as number });
+    }
+    return entries;
   };
   return {
     async read(path) {
@@ -1338,26 +1809,10 @@ export function createGithubContentsTransport(
       return { version };
     },
     async listPaths() {
-      const response = await reader.get(
-        `repos/${options.repository}/git/trees/${encodeURIComponent(branch)}?recursive=1`
-      );
-      if (!isJsonRecord(response) || response.truncated === true || !Array.isArray(response.tree)) {
-        throw new CliError("State ledger GitHub tree response is invalid or truncated.", 65);
-      }
-      if (response.tree.length > 5000) {
-        throw new CliError("State ledger GitHub tree is too large.", 65);
-      }
-      const paths: string[] = [];
-      for (const item of response.tree) {
-        if (
-          isJsonRecord(item) &&
-          item.type === "blob" &&
-          typeof item.path === "string"
-        ) {
-          paths.push(item.path);
-        }
-      }
-      return paths;
+      return (await listTree()).map((entry) => entry.path);
+    },
+    async listEntries() {
+      return listTree();
     },
   };
 }

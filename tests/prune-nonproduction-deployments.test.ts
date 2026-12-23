@@ -40,7 +40,12 @@ test("deployment backlog is automatically retried on a low-frequency schedule wi
     on: { schedule: Array<{ cron: string }> };
     jobs: Record<string, { if?: string }>;
   };
-  assert.deepEqual(workflow.on.schedule, [{ cron: "31 5 * * *" }, { cron: "17 */6 * * *" }]);
+  assert.deepEqual(workflow.on.schedule, [
+    { cron: "31 5 * * *" },
+    { cron: "17 */6 * * *" },
+    // Weekly read-only aw-state capacity and history audit.
+    { cron: "23 4 * * 1" },
+  ]);
   assert.match(
     workflow.jobs.deployments?.if ?? "",
     /github\.event\.schedule == '17 \*\/6 \* \* \*'.*github\.ref_name == github\.event\.repository\.default_branch/
