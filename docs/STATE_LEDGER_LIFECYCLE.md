@@ -134,12 +134,12 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 - 恢复点：`refs/tags/aw-state-recovery-<epoch>` 指向旧 HEAD，保留 7 天后自动删除。
 - 切换：`git push --force-with-lease=refs/heads/aw-state:<旧 HEAD>`，有任何并发写入即拒绝，不丢状态。
 - 切换后验证远端 HEAD 与树对象，失败保留恢复点并告警。
-- 一次性开启：仓库变量 `AW_STATE_HISTORY_COMPACTION=enabled`；未设置时每周只预演。
-  默认不开启是遵守“未证明所有写入者受维护锁保护前不自动重建”的安全边界。
+- 模式：默认自动；仓库变量 `AW_STATE_HISTORY_COMPACTION` 可设 `rehearse`（只预演）或 `off`（关闭），留空即自动。
+- 切换后验证远端 HEAD 与树对象，失败保留恢复点并告警。
 
-当前**不默认启用生产历史重建**：状态账本使用 Contents API CAS，Badge 刷新使用非强推 ref 更新，
-DSH 写入也走同一账本，但三者没有共享的、由写入者主动检查的维护锁。条件切换保证不覆盖并发状态，
-但默认仍只预演。设置上述变量即表示接受该自动化。
+自动整理仍受条件切换保护：状态账本使用 Contents API CAS，Badge 刷新使用非强推 ref 更新，
+DSH 写入也走同一账本。`--force-with-lease` 保证并发写入时拒绝切换，恢复点保证可回退；
+GitHub 是否回收旧对象不作承诺。
 
 人工流程（需要组织授权与维护窗口）仍可用：
 
@@ -176,5 +176,5 @@ DSH 写入也走同一账本，但三者没有共享的、由写入者主动检�
 | 生产 `aw-state` 实际明文构成统计 | BLOCKED | 生产密钥只存在于仓库 Secret，本地无法解密；不输出密钥或私有数据 |
 | 无实质变化提交比例的精确历史值 | BLOCKED | 同上；改动前没有明文可比，只能给出结构性分析 |
 | API 请求与并发冲突的精确计数 | BLOCKED | 历史上没有聚合指标；本次改动只在 `reconcile` 输出中新增 `retries`/`written` |
-| 生产历史重建 | 受控自动化，默认预演 | 条件切换、维护锁与恢复点已实现；默认不开启自动重建，设置仓库变量 `AW_STATE_HISTORY_COMPACTION=enabled` 后每周自动执行 |
+| 生产历史重建 | 默认自动，可降级 | 条件切换、维护锁与恢复点已实现；变量 `AW_STATE_HISTORY_COMPACTION=rehearse` 只预演、`off` 关闭 |
 | `aw-state` 分支保护 | 未修改 | 需要组织管理员权限；本次不改组织设置 |

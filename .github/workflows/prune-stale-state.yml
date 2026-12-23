@@ -194,7 +194,7 @@ jobs:
         run: node scripts/state-history-audit.ts "$GITHUB_WORKSPACE" --json
 
       - name: Rehearse aw-state history compaction
-        if: vars.AW_STATE_HISTORY_COMPACTION != 'enabled'
+        if: vars.AW_STATE_HISTORY_COMPACTION == 'rehearse'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -203,7 +203,7 @@ jobs:
         run: node scripts/state-history-compact.ts
 
       - name: Mint state maintenance token
-        if: vars.AW_STATE_HISTORY_COMPACTION == 'enabled'
+        if: vars.AW_STATE_HISTORY_COMPACTION != 'rehearse' && vars.AW_STATE_HISTORY_COMPACTION != 'off'
         id: maintenance_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -214,8 +214,8 @@ jobs:
           permission-contents: write
           permission-actions: read
 
-      - name: Compact aw-state history when due
-        if: vars.AW_STATE_HISTORY_COMPACTION == 'enabled'
+      - name: Maintain aw-state history when due
+        if: vars.AW_STATE_HISTORY_COMPACTION != 'rehearse' && vars.AW_STATE_HISTORY_COMPACTION != 'off'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.maintenance_app.outputs.token }}
