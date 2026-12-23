@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { privateLinuxSandboxArguments } from "../scripts/run-private-linux-ci.ts";
+import {
+  privateLinuxSandboxArguments,
+  runPrivateLinuxCi,
+} from "../scripts/run-private-linux-ci.ts";
 
 test("private Linux CI gets isolated process namespaces and only scoped mounts", () => {
   const workspace = join(tmpdir(), "aw-private-ci-workspace");
@@ -72,3 +76,76 @@ test("private Linux sandbox rejects a non-private target and a wrapper inside th
     /paths are invalid/
   );
 });
+
+test(
+  "private Linux CI executes under Bubblewrap with isolated runner files",
+  { skip: process.platform !== "linux" },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "aw-private-bwrap-integration-"));
+    const workspace = join(root, "workspace");
+    const runnerTemp = join(root, "runner-temp");
+    const home = join(root, "home");
+    const target = join(workspace, "target");
+    const control = join(workspace, "ci-control");
+    const worker = join(workspace, "aw");
+    const wrapper = join(runnerTemp, "trusted-wrapper.sh");
+    const command = join(control, "phase.sh");
+
+    try {
+      await Promise.all([
+        mkdir(target, { recursive: true }),
+        mkdir(control, { recursive: true }),
+        mkdir(worker, { recursive: true }),
+        mkdir(runnerTemp, { recursive: true }),
+        mkdir(home, { recursive: true }),
+      ]);
+      await Promise.all(
+        [
+          join(workspace, "host-marker"),
+          join(runnerTemp, "host-marker"),
+          join(home, "host-marker"),
+        ].map((path) => writeFile(path, "must stay hidden"))
+      );
+      await writeFile(
+        wrapper,
+        "#!/usr/bin/env bash\nset -Eeuo pipefail\nscript=\"$1\"\nshift\nsource \"$script\" \"$@\"\n",
+        { mode: 0o700 }
+      );
+      await writeFile(
+        command,
+        [
+          "#!/usr/bin/env bash",
+          "set -Eeuo pipefail",
+          `if [[ -e ${JSON.stringify(join(workspace, "host-marker"))} || -e ${JSON.stringify(join(runnerTemp, "host-marker"))} || -e ${JSON.stringify(join(home, "host-marker"))} ]]; then exit 91; fi`,
+          'if [[ -n "${AW_PRIVATE_CI_READ_TOKEN:-}" ]]; then exit 92; fi',
+          "if touch /sandbox/ci-control/should-not-write 2>/dev/null; then exit 93; fi",
+          "printf 'bubblewrap-integration-passed' > /sandbox/target/result.txt",
+        ].join("\n"),
+        { mode: 0o500 }
+      );
+
+      const exitCode = await runPrivateLinuxCi({
+        workspace,
+        runnerTemp,
+        home,
+        wrapper,
+        command,
+        commandArgs: [],
+        environment: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          TARGET_PRIVATE: "true",
+          AW_PRIVATE_CI_READ_TOKEN: "synthetic-token-must-not-enter-sandbox",
+        },
+      });
+
+      assert.equal(exitCode, 0);
+      assert.equal(
+        await readFile(join(target, "result.txt"), "utf8"),
+        "bubblewrap-integration-passed"
+      );
+      await assert.rejects(readFile(join(control, "should-not-write")), { code: "ENOENT" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);

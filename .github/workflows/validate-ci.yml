@@ -487,6 +487,11 @@ jobs:
         if: needs.change-governance.outputs.engine_changed == 'true'
         run: cargo build --manifest-path "$GITHUB_WORKSPACE/rust-engine/Cargo.toml"
 
+      - name: Install Bubblewrap for Linux sandbox integration test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+
       - name: Run TypeScript unit tests
         run: AW_REPOSITORY_POLICY="$(jq -ce '.grants' policies/repository-access.json)" npm test
 

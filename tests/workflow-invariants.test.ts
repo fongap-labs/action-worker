@@ -234,6 +234,19 @@ test("Windows command resolution uses the current control plane with a pinned te
   assert.ok(source.includes("$awRoot"));
 });
 
+test("Linux contract tests install Bubblewrap before running the sandbox integration test", async () => {
+  const config = await workflow("validate-ci.yml");
+  const contract = config.jobs.contracts;
+  const steps = contract?.steps ?? [];
+  const install = steps.findIndex(
+    (step) => step.name === "Install Bubblewrap for Linux sandbox integration test"
+  );
+  const tests = steps.findIndex((step) => step.name === "Run TypeScript unit tests");
+  assert.equal(contract?.["runs-on"], "ubuntu-24.04");
+  assert.ok(install >= 0 && tests > install);
+  assert.match(steps[install]?.run ?? "", /apt-get install -y bubblewrap/);
+});
+
 test("private Windows CI builds and invokes the AppContainer engine", async () => {
   const sandbox = await workflow("central-ci-sandbox.yml");
   const steps = sandbox.jobs.windows?.steps ?? [];
