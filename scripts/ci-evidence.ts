@@ -118,6 +118,8 @@ export type VerifiedCiEvidenceOptions = {
   targetRepository?: string;
   targetSha?: string;
   expectedPrScope?: PrCiScope;
+  /** Explicit governed branch for push/ref evidence; never inferred from the default branch. */
+  expectedBranch?: string;
   /** Set only by a caller that has itself verified the live queue ref and combined commit. */
   expectedMergeGroupScope?: MergeGroupCiScope;
   /**
@@ -491,6 +493,7 @@ export async function hasVerifiedCiEvidence(
   const targetRepository = options.targetRepository ?? "";
   const branch =
     options.expectedPrScope?.targetBranch ??
+    options.expectedBranch ??
     findDefaultBranch(targetRepository) ??
     "";
   if (!branch || !isGovernedBranch(targetRepository, branch)) return false;
@@ -511,7 +514,10 @@ export function isVerifiedCiFailureRun(
     findGateContextsForBranch(
       gateContract,
       targetRepository,
-      findDefaultBranch(targetRepository) ?? ""
+      options.expectedPrScope?.targetBranch ??
+        options.expectedBranch ??
+        findDefaultBranch(targetRepository) ??
+        ""
     )?.ci_evidence ?? "";
   if (
     !isJsonRecord(status) ||
@@ -599,7 +605,10 @@ export async function requireVerifiedCiEvidence(
   const retryDelayMs = options.retryDelayMs ?? 5_000;
   const controlRepository = options.controlRepository ?? defaultControlRepository;
   const branch =
-    options.expectedPrScope?.targetBranch ?? findDefaultBranch(repository) ?? "";
+    options.expectedPrScope?.targetBranch ??
+    options.expectedBranch ??
+    findDefaultBranch(repository) ??
+    "";
   if (!branch || !isGovernedBranch(repository, branch)) {
     throw new CliError(
       `::error::Repository has no governed branch for CI Evidence: ${repository}.`,

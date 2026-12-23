@@ -498,11 +498,18 @@ async function main(): Promise<void> {
       controlRepository,
       betaPolicy,
       betaRepositoryPolicy,
-      approvedTarget
+      approvedTarget,
+      sourceBranch
     );
     writeEvidence = "Beta branch CI evidence: verified";
   } else {
-    const mainWrite = await assertTrustedMainWrite(sourceReader, sourceRepository, sourceSha, true);
+    const mainWrite = await assertTrustedMainWrite(
+      sourceReader,
+      sourceRepository,
+      sourceSha,
+      true,
+      sourceBranch
+    );
     writeEvidence = `Main Write Guard: success via PR #${mainWrite.pr_number}`;
   }
   const ciEvidence = `${gateContextsForBranch(loadGateContract(), sourceRepository, sourceBranch).ci_evidence}: success`;
@@ -563,6 +570,7 @@ async function main(): Promise<void> {
       controlRepository: controlRepositoryOf(),
       targetRepository: sourceRepository,
       targetSha: sourceSha,
+      expectedBranch: sourceBranch,
     }))
   ) {
     throw new CliError(
@@ -774,7 +782,7 @@ async function main(): Promise<void> {
     }
     await assertSourceCurrent(sourceRepository, sourceSha, defaultSha, manifest, controlToken);
     if (targetRepository !== sourceRepository || (!isBeta && targetSha !== sourceSha)) {
-      await assertTrustedMainWrite(sourceReader, targetRepository, targetSha, true);
+      await assertTrustedMainWrite(sourceReader, targetRepository, targetSha, true, targetBranch);
     }
     const releaseSha = targetSha;
     const releaseTagUrl = `https://github.com/${targetRepository}/releases/tag/${tag}`;

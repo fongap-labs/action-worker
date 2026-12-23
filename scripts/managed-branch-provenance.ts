@@ -1,12 +1,12 @@
 import { getJsonArray, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
-import { isDefaultBranch } from "./branch-publication-policy.ts";
+import { isGovernedBranch, supportsChannel } from "./branch-publication-policy.ts";
 import { isReservedMergeSourceRef, stagedTransferSource } from "./resolve-pr-facts.ts";
 import { CliError } from "./runtime-command.ts";
 
 export type ManagedBranch = string;
 
 export function managedBranchLabel(repository: string, branch: ManagedBranch): "Main" {
-  if (isDefaultBranch(repository, branch)) return "Main";
+  if (isGovernedBranch(repository, branch)) return "Main";
   throw new CliError("Invalid managed branch.", 65);
 }
 
@@ -93,7 +93,7 @@ export async function resolveManagedBranchMerge(
 ): Promise<{ pr_number: number; pr_head_sha: string; managed_source?: ManagedBranch }> {
   if (
     !repositoryPattern.test(repository) ||
-    !isDefaultBranch(repository, targetBranch) ||
+    !isGovernedBranch(repository, targetBranch) ||
     !shaPattern.test(writeSha) ||
     getJsonString(commit, "sha") !== writeSha
   ) {
@@ -181,7 +181,7 @@ export async function resolveManagedBranchMerge(
   }
 
   const source = isJsonRecord(pr) ? getJsonString(pr.head, "ref") : "";
-  const managedSource = isDefaultBranch(repository, source)
+  const managedSource = supportsChannel(repository, source, "stable")
     ? source
     : stagedTransferSource(source);
   if (isReservedMergeSourceRef(source) && !managedSource) {

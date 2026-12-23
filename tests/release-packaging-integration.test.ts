@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
+import {
+  applePackagingTargets,
+  retryTransientOperation,
+  runnerExecutesTarget,
+} from "../scripts/native-packaging-integration.ts";
 import { verifyDmgProbe } from "../scripts/packaging-toolchain-preflight.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 
@@ -15,6 +20,7 @@ type ContractRule = {
 };
 
 type IntegrationJob = {
+  "runs-on"?: unknown;
   strategy?: { matrix?: { include?: Array<{ runner?: string; arch?: string }> } };
   steps?: Array<{ name?: string; env?: Record<string, string>; run?: string }>;
 };
@@ -61,11 +67,10 @@ test("native packaging integration covers every declared format and Linux/Window
   assert.equal(declaredFormats.size, 11);
 
   const architectureMatrices = [
-    { platform: "linux", jobId: "linux-native-packages", excluded: [] as string[] },
-    { platform: "windows", jobId: "windows-native-packages", excluded: [] as string[] },
-    { platform: "macos", jobId: "apple-native-packages", excluded: ["universal"] },
+    { platform: "linux", jobId: "linux-native-packages" },
+    { platform: "windows", jobId: "windows-native-packages" },
   ];
-  for (const { platform, jobId, excluded } of architectureMatrices) {
+  for (const { platform, jobId } of architectureMatrices) {
     const expectedArchitectures = new Set(
       rules
         .filter(
@@ -74,7 +79,6 @@ test("native packaging integration covers every declared format and Linux/Window
             ["portable", "installer", "cli"].includes(rule.properties.type.const)
         )
         .flatMap((rule) => rule.properties.arch.enum)
-        .filter((arch) => !excluded.includes(arch))
     );
     const job = jobs[jobId];
     const matrix = job?.strategy?.matrix?.include ?? [];
@@ -92,6 +96,53 @@ test("native packaging integration covers every declared format and Linux/Window
       `${platform} integration must assert the selected runner architecture`
     );
   }
+
+  const appleJob = jobs["apple-native-packages"];
+  assert.equal(appleJob?.["runs-on"], "macos-15-intel");
+  assert.equal(appleJob?.strategy?.matrix, undefined);
+  assert.equal(
+    appleJob?.steps?.find((step) => step.name === "Build and verify real macOS and iOS packages")
+      ?.env?.PACKAGING_INTEGRATION_RUNNER_ARCH,
+    "x64"
+  );
+  assert.doesNotMatch(
+    workflowText,
+    /\bmacos-15(?!-intel)\b/,
+    "Apple packaging must not depend on the scarce arm64 macOS runner pool"
+  );
+
+  const appleTargets = applePackagingTargets();
+  const expectedAppleArchitectures = (
+    type: string,
+    platform: string,
+    format: string
+  ): string[] =>
+    rules
+      .filter(
+        (rule) =>
+          rule.properties.type.const === type &&
+          rule.properties.platform.const === platform &&
+          rule.properties.format.enum.includes(format)
+      )
+      .flatMap((rule) => rule.properties.arch.enum)
+      .sort();
+  assert.deepEqual(
+    appleTargets.portable.map((target) => target.arch).sort(),
+    expectedAppleArchitectures("portable", "macos", "zip")
+  );
+  assert.deepEqual(
+    appleTargets.dmg.map((target) => target.arch).sort(),
+    expectedAppleArchitectures("installer", "macos", "dmg")
+  );
+  assert.deepEqual(
+    appleTargets.cli.map((target) => target.arch).sort(),
+    expectedAppleArchitectures("cli", "macos", "tar.gz")
+  );
+  assert.deepEqual(
+    [appleTargets.ipa.arch],
+    expectedAppleArchitectures("installer", "ios", "ipa")
+  );
+  assert.ok(appleTargets.portable.some((target) => target.arch === "universal"));
 
   const requiredTargets: Array<[string, string, string]> = [
     ["portable", "macos", "zip"],
@@ -112,6 +163,67 @@ test("native packaging integration covers every declared format and Linux/Window
       `The contract must declare ${type}/${platform}/${format}`
     );
   }
+});
+
+test("cross-compiled Apple targets execute only on compatible runner slices", () => {
+  assert.equal(runnerExecutesTarget("macos", "x64", "x64"), true);
+  assert.equal(runnerExecutesTarget("macos", "x64", "universal"), true);
+  assert.equal(runnerExecutesTarget("macos", "x64", "arm64"), false);
+  assert.equal(runnerExecutesTarget("macos", "arm64", "arm64"), true);
+  assert.equal(runnerExecutesTarget("macos", "arm64", "universal"), true);
+  assert.equal(runnerExecutesTarget("macos", "arm64", "x64"), false);
+});
+
+test("transient packaging dependency failures retry with bounded backoff", async () => {
+  const transient = new CliError("Received status code 429: Too Many Requests", 75);
+  const fatal = new CliError("Packaging target combination is invalid.", 65);
+  const waits: number[] = [];
+  let attempts = 0;
+  const result = await retryTransientOperation(
+    async () => {
+      attempts += 1;
+      if (attempts < 3) throw transient;
+      return "ok";
+    },
+    async (milliseconds) => {
+      waits.push(milliseconds);
+    },
+    3,
+    10
+  );
+  assert.equal(result, "ok");
+  assert.equal(attempts, 3);
+  assert.deepEqual(waits, [10, 20]);
+
+  let fatalAttempts = 0;
+  await assert.rejects(
+    retryTransientOperation(
+      async () => {
+        fatalAttempts += 1;
+        throw fatal;
+      },
+      async () => {},
+      3,
+      10
+    ),
+    fatal
+  );
+  assert.equal(fatalAttempts, 1);
+
+  let exhaustedAttempts = 0;
+  await assert.rejects(
+    retryTransientOperation(
+      async () => {
+        exhaustedAttempts += 1;
+        throw transient;
+      },
+      async () => {},
+      3,
+      10
+    ),
+    transient
+  );
+  assert.equal(exhaustedAttempts, 3);
 });
 
 test("only a temporarily unavailable DMG probe is verified a second time", async () => {

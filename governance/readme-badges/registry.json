@@ -89,7 +89,7 @@
           "ref": "custom",
           "badges": [
             { "type": "ci", "workflow": "notify-action-worker.yml" },
-            { "type": "license", "value": "Apache 2.0", "link": "LICENSE" },
+            { "type": "license", "value": "MIT", "link": "LICENSE" },
             { "type": "platform", "value": "Windows", "link": "#快速开始" }
           ]
         }

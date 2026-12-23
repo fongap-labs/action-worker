@@ -131,7 +131,7 @@ test("superseded main commits and stale PRs are not current follow-up targets", 
 
 test("only current CI follow-ups can dispatch scans, audit main or deploy", async () => {
   const next = parse(await readFile(".github/workflows/ci-follow-up.yml", "utf8")) as {
-    jobs: Record<string, { steps: Array<{ name?: string; if?: string }> }>;
+    jobs: Record<string, { steps: Array<{ name?: string; if?: string; env?: Record<string, string> }> }>;
   };
   const steps = next.jobs["follow-up"]!.steps;
   for (const name of [
@@ -142,8 +142,16 @@ test("only current CI follow-ups can dispatch scans, audit main or deploy", asyn
     const step = steps.find((item) => item.name === name);
     assert.ok(step, `Missing ${name} step`);
     assert.match(step.if ?? "", /steps\.verified\.outputs\.current == 'true'/);
-    assert.match(step.if ?? "", /steps\.verified\.outputs\.target_is_default == 'true'/);
   }
+  const deploy = steps.find((item) => item.name === "Dispatch automatic deploy");
+  assert.match(deploy?.if ?? "", /steps\.verified\.outputs\.target_is_default == 'true'/);
+  // Security scan and Main Write Guard attestation cover every governed branch,
+  // not only whichever branch is currently the repository default.
+  const scan = steps.find((item) => item.name === "Dispatch central security scan");
+  const attest = steps.find((item) => item.name === "Attest deploy source main write");
+  assert.doesNotMatch(scan?.if ?? "", /target_is_default/);
+  assert.doesNotMatch(attest?.if ?? "", /target_is_default/);
+  assert.match(attest?.env?.MAIN_WRITE_AUDIT_BRANCH ?? "", /steps\.verified\.outputs\.target_branch/);
 });
 
 test("next follow-up requires its own signed evidence and public same-repo PR", () => {

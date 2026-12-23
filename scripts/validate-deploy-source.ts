@@ -8,7 +8,6 @@ import { assertBetaPushReceipt } from "./beta-push-dispatch.ts";
 import {
   assertDeployEnvironment,
   assertDefaultPublicationBranch,
-  defaultBranch,
   findDefaultBranch,
   isDefaultWorkflowRef,
   isGovernedBranch,
@@ -218,7 +217,7 @@ async function main(): Promise<void> {
   const repository = await reader.get(`repos/${request.source_repository}`);
   const defaultBranchName = getJsonString(repository, "default_branch");
   assertDefaultPublicationBranch(request.source_repository, defaultBranchName);
-  const branch = request.source_branch ?? defaultBranch(request.source_repository);
+  const branch = request.source_branch ?? defaultBranchName;
   const isBeta = request.environment === "beta";
   if (request.environment) {
     assertDeployEnvironment(request.source_repository, branch, request.environment);
@@ -321,18 +320,24 @@ async function main(): Promise<void> {
       reader,
       request.source_repository,
       resolvedSha,
-      defaultControlRepository
+      defaultControlRepository,
+      undefined,
+      branch
     );
     writeEvidence = "Beta branch CI evidence: verified";
   } else {
     // A read-only preview never requests a run, so inspect the current evidence once.
     const wait = process.env.AW_VALIDATION_ONLY === "true" ? {} : centralCiWait;
-    await requireVerifiedCiEvidence(reader, request.source_repository, resolvedSha, wait);
+    await requireVerifiedCiEvidence(reader, request.source_repository, resolvedSha, {
+      ...wait,
+      expectedBranch: branch,
+    });
     const mainWrite = await assertTrustedMainWrite(
       reader,
       request.source_repository,
       resolvedSha,
-      true
+      true,
+      branch
     );
     writeEvidence = `Main Write Guard: success via PR #${mainWrite.pr_number}`;
   }

@@ -3656,14 +3656,12 @@ fn publish_main_write_status(
     authority: &StatusAuthority,
     client: &GithubClient,
     request: &aw_engine::main_write::MainWriteRequest,
-    branch_policy: &Value,
+    _branch_policy: &Value,
     state: &str,
     description: &str,
 ) -> PolicyResult<()> {
     let run_url = std::env::var("MAIN_WRITE_RUN_URL").unwrap_or_default();
-    let stable = default_branch_of(&request.repository)?;
-    let context =
-        aw_engine::provenance::managed_branch_write_context(&stable, &request.repository, branch_policy)?;
+    let context = "Main Write Guard".to_string();
     let attempt = std::env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
     let signed = authority.sign(
         &aw_engine::status::CommitStatus {
@@ -4206,6 +4204,7 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
             control_repository: &control,
             target_repository: &request.source_repository,
             target_sha: &request.source_sha,
+            expected_branch: Some(branch.as_str()),
             workflow_paths: &workflow_paths,
             // Read-only previews do not dispatch CI. Only inspect existing evidence.
             status_attempts: if std::env::var("AW_VALIDATION_ONLY").as_deref() == Ok("true") {
@@ -4684,13 +4683,11 @@ fn validate_pr_payload_command(args: &[String]) -> PolicyResult<()> {
         .unwrap_or("");
     validate_policy_repository_capability(repository, &grants, "pr")?;
     let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
-    let target_branch = match value.get("target_branch").and_then(Value::as_str) {
-        Some(branch) => branch.to_string(),
-        None => parsed_branches
-            .default_branch(repository)
-            .unwrap_or("")
-            .to_string(),
-    };
+    let target_branch = value
+        .get("target_branch")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let target = parsed_branches.get(repository, &target_branch);
     let mut lines = vec![
         format!("repository={repository}"),

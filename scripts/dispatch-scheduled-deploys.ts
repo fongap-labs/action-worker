@@ -9,7 +9,9 @@ import {
 import { dispatchBetaPushDeploys } from "./beta-push-dispatch.ts";
 import {
   assertDefaultPublicationBranch,
+  defaultBranch,
   isDefaultBranch,
+  isGovernedBranch,
   repositoryBranches,
   supportsChannel,
 } from "./branch-publication-policy.ts";
@@ -265,7 +267,7 @@ export async function resolveScheduledDeploys(
       !isJsonRecord(metadata) ||
       metadata.private !== false ||
       metadata.full_name !== repository ||
-      !isDefaultBranch(repository, getJsonString(metadata, "default_branch")) ||
+      !isGovernedBranch(repository, getJsonString(metadata, "default_branch")) ||
       betaBranch === undefined
     ) {
       continue;
@@ -340,6 +342,7 @@ export async function mainCiVerdict(
     controlRepository,
     targetRepository: repository,
     targetSha: sha,
+    expectedBranch: defaultBranch(repository),
     runAttempts: 1,
     retryDelayMs: 0,
   });
@@ -508,7 +511,14 @@ async function main(): Promise<void> {
     let verdict: { passed: boolean; reason: string };
     if (isBetaSource(deploy)) {
       try {
-        await verifyBetaDeploySource(reader, deploy.repository, deploy.head_sha, controlRepository);
+        await verifyBetaDeploySource(
+          reader,
+          deploy.repository,
+          deploy.head_sha,
+          controlRepository,
+          undefined,
+          deploy.source_branch
+        );
         verdict = { passed: true, reason: "Beta branch CI evidence verified" };
       } catch (error) {
         if (!(error instanceof CliError)) throw error;

@@ -176,12 +176,13 @@ export async function assertNoOpenManagedWriteIncidents(
 export async function assertNoOpenMainWriteIncidents(
   reader: Reader,
   repository: string,
-  issueToken?: string
+  issueToken?: string,
+  branch: ManagedBranch = incidentBranch(repository)
 ): Promise<void> {
   await assertNoOpenManagedWriteIncidents(
     reader,
     repository,
-    incidentBranch(repository),
+    branch,
     issueToken
   );
 }

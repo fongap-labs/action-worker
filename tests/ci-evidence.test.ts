@@ -818,6 +818,70 @@ test("signed PR CI scope binds the target branch and every immutable snapshot fi
   );
 });
 
+test("explicit expectedBranch selects branch-specific CI evidence after a default switch", async () => {
+  const delta = "fongap-labs/delta";
+  const mainEvidence = attestFixtureStatuses(
+    {
+      statuses: [
+        {
+          context: "main CI Evidence",
+          state: "success",
+          target_url: evidenceRunUrl,
+          created_at: "2026-10-02T13:11:43Z",
+        },
+      ],
+    },
+    delta,
+    targetSha
+  );
+  assert.equal(
+    await hasVerifiedCiEvidence(runReader([controlRun()]), mainEvidence, {
+      ...noDelay,
+      targetRepository: delta,
+      expectedBranch: "main",
+    }),
+    true
+  );
+  assert.equal(
+    await hasVerifiedCiEvidence(runReader([controlRun()]), mainEvidence, {
+      ...noDelay,
+      targetRepository: delta,
+    }),
+    false,
+    "without an explicit branch, post-switch evidence defaults to custom"
+  );
+  const customEvidence = attestFixtureStatuses(
+    {
+      statuses: [
+        {
+          context: "custom CI Evidence",
+          state: "success",
+          target_url: evidenceRunUrl,
+          created_at: "2026-10-02T13:11:43Z",
+        },
+      ],
+    },
+    delta,
+    targetSha
+  );
+  assert.equal(
+    await hasVerifiedCiEvidence(runReader([controlRun()]), customEvidence, {
+      ...noDelay,
+      targetRepository: delta,
+      expectedBranch: "custom",
+    }),
+    true
+  );
+  assert.equal(
+    await hasVerifiedCiEvidence(runReader([controlRun()]), customEvidence, {
+      ...noDelay,
+      targetRepository: delta,
+      expectedBranch: "main",
+    }),
+    false
+  );
+});
+
 test("live CI scope rejects stale merge parents and unadmitted PR direction", async () => {
   const scope = {
     repository: targetRepository,
@@ -975,10 +1039,11 @@ test("merge group validation binds the branch, PR, base, ref and tree", async ()
   }
 });
 
-test("signed write guard identities are scoped to the stable branch", () => {
+test("signed write guard identities are scoped to governed branches", () => {
   assert.equal(managedBranchWriteContext(controlRepository, stableBranch), "Main Write Guard");
+  assert.equal(managedBranchWriteContext(controlRepository, betaBranch), "Main Write Guard");
   assert.throws(
-    () => managedBranchWriteContext(controlRepository, betaBranch),
+    () => managedBranchWriteContext(controlRepository, "unmanaged-feature"),
     /Invalid managed branch/
   );
   const context = managedBranchWriteContext(controlRepository, stableBranch);

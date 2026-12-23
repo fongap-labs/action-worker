@@ -49,9 +49,14 @@ pub fn resolve_manual_release_build(
         return Err(PolicyError::new("GitHub repository response is invalid.", 65));
     }
     let is_private = source_repository_visibility(&repo)?;
-    let default_branch = repo.get("default_branch").and_then(Value::as_str).unwrap_or("");
-    assert_default_publication_branch(branch_policy, repository, default_branch)?;
+    let live_default_branch = repo.get("default_branch").and_then(Value::as_str).unwrap_or("");
+    assert_default_publication_branch(branch_policy, repository, live_default_branch)?;
     let parsed = parse_branch_policy(branch_policy)?;
+    let source_branch = if source_branch.is_empty() {
+        live_default_branch
+    } else {
+        source_branch
+    };
     let record = parsed
         .get(repository, source_branch)
         .ok_or_else(|| PolicyError::new("Invalid release source branch.", 64))?;
@@ -143,13 +148,10 @@ pub fn resolve_ingress(
         });
     }
     if event_name == "workflow_dispatch" {
-        let parsed = parse_branch_policy(branch_policy)?;
         let repository = std::env::var("RELEASE_SOURCE_REPOSITORY").unwrap_or_default();
-        let branch = std::env::var("RELEASE_SOURCE_BRANCH")
-            .ok()
-            .filter(|value| !value.is_empty())
-            .or_else(|| parsed.default_branch(&repository).map(str::to_string))
-            .unwrap_or_default();
+        // An omitted source branch means the live repository default branch,
+        // resolved from GitHub metadata inside resolve_manual_release_build.
+        let branch = std::env::var("RELEASE_SOURCE_BRANCH").unwrap_or_default();
         return resolve_manual_release_build(
             &repository,
             &std::env::var("RELEASE_REQUESTED_VERSION").unwrap_or_default(),

@@ -128,6 +128,36 @@ test("artifact names are scoped by line and channel", () => {
   assert.throws(() => releaseArtifactName(preview, "stable", "example", policy));
 });
 
+test("switching the declared default branch keeps frozen release identities and namespaces", () => {
+  const switched = structuredClone(policy);
+  switched.repositories[repository]!.default_branch = "preview";
+  switched.repositories[repository]!.governed_branches.preview!.channels = ["stable", "beta"];
+  // The frozen release identities must stay valid and unchanged after the switch.
+  const trunk = governedBranch(repository, "trunk", switched)!;
+  const preview = governedBranch(repository, "preview", switched)!;
+  assert.equal(trunk.releaseId, "example");
+  assert.equal(preview.releaseId, "example-preview");
+  assert.equal(releaseArtifactName(trunk, "stable", "example", switched), "example");
+  assert.equal(releaseArtifactName(preview, "stable", "example", switched), "preview-stable-example");
+  assert.doesNotThrow(() =>
+    assertReleaseTag(
+      repository,
+      "preview",
+      "example",
+      "1.2.3",
+      false,
+      "example-preview-v1.2.3",
+      switched
+    )
+  );
+  // A default switch back and forth does not rewrite either line's namespace.
+  switched.repositories[repository]!.default_branch = "trunk";
+  assert.equal(
+    releaseArtifactName(governedBranch(repository, "preview", switched)!, "stable", "example", switched),
+    "preview-stable-example"
+  );
+});
+
 test("deploy environments follow channel capability", () => {
   assert.doesNotThrow(() => assertDeployEnvironment(repository, "trunk", "production", policy));
   assert.doesNotThrow(() => assertDeployEnvironment(repository, "trunk", "beta", policy));
@@ -145,6 +175,9 @@ test("ordinary targets must be governed by their own repository", async () => {
     /Ordinary PR target branch is invalid/
   );
   const snapshot = async (path: string) => {
+    if (path === `repos/${repository}`) {
+      return { full_name: repository, private: false, default_branch: "trunk" };
+    }
     assert.equal(path, `repos/${repository}/branches/trunk`);
     return { name: "trunk", commit: { sha: "a".repeat(40), commit: { tree: { sha: "b".repeat(40) } } } };
   };
@@ -197,7 +230,7 @@ test("invalid records fail closed", () => {
     value.repositories[repository]!.governed_branches.preview!.line_id = "trunk";
   });
   invalid((value) => {
-    value.repositories[repository]!.governed_branches.preview!.release_id = "example";
+    value.repositories[repository]!.governed_branches.preview!.release_id = "example-trunk";
   });
   invalid((value) => {
     value.repositories[repository]!.governed_branches.preview!.channels = [];

@@ -21,7 +21,7 @@ pub fn managed_branch_label(
     repository: &str,
     branch_policy: &Value,
 ) -> PolicyResult<&'static str> {
-    if parse_branch_policy(branch_policy)?.is_default(repository, branch) {
+    if parse_branch_policy(branch_policy)?.is_governed(repository, branch) {
         Ok("Main")
     } else {
         Err(PolicyError::new("Invalid managed branch.", 65))
@@ -177,7 +177,7 @@ pub fn resolve_managed_branch_merge(
 ) -> PolicyResult<MergeAttribution> {
     let parsed = parse_branch_policy(branch_policy)?;
     if !crate::is_repository_name(repository)
-        || !parsed.is_default(repository, target_branch)
+        || !parsed.is_governed(repository, target_branch)
         || !crate::is_full_sha(write_sha)
         || commit.get("sha").and_then(Value::as_str) != Some(write_sha)
     {
@@ -327,9 +327,16 @@ mod tests {
             "Main"
         );
         assert!(managed_branch_label("dev", REPOSITORY, &policy).is_err());
-        assert!(managed_branch_label("next", REPOSITORY, &policy).is_err());
+        assert_eq!(
+            managed_branch_label("next", REPOSITORY, &policy).unwrap(),
+            "Main"
+        );
         assert_eq!(
             managed_branch_write_context("main", REPOSITORY, &policy).unwrap(),
+            "Main Write Guard"
+        );
+        assert_eq!(
+            managed_branch_write_context("next", REPOSITORY, &policy).unwrap(),
             "Main Write Guard"
         );
         assert_eq!(

@@ -81,15 +81,19 @@ pub fn validate_release_provenance(
         .get("source_repository")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let default_branch = parsed.default_branch(source_repository).unwrap_or("");
     let request_branch = request_object
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or(default_branch);
+        .unwrap_or("");
+    if request_branch.is_empty() || parsed.get(source_repository, request_branch).is_none() {
+        return Err(invalid());
+    }
+    // Historical provenance records may omit source_branch; they belong to the
+    // exact branch named by the request, never to a default-branch guess.
     let provenance_branch = provenance_object
         .get("source_branch")
         .and_then(Value::as_str)
-        .unwrap_or(default_branch);
+        .unwrap_or(request_branch);
     if provenance_branch != request_branch
         || provenance_object.get("schema_version").and_then(Value::as_str) != Some("1")
         || ["source_repository", "source_sha", "artifact_repository", "artifact_run_id"]
@@ -190,7 +194,8 @@ pub fn validate_release(
     let namespace_invalid = match channel {
         Some(channel) => {
             let expected_prefix = format!("{}-{channel}-", record.line_id);
-            let prefix_required = channel != "stable" || !record.is_default();
+            let prefix_required =
+                channel != "stable" || !parsed.uses_plain_stable_namespace(record);
             !record.supports(channel)
                 || (prefix_required && !artifact_name.starts_with(&expected_prefix))
                 || reserved(channel)

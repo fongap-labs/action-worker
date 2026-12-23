@@ -151,6 +151,7 @@ export async function verifiedRepairPostMergeDigest(
       controlRepository,
       targetRepository: repository,
       targetSha: mainSha,
+      expectedBranch: branch,
       runAttempts: 1,
       retryDelayMs: 0,
     });

@@ -1,5 +1,5 @@
 import {
-  findDefaultBranch,
+  isGovernedBranch,
   repositoryBranches,
   supportsChannel,
 } from "./branch-publication-policy.ts";
@@ -60,7 +60,7 @@ export async function verifyCurrentBetaSource(
     !isJsonRecord(source) ||
     (source.private !== false && !(isPrivateAllowed && source.private === true)) ||
     source.full_name !== repository ||
-    source.default_branch !== (findDefaultBranch(repository) ?? "")
+    !isGovernedBranch(repository, getJsonString(source, "default_branch"))
   ) {
     throw new CliError(
       isPrivateAllowed

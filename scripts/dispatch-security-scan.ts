@@ -14,7 +14,8 @@ export function isSupersededSecurityScan(error: unknown): boolean {
 }
 
 async function main(): Promise<void> {
-  const [repository = "", sourceSha = "", prNumberRaw = "0"] = process.argv.slice(2);
+  const [repository = "", sourceSha = "", prNumberRaw = "0", targetBranch = ""] =
+    process.argv.slice(2);
   const prNumber = Number(prNumberRaw);
   const policy = parseJson(
     readRepositoryPolicyText() ?? "",
@@ -41,6 +42,7 @@ async function main(): Promise<void> {
     repository,
     source_sha: sourceSha,
     pr_number: prNumber,
+    ...(targetBranch ? { target_branch: targetBranch } : {}),
   };
   const reader = new GithubReader(
     process.env.GITHUB_API_URL ?? "https://api.github.com",

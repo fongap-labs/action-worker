@@ -39,7 +39,7 @@
     },
     "fongap-labs/delta": {
       "release_key": "delta",
-      "default_branch": "main",
+      "default_branch": "custom",
       "governed_branches": {
         "main": {
           "line_id": "main",
