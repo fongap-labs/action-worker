@@ -26,6 +26,7 @@
     "python:ruff": { "class": "engineering", "version": null },
     "npm:react": { "class": "framework", "version": null },
     "npm:vite": { "class": "engineering", "version": "8.2.2" },
+    "npm:@vitejs/plugin-react": { "class": "engineering", "version": "6.3.1" },
     "npm:zod": { "class": "framework", "version": null },
     "npm:wrangler": { "class": "engineering", "version": "4.158.0" },
     "npm:electron": { "class": "framework", "version": null }
@@ -45,6 +46,14 @@
       "dependency": "npm:vite",
       "declaration": "^6.4.3",
       "reason": "Delta Custom apps/web keeps its Vite 6 and Vite 6 React plugin profile while migration compatibility is validated; review this exception before expiry.",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "custom",
+      "dependency": "npm:@vitejs/plugin-react",
+      "declaration": "^4.7.0",
+      "reason": "Delta Custom uses the Vite 6 compatible React plugin 4 profile while migration compatibility is validated; review this exception before expiry.",
       "expires_on": "2027-06-30"
     },
     {
