@@ -1,3 +1,11 @@
-# CODEOWNERS intentionally contains no active ownership patterns.
-# Pull requests are merged by central signed CI gates with no requested reviewer or code-owner approval.
-# Keep this file as an explicit record; do not restore automatic review assignments.
+# Organization-wide policy and trusted workflow changes require administrator review.
+/policies/ @fongap @fongxen
+/.github/ @fongap @fongxen
+
+# Central toolchain and repository-scope decision logic.
+/scripts/resolve-runtime-versions.mjs @fongap @fongxen
+/scripts/dependency-version-policy.ts @fongap @fongxen
+/scripts/propose-dependency-update.ts @fongap @fongxen
+/scripts/apply-repository-settings.ts @fongap @fongxen
+/scripts/organization-repository-discovery.ts @fongap @fongxen
+/rust-engine/src/governance.rs @fongap @fongxen
