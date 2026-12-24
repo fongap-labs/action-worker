@@ -31,19 +31,19 @@ test('central config satisfies badge governance rules', () => {
 
 test('palette is exactly the mandated set', () => {
   assert.equal(config.palette.style, 'flat-square');
-  assert.equal(config.palette.labelColor, '19283E');
+  assert.equal(config.palette.labelColor, '15171B');
   assert.equal(config.palette.text, 'FFFFFF');
   assert.deepEqual(config.palette.static, {
-    license: '376D9C',
-    platform: '286F78',
-    release: '70608F',
-    runtime: '89684D',
-    other: '54677D',
+    license: '005A9C',
+    platform: '2458CC',
+    release: '286F78',
+    runtime: '6554C0',
+    other: '3D647F',
   });
   assert.deepEqual(config.palette.dynamic, {
-    success: '367A48',
-    failure: 'B84242',
-    waiting: '8C682B',
+    success: '16803C',
+    failure: 'DC2626',
+    waiting: 'B45309',
     unknown: '64748B',
   });
 });

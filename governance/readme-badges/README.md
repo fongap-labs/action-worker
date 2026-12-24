@@ -16,17 +16,17 @@
 
 | 用途 | 唯一色值 |
 |---|---|
-| 左侧标签背景 | `#19283E` |
+| 左侧标签背景 | `#15171B` |
 | 文字 | `#FFFFFF` |
-| CI 成功 | `#367A48` |
-| CI 失败 | `#B84242` |
-| CI 等待、运行中 | `#8C682B` |
+| CI 成功 | `#16803C` |
+| CI 失败 | `#DC2626` |
+| CI 等待、运行中 | `#B45309` |
 | CI 未知、未运行 | `#64748B` |
-| License | `#376D9C` |
-| Platform | `#286F78` |
-| Release / Version | `#70608F` |
-| Language / Runtime | `#89684D` |
-| 其他静态徽标 | `#54677D` |
+| License | `#005A9C` |
+| Platform | `#2458CC` |
+| Release / Version | `#286F78` |
+| Language / Runtime | `#6554C0` |
+| 其他静态徽标 | `#3D647F` |
 
 禁止自行调整、扩展或使用 Shields.io 默认配色。全部色值对白字对比度 ≥ 4.5:1（见测试）。统一 `flat-square` 风格，无图标、圆角、渐变、阴影，徽标文字为英文，每个目标分支不超过 3 个徽标。
 
@@ -53,8 +53,8 @@ https://img.shields.io/endpoint?url=<aw-state 上的状态 JSON>
   "schemaVersion": 1,
   "label": "CI",
   "message": "passing",
-  "color": "367A48",
-  "labelColor": "19283E",
+  "color": "16803C",
+  "labelColor": "15171B",
   "style": "flat-square"
 }
 ```
@@ -63,9 +63,9 @@ https://img.shields.io/endpoint?url=<aw-state 上的状态 JSON>
 
 | 真实状态 | 语义 | 色值 |
 |---|---|---|
-| `completed` + `success` | 成功 | `#367A48` |
-| `completed` + 其他结论（failure/timed_out/cancelled 等） | 失败 | `#B84242` |
-| `in_progress` / `queued` / `waiting` / `pending` / `requested` | 等待、运行中 | `#8C682B` |
+| `completed` + `success` | 成功 | `#16803C` |
+| `completed` + 其他结论（failure/timed_out/cancelled 等） | 失败 | `#DC2626` |
+| `in_progress` / `queued` / `waiting` / `pending` / `requested` | 等待、运行中 | `#B45309` |
 | 无运行记录、未知状态 | 未知、未运行 | `#64748B` |
 
 - 每个 target 只读取自己分支的运行记录，`delta` 的 `main` 与 `custom` 互不污染。
