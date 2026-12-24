@@ -98,6 +98,11 @@ async function treePaths(targetRoot: string, sha: string): Promise<string[]> {
   return output.split("\n").filter(Boolean);
 }
 
+export async function isPublicBootstrapBase(targetRoot: string, base: string): Promise<boolean> {
+  if (!/^[a-f0-9]{40}$/.test(base)) return false;
+  return (await treePaths(targetRoot, base)).every(isSafeBootstrapTreePath);
+}
+
 export async function verifyPublicDocsBootstrap(
   targetRoot: string,
   base: string,

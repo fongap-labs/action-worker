@@ -9,6 +9,7 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { verifyBridgeBootstrap } from "./verify-bridge-bootstrap.ts";
 import {
   executionManifestPath,
+  isPublicBootstrapBase,
   verifyPublicDocsBootstrap,
   verifyPublicExecutionManifestBootstrap,
 } from "./verify-public-docs-bootstrap.ts";
@@ -149,6 +150,7 @@ export async function executeManifestLinuxCi(
   shard = "all"
 ): Promise<void> {
   const manifestPath = join(controlRoot, ".github/execution-manifest.json");
+  const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   let manifest: unknown;
   try {
     manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown;
@@ -168,12 +170,7 @@ export async function executeManifestLinuxCi(
               65
             );
           }
-          await verifyBridgeBootstrap(
-            targetRoot,
-            base,
-            head,
-            resolve(dirname(fileURLToPath(import.meta.url)), "..")
-          );
+          await verifyBridgeBootstrap(targetRoot, base, head, workerRoot);
           console.log("Trusted Delta notification bridge bootstrap verified.");
         } else {
           verifyDeltaDocsBootstrap(targetRoot, controlRoot, base, head, shard);
@@ -191,7 +188,6 @@ export async function executeManifestLinuxCi(
           if (shard !== "all") {
             throw new CliError("An empty-repository bootstrap cannot declare Linux shards.", 65);
           }
-          const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
           if (changedPaths.length === 1 && changedPaths[0] === executionManifestPath) {
             await verifyPublicExecutionManifestBootstrap(targetRoot, base, head, workerRoot);
             console.log("Trusted execution-manifest-only bootstrap verified.");
@@ -204,12 +200,7 @@ export async function executeManifestLinuxCi(
         if (shard !== "all") {
           throw new CliError("The bridge bootstrap cannot declare Linux shards.", 65);
         }
-        await verifyBridgeBootstrap(
-          targetRoot,
-          base,
-          head,
-          resolve(dirname(fileURLToPath(import.meta.url)), "..")
-        );
+        await verifyBridgeBootstrap(targetRoot, base, head, workerRoot);
         console.log("Trusted notification bridge bootstrap verified.");
         return;
       }
@@ -220,14 +211,28 @@ export async function executeManifestLinuxCi(
     }
     throw new CliError("Trusted Linux CI manifest is missing or invalid.", 65);
   }
-  const selected = chooseLinuxManifestCommand(manifest, targetRoot, shard);
-  if (selected.kind === "bootstrap") {
-    await verifyBridgeBootstrap(
+  // A candidate-control checkout already carries the PR manifest, so the missing-manifest
+  // bootstrap branch is unreachable. Accept only the verified empty-repository manifest bootstrap.
+  if (process.env.TARGET_PRIVATE === "false" && shard === "all") {
+    const changedPaths = gitChangedPaths(
       targetRoot,
       base,
       head,
-      resolve(dirname(fileURLToPath(import.meta.url)), "..")
+      "Trusted Linux CI manifest changed paths are unavailable."
     );
+    if (
+      changedPaths.length === 1 &&
+      changedPaths[0] === executionManifestPath &&
+      (await isPublicBootstrapBase(targetRoot, base))
+    ) {
+      await verifyPublicExecutionManifestBootstrap(targetRoot, base, head, workerRoot);
+      console.log("Trusted execution-manifest-only bootstrap verified.");
+      return;
+    }
+  }
+  const selected = chooseLinuxManifestCommand(manifest, targetRoot, shard);
+  if (selected.kind === "bootstrap") {
+    await verifyBridgeBootstrap(targetRoot, base, head, workerRoot);
     console.log("Trusted notification bridge bootstrap verified.");
     return;
   }
