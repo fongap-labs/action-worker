@@ -1,7 +1,13 @@
 import { filesAt, git } from "./languages.ts";
 export type Ref = { name: string; sha: string };
 export type Decision = [
-  "DEFAULT" | "TASK" | "STATE" | "ARCHIVED" | "PRODUCT" | "UNKNOWN",
+  | "DEFAULT"
+  | "TASK"
+  | "STATE"
+  | "ARCHIVED"
+  | "MIRROR"
+  | "PRODUCT"
+  | "UNKNOWN",
   string,
 ];
 export type Pull = {
@@ -14,7 +20,7 @@ export type Pull = {
   base: { ref: string };
 };
 
-export const rulesVersion = "products-v2";
+export const rulesVersion = "products-v3";
 export function preliminary(name: string, base: string): Decision | null {
   if (name === base) return ["DEFAULT", "GitHub default_branch"];
   if (
@@ -31,6 +37,8 @@ export function preliminary(name: string, base: string): Decision | null {
     return ["TASK", "task prefix"];
   if (/^(legacy|archive[d]?|frozen|history)(\/|$)/i.test(name))
     return ["ARCHIVED", "historical prefix"];
+  if (/^engine\//i.test(name))
+    return ["MIRROR", "upstream mirror ref"];
   return null;
 }
 function project(dir: string, sha: string) {
