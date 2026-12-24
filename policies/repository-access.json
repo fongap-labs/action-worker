@@ -20,7 +20,8 @@
     "fongap-labs/app-source": [
       "pr",
       "task",
-      "release-source"
+      "release-source",
+      "release-target"
     ],
     "fongap-labs/delta": [
       "pr",
