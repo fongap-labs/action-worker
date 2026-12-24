@@ -171,12 +171,15 @@ test("a closed exact proposal is not recreated, and unverifiable history blocks 
 test("engineering proposal resolves only catalogued dev dependencies", () => {
   const packageJson = JSON.stringify({
     engines: { node: ">=22" },
-    devDependencies: { typescript: "6.0.3", vite: "7.0.0" },
+    devDependencies: { typescript: "6.0.3", vite: "7.0.0", react: "18.0.0" },
   });
   const packageLock = JSON.stringify({
     lockfileVersion: 3,
     packages: {
-      "": { engines: { node: ">=22" }, devDependencies: { typescript: "6.0.3", vite: "7.0.0" } },
+      "": {
+        engines: { node: ">=22" },
+        devDependencies: { typescript: "6.0.3", vite: "7.0.0", react: "18.0.0" },
+      },
       "node_modules/typescript": { version: "6.0.3", integrity: "sha512-example" },
     },
   });
@@ -205,7 +208,8 @@ test("engineering proposal resolves only catalogued dev dependencies", () => {
     manifestResult.devDependencies.typescript,
     policy.catalog.get("npm:typescript")?.version
   );
-  assert.equal(manifestResult.devDependencies.vite, "7.0.0");
+  assert.equal(manifestResult.devDependencies.vite, policy.catalog.get("npm:vite")?.version);
+  assert.equal(manifestResult.devDependencies.react, "18.0.0");
   const privateResult = buildEngineeringProposal(policy, repo, stableBranch, snapshot, date, false);
   assert.equal(privateResult.lockPath, null);
   const privateManifest = JSON.parse(

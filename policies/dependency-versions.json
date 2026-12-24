@@ -25,9 +25,9 @@
     "npm:eslint": { "class": "engineering", "version": null },
     "python:ruff": { "class": "engineering", "version": null },
     "npm:react": { "class": "framework", "version": null },
-    "npm:vite": { "class": "framework", "version": null },
+    "npm:vite": { "class": "engineering", "version": "8.2.2" },
     "npm:zod": { "class": "framework", "version": null },
-    "npm:wrangler": { "class": "framework", "version": null },
+    "npm:wrangler": { "class": "engineering", "version": "4.158.0" },
     "npm:electron": { "class": "framework", "version": null }
   },
   "exceptions": [
@@ -37,6 +37,22 @@
       "dependency": "npm:typescript",
       "declaration": "^6.0.3",
       "reason": "Delta #112/#115 validated native TypeScript 7.0.2 via @typescript/native; TypeScript 6 remains necessary for Typert, repository semantic tools and bundler peers. Review when the supported programmatic API is available; do not auto-extend.",
+      "expires_on": "2026-12-31"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "custom",
+      "dependency": "npm:vite",
+      "declaration": "^6.4.3",
+      "reason": "Delta Custom apps/web keeps its Vite 6 and Vite 6 React plugin profile while migration compatibility is validated; review this exception before expiry.",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "branch": "custom",
+      "dependency": "npm:typescript",
+      "declaration": "^6.0.3",
+      "reason": "Delta Custom retains TypeScript 6 for Typert, repository semantic tools and bundler peers; native TypeScript 7 remains available via @typescript/native. Review when supported API compatibility is established; do not auto-extend.",
       "expires_on": "2026-12-31"
     }
   ]
