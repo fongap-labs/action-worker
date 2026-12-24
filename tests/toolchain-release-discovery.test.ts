@@ -10,11 +10,13 @@ import {
   type FetchLike,
 } from "../scripts/toolchain-release-discovery.ts";
 import {
+  listToolchainDiscoveryCandidateFacts,
   recordToolchainDiscoveryDedupe,
 } from "../scripts/toolchain-release-state.ts";
 import {
   createEmptyLedger,
   lookupDedupe,
+  recordDedupe,
   stateLedgerContentFingerprint,
 } from "../scripts/state-ledger.ts";
 import {
@@ -222,7 +224,7 @@ test("source failures keep stable fingerprints and preserve existing versions", 
   assert.ok(first.failures.every((failure) => /^[a-f0-9]{64}$/.test(failure.fingerprint)));
 });
 
-test("candidate and failure identities are persisted once in the existing ledger", () => {
+test("candidate facts, failure identities, and advisories persist once in the existing ledger", () => {
   const now = "2026-12-24T00:00:00.000Z";
   const report = {
     schema_version: 1 as const,
@@ -269,7 +271,20 @@ test("candidate and failure identities are persisted once in the existing ledger
   const candidateKey = `toolchain:candidate:tool:node:${"b".repeat(64)}`;
   const failureKey = `toolchain:failure:tool:pnpm:${"c".repeat(64)}`;
   const advisoryKey = `toolchain:advisory:tool:pnpm:GHSA-2345-6789-CFGH:${policyHash}`;
-  assert.equal(lookupDedupe(recorded, candidateKey, Date.parse(now))?.task_id, "b".repeat(64));
+  assert.equal(
+    lookupDedupe(recorded, candidateKey, Date.parse(now))?.task_id,
+    `tool:node|24.23.0|24.24.0|${policyHash}`,
+  );
+  assert.deepEqual(listToolchainDiscoveryCandidateFacts(recorded, now), [
+    {
+      tool: "tool:node",
+      current_version: "24.23.0",
+      candidate_version: "24.24.0",
+      policy_sha256: policyHash,
+      candidate_id: "b".repeat(64),
+      expires_at: "2027-06-22T00:00:00.000Z",
+    },
+  ]);
   assert.equal(lookupDedupe(recorded, failureKey, Date.parse(now))?.task_id, "c".repeat(64));
   assert.equal(lookupDedupe(recorded, advisoryKey, Date.parse(now))?.task_id, "tool:pnpm:GHSA-2345-6789-CFGH");
 
@@ -279,4 +294,33 @@ test("candidate and failure identities are persisted once in the existing ledger
     "2026-12-25T00:00:00.000Z",
   );
   assert.equal(stateLedgerContentFingerprint(repeated), stateLedgerContentFingerprint(recorded));
+});
+
+test("durable candidate fact reads fail closed on an incomplete candidate record", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const initial = createEmptyLedger("toolchain-discovery", now);
+  const invalid = recordToolchainDiscoveryDedupe(
+    initial,
+    {
+      schema_version: 1,
+      policy_sha256: policyHash,
+      discovered_on: today,
+      status: "partial",
+      observations: [],
+      failures: [],
+      security_checks: [],
+    },
+    now,
+  );
+  const legacy = recordDedupe(
+    invalid,
+    `toolchain:candidate:tool:node:${"b".repeat(64)}`,
+    "b".repeat(64),
+    "2027-06-22T00:00:00.000Z",
+    Date.parse(now),
+  );
+  assert.throws(
+    () => listToolchainDiscoveryCandidateFacts(legacy, now),
+    /Durable toolchain candidate facts are invalid/,
+  );
 });

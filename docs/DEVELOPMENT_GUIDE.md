@@ -102,8 +102,8 @@ Wrangler、TypeScript、Biome 和 Actionlint 仅报告上游版本供后续策�
 按精确中央版本检查 pnpm、Wrangler、Actionlint、TypeScript、Biome、Playwright MCP 和 Node 类型定义；Node 发行索引中的 `security`
 标记用于识别同主线较新的安全发行。Python 和 Rust 的版本化安全公告源尚未配置，报告会标为
 `uncovered`，整体结果保持 partial。Node 发行索引只给出安全发行信号，不提供 CVE 详情。Actionlint 当前来自中央锁定的
-fork，报告会将其来源标为 `central_fork`。发现任务不改目录、不生成 PR，也不激活版本；候选身份及
-来源失败指纹写入现有加密 `aw-state` 去重记录，分别保留 180 天和 30 天，重复运行不延长期限或产生
+fork，报告会将其来源标为 `central_fork`。发现任务不改目录、不生成 PR，也不激活版本；候选工具、当前版、
+候选版、策略摘要及身份，连同来源失败指纹写入现有加密 `aw-state` 去重记录，分别保留 180 天和 30 天，重复运行不延长期限或产生
 无意义提交；安全公告身份也写入同一去重记录。此切片只检查中央配置并生成候选，不计算受影响的
 下游仓库/分支或触发项目构建；组织影响范围与逐仓验证仍由后续 P6/P7 切片完成。
 
