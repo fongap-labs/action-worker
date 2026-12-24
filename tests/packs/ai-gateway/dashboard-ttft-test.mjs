@@ -93,7 +93,14 @@ test('TTFT and success evidence are persisted and rendered when token detail sam
   const result = await queryAllModelsTtftPercentiles(env, undefined, now);
   assert.equal(result.available, true);
   assert.deepEqual(result.ttft.get('code-max'), {
-    available: true, p50: 1000, p95: 1000, sampleCount: 20, p50Insufficient: false, p95Insufficient: false,
+    available: true,
+    p50: 1000,
+    p95: 1000,
+    p99: null,
+    sampleCount: 20,
+    p50Insufficient: false,
+    p95Insufficient: false,
+    p99Insufficient: true,
   });
   assert.ok((await queryRecentModelEvidence(env, undefined, now)).has('code-max'));
   const html = renderModels({ models: [{ id: 'Code-Max', status: 'available' }] }, result.ttft).html;
