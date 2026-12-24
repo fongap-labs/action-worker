@@ -34,6 +34,28 @@ fn is_sha(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn control_run_matches_head(
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    run_head_sha: &str,
+    control_head_sha: &str,
+) -> PolicyResult<bool> {
+    if !is_sha(run_head_sha) || !is_sha(control_head_sha) {
+        return Ok(false);
+    }
+    if run_head_sha == control_head_sha {
+        return Ok(true);
+    }
+    let path = format!(
+        "repos/{control_repository}/compare/{run_head_sha}...{control_head_sha}"
+    );
+    match reader.get(&path) {
+        Ok(comparison) => Ok(matches!(text(&comparison, "status"), "ahead" | "identical")),
+        Err(error) if error.is_missing() => Ok(false),
+        Err(error) => Err(PolicyError::new(error.message, 65)),
+    }
+}
+
 fn pending_intake_status(
     response: &Value,
     control_repository: &str,
@@ -105,9 +127,14 @@ pub fn is_trusted_intake_ci_handoff(
             != Some(control_repository)
         || text(&run, "path") != ".github/workflows/intake.yml"
         || text(&run, "head_branch") != control_default
-        || text(&run, "head_sha") != control_head_sha
         || text(&run, "status") != "completed"
         || text(&run, "conclusion") != "success"
+        || !control_run_matches_head(
+            reader,
+            control_repository,
+            text(&run, "head_sha"),
+            control_head_sha,
+        )?
     {
         return Ok(false);
     }
@@ -154,6 +181,7 @@ pub fn wait_for_signed_intake_completion(
         .default_branch(control_repository)
         .unwrap_or_default()
         .to_string();
+    let mut head_matches = None;
     for check in 0..max_checks {
         let run = read(
             reader,
@@ -167,8 +195,23 @@ pub fn wait_for_signed_intake_completion(
                 != Some(control_repository)
             || text(&run, "path") != ".github/workflows/intake.yml"
             || text(&run, "head_branch") != control_default
-            || text(&run, "head_sha") != control_head_sha
         {
+            return Ok(false);
+        }
+        let matches = match head_matches {
+            Some(value) => value,
+            None => {
+                let value = control_run_matches_head(
+                    reader,
+                    control_repository,
+                    text(&run, "head_sha"),
+                    control_head_sha,
+                )?;
+                head_matches = Some(value);
+                value
+            }
+        };
+        if !matches {
             return Ok(false);
         }
         let status = text(&run, "status");
@@ -833,6 +876,166 @@ mod tests {
             &status, &unfinished, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
         ).unwrap());
+    }
+
+    struct IntakeHandoffReader {
+        old_sha: String,
+        current_sha: String,
+        comparison: &'static str,
+    }
+
+    impl GithubRead for IntakeHandoffReader {
+        fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+            let run_path = "repos/fongap-labs/action-worker/actions/runs/1234";
+            if path == run_path {
+                return Ok(serde_json::json!({
+                    "id": 1234,
+                    "run_attempt": 1,
+                    "repository": {"full_name": "fongap-labs/action-worker"},
+                    "path": ".github/workflows/intake.yml",
+                    "event": "repository_dispatch",
+                    "head_branch": "main",
+                    "head_sha": self.old_sha,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "run_started_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z"
+                }));
+            }
+            if path == format!("{run_path}/jobs?per_page=100") {
+                return Ok(serde_json::json!({
+                    "jobs": [{"name": "Main CI", "conclusion": "success"}]
+                }));
+            }
+            if path
+                == format!(
+                    "repos/fongap-labs/action-worker/compare/{}...{}",
+                    self.old_sha, self.current_sha
+                )
+            {
+                return Ok(serde_json::json!({"status": self.comparison}));
+            }
+            Err(crate::github::GithubError {
+                status: Some(404),
+                message: format!("HTTP 404 {path}"),
+            })
+        }
+    }
+
+    #[test]
+    fn trusted_intake_handoff_from_older_control_revision_resumes_queued_ci() {
+        let authority = fixture_authority();
+        let policy = fixture_policy();
+        let contract = fixture_contract();
+        let current_sha = "b".repeat(40);
+        let status = serde_json::json!({"statuses": [fixture_signed(
+            &authority,
+            "pending",
+            "Central CI queued by central intake",
+            "2026-01-01T00:00:00Z"
+        )]});
+        let reader = IntakeHandoffReader {
+            old_sha: "c".repeat(40),
+            current_sha: current_sha.clone(),
+            comparison: "ahead",
+        };
+        assert!(is_trusted_intake_ci_handoff(
+            &status,
+            &reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/delta",
+            &"a".repeat(40),
+            &current_sha,
+            &policy,
+            &authority
+        )
+        .unwrap());
+        assert!(wait_for_signed_intake_completion(
+            &status,
+            &reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/delta",
+            &"a".repeat(40),
+            &current_sha,
+            &policy,
+            &authority,
+            &mut |_| {},
+            2
+        )
+        .unwrap());
+        assert!(should_run_ref_ci(
+            &status,
+            &reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/delta",
+            "main",
+            &"a".repeat(40),
+            &current_sha,
+            parse_timestamp("2026-01-01T00:00:10Z").unwrap(),
+            true,
+            &contract,
+            &policy,
+            &authority
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn diverged_intake_control_revision_stays_suppressed_by_pending_lease() {
+        let authority = fixture_authority();
+        let policy = fixture_policy();
+        let contract = fixture_contract();
+        let current_sha = "b".repeat(40);
+        let status = serde_json::json!({"statuses": [fixture_signed(
+            &authority,
+            "pending",
+            "Central CI queued by central intake",
+            "2026-01-01T00:00:00Z"
+        )]});
+        let reader = IntakeHandoffReader {
+            old_sha: "c".repeat(40),
+            current_sha: current_sha.clone(),
+            comparison: "diverged",
+        };
+        assert!(!is_trusted_intake_ci_handoff(
+            &status,
+            &reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/delta",
+            &"a".repeat(40),
+            &current_sha,
+            &policy,
+            &authority
+        )
+        .unwrap());
+        assert!(!wait_for_signed_intake_completion(
+            &status,
+            &reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/delta",
+            &"a".repeat(40),
+            &current_sha,
+            &policy,
+            &authority,
+            &mut |_| {},
+            2
+        )
+        .unwrap());
+        assert!(!should_run_ref_ci(
+            &status,
+            &reader,
+            "fongap-labs/action-worker",
+            "fongap-labs/delta",
+            "main",
+            &"a".repeat(40),
+            &current_sha,
+            parse_timestamp("2026-01-01T00:00:10Z").unwrap(),
+            true,
+            &contract,
+            &policy,
+            &authority
+        )
+        .unwrap());
     }
 
     #[test]
