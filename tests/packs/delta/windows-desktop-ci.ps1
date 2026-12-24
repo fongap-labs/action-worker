@@ -28,6 +28,7 @@ function Resolve-ReleasePrivacyMember {
   } | Sort-Object -Property Relative -CaseSensitive)
   $objectIndex = $parts[0] - 1
   if ($objectIndex -ge $objects.Count) { throw 'Release privacy object locator is unavailable.' }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
   $archive = [System.IO.Compression.ZipFile]::OpenRead($objects[$objectIndex].Path)
   try {
     $entryIndex = $parts[1] - 1
