@@ -217,7 +217,7 @@ export async function dispatchAgentTask(
   payload: Record<string, unknown>,
   token: string
 ): Promise<void> {
-  if (!token) throw new CliError("Scoped fongap-bot dispatch credential missing.", 77);
+  if (!token) throw new CliError("Scoped fongap-ops dispatch credential missing.", 77);
   const response = await fetch(`https://api.github.com/repos/${CONTROLLER}/dispatches`, {
     method: "POST",
     headers: {
@@ -233,7 +233,7 @@ export async function dispatchAgentTask(
   if (response.status !== 204) {
     // Never log the GitHub error body: it may contain request material.
     throw new CliError(
-      `Central fongap-bot task dispatch was not acknowledged (HTTP ${response.status}).`,
+      `Central fongap-ops task dispatch was not acknowledged (HTTP ${response.status}).`,
       75
     );
   }

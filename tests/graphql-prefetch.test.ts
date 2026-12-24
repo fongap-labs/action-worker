@@ -145,7 +145,7 @@ test("prefetch maps trusted automation incidents and live merge-queue refs", asy
             number: 9,
             title: "Main write incident: abcdef123456",
             authorAssociation: "CONTRIBUTOR",
-            author: { __typename: "Bot", login: "fongap-bot" },
+            author: { __typename: "Bot", login: "fongap-ops" },
             comments: {
               totalCount: 1,
               nodes: [{ body: "/resolve", authorAssociation: "MEMBER" }],
@@ -170,7 +170,7 @@ test("prefetch maps trusted automation incidents and live merge-queue refs", asy
   )) as Array<Record<string, unknown>>;
   assert.equal(issues[0]?.number, 9);
   assert.ok(issues[0]);
-  assert.equal((issues[0].user as Record<string, unknown>).login, "fongap-bot[bot]");
+  assert.equal((issues[0].user as Record<string, unknown>).login, "fongap-ops[bot]");
   const comments = (await prefetched.reader.get(
     "repos/fongap-labs/mcp-hub/issues/9/comments?per_page=100"
   )) as Array<Record<string, unknown>>;

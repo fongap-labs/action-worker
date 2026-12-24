@@ -108,34 +108,36 @@ test("official Action Worker bot incidents remain blocking even without member a
   );
 });
 
-test("current fongap-bot incidents remain blocking and are not recreated", async () => {
-  const botIncident = {
-    ...incident,
-    number: 482,
-    title: incidentTitle(repository, sha),
-    author_association: "NONE",
-    user: { login: "fongap-bot[bot]", type: "Bot" },
-  };
-  const reader = {
-    async get(path: string): Promise<unknown> {
-      return path.includes("/comments?") ? [] : [botIncident];
-    },
-  };
-  assert.equal(await shouldCreateIncident(reader, repository, sha), false);
-  await assert.rejects(
-    assertNoOpenMainWriteIncidents(reader, repository),
-    /Unresolved main write incident\(s\).*#482/
-  );
-  const untrusted = await findIncidents(
-    {
-      async get(): Promise<unknown> {
-        return [{ ...botIncident, user: { login: "fongap-bot[bot]", type: "User" } }];
+test("current managed bot incidents remain blocking and are not recreated", async () => {
+  for (const login of ["fongap-ops[bot]", "fongap-bot[bot]"]) {
+    const botIncident = {
+      ...incident,
+      number: 482,
+      title: incidentTitle(repository, sha),
+      author_association: "NONE",
+      user: { login, type: "Bot" },
+    };
+    const reader = {
+      async get(path: string): Promise<unknown> {
+        return path.includes("/comments?") ? [] : [botIncident];
       },
-    },
-    repository,
-    "open"
-  );
-  assert.deepEqual(untrusted, []);
+    };
+    assert.equal(await shouldCreateIncident(reader, repository, sha), false);
+    await assert.rejects(
+      assertNoOpenMainWriteIncidents(reader, repository),
+      /Unresolved main write incident\(s\).*#482/
+    );
+    const untrusted = await findIncidents(
+      {
+        async get(): Promise<unknown> {
+          return [{ ...botIncident, user: { login, type: "User" } }];
+        },
+      },
+      repository,
+      "open"
+    );
+    assert.deepEqual(untrusted, []);
+  }
 });
 
 test("a user pretending to be the Action Worker bot cannot create a trusted incident", async () => {

@@ -85,7 +85,7 @@ function managedAppPull(
 ) {
   return {
     author_association: "CONTRIBUTOR",
-    user: { login: options.login ?? "fongap-bot[bot]", type: options.type ?? "Bot" },
+    user: { login: options.login ?? "fongap-ops[bot]", type: options.type ?? "Bot" },
     head: {
       sha: headSha,
       repo: { full_name: options.headRepository ?? "fongap-labs/external-vault" },
@@ -96,7 +96,7 @@ function managedAppPull(
   };
 }
 
-test("the official same-repository fongap-bot app passes deterministic CI without review", () => {
+test("the official same-repository fongap-ops app passes deterministic CI without review", () => {
   assert.deepEqual(evaluatePrTrust(managedAppPull(), [], headSha), {
     trusted: true,
     basis: "managed-app",
@@ -117,6 +117,7 @@ test("the official same-repository fongap-bot app passes deterministic CI withou
 
 test("foreign bots, user impersonators and App forks remain untrusted", () => {
   for (const pr of [
+    managedAppPull({ login: "fongap-bot[bot]" }),
     managedAppPull({ login: "other-bot[bot]" }),
     managedAppPull({ type: "User" }),
     managedAppPull({ headRepository: "someone/external-vault" }),

@@ -11,7 +11,11 @@ use crate::policy::{PolicyError, PolicyResult};
 use crate::provenance::managed_branch_label;
 
 const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
-const TRUSTED_AUTOMATION_LOGINS: [&str; 2] = ["fongap-action-worker[bot]", "fongap-bot[bot]"];
+const TRUSTED_AUTOMATION_LOGINS: [&str; 3] = [
+    "fongap-action-worker[bot]",
+    "fongap-ops[bot]",
+    "fongap-bot[bot]",
+];
 const RESOLVE_COMMENT: &str = "/resolve";
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -269,6 +273,10 @@ mod tests {
         let prefix = "main write incident:";
         assert!(is_incident(
             &json!({"title": "Main write incident: a", "author_association": "MEMBER"}),
+            prefix
+        ));
+        assert!(is_incident(
+            &json!({"title": "Main write incident: a", "author_association": "NONE", "user": {"login": "fongap-ops[bot]", "type": "Bot"}}),
             prefix
         ));
         assert!(is_incident(

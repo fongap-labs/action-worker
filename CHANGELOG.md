@@ -3,6 +3,7 @@
 
 ## [Unreleased]
 
+- 修复: 受管 GitHub App 改名为 `fongap-ops[bot]` 后，同步中央 PR 信任、主干写入事故识别、npm 发布触发身份与任务入口文案，恢复该 App 创建的同仓库 PR 与事件的正常治理。
 - 维护: `aw-state` 状态存储优化：加密前语义去重（无实质变化不再提交）、任务终态摘要与生命周期清理、旧 head 自动 Superseded、分片容量预警与只读历史审计/整理预演；不新增外部存储或付费资源，不降低加密与权限控制。详见 `docs/STATE_LEDGER_LIFECYCLE.md`。
 - 维护: `aw-state` 历史整理自动化（默认自动）：达到容量控制线且无活动写入者时，用维护锁、7 天恢复点和 `--force-with-lease` 条件切换重建等价历史；仓库变量 `AW_STATE_HISTORY_COMPACTION` 可设 `rehearse` 只预演或 `off` 关闭，失败只告警不破坏原状态。
 

@@ -419,7 +419,7 @@ test("automatic npm workflow is separate and blocks the formal tag until verifie
   assert.equal(publish?.env?.AW_NPM_DISPATCH_TOKEN, "${{ steps.npm_dispatch_app.outputs.token }}");
   assert.equal(npm.on?.workflow_dispatch, undefined);
   assert.deepEqual(npm.on?.repository_dispatch?.types, ["run-npm-release"]);
-  assert.match(npmSource, /fongap-bot\[bot\]/);
+  assert.match(npmSource, /fongap-ops\[bot\]/);
   assert.match(source, /await dispatchAndWaitForNpm\(/);
   assert.ok(
     source.indexOf("await dispatchAndWaitForNpm(") < source.indexOf("isPublishAttempted = true;")

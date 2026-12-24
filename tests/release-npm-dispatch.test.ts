@@ -42,7 +42,7 @@ test("npm workflow has no manual trigger and validates an unpublished draft", as
   const implementation = await readFile("scripts/release-npm-dispatch.ts", "utf8");
   assert.doesNotMatch(workflow, /workflow_dispatch:/);
   assert.match(workflow, /types: \[run-npm-release\]/);
-  assert.match(workflow, /github\.event\.sender\.login == 'fongap-bot\[bot\]'/);
+  assert.match(workflow, /github\.event\.sender\.login == 'fongap-ops\[bot\]'/);
   assert.match(implementation, /release\.draft !== true/);
   assert.match(implementation, /release\.prerelease !== false/);
   assert.match(implementation, /Downloaded npm package checksum/);

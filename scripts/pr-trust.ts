@@ -13,7 +13,7 @@ export const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
 
 // Dependabot is a GitHub App, so no account can register this login.
 const DEPENDENCY_BOT_LOGIN = "dependabot[bot]";
-const MANAGED_APP_LOGIN = "fongap-bot[bot]";
+const MANAGED_APP_LOGIN = "fongap-ops[bot]";
 
 export type PrTrustDecision = {
   trusted: boolean;
@@ -45,7 +45,7 @@ function isPublicDependencyBotPull(pull: Record<string, unknown>): boolean {
   );
 }
 
-// fongap-bot is the named, organization-owned GitHub App identity. A same-repository
+// fongap-ops is the named, organization-owned GitHub App identity. A same-repository
 // PR authored by that exact Bot account already used a privileged App write path.
 // This is not an endorsement of other bots or any fork: no independent reviewer
 // is required before deterministic CI for our own App-authored code.

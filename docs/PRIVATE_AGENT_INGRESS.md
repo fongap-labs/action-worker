@@ -2,9 +2,9 @@
 
 ## 目的
 
-任何已授权的 Agent（Claude Code、Codex、OpenCode、H2O 或其他工具）都可以通过 **GitHub 原生 workflow_dispatch** 请求执行已有的受管任务。实际运行与 GitHub 写操作由 Action Worker 和 fongap-bot 负责。
+任何已授权的 Agent（Claude Code、Codex、OpenCode、H2O 或其他工具）都可以通过 **GitHub 原生 workflow_dispatch** 请求执行已有的受管任务。实际运行与 GitHub 写操作由 Action Worker 和 fongap-ops 负责。
 
-**共享的 `fongap-labs/mcp-hub` 不提供这个入口，不保存执行令牌，也不在普通 GitHub MCP 工具列表中暴露 fongap-bot 的调用能力。** 其他 MCP 用户即使能访问共享 Hub，也不能借助 Hub 的 `github_create_issue` 触发这个工作流。
+**共享的 `fongap-labs/mcp-hub` 不提供这个入口，不保存执行令牌，也不在普通 GitHub MCP 工具列表中暴露 fongap-ops 的调用能力。** 其他 MCP 用户即使能访问共享 Hub，也不能借助 Hub 的 `github_create_issue` 触发这个工作流。
 
 ## 调用方法
 
