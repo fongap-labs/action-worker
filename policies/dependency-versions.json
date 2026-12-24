@@ -16,6 +16,7 @@
     "tool:git": { "class": "toolchain", "version": null },
     "npm:typescript": { "class": "engineering", "version": "7.0.2" },
     "npm:@biomejs/biome": { "class": "engineering", "version": "2.6.9" },
+    "npm:@tauri-apps/cli": { "class": "engineering", "version": "2.12.6" },
     "npm:ajv": { "class": "engineering", "version": "8.17.1" },
     "npm:ajv-formats": { "class": "engineering", "version": "3.0.1" },
     "npm:@playwright/mcp": { "class": "engineering", "version": "0.0.86" },
