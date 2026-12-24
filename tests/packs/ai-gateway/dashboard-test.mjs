@@ -899,8 +899,8 @@ try {
       'status cards use shrinkable grid tracks and cannot force the page wider',
     );
     assert.ok(
-      THEME_CSS.includes('--brand:#0f5d53') && THEME_CSS.includes('--heat-4:#0f5d53'),
-      'dashboard restores the original low-saturation teal palette',
+      THEME_CSS.includes('--brand:#19283E') && THEME_CSS.includes('--heat-4:#19283E'),
+      'dashboard uses the navy brand palette',
     );
     assert.ok(!THEME_CSS.includes('.composition-layout{'), 'composition no longer reserves an empty title column');
     assert.match(
