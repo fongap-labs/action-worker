@@ -73,6 +73,7 @@ type GraphqlRepository = {
     name?: string;
     target?: {
       oid?: string;
+      parents?: { nodes?: Array<{ oid?: string } | null> | null } | null;
       statusCheckRollup?: {
         contexts?: { nodes?: GraphqlStatusContext[] };
       };
@@ -120,6 +121,11 @@ function snapshotsQuery(names: readonly string[]): string {
         target {
           oid
           ... on Commit {
+            parents(first: 1) {
+              nodes {
+                oid
+              }
+            }
             statusCheckRollup {
               contexts(first: 100) {
                 nodes {
@@ -207,6 +213,10 @@ export async function prefetchRepositorySnapshots(
       ) {
         return;
       }
+      const parentNodes = Array.isArray(target?.parents?.nodes) ? target.parents.nodes : [];
+      const parentSha = parentNodes
+        .map((parent) => (parent && typeof parent.oid === "string" ? parent.oid : ""))
+        .find((sha) => shaPattern.test(sha));
       const nodes = Array.isArray(target?.statusCheckRollup?.contexts?.nodes)
         ? target.statusCheckRollup.contexts.nodes
         : [];
@@ -231,7 +241,12 @@ export async function prefetchRepositorySnapshots(
         private: value.isPrivate,
         default_branch: defaultBranch,
       });
-      overrides.set(`repos/${repository}/commits?per_page=1`, [{ sha: headSha }]);
+      overrides.set(`repos/${repository}/commits?per_page=1`, [
+        {
+          sha: headSha,
+          parents: parentSha ? [{ sha: parentSha }] : [],
+        },
+      ]);
       overrides.set(`repos/${repository}/commits/${headSha}/status`, {
         state: combinedState(statuses),
         statuses,
