@@ -36,6 +36,7 @@ test("prefetched snapshots serve repository metadata, head and signed status pat
         name: "main",
         target: {
           oid: head,
+          parents: { nodes: [{ oid: base }] },
           statusCheckRollup: { contexts: { nodes: [status] } },
         },
       },
@@ -45,6 +46,10 @@ test("prefetched snapshots serve repository metadata, head and signed status pat
   const snapshot = prefetched.snapshots.get("fongap-labs/mcp-hub") as RepositorySnapshot;
   assert.equal(snapshot.headSha, head);
   assert.equal(snapshot.statuses.length, 1);
+  assert.deepEqual(
+    await prefetched.reader.get("repos/fongap-labs/mcp-hub/commits?per_page=1"),
+    [{ sha: head, parents: [{ sha: base }] }]
+  );
   const repo = (await prefetched.reader.get("repos/fongap-labs/mcp-hub")) as Record<string, unknown>;
   assert.equal(repo.default_branch, "main");
   assert.equal(repo.private, false);
@@ -231,4 +236,56 @@ test("truncated pull request status contexts fall back to REST reads", async () 
     await prefetched.reader.get(`repos/fongap-labs/mcp-hub/commits/${head}/status`),
     "rest-status"
   );
+});
+
+test("repository snapshot query fetches the default head parent for commit-list overrides", async () => {
+  let query = "";
+  const reader = {
+    get: async () => {
+      throw new Error("REST fallback should not run");
+    },
+    graphql: async <T>(request: string): Promise<T> => {
+      query = request;
+      return {
+        r0: {
+          nameWithOwner: "fongap-labs/mcp-hub",
+          isPrivate: false,
+          defaultBranchRef: {
+            name: "main",
+            target: {
+              oid: head,
+              parents: { nodes: [{ oid: base }] },
+              statusCheckRollup: { contexts: { nodes: [] } },
+            },
+          },
+        },
+      } as T;
+    },
+  } as unknown as GithubReader;
+  const prefetched = await prefetchRepositorySnapshots(reader, ["fongap-labs/mcp-hub"]);
+  assert.match(query, /parents\(first: 1\)/);
+  assert.deepEqual(await prefetched.reader.get("repos/fongap-labs/mcp-hub/commits?per_page=1"), [
+    { sha: head, parents: [{ sha: base }] },
+  ]);
+});
+
+test("repository snapshot leaves root commits without a synthetic parent", async () => {
+  const reader = graphqlReader({
+    r0: {
+      nameWithOwner: "fongap-labs/mcp-hub",
+      isPrivate: false,
+      defaultBranchRef: {
+        name: "main",
+        target: {
+          oid: head,
+          parents: { nodes: [] },
+          statusCheckRollup: { contexts: { nodes: [] } },
+        },
+      },
+    },
+  });
+  const prefetched = await prefetchRepositorySnapshots(reader, ["fongap-labs/mcp-hub"]);
+  assert.deepEqual(await prefetched.reader.get("repos/fongap-labs/mcp-hub/commits?per_page=1"), [
+    { sha: head, parents: [] },
+  ]);
 });
