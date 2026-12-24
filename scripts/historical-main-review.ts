@@ -215,6 +215,7 @@ export async function reconcileHistoricalMainGuards(
     seen.add(item.merge_sha);
     const currentStatus = await reader.get(`repos/${repository}/commits/${item.merge_sha}/status`);
     const guard = latestCiStatus(currentStatus, "Main Write Guard");
+    if (!guard) continue;
     if (
       getJsonString(guard, "state") === "success" &&
       hasValidStatusAttestation(guard, {

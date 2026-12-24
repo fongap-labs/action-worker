@@ -82,7 +82,9 @@ function makeReader(
     failedGovernance?: boolean;
     isCancelledGovernance?: boolean;
     incidentResolved?: boolean;
+    invalidGuardSignature?: boolean;
     invalidMergeStep?: boolean;
+    missingGuard?: boolean;
     priorSuccess?: boolean;
     wrongHead?: boolean;
   } = {}
@@ -91,22 +93,25 @@ function makeReader(
     failedGovernance = true,
     isCancelledGovernance = false,
     incidentResolved = true,
+    invalidGuardSignature = false,
     invalidMergeStep = false,
+    missingGuard = false,
     priorSuccess = false,
     wrongHead = false,
   } = options;
   return {
     async get(path: string): Promise<unknown> {
       if (path === `repos/${repository}/commits/${originalSha}/status`) {
+        if (missingGuard) return { statuses: [] };
+        const guard = status(
+          originalSha,
+          "Main Write Guard",
+          reviewUrl,
+          priorSuccess ? "success" : "failure"
+        );
+        if (invalidGuardSignature) guard.description = "unsigned failure";
         return {
-          statuses: [
-            status(
-              originalSha,
-              "Main Write Guard",
-              reviewUrl,
-              priorSuccess ? "success" : "failure"
-            ),
-          ],
+          statuses: [guard],
         };
       }
       if (path === `repos/${repository}/compare/${originalSha}...${currentMain}`) {
@@ -216,6 +221,7 @@ test("successful historical governance run is also eligible after trusted resolu
 test("no historic rewrite without a trusted resolution or exactly verified failed step", async () => {
   for (const options of [
     { incidentResolved: false },
+    { invalidGuardSignature: true },
     { invalidMergeStep: true },
     { isCancelledGovernance: true },
     { wrongHead: true },
@@ -306,6 +312,12 @@ test("historical queue evidence requires the exact parent and signed title diges
 
 test("a previously signed success is never posted twice", async () => {
   const { runReview, written } = await reviewOne({ priorSuccess: true });
+  assert.deepEqual(await runReview(), []);
+  assert.deepEqual(written, []);
+});
+
+test("a historical case without a Main Write Guard status is skipped", async () => {
+  const { runReview, written } = await reviewOne({ missingGuard: true });
   assert.deepEqual(await runReview(), []);
   assert.deepEqual(written, []);
 });
