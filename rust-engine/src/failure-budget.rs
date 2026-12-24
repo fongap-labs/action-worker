@@ -266,7 +266,7 @@ pub fn has_stale_ci_evidence_failure(
             },
             None,
         )
-        || parse_ci_failure_marker(&StatusAuthority::original_status_description(&latest)).is_some()
+        || parse_ci_failure_marker(&StatusAuthority::original_status_description(&latest)).is_none()
         || !is_sha(current_control_head_sha)
     {
         return Ok(false);
@@ -297,7 +297,7 @@ pub fn has_stale_ci_evidence_failure(
         .default_branch(control_repository)
         .unwrap_or("")
         .to_string();
-    Ok(failed_run.get("id").and_then(Value::as_f64) == Some(run_id as f64)
+    let verified_failure = failed_run.get("id").and_then(Value::as_f64) == Some(run_id as f64)
         && failed_run.get("run_attempt").and_then(Value::as_f64) == Some(attempt as f64)
         && text(&failed_run, "head_sha") == text(&run, "head_sha")
         && failed_run
@@ -311,7 +311,18 @@ pub fn has_stale_ci_evidence_failure(
         && text(&failed_run, "status") == "completed"
         && text(&failed_run, "conclusion") == "failure"
         && is_sha(text(&run, "head_sha"))
-        && text(&run, "head_sha") != current_control_head_sha)
+        && text(&run, "head_sha") != current_control_head_sha;
+    if !verified_failure {
+        return Ok(false);
+    }
+    let comparison = read(
+        reader,
+        &format!(
+            "repos/{control_repository}/compare/{}...{current_control_head_sha}",
+            text(&run, "head_sha")
+        ),
+    )?;
+    Ok(text(&comparison, "status") == "ahead")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -538,6 +549,192 @@ mod tests {
         .unwrap());
     }
 
+    fn signed_failure_status(authority: &StatusAuthority, description: &str) -> Value {
+        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/42";
+        let description = authority
+            .sign(
+                &CommitStatus {
+                    repository: TARGET.to_string(),
+                    sha: SHA.to_string(),
+                    state: "failure".to_string(),
+                    context: "CI Evidence".to_string(),
+                    description: description.to_string(),
+                    target_url: target_url.to_string(),
+                },
+                "1",
+            )
+            .unwrap();
+        json!({
+            "context": "CI Evidence",
+            "state": "failure",
+            "description": description,
+            "target_url": target_url,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "created_at": "2026-01-01T00:00:00Z"
+        })
+    }
+
+    fn failed_control_run(control_head_sha: &str) -> Value {
+        json!({
+            "id": 42,
+            "run_attempt": 1,
+            "head_sha": control_head_sha,
+            "repository": {"full_name": CONTROL},
+            "head_branch": "main",
+            "path": ".github/workflows/central-ci-dispatch.yml",
+            "event": "repository_dispatch",
+            "status": "completed",
+            "conclusion": "failure"
+        })
+    }
+
+    fn control_comparison(
+        old_control_sha: &str,
+        current_control_sha: &str,
+        status: &str,
+    ) -> (String, Value) {
+        (
+            format!("repos/{CONTROL}/compare/{old_control_sha}...{current_control_sha}"),
+            json!({"status": status}),
+        )
+    }
+
+    #[test]
+    fn signed_failures_from_an_older_control_revision_are_revalidated_even_with_retry_markers() {
+        let authority = authority();
+        let policy = branch_policy();
+        let current_control_sha = "e".repeat(40);
+        let old_control_sha = "d".repeat(40);
+        let run_path = format!("repos/{CONTROL}/actions/runs/42");
+        let reader = FakeReader(std::collections::BTreeMap::from([
+            (run_path, failed_control_run(&old_control_sha)),
+            control_comparison(&old_control_sha, &current_control_sha, "ahead"),
+        ]));
+
+        for marker in [
+            format!("R0:{}", "a".repeat(62)),
+            format!("N:{}", "b".repeat(62)),
+        ] {
+            let response = json!({"statuses": [signed_failure_status(&authority, &marker)]});
+            assert!(
+                has_stale_ci_evidence_failure(
+                    &response,
+                    &reader,
+                    CONTROL,
+                    TARGET,
+                    SHA,
+                    &current_control_sha,
+                    "CI Evidence",
+                    &policy,
+                    &authority
+                )
+                .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn signed_failure_from_the_current_control_revision_is_not_stale() {
+        let authority = authority();
+        let policy = branch_policy();
+        let current_control_sha = "e".repeat(40);
+        let run_path = format!("repos/{CONTROL}/actions/runs/42");
+        let reader = FakeReader(std::collections::BTreeMap::from([(
+            run_path,
+            failed_control_run(&current_control_sha),
+        )]));
+        let response = json!({
+            "statuses": [signed_failure_status(&authority, &format!("N:{}", "b".repeat(62)))]
+        });
+
+        assert!(
+            !has_stale_ci_evidence_failure(
+                &response,
+                &reader,
+                CONTROL,
+                TARGET,
+                SHA,
+                &current_control_sha,
+                "CI Evidence",
+                &policy,
+                &authority
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn stale_failure_revalidation_requires_a_signed_marker_and_matching_control_run() {
+        let authority = authority();
+        let policy = branch_policy();
+        let current_control_sha = "e".repeat(40);
+        let old_control_sha = "d".repeat(40);
+        let run_path = format!("repos/{CONTROL}/actions/runs/42");
+        let response = json!({
+            "statuses": [signed_failure_status(&authority, &format!("N:{}", "b".repeat(62)))]
+        });
+
+        let reader = FakeReader(std::collections::BTreeMap::from([(
+            run_path.clone(),
+            failed_control_run(&old_control_sha),
+        )]));
+        let mut unsigned = response.clone();
+        unsigned["statuses"][0]["description"] = json!(format!("N:{}", "b".repeat(62)));
+        assert!(
+            !has_stale_ci_evidence_failure(
+                &unsigned,
+                &reader,
+                CONTROL,
+                TARGET,
+                SHA,
+                &current_control_sha,
+                "CI Evidence",
+                &policy,
+                &authority
+            )
+            .unwrap()
+        );
+
+        let unmarked = json!({
+            "statuses": [signed_failure_status(&authority, "Central CI failed")]
+        });
+        assert!(
+            !has_stale_ci_evidence_failure(
+                &unmarked,
+                &reader,
+                CONTROL,
+                TARGET,
+                SHA,
+                &current_control_sha,
+                "CI Evidence",
+                &policy,
+                &authority
+            )
+            .unwrap()
+        );
+
+        let mut wrong_workflow = failed_control_run(&old_control_sha);
+        wrong_workflow["path"] = json!(".github/workflows/other.yml");
+        let wrong_workflow_reader = FakeReader(std::collections::BTreeMap::from([(
+            run_path,
+            wrong_workflow,
+        )]));
+        assert!(
+            !has_stale_ci_evidence_failure(
+                &response,
+                &wrong_workflow_reader,
+                CONTROL,
+                TARGET,
+                SHA,
+                &current_control_sha,
+                "CI Evidence",
+                &policy,
+                &authority
+            )
+            .unwrap()
+        );
+    }
+
     #[test]
     fn an_active_control_run_or_short_lease_holds_the_reservation() {
         let authority = authority();
@@ -594,5 +791,38 @@ mod tests {
             &authority
         )
         .unwrap());
+    }
+
+    #[test]
+    fn stale_failure_revalidation_requires_the_failed_control_commit_to_be_an_ancestor() {
+        let authority = authority();
+        let policy = branch_policy();
+        let current_control_sha = "e".repeat(40);
+        let old_control_sha = "d".repeat(40);
+        let run_path = format!("repos/{CONTROL}/actions/runs/42");
+        let response = json!({
+            "statuses": [signed_failure_status(&authority, &format!("N:{}", "b".repeat(62)))]
+        });
+
+        for relation in ["behind", "diverged"] {
+            let reader = FakeReader(std::collections::BTreeMap::from([
+                (run_path.clone(), failed_control_run(&old_control_sha)),
+                control_comparison(&old_control_sha, &current_control_sha, relation),
+            ]));
+            assert!(
+                !has_stale_ci_evidence_failure(
+                    &response,
+                    &reader,
+                    CONTROL,
+                    TARGET,
+                    SHA,
+                    &current_control_sha,
+                    "CI Evidence",
+                    &policy,
+                    &authority
+                )
+                .unwrap()
+            );
+        }
     }
 }
