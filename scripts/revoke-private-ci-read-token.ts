@@ -32,7 +32,10 @@ export async function revokePrivateCiReadToken(
   apiUrl = "https://api.github.com",
   request: typeof fetch = fetch
 ): Promise<void> {
-  if (!/^ghs_[A-Za-z0-9_]{20,}$/.test(token)) {
+  // Treat the token as opaque: GitHub can change its installation-token format.
+  // Reject only values unsafe for an Authorization header; the revoke endpoint
+  // must still confirm that this is a valid installation token.
+  if (!/^[\x21-\x7e]{20,4096}$/.test(token)) {
     throw new CliError("Private CI read token is unavailable or malformed.", 77);
   }
   const endpoint = `${apiUrl.replace(/\/+$/, "")}/installation/token`;

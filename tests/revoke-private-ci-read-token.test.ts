@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { revokePrivateCiReadToken } from "../scripts/revoke-private-ci-read-token.ts";
 
-const token = `ghs_${"a".repeat(32)}`;
+const token = `ghs_${"a".repeat(28)}-._~+/`;
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "aw-private-ci-token-"));
@@ -56,12 +56,12 @@ test("removes the output file but blocks target CI when revocation fails", async
   }
 });
 
-test("rejects malformed tokens before making a request", async () => {
+test("rejects unsafe token values before making a request", async () => {
   const state = await fixture();
   try {
     let requested = false;
     await assert.rejects(
-      revokePrivateCiReadToken("not-a-token", state.root, undefined, async () => {
+      revokePrivateCiReadToken("bad token\ninjected", state.root, undefined, async () => {
         requested = true;
         return new Response(null, { status: 204 });
       }),
