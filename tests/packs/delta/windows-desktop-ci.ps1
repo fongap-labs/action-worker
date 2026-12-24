@@ -270,6 +270,11 @@ try {
         ((Get-Item -LiteralPath $portableOutput -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
       throw 'DELTA_PORTABLE_PRODUCT_ROOT'
     }
+    # Acceptance creates user-data directories inside this extracted tree, so the
+    # pristine archive must be checked for an empty Data directory before it runs.
+    if (@(Get-ChildItem -LiteralPath (Join-Path $portableOutput 'Data') -Force).Count -ne 0) {
+      throw 'DELTA_PORTABLE_DATA_NOT_EMPTY'
+    }
     $env:RELEASE_EXTRACTED_DIR = $portableOutput
   }
   $stage = 'release-acceptance'
@@ -311,9 +316,6 @@ try {
   )
   if ($usesCentralAssembly) {
     $requiredPaths += $launcherName
-    if (@(Get-ChildItem -LiteralPath (Join-Path $portableOutput 'Data') -Force).Count -ne 0) {
-      throw 'DELTA_PORTABLE_DATA_NOT_EMPTY'
-    }
   } else {
     $requiredPaths += @('Data/UserData', 'Data/Session', 'Data/Logs', 'Data/Temp', 'Data/Home')
   }

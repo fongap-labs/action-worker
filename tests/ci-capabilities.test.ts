@@ -312,6 +312,15 @@ test("registered Delta Windows test pack is a real trusted PowerShell file", () 
   assert.match(source, /Delta Windows CI failed at stage: \$stage/);
   assert.match(source, /release-build/);
   assert.match(source, /release-acceptance/);
+  const extractionIndex = source.indexOf("extract-packaging-asset.ts");
+  const emptyDataIndex = source.indexOf("DELTA_PORTABLE_DATA_NOT_EMPTY");
+  const acceptanceIndex = source.indexOf("verify-delta-release.mjs");
+  assert.ok(
+    extractionIndex >= 0 &&
+      emptyDataIndex > extractionIndex &&
+      emptyDataIndex < acceptanceIndex,
+    "pristine extracted Data directory must be checked before acceptance creates user data"
+  );
   assert.match(source, /relocated-executable-startup/);
   assert.doesNotMatch(source, /throw "Delta Windows CI command failed/);
 });
