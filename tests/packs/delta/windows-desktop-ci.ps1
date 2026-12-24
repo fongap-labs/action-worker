@@ -172,8 +172,12 @@ try {
   Write-Host "Delta Windows CI start stage=$stage"
   $runnerTemp = [System.IO.Path]::GetFullPath($env:RUNNER_TEMP)
   $releaseOutput = Join-Path $runnerTemp ("delta-release-ci-" + [guid]::NewGuid().ToString('N'))
-  $portableOutput = Join-Path $releaseOutput 'extracted'
-  New-Item -ItemType Directory -Force -Path $releaseOutput, $portableOutput | Out-Null
+  $acceptanceExtractionRoot = $null
+  $portableOutput = if ($usesCentralAssembly) { $null } else { Join-Path $releaseOutput 'extracted' }
+  New-Item -ItemType Directory -Force -Path $releaseOutput | Out-Null
+  if (-not $usesCentralAssembly) {
+    New-Item -ItemType Directory -Force -Path $portableOutput | Out-Null
+  }
   Invoke-Checked 'pwsh.exe' @('-NoProfile', '-File', (Join-Path $root 'apps/desktop/scripts/build-delta-release.ps1'),
     '-Target', 'x86_64-pc-windows-msvc', '-Version', $releaseVersion, '-OutputDir', $releaseOutput)
   if ($usesCentralAssembly) {
@@ -192,6 +196,24 @@ try {
   Invoke-Checked 'pnpm.cmd' @('exec', 'vitest', 'run', 'apps/desktop/tests/prepare-package-set.spec.ts')
   Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'tests/packs/delta/product-integration/run-lsp-tests.mjs'),
     $root, $env:CENTRAL_CI_BASE_SHA)
+  $archive = Join-Path $releaseOutput $archiveName
+  if ($usesCentralAssembly) {
+    $stage = 'release-archive-extraction'
+    Write-Host "Delta Windows CI start stage=$stage"
+    if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+      throw 'Delta Windows CI did not produce a release archive.'
+    }
+    $acceptanceExtractionRoot = Join-Path $runnerTemp ("delta-release-extracted-" + [guid]::NewGuid().ToString('N'))
+    Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/extract-packaging-asset.ts'),
+      $packagingTargetJson, $archive, $acceptanceExtractionRoot)
+    $productRoot = $centralNames['PRODUCTROOT']
+    $portableOutput = Join-Path $acceptanceExtractionRoot $productRoot
+    if (-not (Test-Path -LiteralPath $portableOutput -PathType Container) -or
+        ((Get-Item -LiteralPath $portableOutput -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+      throw 'DELTA_PORTABLE_PRODUCT_ROOT'
+    }
+    $env:RELEASE_EXTRACTED_DIR = $portableOutput
+  }
   $stage = 'release-acceptance'
   Write-Host "Delta Windows CI start stage=$stage"
   Invoke-Checked 'node.exe' @((Join-Path $root 'apps/desktop/scripts/verify-delta-release.mjs'),
@@ -204,22 +226,14 @@ try {
   }
   Invoke-Checked $privacyEngine @('artifact-privacy-scan',
     $releaseOutput, (Join-Path $env:CENTRAL_CI_AW_ROOT 'policies/security.json'), '--diagnostics')
-  $stage = 'release-archive-extraction'
-  Write-Host "Delta Windows CI start stage=$stage"
-  $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
-  $archive = Join-Path $releaseOutput $archiveName
-  if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
-    throw 'Delta Windows CI did not produce a release archive.'
-  }
-  Invoke-Checked $sevenZip @('x', '-y', "-o$portableOutput", $archive)
-
-  if ($usesCentralAssembly) {
-    $productRoot = $centralNames['PRODUCTROOT']
-    $roots = @(Get-ChildItem -LiteralPath $portableOutput -Force)
-    if ($roots.Count -ne 1 -or $roots[0].Name -cne $productRoot -or -not $roots[0].PSIsContainer -or ($roots[0].Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-      throw 'DELTA_PORTABLE_PRODUCT_ROOT'
+  if (-not $usesCentralAssembly) {
+    $stage = 'release-archive-extraction'
+    Write-Host "Delta Windows CI start stage=$stage"
+    $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+    if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+      throw 'Delta Windows CI did not produce a release archive.'
     }
-    $portableOutput = Join-Path $portableOutput $productRoot
+    Invoke-Checked $sevenZip @('x', '-y', "-o$portableOutput", $archive)
   }
   $stage = 'portable-output-layout'
   Write-Host "Delta Windows CI start stage=$stage"
@@ -379,5 +393,9 @@ finally {
   }
   if ((Get-Variable releaseOutput -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $releaseOutput)) {
     Remove-Item -LiteralPath $releaseOutput -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ((Get-Variable acceptanceExtractionRoot -ErrorAction SilentlyContinue) -and
+      $null -ne $acceptanceExtractionRoot -and (Test-Path -LiteralPath $acceptanceExtractionRoot)) {
+    Remove-Item -LiteralPath $acceptanceExtractionRoot -Recurse -Force -ErrorAction SilentlyContinue
   }
 }

@@ -157,6 +157,7 @@ tag: dsh-ui-delta-v0.1.0-beta.2
 - 当 `attest_asset` 非空时，独立可信 Job 对此构建产生的**全部上传文件**生成来源证明；打包阶段逐一执行 `gh attestation verify`，验证主体文件摘要、中央 Workflow 身份和控制仓库源提交 SHA。正式版要求每个构建声明证明对象；旧 beta 继续允许空值跳过，避免破坏旧版试用流程。没有正确 Attestation 的正式版不发布。
 - 多平台只按产品需求添加；不要求 AI Gateway、MCP Hub 这样的云服务产品生成桌面安装包。
 - 每项 `builds[]` 可选择提供 `acceptance_script`（相对产品根目录的 `.mjs` 或 `.ps1`）。Action Worker 在该构建项对应的 Runner 上、上传产物前执行，用相同参数 `--target/--version/--output-dir`（PowerShell 则为 `-Target/-Version/-OutputDir`）；非零退出直接阻断该构建与发布。
+- 声明 `acceptance_script` 且打包格式为 `zip` 或 `tar.gz` 时，中央在调用验收脚本前用打包验证器统一校验并解压到隔离临时目录：校验归档完整性、CRC、重复/大小写冲突、展开限制与路径/链接越界，只解压普通文件和目录。中央通过环境变量 `RELEASE_EXTRACTED_DIR` 提供已解压目录（便携包为校验过的单一产品根目录，其他归档为解压根目录）；验收脚本必须消费该目录，不得自行再调用 `tar.exe`、`7z.exe` 或 `unzip` 重复解压。其他格式不提供该变量，旧验收脚本忽略该变量仍保持兼容。
 - 对旧清单，不填 `acceptance_script` 仍按旧方式发行；新平台应将烟雾测试、安装包完整性及关键运行路径检查包含在该脚本中。Runner 标签、任务权限、构建并行数仍由中央控制。
 - 这是声明式验收而不是对所有产品强制三平台构建；未构建的原生平台绝不可标记为已验收。
 - 外部 GitHub Action 必须锁定完整的不可变 40 位 Commit SHA。破坏性合同更新需要另行版本化和兼容迁移，不允许隐式放宽门禁。

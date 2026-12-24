@@ -93,7 +93,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--repository <owner/name>] [--branch <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-deploy-manifest <repository> <source-sha> <product> <environment> | resolve-deploy-manifests <repository> <source-sha> <product> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> |  isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | validate-release-route <policy> <repository> <branch> <version> | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [branch] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--repository <owner/name>] [--branch <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-deploy-manifest <repository> <source-sha> <product> <environment> | resolve-deploy-manifests <repository> <source-sha> <product> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> |  isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | validate-release-route <policy> <repository> <branch> <version> | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [branch] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | extract-packaging-asset <target-json> <names-json> <asset> <destination> | create-packaging-archive zip <output> <cwd> <members...> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -2294,6 +2294,78 @@ fn verify_packaging_asset_command(args: &[String]) -> PolicyResult<()> {
     )
     .map_err(|error| PolicyError::new(format!("::error::{error}"), 66))?;
     println!("{result}");
+    Ok(())
+}
+
+fn extract_packaging_asset_command(args: &[String]) -> PolicyResult<()> {
+    let [target, names, asset, destination] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine extract-packaging-asset <target-json> <names-json> <asset> <destination>",
+            64,
+        ));
+    };
+    let target: Value = serde_json::from_str(target)
+        .map_err(|_| PolicyError::new("Packaging extraction input is invalid.", 65))?;
+    let names: Value = serde_json::from_str(names)
+        .map_err(|_| PolicyError::new("Packaging extraction input is invalid.", 65))?;
+    if !target.is_object() || !names.is_object() {
+        return Err(PolicyError::new(
+            "Packaging extraction input is invalid.",
+            65,
+        ));
+    }
+    let contract = read_policy_file(
+        "contracts/release-build.json",
+        "Release build contract is unavailable.",
+    )?;
+    let packaging = aw_engine::packaging::parse_packaging_target(&target, &contract)?;
+    if !matches!(packaging.format.as_str(), "zip" | "tar.gz") {
+        return Err(PolicyError::new(
+            "Only ZIP and TAR.GZ packaging assets can be extracted.",
+            65,
+        ));
+    }
+    let result = aw_engine::asset_verify::extract_packaging_asset(
+        &target,
+        &names,
+        std::path::Path::new(asset),
+        std::path::Path::new(destination),
+        &contract,
+    )
+    .map_err(|error| PolicyError::new(format!("::error::{error}"), 66))?;
+    println!("{result}");
+    Ok(())
+}
+
+fn create_packaging_archive_command(args: &[String]) -> PolicyResult<()> {
+    let [format, output, cwd, members @ ..] = args else {
+        return Err(PolicyError::new(
+            "Usage: aw-engine create-packaging-archive zip <output> <cwd> <members...>",
+            64,
+        ));
+    };
+    if format != "zip" {
+        return Err(PolicyError::new(
+            "Only ZIP packaging archives are created by the engine.",
+            65,
+        ));
+    }
+    if members.is_empty() {
+        return Err(PolicyError::new(
+            "Usage: aw-engine create-packaging-archive zip <output> <cwd> <members...>",
+            64,
+        ));
+    }
+    let entries = aw_engine::asset_verify::create_zip_archive(
+        std::path::Path::new(output),
+        std::path::Path::new(cwd),
+        members,
+    )
+    .map_err(|error| PolicyError::new(format!("::error::{error}"), 66))?;
+    println!(
+        "{}",
+        json!({"format": "zip", "entries": entries})
+    );
     Ok(())
 }
 
@@ -5078,6 +5150,12 @@ fn run() -> ExitCode {
         }
         [command, args @ ..] if command == "verify-packaging-asset" => {
             policy_exit(verify_packaging_asset_command(args))
+        }
+        [command, args @ ..] if command == "extract-packaging-asset" => {
+            policy_exit(extract_packaging_asset_command(args))
+        }
+        [command, args @ ..] if command == "create-packaging-archive" => {
+            policy_exit(create_packaging_archive_command(args))
         }
         [command, args @ ..] if command == "export-packaging-names" => {
             policy_exit(export_packaging_names_command(args))

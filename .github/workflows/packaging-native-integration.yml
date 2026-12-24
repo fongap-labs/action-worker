@@ -220,7 +220,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --verify node,python,rust .
 
       - name: Run packaging contract and hostile archive tests
-        run: node --test tests/release-packaging-target.test.ts tests/release-packaging-integration.test.ts
+        run: node --test tests/release-packaging-target.test.ts tests/release-packaging-integration.test.ts tests/archive-portable-windows.test.ts
 
       - name: Build and verify real Windows EXE and ZIP packages
         env:
