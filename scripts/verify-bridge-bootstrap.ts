@@ -3,10 +3,28 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CliError, isMain, runText } from "./runtime-command.ts";
 
-const bridgePath = ".github/workflows/notify-action-worker.yml";
-const trustedScriptPath = ".github/scripts/central-ci.sh";
+export const bridgePath = ".github/workflows/notify-action-worker.yml";
+export const trustedScriptPath = ".github/scripts/central-ci.sh";
 
-type ApprovalEntry = { path?: unknown; sha256?: unknown };
+export type ApprovalEntry = { path?: unknown; sha256?: unknown };
+
+/** The candidate must be byte-identical to the template whose digest is approved exactly once. */
+export function assertApprovedBridgeTemplate(
+  template: string,
+  candidate: string,
+  approvalEntries: readonly ApprovalEntry[]
+): void {
+  const digest = createHash("sha256").update(template).digest("hex");
+  // Historical hashes stay approved while managed repositories migrate. The
+  // current template digest must be approved exactly once, and the candidate
+  // must be byte-identical to that template.
+  const matches = approvalEntries.filter(
+    (entry) => entry.path === bridgePath && entry.sha256 === digest
+  );
+  if (matches.length !== 1 || candidate !== template) {
+    throw new CliError("Trusted bootstrap bridge differs from the security-approved template.", 65);
+  }
+}
 
 /**
  * A repository with no trusted CI script on its base may only bootstrap the
@@ -28,16 +46,7 @@ export function assertBridgeBootstrap(
   ) {
     throw new CliError("Trusted bootstrap accepts only the new approved bridge.", 65);
   }
-  const digest = createHash("sha256").update(template).digest("hex");
-  // Historical hashes stay approved while managed repositories migrate. The
-  // current template digest must be approved exactly once, and the candidate
-  // must be byte-identical to that template.
-  const matches = approvalEntries.filter(
-    (entry) => entry.path === bridgePath && entry.sha256 === digest
-  );
-  if (matches.length !== 1 || candidate !== template) {
-    throw new CliError("Trusted bootstrap bridge differs from the security-approved template.", 65);
-  }
+  assertApprovedBridgeTemplate(template, candidate, approvalEntries);
 }
 
 export async function verifyBridgeBootstrap(

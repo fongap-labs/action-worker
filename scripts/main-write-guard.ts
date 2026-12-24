@@ -10,6 +10,7 @@ import {
   type VerificationTrace,
   verificationRecorder,
 } from "./ci-evidence.ts";
+import { verifyBridgeBootstrapProvenance } from "./bridge-bootstrap-provenance.ts";
 import { isDeltaCleanRootTarget, verifyDeltaCleanRootCommit } from "./delta-clean-root.ts";
 import {
   type GithubReader,
@@ -36,12 +37,14 @@ export type MainWriteRequest = {
   event: "push";
 };
 
+export type MainWriteSource = "delta-clean-root" | "bridge-bootstrap";
+
 export type MainWriteProvenance = {
   repository: string;
   main_sha: string;
   pr_number: number;
   pr_head_sha: string;
-  source?: "delta-clean-root";
+  source?: MainWriteSource;
 };
 
 /**
@@ -408,7 +411,24 @@ export async function validateMainWriteProvenance(
           prHeadSha
         ))
       ) {
-        throw error;
+        const bootstrap = await verifyBridgeBootstrapProvenance(
+          reader,
+          repository,
+          defaultBranchName,
+          mainSha,
+          commit,
+          prNumber,
+          prHeadSha,
+          isJsonRecord(repositoryValue) && repositoryValue.private === false
+        );
+        if (!bootstrap) throw error;
+        return {
+          repository,
+          main_sha: mainSha,
+          pr_number: prNumber,
+          pr_head_sha: prHeadSha,
+          source: "bridge-bootstrap",
+        };
       }
     }
   } else {

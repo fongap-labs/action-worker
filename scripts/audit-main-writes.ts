@@ -19,6 +19,7 @@ import {
   reconcilePreviousMainStatuses,
 } from "./main-status-reconcile.ts";
 import {
+  type MainWriteSource,
   hasVerifiedMainWriteGuard,
   MainWriteVerificationPendingError,
   validateMainWriteProvenance,
@@ -163,7 +164,7 @@ export async function auditRepositoryMain(
   main_sha: string;
   pr_number: number;
   pr_head_sha: string;
-  source?: "delta-clean-root";
+  source?: MainWriteSource;
 }> {
   const repositoryValue = await reader.get(`repos/${repository}`);
   const stableBranch = requestedBranch || getJsonString(repositoryValue, "default_branch");
@@ -359,7 +360,9 @@ async function main(): Promise<void> {
           "success",
           provenance.source === "delta-clean-root"
             ? "Verified Delta initialization baseline (no PR; two-file root)"
-            : `Trusted main write via PR #${provenance.pr_number}`,
+            : provenance.source === "bridge-bootstrap"
+              ? `Verified first-time bridge bootstrap via PR #${provenance.pr_number}`
+              : `Trusted main write via PR #${provenance.pr_number}`,
           runUrl
         );
       }
@@ -423,7 +426,9 @@ async function main(): Promise<void> {
         detail:
           provenance.source === "delta-clean-root"
             ? "Verified Delta initial two-file root"
-            : `PR #${provenance.pr_number}`,
+            : provenance.source === "bridge-bootstrap"
+              ? `Verified first-time bridge bootstrap (PR #${provenance.pr_number})`
+              : `PR #${provenance.pr_number}`,
       });
     } catch (error) {
       const detail =
