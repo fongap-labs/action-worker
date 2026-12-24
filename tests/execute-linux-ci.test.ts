@@ -176,7 +176,7 @@ test("public repositories without a manifest may only verify the approved bridge
     mkdirSync(target);
     mkdirSync(control);
     git("init", "-q");
-    git("config", "user.email", "bridge-test@example.invalid");
+    git("config", "user.email", "bridge-test");
     git("config", "user.name", "Bridge Test");
     writeFileSync(join(target, "README.md"), "base\n");
     git("add", ".");
