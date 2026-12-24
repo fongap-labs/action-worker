@@ -241,6 +241,76 @@ test("public repositories without a manifest verify only the approved bridge and
   }
 });
 
+test("candidate-control manifest-only bootstrap verifies an empty public repository", async () => {
+  const root = mkdtempSync(join(tmpdir(), "manifest-candidate-"));
+  const target = join(root, "target");
+  const control = join(root, "control");
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: target, encoding: "utf8" }).trim();
+  const savedRepository = process.env.TARGET_REPOSITORY;
+  const savedPrivate = process.env.TARGET_PRIVATE;
+  try {
+    mkdirSync(join(target, ".github", "workflows"), { recursive: true });
+    mkdirSync(join(control, ".github"), { recursive: true });
+    git("init", "-q");
+    git("config", "user.email", "bridge-test");
+    git("config", "user.name", "Bridge Test");
+    writeFileSync(join(target, "README.md"), "base\n");
+    copyFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "templates",
+        "bridge",
+        "notify-action-worker.yml"
+      ),
+      join(target, ".github", "workflows", "notify-action-worker.yml")
+    );
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    const manifestText = JSON.stringify(
+      manifest(["node", "{target_root}/projects/baton/scripts/ci.mjs"]),
+      null,
+      2
+    );
+    writeFileSync(join(control, ".github", "execution-manifest.json"), manifestText);
+    writeFileSync(join(target, ".github", "execution-manifest.json"), manifestText);
+    git("add", ".");
+    git("commit", "-q", "-m", "execution manifest bootstrap");
+    const head = git("rev-parse", "HEAD");
+
+    process.env.TARGET_REPOSITORY = "fongap-labs/app-source";
+    process.env.TARGET_PRIVATE = "false";
+    await assert.doesNotReject(() => executeManifestLinuxCi(target, control, base, head));
+
+    writeFileSync(join(target, "src.js"), "export {};\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "product foundation");
+    const productBase = git("rev-parse", "HEAD");
+    const editedManifest = JSON.stringify(
+      manifest(["node", "{target_root}/projects/baton/scripts/ci.mjs"]),
+      null,
+      4
+    );
+    writeFileSync(join(control, ".github", "execution-manifest.json"), editedManifest);
+    writeFileSync(join(target, ".github", "execution-manifest.json"), editedManifest);
+    git("add", ".");
+    git("commit", "-q", "-m", "manifest-only edit");
+    const productHead = git("rev-parse", "HEAD");
+    await assert.rejects(
+      () => executeManifestLinuxCi(target, control, productBase, productHead),
+      /manifest CI script is unavailable/
+    );
+  } finally {
+    if (savedRepository === undefined) delete process.env.TARGET_REPOSITORY;
+    else process.env.TARGET_REPOSITORY = savedRepository;
+    if (savedPrivate === undefined) delete process.env.TARGET_PRIVATE;
+    else process.env.TARGET_PRIVATE = savedPrivate;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Delta design token suite activates on introduction and refuses silent removal", () => {
   const root = mkdtempSync(join(tmpdir(), "delta-design-token-"));
   const target = join(root, "target");
