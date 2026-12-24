@@ -210,6 +210,21 @@ test("public repositories without a manifest verify only the approved bridge and
     git("commit", "-q", "-m", "ordinary change");
     await assert.doesNotReject(() => executeManifestLinuxCi(target, control, head, git("rev-parse", "HEAD")));
 
+    mkdirSync(join(target, ".github"), { recursive: true });
+    writeFileSync(
+      join(target, ".github", "execution-manifest.json"),
+      JSON.stringify(
+        manifest(["node", "{target_root}/projects/baton/scripts/ci.mjs"]),
+        null,
+        2
+      )
+    );
+    git("add", ".");
+    git("commit", "-q", "-m", "execution manifest bootstrap");
+    await assert.doesNotReject(
+      () => executeManifestLinuxCi(target, control, git("rev-parse", "HEAD~1"), git("rev-parse", "HEAD"))
+    );
+
     writeFileSync(join(target, "src.js"), "process.exit(1);\n");
     git("add", ".");
     git("commit", "-q", "-m", "source change");
