@@ -691,6 +691,27 @@ mod tests {
         }
     }
 
+    struct RecoveryReader {
+        run: Value,
+        old_sha: String,
+        current_sha: String,
+    }
+
+    impl GithubRead for RecoveryReader {
+        fn get(&self, path: &str) -> Result<Value, crate::github::GithubError> {
+            if path
+                == format!(
+                    "repos/fongap-labs/action-worker/compare/{}...{}",
+                    self.old_sha, self.current_sha
+                )
+            {
+                Ok(serde_json::json!({"status": "ahead"}))
+            } else {
+                Ok(self.run.clone())
+            }
+        }
+    }
+
     fn control_run(overrides: Value) -> Value {
         let mut run = serde_json::json!({
             "id": 1234,
@@ -719,12 +740,38 @@ mod tests {
         let contract = fixture_contract();
         let policy = fixture_policy();
         let controller = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        let old = control_run(serde_json::json!({"head_sha": "cccccccccccccccccccccccccccccccccccccccc"}));
-        let failure = serde_json::json!({"statuses": [fixture_signed(&authority, "failure", "Central CI failed", "2026-01-01T00:00:00Z")]});
-        assert!(should_run_ref_ci(
-            &failure, &Fixed(old), "fongap-labs/action-worker", "fongap-labs/delta", "main", &"a".repeat(40),
-            controller, parse_timestamp("2026-01-01T00:10:00Z").unwrap(), false, &contract, &policy, &authority
-        ).unwrap());
+        let old_sha = "cccccccccccccccccccccccccccccccccccccccc";
+        let old = control_run(serde_json::json!({"head_sha": old_sha}));
+        let reader = RecoveryReader {
+            run: old,
+            old_sha: old_sha.to_string(),
+            current_sha: controller.to_string(),
+        };
+        let failure = serde_json::json!({
+            "statuses": [fixture_signed(
+                &authority,
+                "failure",
+                &format!("N:{}", "b".repeat(62)),
+                "2026-01-01T00:00:00Z"
+            )]
+        });
+        assert!(
+            should_run_ref_ci(
+                &failure,
+                &reader,
+                "fongap-labs/action-worker",
+                "fongap-labs/delta",
+                "main",
+                &"a".repeat(40),
+                controller,
+                parse_timestamp("2026-01-01T00:10:00Z").unwrap(),
+                false,
+                &contract,
+                &policy,
+                &authority
+            )
+            .unwrap()
+        );
         let cancelled = control_run(serde_json::json!({"conclusion": "cancelled"}));
         let expired = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI failed", "2026-01-01T00:00:00Z")]});
         assert!(should_run_ref_ci(
