@@ -1,5 +1,6 @@
 import { lstat, open } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
+import { engineBinaryPath } from "./lib/engine-binary.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
 
 export async function createReleaseArchive(
@@ -15,14 +16,17 @@ export async function createReleaseArchive(
   if (process.platform === "win32" && (!systemRoot || !isAbsolute(systemRoot))) {
     throw new CliError("Windows system directory is unavailable.", 65);
   }
-  const tool =
-    process.platform === "win32"
-      ? join(systemRoot ?? "", "System32", "tar.exe")
-      : format === "zip"
-        ? "bsdtar"
-        : "tar";
-  const flags = format === "zip" ? ["--format=zip", "-cf"] : ["-czf"];
-  await runCommand(tool, [...flags, output, "--", ...members], { cwd });
+  const tarTool =
+    process.platform === "win32" ? join(systemRoot ?? "", "System32", "tar.exe") : "tar";
+  if (format === "zip") {
+    await runCommand(
+      engineBinaryPath(),
+      ["create-packaging-archive", "zip", output, cwd, ...members],
+      { timeoutMs: 300_000, maxBuffer: 1024 * 1024 }
+    );
+  } else {
+    await runCommand(tarTool, ["-czf", output, "--", ...members], { cwd });
+  }
   const signature = format === "zip" ? [0x50, 0x4b, 0x03, 0x04] : [0x1f, 0x8b];
   const archive = resolve(cwd, output);
   if (!(await lstat(archive)).isFile()) {
@@ -38,5 +42,7 @@ export async function createReleaseArchive(
   } finally {
     await file.close();
   }
-  await runCommand(tool, ["-tf", output], { cwd });
+  if (format === "tar.gz") {
+    await runCommand(tarTool, ["-tf", output], { cwd });
+  }
 }

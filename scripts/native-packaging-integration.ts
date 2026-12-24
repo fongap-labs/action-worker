@@ -2,6 +2,7 @@ import {
   chmod,
   copyFile,
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -13,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import releaseBuild from "../contracts/release-build.json" with { type: "json" };
 import { archivePortable } from "./archive-portable-package.ts";
+import { extractPackagingAsset } from "./extract-packaging-asset.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { preflightPackagingToolchain } from "./packaging-toolchain-preflight.ts";
 import { createReleaseArchive } from "./release-archive-engine.ts";
@@ -133,15 +135,6 @@ async function verifyNative(target: PackagingTarget, asset: string): Promise<voi
   process.stdout.write(`Verified native packaging output: ${basename(asset)}\n`);
 }
 
-async function extractArchive(asset: string, destination: string): Promise<void> {
-  await mkdir(destination, { recursive: true });
-  await runCommand(process.platform === "win32" ? "tar.exe" : "tar", ["-xf", asset], {
-    cwd: destination,
-    timeoutMs: 120_000,
-    maxBuffer: 1_000_000,
-  });
-}
-
 async function extractAndRunPortable(
   target: PackagingTarget,
   asset: string,
@@ -149,10 +142,9 @@ async function extractAndRunPortable(
   executableRelativePath: string,
   execute = true
 ): Promise<void> {
-  await extractArchive(asset, destination);
-  const productRoot = join(destination, target.product ?? "");
+  const productRoot = (await extractPackagingAsset(target, asset, destination)).directory;
   const dataDirectory = join(productRoot, "Data");
-  if ((await readdir(dataDirectory)).length !== 0) {
+  if (!(await lstat(dataDirectory)).isDirectory() || (await readdir(dataDirectory)).length !== 0) {
     throw new CliError("The portable integration archive must keep its Data directory empty.", 66);
   }
   if (!execute) {

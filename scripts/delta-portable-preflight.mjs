@@ -123,6 +123,7 @@ export function validatePortableSource(targetRoot, policy) {
     "DELTA_PORTABLE_PREFLIGHT_VERIFIER_MISSING",
   );
   const requiredVerifierChecks = [
+    "process.env.RELEASE_EXTRACTED_DIR",
     "metadata.product !== 'Delta'",
     "metadata.version !== values.version",
     "metadata.platform !== 'win32-x64'",
@@ -131,6 +132,9 @@ export function validatePortableSource(targetRoot, policy) {
   ];
   if (!requiredVerifierChecks.every((field) => verifier.includes(field))) {
     fail("DELTA_PORTABLE_PREFLIGHT_VERIFIER_CONTRACT_MISMATCH");
+  }
+  if (/\btar\.exe\b|\b7z\.exe\b|['"]-xf['"]|['"]-tf['"]/.test(verifier)) {
+    fail("DELTA_PORTABLE_PREFLIGHT_DUPLICATE_EXTRACTION");
   }
 
   return { releaseVersion, harnessSource: expectedHarnessSource };

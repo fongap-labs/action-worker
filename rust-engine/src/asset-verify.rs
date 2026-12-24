@@ -381,6 +381,9 @@ pub fn read_tar<R: std::io::Read>(reader: R, archive_size: u64) -> Result<Archiv
             total = total.saturating_add(copied);
         }
     }
+    let mut remaining = archive.into_inner();
+    std::io::copy(&mut remaining, &mut std::io::sink())
+        .map_err(|_| "TAR archive is truncated, corrupt, or unreadable.".to_string())?;
     if total > archive_size.max(1).saturating_mul(1000) && total > 16 * 1024 * 1024 {
         return Err("TAR compression ratio exceeds the safety limit.".to_string());
     }
@@ -393,6 +396,411 @@ pub fn read_tar<R: std::io::Read>(reader: R, archive_size: u64) -> Result<Archiv
                 .map(|name| (name, (entry.kind, entry.size, entry.mode)))
         })
         .collect())
+}
+
+#[cfg(windows)]
+fn filesystem_path(path: &Path) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    if text.starts_with(r"\\?\") {
+        return path.to_path_buf();
+    }
+    if let Some(rest) = text.strip_prefix(r"\\") {
+        return std::path::PathBuf::from(format!(r"\\?\UNC\{rest}"));
+    }
+    if text.as_bytes().get(1) == Some(&b':') {
+        return std::path::PathBuf::from(format!(r"\\?\{text}"));
+    }
+    path.to_path_buf()
+}
+
+#[cfg(not(windows))]
+fn filesystem_path(path: &Path) -> std::path::PathBuf {
+    path.to_path_buf()
+}
+
+fn member_path(root: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    let mut path = root.to_path_buf();
+    for part in name.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err("Archive member path escapes its root.".to_string());
+        }
+        path.push(part);
+    }
+    Ok(path)
+}
+
+#[cfg(unix)]
+fn set_extracted_mode(path: &Path, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if mode == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o777))
+        .map_err(|_| "Extracted file permissions could not be set.".to_string())
+}
+
+#[cfg(not(unix))]
+fn set_extracted_mode(_path: &Path, _mode: u32) -> Result<(), String> {
+    Ok(())
+}
+
+fn write_extracted_member<R: std::io::Read>(
+    root: &Path,
+    name: &str,
+    kind: &str,
+    size: u64,
+    mode: u32,
+    reader: &mut R,
+) -> Result<u64, String> {
+    let path = member_path(root, name)?;
+    if kind == "directory" {
+        std::fs::create_dir_all(&path)
+            .map_err(|_| "Extraction directory could not be created.".to_string())?;
+        return Ok(0);
+    }
+    if kind != "file" {
+        return Err("Archive links and special entries cannot be extracted.".to_string());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|_| "Extraction directory could not be created.".to_string())?;
+    }
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|_| "Archive member could not be written.".to_string())?;
+    let copied = std::io::copy(reader, &mut output)
+        .map_err(|_| "Archive member could not be written.".to_string())?;
+    if copied != size {
+        return Err("Archive member is truncated.".to_string());
+    }
+    set_extracted_mode(&path, mode)?;
+    Ok(copied)
+}
+
+pub fn extract_archive(
+    format: &str,
+    archive_path: &Path,
+    destination: &Path,
+) -> Result<(u64, u64), String> {
+    if format != "zip" && format != "tar.gz" {
+        return Err("Archive extraction supports only ZIP and TAR.GZ formats.".to_string());
+    }
+    let metadata = std::fs::symlink_metadata(archive_path)
+        .map_err(|_| "Archive is unreadable.".to_string())?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() == 0 {
+        return Err("Expected a nonempty regular archive file.".to_string());
+    }
+    let listing = if format == "zip" {
+        read_zip(
+            std::fs::File::open(archive_path)
+                .map_err(|_| "ZIP archive is unreadable.".to_string())?,
+        )?
+    } else {
+        read_tar(open_tar(archive_path)?, metadata.len())?
+    };
+    if listing
+        .values()
+        .any(|(kind, _, _)| kind != "file" && kind != "directory")
+    {
+        return Err("Archive links and special entries cannot be extracted.".to_string());
+    }
+    let destination_absolute = std::path::absolute(destination)
+        .map_err(|_| "Extraction destination is invalid.".to_string())?;
+    let root = filesystem_path(&destination_absolute);
+    match std::fs::symlink_metadata(&root) {
+        Ok(existing) => {
+            if !existing.is_dir() || existing.file_type().is_symlink() {
+                return Err("Extraction destination must be a real directory.".to_string());
+            }
+            if std::fs::read_dir(&root)
+                .map_err(|_| "Extraction destination is unreadable.".to_string())?
+                .next()
+                .is_some()
+            {
+                return Err("Extraction destination must be empty.".to_string());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(&root)
+                .map_err(|_| "Extraction destination could not be created.".to_string())?;
+        }
+        Err(_) => return Err("Extraction destination is unreadable.".to_string()),
+    }
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    if format == "zip" {
+        use std::io::Read;
+        let file = std::fs::File::open(archive_path)
+            .map_err(|_| "ZIP archive is unreadable.".to_string())?;
+        let mut archive = zip::ZipArchive::new(file)
+            .map_err(|_| "ZIP archive is truncated, corrupt, or unreadable.".to_string())?;
+        for index in 0..archive.len() {
+            let member = archive
+                .by_index(index)
+                .map_err(|_| "ZIP archive is truncated, corrupt, or unreadable.".to_string())?;
+            let raw_name = member
+                .name()
+                .map(|name| name.to_string())
+                .unwrap_or_default();
+            let name = safe_member_name(&raw_name)?;
+            let (kind, size, mode) = listing
+                .get(&name)
+                .ok_or_else(|| "Archive listing is inconsistent.".to_string())?;
+            let copied = write_extracted_member(
+                &root,
+                &name,
+                kind,
+                *size,
+                *mode,
+                &mut member.take(*size),
+            )?;
+            if *kind == "file" {
+                files += 1;
+                bytes += copied;
+            }
+        }
+    } else {
+        let reader = open_tar(archive_path)?;
+        let mut archive = tar::Archive::new(reader);
+        let entries = archive
+            .entries()
+            .map_err(|_| "TAR archive is truncated, corrupt, or unreadable.".to_string())?;
+        for entry in entries {
+            let mut entry = entry
+                .map_err(|_| "TAR archive is truncated, corrupt, or unreadable.".to_string())?;
+            let raw_path = entry
+                .path()
+                .map_err(|_| "TAR archive member path is invalid.".to_string())?
+                .to_string_lossy()
+                .to_string();
+            if entry.header().entry_type() == tar::EntryType::Directory
+                && (raw_path == "." || raw_path == "./")
+            {
+                continue;
+            }
+            let name = safe_member_name(&raw_path)?;
+            let (kind, size, mode) = listing
+                .get(&name)
+                .ok_or_else(|| "Archive listing is inconsistent.".to_string())?;
+            let copied = if *kind == "file" {
+                write_extracted_member(
+                    &root,
+                    &name,
+                    kind,
+                    *size,
+                    *mode,
+                    &mut std::io::Read::take(&mut entry, *size),
+                )?
+            } else {
+                write_extracted_member(&root, &name, kind, *size, *mode, &mut std::io::empty())?
+            };
+            if *kind == "file" {
+                files += 1;
+                bytes += copied;
+            }
+        }
+    }
+    Ok((files, bytes))
+}
+
+pub fn extract_packaging_asset(
+    target: &Value,
+    names: &Value,
+    path: &Path,
+    destination: &Path,
+    contract: &Value,
+) -> Result<Value, String> {
+    let format = target.get("format").and_then(Value::as_str).unwrap_or("");
+    if !matches!(format, "zip" | "tar.gz") {
+        return Err("Only ZIP and TAR.GZ packaging assets can be extracted.".to_string());
+    }
+    if target.get("type").and_then(Value::as_str) == Some("portable") {
+        let root = names.get("productRoot").and_then(Value::as_str).unwrap_or("");
+        if root.is_empty()
+            || root == "."
+            || root == ".."
+            || root.contains('/')
+            || root.contains('\\')
+        {
+            return Err("Portable product root name is invalid.".to_string());
+        }
+    }
+    verify_asset(target, names, path, "structural", contract)?;
+    let (entries, bytes) = extract_archive(format, path, destination)?;
+    let destination_absolute = std::path::absolute(destination)
+        .map_err(|_| "Extraction destination is invalid.".to_string())?;
+    let directory = if target.get("type").and_then(Value::as_str) == Some("portable") {
+        let root = names.get("productRoot").and_then(Value::as_str).unwrap_or("");
+        let product_root = destination_absolute.join(root);
+        if !filesystem_path(&product_root).is_dir() {
+            return Err("Portable product root was not extracted.".to_string());
+        }
+        product_root
+    } else {
+        destination_absolute
+    };
+    Ok(serde_json::json!({
+        "format": format,
+        "directory": directory.to_string_lossy(),
+        "entries": entries,
+        "bytes": bytes,
+    }))
+}
+
+fn zip_mode(metadata: &std::fs::Metadata, directory: bool) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = directory;
+        metadata.permissions().mode() & 0o777
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        if directory {
+            0o755
+        } else {
+            0o644
+        }
+    }
+}
+
+fn write_zip_member<W: std::io::Write + std::io::Seek>(
+    writer: &mut zip::ZipWriter<W>,
+    source: &Path,
+    name: &str,
+    metadata: &std::fs::Metadata,
+) -> Result<u64, String> {
+    if metadata.is_dir() {
+        let options = zip::write::SimpleFileOptions::default()
+            .unix_permissions(zip_mode(metadata, true));
+        writer
+            .add_directory(name, options)
+            .map_err(|_| "ZIP archive member could not be added.".to_string())?;
+        let mut children = Vec::new();
+        for entry in std::fs::read_dir(source)
+            .map_err(|_| "ZIP archive member directory is unreadable.".to_string())?
+        {
+            let entry = entry.map_err(|_| "ZIP archive member directory is unreadable.".to_string())?;
+            let child_name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| "ZIP archive member names must be valid UTF-8.".to_string())?;
+            children.push((child_name, entry.path()));
+        }
+        children.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut entries = 1u64;
+        for (child_name, child_path) in children {
+            let child_metadata = std::fs::symlink_metadata(&child_path)
+                .map_err(|_| "ZIP archive member is unavailable.".to_string())?;
+            if child_metadata.file_type().is_symlink()
+                || (!child_metadata.is_file() && !child_metadata.is_dir())
+            {
+                return Err(
+                    "ZIP archive members must be regular files or directories.".to_string()
+                );
+            }
+            entries += write_zip_member(
+                writer,
+                &child_path,
+                &format!("{name}/{child_name}"),
+                &child_metadata,
+            )?;
+        }
+        return Ok(entries);
+    }
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(zip_mode(metadata, false));
+    writer
+        .start_file(name, options)
+        .map_err(|_| "ZIP archive member could not be added.".to_string())?;
+    let mut input = std::fs::File::open(source)
+        .map_err(|_| "ZIP archive member is unreadable.".to_string())?;
+    let copied = std::io::copy(&mut input, writer)
+        .map_err(|_| "ZIP archive member could not be written.".to_string())?;
+    if copied != metadata.len() {
+        return Err("ZIP archive member changed while being archived.".to_string());
+    }
+    Ok(1)
+}
+
+pub fn create_zip_archive(output: &Path, cwd: &Path, members: &[String]) -> Result<u64, String> {
+    if members.is_empty() {
+        return Err("ZIP archive requires at least one member.".to_string());
+    }
+    let cwd_absolute = std::path::absolute(cwd)
+        .map_err(|_| "ZIP archive working directory is invalid.".to_string())?;
+    let output_absolute = if output.is_absolute() {
+        std::path::absolute(output)
+    } else {
+        std::path::absolute(cwd_absolute.join(output))
+    }
+    .map_err(|_| "ZIP archive output path is invalid.".to_string())?;
+    let root = filesystem_path(&cwd_absolute);
+    let output_path = filesystem_path(&output_absolute);
+    let mut writer = zip::ZipWriter::new(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&output_path)
+            .map_err(|_| "ZIP archive output could not be created.".to_string())?,
+    );
+    let result = (|| -> Result<u64, String> {
+        let mut entries = 0u64;
+        for member in members {
+            let relative = Path::new(member);
+            let mut parts = Vec::new();
+            for component in relative.components() {
+                match component {
+                    std::path::Component::Normal(part) => {
+                        let part = part
+                            .to_str()
+                            .ok_or_else(|| "ZIP archive member names must be valid UTF-8.".to_string())?;
+                        if part.contains('\\') {
+                            return Err("ZIP archive member path is invalid.".to_string());
+                        }
+                        parts.push(part.to_string());
+                    }
+                    _ => return Err("ZIP archive member path must be relative.".to_string()),
+                }
+            }
+            if parts.is_empty() {
+                return Err("ZIP archive member path is invalid.".to_string());
+            }
+            let source = parts
+                .iter()
+                .fold(root.clone(), |path, part| path.join(part));
+            let metadata = std::fs::symlink_metadata(&source)
+                .map_err(|_| "ZIP archive member is unavailable.".to_string())?;
+            if metadata.file_type().is_symlink()
+                || (!metadata.is_file() && !metadata.is_dir())
+            {
+                return Err(
+                    "ZIP archive members must be regular files or directories.".to_string()
+                );
+            }
+            let name = parts.join("/");
+            entries += write_zip_member(&mut writer, &source, &name, &metadata)?;
+        }
+        writer
+            .finish()
+            .map_err(|_| "ZIP archive could not be finalized.".to_string())?;
+        let listing = read_zip(
+            std::fs::File::open(&output_path)
+                .map_err(|_| "ZIP archive is unreadable.".to_string())?,
+        )?;
+        if listing.is_empty() {
+            return Err("ZIP archive is empty.".to_string());
+        }
+        Ok(entries)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&output_path);
+    }
+    result
 }
 
 pub fn native_architecture(
@@ -2146,6 +2554,230 @@ mod tests {
         let (kind, size, _) = listing.get("dir/file.txt").unwrap();
         assert_eq!(kind, "file");
         assert_eq!(*size, 5);
+    }
+
+    fn unique_test_directory(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "aw-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn zip_extraction_preserves_unicode_spaces_long_paths_and_empty_directories() {
+        use std::io::Write;
+        let directory = unique_test_directory("extract-zip");
+        std::fs::create_dir_all(&directory).unwrap();
+        let archive = directory.join("package.zip");
+        let long_segment = "l".repeat(50);
+        let long_path = format!(
+            "long/{0}/{0}/{0}/{0}/{0}/{0}/leaf.txt",
+            long_segment
+        );
+        assert!(long_path.len() > 260);
+        {
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.add_directory("产品 目录/", stored).unwrap();
+            writer.add_directory("产品 目录/空 目录/", stored).unwrap();
+            writer.start_file("产品 目录/hello world.txt", stored).unwrap();
+            writer.write_all(b"hello").unwrap();
+            writer.start_file(&long_path, stored).unwrap();
+            writer.write_all(b"long").unwrap();
+            writer.finish().unwrap();
+        }
+        let destination = directory.join("extracted");
+        let (files, bytes) = extract_archive("zip", &archive, &destination).unwrap();
+        assert_eq!(files, 2);
+        assert_eq!(bytes, 9);
+        let root = filesystem_path(&destination);
+        assert!(root.join("产品 目录").join("空 目录").is_dir());
+        assert_eq!(
+            std::fs::read(root.join("产品 目录").join("hello world.txt")).unwrap(),
+            b"hello"
+        );
+        assert_eq!(std::fs::read(root.join(&long_path)).unwrap(), b"long");
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn zip_creation_round_trips_unicode_spaces_and_empty_directories() {
+        let directory = unique_test_directory("create-zip");
+        let layout = directory.join("layout");
+        let product = layout.join("产品 目录");
+        std::fs::create_dir_all(product.join("空 目录")).unwrap();
+        std::fs::write(product.join("hello world.txt"), b"hello").unwrap();
+        let archive = directory.join("package.zip");
+        let members = vec!["产品 目录".to_string()];
+        let entries = create_zip_archive(&archive, &layout, &members).unwrap();
+        assert_eq!(entries, 3);
+        assert!(create_zip_archive(&archive, &layout, &members).is_err());
+        let listing = read_zip(std::fs::File::open(&archive).unwrap()).unwrap();
+        assert!(listing.contains_key("产品 目录"));
+        assert_eq!(
+            listing.get("产品 目录/空 目录").map(|entry| entry.0.as_str()),
+            Some("directory")
+        );
+        assert_eq!(
+            listing.get("产品 目录/hello world.txt").map(|entry| entry.1),
+            Some(5)
+        );
+        let destination = directory.join("extracted");
+        extract_archive("zip", &archive, &destination).unwrap();
+        assert_eq!(
+            std::fs::read(destination.join("产品 目录").join("hello world.txt")).unwrap(),
+            b"hello"
+        );
+        assert!(destination.join("产品 目录").join("空 目录").is_dir());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn corrupt_and_hostile_archives_are_rejected_before_writing_files() {
+        use std::io::Write;
+        let directory = unique_test_directory("extract-hostile");
+        std::fs::create_dir_all(&directory).unwrap();
+        let write_zip = |name: &str, entries: &[(&str, &[u8])]| {
+            let path = directory.join(name);
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for (entry, data) in entries {
+                writer.start_file(*entry, stored).unwrap();
+                writer.write_all(data).unwrap();
+            }
+            writer.finish().unwrap();
+            path
+        };
+
+        let valid = write_zip("valid.zip", &[("file.txt", b"original")]);
+        let corrupt = directory.join("corrupt.zip");
+        let bytes = std::fs::read(&valid).unwrap();
+        std::fs::write(&corrupt, &bytes[..bytes.len() / 2]).unwrap();
+        let corrupt_destination = directory.join("corrupt-out");
+        assert!(extract_archive("zip", &corrupt, &corrupt_destination).is_err());
+        assert!(!corrupt_destination.exists());
+
+        for (index, name) in ["../escape.txt", "/absolute.txt", "C:/drive.txt", "a\\b.txt"]
+            .into_iter()
+            .enumerate()
+        {
+            let path = write_zip(&format!("bad-{index}.zip"), &[(name, b"bad")]);
+            let destination = directory.join(format!("bad-out-{index}"));
+            assert!(
+                extract_archive("zip", &path, &destination).is_err(),
+                "{name}"
+            );
+            assert!(!destination.exists());
+            assert!(!directory.join("escape.txt").exists());
+            assert!(!directory.join("absolute.txt").exists());
+        }
+
+        let duplicate = write_zip("duplicate.zip", &[("File.txt", b"a"), ("file.txt", b"b")]);
+        assert!(extract_archive("zip", &duplicate, &directory.join("duplicate-out")).is_err());
+
+        let link = directory.join("link.zip");
+        {
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&link).unwrap());
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer
+                .start_file("target.txt", stored.unix_permissions(0o644))
+                .unwrap();
+            writer.write_all(b"target").unwrap();
+            writer
+                .add_symlink("link.txt", "target.txt", stored)
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let link_destination = directory.join("link-out");
+        assert!(extract_archive("zip", &link, &link_destination).is_err());
+        assert!(!link_destination.exists());
+
+        let existing = directory.join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        std::fs::write(existing.join("keep.txt"), b"keep").unwrap();
+        assert!(extract_archive("zip", &valid, &existing).is_err());
+        assert_eq!(std::fs::read(existing.join("keep.txt")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn portable_archive_extraction_verifies_layout_and_returns_product_root() {
+        use std::io::Write;
+        let directory = unique_test_directory("extract-portable");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut elf = vec![0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut add = |name: &str, kind: tar::EntryType, mode: u32, data: &[u8]| {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_size(data.len() as u64);
+            header.set_mode(mode);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, name, data)
+                .unwrap();
+        };
+        add("Example/", tar::EntryType::Directory, 0o755, b"");
+        add("Example/App/", tar::EntryType::Directory, 0o755, b"");
+        add("Example/App/example", tar::EntryType::Regular, 0o755, &elf);
+        add("Example/Data/", tar::EntryType::Directory, 0o755, b"");
+        add("Example/Other/", tar::EntryType::Directory, 0o755, b"");
+        add("Example/Example", tar::EntryType::Regular, 0o755, &elf);
+        let raw = builder.into_inner().unwrap();
+        let mut encoder =
+            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&raw).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let archive = directory.join("Example-linux-x64.tar.gz");
+        std::fs::write(&archive, compressed).unwrap();
+        let target = serde_json::json!({
+            "type": "portable",
+            "platform": "linux",
+            "arch": "x64",
+            "format": "tar.gz",
+            "product": "Example"
+        });
+        let names = serde_json::json!({
+            "productRoot": "Example",
+            "executable": "example",
+            "launcher": "Example"
+        });
+        let contract = serde_json::json!({
+            "properties": {"builds": {"items": {"properties": {"packaging": {
+                "x-native-architectures": {"linux": {"x64": 62}}
+            }}}}}
+        });
+        let destination = directory.join("extracted");
+        let result = extract_packaging_asset(
+            &target,
+            &names,
+            &archive,
+            &destination,
+            &contract,
+        )
+        .unwrap();
+        let root = destination.join("Example");
+        assert_eq!(
+            result.get("directory").and_then(Value::as_str).map(std::path::PathBuf::from),
+            Some(root.clone())
+        );
+        assert_eq!(result.get("entries").and_then(Value::as_u64), Some(2));
+        assert_eq!(result.get("bytes").and_then(Value::as_u64), Some(40));
+        assert_eq!(std::fs::read(root.join("App/example")).unwrap(), elf);
+        assert!(root.join("Data").is_dir());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

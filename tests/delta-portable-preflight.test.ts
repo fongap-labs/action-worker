@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -54,6 +54,7 @@ function fixture({ includeHarnessSource = false, upstreamCommit = harnessSource 
   writeFileSync(
     join(root, "apps/desktop/scripts/verify-delta-release.mjs"),
     [
+      "const directory = process.env.RELEASE_EXTRACTED_DIR",
       "if (metadata.product !== 'Delta' || metadata.version !== values.version",
       "  || metadata.platform !== 'win32-x64'",
       "  || !/^[a-f0-9]{40}$/.test(metadata.sourceCommit)",
@@ -74,6 +75,16 @@ test("Delta portable source preflight rejects a legacy harness source field befo
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.throws(() => validatePortableSource(root, policy), {
     message: "DELTA_PORTABLE_PREFLIGHT_LEGACY_VERSION_FIELD",
+  });
+});
+
+test("Delta portable source preflight rejects duplicate archive extraction in the verifier", (t) => {
+  const root = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const verifier = join(root, "apps/desktop/scripts/verify-delta-release.mjs");
+  writeFileSync(verifier, `${readFileSync(verifier, "utf8")}\nrun('tar.exe', ['-tf', archive])\n`);
+  assert.throws(() => validatePortableSource(root, policy), {
+    message: "DELTA_PORTABLE_PREFLIGHT_DUPLICATE_EXTRACTION",
   });
 });
 

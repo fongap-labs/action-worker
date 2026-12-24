@@ -580,6 +580,20 @@ jobs:
           node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/assemble-release-output.ts" \
             "$RUNNER_TEMP/release-build" "$PACKAGING_TARGET"
 
+      - name: 解压发布包用于产品验收
+        if: ${{ matrix.packaging != null && matrix.acceptance_script != '' && (matrix.packaging.format == 'zip' || matrix.packaging.format == 'tar.gz') }}
+        shell: bash
+        env:
+          PACKAGING_TARGET: ${{ toJSON(matrix.packaging) }}
+          PACKAGING_ASSETS_JSON: ${{ matrix.packaging_assets_json }}
+          RELEASE_OUTPUT_DIR: ${{ runner.temp }}/release-build
+          RELEASE_EXTRACTED_ROOT: ${{ runner.temp }}/release-acceptance
+        run: |
+          set -Eeuo pipefail
+          archive="$(node -e 'const assets = JSON.parse(process.argv[1]); if (!Array.isArray(assets) || assets.length !== 1 || typeof assets[0] !== "string") process.exit(1); process.stdout.write(assets[0]);' "$PACKAGING_ASSETS_JSON")"
+          node "$GITHUB_WORKSPACE/aw-release-assembly/scripts/extract-packaging-asset.ts" \
+            "$PACKAGING_TARGET" "$RELEASE_OUTPUT_DIR/$archive" "$RELEASE_EXTRACTED_ROOT" "$GITHUB_ENV"
+
       # Product-declared acceptance runs on the same unprivileged platform runner as its build.
       # Legacy products without acceptance_script keep their existing release behavior.
       - name: Run product acceptance (PowerShell)
