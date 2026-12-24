@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   compareExactVersions,
   discoverToolchainReleases,
+  selectNodeSecurityPatches,
   selectPreviousSupportedNodeLts,
   selectPythonPatch,
   type FetchLike,
@@ -68,6 +69,18 @@ test("Python discovery stays on the centrally selected minor line", () => {
   assert.equal(selectPythonPatch(index, "3.14.10"), "3.14.11");
 });
 
+test("Node security checks select only newer marked releases on the current major", () => {
+  const releases = [
+    { version: "v22.24.0", security: true },
+    { version: "v24.23.1", security: false },
+    { version: "v24.24.0", security: true },
+    { version: "v24.25.0-rc.1", security: true },
+    { version: "v26.15.1", security: true },
+  ];
+  assert.deepEqual(selectNodeSecurityPatches(releases, "24.23.0"), ["24.24.0"]);
+  assert.deepEqual(selectNodeSecurityPatches(releases, "24.24.0"), []);
+});
+
 test("official release discovery is deterministic and does not auto-upgrade non-LTS tools", async () => {
   const policy = withVersions({ "tool:node": "24.23.0", "tool:python": "3.14.10", "tool:python-linux": "3.14.10" });
   const bodies = new Map<string, string>([
@@ -75,7 +88,7 @@ test("official release discovery is deterministic and does not auto-upgrade non-
       "https://nodejs.org/dist/index.json",
       JSON.stringify([
         { version: "v26.0.0", lts: "Lithium" },
-        { version: "v24.24.0", lts: "Krypton" },
+        { version: "v24.24.0", lts: "Krypton", security: true },
       ]),
     ],
     [
@@ -126,7 +139,9 @@ test("official release discovery is deterministic and does not auto-upgrade non-
   assert.equal(byTool.get("npm:typescript")?.latest_release_version, "7.1.0");
   assert.equal(byTool.get("npm:@biomejs/biome")?.decision, "current");
   assert.equal(first.security_checks.find((item) => item.tool === "tool:pnpm")?.status, "clear");
-  assert.equal(first.security_checks.find((item) => item.tool === "tool:node")?.status, "uncovered");
+  const nodeSecurity = first.security_checks.find((item) => item.tool === "tool:node");
+  assert.equal(nodeSecurity?.status, "security_release_found");
+  assert.deepEqual(nodeSecurity?.patched_versions, ["24.24.0"]);
   assert.match(byTool.get("tool:node")?.candidate_id ?? "", /^[a-f0-9]{64}$/);
 });
 

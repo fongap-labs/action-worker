@@ -33,7 +33,12 @@ export type ToolchainSecurityCheck = {
   tool: string;
   current_version: string | null;
   source: string;
-  status: "clear" | "advisories_found" | "unavailable" | "uncovered";
+  status:
+    | "clear"
+    | "advisories_found"
+    | "security_release_found"
+    | "unavailable"
+    | "uncovered";
   advisory_ids: string[];
   severity_by_id: Record<string, "low" | "moderate" | "high" | "critical" | "unknown">;
   patched_versions: string[];
@@ -70,7 +75,7 @@ const securityPackages: Array<{ tool: string; ecosystem: string; packageName: st
   { tool: "npm:@biomejs/biome", ecosystem: "npm", packageName: "@biomejs/biome" },
 ];
 
-const securityUncoveredTools = ["tool:node", "tool:python", "tool:python-linux", "tool:rust"];
+const securityUncoveredTools = ["tool:python", "tool:python-linux", "tool:rust"];
 
 type JsonRecord = Record<string, unknown>;
 type ExactVersion = { major: number; minor: number; patch: number; text: string };
@@ -218,6 +223,30 @@ export function selectPythonPatch(indexHtml: string, currentVersion: string): st
   return result;
 }
 
+export function selectNodeSecurityPatches(releases: unknown, currentVersion: string): string[] {
+  const current = parseVersion(currentVersion);
+  if (!current || !Array.isArray(releases)) throw new DiscoveryError("invalid_release_data");
+  const patches = new Set<string>();
+  for (const item of releases) {
+    if (
+      !isRecord(item) ||
+      typeof item.version !== "string" ||
+      (item.security !== undefined && typeof item.security !== "boolean")
+    ) {
+      throw new DiscoveryError("invalid_release_data");
+    }
+    const version = parseVersion(item.version);
+    if (
+      item.security === true &&
+      version?.major === current.major &&
+      compareExactVersions(version.text, current.text) > 0
+    ) {
+      patches.add(version.text);
+    }
+  }
+  return [...patches].sort(compareExactVersions);
+}
+
 export function parseRustStableVersion(channel: string): string {
   const section = /^\[pkg\.rustc\]\s*([\s\S]*?)(?=^\[|\s*$)/m.exec(channel)?.[1];
   const value = section ? /^version\s*=\s*"(\d+\.\d+\.\d+)(?:\s|")/m.exec(section)?.[1] : undefined;
@@ -316,6 +345,50 @@ async function discoverSecurityChecks(
   fetcher: FetchLike,
   failures: ToolchainDiscoveryFailure[],
 ): Promise<ToolchainSecurityCheck[]> {
+  const nodeSecurityCheck = (async (): Promise<ToolchainSecurityCheck> => {
+    const version = policy.catalog.get("tool:node")?.version;
+    if (!version || !parseVersion(version)) {
+      recordFailure(failures, policyHash, "tool:node", nodeIndex, new DiscoveryError("central_version_missing"));
+      return {
+        tool: "tool:node",
+        current_version: version ?? null,
+        source: nodeIndex,
+        status: "unavailable",
+        advisory_ids: [],
+        severity_by_id: {},
+        patched_versions: [],
+        reason: "The central Node.js version required for a security-release check is missing or invalid.",
+      };
+    }
+    try {
+      const patches = selectNodeSecurityPatches(parseJson(await fetchText(nodeIndex, fetcher)), version);
+      return {
+        tool: "tool:node",
+        current_version: version,
+        source: nodeIndex,
+        status: patches.length ? "security_release_found" : "clear",
+        advisory_ids: [],
+        severity_by_id: {},
+        patched_versions: patches,
+        reason: patches.length
+          ? "The official Node.js release index marks a newer security release for this LTS line."
+          : null,
+      };
+    } catch (error) {
+      const failure = asDiscoveryError(error);
+      recordFailure(failures, policyHash, "tool:node", nodeIndex, failure);
+      return {
+        tool: "tool:node",
+        current_version: version,
+        source: nodeIndex,
+        status: "unavailable",
+        advisory_ids: [],
+        severity_by_id: {},
+        patched_versions: [],
+        reason: failure.code,
+      };
+    }
+  })();
   const mapped = await Promise.all(
     securityPackages.map(async ({ tool, ecosystem, packageName }): Promise<ToolchainSecurityCheck> => {
       const version = policy.catalog.get(tool)?.version;
@@ -371,7 +444,9 @@ async function discoverSecurityChecks(
     patched_versions: [],
     reason: "The current runtime/compiler distribution has no configured version-aware advisory feed.",
   }));
-  return [...mapped, ...uncovered].sort((a, b) => a.tool.localeCompare(b.tool));
+  return [await nodeSecurityCheck, ...mapped, ...uncovered].sort((a, b) =>
+    a.tool.localeCompare(b.tool),
+  );
 }
 
 function sha256(value: string): string {
@@ -481,7 +556,10 @@ function applySecurityCandidates(
   const checksByTool = new Map(checks.map((check) => [check.tool, check]));
   return observations.map((observation) => {
     const check = checksByTool.get(observation.tool);
-    if (observation.decision !== "observe" || check?.status !== "advisories_found") {
+    if (
+      observation.decision !== "observe" ||
+      (check?.status !== "advisories_found" && check?.status !== "security_release_found")
+    ) {
       return observation;
     }
     const fixes = check.patched_versions.filter(
@@ -508,9 +586,12 @@ function applySecurityCandidates(
         ]),
       ),
       approval_required: approvalRequired,
-      reason: approvalRequired
-        ? `Applicable security advisories have a fixed release at ${candidateVersion}; validation and owner approval are required for this cross-major change.`
-        : `Applicable security advisories have a fixed release at ${candidateVersion}; isolated compatibility validation is required.`,
+      reason:
+        check.status === "security_release_found"
+          ? `The official Node.js release index marks ${candidateVersion} as a security release; isolated compatibility validation is required.`
+          : approvalRequired
+            ? `Applicable security advisories have a fixed release at ${candidateVersion}; validation and owner approval are required for this cross-major change.`
+            : `Applicable security advisories have a fixed release at ${candidateVersion}; isolated compatibility validation is required.`,
     };
   });
 }
