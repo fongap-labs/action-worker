@@ -156,6 +156,35 @@ test("derived central toolchain files synchronize idempotently", () => {
   }
 });
 
+test("derived central Node files synchronize without a Rust project", () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-derived-node-only-"));
+  try {
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ engines: { node: "26.13.1" }, name: "fixture" }, null, 2) + "\n"
+    );
+    writeFileSync(
+      join(root, "package-lock.json"),
+      JSON.stringify(
+        { lockfileVersion: 3, packages: { "": { engines: { node: "26.13.1" } } } },
+        null,
+        2
+      ) + "\n"
+    );
+
+    const runtime = parseRuntimeCatalog(policy);
+    assert.deepEqual(syncDerivedRuntimeFiles(root, runtime), ["package-lock.json", "package.json"]);
+    assert.deepEqual(syncDerivedRuntimeFiles(root, runtime), []);
+    assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).engines.node, runtime.node);
+    assert.equal(
+      JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")).packages[""].engines.node,
+      runtime.node
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("GitHub runtime output binds installed versions to a central policy snapshot", () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-output-"));
   try {
