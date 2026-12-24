@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "label": "CI",
-  "message": "passing",
-  "color": "367A48",
+  "message": "running",
+  "color": "8C682B",
   "labelColor": "19283E",
   "style": "flat-square"
 }
