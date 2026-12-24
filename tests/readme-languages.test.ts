@@ -45,6 +45,7 @@ test("default overrides patterns and a neutral name alone proves nothing", () =>
   for (const [name, type] of [
     ["archive/v2", "ARCHIVED"],
     ["legacy/v3", "ARCHIVED"],
+    ["engine/dsh", "MIRROR"],
     ["aw-state", "STATE"],
     ["gh-pages", "STATE"],
     ["feat/new", "TASK"],
