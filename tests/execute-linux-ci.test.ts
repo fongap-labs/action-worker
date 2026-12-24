@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   chooseLinuxManifestCommand,
-  isDeltaBridgeBootstrapChange,
+  executeManifestLinuxCi,
+  isBridgeBootstrapChange,
   needsDeltaDesignTokenContract,
 } from "../scripts/execute-linux-ci.ts";
 
@@ -145,10 +148,10 @@ test("Linux fallback accepts only a safe Windows job from the trusted manifest",
   }
 });
 
-test("Delta bridge bootstrap detection does not require a changelog update", () => {
-  assert.equal(isDeltaBridgeBootstrapChange([".github/workflows/notify-action-worker.yml"]), true);
+test("bridge bootstrap detection does not require a changelog update", () => {
+  assert.equal(isBridgeBootstrapChange([".github/workflows/notify-action-worker.yml"]), true);
   assert.equal(
-    isDeltaBridgeBootstrapChange([".github/workflows/notify-action-worker.yml", "README.md"]),
+    isBridgeBootstrapChange([".github/workflows/notify-action-worker.yml", "README.md"]),
     false
   );
   for (const paths of [
@@ -157,7 +160,64 @@ test("Delta bridge bootstrap detection does not require a changelog update", () 
     ["src/index.ts", "CHANGELOG.md"],
     ["CHANGELOG.md", "CHANGELOG.md"],
   ]) {
-    assert.equal(isDeltaBridgeBootstrapChange(paths), false);
+    assert.equal(isBridgeBootstrapChange(paths), false);
+  }
+});
+
+test("public repositories without a manifest may only verify the approved bridge bootstrap", async () => {
+  const root = mkdtempSync(join(tmpdir(), "manifest-bridge-"));
+  const target = join(root, "target");
+  const control = join(root, "control");
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: target, encoding: "utf8" }).trim();
+  const savedRepository = process.env.TARGET_REPOSITORY;
+  const savedPrivate = process.env.TARGET_PRIVATE;
+  try {
+    mkdirSync(target);
+    mkdirSync(control);
+    git("init", "-q");
+    git("config", "user.email", "bridge-test");
+    git("config", "user.name", "Bridge Test");
+    writeFileSync(join(target, "README.md"), "base\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    mkdirSync(join(target, ".github", "workflows"), { recursive: true });
+    copyFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "templates",
+        "bridge",
+        "notify-action-worker.yml"
+      ),
+      join(target, ".github", "workflows", "notify-action-worker.yml")
+    );
+    git("add", ".");
+    git("commit", "-q", "-m", "bridge");
+    const head = git("rev-parse", "HEAD");
+
+    process.env.TARGET_REPOSITORY = "fongap-labs/app-source";
+    process.env.TARGET_PRIVATE = "false";
+    await assert.doesNotReject(() => executeManifestLinuxCi(target, control, base, head));
+    await assert.rejects(
+      () => executeManifestLinuxCi(target, control, base, head, "unit"),
+      /cannot declare Linux shards/
+    );
+
+    writeFileSync(join(target, "README.md"), "changed\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "ordinary change");
+    await assert.rejects(
+      () => executeManifestLinuxCi(target, control, head, git("rev-parse", "HEAD")),
+      /Trusted Linux CI manifest is missing or invalid/
+    );
+  } finally {
+    if (savedRepository === undefined) delete process.env.TARGET_REPOSITORY;
+    else process.env.TARGET_REPOSITORY = savedRepository;
+    if (savedPrivate === undefined) delete process.env.TARGET_PRIVATE;
+    else process.env.TARGET_PRIVATE = savedPrivate;
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
