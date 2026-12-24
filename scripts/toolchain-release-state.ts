@@ -152,10 +152,10 @@ export function recordToolchainDiscoveryDedupe(
   return next;
 }
 
-export function createToolchainDiscoveryStateStore(): StateLedgerStore | null {
+function createToolchainDiscoveryStore(readOnly: boolean): StateLedgerStore | null {
   const namespace = process.env.AW_STATE_NAMESPACE || process.env.GITHUB_REPOSITORY || "";
   const readToken = process.env.AW_STATE_READ_TOKEN ?? "";
-  const writeToken = process.env.AW_STATE_WRITE_TOKEN ?? "";
+  const writeToken = readOnly ? "" : process.env.AW_STATE_WRITE_TOKEN ?? "";
   const rawKey = process.env.AW_STATE_LEDGER_KEY ?? "";
   const rawKeyring = process.env.AW_STATUS_KEYRING ?? "";
   if (
@@ -167,18 +167,36 @@ export function createToolchainDiscoveryStateStore(): StateLedgerStore | null {
   ) {
     return null;
   }
-  if (!repositoryPattern.test(namespace) || !readToken || !writeToken || (!rawKey && !rawKeyring)) {
-    throw new CliError("Toolchain discovery state requires namespace, read/write tokens, and a ledger key.", 77);
+  if (
+    !repositoryPattern.test(namespace) ||
+    !readToken ||
+    (!readOnly && !writeToken) ||
+    (!rawKey && !rawKeyring)
+  ) {
+    throw new CliError(
+      readOnly
+        ? "Toolchain discovery state reading requires namespace, a read token, and a ledger key."
+        : "Toolchain discovery state requires namespace, read/write tokens, and a ledger key.",
+      77,
+    );
   }
   const key = rawKey ? parseStateLedgerKey(rawKey) : deriveStateLedgerKeyFromStatusKeyring(rawKeyring);
   const transport = createGithubContentsTransport({
     repository: namespace,
     branch: process.env.AW_STATE_BRANCH || STATE_LEDGER_BRANCH,
     readToken,
-    writeToken,
+    ...(writeToken ? { writeToken } : {}),
     apiUrl: process.env.GITHUB_API_URL,
   });
   return new StateLedgerStore({ key, namespace, transport });
+}
+
+export function createToolchainDiscoveryStateStore(): StateLedgerStore | null {
+  return createToolchainDiscoveryStore(false);
+}
+
+export function createToolchainDiscoveryReadStore(): StateLedgerStore | null {
+  return createToolchainDiscoveryStore(true);
 }
 
 export async function persistToolchainDiscoveryDedupe(
