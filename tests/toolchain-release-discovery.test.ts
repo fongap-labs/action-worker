@@ -139,6 +139,14 @@ test("official release discovery is deterministic and does not auto-upgrade non-
   assert.equal(byTool.get("npm:typescript")?.latest_release_version, "7.1.0");
   assert.equal(byTool.get("npm:@biomejs/biome")?.decision, "current");
   assert.equal(first.security_checks.find((item) => item.tool === "tool:pnpm")?.status, "clear");
+  assert.equal(
+    first.security_checks.find((item) => item.tool === "npm:@playwright/mcp")?.current_version,
+    "0.0.86",
+  );
+  assert.equal(
+    first.security_checks.find((item) => item.tool === "npm:@types/node")?.current_version,
+    "26.6.11",
+  );
   const nodeSecurity = first.security_checks.find((item) => item.tool === "tool:node");
   assert.equal(nodeSecurity?.status, "security_release_found");
   assert.deepEqual(nodeSecurity?.patched_versions, ["24.24.0"]);

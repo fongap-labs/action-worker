@@ -73,6 +73,8 @@ const securityPackages: Array<{ tool: string; ecosystem: string; packageName: st
   { tool: "tool:actionlint", ecosystem: "go", packageName: "github.com/kjanat/actionlint" },
   { tool: "npm:typescript", ecosystem: "npm", packageName: "typescript" },
   { tool: "npm:@biomejs/biome", ecosystem: "npm", packageName: "@biomejs/biome" },
+  { tool: "npm:@playwright/mcp", ecosystem: "npm", packageName: "@playwright/mcp" },
+  { tool: "npm:@types/node", ecosystem: "npm", packageName: "@types/node" },
 ];
 
 const securityUncoveredTools = ["tool:python", "tool:python-linux", "tool:rust"];
