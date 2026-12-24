@@ -148,16 +148,17 @@ export function syncDerivedRuntimeFiles(root, runtime, options = {}) {
 
   const rustPath = join(root, "rust-engine/rust-toolchain.toml");
   const rustSource = readOptionalFile(rustPath);
-  if (rustSource === undefined) throw new Error("Required derived toolchain file is missing.");
-  const channels = [...rustSource.matchAll(/^\s*channel\s*=\s*"([^"]+)"\s*$/gm)];
-  if (channels.length !== 1) throw new Error("Derived Rust toolchain file is invalid.");
-  const channelLine = channels[0]?.[0];
-  const previousChannel = channels[0]?.[1];
-  if (!channelLine || !previousChannel) throw new Error("Derived Rust toolchain file is invalid.");
-  const rustContent = rustSource.replace(channelLine, channelLine.replace(previousChannel, runtime.rust));
-  if (rustContent !== rustSource) {
-    if (shouldWrite) writeFileSync(rustPath, rustContent, "utf8");
-    changes.push("rust-engine/rust-toolchain.toml");
+  if (rustSource !== undefined) {
+    const channels = [...rustSource.matchAll(/^\s*channel\s*=\s*"([^"]+)"\s*$/gm)];
+    if (channels.length !== 1) throw new Error("Derived Rust toolchain file is invalid.");
+    const channelLine = channels[0]?.[0];
+    const previousChannel = channels[0]?.[1];
+    if (!channelLine || !previousChannel) throw new Error("Derived Rust toolchain file is invalid.");
+    const rustContent = rustSource.replace(channelLine, channelLine.replace(previousChannel, runtime.rust));
+    if (rustContent !== rustSource) {
+      if (shouldWrite) writeFileSync(rustPath, rustContent, "utf8");
+      changes.push("rust-engine/rust-toolchain.toml");
+    }
   }
   return changes.sort();
 }

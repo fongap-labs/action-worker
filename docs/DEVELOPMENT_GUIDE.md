@@ -93,8 +93,8 @@ Action Worker 自身的 Node engine、npm lockfile engine 与 Rust toolchain cha
 由中央目录派生。改动中央版本后运行 `npm run toolchain:sync`，CI 通过
 `npm run toolchain:check` 检查是否同步。对其他仓库，从 Action Worker 目录运行
 `node scripts/resolve-runtime-versions.mjs --sync-derived ../plugins`。
-此命令仅更新目标中的 `package.json`、`package-lock.json` 的 Node engine 和
-`rust-engine/rust-toolchain.toml` 的 channel，不改产品运行时版本。
+此命令仅更新目标中的 `package.json`、`package-lock.json` 的 Node engine；目标存在
+`rust-engine/rust-toolchain.toml` 时，也会同步其 channel。它不改产品运行时版本。
 
 `toolchain-release-discovery.yml` 每日读取官方发行记录，并每六小时检查一次版本化安全公告：Node
 选择仍有六个月以上支持期的上一代 LTS，Python 只检查中央指定 minor 的补丁版本；pnpm、Rust、
