@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bridgePath } from "../scripts/verify-bridge-bootstrap.ts";
-import { assertPublicDocsBootstrap } from "../scripts/verify-public-docs-bootstrap.ts";
+import {
+  assertPublicDocsBootstrap,
+  assertPublicExecutionManifestBootstrap,
+  executionManifestPath,
+} from "../scripts/verify-public-docs-bootstrap.ts";
 
 const basePaths = [bridgePath, "LICENSE", "README.md"];
 
@@ -35,6 +39,97 @@ test("public empty-repository bootstrap rejects repositories that already contai
       [...basePaths, "src/index.ts"],
       [...basePaths, "src/index.ts", "README.md"],
       ["README.md"]
+    )
+  );
+});
+
+test("public empty-repository execution bootstrap accepts one unprivileged Linux CI job", () => {
+  const value = {
+    schema_version: "1",
+    operations: {
+      ci: {
+        jobs: [
+          {
+            id: "linux",
+            runner_profile: "linux-standard",
+            command: ["node", "{target_root}/projects/baton/scripts/ci.mjs"],
+            timeout_minutes: 30,
+            capability_requests: ["source.read"],
+          },
+        ],
+      },
+    },
+  };
+  assert.doesNotThrow(() =>
+    assertPublicExecutionManifestBootstrap(
+      basePaths,
+      [...basePaths, executionManifestPath],
+      [executionManifestPath],
+      value
+    )
+  );
+});
+
+test("public empty-repository execution bootstrap rejects additional jobs, operations and privileges", () => {
+  const value = {
+    schema_version: "1",
+    operations: {
+      ci: {
+        jobs: [
+          {
+            id: "linux",
+            runner_profile: "linux-standard",
+            command: ["node", "{target_root}/projects/baton/scripts/ci.mjs"],
+            timeout_minutes: 30,
+            capability_requests: ["source.read"],
+          },
+        ],
+      },
+    },
+  };
+  const rejected = [
+    { ...value, operations: { ...value.operations, build: value.operations.ci } },
+    {
+      schema_version: "1",
+      operations: {
+        ci: {
+          jobs: [
+            {
+              ...value.operations.ci.jobs[0],
+              capability_requests: ["source.read", "deployment.production"],
+            },
+          ],
+        },
+      },
+    },
+    {
+      schema_version: "1",
+      operations: {
+        ci: {
+          jobs: [
+            value.operations.ci.jobs[0],
+            { ...value.operations.ci.jobs[0], id: "other" },
+          ],
+        },
+      },
+    },
+  ];
+  for (const candidate of rejected) {
+    assert.throws(() =>
+      assertPublicExecutionManifestBootstrap(
+        basePaths,
+        [...basePaths, executionManifestPath],
+        [executionManifestPath],
+        candidate
+      )
+    );
+  }
+  assert.throws(() =>
+    assertPublicExecutionManifestBootstrap(
+      basePaths,
+      [...basePaths, executionManifestPath, "projects/baton/scripts/ci.mjs"],
+      [executionManifestPath],
+      value
     )
   );
 });

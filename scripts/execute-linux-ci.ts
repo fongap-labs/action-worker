@@ -7,7 +7,11 @@ import { parseExecutionManifest } from "./execution-contract.ts";
 import { declaresWindowsJob } from "./resolve-ci-capabilities.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { verifyBridgeBootstrap } from "./verify-bridge-bootstrap.ts";
-import { verifyPublicDocsBootstrap } from "./verify-public-docs-bootstrap.ts";
+import {
+  executionManifestPath,
+  verifyPublicDocsBootstrap,
+  verifyPublicExecutionManifestBootstrap,
+} from "./verify-public-docs-bootstrap.ts";
 
 const bootstrapCommand = ["bash", "{control_root}/.github/scripts/central-ci.sh", "{target_root}"];
 
@@ -185,14 +189,15 @@ export async function executeManifestLinuxCi(
         );
         if (!isBridgeBootstrapChange(changedPaths)) {
           if (shard !== "all") {
-            throw new CliError("A documentation bootstrap cannot declare Linux shards.", 65);
+            throw new CliError("An empty-repository bootstrap cannot declare Linux shards.", 65);
           }
-          await verifyPublicDocsBootstrap(
-            targetRoot,
-            base,
-            head,
-            resolve(dirname(fileURLToPath(import.meta.url)), "..")
-          );
+          const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+          if (changedPaths.length === 1 && changedPaths[0] === executionManifestPath) {
+            await verifyPublicExecutionManifestBootstrap(targetRoot, base, head, workerRoot);
+            console.log("Trusted execution-manifest-only bootstrap verified.");
+            return;
+          }
+          await verifyPublicDocsBootstrap(targetRoot, base, head, workerRoot);
           console.log("Trusted documentation-only bootstrap verified.");
           return;
         }
