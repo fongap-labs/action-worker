@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { engineBinaryPath } from "./lib/engine-binary.ts";
 import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
 import {
@@ -11,6 +12,7 @@ import {
 } from "./runtime-command.ts";
 
 export const EXTRACTED_DIRECTORY_ENV = "RELEASE_EXTRACTED_DIR";
+const ACTION_WORKER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 export type ExtractedPackagingAsset = {
   directory: string;
@@ -39,7 +41,7 @@ export async function extractPackagingAsset(
       resolve(asset),
       destinationPath,
     ],
-    { timeoutMs: 300_000, maxBuffer: 1024 * 1024 }
+    { cwd: ACTION_WORKER_ROOT, timeoutMs: 300_000, maxBuffer: 1024 * 1024 }
   );
   const parsed = parseJson(output.toString("utf8"), "Packaging extractor returned invalid output.", 66);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {

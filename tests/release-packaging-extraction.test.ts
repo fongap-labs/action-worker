@@ -157,16 +157,17 @@ test("extraction CLI records the central contract in GITHUB_ENV", (t) => {
   );
   const destination = join(root, "extracted");
   const environmentFile = join(root, "github-env");
+  const script = resolve("scripts/extract-packaging-asset.ts");
   const result = spawnSync(
     process.execPath,
     [
-      "scripts/extract-packaging-asset.ts",
+      script,
       JSON.stringify(workerTarget),
       archive,
       destination,
       environmentFile,
     ],
-    { encoding: "utf8", windowsHide: true }
+    { cwd: root, encoding: "utf8", windowsHide: true }
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), resolve(destination));
