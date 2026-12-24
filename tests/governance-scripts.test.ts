@@ -108,7 +108,7 @@ test("repository ruleset policy is exact and rejects duplicate managed names", (
   );
 });
 
-test("main branch ruleset requires fongap-bot to publish the merge gate", async () => {
+test("main branch ruleset requires fongap-ops to publish the merge gate", async () => {
   const value = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
   const main = rulesetPayloads(value, "fongap-labs/action-worker").find(
     (ruleset) => ruleset.name === "Protect Stable Branch"

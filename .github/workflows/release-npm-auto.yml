@@ -17,7 +17,7 @@ jobs:
   publish:
     name: Verified stable npm publication
     if: >-
-      github.event.sender.login == 'fongap-bot[bot]' &&
+      github.event.sender.login == 'fongap-ops[bot]' &&
       github.event.client_payload.source_repository == 'fongap-labs/plugins' &&
       github.event.client_payload.target_repository == 'fongap-labs/plugins'
     runs-on: ubuntu-24.04
