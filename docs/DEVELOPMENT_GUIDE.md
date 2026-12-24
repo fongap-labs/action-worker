@@ -96,6 +96,17 @@ Action Worker 自身的 Node engine、npm lockfile engine 与 Rust toolchain cha
 此命令仅更新目标中的 `package.json`、`package-lock.json` 的 Node engine 和
 `rust-engine/rust-toolchain.toml` 的 channel，不改产品运行时版本。
 
+`toolchain-release-discovery.yml` 每日读取官方发行记录，并每六小时检查一次版本化安全公告：Node
+选择仍有六个月以上支持期的上一代 LTS，Python 只检查中央指定 minor 的补丁版本；pnpm、Rust、
+Wrangler、TypeScript、Biome 和 Actionlint 仅报告上游版本供后续策略判断。GitHub Advisory Database
+按精确中央版本检查 pnpm、Wrangler、Actionlint、TypeScript、Biome、Playwright MCP 和 Node 类型定义；Node 发行索引中的 `security`
+标记用于识别同主线较新的安全发行。Python 和 Rust 的版本化安全公告源尚未配置，报告会标为
+`uncovered`，整体结果保持 partial。Node 发行索引只给出安全发行信号，不提供 CVE 详情。Actionlint 当前来自中央锁定的
+fork，报告会将其来源标为 `central_fork`。发现任务不改目录、不生成 PR，也不激活版本；候选工具、当前版、
+候选版、策略摘要及身份，连同来源失败指纹写入现有加密 `aw-state` 去重记录，分别保留 180 天和 30 天，重复运行不延长期限或产生
+无意义提交；安全公告身份也写入同一去重记录。此切片只检查中央配置并生成候选，不计算受影响的
+下游仓库/分支或触发项目构建；组织影响范围与逐仓验证仍由后续 P6/P7 切片完成。
+
 发布构建会保留 90 天的中央工具链快照 artifact。历史复现时先检出快照中的中央提交，
 再用对应的 `policies/dependency-versions.json`；解析器输出应与快照中的策略 SHA-256
 和各工具精确版本一致。若当前策略与快照不同，不要用当前版本覆盖历史构建。
