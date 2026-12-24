@@ -65,6 +65,7 @@ const rustStable = "https://static.rust-lang.org/dist/channel-rust-stable.toml";
 const wranglerLatest = "https://registry.npmjs.org/wrangler/latest";
 const typescriptLatest = "https://registry.npmjs.org/typescript/latest";
 const biomeLatest = "https://registry.npmjs.org/@biomejs%2fbiome/latest";
+const tauriCliLatest = "https://registry.npmjs.org/@tauri-apps%2fcli/latest";
 const viteReactPluginLatest = "https://registry.npmjs.org/@vitejs%2fplugin-react/latest";
 const githubAdvisories = "https://api.github.com/advisories";
 
@@ -75,6 +76,7 @@ const securityPackages: Array<{ tool: string; ecosystem: string; packageName: st
   { tool: "npm:typescript", ecosystem: "npm", packageName: "typescript" },
   { tool: "npm:@biomejs/biome", ecosystem: "npm", packageName: "@biomejs/biome" },
   { tool: "npm:@playwright/mcp", ecosystem: "npm", packageName: "@playwright/mcp" },
+  { tool: "npm:@tauri-apps/cli", ecosystem: "npm", packageName: "@tauri-apps/cli" },
   { tool: "npm:@vitejs/plugin-react", ecosystem: "npm", packageName: "@vitejs/plugin-react" },
   { tool: "npm:@types/node", ecosystem: "npm", packageName: "@types/node" },
 ];
@@ -658,6 +660,11 @@ export async function discoverToolchainReleases(
       tool: "npm:@biomejs/biome",
       url: biomeLatest,
       parse: (value) => parseNpmLatestRelease(value, "@biomejs/biome"),
+    },
+    {
+      tool: "npm:@tauri-apps/cli",
+      url: tauriCliLatest,
+      parse: (value) => parseNpmLatestRelease(value, "@tauri-apps/cli"),
     },
     {
       tool: "npm:@vitejs/plugin-react",
