@@ -164,6 +164,19 @@ test("CI preserves main revisions and supersedes obsolete PR governance", async 
   );
 });
 
+test("static CI verifies central pnpm and actionlint pins", async () => {
+  const validate = await workflow("validate-ci.yml");
+  const steps = validate.jobs.static?.steps ?? [];
+  const pnpm = steps.find((step) => step.name === "Verify pinned pnpm release");
+  assert.equal(pnpm?.env?.PNPM_VERSION, "${{ steps.runtime.outputs.pnpm }}");
+  assert.match(pnpm?.run ?? "", /npm exec --yes --package="pnpm@\$\{PNPM_VERSION\}"/);
+  assert.match(pnpm?.run ?? "", /installed.*PNPM_VERSION/);
+  const actionlint = steps.find((step) => step.name === "Install actionlint");
+  assert.equal(actionlint?.env?.ACTIONLINT_VERSION, "${{ steps.runtime.outputs.actionlint }}");
+  assert.match(actionlint?.run ?? "", /sha256sum --check --strict/);
+  assert.match(actionlint?.run ?? "", /releases\/assets\/727138046/);
+});
+
 test("PR governance keeps advisory AI review outside the deterministic gate path", async () => {
   const governance = await readFile(`${workflowDirectory}/handle-pr-dispatch.yml`, "utf8");
   const advisory = await readFile(`${workflowDirectory}/handle-pr-review.yml`, "utf8");

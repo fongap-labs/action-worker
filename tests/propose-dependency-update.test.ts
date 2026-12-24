@@ -231,7 +231,7 @@ test("known compatibility declarations require review after expiry rather than a
         "package.json",
         JSON.stringify({
           engines: { node: target },
-          packageManager: "pnpm@11.28.5",
+          packageManager: "pnpm@11.29.1",
           devDependencies: {
             typescript: "^6.0.3",
             "@typescript/native": "npm:typescript@7.0.2",
