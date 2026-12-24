@@ -7,12 +7,20 @@ import {
   type ApprovalEntry,
 } from "./verify-bridge-bootstrap.ts";
 
+const documentationPaths = new Set([
+  "AGENTS.md",
+  "CHANGELOG.md",
+  "CLAUDE.md",
+  "CODE_OF_CONDUCT.md",
+  "CONTRIBUTING.md",
+  "LICENSE",
+  "README.md",
+  "SECURITY.md",
+  "projects/README.md",
+]);
+
 function isDocumentationPath(path: string): boolean {
-  if (path === "LICENSE") return true;
-  return (
-    path.endsWith(".md") &&
-    path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..")
-  );
+  return documentationPaths.has(path);
 }
 
 function isSafeBootstrapTreePath(path: string): boolean {
