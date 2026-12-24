@@ -3,6 +3,7 @@ import {
   isHistoricalCiRevalidation,
   trustedControlRunId,
 } from "./ci-evidence.ts";
+import { findDefaultBranch } from "./branch-publication-policy.ts";
 import { decideCiFailureRetry, hasUnresolvedCiEvidenceFailure } from "./ci-failure-budget.ts";
 import {
   defaultBranchCiContext,
@@ -13,6 +14,7 @@ import { parseCiFailureMarker } from "./ci-failure-fingerprint.ts";
 import { readJobLog } from "./diagnose-ci-failure.ts";
 import {
   GithubHttpError,
+  getJsonNumber,
   getJsonString,
   githubEnvironment,
   isJsonRecord,
@@ -25,7 +27,11 @@ import { canRevalidateMainCi } from "./main-ci-revalidation.ts";
 import { previousMainCommitSha } from "./main-status-reconcile.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
-import { latestAttestedStatus, originalStatusDescription } from "./status-attestation.ts";
+import {
+  latestAttestedStatus,
+  originalStatusDescription,
+  statusRunAttempt,
+} from "./status-attestation.ts";
 
 type GithubGet = {
   get(path: string): Promise<unknown>;
@@ -55,6 +61,7 @@ type StatusFact = {
   target_url: string;
   updated_at: string;
   description: string;
+  attempt: number | null;
 };
 
 function latestStatus(
@@ -73,6 +80,7 @@ function latestStatus(
     target_url: getJsonString(latest, "target_url"),
     updated_at: getJsonString(latest, "updated_at"),
     description: originalStatusDescription(latest),
+    attempt: statusRunAttempt(latest),
   };
 }
 
@@ -136,19 +144,41 @@ async function ciState(
     // trigger one re-evaluation. Never repeat a legacy failure on the same control revision.
     if (!shaPattern.test(currentControlHeadSha) || !controlRepository) return "processed";
     const runId = trustedControlRunId(fact.target_url, controlRepository);
-    if (!runId) return "processed";
-    const run = await reader.get(`repos/${controlRepository}/actions/runs/${runId}`);
+    if (!runId || fact.attempt === null) return "processed";
+    const runPath = `repos/${controlRepository}/actions/runs/${runId}`;
+    const run = await reader.get(runPath);
     if (
       !isJsonRecord(run) ||
       run.status !== "completed" ||
-      run.event !== "repository_dispatch" ||
-      run.conclusion !== "failure" ||
       typeof run.head_sha !== "string" ||
-      !shaPattern.test(run.head_sha)
+      !shaPattern.test(run.head_sha) ||
+      run.head_sha === currentControlHeadSha
     ) {
       return "processed";
     }
-    return run.head_sha === currentControlHeadSha ? "processed" : "dispatch";
+    // A skipped rerun may succeed without replacing the signed failure from the run attempt
+    // that originally failed. Verify that exact attempt before treating the failed control
+    // revision as stale.
+    const currentAttempt = getJsonNumber(run, "run_attempt");
+    const failedRun =
+      currentAttempt > fact.attempt
+        ? await reader.get(`${runPath}/attempts/${fact.attempt}`)
+        : run;
+    if (
+      !isJsonRecord(failedRun) ||
+      getJsonNumber(failedRun, "id") !== runId ||
+      getJsonNumber(failedRun, "run_attempt") !== fact.attempt ||
+      getJsonString(failedRun, "head_sha") !== run.head_sha ||
+      getJsonString(failedRun.repository, "full_name") !== controlRepository ||
+      getJsonString(failedRun, "path") !== ".github/workflows/central-ci-dispatch.yml" ||
+      getJsonString(failedRun, "event") !== "repository_dispatch" ||
+      getJsonString(failedRun, "head_branch") !== (findDefaultBranch(controlRepository) ?? "") ||
+      failedRun.status !== "completed" ||
+      failedRun.conclusion !== "failure"
+    ) {
+      return "processed";
+    }
+    return "dispatch";
   }
   if (fact.state !== "pending") return "processed";
 

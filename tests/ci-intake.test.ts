@@ -77,6 +77,24 @@ function trustedFailureRun(createdAt: string, id: number): Record<string, unknow
   };
 }
 
+function preFingerprintRun(
+  headSha: string,
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    id: 1234,
+    run_attempt: 1,
+    repository: { full_name: controlRepository },
+    path: ".github/workflows/central-ci-dispatch.yml",
+    event: "repository_dispatch",
+    head_branch: "main",
+    head_sha: headSha,
+    status: "completed",
+    conclusion: "failure",
+    ...overrides,
+  };
+}
+
 function ciFailureReader(repository: string, sha: string, status: unknown) {
   return {
     async get(path: string): Promise<unknown> {
@@ -542,12 +560,7 @@ test("main CI retries a signed old failure only after trusted control revision c
         });
       }
       if (path === `repos/${controlRepository}/actions/runs/1234`) {
-        return {
-          status: "completed",
-          conclusion: "failure",
-          event: "repository_dispatch",
-          head_sha: olderControl,
-        };
+        return preFingerprintRun(olderControl);
       }
       throw new Error(`unexpected API path: ${path}`);
     },
@@ -593,14 +606,74 @@ test("main CI retries a signed old failure only after trusted control revision c
   assert.equal(missingTrustedVersion.already_processed, 1);
 });
 
+test("main CI retries a pre-fingerprint failure after a skipped rerun only on a new control revision", async () => {
+  const repository = "fongap-labs/example";
+  const controlRepository = "fongap-labs/action-worker";
+  const olderControl = "1111111111111111111111111111111111111111";
+  const newerControl = "2222222222222222222222222222222222222222";
+  let dispatches = 0;
+  let attemptConclusion = "failure";
+  const reader = {
+    async get(path: string): Promise<unknown> {
+      if (path === `repos/${repository}/commits?per_page=1`) return [{ sha: shaA }];
+      if (path === `repos/${repository}/commits/${shaA}/status`) {
+        return attestFixtureResponseForPath(path, {
+          statuses: [
+            {
+              context: "CI Evidence",
+              state: "failure",
+              description: "Central CI stopped before running tests",
+              target_url: "https://github.com/fongap-labs/action-worker/actions/runs/1234",
+              updated_at: new Date().toISOString(),
+            },
+          ],
+        });
+      }
+      if (path === `repos/${controlRepository}/actions/runs/1234`) {
+        return preFingerprintRun(olderControl, { run_attempt: 2, conclusion: "success" });
+      }
+      if (path === `repos/${controlRepository}/actions/runs/1234/attempts/1`) {
+        return preFingerprintRun(olderControl, { conclusion: attemptConclusion });
+      }
+      throw new Error(`unexpected API path: ${path}`);
+    },
+  };
+  const scanWith = (controlHeadSha: string) =>
+    scan(
+      { [repository]: ["pr"] },
+      reader,
+      async () => {
+        dispatches += 1;
+      },
+      controlRepository,
+      undefined,
+      "",
+      controlHeadSha
+    );
+
+  const rerun = await scanWith(newerControl);
+  assert.equal(rerun.dispatched, 1);
+  assert.equal(dispatches, 1);
+
+  const unchanged = await scanWith(olderControl);
+  assert.equal(unchanged.already_processed, 1);
+  assert.equal(dispatches, 1);
+
+  attemptConclusion = "success";
+  const unverified = await scanWith(newerControl);
+  assert.equal(unverified.already_processed, 1);
+  assert.equal(dispatches, 1);
+});
+
 test("main CI will not retry a signed failure from an untrusted or unfinished run", async () => {
   const repository = "fongap-labs/ai-gateway";
   const controlRepository = "fongap-labs/action-worker";
   const newerControl = "2222222222222222222222222222222222222222";
   for (const run of [
-    { status: "in_progress", conclusion: null, event: "repository_dispatch", head_sha: shaA },
-    { status: "completed", conclusion: "success", event: "repository_dispatch", head_sha: shaA },
-    { status: "completed", conclusion: "failure", event: "push", head_sha: shaA },
+    preFingerprintRun(shaA, { status: "in_progress", conclusion: null }),
+    preFingerprintRun(shaA, { conclusion: "success" }),
+    preFingerprintRun(shaA, { event: "push" }),
+    preFingerprintRun(shaA, { path: ".github/workflows/intake.yml" }),
   ]) {
     let dispatches = 0;
     const result = await scan(
