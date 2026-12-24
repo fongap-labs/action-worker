@@ -164,7 +164,7 @@ test("bridge bootstrap detection does not require a changelog update", () => {
   }
 });
 
-test("public repositories without a manifest may only verify the approved bridge bootstrap", async () => {
+test("public repositories without a manifest verify only the approved bridge and documentation bootstraps", async () => {
   const root = mkdtempSync(join(tmpdir(), "manifest-bridge-"));
   const target = join(root, "target");
   const control = join(root, "control");
@@ -208,9 +208,14 @@ test("public repositories without a manifest may only verify the approved bridge
     writeFileSync(join(target, "README.md"), "changed\n");
     git("add", ".");
     git("commit", "-q", "-m", "ordinary change");
+    await assert.doesNotReject(() => executeManifestLinuxCi(target, control, head, git("rev-parse", "HEAD")));
+
+    writeFileSync(join(target, "src.js"), "process.exit(1);\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "source change");
     await assert.rejects(
-      () => executeManifestLinuxCi(target, control, head, git("rev-parse", "HEAD")),
-      /Trusted Linux CI manifest is missing or invalid/
+      () => executeManifestLinuxCi(target, control, git("rev-parse", "HEAD~1"), git("rev-parse", "HEAD")),
+      /documentation in an empty repository/
     );
   } finally {
     if (savedRepository === undefined) delete process.env.TARGET_REPOSITORY;
