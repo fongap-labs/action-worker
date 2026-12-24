@@ -101,23 +101,33 @@ const sha = "a".repeat(40);
 const tree = "b".repeat(40);
 const blob = "c".repeat(40);
 
-function fixtureReader(truncated = false, moved = false, count = 1) {
+function fixtureReader(
+  truncated = false,
+  moved = false,
+  count = 1,
+  actualBranches = ["main"],
+) {
   const calls: string[] = [];
   const branchReads = new Map<string, number>();
   return {
     calls,
     async get(path: string): Promise<unknown> {
       calls.push(path);
-      if (path.endsWith("/branches/next")) throw new GithubHttpError(404);
+      if (/\/branches\?per_page=100&page=\d+$/u.test(path)) {
+        return actualBranches.map((name) => ({ name }));
+      }
       const content = JSON.stringify({
         dependencies: { react: path.includes("/delta-suite/") ? "19.0.0" : "18.0.0" },
       });
-      if (path.endsWith("/branches/main")) {
-        const count = (branchReads.get(path) ?? 0) + 1;
-        branchReads.set(path, count);
+      const branchMatch = /\/branches\/([^/]+)$/u.exec(path);
+      if (branchMatch?.[1]) {
+        const branch = decodeURIComponent(branchMatch[1]);
+        if (!actualBranches.includes(branch)) throw new GithubHttpError(404);
+        const reads = (branchReads.get(path) ?? 0) + 1;
+        branchReads.set(path, reads);
         return {
-          name: "main",
-          commit: { sha: moved && count > 1 ? blob : sha, commit: { tree: { sha: tree } } },
+          name: branch,
+          commit: { sha: moved && reads > 1 ? blob : sha, commit: { tree: { sha: tree } } },
         };
       }
       if (path.endsWith("/git/trees/" + tree + "?recursive=1")) {
@@ -217,6 +227,153 @@ test("new repositories are discovered without grants, and private details stay r
   assert.doesNotMatch(JSON.stringify(result), /internal-vault/);
   assert.ok(reader.calls.some((path) => path.includes("/internal-vault/")));
   assert.ok(!reader.calls.some((path) => path.includes("/mcp-hub/")));
+});
+
+test("impact inventory scans actual governed refs and reports absent declarations separately", async () => {
+  const reader = fixtureReader(false, false, 1, ["main", "custom", "legacy/v0.0.1"]);
+  const result = await inventoryDependencies(
+    reader,
+    [{ full_name: "fongap-labs/delta", private: false, archived: false, default_branch: "main" }],
+    "fongap-labs",
+    [],
+    parseDependencyPolicy(
+      {
+        schema_version: 1,
+        mode: "advisory",
+        default_class: "project",
+        catalog: { "npm:react": { class: "project", version: null } },
+        exceptions: [],
+      },
+      "example"
+    ),
+    "2026-12-24"
+  );
+
+  assert.deepEqual(result.branch_scope, {
+    configured_refs: 2,
+    actual_governed_refs: 2,
+    absent_governed_refs: 0,
+    legacy_unconfigured_refs: 1,
+    unclassified_refs: 0,
+    default_branch_mismatches: 1,
+    branch_inventory_failures: 0,
+  });
+  assert.deepEqual(
+    result.public_refs.map((item) => [item.branch, item.state, item.is_policy_default]),
+    [
+      ["custom", "scanned", true],
+      ["main", "scanned", false],
+    ]
+  );
+  assert.ok(reader.calls.some((path) => path.endsWith("/branches?per_page=100&page=1")));
+});
+
+test("declared branches that do not exist in GitHub are not scanned as actual targets", async () => {
+  const reader = fixtureReader(false, false, 1, ["main"]);
+  const result = await inventoryDependencies(
+    reader,
+    [{ full_name: "fongap-labs/action-worker", private: false, archived: false, default_branch: "main" }],
+    "fongap-labs",
+    [],
+    parseDependencyPolicy(
+      {
+        schema_version: 1,
+        mode: "advisory",
+        default_class: "project",
+        catalog: { "npm:react": { class: "project", version: null } },
+        exceptions: [],
+      },
+      "example"
+    ),
+    "2026-12-24"
+  );
+
+  assert.deepEqual(result.branch_scope, {
+    configured_refs: 2,
+    actual_governed_refs: 1,
+    absent_governed_refs: 1,
+    legacy_unconfigured_refs: 0,
+    unclassified_refs: 0,
+    default_branch_mismatches: 0,
+    branch_inventory_failures: 0,
+  });
+  assert.deepEqual(result.public_refs.map((item) => [item.branch, item.state]), [
+    ["main", "scanned"],
+    ["next", "absent"],
+  ]);
+  assert.ok(!reader.calls.some((path) => path.endsWith("/branches/next")));
+});
+
+test("a failed actual branch inventory fails closed without guessing configured refs exist", async () => {
+  const baseReader = fixtureReader(false, false, 1, ["main"]);
+  const reader = {
+    calls: baseReader.calls,
+    async get(path: string): Promise<unknown> {
+      if (path.includes("/branches?per_page=100&page=")) {
+        this.calls.push(path);
+        throw new Error("Branch inventory unavailable.");
+      }
+      return baseReader.get(path);
+    },
+  };
+  const result = await inventoryDependencies(
+    reader,
+    [{ full_name: "fongap-labs/action-worker", private: false, archived: false, default_branch: "main" }],
+    "fongap-labs",
+    [],
+    parseDependencyPolicy(
+      {
+        schema_version: 1,
+        mode: "advisory",
+        default_class: "project",
+        catalog: { "npm:react": { class: "project", version: null } },
+        exceptions: [],
+      },
+      "example"
+    ),
+    "2026-12-24"
+  );
+
+  assert.equal(result.branch_scope.branch_inventory_failures, 1);
+  assert.equal(result.incomplete_refs, 2);
+  assert.deepEqual(result.public_refs.map((item) => [item.branch, item.state]), [
+    ["main", "incomplete"],
+    ["next", "incomplete"],
+  ]);
+  assert.ok(!reader.calls.some((path) => /\/branches\/(?:main|next)$/u.test(path)));
+});
+
+test("unmanaged actual refs are counted without exposing or scanning their names", async () => {
+  const reader = fixtureReader(false, false, 1, ["main", "feature/new-work", "legacy/v0.1"]);
+  const result = await inventoryDependencies(
+    reader,
+    [{ full_name: "fongap-labs/unmanaged", private: false, archived: false, default_branch: "main" }],
+    "fongap-labs",
+    [],
+    parseDependencyPolicy(
+      {
+        schema_version: 1,
+        mode: "advisory",
+        default_class: "project",
+        catalog: { "npm:react": { class: "project", version: null } },
+        exceptions: [],
+      },
+      "example"
+    ),
+    "2026-12-24"
+  );
+
+  assert.deepEqual(result.branch_scope, {
+    configured_refs: 0,
+    actual_governed_refs: 0,
+    absent_governed_refs: 0,
+    legacy_unconfigured_refs: 1,
+    unclassified_refs: 2,
+    default_branch_mismatches: 0,
+    branch_inventory_failures: 0,
+  });
+  assert.deepEqual(result.public_refs, []);
+  assert.ok(!JSON.stringify(result).includes("feature/new-work"));
 });
 
 test("scheduled inventory reuses existing read-only App credential", () => {

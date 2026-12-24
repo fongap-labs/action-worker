@@ -22,7 +22,7 @@ import {
 } from "./plan-dependency-remediation.ts";
 import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
-import { findDefaultBranch } from "./branch-publication-policy.ts";
+import { repositoryBranches } from "./branch-publication-policy.ts";
 import { type InventoryRepo, readInstallationInventory } from "./security-coverage-audit.ts";
 
 type Reader = Pick<GithubReader, "get">;
@@ -49,6 +49,32 @@ const lockPattern =
 const maxManifestsPerRef = 1024;
 const manifestReadConcurrency = 8;
 const maxManifestBytes = 262144;
+const maxBranchInventoryPages = 1000;
+
+async function listActualBranches(reader: Reader, repository: string): Promise<Set<string>> {
+  const branches = new Set<string>();
+  for (let page = 1; page <= maxBranchInventoryPages; page++) {
+    const result = await reader.get(
+      `repos/${repository}/branches?per_page=100&page=${page}`
+    );
+    if (!Array.isArray(result) || result.length > 100) {
+      throw new Error("Branch inventory page is invalid.");
+    }
+    for (const item of result) {
+      if (
+        !isJsonRecord(item) ||
+        typeof item.name !== "string" ||
+        item.name.length === 0 ||
+        branches.has(item.name)
+      ) {
+        throw new Error("Branch inventory item is invalid.");
+      }
+      branches.add(item.name);
+    }
+    if (result.length < 100) return branches;
+  }
+  throw new Error("Branch inventory exceeded the pagination bound.");
+}
 
 function declare(
   declarations: Declaration[],
@@ -219,8 +245,9 @@ export async function inspectRef(
   };
   try {
     const prefix = "repos/" + repository;
-    const ref = await getGithubJsonIfExists(prefix + "/branches/" + branch, (path) =>
-      reader.get(path)
+    const ref = await getGithubJsonIfExists(
+      prefix + "/branches/" + encodeURIComponent(branch),
+      (path) => reader.get(path)
     );
     if (ref === undefined) {
       result.state = "absent";
@@ -294,7 +321,7 @@ export async function inspectRef(
         result.unsupported += parsed.unsupported;
       }
     }
-    const latest = await reader.get(prefix + "/branches/" + branch);
+    const latest = await reader.get(prefix + "/branches/" + encodeURIComponent(branch));
     if (!isJsonRecord(latest) || getJsonString(latest.commit, "sha") !== commit)
       isIncomplete = true;
     if (!isIncomplete) {
@@ -320,6 +347,7 @@ export async function inventoryDependencies(
     repository: string;
     branch: Branch;
     state: Observation["state"];
+    is_policy_default: boolean;
     manifests: number;
     locks: number;
     unsupported: number;
@@ -346,6 +374,15 @@ export async function inventoryDependencies(
   let privateRepositories = 0;
   let incomplete = 0;
   let skipped = 0;
+  const branchScope = {
+    configured_refs: 0,
+    actual_governed_refs: 0,
+    absent_governed_refs: 0,
+    legacy_unconfigured_refs: 0,
+    unclassified_refs: 0,
+    default_branch_mismatches: 0,
+    branch_inventory_failures: 0,
+  };
   for (const repo of inventory) {
     if (
       !repoPattern.test(repo.full_name) ||
@@ -362,14 +399,70 @@ export async function inventoryDependencies(
       continue;
     }
     if (repo.private) privateRepositories++;
-    // Only a governed default branch has a stable identity to scan.
-    const managedBranch = findDefaultBranch(repo.full_name) ?? "";
-    if (!managedBranch) {
+    const configuredBranches = repositoryBranches(repo.full_name).sort(
+      (left, right) =>
+        Number(right.isDefault) - Number(left.isDefault) || left.branch.localeCompare(right.branch)
+    );
+    const configuredNames = new Set(configuredBranches.map((item) => item.branch));
+    const policyDefault = configuredBranches.find((item) => item.isDefault)?.branch;
+    branchScope.configured_refs += configuredBranches.length;
+    if (
+      policyDefault &&
+      typeof repo.default_branch === "string" &&
+      repo.default_branch !== policyDefault
+    ) {
+      branchScope.default_branch_mismatches++;
+    }
+    let actualBranches: Set<string>;
+    try {
+      actualBranches = await listActualBranches(reader, repo.full_name);
+    } catch {
+      branchScope.branch_inventory_failures++;
+      if (configuredBranches.length === 0) skipped++;
+      for (const configured of configuredBranches) {
+        incomplete++;
+        if (repo.private) continue;
+        publicRefs.push({
+          repository: repo.full_name,
+          branch: configured.branch,
+          state: "incomplete",
+          is_policy_default: configured.isDefault,
+          manifests: 0,
+          locks: 0,
+          unsupported: 0,
+        });
+      }
+      continue;
+    }
+    for (const branch of actualBranches) {
+      if (configuredNames.has(branch)) continue;
+      if (branch.startsWith("legacy/")) branchScope.legacy_unconfigured_refs++;
+      else branchScope.unclassified_refs++;
+    }
+    if (configuredBranches.length === 0) {
       skipped++;
       continue;
     }
-    for (const branch of [managedBranch]) {
-      const result = await inspectRef(reader, repo.full_name, branch);
+    for (const configured of configuredBranches) {
+      const branch = configured.branch;
+      let result: Observation;
+      if (actualBranches.has(branch)) {
+        branchScope.actual_governed_refs++;
+        result = await inspectRef(reader, repo.full_name, branch);
+      } else {
+        branchScope.absent_governed_refs++;
+        result = {
+          branch,
+          state: "absent",
+          manifests: 0,
+          locks: 0,
+          unsupported: 0,
+          declarations: [],
+          located: [],
+          lockPaths: [],
+          baseSha: null,
+        };
+      }
       if (result.state === "incomplete") incomplete++;
       if (result.state === "scanned") {
         if (!result.baseSha) throw new Error("Scanned branch has no base SHA.");
@@ -416,6 +509,7 @@ export async function inventoryDependencies(
         repository: repo.full_name,
         branch,
         state: result.state,
+        is_policy_default: configured.isDefault,
         manifests: result.manifests,
         locks: result.locks,
         unsupported: result.unsupported,
@@ -451,11 +545,17 @@ export async function inventoryDependencies(
     skipped,
     private_repositories: privateRepositories,
     incomplete_refs: incomplete,
+    branch_scope: branchScope,
     public_refs: publicRefs,
     common_public_dependencies: common,
     policy_mode: policy.mode,
     declared_baseline_verified:
       incomplete === 0 &&
+      branchScope.absent_governed_refs === 0 &&
+      branchScope.branch_inventory_failures === 0 &&
+      branchScope.legacy_unconfigured_refs === 0 &&
+      branchScope.unclassified_refs === 0 &&
+      branchScope.default_branch_mismatches === 0 &&
       policyCounts.different === 0 &&
       policyCounts["range-review"] === 0 &&
       policy.exceptions.every((item) => item.expires_on >= today),
@@ -500,6 +600,13 @@ async function main(): Promise<void> {
       "Skipped repositories: " + result.skipped,
       "Private repositories (details withheld): " + result.private_repositories,
       "Incomplete branch scans: " + result.incomplete_refs,
+      "Configured refs present in GitHub: " + result.branch_scope.actual_governed_refs,
+      "Configured refs absent in GitHub: " + result.branch_scope.absent_governed_refs,
+      "Legacy unconfigured refs: " + result.branch_scope.legacy_unconfigured_refs,
+      "Other unclassified refs: " + result.branch_scope.unclassified_refs,
+      "Policy/GitHub default branch mismatches: " +
+        result.branch_scope.default_branch_mismatches,
+      "Branch inventory failures: " + result.branch_scope.branch_inventory_failures,
       "Common public dependency declarations: " + result.common_public_dependencies.length,
       "Different public declarations: " +
         result.common_public_dependencies.filter((item) => item.differentDeclarations).length,
