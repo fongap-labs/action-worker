@@ -268,10 +268,17 @@ function verifyInstalledTool(tool, runtime) {
   if (!["python", "pnpm", "rust"].includes(tool)) {
     throw new Error("Unsupported exact runtime check.");
   }
-  const command = tool === "rust" ? "rustc" : tool;
+  const { command, args } =
+    tool === "pnpm" && process.platform === "win32"
+      ? {
+          // Windows npm shims are .cmd files that Node cannot spawn without a shell.
+          command: process.env.ComSpec || "cmd.exe",
+          args: ["/d", "/s", "/c", "pnpm --version"],
+        }
+      : { command: tool === "rust" ? "rustc" : tool, args: ["--version"] };
   let output;
   try {
-    output = execFileSync(command, ["--version"], {
+    output = execFileSync(command, args, {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 10000,

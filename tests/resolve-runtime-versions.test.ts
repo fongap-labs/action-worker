@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
@@ -18,6 +19,7 @@ import {
   readRuntimePlan,
   resolveRuntimeVersions,
   syncDerivedRuntimeFiles,
+  verifyRuntimeVersions,
 } from "../scripts/resolve-runtime-versions.mjs";
 
 const policy = JSON.parse(readFileSync("policies/dependency-versions.json", "utf8"));
@@ -77,6 +79,32 @@ test("central runtime catalog supplies exact toolchain versions to every project
   };
   assert.throws(() => parseRuntimeCatalog(invalidLinuxPython));
   assert.throws(() => parseRuntimeCatalog(policy, "freebsd"));
+});
+
+test("pnpm verification resolves platform launchers", () => {
+  const bin = mkdtempSync(join(tmpdir(), "runtime-pnpm-"));
+  const originalPath = process.env.PATH;
+  const runtime = parseRuntimeCatalog(policy);
+  const writeShim = (version: string) => {
+    if (process.platform === "win32") {
+      writeFileSync(join(bin, "pnpm.cmd"), `@echo off\r\necho ${version}\r\n`);
+    } else {
+      const shim = join(bin, "pnpm");
+      writeFileSync(shim, `#!/bin/sh\necho ${version}\n`);
+      chmodSync(shim, 0o755);
+    }
+  };
+  try {
+    process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
+    writeShim(runtime.pnpm);
+    assert.deepEqual(verifyRuntimeVersions("pnpm", runtime), { pnpm: runtime.pnpm });
+    writeShim("0.0.1");
+    assert.throws(() => verifyRuntimeVersions("pnpm", runtime), /does not match the central toolchain/);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 test("derived central toolchain files synchronize idempotently", () => {
