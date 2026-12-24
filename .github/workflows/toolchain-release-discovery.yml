@@ -60,11 +60,20 @@ jobs:
             node scripts/toolchain-release-discovery.ts "$RUNNER_TEMP/toolchain-release-discovery.json"
           fi
 
+      - name: Preflight durable candidates with a read-only token
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ github.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+        run: node scripts/toolchain-candidate-preflight.ts "$RUNNER_TEMP/toolchain-candidate-preflight.json"
+
       - name: Retain short-lived discovery evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: toolchain-release-discovery-${{ github.run_id }}
-          path: ${{ runner.temp }}/toolchain-release-discovery.json
+          path: |
+            ${{ runner.temp }}/toolchain-release-discovery.json
+            ${{ runner.temp }}/toolchain-candidate-preflight.json
           if-no-files-found: ignore
           retention-days: 7

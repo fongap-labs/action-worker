@@ -1688,7 +1688,7 @@ export type GithubContentsTransportOptions = {
   repository: string;
   branch?: string;
   readToken: string;
-  writeToken: string;
+  writeToken?: string;
   apiUrl?: string;
 };
 
@@ -1696,8 +1696,8 @@ export type GithubContentsTransportOptions = {
 export function createGithubContentsTransport(
   options: GithubContentsTransportOptions
 ): StateLedgerTransport {
-  if (!REPOSITORY.test(options.repository) || !options.readToken || !options.writeToken) {
-    throw new CliError("State ledger GitHub transport requires repository and tokens.", 64);
+  if (!REPOSITORY.test(options.repository) || !options.readToken) {
+    throw new CliError("State ledger GitHub transport requires a repository and read token.", 64);
   }
   const branch = options.branch ?? STATE_LEDGER_BRANCH;
   if (!/^[A-Za-z0-9._/-]+$/.test(branch) || branch.includes("..")) {
@@ -1758,6 +1758,10 @@ export function createGithubContentsTransport(
       };
     },
     async write(path, content, expectedVersion, message) {
+      const writeToken = options.writeToken;
+      if (!writeToken) {
+        throw new CliError("State ledger GitHub transport is read-only.", 77);
+      }
       const safePath = encodedPath(path);
       if (expectedVersion !== null && !SHA.test(expectedVersion)) {
         throw new CliError("State ledger expected version is invalid.", 65);
@@ -1782,7 +1786,7 @@ export function createGithubContentsTransport(
               "-",
             ],
             {
-              env: githubEnvironment(options.writeToken),
+              env: githubEnvironment(writeToken),
               input: body,
               timeoutMs: 30_000,
               maxBuffer: 1024 * 1024,

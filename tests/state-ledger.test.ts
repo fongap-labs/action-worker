@@ -544,6 +544,17 @@ test("GitHub contents transport reads blobs by file SHA and classifies CAS confl
   assert.equal(isCasConflictError(new Error("gh: HTTP 500")), false);
 });
 
+test("GitHub contents transport without a write token refuses ledger writes", async () => {
+  const transport = createGithubContentsTransport({
+    repository: "fongap-labs/action-worker",
+    readToken: "read-token",
+  });
+  await assert.rejects(
+    transport.write("state/v1/toolchain-discovery.json", "encrypted", null, "test"),
+    /State ledger GitHub transport is read-only/,
+  );
+});
+
 test("T01/T02: an unchanged ledger skips the write while real changes persist", async () => {
   const transport = new MemoryTransport();
   let clock = Date.parse(nowIso);
