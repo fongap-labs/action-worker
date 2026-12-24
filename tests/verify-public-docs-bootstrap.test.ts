@@ -19,6 +19,8 @@ test("public empty-repository bootstrap rejects source, manifests and workflow c
   for (const path of [
     "src/index.ts",
     "projects/example/release.manifest.json",
+    "projects/example/README.md",
+    "docs/extra.md",
     ".github/workflows/ci.yml",
     bridgePath,
     "docs/../src/index.ts",
