@@ -12,6 +12,34 @@ $script:phasePackagingValues = @()
 $script:phasePackagingRequired = $false
 
 # Measure each required trusted phase without printing commands or target paths.
+function Resolve-ReleasePrivacyMember {
+  param([string]$Directory, [string]$Locator)
+  $parts = @($Locator.Split('.') | ForEach-Object {
+    $value = 0
+    if (-not [int]::TryParse($_, [ref]$value) -or $value -lt 1) { throw 'Invalid release privacy locator.' }
+    $value
+  })
+  if ($parts.Count -ne 2) { throw 'Unsupported release privacy locator depth.' }
+  $objects = @(Get-ChildItem -LiteralPath $Directory -File -Recurse -Force | ForEach-Object {
+    [pscustomobject]@{
+      Relative = $_.FullName.Substring($Directory.Length + 1).Replace('\', '/')
+      Path = $_.FullName
+    }
+  } | Sort-Object -Property Relative -CaseSensitive)
+  $objectIndex = $parts[0] - 1
+  if ($objectIndex -ge $objects.Count) { throw 'Release privacy object locator is unavailable.' }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $archive = [System.IO.Compression.ZipFile]::OpenRead($objects[$objectIndex].Path)
+  try {
+    $entryIndex = $parts[1] - 1
+    if ($entryIndex -ge $archive.Entries.Count) { throw 'Release privacy archive locator is unavailable.' }
+    return ($objects[$objectIndex].Relative + '::' + $archive.Entries[$entryIndex].FullName)
+  }
+  finally {
+    $archive.Dispose()
+  }
+}
+
 function Invoke-Checked {
   param([string]$Command, [string[]]$Arguments)
   $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -35,10 +63,40 @@ function Invoke-Checked {
       }
       $trustedArguments = @('--trusted-package-names') + $script:phasePackagingValues
     }
-    & node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-windows-phase.ts') $script:stage $timeoutSeconds @trustedArguments $Command @Arguments
-    if ($LASTEXITCODE -ne 0) {
+    if ($script:stage -eq 'release-privacy') {
+      $phaseOutput = @(& node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-windows-phase.ts') $script:stage $timeoutSeconds @trustedArguments $Command @Arguments 2>&1)
+      $phaseExitCode = $LASTEXITCODE
+      foreach ($line in $phaseOutput) { Write-Host ([string]$line) }
+      if ($phaseExitCode -ne 0) {
+        foreach ($line in $phaseOutput) {
+          $diagnosticText = [string]$line
+          if (-not $diagnosticText.StartsWith('Release privacy locator {')) { continue }
+          $locatorMatch = [regex]::Match($diagnosticText, '"?locator"?\s*:\s*"?([0-9]+(?:\.[0-9]+)*)"?')
+          $ruleMatch = [regex]::Match($diagnosticText, '"?rule"?\s*:\s*"?([a-z0-9-]+)"?')
+          $sourceMatch = [regex]::Match($diagnosticText, '"?source"?\s*:\s*"?([a-z-]+)"?')
+          if (-not $locatorMatch.Success -or -not $ruleMatch.Success -or -not $sourceMatch.Success) { continue }
+          $locator = $locatorMatch.Groups[1].Value
+          try {
+            $rule = $ruleMatch.Groups[1].Value
+            $source = $sourceMatch.Groups[1].Value
+            if ($source -eq 'content' -and $rule -ne 'opaque-unverified') {
+              $member = Resolve-ReleasePrivacyMember $releaseOutput $locator
+              Write-Host ("Delta release privacy member locator={0} member={1}" -f $locator, $member)
+            }
+          }
+          catch {
+            Write-Host ("Delta release privacy member locator={0} member=unresolved" -f $locator)
+          }
+        }
+      }
+    }
+    else {
+      & node.exe (Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-windows-phase.ts') $script:stage $timeoutSeconds @trustedArguments $Command @Arguments
+      $phaseExitCode = $LASTEXITCODE
+    }
+    if ($phaseExitCode -ne 0) {
       # Never echo a child process command line: it may contain credentials.
-      throw "Delta Windows CI child process exited with code $LASTEXITCODE."
+      throw "Delta Windows CI child process exited with code $phaseExitCode."
     }
   }
   finally {
