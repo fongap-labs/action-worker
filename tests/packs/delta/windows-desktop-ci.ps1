@@ -205,7 +205,7 @@ try {
     }
     $acceptanceExtractionRoot = Join-Path $runnerTemp ("delta-release-extracted-" + [guid]::NewGuid().ToString('N'))
     Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/extract-packaging-asset.ts'),
-      $packagingTargetJson, $archive, $acceptanceExtractionRoot)
+      $packagingTargetJson, $archive, $acceptanceExtractionRoot, $env:GITHUB_ENV)
     $productRoot = $centralNames['PRODUCTROOT']
     $portableOutput = Join-Path $acceptanceExtractionRoot $productRoot
     if (-not (Test-Path -LiteralPath $portableOutput -PathType Container) -or

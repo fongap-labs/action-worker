@@ -86,6 +86,14 @@ test("release acceptance extracts archives centrally and exports the extracted d
   assert.doesNotMatch(extraction.run ?? "", /tar\.exe|7z\.exe|Expand-Archive|unzip/);
 });
 
+test("Delta Windows CI exports its centrally extracted directory to child processes", () => {
+  const script = readFileSync("tests/packs/delta/windows-desktop-ci.ps1", "utf8");
+  assert.match(
+    script,
+    /extract-packaging-asset\.ts'[\s\S]{0,180}\$acceptanceExtractionRoot,\s*\$env:GITHUB_ENV/
+  );
+});
+
 test("central extraction accepts normal unicode and space paths and rejects corrupt or escaping archives", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "aw-release-extract-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
