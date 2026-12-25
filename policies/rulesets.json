@@ -73,24 +73,6 @@
             "name": "Protect main Branch",
             "template": "protected-branch"
           }
-        },
-        "engine/dah": {
-          "line_id": "engine/dah",
-          "release_id": "delta",
-          "channels": [],
-          "merge_queue": false,
-          "ruleset": {
-            "name": "Protect engine/dah Branch"
-          }
-        },
-        "engine/dsh": {
-          "line_id": "engine/dsh",
-          "release_id": "delta",
-          "channels": [],
-          "merge_queue": false,
-          "ruleset": {
-            "name": "Protect engine Branch"
-          }
         }
       }
     },
