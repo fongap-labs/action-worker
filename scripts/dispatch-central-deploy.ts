@@ -251,7 +251,11 @@ export async function automaticDeployTargets(
       }
     }
   }
-  return targets;
+  return targets.sort(
+    (left, right) =>
+      left.product.localeCompare(right.product) ||
+      left.environment.localeCompare(right.environment)
+  );
 }
 
 async function main(): Promise<void> {

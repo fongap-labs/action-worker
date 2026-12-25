@@ -161,6 +161,23 @@ function uniqueDeploymentRule(
   return matches[0]!;
 }
 
+export function deployVariableHandoffs(
+  policy: DeployVariablePolicy = readDeployVariablePolicy(),
+  repository?: string,
+  environment?: string
+): { gateway_variable_handoff: "true" | "false"; public_variable_handoff: "true" | "false" } {
+  const gateway = uniqueDeploymentRule(policy, (rule) => Boolean(rule.variable_prefix));
+  const publicRule = uniqueDeploymentRule(policy, (rule) => Boolean(rule.public_variable_names));
+  return {
+    gateway_variable_handoff:
+      gateway.repository === repository && gateway.environment === environment ? "true" : "false",
+    public_variable_handoff:
+      publicRule.repository === repository && publicRule.environment === environment
+        ? "true"
+        : "false",
+  };
+}
+
 export function scopedDeployVariables(
   rule: DeployVariableRule,
   environment: NodeJS.ProcessEnv

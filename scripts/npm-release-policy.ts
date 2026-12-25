@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { CliError, parseJson } from "./runtime-command.ts";
+import { CliError, isMain, parseJson } from "./runtime-command.ts";
 
 export function npmReleaseRepository(): string {
   const policy = parseJson(
@@ -11,4 +11,8 @@ export function npmReleaseRepository(): string {
     throw new CliError("Release policy npm_source_repository is invalid.", 77);
   }
   return repository;
+}
+
+if (isMain(import.meta.url)) {
+  console.log(npmReleaseRepository());
 }
