@@ -55,7 +55,7 @@ export function variableEntries(value: unknown): Array<[string, string]> {
 export type DeployVariableRule = {
   credential_environment?: string;
   variable_prefix?: string;
-  from_repository_allow?: readonly string[];
+  variable_sources?: readonly string[];
   required_variables?: readonly string[];
   public_variable_names?: readonly string[];
 };
@@ -80,25 +80,27 @@ export function validateDeployVariablePolicy(value: unknown): DeployVariablePoli
   const gatewayRules: Array<{ repository: string; environment: string; rule: DeployVariableRule }> = [];
   const publicRules: Array<{ repository: string; environment: string; rule: DeployVariableRule }> = [];
   for (const [repository, environments] of Object.entries(deployments)) {
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !isJsonRecord(environments)) {
+    if (
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?$/.test(repository) ||
+      !isJsonRecord(environments)
+    ) {
       return invalid();
     }
     for (const [environment, raw] of Object.entries(environments)) {
-      if (environment !== "production" || !isJsonRecord(raw)) invalid();
+      if (environment !== "production" || !isJsonRecord(raw)) return invalid();
       const rule = raw as DeployVariableRule;
-      const keys = Object.keys(rule);
-      const isGateway = keys.includes("variable_prefix");
-      const isPublic = keys.includes("public_variable_names");
-      if (isGateway === isPublic) invalid();
+      const isGateway = rule.variable_prefix !== undefined;
+      const isPublic = rule.public_variable_names !== undefined;
+      if (isGateway === isPublic) continue;
       if (isGateway) {
         if (
           typeof rule.credential_environment !== "string" ||
           !/^[a-z][a-z0-9-]*$/.test(rule.credential_environment) ||
           typeof rule.variable_prefix !== "string" ||
           !/^[A-Z][A-Z0-9_]*$/.test(rule.variable_prefix) ||
-          !Array.isArray(rule.from_repository_allow) ||
-          rule.from_repository_allow.length === 0 ||
-          !rule.from_repository_allow.every(
+          !Array.isArray(rule.variable_sources) ||
+          rule.variable_sources.length === 0 ||
+          !rule.variable_sources.every(
             (name) =>
               typeof name === "string" &&
               variableNamePattern.test(name) &&
@@ -110,7 +112,7 @@ export function validateDeployVariablePolicy(value: unknown): DeployVariablePoli
             (name) => typeof name === "string" && variableNamePattern.test(name)
           )
         ) {
-          invalid();
+          return invalid();
         }
         gatewayRules.push({ repository, environment, rule });
       } else {
@@ -124,21 +126,21 @@ export function validateDeployVariablePolicy(value: unknown): DeployVariablePoli
               !secretNamePattern.test(name)
           )
         ) {
-          invalid();
+          return invalid();
         }
         publicRules.push({ repository, environment, rule });
       }
     }
   }
-  if (gatewayRules.length !== 1 || publicRules.length !== 1) invalid();
+  if (gatewayRules.length !== 1 || publicRules.length !== 1) return invalid();
   return value as DeployVariablePolicy;
 }
 
 export function readDeployVariablePolicy(): DeployVariablePolicy {
   return validateDeployVariablePolicy(
     parseJson(
-      readFileSync(new URL("../policies/deploy-variable-handoff.json", import.meta.url), "utf8"),
-      "Deploy variable handoff policy must be valid JSON."
+      readFileSync(new URL("../policies/deploy-secrets.json", import.meta.url), "utf8"),
+      "Deploy secret and variable policy must be valid JSON."
     )
   );
 }
@@ -181,7 +183,7 @@ export function scopedMcpHubVariables(
 
 /**
  * Runtime Variables are supplied by the protected credential Environment declared
- * in policies/deploy-variable-handoff.json. The Action Worker repository supplies
+ * in policies/deploy-secrets.json. The Action Worker repository supplies
  * only explicitly allowlisted metadata. Repository-owned runtime Variables are
  * rejected before handoff.
  */
@@ -221,7 +223,7 @@ export function mergeApprovedGatewayOpsVariables(
     Object.entries(variables).filter(([name]) => name.startsWith(prefix))
   );
   const allowedFromRepository = Object.fromEntries(
-    (handoff.rule.from_repository_allow ?? []).map((name) => [name, fromRepository[name]])
+    (handoff.rule.variable_sources ?? []).map((name) => [name, fromRepository[name]])
   );
   const approved = validateGatewayOpsVariables({ ...opsVariables, ...allowedFromRepository });
   for (const name of handoff.rule.required_variables ?? []) {
