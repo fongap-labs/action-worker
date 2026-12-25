@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 
 const releaseVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/;
 const commitPattern = /^[a-f0-9]{40}$/;
+const importHistoryBaselineRole = "immutable-import-history-baseline";
 
 /** @param {string} code @returns {never} */
 function fail(code) {
@@ -42,26 +43,31 @@ function readJson(root, relativePath, code) {
   return readJsonFile(join(root, relativePath), code);
 }
 
-/** @param {string} policyPath @returns {{ releaseVersion: string, harnessSource: string }} */
+/**
+ * @param {string} policyPath
+ * @returns {{ releaseVersion: string, importHistoryBaseline: string }}
+ */
 export function readPortablePolicy(policyPath) {
   const policy = readJsonFile(resolve(policyPath), "DELTA_PORTABLE_PREFLIGHT_POLICY_INVALID");
   if (
-    Object.keys(policy).sort().join(",") !== "harness_source,release_version,schema_version" ||
+    Object.keys(policy).sort().join(",") !==
+      "harness_source,harness_source_role,release_version,schema_version" ||
     policy.schema_version !== 1 ||
     typeof policy.release_version !== "string" ||
     !releaseVersionPattern.test(policy.release_version) ||
     typeof policy.harness_source !== "string" ||
-    !commitPattern.test(policy.harness_source)
+    !commitPattern.test(policy.harness_source) ||
+    policy.harness_source_role !== importHistoryBaselineRole
   ) {
     fail("DELTA_PORTABLE_PREFLIGHT_POLICY_INVALID");
   }
-  return { releaseVersion: policy.release_version, harnessSource: policy.harness_source };
+  return { releaseVersion: policy.release_version, importHistoryBaseline: policy.harness_source };
 }
 
 /**
  * @param {string} targetRoot
- * @param {{ releaseVersion: string, harnessSource: string }} policy
- * @returns {{ releaseVersion: string, harnessSource: string }}
+ * @param {{ releaseVersion: string, importHistoryBaseline: string }} policy
+ * @returns {{ releaseVersion: string, importHistoryBaseline: string, runtimeCommit: string }}
  */
 export function validatePortableSource(targetRoot, policy) {
   const root = resolve(targetRoot);
@@ -69,12 +75,12 @@ export function validatePortableSource(targetRoot, policy) {
     !isRecord(policy) ||
     typeof policy.releaseVersion !== "string" ||
     !releaseVersionPattern.test(policy.releaseVersion) ||
-    typeof policy.harnessSource !== "string" ||
-    !commitPattern.test(policy.harnessSource)
+    typeof policy.importHistoryBaseline !== "string" ||
+    !commitPattern.test(policy.importHistoryBaseline)
   ) {
     fail("DELTA_PORTABLE_PREFLIGHT_POLICY_INVALID");
   }
-  const expectedHarnessSource = policy.harnessSource;
+  const expectedImportHistoryBaseline = policy.importHistoryBaseline;
   const expectedReleaseVersion = policy.releaseVersion;
 
   const product = readJson(root, "apps/desktop/package.json", "DELTA_PORTABLE_PREFLIGHT_PACKAGE_JSON_INVALID");
@@ -88,9 +94,16 @@ export function validatePortableSource(targetRoot, policy) {
 
   const lock = readJson(root, "upstream.lock.json", "DELTA_PORTABLE_PREFLIGHT_UPSTREAM_LOCK_INVALID");
   const upstream = lock.upstream;
-  if (!isRecord(upstream) || upstream.commit !== expectedHarnessSource) {
+  if (!isRecord(upstream) || upstream.commit !== expectedImportHistoryBaseline) {
     fail("DELTA_PORTABLE_PREFLIGHT_UPSTREAM_PIN_MISMATCH");
   }
+
+  const engineLock = readJson(root, "engine/lock.json", "DELTA_PORTABLE_PREFLIGHT_ENGINE_LOCK_INVALID");
+  const engine = engineLock.engine;
+  if (!isRecord(engine) || typeof engine.commit !== "string" || !commitPattern.test(engine.commit)) {
+    fail("DELTA_PORTABLE_PREFLIGHT_ENGINE_LOCK_INVALID");
+  }
+  const runtimeCommit = engine.commit;
 
   const packer = readText(
     root,
@@ -137,7 +150,7 @@ export function validatePortableSource(targetRoot, policy) {
     fail("DELTA_PORTABLE_PREFLIGHT_DUPLICATE_EXTRACTION");
   }
 
-  return { releaseVersion, harnessSource: expectedHarnessSource };
+  return { releaseVersion, importHistoryBaseline: expectedImportHistoryBaseline, runtimeCommit };
 }
 
 if (import.meta.main) {
