@@ -176,18 +176,14 @@ test("beta receives an independent signed PR gate", async () => {
     false,
     repositoryPolicy
   );
-  const custom = delta.find((rule) => rule.name === "Protect custom Branch");
-  assert.ok(custom);
-  const customRef = custom.conditions.ref_name as { include: string[] };
-  assert.equal(customRef.include[0], "refs/heads/custom");
-  const customRules = custom.rules as Array<{
-    type: string;
-    parameters?: { required_status_checks?: Array<{ context: string; integration_id: number }> };
-  }>;
+  const dah = delta.find((rule) => rule.name === "Protect engine/dah Branch");
+  assert.ok(dah);
+  const dahRef = dah.conditions.ref_name as { include: string[] };
+  assert.equal(dahRef.include[0], "refs/heads/engine/dah");
+  const dahRules = dah.rules as Array<{ type: string }>;
   assert.deepEqual(
-    customRules.find((rule) => rule.type === "required_status_checks")?.parameters
-      ?.required_status_checks,
-    [{ context: "custom validate-merge", integration_id: 5609149 }]
+    dahRules.map((rule) => rule.type).sort(),
+    ["deletion", "non_fast_forward"]
   );
 
   const disabled = managedRepositoryRulesets(

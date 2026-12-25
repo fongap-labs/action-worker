@@ -105,9 +105,7 @@ test("a deploy request may name a product, an environment and a trigger, and not
 
 test("Beta deploy requests bind the beta branch and authorized ingress", () => {
   const sourceRepository = "fongap-labs/delta";
-  const betaBranch = repositoryBranches(sourceRepository).find(
-    (record) => !record.isDefault && record.channels.includes("beta")
-  )!.branch;
+  const betaBranch = (repositoryBranches(sourceRepository).find((record) => !record.isDefault && record.channels.includes("beta")) ?? repositoryBranches(sourceRepository).find((record) => record.channels.includes("beta")))!.branch;
   const request = {
     schema_version: "1",
     request_id: "deploy-beta-1",

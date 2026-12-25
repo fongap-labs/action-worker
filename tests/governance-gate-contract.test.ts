@@ -154,11 +154,11 @@ test("every governed branch resolves exactly one gate identity", () => {
   const collisionContexts = (
     collision.branch_status_contexts as Record<string, Record<string, Record<string, string>>>
   )["fongap-labs/delta"]!;
-  collisionContexts.custom!.merge_validation = collisionContexts.main!.merge_validation!;
+  collisionContexts.main!.pr_governance = collisionContexts.main!.merge_validation!;
   assert.throws(() => parseGateContract(collision), /must be unique/);
   const missing = fixture();
   delete (
     missing.branch_status_contexts as Record<string, Record<string, Record<string, unknown>>>
-  )["fongap-labs/delta"]!.custom!.ci_evidence;
+  )["fongap-labs/delta"]!.main!.ci_evidence;
   assert.throws(() => parseGateContract(missing), /missing or unsupported keys/);
 });

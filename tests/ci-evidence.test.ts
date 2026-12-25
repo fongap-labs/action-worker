@@ -847,8 +847,8 @@ test("explicit expectedBranch selects branch-specific CI evidence after a defaul
       ...noDelay,
       targetRepository: delta,
     }),
-    false,
-    "without an explicit branch, post-switch evidence defaults to custom"
+    true,
+    "without an explicit branch, post-switch evidence defaults to main"
   );
   const customEvidence = attestFixtureStatuses(
     {

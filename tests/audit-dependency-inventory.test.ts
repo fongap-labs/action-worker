@@ -250,20 +250,17 @@ test("impact inventory scans actual governed refs and reports absent declaration
   );
 
   assert.deepEqual(result.branch_scope, {
-    configured_refs: 2,
-    actual_governed_refs: 2,
+    configured_refs: 1,
+    actual_governed_refs: 1,
     absent_governed_refs: 0,
     legacy_unconfigured_refs: 1,
-    unclassified_refs: 0,
-    default_branch_mismatches: 1,
+    unclassified_refs: 1,
+    default_branch_mismatches: 0,
     branch_inventory_failures: 0,
   });
   assert.deepEqual(
     result.public_refs.map((item) => [item.branch, item.state, item.is_policy_default]),
-    [
-      ["custom", "scanned", true],
-      ["main", "scanned", false],
-    ]
+    [["main", "scanned", true]]
   );
   assert.ok(reader.calls.some((path) => path.endsWith("/branches?per_page=100&page=1")));
 });

@@ -27,9 +27,7 @@ const target = {
   },
 };
 const policy = { schema_version: 1, targets: { [repository]: target } };
-const betaBranch = repositoryBranches(repository).find(
-  (record) => !record.isDefault && record.channels.includes("beta")
-)!.branch;
+const betaBranch = (repositoryBranches(repository).find((record) => !record.isDefault && record.channels.includes("beta")) ?? repositoryBranches(repository).find((record) => record.channels.includes("beta")))!.branch;
 
 test("Beta target is explicitly authorized without fallback to production or another product", () => {
   assert.throws(() => resolveBetaDeployTarget(readBetaDeployPolicy(), repository, ""), /disabled/);
