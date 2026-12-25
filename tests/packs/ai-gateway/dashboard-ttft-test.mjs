@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { renderModels } from '#target/src/dashboard/model-status-view.ts';
+import { THEME_CSS } from '#target/src/dashboard/theme.ts';
 import { getCachedDashboardStats, usageSection, __resetDashboardCacheForTests } from '#target/src/dashboard/usage-view.ts';
 import {
   __resetUsageBufferForTests,
@@ -105,7 +106,13 @@ test('TTFT and success evidence are persisted and rendered when token detail sam
   assert.ok((await queryRecentModelEvidence(env, undefined, now)).has('code-max'));
   const html = renderModels({ models: [{ id: 'Code-Max', status: 'available' }] }, result.ttft).html;
   assert.match(html, /≤1s/);
-  assert.match(html, />20<\/div>/);
+  if (THEME_CSS.includes('.model-table{')) {
+    assert.match(html, /class="mr-samples"[^>]*>20 \/ —<\/div>/);
+    assert.match(html, /class="mr-p50-val"[^>]*><span>≤1s<\/span><span[^>]*> \/ —<\/span>/);
+    assert.doesNotMatch(html, /P99/);
+  } else {
+    assert.match(html, />20<\/div>/);
+  }
   const usageHtml = await usageSection(env, now);
   assert.ok(!usageHtml.includes('D1 已持久化'));
   assert.ok(!usageHtml.includes('统计批次在约'));
