@@ -368,7 +368,7 @@ try {
     assert.ok(!ids(result).includes('hidden'));
     const { html } = renderModels(result);
     assert.ok(html.includes('pub'));
-    assert.ok(!html.includes('hidden'));
+    assert.doesNotMatch(html, />hidden<|value="hidden"/);
     assert.equal(
       nodes.some((n) => supportsRequest(n, { model: 'hidden', protocol: 'openai', surface: 'chat_completions' })),
       true,

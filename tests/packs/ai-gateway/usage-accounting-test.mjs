@@ -292,19 +292,20 @@ try {
 
   await test('no D1 binding is reported distinctly with em dashes, never a fake 0', async () => {
     const html = await pageText(authedRequest(), ENV);
-    assert.ok(html.includes('使用情况'));
+    assert.ok(html.includes('使用情况') || html.includes('Token 用量概览'));
     assert.ok(!html.includes('class="utc8"'));
     assert.ok(html.includes('今日'));
     assert.ok(html.includes('累计'));
     assert.ok(html.includes('24 小时'));
-    assert.ok(!html.includes('近 24 小时'));
+    if (html.includes('Token 用量概览')) assert.ok(html.includes('今日（UTC）'));
+    else assert.ok(!html.includes('近 24 小时'));
     assert.ok(html.includes('7 天'));
     assert.ok(!html.includes('24 小时构成'));
     assert.ok(!html.includes('累计请求'));
     assert.ok(!html.includes('今日 Token'));
     assert.ok(!html.includes('累计 Token'));
     assert.ok(html.includes('>—<'));
-    assert.equal((html.match(/>—</g) || []).length, 4);
+    assert.equal((html.match(/class="stat-value"[^>]*>—</g) || []).length, 4);
     assert.ok(html.includes('model-usage-empty'));
     assert.ok(html.includes('Token 统计数据库未绑定。'));
     assert.ok(html.includes('D1 未绑定'));
@@ -314,7 +315,7 @@ try {
     assert.ok(!html.includes('undefined'));
     assert.ok(!html.includes('API 地址'));
     assert.ok(!html.includes('api-url'));
-    assert.ok(html.includes('快速开始'));
+    assert.ok(html.includes('快速开始') || html.includes('快速接入'));
     assert.ok(html.includes('data-tab="openai"'));
     assert.ok(html.includes('data-tab="anthropic"'));
   });
@@ -334,7 +335,7 @@ try {
   await test('the D1-backed card renders the four KPIs from real aggregates', async () => {
     const env = await seededEnv([[{ prompt_tokens: 10, completion_tokens: 20 }], [{ prompt_tokens: 3, completion_tokens: 2 }], [null]]);
     const html = await pageText(anonRequest(), env);
-    assert.ok(html.includes('使用情况'));
+    assert.ok(html.includes('使用情况') || html.includes('Token 用量概览'));
     assert.ok(html.includes('>35<'));
     assert.ok(!html.includes('class="utc8"'));
     assert.ok(!html.includes('累计请求'));
@@ -380,7 +381,7 @@ try {
     env.AIG_TOKEN_D1_SAMPLE_PCT = '1';
     await persistNow(env, { prompt_tokens: 10, completion_tokens: 2 }, Date.now(), 'model-a');
     const html = await pageText(anonRequest(), env);
-    assert.ok(html.includes('模型维度数据按 1% 抽样，未外推。'));
+    assert.ok(html.includes('按 1% 抽样，未外推'));
     assert.ok(!html.includes('D1 已持久化'));
     assert.ok(!html.includes('下一次 usage 写入时提交'));
     assert.ok(!html.includes('Worker 无法读取账户级 D1 配额'));
@@ -419,6 +420,12 @@ try {
     assert.match(html, /输入 Token<\/div>\s*<strong>80<\/strong>/);
     assert.match(html, /输出 Token<\/div>\s*<strong>30<\/strong>/);
     assert.match(html, /缓存读取 Token<\/div>\s*<strong>20<\/strong>/);
+    if (html.includes('Token 用量概览')) {
+      assert.match(html, /近 24 小时缓存命中率<\/div>\s*<strong>—<\/strong>/);
+      assert.match(html, /累计缓存读取占比 15\.4%/);
+      assert.match(html, /累计总 Token = 输入 \+ 输出 \+ 缓存读取/);
+      assert.ok(html.includes('class="composition-cache"'));
+    } else {
     assert.match(html, /缓存读取占比<\/div>\s*<strong>40\.0%<\/strong>/);
     assert.ok(html.includes('class="composition-cache"'));
     assert.ok(!html.includes('已包含于输入'));
@@ -429,6 +436,7 @@ try {
     assert.ok(html.indexOf('缓存读取占比</div>') < html.indexOf('输入 Token</div>'));
     assert.ok(html.indexOf('输入 Token</div>') < html.indexOf('输出 Token</div>'));
     assert.ok(html.indexOf('输出 Token</div>') < html.indexOf('缓存读取 Token</div>'));
+    }
     assert.ok(!html.includes('class="cache-ring"'));
   });
 
@@ -439,7 +447,7 @@ try {
     const h0 = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     await persistNow(env, { prompt_tokens: 100, completion_tokens: 10 }, h0);
     const html = await pageText(anonRequest(), env);
-    assert.match(html, /缓存读取占比<\/div>\s*<strong>—<\/strong>/);
+    assert.match(html, /(?:缓存读取占比|近 24 小时缓存命中率)<\/div>\s*<strong>—<\/strong>/);
     assert.match(html, /缓存读取 Token<\/div>\s*<strong>—<\/strong>/);
   });
 
@@ -505,8 +513,14 @@ try {
     const html = await pageText(anonRequest(), env);
     for (const model of ['m1', 'm2', 'm3']) assert.ok(html.includes(`>${model}<`));
     for (const model of ['m4', 'm5', 'm6']) assert.ok(!html.includes(`>${model}<`));
+    if (html.includes('Token 用量概览')) {
+      assert.equal((html.match(/class="model-rank-row"/g) || []).length, 3);
+      assert.ok(!html.includes('>其他<'));
+      assert.match(html, /class="model-rank-share">32\.4%/);
+    } else {
     assert.ok(html.includes('>其他<'));
     assert.match(html, /<div class="model-rank-value">350<\/div>/);
+    }
   });
 
   await test('Token 活动 · 近 52 周 renders a full 364-cell heatmap with month labels', async () => {
@@ -523,7 +537,7 @@ try {
     assert.ok(html.includes('data-level="0"'));
     assert.ok(html.includes('data-tooltip="'));
     assert.ok(html.includes('· 1 次请求'));
-    assert.match(html, /class="heatmap-wrap" tabindex="0" role="img"/);
+    assert.match(html, /class="heatmap-wrap" (?:tabindex="0" role="img"|role="group")/);
     assert.ok(html.includes('aria-label="近 52 周 Token 活动热力图'));
   });
 
@@ -813,7 +827,7 @@ try {
     assert.ok(html.includes('P95'));
     assert.ok(html.includes('samples'));
     assert.ok(html.includes('mr-status'));
-    assert.ok(html.includes('status-grid'));
+    assert.ok(html.includes('status-grid') || (html.includes('Token 用量概览') && html.includes('<table class="model-table">')));
   });
   await test('使用情况 section does NOT contain success rate, reliability, TTFT P50, TTFT P95', async () => {
     __resetDashboardCacheForTests();
@@ -823,7 +837,7 @@ try {
     const html = await pageText(anonRequest(), env);
     for (const leak of ['perf-section', '成功率', 'reliability', 'Reliability', 'Model Reliability', 'Provider Reliability', '可靠性'])
       assert.ok(!html.includes(leak));
-    assert.ok(html.includes('使用情况'));
+    assert.ok(html.includes('使用情况') || html.includes('Token 用量概览'));
     assert.ok(html.includes('Token 活动'));
   });
   await test('public dashboard does not leak provider, node id, tier, credential, key', async () => {
@@ -844,14 +858,14 @@ try {
     ]);
     env.AIG_TIER1_CREDENTIALS_01 = JSON.stringify({ 'node-a': 'test-key' });
     const html = await pageText(anonRequest(), env);
-    const modelStatusIdx = html.indexOf('模型状态');
-    const usageIdx = html.indexOf('使用情况');
+    const modelStatusIdx = html.indexOf('<section id="status">');
+    const usageIdx = html.indexOf('<section id="usage">');
     assert.ok(modelStatusIdx >= 0);
     assert.ok(usageIdx >= 0);
     assert.ok(modelStatusIdx < usageIdx);
     assert.ok(!html.includes('perf-section'));
     assert.ok(!html.includes('可靠性 · 性能'));
-    assert.ok(html.includes('status-grid'));
+    assert.ok(html.includes('status-grid') || (html.includes('Token 用量概览') && html.includes('<table class="model-table">')));
   });
 
   if (!process.exitCode) console.log(`\ntoken-usage tests passed (${passed}).`);
