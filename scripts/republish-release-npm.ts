@@ -10,6 +10,7 @@ import {
   isJsonRecord,
   runGithubCli,
 } from "./github-api.ts";
+import { npmReleaseRepository } from "./npm-release-policy.ts";
 import { configureNpmAuth, npmRegistry, publishNpmTarball } from "./npm-publish.ts";
 
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
@@ -36,7 +37,6 @@ type NpmReleaseAsset = {
 };
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const npmReleaseRepository = "fongap-labs/plugins";
 const tagPattern =
   /^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const packageNamePattern = /^@fongap-labs\/[a-z0-9][a-z0-9._-]*$/;
@@ -61,8 +61,11 @@ export function validateNpmRepublishRequest(
   ) {
     throw new CliError("::error::npm republish request is invalid.", 64);
   }
-  if (repository !== npmReleaseRepository) {
-    throw new CliError("::error::npm publication is limited to fongap-labs/plugins products.", 66);
+  if (repository !== npmReleaseRepository()) {
+    throw new CliError(
+      `::error::npm publication is limited to ${npmReleaseRepository()} products.`,
+      66
+    );
   }
   if (!stableVersionPattern.test(versionFromTag(tag))) {
     throw new CliError("::error::npm republish requires a stable X.Y.Z release tag.", 66);
@@ -114,8 +117,11 @@ export function validateNpmRelease(
       66
     );
   }
-  if (sourceMatch[1] !== npmReleaseRepository) {
-    throw new CliError("::error::npm publication requires a plugins source Release.", 66);
+  if (sourceMatch[1] !== npmReleaseRepository()) {
+    throw new CliError(
+      `::error::npm publication requires a ${npmReleaseRepository()} source Release.`,
+      66
+    );
   }
   validateRepositoryCapability(sourceMatch[1] ?? "", policy, "release-source");
 
