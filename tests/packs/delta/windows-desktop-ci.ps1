@@ -151,6 +151,8 @@ try {
   # Frozen install and all builds are executed explicitly below via pnpm.cmd.
   Invoke-Checked 'node.exe' @('scripts/delta-verify.mjs')
   # Load centrally reviewed release pins before the expensive Electron build.
+  # harness_source is the immutable first-import history baseline; the current
+  # Runtime commit comes solely from the product's engine/lock.json.
   $stage = 'portable-source-preflight'
   Write-Host "Delta Windows CI start stage=$stage"
   $portablePolicyPath = Join-Path $env:CENTRAL_CI_AW_ROOT 'policies/delta-portable-release.json'
@@ -158,8 +160,14 @@ try {
   $releaseVersion = [string]$portablePolicy.release_version
   if ($portablePolicy.schema_version -ne 1 -or
       $releaseVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$' -or
-      [string]$portablePolicy.harness_source -cnotmatch '^[a-f0-9]{40}$') {
+      [string]$portablePolicy.harness_source -cnotmatch '^[a-f0-9]{40}$' -or
+      [string]$portablePolicy.harness_source_role -cne 'immutable-import-history-baseline') {
     throw 'Invalid central Delta portable release policy.'
+  }
+  $engineLock = Get-Content -Raw -LiteralPath (Join-Path $root 'engine/lock.json') | ConvertFrom-Json
+  $runtimeCommit = if ($null -ne $engineLock.engine) { [string]$engineLock.engine.commit } else { '' }
+  if ($runtimeCommit -cnotmatch '^[a-f0-9]{40}$') {
+    throw 'Invalid Delta engine runtime lock.'
   }
   Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/delta-portable-preflight.mjs'),
     $root, $portablePolicyPath)
