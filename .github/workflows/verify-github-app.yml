@@ -1,4 +1,4 @@
-name: 手动 · 验证 GitHub App
+name: 手动 · GitHub App 校验
 
 on:
   workflow_dispatch:

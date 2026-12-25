@@ -83,7 +83,7 @@ test("formal release tag waits for the independent automatic npm workflow", asyn
     on: { repository_dispatch?: { types?: string[] }; workflow_dispatch?: unknown };
     jobs: { publish: { steps: Array<{ env?: Record<string, string> }> } };
   };
-  assert.equal(npmWorkflow.name, "自动 · npm 发包");
+  assert.equal(npmWorkflow.name, "自动 · npm 稳定版发布");
   assert.deepEqual(npmWorkflow.on.repository_dispatch?.types, ["run-npm-release"]);
   assert.equal(npmWorkflow.on.workflow_dispatch, undefined);
   const publish = releaseWorkflow.jobs.release.steps.find(

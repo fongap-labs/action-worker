@@ -1,4 +1,4 @@
-name: 自动 · PR 分发
+name: 自动 · PR 治理分发
 
 on:
   repository_dispatch:

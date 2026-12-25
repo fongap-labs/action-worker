@@ -1,4 +1,4 @@
-name: Propose release privacy allowlist
+name: 手动 · 生成隐私豁免
 
 on:
   workflow_dispatch:

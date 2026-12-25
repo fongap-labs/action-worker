@@ -12,7 +12,7 @@ on:
       - scripts/deploy-manifest.ts
       - .github/workflows/enroll-organization-repositories.yml
   workflow_run:
-    workflows: ["自动 · CI 验证"]
+    workflows: ["自动 · CI 门禁验证"]
     types: [completed]
     branches: [automation/organization-onboarding]
   schedule:

@@ -192,6 +192,7 @@ mod tests {
         json!({
             "schema_version": "2",
             "request_id": "release:1",
+            "requested_version": "1.2.3",
             "source_repository": "fongap-labs/source",
             "source_branch": "main",
             "source_sha": "a".repeat(40),

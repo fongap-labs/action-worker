@@ -1,4 +1,4 @@
-name: 自动 · PR 清理
+name: 自动 · 取消 PR 任务
 
 on:
   repository_dispatch:

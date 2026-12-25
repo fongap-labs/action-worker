@@ -7,11 +7,6 @@
       "sha256": "db585983c18eae89b3185294d250583b0c4aa12479b59cc4cca30850883ed2b7"
     },
     {
-      "repository": "fongap-labs/app-source",
-      "path": ".github/workflows/private-ref-ci.yml",
-      "sha256": "db585983c18eae89b3185294d250583b0c4aa12479b59cc4cca30850883ed2b7"
-    },
-    {
       "repository": "fongap-labs/delta-suite",
       "path": ".github/workflows/private-ref-ci.yml",
       "sha256": "db585983c18eae89b3185294d250583b0c4aa12479b59cc4cca30850883ed2b7"

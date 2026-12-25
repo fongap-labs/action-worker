@@ -1,4 +1,4 @@
-name: 自动 · 私有仓库原生 CI
+name: 复用 · 私有仓库 CI
 
 # Caller-private runners only. Public Action Worker never receives source/logs.
 on:

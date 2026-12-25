@@ -14,12 +14,12 @@
 
 | 目的 | 工作流 | 手动输入 | 自动触发 |
 |------|--------|----------|----------|
-| 发布由源仓库构建的应用 | `手动 · 发布应用` (`release-app.yml`) | `source_repository`（仓库名）、`requested_version` (必填完整版本)、`product` (多产品时必填) | `run-release-build` 分发事件 |
+| 发布由源仓库构建的应用 | `手动 · 应用发布` (`release-app.yml`) | `source_repository`（仓库名）、`requested_version` (必填完整版本)、`product` (多产品时必填) | `run-release-build` 分发事件 |
 | 补发已发布 Release 中的 npm 包 | `手动 · 补发 npm 包` (`release-npm.yml`) | `repository` (owner/name)、`tag` | `run-npm-republish` 分发事件 |
 | 发布上游镜像的第三方工具 | `手动 · 工具发布` (`release-tool.yml`) | 工具标识、完整稳定版本 | 无 |
-| 部署某个源提交 | `手动 · 部署服务` (`deploy-source-script.yml`) | `source_repository`（仓库名）、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
+| 部署某个源提交 | `手动 · 源码部署` (`deploy-source-script.yml`) | `source_repository`（仓库名）、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
 
-> `手动 · 发布应用`、`手动 · 补发 npm 包`、`手动 · 部署服务`、`手动 · 派发任务` 有 Run workflow 按钮；其余工作流自动运行。
+> `手动 · 应用发布`、`手动 · 补发 npm 包`、`手动 · 源码部署`、`手动 · 派发任务` 有 Run workflow 按钮；其余工作流自动运行。
 
 ---
 
@@ -43,7 +43,7 @@
 | `source_sha must be a full 40-character lowercase commit SHA` | SHA 格式错误 | 填完整 SHA，或留空部署当前 HEAD |
 | `default HEAD moved` / `must be the current default-branch HEAD` | 启动后默认分支有新提交 | 重新启动工作流 |
 | `Source SHA failed CI Evidence: central CI failed for ...` | 中央 CI 失败 | 打开报错链接查看失败 job，通过 PR 修复合并，等 CI 通过后重启 |
-| `Source SHA has no successful Action Worker CI Evidence` | 等待 20 分钟 CI 仍无结果 | 在 Actions → `自动 · CI 分发` 找到运行，等通过后重启 |
+| `Source SHA has no successful Action Worker CI Evidence` | 等待 20 分钟 CI 仍无结果 | 在 Actions → `自动 · 中央 CI 分发` 找到运行，等通过后重启 |
 | `was not produced by a successful Action Worker CI run` | 状态存在但写入 CI 运行未成功 | 打开报错运行查看原因；必要时合并新提交触发 CI 重跑 |
 | `Product is required because the source repository has several products.` | 多产品仓库未填 `product` | 填报错列出的产品目录名 |
 | `Unknown product: <名称>.` | `product` 非 `projects/` 下目录 | 从报错列表中选择 |
@@ -106,7 +106,7 @@ Manifest 的非空 `release_notes` 可以作为发布说明；否则从目标仓
 - 同一仓库内每个产品 `release_key` 必须不同
 - `root`：构建目录相对仓库根（如 `projects/web`），不以 `/` 开头、不含 `..`、非空
 
-启动：`手动 · 发布应用` 的 `product` 输入填产品目录名（如 `web`）；漏填报错列出可选项。不同产品并发组不同，互不排队。
+启动：`手动 · 应用发布` 的 `product` 输入填产品目录名（如 `web`）；漏填报错列出可选项。不同产品并发组不同，互不排队。
 
 构建脚本读取 `RELEASE_PRODUCT_ROOT`（产品根目录绝对路径）。
 
@@ -355,7 +355,7 @@ Action Worker 的 `.github/workflows/audit-config-scope.yml` 在中央策略变�
 
 发行隐私策略可登记经过核验的公开上游二进制上下文：记录规则、上游发行包 SHA256、原因及命中前后各 64 个字符的 SHA256。候选条目还绑定命中文件的 `content_sha256`；只有文件字节和完整上下文都精确匹配时才忽略该命中。旧条目未包含该字段，继续按原规则匹配。其他命中、上下文变更和策略无效均继续阻断。此项只用于无法安全改写的固定上游二进制，不接受路径通配、整个文件豁免或业务仓库自行授权；新增记录须在中央策略中绑定可复核的官方来源。
 
-新增候选流程：从失败的 `release-app.yml` run 选择诊断 artifact，手动运行 `Propose release privacy allowlist`，填写已核验的上游版本、发行包 SHA256 和核验理由。生成器只收录邮箱、用户目录路径和本地文件 URI 规则；密钥规则、缺少精确文件 SHA256 的命中、无上下文指纹或被截断的报告都会拒绝生成。候选 PR 只追加 `security.json` 条目，并把豁免限定到命中所在文件的 SHA256。具备仓库写权限的维护者审核当前 PR 提交后，自动化会重新验证 PR 仅包含低风险追加项，再启用 GitHub 自动合并；必需检查通过后更新主分支策略。后续文件内容变化会重新阻断并要求新的候选审核。
+新增候选流程：从失败的 `release-app.yml` run 选择诊断 artifact，手动运行「手动 · 生成隐私豁免」，填写已核验的上游版本、发行包 SHA256 和核验理由。生成器只收录邮箱、用户目录路径和本地文件 URI 规则；密钥规则、缺少精确文件 SHA256 的命中、无上下文指纹或被截断的报告都会拒绝生成。候选 PR 只追加 `security.json` 条目，并把豁免限定到命中所在文件的 SHA256。具备仓库写权限的维护者审核当前 PR 提交后，自动化会重新验证 PR 仅包含低风险追加项，再启用 GitHub 自动合并；必需检查通过后更新主分支策略。后续文件内容变化会重新阻断并要求新的候选审核。
 
 在受控本地环境复现同一份发行包后，可使用现有扫描器的 `--diagnostics --local-report <扫描目录之外的私有报告路径>` 选项将定位编号映射到完整归档相对路径。报告不包含命中值，路径本身仍可能敏感；不得上传或提交该报告，且必须选择仅当前用户可访问的目录。报告路径必须不存在，禁止覆盖，中央 CI 禁止生成该路径映射。合法版权及测试内容须逐项核实，不得以路径通配豁免替代审查。
 

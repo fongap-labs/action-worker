@@ -1,4 +1,4 @@
-name: 自动 · 私有仓库分支原生 CI
+name: 复用 · 私有分支 CI
 
 # Reusable code is public, but every job runs in the private caller's Actions context.
 # No private source is checked out on an Action Worker public runner.

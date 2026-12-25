@@ -1,4 +1,4 @@
-name: 自动 · npm 发包
+name: 自动 · npm 稳定版发布
 
 run-name: npm-release-${{ github.event.client_payload.correlation_id }}
 

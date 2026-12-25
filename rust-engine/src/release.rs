@@ -121,6 +121,7 @@ pub fn validate_release(
             "artifact_repository",
             "artifact_run_id",
             "request_id",
+            "requested_version",
             "schema_version",
             "source_branch",
             "source_repository",
@@ -135,6 +136,7 @@ pub fn validate_release(
     let source_sha = text(request, "source_sha");
     let artifact_repository = text(request, "artifact_repository");
     let artifact_name = text(request, "artifact_name");
+    let requested_version = normalize_release_version(text(request, "requested_version"))?;
     if !object
         .get("source_branch")
         .and_then(Value::as_str)
@@ -172,49 +174,43 @@ pub fn validate_release(
     let record = parsed.get(source_repository, &branch).ok_or_else(|| {
         PolicyError::new("Release source branch is not governed.", 65)
     })?;
-    // The channel is a fact of the requested version when a manifest is
-    // supplied; without one only an unambiguous branch record can infer it.
-    let channel = manifest
-        .and_then(|manifest| manifest.get("version"))
-        .and_then(Value::as_str)
-        .map(|version| if version.contains("-beta.") { "beta" } else { "stable" })
-        .or_else(|| record.is_beta_only().then_some("beta"))
-        .or_else(|| {
-            (record.supports("stable") && !record.supports("beta")).then_some("stable")
-        });
-    let reserved = |channel: &str| {
-        parsed.entries().iter().any(|entry| {
+    let is_beta = requested_version.contains("-beta.");
+    crate::policy::assert_release_version(
+        branch_policy,
+        source_repository,
+        &branch,
+        &requested_version,
+        is_beta,
+    )?;
+    // The channel is a fact of the requested version, matching contracts/release-dispatch.json.
+    let channel = if is_beta { "beta" } else { "stable" };
+    let expected_prefix = format!("{}-{channel}-", record.line_id);
+    let prefix_required = channel != "stable" || !parsed.uses_plain_stable_namespace(record);
+    let namespace_invalid = !record.supports(channel)
+        || (prefix_required && !artifact_name.starts_with(&expected_prefix))
+        || parsed.entries().iter().any(|entry| {
             entry.channels.iter().any(|entry_channel| {
                 (entry.line_id != record.line_id || entry_channel != channel)
                     && artifact_name
                         .starts_with(&format!("{}-{entry_channel}-", entry.line_id))
             })
-        })
-    };
-    let namespace_invalid = match channel {
-        Some(channel) => {
-            let expected_prefix = format!("{}-{channel}-", record.line_id);
-            let prefix_required =
-                channel != "stable" || !parsed.uses_plain_stable_namespace(record);
-            !record.supports(channel)
-                || (prefix_required && !artifact_name.starts_with(&expected_prefix))
-                || reserved(channel)
-        }
-        None => parsed
-            .entries()
-            .iter()
-            .filter(|entry| entry.line_id != record.line_id)
-            .any(|entry| {
-                entry.channels.iter().any(|entry_channel| {
-                    artifact_name.starts_with(&format!("{}-{entry_channel}-", entry.line_id))
-                })
-            }),
-    };
+        });
     if namespace_invalid {
         return Err(PolicyError::new(
             "Release artifact namespace does not match the source branch.",
             65,
         ));
+    }
+    if let Some(version) = manifest
+        .and_then(|manifest| manifest.get("version"))
+        .and_then(Value::as_str)
+    {
+        if version != requested_version {
+            return Err(PolicyError::new(
+                "::error::Release manifest version differs from the dispatch request.",
+                66,
+            ));
+        }
     }
     validate_repository_capability(source_repository, repository_policy, "release-source")?;
     let Some(manifest) = manifest else {
@@ -1086,6 +1082,7 @@ mod tests {
         json!({
             "schema_version": "2",
             "request_id": "release:1",
+            "requested_version": "1.2.3",
             "source_repository": "fongap-labs/source",
             "source_branch": "main",
             "source_sha": "a".repeat(40),
@@ -1150,6 +1147,7 @@ mod tests {
         // The same line can also publish the beta channel.
         let mut custom_beta = request();
         custom_beta["source_branch"] = json!("custom");
+        custom_beta["requested_version"] = json!("1.2.3-beta.1");
         custom_beta["artifact_name"] = json!("custom-beta-release");
         let mut custom_beta_manifest = manifest();
         custom_beta_manifest["version"] = json!("1.2.3-beta.1");
@@ -1165,6 +1163,44 @@ mod tests {
         mismatched["source_sha"] = json!("c".repeat(40));
         assert_eq!(
             validate_release_provenance(&request(), &mismatched, &cameras.0)
+                .unwrap_err()
+                .code,
+            66
+        );
+    }
+
+    #[test]
+    fn release_dispatch_contract_requires_bound_requested_version() {
+        let cameras = (branch_policy(), repository_policy());
+        assert!(validate_release(&request(), None, &cameras.1, &cameras.0).is_ok());
+        let mut missing = request();
+        missing.as_object_mut().unwrap().remove("requested_version");
+        assert_eq!(
+            validate_release(&missing, None, &cameras.1, &cameras.0)
+                .unwrap_err()
+                .code,
+            64
+        );
+        let mut invalid_version = request();
+        invalid_version["requested_version"] = json!("v1.2.3-rc.1");
+        assert_eq!(
+            validate_release(&invalid_version, None, &cameras.1, &cameras.0)
+                .unwrap_err()
+                .code,
+            64
+        );
+        let mut wrong_channel = request();
+        wrong_channel["requested_version"] = json!("1.2.3-beta.1");
+        assert_eq!(
+            validate_release(&wrong_channel, None, &cameras.1, &cameras.0)
+                .unwrap_err()
+                .code,
+            65
+        );
+        let mut wrong_manifest_version = manifest();
+        wrong_manifest_version["version"] = json!("1.2.4");
+        assert_eq!(
+            validate_release(&request(), Some(&wrong_manifest_version), &cameras.1, &cameras.0)
                 .unwrap_err()
                 .code,
             66
@@ -1486,10 +1522,11 @@ mod tests {
             validate_release(&request(), Some(&channel), &repository, &branch)
                 .unwrap_err()
                 .code,
-            65
+            66
         );
         let mut beta = request();
         beta["source_branch"] = json!("next");
+        beta["requested_version"] = json!("1.2.3-beta.1");
         beta["artifact_name"] = json!("next-beta-release");
         let mut beta_manifest = manifest();
         beta_manifest["version"] = json!("1.2.3-beta.1");

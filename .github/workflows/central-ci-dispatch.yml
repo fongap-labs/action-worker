@@ -1,4 +1,4 @@
-name: 自动 · CI 分发
+name: 自动 · 中央 CI 分发
 
 run-name: Central CI ${{ github.event.client_payload.request_id || github.run_id }}
 

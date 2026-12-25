@@ -1,4 +1,4 @@
-name: 自动 · CI 后续
+name: 自动 · CI 后续处理
 
 on:
   repository_dispatch:
