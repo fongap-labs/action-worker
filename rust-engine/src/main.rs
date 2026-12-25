@@ -1326,6 +1326,7 @@ fn dependency_drift_command(args: &[String]) -> Result<(), GateErrorKind> {
     let base = &args[3];
     let head = &args[4];
     let root = args.get(5).map(String::as_str).unwrap_or(".");
+    eprintln!("DIAG is_active_branch={} mode={} branch={} root={}", is_active_branch(branch), mode, branch, root);
     let (owner, name) = repository.split_once('/').unwrap_or(("", ""));
     if owner != "fongap-labs"
         || name.is_empty()
@@ -1334,26 +1335,28 @@ fn dependency_drift_command(args: &[String]) -> Result<(), GateErrorKind> {
         || !is_full_sha_lower(head)
         || !matches!(mode.as_str(), "local" | "pull")
     {
+        eprintln!("DIAG invalid-args");
         return Err(GateErrorKind::Invalid);
     }
     let policy = load_dependency_policy(if mode == "local" { Some(root) } else { None })
-        .map_err(|_| GateErrorKind::Invalid)?;
+        .map_err(|e| { eprintln!("DIAG policy-load: {e}"); GateErrorKind::Invalid })?;
     let today = utc_today().map_err(|_| GateErrorKind::Other)?;
 
     let (changed, introduced) = if mode == "local" {
         if !is_full_sha_lower(base) || root.is_empty() {
+            eprintln!("DIAG invalid-base");
             return Err(GateErrorKind::Invalid);
         }
         compare_dependency_trees(
             &policy,
             repository,
             branch,
-            &local_tree(root, base).map_err(|_| GateErrorKind::Invalid)?,
-            &local_tree(root, head).map_err(|_| GateErrorKind::Invalid)?,
+            &local_tree(root, base).map_err(|e| { eprintln!("DIAG local-tree-base: {e}"); GateErrorKind::Invalid })?,
+            &local_tree(root, head).map_err(|e| { eprintln!("DIAG local-tree-head: {e}"); GateErrorKind::Invalid })?,
             |blob| local_blob(root, blob),
             &today,
         )
-        .map_err(|_| GateErrorKind::Invalid)?
+        .map_err(|e| { eprintln!("DIAG compare: {e}"); GateErrorKind::Invalid })?
     } else {
         let reader = DependencyReader::new()?;
         let pr_number: u64 = base.parse().map_err(|_| GateErrorKind::Authorization)?;
