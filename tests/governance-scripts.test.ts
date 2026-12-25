@@ -168,7 +168,7 @@ test("beta receives an independent signed PR gate", async () => {
     [{ context: "validate-merge-next", integration_id: 15368 }]
   );
 
-  // A non-default governed line of a business repository gets its own gate context.
+  // The sole governed product branch carries stable and beta channels.
   const delta = managedRepositoryRulesets(
     value,
     "fongap-labs/delta",
@@ -176,19 +176,10 @@ test("beta receives an independent signed PR gate", async () => {
     false,
     repositoryPolicy
   );
-  const custom = delta.find((rule) => rule.name === "Protect custom Branch");
-  assert.ok(custom);
-  const customRef = custom.conditions.ref_name as { include: string[] };
-  assert.equal(customRef.include[0], "refs/heads/custom");
-  const customRules = custom.rules as Array<{
-    type: string;
-    parameters?: { required_status_checks?: Array<{ context: string; integration_id: number }> };
-  }>;
-  assert.deepEqual(
-    customRules.find((rule) => rule.type === "required_status_checks")?.parameters
-      ?.required_status_checks,
-    [{ context: "custom validate-merge", integration_id: 5609149 }]
-  );
+  const main = delta.find((rule) => rule.name === "Protect main Branch");
+  assert.ok(main);
+  const mainRef = main.conditions.ref_name as { include: string[] };
+  assert.deepEqual(mainRef.include, ["refs/heads/main"]);
 
   const disabled = managedRepositoryRulesets(
     value,
@@ -215,7 +206,6 @@ test("managed rulesets resolve custom ruleset names from policy records", async 
   };
   const entry = custom.repositories[repository]!;
   entry.governed_branches.main!.ruleset.name = "Custom Main Gate";
-  entry.governed_branches.custom!.ruleset.name = "Custom Line Gate";
   const rulesets = managedRepositoryRulesets(
     custom,
     repository,
@@ -224,14 +214,9 @@ test("managed rulesets resolve custom ruleset names from policy records", async 
     { [repository]: ["pr"] }
   );
   const main = rulesets.find((rule) => rule.name === "Custom Main Gate");
-  const customLine = rulesets.find((rule) => rule.name === "Custom Line Gate");
   assert.ok(main);
-  assert.ok(customLine);
   assert.deepEqual((main.conditions.ref_name as { include: string[] }).include, [
     "refs/heads/main",
-  ]);
-  assert.deepEqual((customLine.conditions.ref_name as { include: string[] }).include, [
-    "refs/heads/custom",
   ]);
 });
 

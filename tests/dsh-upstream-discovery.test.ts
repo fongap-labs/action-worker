@@ -147,7 +147,7 @@ test("L0 reads the exact Delta Custom lock and reports its content digest", asyn
     {
       async get(path: string): Promise<unknown> {
         calls.push(path);
-        if (path.endsWith("/commits/custom")) return { sha: branchHead };
+        if (path.endsWith("/commits/main")) return { sha: branchHead };
         if (path.endsWith(`/commits/${sha("9")}`)) {
           return { sha: sha("9"), commit: { tree: { sha: sha("8") } } };
         }
@@ -165,7 +165,7 @@ test("L0 reads the exact Delta Custom lock and reports its content digest", asyn
     }
   );
   assert.deepEqual(calls, [
-    `repos/${policy.target_repository}/commits/custom`,
+    `repos/${policy.target_repository}/commits/main`,
     `repos/${policy.target_repository}/contents/engine/lock.json?ref=${branchHead}`,
     `repos/${policy.upstream_repository}/commits/${sha("9")}`,
   ]);
@@ -198,7 +198,7 @@ test("a DSH tag resolving to a non-commit object requires review", async () => {
     policy,
     {
       async get(path: string): Promise<unknown> {
-        if (path.endsWith("/commits/custom")) return { sha: branchHead };
+        if (path.endsWith("/commits/main")) return { sha: branchHead };
         if (path.includes("/contents/engine/lock.json?ref=")) {
           return { encoding: "base64", content: Buffer.from(lock, "utf8").toString("base64") };
         }

@@ -15,9 +15,7 @@ const repository = "fongap-labs/delta";
 const control = "fongap-labs/action-worker";
 const grants = { [repository]: ["pr", "release-source", "release-target"] };
 const stableBranch = defaultBranch(control);
-const betaBranch = repositoryBranches(repository).find(
-  (record) => !record.isDefault && record.channels.includes("beta")
-)!.branch;
+const betaBranch = (repositoryBranches(repository).find((record) => !record.isDefault && record.channels.includes("beta")) ?? repositoryBranches(repository).find((record) => record.channels.includes("beta")))!.branch;
 
 test("Beta publication uses existing grants; closed policy denies before source reads", async () => {
   assert.equal(betaReleaseEnabled(readBetaReleasePolicy(), repository, grants, control), true);

@@ -3,34 +3,118 @@
   "mode": "ratchet",
   "default_class": "project",
   "catalog": {
-    "tool:node": { "class": "toolchain", "version": "24.24.0" },
-    "runtime:node": { "class": "project", "version": null },
-    "tool:python": { "class": "toolchain", "version": "3.14.11" },
-    "tool:python-linux": { "class": "toolchain", "version": "3.14.11" },
-    "tool:pnpm": { "class": "toolchain", "version": "11.29.1" },
-    "tool:npm": { "class": "toolchain", "version": null },
-    "tool:rust": { "class": "toolchain", "version": "1.100.1" },
-    "tool:actionlint": { "class": "toolchain", "version": "1.17.1" },
-    "tool:wrangler": { "class": "toolchain", "version": "4.158.0" },
-    "tool:uv": { "class": "toolchain", "version": null },
-    "tool:git": { "class": "toolchain", "version": null },
-    "npm:typescript": { "class": "engineering", "version": "7.0.2" },
-    "npm:@biomejs/biome": { "class": "engineering", "version": "2.6.9" },
-    "npm:@tauri-apps/cli": { "class": "engineering", "version": "2.12.6" },
-    "npm:ajv": { "class": "engineering", "version": "8.17.1" },
-    "npm:ajv-formats": { "class": "engineering", "version": "3.0.1" },
-    "npm:@playwright/mcp": { "class": "engineering", "version": "0.0.86" },
-    "npm:linguist-js": { "class": "engineering", "version": "3.0.5" },
-    "npm:@types/node": { "class": "engineering", "version": "26.6.11" },
-    "npm:vitest": { "class": "engineering", "version": null },
-    "npm:eslint": { "class": "engineering", "version": null },
-    "python:ruff": { "class": "engineering", "version": null },
-    "npm:react": { "class": "framework", "version": null },
-    "npm:vite": { "class": "engineering", "version": "8.2.2" },
-    "npm:@vitejs/plugin-react": { "class": "engineering", "version": "6.3.1" },
-    "npm:zod": { "class": "framework", "version": null },
-    "npm:wrangler": { "class": "engineering", "version": "4.158.0" },
-    "npm:electron": { "class": "framework", "version": null }
+    "tool:node": {
+      "class": "toolchain",
+      "version": "24.24.0"
+    },
+    "runtime:node": {
+      "class": "project",
+      "version": null
+    },
+    "tool:python": {
+      "class": "toolchain",
+      "version": "3.14.11"
+    },
+    "tool:python-linux": {
+      "class": "toolchain",
+      "version": "3.14.11"
+    },
+    "tool:pnpm": {
+      "class": "toolchain",
+      "version": "11.29.1"
+    },
+    "tool:npm": {
+      "class": "toolchain",
+      "version": null
+    },
+    "tool:rust": {
+      "class": "toolchain",
+      "version": "1.100.1"
+    },
+    "tool:actionlint": {
+      "class": "toolchain",
+      "version": "1.17.1"
+    },
+    "tool:wrangler": {
+      "class": "toolchain",
+      "version": "4.158.0"
+    },
+    "tool:uv": {
+      "class": "toolchain",
+      "version": null
+    },
+    "tool:git": {
+      "class": "toolchain",
+      "version": null
+    },
+    "npm:typescript": {
+      "class": "engineering",
+      "version": "7.0.2"
+    },
+    "npm:@biomejs/biome": {
+      "class": "engineering",
+      "version": "2.6.9"
+    },
+    "npm:@tauri-apps/cli": {
+      "class": "engineering",
+      "version": "2.12.6"
+    },
+    "npm:ajv": {
+      "class": "engineering",
+      "version": "8.17.1"
+    },
+    "npm:ajv-formats": {
+      "class": "engineering",
+      "version": "3.0.1"
+    },
+    "npm:@playwright/mcp": {
+      "class": "engineering",
+      "version": "0.0.86"
+    },
+    "npm:linguist-js": {
+      "class": "engineering",
+      "version": "3.0.5"
+    },
+    "npm:@types/node": {
+      "class": "engineering",
+      "version": "26.6.11"
+    },
+    "npm:vitest": {
+      "class": "engineering",
+      "version": null
+    },
+    "npm:eslint": {
+      "class": "engineering",
+      "version": null
+    },
+    "python:ruff": {
+      "class": "engineering",
+      "version": null
+    },
+    "npm:react": {
+      "class": "framework",
+      "version": null
+    },
+    "npm:vite": {
+      "class": "engineering",
+      "version": "8.2.2"
+    },
+    "npm:@vitejs/plugin-react": {
+      "class": "engineering",
+      "version": "6.3.1"
+    },
+    "npm:zod": {
+      "class": "framework",
+      "version": null
+    },
+    "npm:wrangler": {
+      "class": "engineering",
+      "version": "4.158.0"
+    },
+    "npm:electron": {
+      "class": "framework",
+      "version": null
+    }
   },
   "exceptions": [
     {
@@ -43,27 +127,19 @@
     },
     {
       "repository": "fongap-labs/delta",
-      "branch": "custom",
+      "branch": "main",
       "dependency": "npm:vite",
       "declaration": "^6.4.3",
-      "reason": "Delta Custom apps/web keeps its Vite 6 and Vite 6 React plugin profile while migration compatibility is validated; review this exception before expiry.",
+      "reason": "Delta Custom apps/web keeps its Vite 6 and Vite 6 React plugin profile while migration compatibility is validated; review this exception before expiry. (carried from former custom branch after main cutover)",
       "expires_on": "2027-06-30"
     },
     {
       "repository": "fongap-labs/delta",
-      "branch": "custom",
+      "branch": "main",
       "dependency": "npm:@vitejs/plugin-react",
       "declaration": "^4.7.0",
-      "reason": "Delta Custom uses the Vite 6 compatible React plugin 4 profile while migration compatibility is validated; review this exception before expiry.",
+      "reason": "Delta Custom uses the Vite 6 compatible React plugin 4 profile while migration compatibility is validated; review this exception before expiry. (carried from former custom branch after main cutover)",
       "expires_on": "2027-06-30"
-    },
-    {
-      "repository": "fongap-labs/delta",
-      "branch": "custom",
-      "dependency": "npm:typescript",
-      "declaration": "^6.0.3",
-      "reason": "Delta Custom retains TypeScript 6 for Typert, repository semantic tools and bundler peers; native TypeScript 7 remains available via @typescript/native. Review when supported API compatibility is established; do not auto-extend.",
-      "expires_on": "2026-12-31"
     }
   ]
 }

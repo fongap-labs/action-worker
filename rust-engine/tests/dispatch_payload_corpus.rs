@@ -20,12 +20,12 @@ fn delta_branches() -> (String, String) {
         .expect("default line")
         .branch
         .clone();
+    // Central policy permits one branch to carry both stable and beta channels.
     let beta = branches
         .iter()
         .find(|record| record.supports("beta") && record.branch != stable)
-        .expect("beta line")
-        .branch
-        .clone();
+        .map(|record| record.branch.clone())
+        .unwrap_or_else(|| stable.clone());
     (stable, beta)
 }
 
@@ -62,10 +62,13 @@ fn dispatch_payload_enforces_the_central_branch_policy() {
         task_concurrency_group("fongap-labs/DELTA", "delta", &stable)
             .expect("case-insensitive repository identity")
     );
-    assert_ne!(
-        stable_group,
-        task_concurrency_group("fongap-labs/delta", "delta", &beta).expect("valid beta identity")
-    );
+    let beta_group =
+        task_concurrency_group("fongap-labs/delta", "delta", &beta).expect("valid beta identity");
+    // Central policy permits one branch to carry both stable and beta channels;
+    // distinct concurrency groups are only required when a separate beta branch exists.
+    if beta != stable {
+        assert_ne!(stable_group, beta_group);
+    }
 
     for case in corpus["modes"].as_array().expect("modes") {
         let actual = assert_task_execution_allowed(

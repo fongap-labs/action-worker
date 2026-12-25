@@ -8,14 +8,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -26,34 +36,43 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
     "fongap-labs/delta": {
       "release_key": "delta",
-      "default_branch": "custom",
+      "default_branch": "main",
       "governed_branches": {
         "main": {
           "line_id": "main",
           "release_id": "delta",
-          "channels": ["stable", "beta"],
+          "channels": [
+            "stable",
+            "beta"
+          ],
           "merge_queue": true,
-          "ruleset": { "name": "Protect main Branch", "template": "protected-branch" }
-        },
-        "custom": {
-          "line_id": "custom",
-          "release_id": "delta-custom",
-          "channels": ["stable", "beta"],
-          "merge_queue": true,
-          "ruleset": { "name": "Protect custom Branch", "template": "protected-branch" }
+          "ruleset": {
+            "name": "Protect main Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -64,14 +83,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -82,14 +111,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -100,14 +139,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -118,14 +167,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -136,14 +195,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -154,14 +223,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     },
@@ -172,14 +251,24 @@
         "main": {
           "line_id": "main",
           "release_id": "",
-          "channels": ["stable"],
-          "ruleset": { "name": "Protect Stable Branch", "template": "protected-branch" }
+          "channels": [
+            "stable"
+          ],
+          "ruleset": {
+            "name": "Protect Stable Branch",
+            "template": "protected-branch"
+          }
         },
         "next": {
           "line_id": "next",
           "release_id": "",
-          "channels": ["beta"],
-          "ruleset": { "name": "Protect Beta Branch", "template": "protected-branch" }
+          "channels": [
+            "beta"
+          ],
+          "ruleset": {
+            "name": "Protect Beta Branch",
+            "template": "protected-branch"
+          }
         }
       }
     }
@@ -191,9 +280,15 @@
       "bypass_actors": [],
       "conditions": {},
       "rules": [
-        { "type": "deletion" },
-        { "type": "non_fast_forward" },
-        { "type": "required_linear_history" },
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "required_linear_history"
+        },
         {
           "type": "pull_request",
           "parameters": {
@@ -201,11 +296,16 @@
             "dismiss_stale_reviews_on_push": false,
             "required_reviewers": [],
             "require_code_owner_review": false,
-            "dismissal_restriction": { "enabled": false, "allowed_actors": [] },
+            "dismissal_restriction": {
+              "enabled": false,
+              "allowed_actors": []
+            },
             "require_last_push_approval": false,
             "required_review_thread_resolution": false,
             "require_extra_approval_for_unattributed_changes": false,
-            "allowed_merge_methods": ["squash"]
+            "allowed_merge_methods": [
+              "squash"
+            ]
           }
         },
         {
@@ -214,7 +314,10 @@
             "strict_required_status_checks_policy": true,
             "do_not_enforce_on_create": false,
             "required_status_checks": [
-              { "context": "validate-merge", "integration_id": 5609149 }
+              {
+                "context": "validate-merge",
+                "integration_id": 5609149
+              }
             ]
           }
         }
@@ -230,20 +333,30 @@
       "conditions": {
         "ref_name": {
           "exclude": [],
-          "include": ["refs/heads/legacy/**"]
+          "include": [
+            "refs/heads/legacy/**"
+          ]
         }
       },
       "rules": [
-        { "type": "deletion" },
-        { "type": "non_fast_forward" },
-        { "type": "update" }
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "update"
+        }
       ]
     }
   ],
   "release_routes": {
     "fongap-labs/delta": {
-      "main": { "stable": null, "beta": null },
-      "custom": { "stable": null, "beta": null }
+      "main": {
+        "stable": null,
+        "beta": null
+      }
     }
   },
   "merge_queue": {
@@ -264,11 +377,31 @@
   },
   "reserved_branch_rulesets": [],
   "obsolete_rulesets": [
-    { "name": "Protect Main Branch", "ref": "refs/heads/main" },
-    { "name": "Protect Dev Branch", "ref": "refs/heads/dev" },
-    { "name": "Protect Development Branch", "ref": "refs/heads/dev" },
-    { "name": "Protect Next Branch", "ref": "refs/heads/next" },
-    { "repository": "fongap-labs/delta", "name": "Protect Stable Branch", "ref": "refs/heads/main" },
-    { "repository": "fongap-labs/delta", "name": "Protect Beta Branch", "ref": "refs/heads/next" }
+    {
+      "name": "Protect Main Branch",
+      "ref": "refs/heads/main"
+    },
+    {
+      "name": "Protect Dev Branch",
+      "ref": "refs/heads/dev"
+    },
+    {
+      "name": "Protect Development Branch",
+      "ref": "refs/heads/dev"
+    },
+    {
+      "name": "Protect Next Branch",
+      "ref": "refs/heads/next"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "name": "Protect Stable Branch",
+      "ref": "refs/heads/main"
+    },
+    {
+      "repository": "fongap-labs/delta",
+      "name": "Protect Beta Branch",
+      "ref": "refs/heads/next"
+    }
   ]
 }

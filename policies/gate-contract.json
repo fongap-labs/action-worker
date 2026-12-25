@@ -30,11 +30,6 @@
         "pr_governance": "main PR Governance",
         "ci_evidence": "main CI Evidence",
         "merge_validation": "main validate-merge"
-      },
-      "custom": {
-        "pr_governance": "custom PR Governance",
-        "ci_evidence": "custom CI Evidence",
-        "merge_validation": "custom validate-merge"
       }
     },
     "fongap-labs/delta-suite": {
@@ -127,8 +122,12 @@
       ".github/workflows/central-ci-dispatch.yml",
       ".github/workflows/handle-pr-dispatch.yml"
     ],
-    "ci_failure": [".github/workflows/central-ci-dispatch.yml"],
-    "pr_governance": [".github/workflows/handle-pr-dispatch.yml"],
+    "ci_failure": [
+      ".github/workflows/central-ci-dispatch.yml"
+    ],
+    "pr_governance": [
+      ".github/workflows/handle-pr-dispatch.yml"
+    ],
     "main_write_guard": [
       ".github/workflows/central-ci-dispatch.yml",
       ".github/workflows/ci-follow-up.yml",
