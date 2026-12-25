@@ -55,11 +55,11 @@ fn dependency_drift_command_matches_the_local_mode_contract() {
         .output()
         .expect("engine binary must run");
     let stdout = String::from_utf8(output.stdout).expect("stdout must be UTF-8");
-    let stderr = String::from_utf8(output.stderr).expect("stderr must be UTF-8");
     assert_eq!(output.status.code(), Some(1));
-    assert!(stdout.contains("\"mode\":\"ratchet\""), "stdout: {stdout} stderr: {stderr}");
-    assert!(stdout.contains("\"changed\":1"), "stdout: {stdout} stderr: {stderr}");
-    assert!(stdout.contains("\"introduced\":1"), "stdout: {stdout} stderr: {stderr}");
+    assert!(stdout.contains("\"mode\":\"ratchet\""), "stdout: {stdout}");
+    assert!(stdout.contains("\"changed\":1"), "stdout: {stdout}");
+    assert!(stdout.contains("\"introduced\":1"), "stdout: {stdout}");
+    let stderr = String::from_utf8(output.stderr).expect("stderr must be UTF-8");
     assert!(stderr.contains("rejected new dependency version drift"), "stderr: {stderr}");
 
     let _ = fs::remove_dir_all(&root);
