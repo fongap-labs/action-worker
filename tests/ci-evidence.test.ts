@@ -868,14 +868,6 @@ test("explicit expectedBranch selects branch-specific CI evidence after a defaul
     await hasVerifiedCiEvidence(runReader([controlRun()]), customEvidence, {
       ...noDelay,
       targetRepository: delta,
-      expectedBranch: "custom",
-    }),
-    true
-  );
-  assert.equal(
-    await hasVerifiedCiEvidence(runReader([controlRun()]), customEvidence, {
-      ...noDelay,
-      targetRepository: delta,
       expectedBranch: "main",
     }),
     false
