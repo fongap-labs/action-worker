@@ -2,6 +2,7 @@
 import { createMockD1 } from '#kit/mock-d1-database.mjs';
 import { convertStream } from './conversion-matrix-adapters.mjs';
 import { ensureModelTtftContainers, fmtModelTtft } from '#target/src/dashboard/model-status-view.ts';
+import { THEME_CSS } from '#target/src/dashboard/theme.ts';
 import { __resetDashboardCacheForTests, dashboardResponse } from '#target/src/dashboard/pages.ts';
 import { metricsResponse } from '#target/src/observability/diagnostic-endpoints.ts';
 import { reportedUsageFromPayload } from '#target/src/observability/reported-usage.ts';
@@ -1750,13 +1751,14 @@ try {
     check('C01 all 8 public models have a TTFT container (missing rows -> insufficient)', allPresent, `keys=${JSON.stringify([...ttft.keys()])}`);
 
     const emptyEntry = fmtModelTtft(ttft.get('vision'));
+    const missingPlaceholder = THEME_CSS.includes('.model-table{') ? '—' : '--';
     check(
       'C01b no-data container renders insufficient/noSamples (-- not --s)',
       emptyEntry.p50Insufficient === true &&
         emptyEntry.p95Insufficient === true &&
         emptyEntry.noSamples === true &&
-        emptyEntry.p50 === '--' &&
-        emptyEntry.p95 === '--',
+        emptyEntry.p50 === missingPlaceholder &&
+        emptyEntry.p95 === missingPlaceholder,
     );
   }
 

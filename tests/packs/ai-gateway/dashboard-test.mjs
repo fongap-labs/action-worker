@@ -4,6 +4,7 @@ import { collectVarsFromEnv } from '#target/scripts/github-deployment-config.ts'
 import { renderHeatmap } from '#target/src/dashboard/heatmap-view.ts';
 import { buildCalendarHeatmap } from '#target/src/dashboard/heatmap.ts';
 import { filterDashboardModelStatus, publicModelStatus, renderModels } from '#target/src/dashboard/model-status-view.ts';
+import { dashboardResponse } from '#target/src/dashboard/pages.ts';
 import { quickStartSection } from '#target/src/dashboard/quick-start-view.ts';
 import { readmeStatusSvgResponse, renderReadmeStatusSvg } from '#target/src/dashboard/readme-status.ts';
 import { THEME_CSS } from '#target/src/dashboard/theme.ts';
@@ -771,7 +772,18 @@ try {
     assert.ok(html.includes('通用模型'), 'general model group keeps its Chinese label');
     assert.ok(html.includes('编程模型'), 'code-prefixed models are presented as 编程模型');
     assert.ok(!html.includes('Code 模型'), 'mixed-language Code 模型 label is removed');
-    assert.ok(html.includes('服务状态 · TTFT (24h)'), 'TTFT scope is shown once in the status-panel note');
+    // The compact renderer and the previously deployed renderer are independently
+    // versioned while the central pack is deployed ahead of the product PR.
+    if (THEME_CSS.includes('.model-table{')) {
+      assert.ok(html.includes('服务状态 · TTFT / 完成时间 (24h)'), 'both latency scopes are shown once');
+      assert.equal((html.match(/class="model-row"/g) || []).length, 4);
+      assert.match(html, /<span>P50<\/span><span>P95<\/span><span>Samples<\/span>/);
+      assert.doesNotMatch(html, /P99/);
+      assert.match(html, /class="mr-samples"[^>]*>— \/ —<\/div>/);
+    } else {
+      assert.ok(html.includes('服务状态 · TTFT (24h)'), 'TTFT scope is shown once in the status-panel note');
+      assert.match(html, /<span>P95 \/ P99<\/span>/);
+    }
     assert.ok(html.includes('<span>Samples</span>'), 'sample column header is shortened to Samples');
     assert.ok(!html.includes('Samples (24h)'), '24h is not repeated in the Samples column header');
   }
@@ -899,7 +911,7 @@ try {
       'status cards use shrinkable grid tracks and cannot force the page wider',
     );
     assert.ok(
-      THEME_CSS.includes('--brand:#19283E') && THEME_CSS.includes('--heat-4:#19283E'),
+      THEME_CSS.includes('--brand:#19283E') && (THEME_CSS.includes('.model-table{') ? THEME_CSS.includes('--heat-4:var(--brand)') : THEME_CSS.includes('--heat-4:#19283E')),
       'dashboard uses the navy brand palette',
     );
     assert.ok(!THEME_CSS.includes('.composition-layout{'), 'composition no longer reserves an empty title column');
@@ -1019,10 +1031,15 @@ try {
     const source = fs.readFileSync(join(root, 'src', 'dashboard', 'pages.ts'), 'utf8');
     assert.ok(source.includes("viewBox='0 0 48 48'"), 'favicon uses a compact square canvas for the AI Gateway mark');
     assert.ok(!source.includes('<text'), 'favicon must not depend on a font glyph');
+    const page = await dashboardResponse(new Request('https://gateway.example.com/'), { AIG_LOG_LEVEL: 'none' });
+    const html = await page.text();
+    const compact = THEME_CSS.includes('.model-table{');
+    const expectedStroke = compact ? '%2319283E' : '%230f5d53';
     assert.ok(
-      source.includes("stroke='%230f5d53'") && source.includes("d='M7 37L24 5L41 37Q33 40 24 31Q15 40 7 37Z'"),
-      'favicon uses the original teal palette and one uninterrupted triangle-convergence mark',
+      html.includes(`stroke='${expectedStroke}'`) && source.includes("d='M7 37L24 5L41 37Q33 40 24 31Q15 40 7 37Z'"),
+      'the emitted favicon uses the approved palette and preserves the original triangle-convergence mark',
     );
+    assert.match(THEME_CSS, compact ? /\.brand-logo\{[^}]*color:var\(--brand\)/ : /\.brand-logo\{[^}]*color:#0f5d53/, 'header mark and favicon use the same approved color');
     assert.ok(!source.includes('M17.5 20H30.5'), 'logo does not rely on an A crossbar');
     assert.ok(!source.includes("preserveAspectRatio='none'"), 'favicon must not stretch the logo');
     assert.ok(source.includes('One endpoint. Built for upstream change.'), 'brand slogan stays in the compact header instead of a hero block');
