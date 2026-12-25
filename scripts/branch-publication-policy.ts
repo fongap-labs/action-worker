@@ -278,7 +278,11 @@ export function assertReleaseVersion(
   ) {
     return;
   }
-  invalid("Release version or channel does not match the requested publication.");
+  invalid(
+    isPrerelease
+      ? "Release version or channel does not match the requested publication. Specify a source branch that declares the beta channel."
+      : "Release version or channel does not match the requested publication."
+  );
 }
 
 /** Validate the actual Git tag, not just the manifest's claimed version or channel. */

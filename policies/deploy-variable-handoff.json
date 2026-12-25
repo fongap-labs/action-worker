@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "deployments": {
+    "fongap-labs/ai-gateway": {
+      "production": {
+        "credential_environment": "ai-gateway-ops",
+        "variable_prefix": "AIG_",
+        "from_repository_allow": ["CLOUDFLARE_ACCOUNT_ID_SECONDARY"],
+        "required_variables": ["AIG_MODELS_CONFIG"]
+      }
+    },
+    "fongap-labs/mcp-hub": {
+      "production": {
+        "public_variable_names": [
+          "CLOUDFLARE_ACCOUNT_ID_SECONDARY",
+          "MCP_D1_ID",
+          "MCP_PUBLIC_URL",
+          "MCP_ACTIVE_ID",
+          "MCP_ACCESS_ISSUER",
+          "MCP_ACCESS_AUD",
+          "MCP_AUTH_MODE",
+          "MCP_OAUTH_TTL",
+          "GMC_WRITE_MODE",
+          "GMC_CONTENT_MODE",
+          "MCP_CRYPTO_SECRET_SYNC"
+        ]
+      }
+    }
+  }
+}

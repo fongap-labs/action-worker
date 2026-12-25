@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { npmReleaseRepository } from "./npm-release-policy.ts";
 import { configureNpmAuth, npmRegistry, publishNpmTarball } from "./npm-publish.ts";
 import {
   ensureDistTag,
@@ -11,7 +12,6 @@ import { appendLines, CliError, parseJson, runText } from "./runtime-command.ts"
 
 type ReleaseAsset = { name: string; sha256: string };
 
-const npmReleaseRepository = "fongap-labs/plugins";
 const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 /**
@@ -31,9 +31,10 @@ export function selectPreTagNpmAsset(
   isPrerelease: boolean,
   assets: readonly ReleaseAsset[]
 ): ReleaseAsset | null {
-  if (targetRepository !== npmReleaseRepository) return null;
-  if (sourceRepository !== npmReleaseRepository) {
-    throw new CliError("::error::npm release source must be fongap-labs/plugins.", 66);
+  const authorizedRepository = npmReleaseRepository();
+  if (targetRepository !== authorizedRepository) return null;
+  if (sourceRepository !== authorizedRepository) {
+    throw new CliError(`::error::npm release source must be ${authorizedRepository}.`, 66);
   }
   // Beta releases remain GitHub-only even if their assets contain an npm tarball.
   if (isPrerelease || version.includes("-")) return null;

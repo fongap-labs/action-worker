@@ -900,10 +900,12 @@ pub fn assert_release_version(
     {
         return Ok(());
     }
-    Err(PolicyError::new(
-        "Release version or channel does not match the requested publication.",
-        65,
-    ))
+    let message = if is_prerelease {
+        "Release version or channel does not match the requested publication. Specify a source branch that declares the beta channel."
+    } else {
+        "Release version or channel does not match the requested publication."
+    };
+    Err(PolicyError::new(message, 65))
 }
 
 /// Route bounds are optional per release line and channel. A null or absent

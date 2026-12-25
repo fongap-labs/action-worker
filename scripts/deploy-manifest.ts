@@ -456,7 +456,8 @@ export function validateTrustedManifestResult(
   }
   if (
     !isJsonRecord(parsed) ||
-    !["1", "2"].includes(String(parsed.schema_version)) ||
+    typeof parsed.schema_version !== "string" ||
+    !["1", "2"].includes(parsed.schema_version) ||
     parsed.repository !== repository ||
     parsed.source_sha !== sourceSha ||
     parsed.product !== product ||

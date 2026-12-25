@@ -8,10 +8,10 @@ import {
   isJsonRecord,
   runGithubCli,
 } from "./github-api.ts";
+import { npmReleaseRepository } from "./npm-release-policy.ts";
 import { publishNpmBeforeTag } from "./release-npm-gate.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
-const sourceRepository = "fongap-labs/plugins";
 const controlRepository = "fongap-labs/action-worker";
 const workflowFile = "release-npm-auto.yml";
 const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -45,9 +45,10 @@ export function validateNpmDispatch(value: unknown): NpmDispatchRequest {
       "sha256",
     ].map((key) => [key, getJsonString(value, key)])
   ) as NpmDispatchRequest;
+  const authorizedRepository = npmReleaseRepository();
   if (
-    request.source_repository !== sourceRepository ||
-    request.target_repository !== sourceRepository ||
+    request.source_repository !== authorizedRepository ||
+    request.target_repository !== authorizedRepository ||
     !/^[1-9][0-9]*$/.test(request.release_id) ||
     !/^[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*$/.test(request.correlation_id) ||
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(request.release_key) ||
@@ -56,7 +57,10 @@ export function validateNpmDispatch(value: unknown): NpmDispatchRequest {
     request.asset_name !== `fongap-labs-${request.release_key}.tgz` ||
     !/^[0-9a-f]{64}$/.test(request.sha256)
   ) {
-    throw new CliError("::error::Only verified stable plugins npm releases are allowed.", 66);
+    throw new CliError(
+      `::error::Only verified stable ${authorizedRepository} npm releases are allowed.`,
+      66
+    );
   }
   return request;
 }
@@ -72,10 +76,11 @@ export async function dispatchAndWaitForNpm(options: {
   runId: string;
   attempt: string;
 }): Promise<void> {
+  const authorizedRepository = npmReleaseRepository();
   const request = validateNpmDispatch({
     correlation_id: `${options.runId}-${options.attempt}-${options.releaseId}`,
-    source_repository: sourceRepository,
-    target_repository: sourceRepository,
+    source_repository: authorizedRepository,
+    target_repository: authorizedRepository,
     release_id: options.releaseId,
     release_key: options.releaseKey,
     version: options.version,
@@ -189,11 +194,12 @@ async function assertPreparedTarball(
 
 export async function prepareNpmDispatch(requestValue: unknown, token: string): Promise<void> {
   const request = validateNpmDispatch(requestValue);
+  const authorizedRepository = npmReleaseRepository();
   if (!token) {
     throw new CliError("::error::Target-scoped Draft Release token is required.", 77);
   }
   const release = await getGithubJson(
-    `repos/${sourceRepository}/releases/${request.release_id}`,
+    `repos/${authorizedRepository}/releases/${request.release_id}`,
     token
   );
   if (
@@ -210,7 +216,10 @@ export async function prepareNpmDispatch(requestValue: unknown, token: string): 
   }
   const body = getJsonString(release, "body");
   if (
-    !/^Source: https:\/\/github\.com\/fongap-labs\/plugins\/commit\/[0-9a-f]{40}$/m.test(body) ||
+    !new RegExp(
+      `^Source: https://github\\.com/${authorizedRepository.replaceAll(".", "\\.")}/commit/[0-9a-f]{40}$`,
+      "m"
+    ).test(body) ||
     !/^Central CI Evidence: success$/m.test(body) ||
     !/^Main Write Guard: success via PR #[1-9][0-9]*$/m.test(body)
   ) {
@@ -237,7 +246,7 @@ export async function prepareNpmDispatch(requestValue: unknown, token: string): 
   const directory = preparedNpmDirectory();
   await mkdir(directory, { recursive: true });
   await runGithubCli(
-    ["release", "download", request.tag, "--repo", sourceRepository, "--dir", directory],
+    ["release", "download", request.tag, "--repo", authorizedRepository, "--dir", directory],
     token
   );
   await assertPreparedTarball(directory, request);
