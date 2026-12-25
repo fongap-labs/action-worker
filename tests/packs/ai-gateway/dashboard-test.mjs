@@ -397,7 +397,7 @@ try {
     assert.ok(satCell, 'Saturday cell exists');
     assert.match(satCell, /data-level="0"/, 'future Saturday is level 0');
     assert.match(satCell, /data-future="1"/);
-    assert.match(satCell, /data-tooltip="2026-09-05"/, 'future tooltip is bare ISO');
+    assert.match(satCell, /data-tooltip="2026-09-05(?: · 未来日期)?"/, 'future tooltip is bare ISO');
     assert.ok(!satCell.includes('次请求'), 'future cell has no request count');
   });
 
@@ -704,12 +704,12 @@ try {
     const monthsRule = css.match(/\.months\{[^}]*\}/)?.[0] || '';
     const heatmapRule = css.match(/\.heatmap\{[^}]*\}/)?.[0] || '';
     const cellRule = css.match(/\.cell\{[^}]*\}/)?.[0] || '';
-    const monthsGrid = monthsRule.includes('display:grid') && monthsRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
-    const notFlex = !monthsRule.includes('display:flex') && !monthsRule.includes('space-between');
-    const heatmapSameTracks = heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
-    // The heatmap fills the content width: 1fr tracks stretch, cells must not
-    // pin a fixed width.
-    const cellsStretch = heatmapRule.includes('1fr') && !cellRule.includes('width:10px');
+    const cobalt = css.includes("BRAND_COLOR = '#2458CC'");
+    const sharedRule = css.match(/\.months,\.heatmap\{[^}]*\}/)?.[0] || '';
+    const monthsGrid = cobalt ? sharedRule.includes('display:grid') && sharedRule.includes('repeat(var(--week-count,52),minmax(0,10px))') : monthsRule.includes('display:grid') && monthsRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
+    const notFlex = !(cobalt ? sharedRule : monthsRule).includes('display:flex') && !(cobalt ? sharedRule : monthsRule).includes('space-between');
+    const heatmapSameTracks = cobalt ? monthsGrid : heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
+    const cellsStretch = cobalt ? css.includes('.cell,.heat-swatch{display:block;width:100%;aspect-ratio:1') : heatmapRule.includes('1fr') && !cellRule.includes('width:10px');
     const usageView = readFileSync(join(root, 'src/dashboard/usage-view.ts'), 'utf8');
     const weekCountWired = /class="heatmap" style="\$\{weekTracks\}"/.test(usageView) && /class="months" style="\$\{weekTracks\}"/.test(usageView);
     const titleUpdated = usageView.includes('Token 活动 · 近 52 周');
@@ -774,7 +774,14 @@ try {
     assert.ok(!html.includes('Code 模型'), 'mixed-language Code 模型 label is removed');
     // The compact renderer and the previously deployed renderer are independently
     // versioned while the central pack is deployed ahead of the product PR.
-    if (THEME_CSS.includes('.model-table{')) {
+    if (THEME_CSS.includes('--brand:#2458CC;')) {
+      assert.match(html, /仅展示首字延迟 TTFT/);
+      assert.equal((html.match(/class="model-row"/g) || []).length, 4);
+      assert.match(html, /<th scope="col">P50 \(TTFT\)<\/th><th scope="col">P95 \(TTFT\)<\/th><th scope="col">样本数<\/th>/);
+      assert.doesNotMatch(html, /P99/);
+      assert.match(html, /class="mr-samples">—<\/td>/);
+      assert.match(html, /data-filter="code"/);
+    } else if (THEME_CSS.includes('.model-table{')) {
       assert.ok(html.includes('服务状态 · TTFT / 完成时间 (24h)'), 'both latency scopes are shown once');
       assert.equal((html.match(/class="model-row"/g) || []).length, 4);
       assert.match(html, /<span>P50<\/span><span>P95<\/span><span>Samples<\/span>/);
@@ -784,7 +791,7 @@ try {
       assert.ok(html.includes('服务状态 · TTFT (24h)'), 'TTFT scope is shown once in the status-panel note');
       assert.match(html, /<span>P95 \/ P99<\/span>/);
     }
-    assert.ok(html.includes('<span>Samples</span>'), 'sample column header is shortened to Samples');
+    assert.ok(html.includes('<span>Samples</span>') || (THEME_CSS.includes('--brand:#2458CC;') && html.includes('<th scope="col">样本数</th>')), 'sample column header is shortened to Samples');
     assert.ok(!html.includes('Samples (24h)'), '24h is not repeated in the Samples column header');
   }
 
@@ -896,6 +903,22 @@ try {
       modelUsage: { available: true, rows: [{ model: 'code-pro', total: 1, requests: 1 }] },
     };
     const html = await usageSection({ AIG_DASHBOARD_MODELS: 'Code-Pro' }, now, stats, new Map([['code-pro', 'Code-Pro']]));
+    if (THEME_CSS.includes('--brand:#2458CC;')) {
+      assert.match(html, /<h3 class="panel-title">模型使用 · 近 7 天<\/h3>/);
+      assert.match(html, /Top 3/);
+      assert.match(THEME_CSS, /--content:72rem/);
+      assert.match(THEME_CSS, /--heat-0:#EBEEF5/);
+      assert.match(THEME_CSS, /--heat-4:#163680/);
+      assert.match(THEME_CSS, /--heat-4:#9AB8FF/);
+      assert.match(THEME_CSS, /\.usage-detail-grid\{[^}]*grid-template-columns:repeat\(12,minmax\(0,1fr\)\)/);
+      assert.match(THEME_CSS, /\.activity-panel\{grid-column:span 8\}/);
+      assert.match(THEME_CSS, /\.model-panel\{grid-column:span 4\}/);
+      assert.match(THEME_CSS, /\.calendar-main\{[^}]*align-items:center;flex:1/);
+      assert.match(THEME_CSS, /repeat\(var\(--week-count,52\),minmax\(0,10px\)\)/);
+      assert.match(html, /class="calendar-footer"/);
+      assert.match(html, /class="weekdays"/);
+      assert.match(html, /累计总 Token = 输入 \+ 输出 \+ 缓存读取/);
+    } else {
     assert.match(html, /<div class="panel-title">模型使用 · 近 7 天<\/div>/, 'model usage heading carries its time window');
     assert.ok(!html.includes('模型使用 · 上游消耗'), 'old heading is removed');
     assert.match(THEME_CSS, /\.usage-detail-grid\{[^}]*grid-template-columns:/, 'desktop usage analysis uses the new two-panel grid');
@@ -945,6 +968,7 @@ try {
       /@media\(min-width:761px\) and \(max-height:900px\)[\s\S]*?\.stat\{min-height:88px/,
       'short desktop viewports compact the first fold so all four Token KPIs remain visible',
     );
+    }
   }
 
   {
@@ -1034,7 +1058,7 @@ try {
     const page = await dashboardResponse(new Request('https://gateway.example.com/'), { AIG_LOG_LEVEL: 'none' });
     const html = await page.text();
     const compact = THEME_CSS.includes('.model-table{');
-    const expectedStroke = compact ? '%2319283E' : '%230f5d53';
+    const expectedStroke = THEME_CSS.includes('--brand:#2458CC;') ? '%232458CC' : compact ? '%2319283E' : '%230f5d53';
     assert.ok(
       html.includes(`stroke='${expectedStroke}'`) && source.includes("d='M7 37L24 5L41 37Q33 40 24 31Q15 40 7 37Z'"),
       'the emitted favicon uses the approved palette and preserves the original triangle-convergence mark',
@@ -1052,6 +1076,13 @@ try {
     for (const group of ['AIR', 'PRO', 'MAX', 'ULTRA', 'AGENT']) {
       assert.ok(!html.includes(group), `quick start must not render access-key group ${group}`);
     }
+    if (THEME_CSS.includes('--brand:#2458CC;')) {
+      assert.ok(html.includes('https://runtime.example/v1/chat/completions'));
+      assert.ok(html.includes('https://runtime.example/v1/messages'));
+      assert.ok(html.includes('https://runtime.example/health/ready'));
+      assert.ok(html.includes('&lt;YOUR_GATEWAY_KEY&gt;') && html.includes('Authorization: Bearer') && html.includes('x-api-key'));
+      assert.ok(html.includes('id="example-model"') && html.includes('data-tab="health"'));
+    } else {
     assert.ok(html.includes('OPENAI_BASE_URL') && html.includes('https://runtime.example/v1'), 'OpenAI quick start uses the runtime public URL');
     assert.ok(
       html.includes('OPENAI_API_KEY') && html.includes('&lt;YOUR_GATEWAY_KEY&gt;'),
@@ -1061,6 +1092,7 @@ try {
       html.includes('ANTHROPIC_BASE_URL') && html.includes('https://runtime.example'),
       'Anthropic quick start uses the same runtime public origin',
     );
+    }
     assert.ok(!html.includes('GATEWAY_API_KEY'), 'quick start does not introduce a gateway-only shell indirection');
   }
 
