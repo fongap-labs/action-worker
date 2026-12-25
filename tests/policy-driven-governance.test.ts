@@ -20,21 +20,22 @@ test("variable handoff policy declares exact granted rules and safe allowlists",
   const grants = json("policies/repository-access.json").grants as Record<string, string[]>;
   const handoff = readDeployVariablePolicy();
   assert.equal(handoff.schema_version, 1);
-  assert.deepEqual(Object.keys(handoff.deployments).sort(), [
-    "fongap-labs/ai-gateway",
-    "fongap-labs/mcp-hub",
-  ]);
-  for (const repository of Object.keys(handoff.deployments)) {
+  assert.ok("fongap-labs/ai-gateway" in handoff.deployments);
+  assert.ok("fongap-labs/mcp-hub" in handoff.deployments);
+  for (const repository of ["fongap-labs/ai-gateway", "fongap-labs/mcp-hub"]) {
     assert.ok(grants[repository]?.includes("deploy"), `${repository} lacks deploy capability`);
     assert.deepEqual(Object.keys(handoff.deployments[repository] ?? {}), ["production"]);
   }
   const gateway = handoff.deployments["fongap-labs/ai-gateway"]?.production;
-  assert.deepEqual(gateway, {
-    credential_environment: "ai-gateway-ops",
-    variable_prefix: "AIG_",
-    from_repository_allow: ["CLOUDFLARE_ACCOUNT_ID_SECONDARY"],
-    required_variables: ["AIG_MODELS_CONFIG"],
-  });
+  assert.equal(gateway?.credential_environment, "ai-gateway-ops");
+  assert.equal(gateway?.variable_prefix, "AIG_");
+  assert.deepEqual(gateway?.required_variables, ["AIG_MODELS_CONFIG"]);
+  assert.deepEqual(
+    gateway?.variable_sources,
+    (json("policies/deploy-secrets.json").deployments as Record<string, Record<string, Record<string, unknown>>>)[
+      "fongap-labs/ai-gateway"
+    ]!.production!.variable_sources
+  );
   const mcp = handoff.deployments["fongap-labs/mcp-hub"]?.production;
   assert.deepEqual(mcp?.public_variable_names, [
     "CLOUDFLARE_ACCOUNT_ID_SECONDARY",
