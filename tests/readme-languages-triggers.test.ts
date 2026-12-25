@@ -138,7 +138,7 @@ function createRepository(t: TestContext, label: string) {
   git(dir, ["init", "-q", "-b", "main"]);
   git(dir, ["config", "core.autocrlf", "false"]);
   git(dir, ["config", "user.name", "fixture"]);
-  git(dir, ["config", "user.email", "fixture@example.invalid"]);
+  git(dir, ["config", "user.email", "fixture"]);
   const write = (relative: string, text: string) => {
     mkdirSync(dirname(join(dir, relative)), { recursive: true });
     writeFileSync(join(dir, relative), text);
