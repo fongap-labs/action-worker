@@ -20,12 +20,12 @@ fn delta_branches() -> (String, String) {
         .expect("default line")
         .branch
         .clone();
+    // Central policy permits one branch to carry both stable and beta channels.
     let beta = branches
         .iter()
         .find(|record| record.supports("beta") && record.branch != stable)
-        .expect("beta line")
-        .branch
-        .clone();
+        .map(|record| record.branch.clone())
+        .unwrap_or_else(|| stable.clone());
     (stable, beta)
 }
 
