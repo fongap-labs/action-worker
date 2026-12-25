@@ -4,13 +4,13 @@
 
 ## 分支语言构成
 
-`readme-languages.yml` 由 Action Worker 的 intake 调度器周扫描，并由下游受治理分支的中央事件触发。组织发现只决定扫描范围；版本化仓库策略仍是唯一 GitHub App 授权来源。
+`readme-languages.yml` 仅由 Action Worker 的 intake 调度器在每周日北京时间 04:00（周六 20:00 UTC）定期扫描，并支持在受信任默认分支手动触发（指定仓库，或留空扫描全组织）；它不响应普通代码变更、push、PR 合并、下游中央事件或语言统计 PR 自身合并。组织发现只决定扫描范围；版本化仓库策略仍是唯一 GitHub App 授权来源。仅当统计结果变化时更新 README，无变化不创建分支、提交或 PR；已有同仓库、同目标分支、同目的的 PR 沿用现有机制，不重复创建。动态 CI 徽标仍由 intake 按原事件与每小时兜底刷新，不受此触发收口影响。
 
 `languages.ts` 从每个分支的 Git blob 按字节独立分类，应用 Git 解析的 `.gitattributes` 和 LinguistJS 3.0.5 的 Linguist 元数据。结果采用 `products-v3` 分类规则与统计器版本缓存。单产品仓库保留 GitHub 原生语言条，已有中央生成区在可信完整分类后通过 PR 清理；多产品仓库在各产品分支的 README 末尾通过 `aw-readme/*` PR 更新静态 SVG。失败或 UNKNOWN 分类不会清理内容。
 
 分类遵循 `DEFAULT > STATE > TASK > ARCHIVED > MIRROR > PRODUCT > UNKNOWN`。`engine/**` 上游只读镜像分支记为 MIRROR，不参与产品语言构成。孤立历史加独立项目清单和源码足以成为 PRODUCT；共享历史线路还要求新增产品清单、发行入口、产品源码及多个已合并的跨线路 PR。每个分支保留分类依据，UNKNOWN 停止可能有破坏性的清理。
 
-统计器使用固定的 LinguistJS Linguist 数据，因此与 GitHub Linguist 的在线滚动规则可能存在版本差异；仓库 `.gitattributes`、生成/文档/第三方规则及二进制过滤单独应用。Other 合并低于 0.1% 的语言；环形标签阈值为 5%。
+统计器使用固定的 LinguistJS Linguist 数据，因此与 GitHub Linguist 的在线滚动规则可能存在版本差异；仓库 `.gitattributes`、生成/文档/第三方规则及二进制过滤单独应用。Other 合并低于 0.1% 的语言；圆环不显示分段标签，中心只显示占比最大的语言及其百分比。
 
 ## 唯一合法色板
 

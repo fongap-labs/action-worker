@@ -20,12 +20,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  readme-languages:
-    needs: prepare
-    if: github.event.action == 'run-central-ci-ref' && needs.prepare.outputs.branch_role != 'unmanaged' && github.event.client_payload.repository != '' && !startsWith(github.event.client_payload.target_branch, 'aw-readme/') && !startsWith(github.event.client_payload.head_ref, 'aw-readme/')
-    uses: ./.github/workflows/readme-languages.yml
-    secrets: inherit
-
   prepare:
     environment:
       name: admin-ops

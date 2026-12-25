@@ -13,14 +13,6 @@ const escapeXml = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-export function ink(color: string) {
-  const [r = 0, g = 0, b = 0] = color
-    .slice(1)
-    .match(/../g)!
-    .map((x) => Number.parseInt(x, 16) / 255)
-    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000" : "#fff";
-}
 function fit(text: string, width: number, size: number) {
   return text.length * size * 0.74 > width
     ? ` textLength="${width}" lengthAdjust="spacingAndGlyphs"`
@@ -42,26 +34,17 @@ export function chart(data: Language[]) {
     "<style>svg{font-family:system-ui,sans-serif;fill:#1f2328;font-variant-numeric:tabular-nums}@media(prefers-color-scheme:dark){svg{fill:#f0f6fc}}</style>",
   ];
   let sum = 0;
-  const labels = [];
   for (const [index, d] of rows.entries()) {
-    const share = d.bytes / total,
-      angle = (360 * (sum + d.bytes / 2)) / total;
+    const share = d.bytes / total;
     const y = cy + (index - (rows.length - 1) / 2) * 24;
     parts.push(
       `<circle cx="123" cy="${cy}" r="90" fill="none" stroke="${d.color}" stroke-width="30" pathLength="1" stroke-dasharray="${share} 1" transform="rotate(${(360 * sum) / total - 90} 123 ${cy})"/>`,
       `<g font-size="13"><circle cx="258" cy="${y}" r="6" fill="${d.color}"/><text x="272" y="${y + 4.5}"${fit(d.name, 131, 13)}>${escapeXml(d.name)}</text><text x="462" y="${y + 4.5}" text-anchor="end">${pct(d)}</text></g>`,
     );
-    if (share >= 0.05) {
-      const width = Math.min(40, share * 2 * Math.PI * 78 - 4);
-      labels.push(
-        `<text font-size="11" font-weight="600" fill="${ink(d.color)}" transform="translate(123 ${cy}) rotate(${angle}) translate(0 -90) rotate(${angle > 90 && angle < 270 ? 180 : 0})" y="4"${fit(pct(d), width, 11)}>${pct(d)}</text>`,
-      );
-    }
     sum += d.bytes;
   }
   parts.push(
     '<g text-anchor="middle">',
-    ...labels,
     `<text x="123" y="${cy - 13}" font-size="16"${fit(first.name, 124, 16)}>${escapeXml(first.name)}</text>`,
     `<text x="123" y="${cy + 27}" font-size="36" font-weight="600"${fit(pct(first), 128, 36)}>${pct(first)}</text>`,
     "</g>",

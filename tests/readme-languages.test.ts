@@ -7,7 +7,6 @@ import { classify, preliminary } from "../governance/readme-badges/branches.ts";
 import {
   asset,
   chart,
-  ink,
   owned,
   rewrite,
 } from "../governance/readme-badges/composition.ts";
@@ -117,7 +116,7 @@ const sample = [
   { name: "A&B", bytes: 9500, color: "#000000" },
   { name: "B", bytes: 500, color: "#ffffff" },
 ] satisfies import("../governance/readme-badges/languages.ts").Language[];
-test("donut geometry, 5% boundary, colors, escaping, adaptive height and tiny shares", () => {
+test("donut geometry, colors, escaping, adaptive height and tiny shares", () => {
   const svg = chart(sample);
   assert.ok(svg);
   assert.equal(chart([]), null);
@@ -129,13 +128,17 @@ test("donut geometry, 5% boundary, colors, escaping, adaptive height and tiny sh
   assert.match(svg, /A&amp;B/);
   assert.match(svg, /prefers-color-scheme:dark/);
   assert.doesNotMatch(svg, /Languages|<script|<animate/);
-  assert.equal(svg.match(/>5\.0%<\/text>/g)?.length, 2);
-  assert.equal(ink("#000000"), "#fff");
-  assert.equal(ink("#ffffff"), "#000");
+  assert.equal(svg.match(/<text[^>]*>[^<]*%<\/text>/g)?.length, 3);
+  assert.equal(svg.match(/>5\.0%<\/text>/g)?.length, 1);
+  assert.doesNotMatch(svg, /transform="translate\(123/);
   assert.match(
-    chart([...sample, { name: "tiny", bytes: 1, color: "#cccccc" }]) ?? "",
-    /Other/,
+    svg,
+    /<g text-anchor="middle">\n<text x="123" y="107" font-size="16">A&amp;B<\/text>\n<text x="123" y="147" font-size="36" font-weight="600"[^>]*>95\.0%<\/text>\n<\/g>/,
   );
+  const withTiny = chart([...sample, { name: "tiny", bytes: 1, color: "#cccccc" }]) ?? "";
+  assert.match(withTiny, /Other/);
+  assert.match(withTiny, /<text[^>]*>[^<]*%<\/text>/);
+  assert.doesNotMatch(withTiny, /transform="translate\(123/);
   assert.match(
     chart(
       Array.from({ length: 15 }, (_, i) => ({

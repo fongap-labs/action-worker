@@ -263,6 +263,6 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   assert.equal(steps.some((step) => step.id === "dsh_scope"), true);
   assert.deepEqual(
     (workflow.on as Record<string, unknown>).schedule,
-    [{ cron: "17 * * * *" }, { cron: "17 3 * * 1" }]
+    [{ cron: "17 * * * *" }, { cron: "17 3 * * 1" }, { cron: "0 20 * * 6" }]
   );
 });
