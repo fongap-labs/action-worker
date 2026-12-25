@@ -74,6 +74,8 @@ jobs:
       credential_environment: ${{ steps.source.outputs.credential_environment }}
       create_deployment: ${{ steps.source.outputs.create_deployment }}
       validation_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
+      gateway_variable_handoff: ${{ steps.source.outputs.gateway_variable_handoff }}
+      public_variable_handoff: ${{ steps.source.outputs.public_variable_handoff }}
       control_sha: ${{ steps.control_revision.outputs.commit }}
 
     steps:
@@ -406,7 +408,7 @@ jobs:
   gateway_variables:
     # Only validated non-sensitive Variables are exported; no ops Secret crosses the trust boundary.
     needs: prepare
-    if: needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && needs.prepare.outputs.gateway_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
     name: Resolve AI Gateway deployment Variables from Action Worker repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -467,7 +469,7 @@ jobs:
     needs: [prepare, gateway_variables]
     # A skipped ops job is normal for non-Gateway deployments. Gateway production
     # requires an approved, successful ops read; failure cannot bypass this gate.
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && ((needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == '' && needs.gateway_variables.result == 'success') || ((needs.prepare.outputs.source_repository != 'fongap-labs/ai-gateway' || needs.prepare.outputs.environment == 'beta') && needs.gateway_variables.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && ((needs.prepare.outputs.gateway_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == '' && needs.gateway_variables.result == 'success') || ((needs.prepare.outputs.gateway_variable_handoff != 'true' || needs.prepare.outputs.environment == 'beta') && needs.gateway_variables.result == 'skipped')) }}
     # Exactly one GitHub Environment per deployment job. The prepare gate checks
     # the source manifest against the central authorization policy.
     environment:
@@ -564,7 +566,7 @@ jobs:
           [[ "$live" == "$DEPLOY_SOURCE_SHA" ]] || { echo "::error::Beta source HEAD changed." >&2; exit 75; }
 
       - name: Reject an Environment Cloudflare Secret override
-        if: needs.prepare.outputs.source_repository == 'fongap-labs/ai-gateway' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
+        if: needs.prepare.outputs.gateway_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''
         env:
           CLOUDFLARE_API_TOKEN_SECONDARY: ${{ secrets.CLOUDFLARE_API_TOKEN_SECONDARY }}
           AW_CLOUDFLARE_PROOF_NONCE: ${{ needs.gateway_variables.outputs.cloudflare_nonce }}
@@ -572,7 +574,7 @@ jobs:
         run: node control/scripts/gateway-secret-source.ts verify
 
       - name: Export scoped deployment variables
-        if: needs.prepare.outputs.source_repository != 'fongap-labs/mcp-hub' && needs.prepare.outputs.environment != 'beta'
+        if: needs.prepare.outputs.public_variable_handoff != 'true' && needs.prepare.outputs.environment != 'beta'
         env:
           REPOSITORY_VARS_JSON: ${{ toJSON(vars) }}
           AW_GATEWAY_VARIABLES_B64_FROM_REPOSITORY: ${{ needs.gateway_variables.outputs.variables_b64 }}
@@ -580,7 +582,7 @@ jobs:
         run: node control/scripts/export-repository-variables.ts
 
       - name: Export MCP Hub allowlisted Variables
-        if: needs.prepare.outputs.source_repository == 'fongap-labs/mcp-hub' && needs.prepare.outputs.environment == 'production'
+        if: needs.prepare.outputs.public_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production'
         env:
           AW_MCP_HUB_VAR_CLOUDFLARE_ACCOUNT_ID_SECONDARY: ${{ vars.CLOUDFLARE_ACCOUNT_ID_SECONDARY }}
           AW_MCP_HUB_VAR_MCP_D1_ID: ${{ vars.MCP_D1_ID }}

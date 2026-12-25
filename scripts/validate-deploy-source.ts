@@ -24,6 +24,7 @@ import {
   type ResolvedDeployManifest,
   resolveDeployManifestWithTrustedEngine,
 } from "./deploy-manifest.ts";
+import { deployVariableHandoffs } from "./export-repository-variables.ts";
 import { GithubReader, getJsonString, isJsonRecord } from "./github-api.ts";
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
 import { discoverProducts, isProductName, selectProduct } from "./product-discovery.ts";
@@ -358,6 +359,9 @@ async function main(): Promise<void> {
     `credential_environment=${credentialSelection.credential_environment}`,
     `create_deployment=${credentialSelection.create_deployment}`,
     `entrypoint=${manifest.entrypoint}`,
+    ...Object.entries(
+      deployVariableHandoffs(undefined, request.source_repository, manifest.environment)
+    ).map(([key, value]) => `${key}=${value}`),
   ]);
 
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [

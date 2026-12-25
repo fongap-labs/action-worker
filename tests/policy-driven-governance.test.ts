@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
+  deployVariableHandoffs,
   readDeployVariablePolicy,
   scopedMcpHubVariables,
   validateDeployVariablePolicy,
@@ -116,10 +117,28 @@ test("npm source repository stays consistent across policy, Rust gate and workfl
     new RegExp(`pub const NPM_RELEASE_REPOSITORY: &str = "${repository.replaceAll(".", "\\.")}";`)
   );
   const workflow = parse(readFileSync(".github/workflows/release-npm-auto.yml", "utf8")) as {
-    jobs: Record<string, { if?: string }>;
+    jobs: Record<
+      string,
+      {
+        if?: string;
+        needs?: string;
+        outputs?: Record<string, string>;
+        permissions?: Record<string, string>;
+        steps: Array<{ name?: string; run?: string }>;
+      }
+    >;
   };
-  const trigger = JSON.stringify(workflow.jobs);
-  assert.equal(trigger.includes(repository), true);
+  assert.equal(workflow.jobs.publish?.needs, "prepare");
+  assert.equal(workflow.jobs.prepare?.outputs?.authorized_repository, "${{ steps.policy.outputs.authorized_repository }}");
+  assert.equal(workflow.jobs.prepare?.permissions, undefined);
+  assert.equal(
+    workflow.jobs.prepare?.steps.find((step) => step.name === "Resolve npm source from policy")?.run,
+    'echo "authorized_repository=$(node scripts/npm-release-policy.ts)" >> "$GITHUB_OUTPUT"'
+  );
+  assert.equal(
+    workflow.jobs.publish?.if?.replace(/\s+/g, " ").trim(),
+    "github.event.sender.login == 'fongap-ops[bot]' && github.event.client_payload.source_repository == needs.prepare.outputs.authorized_repository && github.event.client_payload.target_repository == needs.prepare.outputs.authorized_repository"
+  );
   for (const message of [
     readFileSync("scripts/release-npm-gate.ts", "utf8"),
     readFileSync("scripts/republish-release-npm.ts", "utf8"),
@@ -142,6 +161,80 @@ test("workflow repository conditions only reference granted repositories", () =>
       }
     }
   }
+});
+
+test("deploy workflow variable handoff selectors match the previous repository conditions", () => {
+  const repositories = [
+    "fongap-labs/ai-gateway",
+    "fongap-labs/mcp-hub",
+    "fongap-labs/internal-vault",
+    "fongap-labs/delta",
+  ];
+  const environments = ["production", "staging", "beta"];
+  for (const repository of repositories) {
+    for (const environment of environments) {
+      const handoff = deployVariableHandoffs(undefined, repository, environment);
+      assert.equal(
+        handoff.gateway_variable_handoff === "true",
+        repository === "fongap-labs/ai-gateway" && environment === "production",
+        `${repository} ${environment} gateway`
+      );
+      assert.equal(
+        handoff.public_variable_handoff === "true",
+        repository === "fongap-labs/mcp-hub" && environment === "production",
+        `${repository} ${environment} public`
+      );
+    }
+  }
+  const workflow = parse(
+    readFileSync(".github/workflows/deploy-source-script.yml", "utf8")
+  ) as { jobs: Record<string, { if?: string; steps: Array<{ name?: string; if?: string }> }> };
+  assert.equal(
+    workflow.jobs.gateway_variables?.if,
+    "needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && needs.prepare.outputs.gateway_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''"
+  );
+  assert.equal(
+    workflow.jobs.deploy?.if,
+    "${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.validation_only == 'false' && ((needs.prepare.outputs.gateway_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == '' && needs.gateway_variables.result == 'success') || ((needs.prepare.outputs.gateway_variable_handoff != 'true' || needs.prepare.outputs.environment == 'beta') && needs.gateway_variables.result == 'skipped')) }}"
+  );
+  const steps = workflow.jobs.deploy?.steps ?? [];
+  assert.equal(
+    steps.find((step) => step.name === "Reject an Environment Cloudflare Secret override")?.if,
+    "needs.prepare.outputs.gateway_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production' && needs.prepare.outputs.product == ''"
+  );
+  assert.equal(
+    steps.find((step) => step.name === "Export scoped deployment variables")?.if,
+    "needs.prepare.outputs.public_variable_handoff != 'true' && needs.prepare.outputs.environment != 'beta'"
+  );
+  assert.equal(
+    steps.find((step) => step.name === "Export MCP Hub allowlisted Variables")?.if,
+    "needs.prepare.outputs.public_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production'"
+  );
+});
+
+test("task ops workflow gate stays bound to the Rust engine security pin", () => {
+  const rust = readFileSync("rust-engine/src/task_ops.rs", "utf8");
+  const repository = /pub const OPS_REPOSITORY: &str = "([^"]+)";/.exec(rust)?.[1];
+  const variable = /pub const VARIABLE_NAME: &str = "([^"]+)";/.exec(rust)?.[1];
+  const projects = /pub const APPROVED_PROJECTS: \[&str; \d+\] =\s*\[([^\]]+)\];/s.exec(rust)?.[1];
+  assert.ok(repository && variable && projects);
+  const expectedProjects = [...projects.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  const workflow = parse(readFileSync(".github/workflows/handle-task-dispatch.yml", "utf8")) as {
+    jobs: Record<string, { if?: string }>;
+  };
+  assert.equal(
+    workflow.jobs.task_ops_vars?.if,
+    `needs.validate.result == 'success' && needs.validate.outputs.isolation_mode != 'true' && needs.validate.outputs.private_isolation_mode != 'true' && github.event.client_payload.repository == '${repository}' && contains(fromJSON('${JSON.stringify(expectedProjects)}'), github.event.client_payload.project) && vars.${variable} == ''`
+  );
+});
+
+test("Delta-specific CI pins stay consistent across engine and workflows", () => {
+  const repository = "fongap-labs/delta";
+  const rust = readFileSync("rust-engine/src/clean-root.rs", "utf8");
+  assert.ok(rust.includes(`pub const DELTA_REPOSITORY: &str = "${repository}";`));
+  assert.ok(readFileSync("scripts/delta-clean-root.ts", "utf8").includes(`"${repository}"`));
+  assert.ok(readFileSync(".github/workflows/delta-macos-smoke.yml", "utf8").includes(`repository: ${repository}`));
+  assert.ok(readFileSync(".github/workflows/central-ci-sandbox.yml", "utf8").includes(repository));
 });
 
 test("MCP Hub public variable export uses the exact policy allowlist", () => {

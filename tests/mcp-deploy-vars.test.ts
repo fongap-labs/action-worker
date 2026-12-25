@@ -42,11 +42,11 @@ test("MCP Hub deploy cannot evaluate toJSON(vars) or export API Tokens as Variab
   const mcp = steps.find((s) => s.name === "Export MCP Hub allowlisted Variables");
   assert.equal(
     normal?.if,
-    "needs.prepare.outputs.source_repository != 'fongap-labs/mcp-hub' && needs.prepare.outputs.environment != 'beta'"
+    "needs.prepare.outputs.public_variable_handoff != 'true' && needs.prepare.outputs.environment != 'beta'"
   );
   assert.equal(
     mcp?.if,
-    "needs.prepare.outputs.source_repository == 'fongap-labs/mcp-hub' && needs.prepare.outputs.environment == 'production'"
+    "needs.prepare.outputs.public_variable_handoff == 'true' && needs.prepare.outputs.environment == 'production'"
   );
   const betaPlan = steps.find((s) => s.name === "Resolve authorized Beta Variable names");
   const beta = steps.find((s) => s.name === "Export authorized Beta Variables");
