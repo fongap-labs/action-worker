@@ -441,7 +441,7 @@ async function runTrustedManifestCommand(
   return parsed;
 }
 
-function validateTrustedManifestResult(
+export function validateTrustedManifestResult(
   parsed: unknown,
   repository: string,
   sourceSha: string,
@@ -460,7 +460,7 @@ function validateTrustedManifestResult(
     parsed.repository !== repository ||
     parsed.source_sha !== sourceSha ||
     parsed.product !== product ||
-    (environment !== undefined && parsed.environment !== environment) ||
+    (environment !== undefined && environment !== "" && parsed.environment !== environment) ||
     typeof parsed.product !== "string" ||
     typeof parsed.product_directory !== "string" ||
     typeof parsed.environment !== "string" ||
@@ -503,7 +503,9 @@ export async function resolveDeployManifestWithTrustedEngine(
     repository,
     sourceSha,
     selection.product ?? "",
-    selection.environment
+    typeof selection.environment === "string" && selection.environment !== ""
+      ? selection.environment
+      : undefined
   );
 }
 

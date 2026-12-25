@@ -1,4 +1,4 @@
-name: 手动 · 验证 Runner 隔离
+name: 手动 · Runner 隔离验证
 
 on:
   workflow_dispatch:

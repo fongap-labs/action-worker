@@ -1,4 +1,4 @@
-name: 自动 · macOS 验收
+name: 自动 · 桌面冒烟
 
 on:
   pull_request:

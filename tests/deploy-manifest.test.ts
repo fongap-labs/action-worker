@@ -7,6 +7,7 @@ import {
   parseDeployPlan,
   resolveDeployManifest,
   toDeployPlan,
+  validateTrustedManifestResult,
 } from "../scripts/deploy-manifest.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 
@@ -383,5 +384,44 @@ test("a plan parsed from text keeps the environments in declared order", () => {
   assert.deepEqual(
     plan.environments.map((item) => item.environment),
     ["production", "staging", "manual"]
+  );
+});
+
+test("trusted manifest result treats an empty requested environment as unspecified", () => {
+  const resolved = {
+    schema_version: "1",
+    repository: "fongap-labs/example",
+    source_sha: sha,
+    product: "",
+    product_directory: ".github",
+    environment: "production",
+    adapter: "source-script",
+    automatic: false,
+    push_paths: null,
+    schedule: [],
+    declares_triggers: false,
+    root: "",
+    entrypoint: "scripts/deploy.sh",
+    ignore_docs_only: true,
+    runner_profile: "production-deploy",
+    runner_backend: "github-hosted",
+    trust_domain: "privileged",
+    runner_labels_json: '["ubuntu-24.04"]',
+  };
+  assert.equal(
+    validateTrustedManifestResult(resolved, resolved.repository, sha, "", "").environment,
+    "production"
+  );
+  assert.equal(
+    validateTrustedManifestResult(resolved, resolved.repository, sha, "", undefined).environment,
+    "production"
+  );
+  assert.equal(
+    validateTrustedManifestResult(resolved, resolved.repository, sha, "", "production").environment,
+    "production"
+  );
+  assert.throws(
+    () => validateTrustedManifestResult(resolved, resolved.repository, sha, "", "staging"),
+    /invalid result/
   );
 });

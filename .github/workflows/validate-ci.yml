@@ -1,4 +1,4 @@
-name: 自动 · CI 验证
+name: 自动 · CI 门禁验证
 
 on:
   push:

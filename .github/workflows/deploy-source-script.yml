@@ -1,4 +1,4 @@
-name: 手动 · 部署服务
+name: 手动 · 源码部署
 
 on:
   repository_dispatch:

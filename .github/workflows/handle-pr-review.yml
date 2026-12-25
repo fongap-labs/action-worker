@@ -1,4 +1,4 @@
-name: 自动 · PR 处理
+name: 自动 · PR AI 审查
 
 # Advisory AI Review. handle-pr-dispatch.yml starts this workflow only after the deterministic gate
 # passed, so its queue holds only real reviews and never waits behind a run that is still

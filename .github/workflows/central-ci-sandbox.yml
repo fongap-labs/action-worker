@@ -1,4 +1,4 @@
-name: 自动 · CI 沙箱
+name: 复用 · 中央 CI 沙箱
 
 # Runs a target repository's trusted CI script against the change under test. Change code executes
 # in these jobs. Public targets use the run's read-only token; private targets receive a short-lived,

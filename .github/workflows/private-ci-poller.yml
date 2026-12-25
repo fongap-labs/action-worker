@@ -1,4 +1,4 @@
-name: 自动 · 私有 CI 轮询补偿
+name: 自动 · 私有 CI 补偿
 
 on:
   schedule:

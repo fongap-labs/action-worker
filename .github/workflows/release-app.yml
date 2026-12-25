@@ -1,4 +1,4 @@
-name: 手动 · 发布应用
+name: 手动 · 应用发布
 
 on:
   repository_dispatch:
@@ -14,7 +14,7 @@ on:
         required: true
         type: string
       source_branch:
-        description: 源分支。留空使用默认分支，或输入其他分支名称
+        description: 源分支。留空使用默认分支；发布 beta 版本须填已声明 beta 渠道的分支（如 next）
         required: false
         type: string
       product:

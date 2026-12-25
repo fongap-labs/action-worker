@@ -1,4 +1,4 @@
-name: 手动 · 公开修复任务入库
+name: 手动 · 公开修复入库
 
 on:
   workflow_dispatch:

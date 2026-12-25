@@ -30,6 +30,12 @@
     "release_key": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
     "release_name": { "type": "string", "minLength": 1 },
     "release_notes": { "type": "string" },
+    "changelog_entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "type": "string", "maxLength": 300, "pattern": "^[^\\r\\n]*$" }
+    },
     "license_expression": { "type": "string", "minLength": 1 },
     "node_version_file": {
       "type": "string",

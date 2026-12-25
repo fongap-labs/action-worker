@@ -1,4 +1,4 @@
-name: Merge approved release privacy allowlist
+name: 自动 · 隐私豁免合入
 
 on:
   pull_request_review:

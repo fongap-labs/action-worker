@@ -26,7 +26,12 @@ type Job = {
   if?: string;
   concurrency?: Record<string, unknown>;
 };
-type Workflow = { jobs: Record<string, Job>; concurrency?: Record<string, unknown> };
+type Workflow = {
+  name?: string;
+  on?: unknown;
+  jobs: Record<string, Job>;
+  concurrency?: Record<string, unknown>;
+};
 
 const workflowDirectory = ".github/workflows";
 
@@ -784,6 +789,39 @@ test("manual previews only read existing evidence and cannot publish or deploy",
     } else {
       assert.match(jobs.deploy?.if ?? "", /validation_only == 'false'/);
       assert.match(jobs.record_production_deployment?.if ?? "", /needs.deploy.result == 'success'/);
+    }
+  }
+});
+
+test("workflow display names use a uniform prefix and 4-6 neutral words", async () => {
+  const prefixes = ["\u624b\u52a8", "\u81ea\u52a8", "\u590d\u7528"];
+  const productNames = /delta|ai-gateway|mcp-hub|app-source|internal-vault|plugins|dsh|\u7f51\u5173/i;
+  for (const name of await workflowNames()) {
+    const parsed = await workflow(name);
+    const display = parsed.name ?? "";
+    const match = new RegExp(`^(${prefixes.join("|")}) \\u00b7 (.+)$`).exec(display);
+    assert.ok(match, `${name}: missing or unsupported prefix in '${display}'`);
+    const words = match?.[2]?.match(/[\u4e00-\u9fff]|[A-Za-z][A-Za-z0-9._-]*/g) ?? [];
+    assert.ok(words.length >= 4 && words.length <= 6, `${name}: '${display}' has ${words.length} words`);
+    assert.doesNotMatch(display, productNames, `${name}: display name must stay product-neutral`);
+    const on = (Object.entries(parsed).find(([key]) => key === "on" || key === "true")?.[1] ??
+      {}) as Record<string, unknown>;
+    const triggers = Object.keys(on);
+    const isReusable = triggers.length === 1 && triggers[0] === "workflow_call";
+    assert.equal(match?.[1] === "\u590d\u7528", isReusable, `${name}: reusable prefix and workflow_call trigger must agree`);
+  }
+});
+
+test("workflow_run triggers reference existing workflow display names", async () => {
+  const parsed = await Promise.all(
+    (await workflowNames()).map(async (name) => [name, await workflow(name)] as const)
+  );
+  const displayNames = new Set(parsed.map(([, value]) => value.name));
+  for (const [name, value] of parsed) {
+    const on = (Object.entries(value).find(([key]) => key === "on" || key === "true")?.[1] ??
+      {}) as Record<string, { workflows?: string[] } | undefined>;
+    for (const referenced of on.workflow_run?.workflows ?? []) {
+      assert.ok(displayNames.has(referenced), `${name}: unknown workflow_run trigger '${referenced}'`);
     }
   }
 });

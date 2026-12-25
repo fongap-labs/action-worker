@@ -1,4 +1,4 @@
-name: 自动 · 打包原生产物集成验收
+name: 复用 · 原生打包验收
 
 on:
   workflow_call:

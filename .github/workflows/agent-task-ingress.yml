@@ -1,4 +1,4 @@
-name: 手动 · 私有 Agent 任务入口
+name: 手动 · 私有 Agent 派发
 
 # This is NOT exposed by the shared mcp-hub service.
 # Only a trusted authenticated GitHub user can request pre-defined projects.

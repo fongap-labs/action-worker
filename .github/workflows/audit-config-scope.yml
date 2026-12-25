@@ -1,4 +1,4 @@
-name: 自动 · 组织配置作用域审计
+name: 自动 · 作用域审计
 
 # Run whenever central scope policy changes and periodically detect out-of-band drift.
 # Secrets list APIs expose names only. GitHub Variable list APIs may include values; discard them without logging.

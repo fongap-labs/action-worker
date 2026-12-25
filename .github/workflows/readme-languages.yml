@@ -1,4 +1,4 @@
-name: 中央 README 语言构成
+name: 手动 · README 语言对账
 on:
   workflow_call:
   workflow_dispatch:
