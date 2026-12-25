@@ -319,7 +319,10 @@ async function main(): Promise<void> {
   const [command, first = "", second = ""] = process.argv.slice(2);
   if (command === "manual-source") {
     const repository = manualSourceRepository(process.env.SOURCE_INPUT ?? "", readRepositoryPolicyOwner());
-    await appendLines(process.env.GITHUB_OUTPUT, [`repository=${repository}`]);
+    await appendLines(process.env.GITHUB_OUTPUT, [
+      `repository=${repository}`,
+      `repository_name=${repository.slice(repository.indexOf("/") + 1)}`,
+    ]);
     return;
   }
   const policy = JSON.parse(readRepositoryPolicyText()) as Record<string, RepositoryCapability[]>;

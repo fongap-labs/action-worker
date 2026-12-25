@@ -64,11 +64,11 @@ const organization =
   Object.keys(policy)[0]?.split("/")[0] ??
   "";
 const output = process.env.AW_LANGUAGE_OUTPUT;
-function api(path: string, body?: unknown) {
+function api(path: string, body?: unknown, method = body ? "POST" : "GET") {
   try {
     const result = execFileSync(
       "gh",
-      ["api", path, ...(body ? ["--method", "POST", "--input", "-"] : [])],
+      ["api", path, ...(body ? ["--method", method, "--input", "-"] : [])],
       {
         encoding: "utf8",
         input: body ? JSON.stringify(body) : undefined,
@@ -242,7 +242,11 @@ function publish(repo: string, branch: Branch, plan: Plan) {
   });
   if (existing?.object.sha === commit.sha) return "unchanged";
   if (existing)
-    api(`${root}/git/refs/${ref}`, { sha: commit.sha, force: false });
+    api(
+      `${root}/git/refs/heads/${head}`,
+      { sha: commit.sha, force: false },
+      "PATCH",
+    );
   else api(`${root}/git/refs`, { ref, sha: commit.sha });
   return api(`${root}/pulls`, {
     head,
@@ -251,7 +255,35 @@ function publish(repo: string, branch: Branch, plan: Plan) {
     body: `Action Worker ${rulesVersion} / ${version} · ${branch.sha}`,
   }).html_url;
 }
-async function review(meta: Meta, dir: string, report: Report) {
+export function targetRepositoryPolicyError(
+  target: string,
+  organization: string,
+  grants: Record<string, unknown>,
+): string | null {
+  return Object.hasOwn(grants, target) && target.split("/")[0] === organization
+    ? null
+    : "Target repository is outside the README language reconciliation policy";
+}
+export function targetRepositoryMetadataError(
+  meta: Pick<Meta, "isArchived" | "isFork">,
+): string | null {
+  if (meta.isArchived) return "Target repository is archived";
+  if (meta.isFork !== false)
+    return "Target repository is a fork or fork status is unavailable";
+  return null;
+}
+async function review(
+  meta: Meta,
+  dir: string,
+  report: Report,
+  explicitTarget = false,
+) {
+  if (explicitTarget) {
+    const error =
+      targetRepositoryPolicyError(meta.fullName, organization, policy) ??
+      targetRepositoryMetadataError(meta);
+    if (error) throw Error(error);
+  }
   const repo = meta.fullName;
   const inventory = branches(repo);
   const base = inventory.find((r) => r.name === meta.defaultBranch);
@@ -376,11 +408,10 @@ export function isDeferredReview(message: string): boolean {
 }
 
 async function run() {
-  if (
-    target &&
-    (!Object.hasOwn(policy, target) || target.split("/")[0] !== organization)
-  )
-    throw Error("Out-of-scope event");
+  if (target) {
+    const error = targetRepositoryPolicyError(target, organization, policy);
+    if (error) throw Error(error);
+  }
   const repos = await discoverOrganizationRepositoryMetadata(
     { get: async (path) => (target ? [api(`repos/${target}`)] : api(path)) },
     organization,
@@ -398,7 +429,7 @@ async function run() {
     const dir = mkdtempSync(join(tmpdir(), "aw-language-"));
     const report: Report = { ...meta };
     try {
-      await review(meta, dir, report);
+      await review(meta, dir, report, Boolean(target));
     } catch (error) {
       report.error = error instanceof Error ? error.message : "Unknown error";
       for (const ref of report.branches ?? [])

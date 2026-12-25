@@ -1,24 +1,29 @@
 name: 中央 README 语言构成
 on:
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "扫描的仓库名（本组织可只填名称，也可填 owner/name）；留空扫描全部受管仓库"
+        required: false
+        type: string
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: readme-language-${{ github.event.client_payload.repository || 'scheduled' }}
+  group: readme-language-reconciliation
   cancel-in-progress: false
 
 jobs:
   reconcile:
+    if: github.repository == 'fongap-labs/action-worker' && github.ref_name == github.event.repository.default_branch
     environment:
       name: governance-policy
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      AW_INTAKE_TARGET_REPOSITORY: ${{ github.event.client_payload.repository || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,6 +39,18 @@ jobs:
         with:
           source_repository: ${{ github.repository }}
           source_sha: ${{ github.sha }}
+      - name: Resolve manual target repository
+        id: manual
+        if: github.event_name == 'workflow_dispatch' && inputs.repository != ''
+        env:
+          SOURCE_INPUT: ${{ inputs.repository }}
+        run: node scripts/repository-policy.ts manual-source
+      - name: Validate manual target repository
+        if: steps.manual.outputs.repository != ''
+        env:
+          AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
+          TARGET_REPOSITORY: ${{ steps.manual.outputs.repository }}
+        run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy validate "$TARGET_REPOSITORY" pr'
       - id: scope
         env:
           AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
@@ -45,7 +62,7 @@ jobs:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
           private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ steps.scope.outputs.repositories_csv }}
+          repositories: ${{ steps.manual.outputs.repository_name || steps.scope.outputs.repositories_csv }}
           permission-contents: write
           permission-pull-requests: write
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -57,6 +74,7 @@ jobs:
       - if: steps.scope.outputs.scan != 'false'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          AW_LANGUAGE_SCOPE: ${{ steps.scope.outputs.repositories_csv }}
+          AW_LANGUAGE_SCOPE: ${{ steps.manual.outputs.repository_name || steps.scope.outputs.repositories_csv }}
+          AW_INTAKE_TARGET_REPOSITORY: ${{ steps.manual.outputs.repository || '' }}
           AW_LANGUAGE_CACHE: ${{ runner.temp }}/language-cache
         run: node governance/readme-badges/reconcile.ts --apply
