@@ -866,6 +866,44 @@ test("intake reservation prevents a second same-SHA dispatch while the first run
   assert.equal(dispatches, 1);
 });
 
+test("archived repositories are skipped without reserve or dispatch", async () => {
+  const archivedRepository = "fongap-labs/frozen";
+  const activeRepository = "fongap-labs/active";
+  const reserved: string[] = [];
+  const dispatched: string[] = [];
+  const result = await scanMainCi(
+    { [archivedRepository]: ["pr"], [activeRepository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        const metadata = /^repos\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(path)?.[1];
+        if (metadata) {
+          return {
+            full_name: metadata,
+            private: false,
+            default_branch: "main",
+            archived: metadata === archivedRepository,
+          };
+        }
+        if (path === `repos/${activeRepository}/commits?per_page=1`) return [{ sha: shaA }];
+        if (path === `repos/${activeRepository}/commits/${shaA}/status`) return { statuses: [] };
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async (repository) => {
+      dispatched.push(repository);
+    },
+    controlRepository,
+    async (repository) => {
+      reserved.push(repository);
+    }
+  );
+
+  assert.deepEqual(reserved, [activeRepository]);
+  assert.deepEqual(dispatched, [activeRepository]);
+  assert.deepEqual(result.failed_repositories, []);
+  assert.equal(result.dispatched, 1);
+});
+
 test("central revalidation requires the exact diagnostic and exit code", () => {
   const log =
     "2026-12-01T04:46:45Z Private docs baseline contains an unapproved tracked file.\n" +

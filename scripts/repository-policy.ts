@@ -234,6 +234,11 @@ export function parseRepositoryPolicy(value: unknown): Record<string, Repository
   return policy;
 }
 
+/** Archived managed repositories are read-only and cannot accept statuses, dispatches or issues. */
+export function isArchivedRepository(value: unknown): boolean {
+  return isJsonRecord(value) && value.archived === true;
+}
+
 export function repositoriesForCapability(
   value: unknown,
   capability: RepositoryCapability

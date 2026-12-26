@@ -25,7 +25,11 @@ import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { canRevalidateMainCi } from "./main-ci-revalidation.ts";
 import { previousMainCommitSha } from "./main-status-reconcile.ts";
-import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
+import {
+  isArchivedRepository,
+  readRepositoryPolicyText,
+  repositoriesForCapability,
+} from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
   latestAttestedStatus,
@@ -214,7 +218,7 @@ async function ciState(
 async function defaultHead(
   reader: GithubGet,
   repository: string
-): Promise<{ headSha: string; baseSha: string; targetBranch: string }> {
+): Promise<{ headSha: string; baseSha: string; targetBranch: string; archived: boolean }> {
   // Resolve the live default branch from GitHub metadata. This is the one task
   // whose semantics explicitly require the repository default branch; the
   // branch name is then carried explicitly as target_branch end to end.
@@ -227,6 +231,9 @@ async function defaultHead(
     targetBranch.includes("..")
   ) {
     throw new CliError(`Repository default branch metadata is invalid: ${repository}.`, 65);
+  }
+  if (isArchivedRepository(metadata)) {
+    return { headSha: "", baseSha: "", targetBranch, archived: true };
   }
   const commits = await reader.get(`repos/${repository}/commits?per_page=1`);
   if (!Array.isArray(commits) || !isJsonRecord(commits[0])) {
@@ -244,6 +251,7 @@ async function defaultHead(
     headSha,
     baseSha: shaPattern.test(baseSha) ? baseSha : headSha,
     targetBranch,
+    archived: false,
   };
 }
 
@@ -279,7 +287,11 @@ export async function scanMainCi(
 
   for (const repository of repositories) {
     try {
-      const { headSha, baseSha, targetBranch } = await defaultHead(reader, repository);
+      const { headSha, baseSha, targetBranch, archived } = await defaultHead(reader, repository);
+      if (archived) {
+        console.log(`::notice::${repository} is archived; central CI intake skipped (read-only).`);
+        continue;
+      }
       const status = await reader.get(`repos/${repository}/commits/${headSha}/status`);
       if (revalidate) {
         const recovery = await revalidate(repository, headSha, status, targetBranch);
