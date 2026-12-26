@@ -326,7 +326,7 @@ test("large unrelated public change executes the unchanged trusted manifest with
     mkdirSync(join(target, "src"));
     mkdirSync(join(control, ".github"), { recursive: true });
     git("init", "-q");
-    git("config", "user.email", "manifest-test@example.invalid");
+    git("config", "user.email", "manifest-test");
     git("config", "user.name", "Manifest Test");
     const trusted = JSON.stringify(manifest(["node", "{target_root}/scripts/verify.mjs", "--ci"]));
     const targetManifest = join(target, ".github", "execution-manifest.json");
