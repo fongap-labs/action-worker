@@ -278,7 +278,8 @@ test("a pull request is tested at a pinned merge SHA, not at a mutable merge ref
     3,
     "Linux and Windows receive the same prepared merge commit"
   );
-  assert.match(sandbox, /node aw\/scripts\/verify-ci-checkout\.ts/);
+  assert.match(sandbox, /node aw-runtime\/scripts\/verify-ci-checkout\.ts/);
+  assert.match(sandbox, /node aw-security\/scripts\/verify-ci-checkout\.ts/);
   assert.doesNotMatch(
     sandbox,
     /run: node aw\/scripts\/verify-ci-checkout\.ts[^\n]*\$\{\{ inputs\./
@@ -449,4 +450,18 @@ test("branch policy resolves non-runnable pushes before branch-specific gate loo
   assert.match(step, /github\.event\.action == 'run-central-ci-ref'/);
   assert.match(workflow, /Validate requested branch base revision\n +if: steps\.ref_facts\.outputs\.should_run != 'false' && /);
   assert.match(workflow, /should_run: .*steps\.ref_facts\.outputs\.should_run == 'false' && 'false'/);
+});
+
+test("runtime governance stays current when a target pins an older project test pack", () => {
+  const linux = sandbox.slice(sandbox.indexOf("  linux:"), sandbox.indexOf("  windows:"));
+  const windows = sandbox.slice(sandbox.indexOf("  windows:"));
+  assert.match(linux, /git worktree add --detach --quiet ..\/aw-runtime "\$GITHUB_SHA"/);
+  assert.match(linux, /node aw-runtime\/scripts\/prepare-test-pack\.ts/);
+  assert.match(linux, /node "\$GITHUB_WORKSPACE\/aw-runtime\/scripts\/execute-linux-ci\.ts"[\s\S]*?"\$CENTRAL_CI_SHARD" "\$CENTRAL_CI_AW_ROOT"/);
+  assert.doesNotMatch(linux, /node "\$CENTRAL_CI_AW_ROOT\/scripts\/execute-linux-ci\.ts"/);
+  assert.match(linux, /node "\$GITHUB_WORKSPACE\/aw-runtime\/scripts\/delta-clean-root\.ts"/);
+  assert.match(linux, /"\$CENTRAL_CI_AW_ROOT\/tests\/packs\/delta\/desktop-build-ci\.sh"/);
+  assert.match(linux, /"\$CENTRAL_CI_AW_ROOT\/tests\/run-pack\.mjs"/);
+  assert.match(windows, /node aw-security\/scripts\/prepare-test-pack\.ts/);
+  assert.match(windows, /aw-security\/scripts\/resolve-ci-capabilities\.ts/);
 });

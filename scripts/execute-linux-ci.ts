@@ -165,7 +165,8 @@ export async function executeManifestLinuxCi(
   controlRoot: string,
   base: string,
   head: string,
-  shard = "all"
+  shard = "all",
+  packRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 ): Promise<void> {
   const manifestPath = join(controlRoot, ".github/execution-manifest.json");
   const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -276,8 +277,8 @@ export async function executeManifestLinuxCi(
     needsDeltaDesignTokenContract(targetRoot, controlRoot)
   ) {
     const suite = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../tests/packs/delta/design-token-contract-test.mjs"
+      packRoot,
+      "tests/packs/delta/design-token-contract-test.mjs"
     );
     const result = spawnSync(process.execPath, ["--experimental-strip-types", suite, targetRoot], {
       cwd: targetRoot,
@@ -291,9 +292,9 @@ export async function executeManifestLinuxCi(
 }
 
 if (isMain(import.meta.url)) {
-  const [target = "", control = "", base = "", head = "", shard = "all"] = process.argv.slice(2);
+  const [target = "", control = "", base = "", head = "", shard = "all", packRoot] = process.argv.slice(2);
   if (!target || !control || !/^[0-9a-f]{40}$/.test(base) || !/^[0-9a-f]{40}$/.test(head)) {
-    throw new CliError("Usage: execute-linux-ci.ts <target> <control> <base> <head> [shard]", 64);
+    throw new CliError("Usage: execute-linux-ci.ts <target> <control> <base> <head> [shard] [pack-root]", 64);
   }
-  executeManifestLinuxCi(target, control, base, head, shard).catch(handleError);
+  executeManifestLinuxCi(target, control, base, head, shard, packRoot).catch(handleError);
 }
