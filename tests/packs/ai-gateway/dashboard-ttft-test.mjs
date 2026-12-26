@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { renderModels } from '#target/src/dashboard/model-status-view.ts';
 import { THEME_CSS } from '#target/src/dashboard/theme.ts';
+const fullAccounting = THEME_CSS.includes('.activity-summary');
 import { getCachedDashboardStats, usageSection, __resetDashboardCacheForTests } from '#target/src/dashboard/usage-view.ts';
 import {
   __resetUsageBufferForTests,
@@ -85,12 +86,12 @@ test('TTFT and success evidence are persisted and rendered when token detail sam
   assert.equal(row.usage_missing, 19);
   assert.equal(row.successful_ttft_count, 20);
   assert.equal(row.ttft_b2, 20);
-  assert.equal(row.upstream_attempts, 0);
-  assert.equal(row.upstream_total_tokens, 0);
+  assert.equal(row.upstream_attempts, fullAccounting ? 20 : 0);
+  assert.equal(row.upstream_total_tokens, fullAccounting ? 15 : 0);
   const global = db.prepare("SELECT * FROM token_usage_totals WHERE scope = 'global'").get();
   assert.equal(global.upstream_attempts, 20);
   assert.equal(global.upstream_total_tokens, 15);
-  assert.deepEqual((await loadUpstreamModels(env, 7, now)).rows, []);
+  assert.deepEqual((await loadUpstreamModels(env, 7, now)).rows, fullAccounting ? [{ model: 'code-max', total: 15, requests: 20 }] : []);
   const result = await queryAllModelsTtftPercentiles(env, undefined, now);
   assert.equal(result.available, true);
   assert.deepEqual(result.ttft.get('code-max'), {
@@ -142,9 +143,9 @@ test('mixed sampling keeps sampled model token totals separate from unsampled su
   const row = db.prepare('SELECT * FROM token_usage_model_hourly').get();
   assert.equal(row.requests, 2);
   assert.equal(row.successful_ttft_count, 2);
-  assert.equal(row.total_tokens, 12);
-  assert.equal(row.upstream_total_tokens, 12);
-  assert.equal(row.upstream_attempts, 1);
+  assert.equal(row.total_tokens, fullAccounting ? 36 : 12);
+  assert.equal(row.upstream_total_tokens, fullAccounting ? 36 : 12);
+  assert.equal(row.upstream_attempts, fullAccounting ? 2 : 1);
   const global = db.prepare("SELECT * FROM token_usage_totals WHERE scope = 'global'").get();
   assert.equal(global.upstream_total_tokens, 36);
   assert.equal(global.upstream_attempts, 2);
@@ -201,4 +202,34 @@ test('a TTFT query failure is distinguished from an empty result', async () => {
   const html = renderModels({ models: [{ id: 'Air', status: 'no_record' }] }, stats.ttft).html;
   assert.ok(html.includes('TTFT 统计暂不可用'));
   assert.ok(!html.includes('暂无 TTFT 样本'));
+});
+
+test('full model accounting reconciles both delivered and undelivered attempts and refuses incomplete history', async () => {
+  if (!fullAccounting) {
+    // Old product versions retain the sampled accounting contract until the gateway PR merges.
+    assert.ok(THEME_CSS.includes('.summary-bar') || !THEME_CSS.includes('--brand:#2458CC;'));
+    return;
+  }
+  reset();
+  const { db, d1 } = database();
+  const now = Date.now();
+  const env = { TOKEN_STATS_DB: d1, AIG_TOKEN_D1_SAMPLE_PCT: '1', AIG_COST_GUARDS: 'true' };
+  for (const [model, amount] of [['Alpha', 400], ['Beta', 300], ['Gamma', 200], ['Delta', 100]]) {
+    await persistTokenUsage(env, { prompt_tokens: amount }, now, model);
+    await persistUpstreamAttemptUsage(env, { prompt_tokens: 10 }, now, model);
+  }
+  await flushUsageBuffer();
+  const html = await usageSection(env, now);
+  assert.match(html, /Alpha<\/div>/i);
+  assert.match(html, /Beta<\/div>/i);
+  assert.match(html, /Gamma<\/div>/i);
+  assert.equal((html.match(/class="model-rank-row"/g) || []).length, 3);
+  assert.match(html, /39\.4%/);
+  assert.doesNotMatch(html, /抽样/);
+  db.exec("DELETE FROM token_usage_model_hourly WHERE model = 'delta'");
+  __resetDashboardCacheForTests();
+  const incomplete = await usageSection(env, now);
+  assert.match(incomplete, /历史模型明细尚不完整/);
+  assert.doesNotMatch(incomplete, /class="model-rank-row"/);
+  db.close();
 });

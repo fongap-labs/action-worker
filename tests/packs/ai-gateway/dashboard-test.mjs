@@ -410,7 +410,7 @@ try {
     const cell = cells.find((c) => c.includes('data-date="2026-08-15"'));
     assert.ok(cell, 'cell exists for 2026-08-15');
     assert.match(cell, /data-tooltip="[^"]*Token[^"]*次请求"/);
-    assert.match(cell, /data-tooltip="[^"]*1\.2万[^"]*"/);
+    assert.match(cell, THEME_CSS.includes('.activity-summary') ? /data-tooltip="2026-08-15 · 12,345 Token · 7 次请求"/ : /data-tooltip="[^"]*1\.2万[^"]*"/);
     assert.match(cell, /data-tooltip="[^"]*7 次请求"/);
   });
 
@@ -477,7 +477,7 @@ try {
     assert.ok(sep1, 'cell for 2026-09-01 exists');
     assert.match(sep1, /data-week="51"/, 'data-week comes from the HeatmapDay');
     assert.match(sep1, /data-weekday="1"/, 'data-weekday comes from the HeatmapDay');
-    assert.match(sep1, /style="grid-column:52;grid-row:2"/, 'explicit placement — position never depends on DOM order');
+    assert.match(sep1, THEME_CSS.includes('.activity-summary') ? /style="grid-column:53;grid-row:3"/ : /style="grid-column:52;grid-row:2"/, 'explicit placement — position never depends on DOM order');
     for (const c of cells) {
       assert.match(c, /style="grid-column:\d+;grid-row:\d+"/, 'every cell positions itself explicitly');
       assert.match(c, /data-week="\d+" data-weekday="\d+"/, 'every cell carries its position facts');
@@ -676,7 +676,7 @@ try {
       const col = Number(html.match(/grid-column:(\d+)/)?.[1]);
       const row = Number(html.match(/grid-row:(\d+)/)?.[1]);
       const b = byDate.get(date);
-      if (!b || b.weekIndex !== week || b.weekdayIndex !== weekday || col !== week + 1 || row !== weekday + 1) {
+      if (!b || b.weekIndex !== week || b.weekdayIndex !== weekday || col !== week + (THEME_CSS.includes('.activity-summary') ? 2 : 1) || row !== weekday + (THEME_CSS.includes('.activity-summary') ? 2 : 1)) {
         cellsOk = false;
         break;
       }
@@ -705,10 +705,11 @@ try {
     const heatmapRule = css.match(/\.heatmap\{[^}]*\}/)?.[0] || '';
     const cellRule = css.match(/\.cell\{[^}]*\}/)?.[0] || '';
     const cobalt = css.includes("BRAND_COLOR = '#2458CC'");
-    const sharedRule = css.match(/\.months,\.heatmap\{[^}]*\}/)?.[0] || '';
+    const sharedGrid = css.includes('.activity-summary');
+    const sharedRule = sharedGrid ? monthsRule : css.match(/\.months,\.heatmap\{[^}]*\}/)?.[0] || '';
     const monthsGrid = cobalt ? sharedRule.includes('display:grid') && sharedRule.includes('repeat(var(--week-count,52),minmax(0,10px))') : monthsRule.includes('display:grid') && monthsRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
     const notFlex = !(cobalt ? sharedRule : monthsRule).includes('display:flex') && !(cobalt ? sharedRule : monthsRule).includes('space-between');
-    const heatmapSameTracks = cobalt ? monthsGrid : heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
+    const heatmapSameTracks = sharedGrid ? /\.heatmap-wrap\{[^}]*repeat\(var\(--week-count,52\),minmax\(0,10px\)\)/.test(css) && css.includes('.heatmap,.weekdays{display:contents}') : cobalt ? monthsGrid : heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
     const cellsStretch = cobalt ? css.includes('.cell,.heat-swatch{display:block;width:100%;aspect-ratio:1') : heatmapRule.includes('1fr') && !cellRule.includes('width:10px');
     const usageView = readFileSync(join(root, 'src/dashboard/usage-view.ts'), 'utf8');
     const weekCountWired = /class="heatmap" style="\$\{weekTracks\}"/.test(usageView) && /class="months" style="\$\{weekTracks\}"/.test(usageView);
@@ -775,7 +776,7 @@ try {
     // The compact renderer and the previously deployed renderer are independently
     // versioned while the central pack is deployed ahead of the product PR.
     if (THEME_CSS.includes('--brand:#2458CC;')) {
-      assert.match(html, /仅展示首字延迟 TTFT/);
+      assert.match(html, THEME_CSS.includes('.activity-summary') ? /<div class="panel-head inline-heading"><h3 class="panel-title">服务状态<\/h3><p class="panel-note">首字延迟 TTFT（近 24 小时）<\/p>/ : /仅展示首字延迟 TTFT/);
       assert.equal((html.match(/class="model-row"/g) || []).length, 4);
       assert.match(html, /<th scope="col">P50 \(TTFT\)<\/th><th scope="col">P95 \(TTFT\)<\/th><th scope="col">样本数<\/th>/);
       assert.doesNotMatch(html, /P99/);

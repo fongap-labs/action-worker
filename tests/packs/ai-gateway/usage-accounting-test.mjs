@@ -3,6 +3,7 @@ import { createMockD1 } from '#kit/mock-d1-database.mjs';
 import { convertStream } from './conversion-matrix-adapters.mjs';
 import { ensureModelTtftContainers, fmtModelTtft } from '#target/src/dashboard/model-status-view.ts';
 import { THEME_CSS } from '#target/src/dashboard/theme.ts';
+const fullAccounting = THEME_CSS.includes('.activity-summary');
 import { __resetDashboardCacheForTests, dashboardResponse } from '#target/src/dashboard/pages.ts';
 import { metricsResponse } from '#target/src/observability/diagnostic-endpoints.ts';
 import { reportedUsageFromPayload } from '#target/src/observability/reported-usage.ts';
@@ -297,7 +298,7 @@ try {
     assert.ok(html.includes('今日'));
     assert.ok(html.includes('累计'));
     assert.ok(html.includes('24 小时'));
-    if (html.includes('Token 用量概览')) assert.ok(html.includes('今日（UTC）'));
+    if (html.includes('Token 用量概览')) assert.ok(html.includes(fullAccounting ? '今日（UTC+8）' : '今日（UTC）'));
     else assert.ok(!html.includes('近 24 小时'));
     assert.ok(html.includes('7 天'));
     assert.ok(!html.includes('24 小时构成'));
@@ -352,8 +353,8 @@ try {
     const model = d1._modelRows.get(`${normalizeHour(now)}|rare-model`);
     assert.equal(model.requests, 1, 'success evidence is retained');
     assert.equal(model.successful_ttft_count, 1, 'TTFT evidence is retained');
-    assert.equal(model.upstreamTotal, 0, 'zero sampling excludes model token detail');
-    assert.equal(model.upstreamAttempts, 0, 'zero sampling excludes model physical-attempt detail');
+    assert.equal(model.upstreamTotal, fullAccounting ? 15 : 0, 'full accounting persists model detail even with legacy zero sampling');
+    assert.equal(model.upstreamAttempts, fullAccounting ? 1 : 0, 'full accounting persists every model attempt');
     const summary = await queryTokenSummary(env);
     assert.equal(summary?.available, true);
     assert.equal(summary.cumulative.total, 15);
@@ -381,7 +382,10 @@ try {
     env.AIG_TOKEN_D1_SAMPLE_PCT = '1';
     await persistNow(env, { prompt_tokens: 10, completion_tokens: 2 }, Date.now(), 'model-a');
     const html = await pageText(anonRequest(), env);
-    assert.ok(html.includes('按 1% 抽样，未外推'));
+    if (fullAccounting) {
+      assert.doesNotMatch(html, /按 1% 抽样/);
+      assert.match(html, /class="model-rank-name">model-a<\/div>/);
+    } else assert.ok(html.includes('按 1% 抽样，未外推'));
     assert.ok(!html.includes('D1 已持久化'));
     assert.ok(!html.includes('下一次 usage 写入时提交'));
     assert.ok(!html.includes('Worker 无法读取账户级 D1 配额'));
@@ -537,7 +541,7 @@ try {
     assert.ok(html.includes('data-level="0"'));
     assert.ok(html.includes('data-tooltip="'));
     assert.ok(html.includes('· 1 次请求'));
-    assert.match(html, /class="heatmap-wrap" (?:tabindex="0" role="img"|role="group")/);
+    assert.match(html, /class="heatmap-wrap" (?:style="[^"]*" )?(?:tabindex="0" role="img"|role="group")/);
     assert.ok(html.includes('aria-label="近 52 周 Token 活动热力图'));
   });
 
@@ -547,7 +551,8 @@ try {
     assert.ok(html.includes('data-level="4"'));
     assert.ok(html.includes('data-level="1"'));
     assert.ok(html.includes('4000') && html.includes('Token'));
-    assert.ok(!html.includes('4,000 Token'));
+    if (fullAccounting) assert.match(html, /data-tooltip="[^"]* · 4,000 Token · 1 次请求"/);
+    else assert.ok(!html.includes('4,000 Token'));
   });
 
   await test('the usage card leaks no internal dimensions', async () => {
