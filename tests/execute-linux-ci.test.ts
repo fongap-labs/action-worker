@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -302,6 +302,76 @@ test("candidate-control manifest-only bootstrap verifies an empty public reposit
       () => executeManifestLinuxCi(target, control, productBase, productHead),
       /manifest CI script is unavailable/
     );
+  } finally {
+    if (savedRepository === undefined) delete process.env.TARGET_REPOSITORY;
+    else process.env.TARGET_REPOSITORY = savedRepository;
+    if (savedPrivate === undefined) delete process.env.TARGET_PRIVATE;
+    else process.env.TARGET_PRIVATE = savedPrivate;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("large unrelated public change executes the unchanged trusted manifest without collecting all paths", async () => {
+  const root = mkdtempSync(join(tmpdir(), "manifest-large-diff-"));
+  const target = join(root, "target");
+  const control = join(root, "control");
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: target, encoding: "utf8" }).trim();
+  const savedRepository = process.env.TARGET_REPOSITORY;
+  const savedPrivate = process.env.TARGET_PRIVATE;
+  const marker = join(target, "trusted-marker.txt");
+  try {
+    mkdirSync(join(target, ".github"), { recursive: true });
+    mkdirSync(join(target, "scripts"));
+    mkdirSync(join(target, "src"));
+    mkdirSync(join(control, ".github"), { recursive: true });
+    git("init", "-q");
+    git("config", "user.email", "manifest-test@example.invalid");
+    git("config", "user.name", "Manifest Test");
+    const trusted = JSON.stringify(manifest(["node", "{target_root}/scripts/verify.mjs", "--ci"]));
+    const targetManifest = join(target, ".github", "execution-manifest.json");
+    writeFileSync(targetManifest, trusted);
+    writeFileSync(join(control, ".github", "execution-manifest.json"), trusted);
+    writeFileSync(
+      join(target, "scripts", "verify.mjs"),
+      'import { writeFileSync } from "node:fs"; writeFileSync("trusted-marker.txt", "ran");\n'
+    );
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+
+    for (let index = 0; index < 1024; index += 1) {
+      writeFileSync(join(target, "src", `long-candidate-path-${"x".repeat(80)}-${index}.ts`), "export {};\n");
+    }
+    git("add", ".");
+    git("commit", "-q", "-m", "large unrelated source change");
+    const head = git("rev-parse", "HEAD");
+    assert.ok(Buffer.byteLength(git("diff", "--no-renames", "--name-only", base, head)) > 64 * 1024);
+    process.env.TARGET_REPOSITORY = "fongap-labs/app-source";
+    process.env.TARGET_PRIVATE = "false";
+
+    await assert.doesNotReject(() => executeManifestLinuxCi(target, control, base, head));
+    assert.ok(existsSync(marker), "the actual trusted command must execute");
+    rmSync(marker);
+
+    // A changed manifest still uses the original bounded bootstrap-path check.
+    writeFileSync(targetManifest, trusted + "\n");
+    git("add", ".github/execution-manifest.json");
+    git("commit", "-q", "-m", "alter manifest");
+    const changedHead = git("rev-parse", "HEAD");
+    await assert.rejects(
+      () => executeManifestLinuxCi(target, control, base, changedHead),
+      /Trusted Linux CI manifest changed paths are unavailable/
+    );
+    assert.equal(existsSync(marker), false);
+
+    for (const bad of ["not-a-sha", "0".repeat(40)]) {
+      await assert.rejects(
+        () => executeManifestLinuxCi(target, control, bad, head),
+        /Trusted Linux CI manifest changed paths are unavailable/
+      );
+      assert.equal(existsSync(marker), false);
+    }
   } finally {
     if (savedRepository === undefined) delete process.env.TARGET_REPOSITORY;
     else process.env.TARGET_REPOSITORY = savedRepository;
