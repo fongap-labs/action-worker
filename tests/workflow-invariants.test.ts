@@ -333,9 +333,20 @@ test("private Linux target CI runs through the Bubblewrap namespace wrapper", as
   const sandbox = await workflow("central-ci-sandbox.yml");
   const linuxRun = sandbox.jobs.linux?.steps?.find((step) => step.name === "Run trusted Linux CI");
   const install = sandbox.jobs.linux?.steps?.find(
-    (step) => step.name === "Install Bubblewrap for private Linux CI sandbox"
+    (step) => step.name === "Install Bubblewrap for Linux CI isolation"
   );
-  assert.equal(install?.if, "inputs.is_private == 'true'");
+  assert.equal(
+    install?.if,
+    "inputs.is_private == 'true' || (inputs.is_private == 'false' && inputs.repository == 'fongap-labs/delta')"
+  );
+  assert.match(install?.run ?? "", /sudo apt-get update -qq/);
+  assert.match(install?.run ?? "", /sudo apt-get install -y bubblewrap/);
+  assert.match(install?.run ?? "", /dpkg-query[\s\S]*bubblewrap/);
+  assert.doesNotMatch(install?.run ?? "", /sysctl|apparmor|setcap|chmod|curl|wget|--allow-unauthenticated/);
+  const steps = sandbox.jobs.linux?.steps ?? [];
+  assert.ok(install && linuxRun);
+  assert.ok(steps.indexOf(install) >= 0);
+  assert.ok(steps.indexOf(install) < steps.indexOf(linuxRun));
   assert.match(linuxRun?.run ?? "", /TARGET_PRIVATE.*true/);
   assert.match(linuxRun?.run ?? "", /run-private-linux-ci\.ts/);
   assert.match(linuxRun?.run ?? "", /bash "\$wrapper"/);
