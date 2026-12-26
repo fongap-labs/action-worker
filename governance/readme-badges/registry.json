@@ -81,15 +81,15 @@
           "ref": "main",
           "badges": [
             { "type": "ci", "workflow": "notify-action-worker.yml" },
-            { "type": "license", "value": "Apache 2.0", "link": "LICENSE" },
+            { "type": "license", "value": "MIT", "link": "LICENSE" },
             { "type": "platform", "value": "Windows", "link": "#快速开始" }
           ]
         },
         {
-          "ref": "custom",
+          "ref": "engine/dah",
           "badges": [
             { "type": "ci", "workflow": "notify-action-worker.yml" },
-            { "type": "license", "value": "MIT", "link": "LICENSE" },
+            { "type": "license", "value": "Apache 2.0", "link": "LICENSE" },
             { "type": "platform", "value": "Windows", "link": "#快速开始" }
           ]
         }
