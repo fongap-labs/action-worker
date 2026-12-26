@@ -410,8 +410,35 @@ try {
     const cell = cells.find((c) => c.includes('data-date="2026-08-15"'));
     assert.ok(cell, 'cell exists for 2026-08-15');
     assert.match(cell, /data-tooltip="[^"]*Token[^"]*次请求"/);
-    assert.match(cell, THEME_CSS.includes('.activity-summary') ? /data-tooltip="2026-08-15 · 12,345 Token · 7 次请求"/ : /data-tooltip="[^"]*1\.2万[^"]*"/);
+    assert.match(cell, /data-tooltip="2026-08-15 · 1\.2万 Token · 7 次请求"/);
+    assert.match(cell, /aria-label="2026-08-15 · 12,345 Token · 7 次请求"/, 'accessible label retains the exact integer');
     assert.match(cell, /data-tooltip="[^"]*7 次请求"/);
+  });
+
+  await test('Token heatmap hover uses the existing KPI units without abbreviating requests', () => {
+    const today = dateAtIso('2026-09-04');
+    const data = new Map([
+      ['2026-08-15', { total: 0, requests: 0 }],
+      ['2026-08-16', { total: 8500, requests: 12034 }],
+      ['2026-08-17', { total: 10000, requests: 12345 }],
+      ['2026-08-18', { total: 12345678, requests: 17890 }],
+      ['2026-08-19', { total: 1070000000, requests: 19123 }],
+    ]);
+    const heatmap = buildCalendarHeatmap({ mode: 'rolling-52-weeks', today, data });
+    const { cells } = renderHeatmap(heatmap, { data });
+    for (const [date, expected] of [
+      ['2026-08-15', '0 Token · 0 次请求'],
+      ['2026-08-16', '8,500 Token · 12,034 次请求'],
+      ['2026-08-17', '1万 Token · 12,345 次请求'],
+      ['2026-08-18', '1235万 Token · 17,890 次请求'],
+      ['2026-08-19', '10.70亿 Token · 19,123 次请求'],
+    ]) {
+      const cell = cells.find((markup) => markup.includes(`data-date="${date}"`));
+      assert.ok(cell, date);
+      assert.ok(cell.includes(`data-tooltip="${date} · ${expected}"`), cell);
+    }
+    const billionCell = cells.find((markup) => markup.includes('data-date="2026-08-19"'));
+    assert.match(billionCell, /aria-label="2026-08-19 · 1,070,000,000 Token · 19,123 次请求"/);
   });
 
   await test('renderer calendar-year 2026: 53 columns, 12 month labels, no inRange past cells are quantified as 0', () => {
