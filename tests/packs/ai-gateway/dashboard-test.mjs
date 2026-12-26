@@ -707,9 +707,11 @@ try {
     const cobalt = css.includes("BRAND_COLOR = '#2458CC'");
     const sharedGrid = css.includes('.activity-summary');
     const sharedRule = sharedGrid ? monthsRule : css.match(/\.months,\.heatmap\{[^}]*\}/)?.[0] || '';
-    const monthsGrid = cobalt ? sharedRule.includes('display:grid') && sharedRule.includes('repeat(var(--week-count,52),minmax(0,10px))') : monthsRule.includes('display:grid') && monthsRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
+    const fillWidth = sharedRule.includes('repeat(var(--week-count,52),minmax(0,1fr))');
+    const weekTrack = fillWidth ? 'repeat(var(--week-count,52),minmax(0,1fr))' : 'repeat(var(--week-count,52),minmax(0,10px))';
+    const monthsGrid = cobalt ? sharedRule.includes('display:grid') && sharedRule.includes(weekTrack) : monthsRule.includes('display:grid') && monthsRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
     const notFlex = !(cobalt ? sharedRule : monthsRule).includes('display:flex') && !(cobalt ? sharedRule : monthsRule).includes('space-between');
-    const heatmapSameTracks = sharedGrid ? /\.heatmap-wrap\{[^}]*repeat\(var\(--week-count,52\),minmax\(0,10px\)\)/.test(css) && css.includes('.heatmap,.weekdays{display:contents}') : cobalt ? monthsGrid : heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
+    const heatmapSameTracks = sharedGrid ? (css.match(/\.heatmap-wrap\{[^}]*\}/)?.[0] || '').includes(weekTrack) && css.includes('.heatmap,.weekdays{display:contents}') : cobalt ? monthsGrid : heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
     const cellsStretch = cobalt ? css.includes('.cell,.heat-swatch{display:block;width:100%;aspect-ratio:1') : heatmapRule.includes('1fr') && !cellRule.includes('width:10px');
     const usageView = readFileSync(join(root, 'src/dashboard/usage-view.ts'), 'utf8');
     const weekCountWired = /class="heatmap" style="\$\{weekTracks\}"/.test(usageView) && /class="months" style="\$\{weekTracks\}"/.test(usageView);
@@ -915,7 +917,11 @@ try {
       assert.match(THEME_CSS, /\.activity-panel\{grid-column:span 8\}/);
       assert.match(THEME_CSS, /\.model-panel\{grid-column:span 4\}/);
       assert.match(THEME_CSS, /\.calendar-main\{[^}]*align-items:center;flex:1/);
-      assert.match(THEME_CSS, /repeat\(var\(--week-count,52\),minmax\(0,10px\)\)/);
+      assert.match(THEME_CSS, /repeat\(var\(--week-count,52\),minmax\(0,(?:10px|1fr)\)\)/);
+      if (THEME_CSS.includes('repeat(var(--week-count,52),minmax(0,1fr))')) {
+        assert.match(THEME_CSS, /\.github:hover,\.theme-toggle:hover,[^{}]+\{background:var\(--brand-soft\);color:var\(--brand\)\}/);
+        assert.match(THEME_CSS, /\.github:hover\{text-decoration:none\}/);
+      }
       assert.match(html, /class="calendar-footer"/);
       assert.match(html, /class="weekdays"/);
       assert.match(html, /累计总 Token = 输入 \+ 输出 \+ 缓存读取/);
