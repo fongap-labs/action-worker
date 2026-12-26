@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { defaultTier2Cap } from './contract-version.mjs';
 import { targetScript } from './target-scripts.mjs';
 
 try {
@@ -351,6 +352,24 @@ try {
   const req = { model: 'Code-Max', protocol: 'openai', surface: 'chat_completions' };
   const ids = (result) => result.models.map((m) => m.id);
 
+  if (defaultTier2Cap) {
+    test('custom policies inherit the single default Tier 2 fallback when tier_attempts is omitted', () => {
+      const policies = loadPoliciesConfig({ AIG_POLICIES_CONFIG: JSON.stringify({ custom: { max_attempts: 5 } }) });
+      for (const policy of Object.values(loadPoliciesConfig({}))) {
+        assert.equal(policy.tier2DefaultAttempts, 1, 'built-in policies default to one paid Tier 2 attempt');
+      }
+      assert.equal(policies.custom.tier2DefaultAttempts, 1, 'custom policies inherit the single default Tier 2 attempt');
+      const caps = computeTierCaps(
+        { 1: [], 2: [budgetNode('t2', 'tier-2')] },
+        req,
+        new Set(),
+        policies.custom,
+        new Set(),
+      );
+      assert.equal(caps[2], 1, 'omitting tier_attempts keeps the single default Tier 2 fallback');
+    });
+  }
+
   test('node-mapped models are public without AIG_MODELS_CONFIG', () => {
     const nodes = [runtimeNode('a', { 'public-air': 'up-air', 'public-max': 'up-max' })];
     recordTier1Ttft('a', 'public-air', 100, now() - 1000);
@@ -404,19 +423,32 @@ try {
     assert.ok(cfg.diagnostics.some((d) => d.includes('tier2-cross') && d.includes('TIER2') && d.includes('TIER1')));
   });
 
+  const defaultTier2 = defaultTier2Cap ? { tier2DefaultAttempts: 1 } : {};
+
   test('explicit tier_attempts remains a hard cap', () => {
     const tiers = { 1: [], 2: [budgetNode('t2', 'tier-2')] };
-    const policy = { maxAttempts: 6, tierAttempts: { tier2: 3 }, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
+    const policy = { maxAttempts: 6, tierAttempts: { tier2: 3 }, ...defaultTier2, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
     const caps = computeTierCaps(tiers, req, new Set(), policy, new Set());
     assert.equal(caps[2], 3);
   });
 
-  test('Tier 2 receives remaining request budget after an explicit Tier 1 cap', () => {
+  test('Tier 2 fallback after an explicit Tier 1 cap obeys the policy default', () => {
     const tiers = { 1: [budgetNode('t1', 'tier-1')], 2: [budgetNode('t2', 'tier-2')] };
-    const policy = { maxAttempts: 6, tierAttempts: { tier1: 3 }, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
+    const policy = { maxAttempts: 6, tierAttempts: { tier1: 3 }, ...defaultTier2, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
     const caps = computeTierCaps(tiers, req, new Set(), policy, new Set());
     assert.equal(caps[1], 3);
-    assert.equal(caps[2], 3);
+    assert.equal(caps[2], defaultTier2Cap ? 1 : 3);
+
+    if (defaultTier2Cap) {
+      const explicit = computeTierCaps(
+        tiers,
+        req,
+        new Set(),
+        { ...policy, tierAttempts: { tier1: 3, tier2: 3 } },
+        new Set(),
+      );
+      assert.deepEqual(explicit, { 1: 3, 2: 3 }, 'explicit Tier 2 cap can widen the paid fallback');
+    }
   });
 
   test('surplus goes to the first adjustable dispatchable tier', () => {
@@ -424,13 +456,13 @@ try {
       1: [budgetNode('t1a', 'tier-1'), budgetNode('t1b', 'tier-1')],
       2: [budgetNode('t2', 'tier-2')],
     };
-    const policy = { maxAttempts: 5, tierAttempts: null, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
+    const policy = { maxAttempts: 5, tierAttempts: null, ...defaultTier2, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
     assert.deepEqual(computeTierCaps(tiers, req, new Set(), policy, new Set()), { 1: 4, 2: 1 });
   });
 
   test('explicit zero disables a tier', () => {
     const tiers = { 1: [budgetNode('t1', 'tier-1')], 2: [budgetNode('t2', 'tier-2')] };
-    const policy = { maxAttempts: 4, tierAttempts: { tier2: 0 }, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
+    const policy = { maxAttempts: 4, tierAttempts: { tier2: 0 }, ...defaultTier2, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
     const caps = computeTierCaps(tiers, req, new Set(), policy, new Set());
     assert.equal(caps[2], 0);
     assert.equal(caps[1], 4);

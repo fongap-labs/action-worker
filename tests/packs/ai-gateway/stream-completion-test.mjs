@@ -9,6 +9,7 @@ import {
 } from '#target/src/reliability/tier1-state.ts';
 import { ensureFirstSseEvent, FIRST_EVENT_MAX_PRE_BYTES, FIRST_EVENT_MAX_SSE_LINE, GUARD_ERROR } from '#target/src/stream/guard.ts';
 import { relayStreamResponse, trackStreamResponse } from '#target/src/stream/track.ts';
+import { missingFinishReasonContract } from './contract-version.mjs';
 
 let passed = 0;
 async function test(name, fn) {
@@ -26,6 +27,8 @@ async function test(name, fn) {
 const encoder = new TextEncoder();
 const MARKER = /data:\s*\[DONE\]\s*(?:\r?\n|$)/;
 const sseChunk = (content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
+const chatFinishEvent = (finishReason = 'stop') =>
+  `data: ${JSON.stringify({ id: 'chatcmpl-u', choices: [{ index: 0, delta: {}, finish_reason: finishReason }] })}\n\n`;
 const usageEvent = (usage) => `data: ${JSON.stringify({ id: 'chatcmpl-u', choices: [], usage })}\n\n`;
 
 function recorder() {
@@ -496,7 +499,7 @@ await test('data lines arriving AFTER the completion marker are not scanned', as
   assert.deepEqual(r.calls.usage, [null]);
 });
 
-await test('protocol-aware Chat tracking requires the [DONE] frame, not finish_reason or matching body text', async () => {
+await test('protocol-aware Chat tracking requires the [DONE] frame, not matching body text', async () => {
   const r = recorder();
   const input = `${sseChunk('the string data: [DONE] is only content')}${usageEvent({ prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 })}`;
   const res = trackStreamResponse(upstreamStream((c) => { c.enqueue(encoder.encode(input)); c.close(); }), {
@@ -512,7 +515,9 @@ await test('protocol-aware Chat tracking requires the [DONE] frame, not finish_r
 
 await test('protocol-aware Chat tracking preserves bytes and captures usage only after a real terminal frame', async () => {
   const r = recorder();
-  const bytes = encoder.encode(`${usageEvent({ prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 })}data: [DONE]\n\n`);
+  const bytes = encoder.encode(
+    `${usageEvent({ prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 })}${chatFinishEvent()}data: [DONE]\n\n`,
+  );
   const res = trackStreamResponse(upstreamStream((c) => { c.enqueue(bytes); c.close(); }), {
     ...r.withUsage(),
     protocol: 'openai_chat',
@@ -524,6 +529,33 @@ await test('protocol-aware Chat tracking preserves bytes and captures usage only
   assert.deepEqual(r.calls.usage, [{ prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 }]);
   assert.equal(r.calls.ends[0].completionMarkerSeen, true);
 });
+
+if (missingFinishReasonContract) {
+  await test('protocol-aware Chat rejects [DONE] without a finish_reason and never delivers usage', async () => {
+    const r = recorder();
+    const bytes = encoder.encode(`${usageEvent({ prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 })}data: [DONE]\n\n`);
+    const res = trackStreamResponse(upstreamStream((c) => { c.enqueue(bytes); c.close(); }), {
+      ...r.withUsage(),
+      protocol: 'openai_chat',
+    });
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
+    assert.equal(r.calls.success, 0);
+    assert.equal(r.calls.failure, 1);
+    assert.deepEqual(r.calls.usage, []);
+    assertCommonShape(r.calls.ends[0], 'interrupted', 'missing_finish_reason');
+
+    const nullReason = recorder();
+    const nullReasonBytes = encoder.encode(`${usageEvent({ prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 })}${chatFinishEvent(null)}data: [DONE]\n\n`);
+    const nullReasonRes = trackStreamResponse(upstreamStream((c) => { c.enqueue(nullReasonBytes); c.close(); }), {
+      ...nullReason.withUsage(),
+      protocol: 'openai_chat',
+    });
+    assert.deepEqual(new Uint8Array(await nullReasonRes.arrayBuffer()), nullReasonBytes);
+    assert.equal(nullReason.calls.failure, 1);
+    assert.deepEqual(nullReason.calls.usage, []);
+    assertCommonShape(nullReason.calls.ends[0], 'interrupted', 'missing_finish_reason');
+  });
+}
 
 await test('protocol-aware Responses treats incomplete as a terminal failure and completed as success', async () => {
   const incomplete = recorder();
@@ -548,7 +580,9 @@ await test('protocol-aware Responses treats incomplete as a terminal failure and
 
 await test('byte-preserving relay observes protocol completion, usage, and EOF truncation', async () => {
   const r = recorder();
-  const encoded = encoder.encode(`${usageEvent({ prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 })}data: [DONE]\n\n`);
+  const encoded = encoder.encode(
+    `${usageEvent({ prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 })}${chatFinishEvent()}data: [DONE]\n\n`,
+  );
   const input = new ReadableStream({
     start(controller) {
       controller.enqueue(encoded.slice(0, 17));

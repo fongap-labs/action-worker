@@ -9,6 +9,7 @@ import { redistributeUnusedTierAttempts } from '#target/apps/gateway/scheduling/
 import { loadExecutionConfig, loadGatewayConfig } from '#target/src/config/nodes.ts';
 import { getPoliciesConfigDiagnostics } from '#target/src/config/policies.ts';
 import { routingStrategyFor } from '#target/src/scheduler/routing-strategy.ts';
+import { defaultTier2Cap } from './contract-version.mjs';
 
 function node(id, fields = {}) {
   return {
@@ -45,18 +46,36 @@ assert.equal(privateConfig.status, 'ready');
 assert.equal(privateConfig.tiers[2][0]?.credential, 'paid-fixture-token', 'private center owns the static Token');
 
 const caps = { 1: 3, 2: 1 };
+if (defaultTier2Cap) {
+  assert.deepEqual(
+    redistributeUnusedTierAttempts({ ...caps }, 1, 2, { maxAttempts: 5, tierAttempts: null, tier2DefaultAttempts: 1 }),
+    caps,
+    'unused free capacity cannot widen the default single Token fallback',
+  );
+  assert.deepEqual(
+    redistributeUnusedTierAttempts({ ...caps }, 1, 2, { maxAttempts: 5, tierAttempts: { tier2: 3 }, tier2DefaultAttempts: 1 }),
+    caps,
+    'an explicit Token tier cap is set by allocation, never silently inflated by free surplus',
+  );
+  assert.deepEqual(
+    redistributeUnusedTierAttempts({ ...caps }, 1, 2, { maxAttempts: 5, tierAttempts: null, tier2DefaultAttempts: 3 }, { 2: 2 }),
+    caps,
+    'Tier 2 redistribution accounts paid attempts already consumed in the same execution',
+  );
+} else {
+  assert.deepEqual(
+    redistributeUnusedTierAttempts({ ...caps }, 1, 2, { maxAttempts: 5, tierAttempts: null }),
+    { 1: 3, 2: 3 },
+    'unused free capacity can move to the final Token tier within request budget',
+  );
+}
 assert.deepEqual(
-  redistributeUnusedTierAttempts({ ...caps }, 1, 2, { maxAttempts: 5, tierAttempts: null }),
-  { 1: 3, 2: 3 },
-  'unused free capacity can move to the final Token tier within request budget',
-);
-assert.deepEqual(
-  redistributeUnusedTierAttempts({ ...caps }, 1, 2, { maxAttempts: 5, tierAttempts: { tier2: 1 } }),
+  redistributeUnusedTierAttempts({ ...caps }, 1, 2, { maxAttempts: 5, tierAttempts: { tier2: 1 }, tier2DefaultAttempts: 1 }),
   caps,
   'explicit Token tier attempt caps must not be inflated',
 );
 assert.deepEqual(
-  redistributeUnusedTierAttempts({ ...caps }, 2, 2, { maxAttempts: 5, tierAttempts: null }),
+  redistributeUnusedTierAttempts({ ...caps }, 2, 2, { maxAttempts: 5, tierAttempts: null, tier2DefaultAttempts: 1 }),
   caps,
   'no implicit third fallback tier may exist',
 );

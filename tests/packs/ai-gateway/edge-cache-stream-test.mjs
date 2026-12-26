@@ -9,6 +9,7 @@ import {
   resolveEdgeCachePlan,
   storeEdgeCacheResponse,
 } from '#target/src/request/edge-cache.ts';
+import { missingFinishReasonContract } from './contract-version.mjs';
 
 const body = { temperature: 0, messages: [{ role: 'user', content: 'hi' }] };
 const ENV = { AIG_EDGE_CACHE_HMAC_KEY: 'k'.repeat(32) };
@@ -134,6 +135,8 @@ async function store(response, stream, route = 'openai_chat', options = {}) {
 
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 const sse = (text) => new Response(text, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+const chatFinish = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n';
+const toolFinish = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n';
 
 test('a plain JSON answer is stored with a private-by-default client contract and a bounded edge TTL', withFakeCache(async (stored) => {
   await store(json({ choices: [{ message: { content: 'ok' } }] }), false);
@@ -190,7 +193,7 @@ test('answers that ask the client to run a tool are never stored', withFakeCache
   await store(json({ choices: [{ message: { tool_calls: [{ id: 'c1' }] } }] }), false);
   await store(json({ choices: [{ message: { function_call: { name: 'f' } } }] }), false);
   await store(json({ content: [{ type: 'tool_use', id: 't1' }] }), false);
-  await store(sse('data: {"choices":[{"delta":{"tool_calls":[{"index":0}]}}]}\n\ndata: [DONE]\n\n'), true);
+  await store(sse(`data: {"choices":[{"delta":{"tool_calls":[{"index":0}]}}]}\n\n${toolFinish}data: [DONE]\n\n`), true);
   assert.deepEqual(stored, []);
 }));
 
@@ -205,10 +208,17 @@ test('a response whose shape does not match the key is not stored', withFakeCach
 test('only a stream that ended normally is stored', withFakeCache(async (stored) => {
   await store(sse('data: {"choices":[{"delta":{"content":"par'), true);
   assert.deepEqual(stored, []);
-  await store(sse('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'), true);
+  await store(sse(`data: {"choices":[{"delta":{"content":"ok"}}]}\n\n${chatFinish}data: [DONE]\n\n`), true);
   await store(sse('event: message_stop\ndata: {"type":"message_stop"}\n\n'), true, 'anthropic_messages');
   assert.equal(stored.length, 2);
 }));
+
+if (missingFinishReasonContract) {
+  test('an OpenAI Chat stream with [DONE] but no finish_reason is not cached', withFakeCache(async (stored) => {
+    await store(sse('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'), true);
+    assert.deepEqual(stored, []);
+  }));
+}
 
 test('incomplete Responses events and byte content after a terminal marker are not replayed', withFakeCache(async (stored) => {
   await store(sse('event: response.incomplete\ndata: {"type":"response.incomplete"}\n\n'), true, 'openai_responses');
@@ -221,10 +231,10 @@ test('incomplete Responses events and byte content after a terminal marker are n
 test('malformed SSE and data after completion are never cached, while event-like model text is safe', withFakeCache(async (stored) => {
   await store(sse('data: not-json\n\ndata: [DONE]\n\n'), true);
   await store(
-    sse('data: {"choices":[{"delta":{"content":"the text says response.incomplete"}}]}\n\ndata: [DONE]\n\n'),
+    sse(`data: {"choices":[{"delta":{"content":"the text says response.incomplete"}}]}\n\n${chatFinish}data: [DONE]\n\n`),
     true,
   );
-  await store(sse('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\ndata: extra\n\n'), true);
+  await store(sse(`data: {"choices":[{"delta":{"content":"ok"}}]}\n\n${chatFinish}data: [DONE]\n\ndata: extra\n\n`), true);
   assert.equal(stored.length, 1);
 }));
 

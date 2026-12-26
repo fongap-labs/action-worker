@@ -107,7 +107,7 @@ test('TTFT and success evidence are persisted and rendered when token detail sam
   assert.ok((await queryRecentModelEvidence(env, undefined, now)).has('code-max'));
   const html = renderModels({ models: [{ id: 'Code-Max', status: 'available' }] }, result.ttft).html;
   assert.match(html, /≤1s/);
-  if (THEME_CSS.includes('--brand:#2458CC;')) {
+  if (fullAccounting) {
     assert.match(html, /class="mr-samples">20<\/td>/);
     assert.match(html, /class="mr-p50-val"[^>]*>≤1s<\/td>/);
     assert.doesNotMatch(html, /P99/);
