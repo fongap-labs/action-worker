@@ -173,7 +173,15 @@ export const sealedLogFile = "task-log.seal";
 const sealMagic = Buffer.from("AWSEAL1", "utf8");
 const taskWorkflowPath = ".github/workflows/handle-task-dispatch.yml";
 
-export type SealKind = "task-state" | "task-log" | "repair-ledger" | "state-ledger";
+export type SealKind = "task-state" | "task-log" | "repair-ledger" | "state-ledger" | "state-ledger-v4";
+
+function sealAadExtension(extension?: string): string {
+  if (extension === undefined) return "";
+  if (!/^[A-Za-z0-9:._-]{1,32}$/.test(extension)) {
+    throw new CliError("Sealed artifact AAD extension is invalid.", 65);
+  }
+  return `\0${extension}`;
+}
 
 export function artifactKey(raw: string): Buffer {
   const key = Buffer.from(raw.trim(), "base64");
@@ -202,12 +210,17 @@ export function sealBytes(
   repository: string,
   project: string,
   plain: Buffer,
-  targetBranch?: string
+  targetBranch?: string,
+  aadExtension?: string
 ): Buffer {
   const branch = taskStateTarget(repository, targetBranch);
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  cipher.setAAD(sealLabel(kind, repository, project, branch));
+  const aad = Buffer.from(
+    `${sealLabel(kind, repository, project, branch).toString("utf8")}${sealAadExtension(aadExtension)}`,
+    "utf8"
+  );
+  cipher.setAAD(aad);
   const body = Buffer.concat([cipher.update(plain), cipher.final()]);
   return Buffer.concat([sealMagic, iv, cipher.getAuthTag(), body]);
 }
@@ -218,7 +231,8 @@ export function openBytes(
   repository: string,
   project: string,
   sealed: Buffer,
-  targetBranch?: string
+  targetBranch?: string,
+  aadExtension?: string
 ): Buffer {
   const branch = taskStateTarget(repository, targetBranch);
   const headerLength = sealMagic.length + 12 + 16;
@@ -228,7 +242,11 @@ export function openBytes(
   const iv = sealed.subarray(sealMagic.length, sealMagic.length + 12);
   const tag = sealed.subarray(sealMagic.length + 12, headerLength);
   const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAAD(sealLabel(kind, repository, project, branch));
+  const aad = Buffer.from(
+    `${sealLabel(kind, repository, project, branch).toString("utf8")}${sealAadExtension(aadExtension)}`,
+    "utf8"
+  );
+  decipher.setAAD(aad);
   decipher.setAuthTag(tag);
   try {
     return Buffer.concat([decipher.update(sealed.subarray(headerLength)), decipher.final()]);

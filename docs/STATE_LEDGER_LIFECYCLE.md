@@ -5,10 +5,17 @@
 
 ## 1. 架构与范围
 
-- 状态账本：`scripts/state-ledger.ts`，每个受管仓库一个加密分片 `state/v1/repo-<digest>.json`，
-  另有 `state/v1/dsh-upstream.json`；GitHub Contents API 的文件 SHA 是 CAS 令牌。
+- 状态账本：`scripts/state-ledger.ts`，每个受管仓库一个活跃核心分片 `state/v1/repo-<digest>.json`
+  与一个低频归档分片 `state/v1/repo-<digest>-archive.json`，另有 `state/v1/dsh-upstream.json`；
+  GitHub Contents API 的文件 SHA 是每个分片的 CAS 令牌。核心分片保存 `tasks`、`leases`、
+  `budgets`、`dedupe`；归档分片保存 `terminal`、`recovery`、`dsh_upstream`。
+  单任务更新只重写核心分片，未变化分片的密文与 Git Blob 保持不变。
 - 加密：AES-256-GCM（`scripts/task-state.ts` 的 `sealBytes`/`openBytes`），每次写入使用随机 IV。
-  因此**相同明文也会得到不同密文**，去重必须在加密之前按语义完成。
+  因此**相同明文也会得到不同密文**，去重必须在加密之前按语义完成。V4 封装在确定性 JSON
+  序列化与语义去重之后、加密之前使用运行时 `zlib.gzipSync`（level 6），仅对 ≥1 KiB 且
+  压缩收益 ≥10% 的文档启用；`payload` 类型与格式版本绑定进 AAD，解压受
+  `STATE_LEDGER_MAX_PLAINTEXT_BYTES` 上限保护。V1–V3 密文继续可读并在首次真实写入时
+  就地升级为 V4，不维持双权威状态。
 - 读写入口：
   - `scripts/governance-ledger-cli.ts`（`reconcile` / `reconcile-event` / `recover` / `recover-all` / `capacity`）
   - `governance/readme-badges/refresh-state.mjs`（Badge 状态，Git Data API + 非强推 ref 更新）
@@ -180,3 +187,27 @@ GitHub 是否回收旧对象不作承诺。
 | API 请求与并发冲突的精确计数 | BLOCKED | 历史上没有聚合指标；本次改动只在 `reconcile` 输出中新增 `retries`/`written` |
 | 生产历史重建 | 默认自动，可降级 | 条件切换、维护锁与恢复点已实现；变量 `AW_STATE_HISTORY_COMPACTION=rehearse` 只预演、`off` 关闭 |
 | `aw-state` 分支保护 | 未修改 | 需要组织管理员权限；本次不改组织设置 |
+
+## 9. V4 压缩与分片迁移（P1/P2/P5）
+
+- **格式版本**：V1–V3 envelope 为 `{schema_version,shard,sealed}`，AAD =
+  `state-ledger\0<namespace>\0<shard>`。V4 envelope 为
+  `{schema_version:"4",shard,payload:"raw"|"gzip",sealed}`，AAD =
+  `state-ledger-v4\0<namespace>\0<shard>\0<payload>`。随机 12 字节 IV 与 16 字节
+  GCM 认证标签保持不变，密钥仍由 `AW_STATUS_KEYRING` 派生。
+- **压缩边界**：确定性序列化 → 语义指纹去重 → gzip（≥1 KiB 且节省 ≥10% 才启用）→
+  AES-256-GCM。`gunzipSync` 设置 `maxOutputLength = 256 KiB`，并拒绝损坏或超限输入；
+  小文档跳过压缩，避免无收益开销。
+- **分片迁移**：`StateLedgerStore.read` 自动合并核心与归档分片。`update` 在首次真实
+  变更时按「先写幂等的归档分片，再以核心分片 CAS 切换」的顺序拆分旧单文件；若核心
+  切换失败，重试会读取已写入的归档分片并幂等完成，不会丢失终态摘要或造成重复执行。
+  只有业务内容变化的分片会加密和提交。
+- **受控切换**：在维护静默窗口先停止全部旧版 `aw-state` 写入者，再部署包含本版本
+  的 `main`。不建议新旧版本长期并行写同一分支；旧版无法解析 V4 envelope 与
+  `-archive` 分片。首次 V4 写入后禁止直接回滚到旧版代码，需前滚修复或用兼容新版
+  受控回写，切换后产生的业务更新不得丢弃。
+- **容量对照**：`node --test tests/state-storage-capacity.test.ts` 用同一脱敏样本
+  与同一 49 步事件序列在两个临时 Git 仓库上执行 `git repack -ad` 对照：
+  V3 11,514,880 字节 → V4 1,013,760 字节，新增 Git Pack 降低 91.20%。
+- **历史边界**：本优化只降低未来增长，不删除或重写现有 `aw-state` 历史；约
+  110.56 MiB 独占历史的治理仍按 §6 作为独立授权任务处理。

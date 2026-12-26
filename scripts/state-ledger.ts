@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   GithubReader,
   getJsonString,
@@ -17,11 +18,13 @@ import { openBytes, sealBytes, type SealKind } from "./task-state.ts";
  * compare-and-swap token, so no external database or server is required.
  */
 
-export const STATE_LEDGER_SCHEMA_VERSION = "3";
-const supportedStateLedgerSchemaVersions = ["1", "2", "3"] as const;
+export const STATE_LEDGER_SCHEMA_VERSION = "4";
+const supportedStateLedgerSchemaVersions = ["1", "2", "3", "4"] as const;
 export const STATE_LEDGER_BRANCH = "aw-state";
 export const STATE_LEDGER_PATH_PREFIX = "state/v1";
 export const STATE_LEDGER_MAX_PLAINTEXT_BYTES = 256 * 1024;
+export const STATE_LEDGER_COMPRESSION_THRESHOLD_BYTES = 1024;
+export const STATE_LEDGER_COMPRESSION_MIN_SAVING_RATIO = 0.9;
 export const STATE_LEDGER_WARNING_RATIO = 0.8;
 export const STATE_LEDGER_SNAPSHOT_WARNING_BYTES = 5 * 1024 * 1024;
 export const STATE_LEDGER_REPOSITORY_WARNING_BYTES = 300 * 1024 * 1024;
@@ -44,6 +47,7 @@ export const DSH_OBSERVED_TAG_MAX = 300;
 export const IDLE_BUDGET_RETENTION_WINDOWS = 2;
 
 const sealKind: SealKind = "state-ledger";
+const sealKindV4: SealKind = "state-ledger-v4";
 const SHA = /^[0-9a-f]{40}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHARD = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -888,6 +892,7 @@ export function validateStateLedgerDocument(
   const v1Keys = "budgets,dedupe,leases,recovery,revision,schema_version,shard,tasks,updated_at";
   const v2Keys = "budgets,dedupe,dsh_upstream,leases,recovery,revision,schema_version,shard,tasks,updated_at";
   const v3Keys = "budgets,dedupe,dsh_upstream,leases,recovery,revision,schema_version,shard,tasks,terminal,updated_at";
+  const v4Keys = v3Keys;
   const schemaVersion = value.schema_version;
   if (
     typeof schemaVersion !== "string" ||
@@ -896,7 +901,8 @@ export function validateStateLedgerDocument(
     ) ||
     (schemaVersion === "1" && keys !== v1Keys) ||
     (schemaVersion === "2" && keys !== v2Keys) ||
-    (schemaVersion === "3" && keys !== v3Keys)
+    (schemaVersion === "3" && keys !== v3Keys) ||
+    (schemaVersion === "4" && keys !== v4Keys)
   ) {
     throw new CliError("State ledger document has an unsupported schema.", 65);
   }
@@ -921,7 +927,7 @@ export function validateStateLedgerDocument(
       ? emptyDshUpstreamLedgerState()
       : validateDshUpstreamLedgerState(value.dsh_upstream);
   const terminal: Record<string, TerminalTaskSummary> = {};
-  if (schemaVersion === "3") {
+  if (schemaVersion === "3" || schemaVersion === "4") {
     if (!isJsonRecord(value.terminal) || Object.keys(value.terminal).length > 10000) {
       throw new CliError("State ledger terminal summaries are invalid.", 65);
     }
@@ -1428,10 +1434,20 @@ export function sealStateLedger(
   if (plain.length > STATE_LEDGER_MAX_PLAINTEXT_BYTES) {
     throw new CliError("State ledger document exceeds its size bound; prune stale records.", 65);
   }
-  const sealed = sealBytes(key, sealKind, namespace, validShard, plain);
+  let body = plain;
+  let payload: "raw" | "gzip" = "raw";
+  if (plain.length >= STATE_LEDGER_COMPRESSION_THRESHOLD_BYTES) {
+    const compressed = gzipSync(plain, { level: 6 });
+    if (compressed.length <= plain.length * STATE_LEDGER_COMPRESSION_MIN_SAVING_RATIO) {
+      body = compressed;
+      payload = "gzip";
+    }
+  }
+  const sealed = sealBytes(key, sealKindV4, namespace, validShard, body, undefined, payload);
   return JSON.stringify({
     schema_version: STATE_LEDGER_SCHEMA_VERSION,
     shard: validShard,
+    payload,
     sealed: sealed.toString("base64"),
   });
 }
@@ -1453,14 +1469,24 @@ export function openStateLedger(
   if (!isJsonRecord(envelope)) {
     throw new CliError("State ledger envelope is invalid.", 65);
   }
-  if (Object.keys(envelope).sort().join(",") !== "schema_version,sealed,shard") {
+  const envelopeKeys = Object.keys(envelope).sort().join(",");
+  const isV4 = envelopeKeys === "payload,schema_version,sealed,shard";
+  const isLegacy = envelopeKeys === "schema_version,sealed,shard";
+  if (!isV4 && !isLegacy) {
     throw new CliError("State ledger envelope has an unsupported schema.", 65);
   }
+  const rawPayload = isV4 ? envelope.payload : "raw";
+  if (isV4 && rawPayload !== "raw" && rawPayload !== "gzip") {
+    throw new CliError("State ledger envelope payload is invalid.", 65);
+  }
+  const payload: "raw" | "gzip" = rawPayload === "gzip" ? "gzip" : "raw";
   if (
     typeof envelope.schema_version !== "string" ||
     !supportedStateLedgerSchemaVersions.includes(
       envelope.schema_version as (typeof supportedStateLedgerSchemaVersions)[number]
     ) ||
+    (isV4 && envelope.schema_version !== "4") ||
+    (isLegacy && envelope.schema_version === "4") ||
     envelope.shard !== validShard ||
     typeof envelope.sealed !== "string" ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.sealed)
@@ -1471,7 +1497,22 @@ export function openStateLedger(
   if (sealed.length > STATE_LEDGER_MAX_PLAINTEXT_BYTES + 64) {
     throw new CliError("State ledger sealed document exceeds its size bound.", 65);
   }
-  const plain = openBytes(key, sealKind, namespace, validShard, sealed);
+  const body = isV4
+    ? openBytes(key, sealKindV4, namespace, validShard, sealed, undefined, payload)
+    : openBytes(key, sealKind, namespace, validShard, sealed);
+  let plain: Buffer;
+  if (payload === "gzip") {
+    try {
+      plain = gunzipSync(body, { maxOutputLength: STATE_LEDGER_MAX_PLAINTEXT_BYTES });
+    } catch {
+      throw new CliError("State ledger compressed document is invalid or oversized.", 65);
+    }
+  } else {
+    plain = body;
+  }
+  if (plain.length > STATE_LEDGER_MAX_PLAINTEXT_BYTES) {
+    throw new CliError("State ledger plaintext exceeds its size bound.", 65);
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(plain.toString("utf8"));
@@ -1521,6 +1562,71 @@ export type StateLedgerStoreOptions = {
   now?: () => Date;
 };
 
+/** Low-frequency terminal, recovery and upstream observations live in a separate CAS shard. */
+export const STATE_LEDGER_ARCHIVE_SUFFIX = "-archive";
+
+export function archiveShardFor(coreShard: string): string {
+  return validateShard(`${validateShard(coreShard)}${STATE_LEDGER_ARCHIVE_SUFFIX}`);
+}
+
+function isArchiveShard(shard: string): boolean {
+  return shard.endsWith(STATE_LEDGER_ARCHIVE_SUFFIX);
+}
+
+type LoadedSplit = {
+  core: StateLedgerDocument;
+  coreVersion: string;
+  corePath: string;
+  archive: StateLedgerDocument | null;
+  archiveVersion: string | null;
+  merged: StateLedgerDocument;
+};
+
+function splitStateLedger(document: StateLedgerDocument, coreShard: string): {
+  core: StateLedgerDocument;
+  archive: StateLedgerDocument;
+} {
+  const valid = validateStateLedgerDocument(document, coreShard);
+  const { terminal, recovery, dsh_upstream, ...coreContent } = valid;
+  const core = validateStateLedgerDocument({
+    ...coreContent,
+    terminal: {},
+    recovery: [],
+    dsh_upstream: emptyDshUpstreamLedgerState(),
+    shard: coreShard,
+  });
+  const archive = validateStateLedgerDocument({
+    ...createEmptyLedger(archiveShardFor(coreShard), valid.updated_at),
+    revision: valid.revision,
+    terminal,
+    recovery,
+    dsh_upstream,
+  });
+  return { core, archive };
+}
+
+function mergeStateLedger(
+  core: StateLedgerDocument,
+  archive: StateLedgerDocument | null
+): StateLedgerDocument {
+  if (archive === null || !isArchiveShard(archive.shard)) return core;
+  return validateStateLedgerDocument({
+    ...core,
+    terminal: archive.terminal,
+    recovery: archive.recovery,
+    dsh_upstream: archive.dsh_upstream,
+  });
+}
+
+function hasArchiveContent(document: StateLedgerDocument): boolean {
+  return (
+    Object.keys(document.terminal).length > 0 ||
+    document.recovery.length > 0 ||
+    Object.keys(document.dsh_upstream.candidates).length > 0 ||
+    Object.keys(document.dsh_upstream.observed_tags).length > 0
+  );
+}
+
 export class StateLedgerStore {
   private readonly key: Buffer;
   private readonly namespace: string;
@@ -1563,7 +1669,7 @@ export class StateLedgerStore {
         continue;
       }
       const shard = path.slice(prefix.length, -".json".length);
-      if (SHARD.test(shard)) shards.add(shard);
+      if (SHARD.test(shard) && !isArchiveShard(shard)) shards.add(shard);
     }
     return [...shards].sort();
   }
@@ -1593,7 +1699,7 @@ export class StateLedgerStore {
     return entries.sort((left, right) => left.path.localeCompare(right.path));
   }
 
-  async read(shard: string): Promise<
+  private async readPhysical(shard: string): Promise<
     { document: StateLedgerDocument; version: string; path: string } | null
   > {
     const path = this.pathFor(shard);
@@ -1610,6 +1716,45 @@ export class StateLedgerStore {
     return { document, version: entry.version, path };
   }
 
+  private async readSplit(coreShard: string): Promise<LoadedSplit | null> {
+    const core = await this.readPhysical(coreShard);
+    if (core === null) return null;
+    const archive = await this.readPhysical(archiveShardFor(coreShard));
+    return {
+      core: core.document,
+      coreVersion: core.version,
+      corePath: core.path,
+      archive: archive?.document ?? null,
+      archiveVersion: archive?.version ?? null,
+      merged: mergeStateLedger(core.document, archive?.document ?? null),
+    };
+  }
+
+  private async writePhysical(
+    path: string,
+    shard: string,
+    document: StateLedgerDocument,
+    expectedVersion: string | null,
+    message: string
+  ): Promise<string> {
+    const content = sealStateLedger(this.key, this.namespace, shard, document);
+    const written = await this.transport.write(path, content, expectedVersion, message);
+    if (typeof written.version !== "string" || written.version.length === 0) {
+      throw new CliError("State ledger transport did not return a version.", 65);
+    }
+    return written.version;
+  }
+
+  async read(shard: string): Promise<
+    { document: StateLedgerDocument; version: string; path: string } | null
+  > {
+    const validShard = validateShard(shard);
+    if (isArchiveShard(validShard)) return this.readPhysical(validShard);
+    const split = await this.readSplit(validShard);
+    if (split === null) return null;
+    return { document: split.merged, version: split.coreVersion, path: split.corePath };
+  }
+
   async update(
     shard: string,
     mutate: (current: StateLedgerDocument | null, now: Date) => StateLedgerDocument,
@@ -1621,46 +1766,90 @@ export class StateLedgerStore {
     written: boolean;
   }> {
     const validShard = validateShard(shard);
-    const path = this.pathFor(validShard);
+    if (isArchiveShard(validShard)) {
+      throw new CliError("State ledger updates target the core shard.", 65);
+    }
+    const archiveShard = archiveShardFor(validShard);
+    const corePath = this.pathFor(validShard);
+    const archivePath = this.pathFor(archiveShard);
     let lastConflict: unknown;
     for (let attempt = 0; attempt < this.maxRetries; attempt += 1) {
-      const existing = await this.read(validShard);
+      const existing = await this.readSplit(validShard);
       const now = this.clock();
       const nowIso = now.toISOString();
-      const draft = mutate(existing?.document ?? null, now);
+      const draft = mutate(existing?.merged ?? null, now);
       const next = validateStateLedgerDocument({
         ...draft,
         schema_version: STATE_LEDGER_SCHEMA_VERSION,
         shard: validShard,
-        revision: (existing?.document.revision ?? 0) + 1,
+        revision: (existing?.core.revision ?? 0) + 1,
         updated_at: nowIso,
       });
-      if (existing && stateLedgerDocumentsEquivalent(existing.document, next)) {
-        // Nothing meaningful changed: skip encryption and the commit entirely.
+      if (existing && stateLedgerDocumentsEquivalent(existing.merged, next)) {
+        // Nothing meaningful changed: skip encryption and every commit.
         // A concurrent writer is still detected by the next read/compare.
         return {
-          document: existing.document,
-          version: existing.version,
+          document: existing.merged,
+          version: existing.coreVersion,
           retries: attempt,
           written: false,
         };
       }
-      const content = sealStateLedger(this.key, this.namespace, validShard, next);
+      const split = splitStateLedger(next, validShard);
+      const coreChanged =
+        existing === null || !stateLedgerDocumentsEquivalent(existing.core, split.core);
+      const previousArchive =
+        existing?.archive ??
+        (existing === null
+          ? null
+          : splitStateLedger(existing.merged, validShard).archive);
+      const unsplitLegacy =
+        existing !== null && existing.archive === null && hasArchiveContent(existing.merged);
+      const archiveChanged = unsplitLegacy
+        ? coreChanged
+        : previousArchive === null
+          ? hasArchiveContent(split.archive)
+          : !stateLedgerDocumentsEquivalent(previousArchive, split.archive);
       try {
-        const written = await this.transport.write(
-          path,
-          content,
-          existing?.version ?? null,
-          message
-        );
-        if (typeof written.version !== "string" || written.version.length === 0) {
-          throw new CliError("State ledger transport did not return a version.", 65);
+        // Archive first: its content is idempotent, so a crash before the core
+        // CAS swap never hides a terminal summary or causes duplicate work.
+        let coreVersion = existing?.coreVersion ?? "";
+        if (archiveChanged) {
+          await this.writePhysical(
+            archivePath,
+            archiveShard,
+            split.archive,
+            existing?.archiveVersion ?? null,
+            message
+          );
+        }
+        if (coreChanged) {
+          let lastCoreError: unknown;
+          for (let coreAttempt = 0; coreAttempt < this.maxRetries; coreAttempt += 1) {
+            try {
+              coreVersion = await this.writePhysical(
+                corePath,
+                validShard,
+                split.core,
+                existing?.coreVersion ?? null,
+                message
+              );
+              lastCoreError = undefined;
+              break;
+            } catch (error) {
+              lastCoreError = error;
+              // CAS conflicts restart the whole transaction; transient failures
+              // retry only the core swap so mutate is never re-run unnecessarily.
+              if (isCasConflictError(error)) break;
+            }
+          }
+          if (lastCoreError !== undefined) throw lastCoreError;
         }
         return {
           document: next,
-          version: written.version,
+          version: coreVersion,
           retries: attempt,
-          written: true,
+          written: archiveChanged || coreChanged,
         };
       } catch (error) {
         if (isCasConflictError(error) && attempt + 1 < this.maxRetries) {
