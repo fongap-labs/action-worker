@@ -7,6 +7,7 @@ import { parseExecutionManifest } from "./execution-contract.ts";
 import { declaresWindowsJob } from "./resolve-ci-capabilities.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import { verifyBridgeBootstrap } from "./verify-bridge-bootstrap.ts";
+import { verifyDeltaMaintenanceCi } from "./delta-maintenance-ci.ts";
 import {
   executionManifestPath,
   isPublicBootstrapBase,
@@ -229,6 +230,18 @@ export async function executeManifestLinuxCi(
       }
     }
     throw new CliError("Trusted Linux CI manifest is missing or invalid.", 65);
+  }
+  if (
+    await verifyDeltaMaintenanceCi(targetRoot, controlRoot, {
+      repository: process.env.TARGET_REPOSITORY ?? "",
+      isPrivate: process.env.TARGET_PRIVATE ?? "",
+      prNumber: process.env.CENTRAL_CI_PR_NUMBER ?? "",
+      base,
+      head,
+      shard,
+    })
+  ) {
+    return;
   }
   // A candidate-control checkout already carries the PR manifest, so the missing-manifest
   // bootstrap branch is unreachable. Accept only the verified empty-repository manifest bootstrap.

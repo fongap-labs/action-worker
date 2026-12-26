@@ -1,0 +1,259 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+	deltaCleanRootSha,
+	deltaCleanRootTreeSha,
+} from "./delta-clean-root.ts";
+import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
+
+const repository = "fongap-labs/delta";
+const shaPattern = /^[0-9a-f]{40}$/;
+const documentRoots = ["docs/", "evidence/"];
+const rootDocuments = new Set([
+	"AGENTS.md",
+	"AGENT_CONTEXT.md",
+	"CHANGELOG.md",
+	"CLAUDE.md",
+	"LICENSE",
+	"README.md",
+	"SECURITY.md",
+	"THIRD_PARTY_NOTICES.md",
+]);
+const trustedBridgePath = ".github/workflows/notify-action-worker.yml";
+const clearedSnapshotPath =
+	"tests/snapshots/session/deepseek-messages-degraded-replay/session.v2.jsonl";
+
+export type DeltaMaintenanceContext = {
+	repository: string;
+	isPrivate: string;
+	prNumber: string;
+	base: string;
+	head: string;
+	shard: string;
+};
+
+export function isDeltaMaintenanceRoot(files: readonly string[]): boolean {
+	return (
+		files.includes(".github/execution-manifest.json") &&
+		!files.includes("package.json") &&
+		!files.includes("scripts/delta-verify.mjs") &&
+		!files.some((path) => /^(apps|packages|plugins|src|scripts)\//.test(path))
+	);
+}
+
+export function isAllowedDeltaMaintenanceChange(
+	path: string,
+	status: string,
+): boolean {
+	if (status !== "A" && status !== "M" && status !== "D") return false;
+	if (rootDocuments.has(path)) return true;
+	if (documentRoots.some((prefix) => path.startsWith(prefix))) {
+		return /\.md$|\.json$/.test(path);
+	}
+	if (path === "delta-baseline.json") return status !== "D";
+	if (path === clearedSnapshotPath) return status === "D" || status === "M";
+	return path === trustedBridgePath && status !== "D";
+}
+
+export function verifyDeltaBaseline(raw: string): void {
+	let value: unknown;
+	try {
+		value = JSON.parse(raw) as unknown;
+	} catch {
+		throw new CliError("Delta maintenance baseline must be valid JSON.", 65);
+	}
+	if (
+		value === null ||
+		typeof value !== "object" ||
+		Array.isArray(value) ||
+		(value as Record<string, unknown>).schema_version !== 1 ||
+		typeof (value as Record<string, unknown>).repository !== "string" ||
+		typeof (value as Record<string, unknown>).branch !== "string" ||
+		typeof (value as Record<string, unknown>).baseline_sha !== "string" ||
+		!shaPattern.test(
+			(value as Record<string, unknown>).baseline_sha as string,
+		) ||
+		(value as Record<string, unknown>).metrics === null ||
+		typeof (value as Record<string, unknown>).metrics !== "object" ||
+		Array.isArray((value as Record<string, unknown>).metrics)
+	) {
+		throw new CliError("Delta maintenance baseline schema is invalid.", 65);
+	}
+}
+
+function parseNameStatus(raw: string): Array<{ status: string; path: string }> {
+	if (raw !== "" && !raw.endsWith("\0")) {
+		throw new CliError("Delta maintenance Git diff is incomplete.", 65);
+	}
+	const fields = raw === "" ? [] : raw.slice(0, -1).split("\0");
+	if (fields.length % 2 !== 0)
+		throw new CliError("Delta maintenance Git diff is malformed.", 65);
+	const changes: Array<{ status: string; path: string }> = [];
+	for (let index = 0; index < fields.length; index += 2) {
+		changes.push({
+			status: fields[index] ?? "",
+			path: fields[index + 1] ?? "",
+		});
+	}
+	return changes;
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+	return runText("git", args, { cwd });
+}
+
+/**
+ * The zero-inheritance root has no runnable product CI entrypoint. This gate
+ * checks only tightly scoped maintenance changes and labels the result as such.
+ * It never substitutes for product, release, or Windows acceptance.
+ */
+export async function verifyDeltaMaintenanceCi(
+	targetRoot: string,
+	controlRoot: string,
+	context: DeltaMaintenanceContext,
+): Promise<boolean> {
+	if (
+		context.repository !== repository ||
+		context.isPrivate !== "false" ||
+		!/^(0|[1-9][0-9]*)$/.test(context.prNumber) ||
+		!shaPattern.test(context.base) ||
+		!shaPattern.test(context.head) ||
+		(context.prNumber !== "0" && context.base === context.head) ||
+		context.shard !== "all"
+	) {
+		return false;
+	}
+	const [filesRaw, rootTree] = await Promise.all([
+		git(targetRoot, ["ls-tree", "-r", "--name-only", context.head]),
+		git(targetRoot, ["rev-parse", `${deltaCleanRootSha}^{tree}`]),
+	]);
+	const files = filesRaw.trim().split(/\r?\n/).filter(Boolean);
+	if (!isDeltaMaintenanceRoot(files)) return false;
+	const controlSha = (await git(controlRoot, ["rev-parse", "HEAD"])).trim();
+	const expectedControlSha =
+		context.prNumber === "0" ? context.head : context.base;
+	if (controlSha !== expectedControlSha) {
+		throw new CliError("Delta maintenance control checkout is not pinned.", 65);
+	}
+	if (rootTree.trim() !== deltaCleanRootTreeSha) {
+		throw new CliError(
+			"Delta clean-root trust anchor tree does not match.",
+			65,
+		);
+	}
+	const ancestry: Array<[string, string]> = [
+		[deltaCleanRootSha, context.base],
+		[context.base, context.head],
+	];
+	for (const [ancestor, descendant] of ancestry) {
+		try {
+			await git(targetRoot, [
+				"merge-base",
+				"--is-ancestor",
+				ancestor,
+				descendant,
+			]);
+		} catch {
+			throw new CliError(
+				"Delta maintenance history does not descend from the trusted clean root.",
+				65,
+			);
+		}
+	}
+	const rawChanges = await git(targetRoot, [
+		"diff",
+		"--no-ext-diff",
+		"--no-textconv",
+		"--no-renames",
+		"--name-status",
+		"-z",
+		context.base,
+		context.head,
+		"--",
+	]);
+	const changes = parseNameStatus(rawChanges);
+	if (
+		(changes.length === 0 && context.prNumber !== "0") ||
+		changes.some(
+			({ status, path }) => !isAllowedDeltaMaintenanceChange(path, status),
+		)
+	) {
+		throw new CliError(
+			"Delta maintenance change includes files outside the static-check allowlist.",
+			65,
+		);
+	}
+	const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+	if (changes.some(({ path }) => path === trustedBridgePath)) {
+		const trusted = readFileSync(
+			join(workerRoot, "templates/bridge/notify-action-worker.yml"),
+		);
+		const expected = createHash("sha1")
+			.update(`blob ${trusted.length}\0`)
+			.update(trusted)
+			.digest("hex");
+		const actual = await git(targetRoot, [
+			"rev-parse",
+			`${context.head}:${trustedBridgePath}`,
+		]);
+		if (actual.trim() !== expected) {
+			throw new CliError(
+				"Delta maintenance bridge differs from the centrally approved template.",
+				65,
+			);
+		}
+	}
+	if (files.includes("delta-baseline.json")) {
+		verifyDeltaBaseline(
+			await git(targetRoot, ["show", `${context.head}:delta-baseline.json`]),
+		);
+	}
+	if (changes.some(({ path }) => path === clearedSnapshotPath)) {
+		const entry = await git(targetRoot, [
+			"ls-tree",
+			context.head,
+			"--",
+			clearedSnapshotPath,
+		]);
+		const size = await git(targetRoot, [
+			"cat-file",
+			"-s",
+			`${context.head}:${clearedSnapshotPath}`,
+		]);
+		if (!entry.startsWith("100644 blob ") || Number(size.trim()) !== 0) {
+			throw new CliError(
+				"Delta maintenance replay snapshot must be empty.",
+				65,
+			);
+		}
+	}
+	console.log(
+		"Delta zero-inheritance maintenance verified: static allowlist only; product and release tests did not run.",
+	);
+	return true;
+}
+
+if (isMain(import.meta.url)) {
+	const [
+		targetRoot = "",
+		base = "",
+		head = "",
+		prNumber = "",
+		shard = "all",
+		controlRoot = "",
+	] = process.argv.slice(2);
+	verifyDeltaMaintenanceCi(targetRoot, controlRoot, {
+		repository: process.env.TARGET_REPOSITORY ?? "",
+		isPrivate: process.env.TARGET_PRIVATE ?? "",
+		prNumber,
+		base,
+		head,
+		shard,
+	})
+		.then((verified) => {
+			console.log(verified ? "maintenance" : "product");
+		})
+		.catch(handleError);
+}
