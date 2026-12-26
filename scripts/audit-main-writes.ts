@@ -30,7 +30,11 @@ import {
   incidentTitle,
   shouldCreateIncident,
 } from "./main-write-incidents.ts";
-import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
+import {
+  isArchivedRepository,
+  readRepositoryPolicyText,
+  repositoriesForCapability,
+} from "./repository-policy.ts";
 import { isGovernedBranch } from "./branch-publication-policy.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import {
@@ -285,6 +289,10 @@ async function main(): Promise<void> {
     let stableBranch = "";
     try {
       const repositoryValue = await reader.get(`repos/${repository}`);
+      if (isArchivedRepository(repositoryValue)) {
+        console.log(`::notice::${repository} is archived; main write audit skipped (read-only).`);
+        continue;
+      }
       const liveDefaultBranch = isJsonRecord(repositoryValue)
         ? getJsonString(repositoryValue, "default_branch")
         : "";

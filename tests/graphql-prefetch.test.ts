@@ -61,6 +61,28 @@ test("prefetched snapshots serve repository metadata, head and signed status pat
   assert.equal(statuses.statuses[0]?.updated_at, "2026-10-02T13:11:43Z");
 });
 
+test("prefetched snapshots expose archived repository state to intake and audit", async () => {
+  const reader = graphqlReader({
+    r0: {
+      nameWithOwner: "fongap-labs/frozen",
+      isPrivate: false,
+      isArchived: true,
+      defaultBranchRef: {
+        name: "main",
+        target: {
+          oid: head,
+          parents: { nodes: [] },
+          statusCheckRollup: { contexts: { nodes: [] } },
+        },
+      },
+    },
+  });
+  const prefetched = await prefetchRepositorySnapshots(reader, ["fongap-labs/frozen"]);
+  assert.equal(prefetched.snapshots.get("fongap-labs/frozen")?.isArchived, true);
+  const repo = (await prefetched.reader.get("repos/fongap-labs/frozen")) as Record<string, unknown>;
+  assert.equal(repo.archived, true);
+});
+
 test("prefetched open pull requests map GraphQL facts into REST-shaped snapshots", async () => {
   const reader = graphqlReader({
     r0: {

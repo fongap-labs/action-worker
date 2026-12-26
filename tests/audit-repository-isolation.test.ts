@@ -6,8 +6,16 @@ import {
   isTransientAuditReadFailure,
 } from "../scripts/audit-main-writes.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
+import { isArchivedRepository } from "../scripts/repository-policy.ts";
 
 const sha = "a".repeat(40);
+
+test("archived repository metadata is recognized before write attempts", () => {
+  assert.equal(isArchivedRepository({ archived: true }), true);
+  assert.equal(isArchivedRepository({ archived: false }), false);
+  assert.equal(isArchivedRepository({}), false);
+  assert.equal(isArchivedRepository(null), false);
+});
 
 test("one rejected repository does not change the verdict of another", () => {
   const results: AuditResult[] = [
