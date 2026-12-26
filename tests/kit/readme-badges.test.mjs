@@ -60,11 +60,13 @@ test('every registered repository branch is generated exactly once', () => {
 
 test('long-lived branches keep independent badge state', () => {
   const delta = results.filter((result) => result.repo === 'delta');
-  assert.deepEqual(delta.map((result) => result.ref).sort(), ['custom', 'main']);
+  assert.deepEqual(delta.map((result) => result.ref).sort(), ['engine/dah', 'main']);
   const paths = delta.map((result) => statePath(config.registry, result.repo, result.ref, 'notify-action-worker.yml'));
   assert.equal(new Set(paths).size, paths.length);
   for (const [index, result] of delta.entries()) {
-    assert.ok(paths[index]?.startsWith(`badges/v1/delta/${result.ref}/`));
+    const expected = result.ref === 'engine/dah' ? 'engine-dah' : 'main';
+    assert.equal(paths[index], `badges/v1/delta/${expected}/notify-action-worker.yml.json`);
+    assert.equal(result.badges.find((badge) => badge.type === 'license')?.value, result.ref === 'engine/dah' ? 'Apache 2.0' : 'MIT');
   }
 });
 
@@ -83,7 +85,7 @@ test('dynamic badges point at the exact per-target state document', () => {
         assert.ok(badge.workflow, 'CI badge workflow is missing');
         const decoded = decodeURIComponent(match[1] ?? '');
         assert.equal(decoded, stateUrl(config.registry, entry.repo, target.ref, badge.workflow));
-        assert.match(decoded, new RegExp(`/aw-state/badges/v1/${entry.repo}/${target.ref}/`));
+        assert.ok(decoded.includes(`/aw-state/badges/v1/${entry.repo}/${target.ref.replace(/[^A-Za-z0-9._-]+/g, '-')}/`));
         assert.match(built.markdown, new RegExp(`https://github.com/fongap-labs/${entry.repo}/actions/workflows/`));
       }
     }

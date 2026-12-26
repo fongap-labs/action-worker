@@ -34,7 +34,7 @@
 
 `registry.json` 按仓库登记一个或多个 `targets`，每个 target 有独立的 `ref`（长期分支）与徽标组合：
 
-- `delta` 同时登记 `main` 与 `custom`，两条独立历史各自拥有 README 与 CI 状态。
+- `delta` 登记正式产品主线 `main`（MIT）与自主研发体系 `engine/dah`（Apache 2.0），各自拥有 README 徽标与独立 CI 状态；`engine/dsh` 为上游只读镜像，不登记。
 - 其他仓库当前只有 `main`；创建新的受治理长期分支（如 `next`）时，在 `registry.json` 增加一个 target 即可，无需改代码。
 - 冻结历史分支（`legacy/**`，由 `frozen_ref_patterns` 声明）不得登记；它们受“Protect Legacy Branches”规则集保护，保留历史快照，不参与同步。
 
@@ -68,7 +68,7 @@ https://img.shields.io/endpoint?url=<aw-state 上的状态 JSON>
 | `in_progress` / `queued` / `waiting` / `pending` / `requested` | 等待、运行中 | `#B45309` |
 | 无运行记录、未知状态 | 未知、未运行 | `#64748B` |
 
-- 每个 target 只读取自己分支的运行记录，`delta` 的 `main` 与 `custom` 互不污染。
+- 每个 target 只读取自己分支的运行记录，`delta` 的 `main` 与 `engine/dah` 互不污染；分支名中的斜杠按现有生成器规则映射为路径连字符。
 - 读取失败先重试；持续失败时保留上一份有效状态；从未有过状态才写 `#64748B`，绝不回退 Shields 默认色。
 - README 不因 CI 状态变化而提交，动态颜色完全由状态 JSON 承载；Shields.io 渲染时实时读取该 JSON。
 - 私有仓库的 workflow 状态 Shields.io 无法读取，因此 CI 徽标只允许公开仓库；私有仓库不登记动态徽标。
