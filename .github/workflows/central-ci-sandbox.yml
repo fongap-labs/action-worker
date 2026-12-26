@@ -328,11 +328,15 @@ jobs:
           GITHUB_API_URL: ${{ github.api_url }}
         run: node aw-runtime/scripts/revoke-private-ci-read-token.ts
 
-      - name: Install Bubblewrap for private Linux CI sandbox
-        if: inputs.is_private == 'true'
+      # Central runner dependency, not a candidate-provided package request.
+      # Keep the existing private sandbox and permit the public Delta runtime isolation probe.
+      # Installing the signed Ubuntu package does not waive namespace preflight or change security settings.
+      - name: Install Bubblewrap for Linux CI isolation
+        if: inputs.is_private == 'true' || (inputs.is_private == 'false' && inputs.repository == 'fongap-labs/delta')
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap
+          dpkg-query --show bubblewrap
 
       - name: Run trusted Linux CI
         env:

@@ -153,6 +153,13 @@ Runner 回退由中央策略决定。
 可审计的 provenance
 ```
 
+
+### Linux 隔离工具装配
+
+`linux-standard` 的既有中央 Linux CI 沙箱由 Action Worker 安装 Ubuntu 24.04 官方签名软件源中的 `bubblewrap`：仅适用于现有私有仓库 Linux 隔离执行，以及公开 Delta 的原生运行时完整隔离验证。软件包采用 Runner 操作系统当前安全更新版本，并记录实际安装版本。由中央工作流固定选择包名及范围，业务候选代码不得请求任意系统软件或增加权限。
+
+安装工具不代表隔离成立。公开 Delta 必须首先通过本项目受控的全 namespace 预检，预检失败即阻断，禁止无隔离运行、改动 sysctl、AppArmor 或 Runner/内核安全设置来放行；其他项目和 Windows Runner 不改变。
+
 ## 8. 密钥
 
 Action Worker 根据能力授予与信任域决定密钥注入。
