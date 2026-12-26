@@ -346,11 +346,25 @@ jobs:
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           CENTRAL_CI_SHARD: ${{ inputs.shard }}
           CENTRAL_CI_TARGET_BRANCH: ${{ inputs.target_branch }}
+          CENTRAL_CI_EVENT_ACTION: ${{ github.event.action }}
+          CENTRAL_CI_QUEUE_REF: ${{ github.event.client_payload.head_ref }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
           TARGET_PRIVATE: ${{ inputs.is_private }}
         shell: bash
         run: |
           set -Eeuo pipefail
+          # A single owner-approved deletion-only baseline; security remains an independent required job.
+          if [[ "$TARGET_REPOSITORY" == "fongap-labs/delta" && "$TARGET_PRIVATE" == "false" ]]; then
+            waiver="$(node "$GITHUB_WORKSPACE/aw-runtime/scripts/delta-cleanup-waiver.ts" "$GITHUB_WORKSPACE/target")"
+            if [[ "$waiver" == "cleanup-waiver" ]]; then
+              [[ "$CENTRAL_CI_SHARD" == "all" ]] || exit 65
+              message="Delta #540: reviewed cleanup tree verified; product platform tests WAIVED once; NOT a product or release acceptance."
+              echo "$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [[ "$waiver" == "normal" ]] || exit 65
+          fi
           # The reviewed Delta reinitialization contains only README and LICENSE.
           # Verify its exact immutable Git tree instead of falsely reporting app tests.
           # No other root or repository may use this non-app baseline check.
@@ -770,6 +784,8 @@ jobs:
           CENTRAL_CI_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
           CENTRAL_CI_TARGET_BRANCH: ${{ inputs.target_branch }}
+          CENTRAL_CI_EVENT_ACTION: ${{ github.event.action }}
+          CENTRAL_CI_QUEUE_REF: ${{ github.event.client_payload.head_ref }}
           TARGET_REPOSITORY: ${{ inputs.repository }}
           TARGET_PRIVATE: ${{ inputs.is_private }}
         shell: pwsh
@@ -777,6 +793,17 @@ jobs:
           $ErrorActionPreference = "Stop"
           $awRoot = Join-Path $env:GITHUB_WORKSPACE 'aw'
           $targetRoot = Join-Path $env:GITHUB_WORKSPACE 'target'
+          if ($env:TARGET_REPOSITORY -eq "fongap-labs/delta" -and $env:TARGET_PRIVATE -eq "false") {
+            $waiver = node.exe (Join-Path $env:GITHUB_WORKSPACE 'aw-security/scripts/delta-cleanup-waiver.ts') $targetRoot
+            if ($LASTEXITCODE -ne 0) { throw "Delta #540 cleanup waiver verification failed." }
+            if ($waiver -eq "cleanup-waiver") {
+              $message = "Delta #540: reviewed cleanup tree verified; product platform tests WAIVED once; NOT a product or release acceptance."
+              Write-Host $message
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $message
+              exit 0
+            }
+            if ($waiver -ne "normal") { throw "Unexpected cleanup waiver result." }
+          }
           $controlRoot = Join-Path $env:GITHUB_WORKSPACE 'ci-control'
           $manifestPath = Join-Path $controlRoot '.github\execution-manifest.json'
           if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
