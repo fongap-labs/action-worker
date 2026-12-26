@@ -33,6 +33,15 @@ function git(directory: string, args: string[]): string {
     cwd: directory,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "State Benchmark",
+      GIT_AUTHOR_EMAIL: "state-benchmark",
+      GIT_COMMITTER_NAME: "State Benchmark",
+      GIT_COMMITTER_EMAIL: "state-benchmark",
+      GIT_AUTHOR_DATE: "2026-12-25T00:00:00Z",
+      GIT_COMMITTER_DATE: "2026-12-25T00:00:00Z",
+    },
   });
 }
 
@@ -90,13 +99,11 @@ function events(initial: StateLedgerDocument): { legacy: string[]; compressed: s
 function measurePack(root: string, versions: string[]): number {
   mkdirSync(root, { recursive: true });
   git(root, ["init", "-q"]);
-  git(root, ["config", "user.name", "Benchmark"]);
-  git(root, ["config", "user.email", "bench@example.com"]);
   mkdirSync(join(root, "state/v1"), { recursive: true });
   versions.forEach((content, index) => {
     writeFileSync(join(root, samplePath), `${content}\n`, "utf8");
     git(root, ["add", samplePath]);
-    git(root, ["commit", "-q", "-m", `event ${index}`, "--author", "Benchmark <bench@example.com>", "--date", "2026-12-25T00:00:00Z"]);
+    git(root, ["commit", "-q", "-m", `event ${index}`]);
   });
   git(root, ["repack", "-ad", "-q"]);
   const summary = git(root, ["count-objects", "-v"]);
