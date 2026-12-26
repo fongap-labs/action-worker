@@ -22,6 +22,7 @@ Action Worker 保存三类文档：
 | [执行合同](EXECUTION_CONTRACT.md) | 公开仓库与私有仓库统一的执行边界 |
 | [运行器策略](RUNNER_POLICY.md) | Runner Profile、后端解析、信任域与 self-hosted 边界 |
 | [测试包](TEST_PACKS.md) | 中央持有的可复用测试套件与执行方式 |
+| [README 编写规范与模板](../governance/readme/README.md) | 组织级 README 结构、分类、品牌和维护规则 |
 | [统一术语](TERMINOLOGY.md) | 核心概念与配置类型词的统一术语 |
 | [开发指南](DEVELOPMENT_GUIDE.md) | 通用开发、验证、PR 与合并规则 |
 

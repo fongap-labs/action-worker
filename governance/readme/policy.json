@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "language": "zh-CN",
+  "templates": {
+    "product": {
+      "path": "templates/readme/product.md",
+      "sections": ["项目定位", "产品能力", "系统架构", "快速开始", "项目治理"]
+    },
+    "infrastructure": {
+      "path": "templates/readme/infrastructure.md",
+      "sections": ["项目定位", "核心能力", "系统架构", "快速接入", "项目治理"],
+      "section_aliases": { "核心能力": ["治理能力"] }
+    },
+    "extension": {
+      "path": "templates/readme/extension.md",
+      "sections": ["项目定位", "核心能力", "组件架构", "快速集成", "项目治理"]
+    },
+    "utility": {
+      "path": "templates/readme/utility.md",
+      "sections": ["项目定位", "核心内容", "组织结构", "使用指南", "项目治理"],
+      "allow_documented_simplification": true
+    }
+  },
+  "central_repository": {
+    "path": "README.md",
+    "template": "infrastructure",
+    "section_overrides": { "核心能力": "治理能力" },
+    "architecture": "docs/assets/architecture.svg"
+  },
+  "badge_authority": "governance/readme-badges",
+  "language_authority": "governance/readme-badges/composition.ts"
+}
