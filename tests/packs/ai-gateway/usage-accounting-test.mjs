@@ -279,6 +279,16 @@ try {
     assert.equal(bSeries.input, 0);
   });
 
+  // Accept the compact display label during the staged frontend rollout. The UTC+8 day boundary is tested separately.
+  const assertTodayKpiLabel = (html) => {
+    if (html.includes('Token 用量概览')) {
+      const expected = fullAccounting
+        ? /class="stat-label">今日(?:（UTC\+8）)?<\/div>/
+        : /class="stat-label">今日（UTC）<\/div>/;
+      assert.match(html, expected);
+    }
+  };
+
   const cellCount = (html) => (html.match(/class="cell"/g) || []).length;
   const monthLabels = (html) => [...html.matchAll(/<span style="grid-column:\d+">(\d{1,2})月<\/span>/g)].map((m) => m[1]);
   async function seededEnv(writes) {
@@ -298,8 +308,8 @@ try {
     assert.ok(html.includes('今日'));
     assert.ok(html.includes('累计'));
     assert.ok(html.includes('24 小时'));
-    if (html.includes('Token 用量概览')) assert.ok(html.includes(fullAccounting ? '今日（UTC+8）' : '今日（UTC）'));
-    else assert.ok(!html.includes('近 24 小时'));
+    assertTodayKpiLabel(html);
+    if (!html.includes('Token 用量概览')) assert.ok(!html.includes('近 24 小时'));
     assert.ok(html.includes('7 天'));
     assert.ok(!html.includes('24 小时构成'));
     assert.ok(!html.includes('累计请求'));
@@ -338,6 +348,7 @@ try {
     const html = await pageText(anonRequest(), env);
     assert.ok(html.includes('使用情况') || html.includes('Token 用量概览'));
     assert.ok(html.includes('>35<'));
+    assertTodayKpiLabel(html);
     assert.ok(!html.includes('class="utc8"'));
     assert.ok(!html.includes('累计请求'));
     assert.ok(!html.includes('Usage 覆盖率'));
