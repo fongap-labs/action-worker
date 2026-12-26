@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -403,6 +403,65 @@ test("Delta design token suite activates on introduction and refuses silent remo
     );
     assert.equal(needsDeltaDesignTokenContract(target, control), true);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("current executor runs the explicitly pinned historical project suite", async () => {
+  const root = mkdtempSync(join(tmpdir(), "manifest-pinned-pack-"));
+  const target = join(root, "target");
+  const control = join(root, "control");
+  const pack = join(root, "aw");
+  const runtime = join(root, "aw-runtime");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const savedRepository = process.env.TARGET_REPOSITORY;
+  const savedPrivate = process.env.TARGET_PRIVATE;
+  try {
+    for (const folder of [target, control]) mkdirSync(join(folder, ".github"), { recursive: true });
+    mkdirSync(join(target, "scripts"));
+    mkdirSync(join(pack, "tests/packs/delta"), { recursive: true });
+    git(pack, "init", "-q");
+    git(pack, "config", "user.email", "pack-fixture");
+    git(pack, "config", "user.name", "Pack Fixture");
+    const suitePath = "tests/packs/delta/design-token-contract-test.mjs";
+    writeFileSync(join(pack, suitePath), 'import { writeFileSync } from "node:fs"; writeFileSync("pack-marker.txt", "pinned");\n');
+    git(pack, "add", ".");
+    git(pack, "commit", "-qm", "historical pack");
+    const pinned = git(pack, "rev-parse", "HEAD");
+    writeFileSync(join(pack, suitePath), 'throw new Error("current suite is not the pinned pack");\n');
+    git(pack, "commit", "-qam", "current governance");
+    const current = git(pack, "rev-parse", "HEAD");
+    git(pack, "worktree", "add", "--detach", "--quiet", runtime, current);
+    git(pack, "checkout", "--detach", "--quiet", pinned);
+    assert.notEqual(pinned, current);
+    assert.equal(git(runtime, "rev-parse", "HEAD"), current);
+    const trusted = JSON.stringify(manifest(["node", "{target_root}/scripts/verify.mjs", "--ci"]));
+    for (const folder of [target, control]) writeFileSync(join(folder, ".github/execution-manifest.json"), trusted);
+    writeFileSync(join(target, "scripts/verify.mjs"), "console.log('current executor command')\n");
+    writeFileSync(join(target, "scripts/design-token-contract.ts"), "");
+    git(target, "init", "-q");
+    git(target, "config", "user.email", "target-fixture");
+    git(target, "config", "user.name", "Target Fixture");
+    git(target, "add", ".");
+    git(target, "commit", "-qm", "base");
+    const base = git(target, "rev-parse", "HEAD");
+    writeFileSync(join(target, "changed.txt"), "candidate");
+    git(target, "add", ".");
+    git(target, "commit", "-qm", "head");
+    const head = git(target, "rev-parse", "HEAD");
+    process.env.TARGET_REPOSITORY = "fongap-labs/delta";
+    process.env.TARGET_PRIVATE = "false";
+    await assert.doesNotReject(() => executeManifestLinuxCi(target, control, base, head, "all", pack));
+    assert.equal(readFileSync(join(target, "pack-marker.txt"), "utf8"), "pinned");
+    assert.equal(git(runtime, "rev-parse", "HEAD"), current);
+    assert.equal(git(pack, "rev-parse", "HEAD"), pinned);
+    await assert.rejects(() => executeManifestLinuxCi(target, control, base, head, "all", runtime), /Central Delta design token contract failed/);
+  } finally {
+    if (savedRepository === undefined) delete process.env.TARGET_REPOSITORY;
+    else process.env.TARGET_REPOSITORY = savedRepository;
+    if (savedPrivate === undefined) delete process.env.TARGET_PRIVATE;
+    else process.env.TARGET_PRIVATE = savedPrivate;
     rmSync(root, { recursive: true, force: true });
   }
 });
