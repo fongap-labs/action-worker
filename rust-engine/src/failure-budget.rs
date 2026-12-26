@@ -266,7 +266,6 @@ pub fn has_stale_ci_evidence_failure(
             },
             None,
         )
-        || parse_ci_failure_marker(&StatusAuthority::original_status_description(&latest)).is_none()
         || !is_sha(current_control_head_sha)
     {
         return Ok(false);
@@ -275,8 +274,26 @@ pub fn has_stale_ci_evidence_failure(
     else {
         return Ok(false);
     };
+    let description = StatusAuthority::original_status_description(&latest);
+    // The reviewed #540 cleanup check was introduced after this exact, unclassified
+    // failure. Allow one fresh central run, not a successful verdict or a general
+    // markerless retry. A new failed run has a different ID and cannot reuse this.
+    let reviewed_cleanup_retry = control_repository == "fongap-labs/action-worker"
+        && target_repository == "fongap-labs/delta"
+        && target_sha == "3427917bbf96b976126e2d68d2955dfd183a0f7b"
+        && context == "main CI Evidence"
+        && run_id == 51941648645
+        && description == "Central CI failed";
+    if !reviewed_cleanup_retry && parse_ci_failure_marker(&description).is_none() {
+        return Ok(false);
+    }
     let run_path = format!("repos/{control_repository}/actions/runs/{run_id}");
     let run = read(reader, &run_path)?;
+    if reviewed_cleanup_retry
+        && text(&run, "head_sha") != "1ef93cac1df3dd350acef7bac899645cf53e6bf3"
+    {
+        return Ok(false);
+    }
     let Some(attempt) = attempt else {
         return Ok(false);
     };
@@ -733,6 +750,59 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn reviewed_delta_cleanup_only_retries_the_exact_old_signed_failure() {
+        let authority = authority();
+        let policy = branch_policy();
+        let target = "fongap-labs/delta";
+        let sha = "3427917bbf96b976126e2d68d2955dfd183a0f7b";
+        let current = "6e590e8ee88dae10b96d65240efdd56ce7403392";
+        let old = "1ef93cac1df3dd350acef7bac899645cf53e6bf3";
+        let url = "https://github.com/fongap-labs/action-worker/actions/runs/51941648645";
+        let context = "main CI Evidence";
+        let signed = |target: &str, sha: &str, url: &str| {
+            let description = authority.sign(&CommitStatus {
+                repository: target.to_string(),
+                sha: sha.to_string(),
+                state: "failure".to_string(),
+                context: context.to_string(),
+                description: "Central CI failed".to_string(),
+                target_url: url.to_string(),
+            }, "2").unwrap();
+            json!({"statuses": [{"context": context, "state": "failure",
+                "description": description, "target_url": url,
+                "created_at": "2026-12-26T12:01:00Z", "updated_at": "2026-12-26T12:01:00Z"}]})
+        };
+        let run_path = format!("repos/{CONTROL}/actions/runs/51941648645");
+        let mut run = failed_control_run(old);
+        run["id"] = json!(51941648645_u64);
+        run["run_attempt"] = json!(2);
+        let reader = FakeReader(std::collections::BTreeMap::from([
+            (run_path.clone(), run.clone()),
+            control_comparison(old, current, "ahead"),
+        ]));
+        assert!(has_stale_ci_evidence_failure(
+            &signed(target, sha, url), &reader, CONTROL, target, sha, current,
+            context, &policy, &authority
+        ).unwrap());
+        for (other_target, other_sha, other_url) in [
+            (TARGET, sha, url),
+            (target, SHA, url),
+            (target, sha, "https://github.com/fongap-labs/action-worker/actions/runs/51941648646"),
+        ] {
+            assert!(!has_stale_ci_evidence_failure(
+                &signed(other_target, other_sha, other_url), &reader, CONTROL,
+                other_target, other_sha, current, context, &policy, &authority
+            ).unwrap());
+        }
+        run["status"] = json!("in_progress");
+        let active = FakeReader(std::collections::BTreeMap::from([(run_path, run)]));
+        assert!(!has_stale_ci_evidence_failure(
+            &signed(target, sha, url), &active, CONTROL, target, sha, current,
+            context, &policy, &authority
+        ).unwrap());
     }
 
     #[test]
