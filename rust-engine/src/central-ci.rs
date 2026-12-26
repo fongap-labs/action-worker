@@ -7,6 +7,7 @@
 use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::github::{GithubClient, GithubRead};
 use crate::policy::parse_branch_policy;
@@ -234,59 +235,116 @@ fn has_initialized_main(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MissingBridges {
-    pub targets: Vec<BridgeTarget>,
-    pub pending: usize,
-    pub uninitialized: usize,
+struct ApprovedBridge {
+    template: String,
+    digest: String,
+    hashes: BTreeSet<String>,
 }
 
-pub fn missing_bridges(
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BridgeState {
+    Missing,
+    Current,
+    ApprovedPrevious(String),
+    Unapproved,
+}
+
+fn bridge_state(
+    reader: &dyn GithubRead,
+    repository: &str,
+    reference: &str,
+    approved: &ApprovedBridge,
+) -> Result<BridgeState, String> {
+    let path = format!(
+        "repos/{repository}/contents/{BRIDGE_PATH}?ref={}",
+        encode_component(reference)
+    );
+    let response = match reader.get(&path) {
+        Ok(response) => response,
+        Err(error) if error.is_missing() => return Ok(BridgeState::Missing),
+        Err(error) => return Err(error.message),
+    };
+    let blob = text(&response, "sha");
+    if text(&response, "type") != "file" || !is_sha(blob) {
+        return Err("Central CI bridge metadata is invalid.".to_string());
+    }
+    let content = decode_content(&response)?;
+    let digest = hex_sha256(content.replace("\r\n", "\n").as_bytes());
+    if digest == approved.digest {
+        Ok(BridgeState::Current)
+    } else if approved.hashes.contains(&digest) {
+        Ok(BridgeState::ApprovedPrevious(blob.to_string()))
+    } else {
+        Ok(BridgeState::Unapproved)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BridgePlan {
+    targets: Vec<BridgeTarget>,
+    previous_blobs: BTreeMap<String, String>,
+    pending: usize,
+    uninitialized: usize,
+    unapproved: usize,
+    unauthorized_upgrades: usize,
+}
+
+fn plan_bridges(
     reader: &dyn GithubRead,
     candidates: &[BridgeTarget],
-) -> Result<MissingBridges, String> {
-    let mut targets = Vec::new();
-    let mut pending = 0;
-    let mut uninitialized = 0;
+    approved: &ApprovedBridge,
+    upgrade_authority: &BTreeSet<String>,
+) -> Result<BridgePlan, String> {
+    let mut plan = BridgePlan {
+        targets: Vec::new(),
+        previous_blobs: BTreeMap::new(),
+        pending: 0,
+        uninitialized: 0,
+        unapproved: 0,
+        unauthorized_upgrades: 0,
+    };
     for candidate in candidates {
-        let path = format!(
-            "repos/{}/contents/{BRIDGE_PATH}?ref={}",
-            candidate.repository,
-            encode_component(&candidate.default_branch)
-        );
-        match reader.get(&path) {
-            Ok(response) => {
-                if text(&response, "type") != "file" {
-                    return Err("Central CI bridge metadata is invalid.".to_string());
-                }
+        let state = bridge_state(
+            reader,
+            &candidate.repository,
+            &candidate.default_branch,
+            approved,
+        )?;
+        match state {
+            BridgeState::Current => {}
+            BridgeState::Unapproved => plan.unapproved += 1,
+            BridgeState::ApprovedPrevious(_)
+                if !upgrade_authority.contains(&candidate.repository) =>
+            {
+                plan.unauthorized_upgrades += 1;
             }
-            Err(error) if error.is_missing() => {
+            BridgeState::Missing | BridgeState::ApprovedPrevious(_) => {
                 if has_pending_bridge_pull_request(
                     reader,
                     &candidate.repository,
                     &candidate.default_branch,
                 )? {
-                    pending += 1;
+                    plan.pending += 1;
+                } else if let BridgeState::ApprovedPrevious(blob) = state {
+                    plan.previous_blobs
+                        .insert(candidate.repository.clone(), blob);
+                    plan.targets.push(candidate.clone());
                 } else if has_initialized_main(
                     reader,
                     &candidate.repository,
                     &candidate.default_branch,
                 )? {
-                    targets.push(candidate.clone());
+                    plan.targets.push(candidate.clone());
                 } else {
-                    uninitialized += 1;
+                    plan.uninitialized += 1;
                 }
             }
-            Err(error) => return Err(error.message),
         }
     }
-    Ok(MissingBridges {
-        targets,
-        pending,
-        uninitialized,
-    })
+    Ok(plan)
 }
 
-fn approved_bridge_template() -> Result<String, String> {
+fn approved_bridge_template() -> Result<ApprovedBridge, String> {
     let template = std::fs::read_to_string(TEMPLATE_PATH)
         .map_err(|_| "Central CI bridge template is unavailable.".to_string())?;
     let policy_text = std::fs::read_to_string("policies/security.json")
@@ -297,15 +355,22 @@ fn approved_bridge_template() -> Result<String, String> {
         .get("approved_workflows")
         .and_then(Value::as_array)
         .ok_or_else(|| "Central CI bridge approval policy is invalid.".to_string())?;
-    let digest = hex_sha256(template.as_bytes());
-    if !approved.iter().any(|entry| {
-        text(entry, "path") == BRIDGE_PATH && text(entry, "sha256") == digest
-    }) {
+    let hashes: BTreeSet<String> = approved
+        .iter()
+        .filter(|entry| text(entry, "path") == BRIDGE_PATH)
+        .map(|entry| text(entry, "sha256").to_string())
+        .collect();
+    let digest = hex_sha256(template.replace("\r\n", "\n").as_bytes());
+    if !hashes.contains(&digest) {
         return Err(
             "Central CI bridge template does not match the approved security hash.".to_string(),
         );
     }
-    Ok(template)
+    Ok(ApprovedBridge {
+        template,
+        digest,
+        hashes,
+    })
 }
 
 fn write_github(
@@ -314,19 +379,21 @@ fn write_github(
     method: &str,
     payload: &Value,
 ) -> Result<Value, String> {
-    client.request(method, path, Some(payload)).map_err(|error| {
-        let action = if path.contains("/contents/") {
-            "workflow-file"
-        } else if path.contains("/git/refs") {
-            "branch"
-        } else {
-            "pull-request"
-        };
-        format!(
-            "Central CI {action} write rejected (HTTP {}).",
-            error.status.unwrap_or(0)
-        )
-    })
+    client
+        .request(method, path, Some(payload))
+        .map_err(|error| {
+            let action = if path.contains("/contents/") {
+                "workflow-file"
+            } else if path.contains("/git/refs") {
+                "branch"
+            } else {
+                "pull-request"
+            };
+            format!(
+                "Central CI {action} write rejected (HTTP {}).",
+                error.status.unwrap_or(0)
+            )
+        })
 }
 
 fn decode_content(value: &Value) -> Result<String, String> {
@@ -335,20 +402,25 @@ fn decode_content(value: &Value) -> Result<String, String> {
     if encoding != "base64" || content.is_empty() {
         return Err("Central CI bridge content is invalid.".to_string());
     }
-    let compact: String = content.chars().filter(|character| !character.is_whitespace()).collect();
+    let compact: String = content
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(compact.as_bytes())
         .map_err(|_| "Central CI bridge content is invalid.".to_string())?;
-    Ok(String::from_utf8_lossy(&bytes).to_string())
+    String::from_utf8(bytes).map_err(|_| "Central CI bridge content is invalid.".to_string())
 }
 
 fn existing_onboarding(
     reader: &dyn GithubRead,
     target: &BridgeTarget,
     template: &str,
+    branch: &str,
+    previous_blob: Option<&str>,
 ) -> Result<bool, String> {
     let repository = &target.repository;
-    let query = encode_component(&format!("fongap-labs:{ONBOARDING_BRANCH}"));
+    let query = encode_component(&format!("fongap-labs:{branch}"));
     let response = reader
         .get(&format!(
             "repos/{repository}/pulls?state=open&head={query}&base={}&per_page=100",
@@ -370,7 +442,7 @@ fn existing_onboarding(
     let head = pull.get("head").unwrap_or(&Value::Null);
     let head_repo = head.get("repo").unwrap_or(&Value::Null);
     let head_sha = text(head, "sha");
-    if text(head, "ref") != ONBOARDING_BRANCH
+    if text(head, "ref") != branch
         || !is_sha(head_sha)
         || text(head_repo, "full_name") != *repository
     {
@@ -384,12 +456,16 @@ fn existing_onboarding(
     let changed = changed.as_array();
     if changed.map(Vec::len) != Some(1)
         || changed.and_then(|items| items.first()).is_none_or(|file| {
-            text(file, "filename") != BRIDGE_PATH || text(file, "status") != "added"
+            text(file, "filename") != BRIDGE_PATH
+                || text(file, "status")
+                    != if previous_blob.is_some() {
+                        "modified"
+                    } else {
+                        "added"
+                    }
         })
     {
-        return Err(
-            "Central CI onboarding pull request changed unexpected files.".to_string(),
-        );
+        return Err("Central CI onboarding pull request changed unexpected files.".to_string());
     }
     let file = reader
         .get(&format!(
@@ -402,13 +478,78 @@ fn existing_onboarding(
     Ok(true)
 }
 
+fn require_planned_state(current: BridgeState, previous_blob: Option<&str>) -> Result<(), String> {
+    let expected = previous_blob.map_or(BridgeState::Missing, |blob| {
+        BridgeState::ApprovedPrevious(blob.to_string())
+    });
+    if current != expected {
+        return Err("Central CI bridge changed after the write scope was planned.".to_string());
+    }
+    Ok(())
+}
+
+fn verify_bridge_commit(
+    reader: &dyn GithubRead,
+    repository: &str,
+    branch: &str,
+    main_sha: &str,
+    commit_sha: &str,
+    previous_blob: Option<&str>,
+    approved: &ApprovedBridge,
+) -> Result<(), String> {
+    if !is_sha(commit_sha) {
+        return Err("Central CI bridge update returned an invalid commit.".to_string());
+    }
+    let commit = reader
+        .get(&format!("repos/{repository}/commits/{commit_sha}"))
+        .map_err(|error| error.message)?;
+    let parents = commit.get("parents").and_then(Value::as_array);
+    let files = commit.get("files").and_then(Value::as_array);
+    let status = if previous_blob.is_some() {
+        "modified"
+    } else {
+        "added"
+    };
+    if text(&commit, "sha") != commit_sha
+        || parents.is_none_or(|items| items.len() != 1 || text(&items[0], "sha") != main_sha)
+        || files.is_none_or(|items| {
+            items.len() != 1
+                || text(&items[0], "filename") != BRIDGE_PATH
+                || text(&items[0], "status") != status
+        })
+        || bridge_state(reader, repository, commit_sha, approved)? != BridgeState::Current
+    {
+        return Err("Central CI bridge commit is not the expected single-file update.".to_string());
+    }
+    let current = reader
+        .get(&format!("repos/{repository}/git/ref/heads/{branch}"))
+        .map_err(|error| error.message)?;
+    if current
+        .get("object")
+        .is_none_or(|object| text(object, "sha") != commit_sha)
+    {
+        return Err("Central CI bridge branch changed before opening the PR.".to_string());
+    }
+    Ok(())
+}
+
 fn create_bridge_pull_request(
     reader: &dyn GithubRead,
     writer: &GithubClient,
     target: &BridgeTarget,
-    template: &str,
+    approved: &ApprovedBridge,
+    previous_blob: Option<&str>,
 ) -> Result<bool, String> {
-    if existing_onboarding(reader, target, template)? {
+    // Keep first-time enrollment unchanged. A revision-specific branch avoids
+    // overwriting an older migration branch when the template changes again.
+    let branch = if previous_blob.is_some() {
+        format!("automation/central-ci-bridge-{}", &approved.digest[..12])
+    } else {
+        ONBOARDING_BRANCH.to_string()
+    };
+    if existing_onboarding(reader, target, &approved.template, &branch, previous_blob)?
+        || has_pending_bridge_pull_request(reader, &target.repository, &target.default_branch)?
+    {
         return Ok(false);
     }
     let repository = &target.repository;
@@ -426,8 +567,14 @@ fn create_bridge_pull_request(
     if !is_sha(main_sha) {
         return Err("Central CI target default branch cannot be verified.".to_string());
     }
+    // Read the immutable branch snapshot again. Never update an unapproved,
+    // newly changed or already-current bridge, even if the plan selected it.
+    require_planned_state(
+        bridge_state(reader, repository, main_sha, approved)?,
+        previous_blob,
+    )?;
     let mut has_existing_branch = false;
-    match reader.get(&format!("repos/{repository}/git/ref/heads/{ONBOARDING_BRANCH}")) {
+    match reader.get(&format!("repos/{repository}/git/ref/heads/{branch}")) {
         Ok(existing) => {
             let existing_sha = existing
                 .get("object")
@@ -435,9 +582,7 @@ fn create_bridge_pull_request(
                 .and_then(Value::as_str)
                 .unwrap_or("");
             if existing_sha != main_sha {
-                return Err(
-                    "Central CI onboarding branch contains unverified work.".to_string(),
-                );
+                return Err("Central CI onboarding branch contains unverified work.".to_string());
             }
             has_existing_branch = true;
         }
@@ -449,22 +594,48 @@ fn create_bridge_pull_request(
             writer,
             &format!("repos/{repository}/git/refs"),
             "POST",
-            &json!({"ref": format!("refs/heads/{ONBOARDING_BRANCH}"), "sha": main_sha}),
+            &json!({"ref": format!("refs/heads/{branch}"), "sha": main_sha}),
         )?;
     }
-    write_github(
+    let mut payload = json!({
+        "message": if previous_blob.is_some() {
+            "fix(ci): sync approved notification bridge\n\n原样同步中央已批准的通知桥接模板。"
+        } else {
+            "chore: add approved central CI notification bridge\n\n接入已批准的中央持续集成通知桥接，补齐新仓库门禁。"
+        },
+        "branch": branch,
+        "content": base64::engine::general_purpose::STANDARD.encode(approved.template.as_bytes())
+    });
+    if let Some(blob) = previous_blob {
+        // Contents API requires the predecessor blob SHA for safe updates.
+        payload["sha"] = json!(blob);
+    }
+    let written = write_github(
         writer,
         &format!("repos/{repository}/contents/{BRIDGE_PATH}"),
         "PUT",
-        &json!({
-            "message": "chore: add approved central CI notification bridge\n\n接入已批准的中央持续集成通知桥接，补齐新仓库门禁。",
-            "branch": ONBOARDING_BRANCH,
-            "content": base64::engine::general_purpose::STANDARD.encode(template.as_bytes())
-        }),
+        &payload,
+    )?;
+    let commit_sha = written
+        .get("commit")
+        .map(|commit| text(commit, "sha"))
+        .unwrap_or("");
+    verify_bridge_commit(
+        reader,
+        repository,
+        &branch,
+        main_sha,
+        commit_sha,
+        previous_blob,
+        approved,
     )?;
     let body = [
-        "由 Action Worker 已授权仓库清单自动发现缺失的中央 CI 通知桥接。",
-        "本 PR 仅添加经过安全哈希批准的固定工作流，不修改业务源码、凭据、Ruleset 或合并规则。",
+        if previous_blob.is_some() {
+            "由 Action Worker 自动发现既有已批准的旧版通知桥接，提请同步至中央最新已批准模板。"
+        } else {
+            "由 Action Worker 已授权仓库清单自动发现缺失的中央 CI 通知桥接。"
+        },
+        "本 PR 仅涉及经过安全哈希批准的固定工作流，不修改业务源码、凭据、Ruleset 或合并规则。",
         "须经原有中央 CI 和 GitHub Ruleset 验证，严禁绕过门禁。",
     ]
     .join("\n");
@@ -473,8 +644,8 @@ fn create_bridge_pull_request(
         &format!("repos/{repository}/pulls"),
         "POST",
         &json!({
-            "title": "chore: 接入中央 CI 安全门禁",
-            "head": ONBOARDING_BRANCH,
+            "title": if previous_blob.is_some() { "fix(ci): sync approved notification bridge" } else { "chore: 接入中央 CI 安全门禁" },
+            "head": branch,
             "base": target.default_branch,
             "body": body
         }),
@@ -482,12 +653,31 @@ fn create_bridge_pull_request(
     if result
         .get("number")
         .and_then(Value::as_i64)
-        .filter(|number| *number >= 0)
+        .filter(|number| *number > 0)
         .is_none()
+        || result
+            .get("head")
+            .is_none_or(|head| text(head, "sha") != commit_sha)
     {
         return Err("Central CI onboarding pull request was not confirmed.".to_string());
     }
     Ok(true)
+}
+
+fn plan_targets(plan: &BridgePlan, approved: &ApprovedBridge) -> Value {
+    Value::Array(
+        plan.targets
+            .iter()
+            .map(|item| {
+                json!({
+                    "repository": item.repository,
+                    "default_branch": item.default_branch,
+                    "previous_blob": plan.previous_blobs.get(&item.repository),
+                    "template_sha256": approved.digest,
+                })
+            })
+            .collect(),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -506,12 +696,21 @@ pub fn run(
 ) -> Result<EnrollmentOutcome, String> {
     let inventory = read_installation_inventory(reader)?;
     let candidates = select_bridge_candidates(&inventory, CONTROL_REPOSITORY, branch_policy)?;
-    let missing = missing_bridges(reader, &candidates)?;
+    let approved = approved_bridge_template()?;
+    // Updating a live bridge requires an explicit governed branch record;
+    // new repository enrollment retains the existing discovery path.
+    let upgrade_authority: BTreeSet<String> = branch_policy
+        .get("repositories")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "Central CI branch authority is invalid.".to_string())?
+        .keys()
+        .cloned()
+        .collect();
+    let missing = plan_bridges(reader, &candidates, &approved, &upgrade_authority)?;
     if missing.targets.len() > 500 {
         return Err("Central CI write token scope exceeds the safe batch limit.".to_string());
     }
     if mode == "plan" {
-        approved_bridge_template()?;
         let masks = missing
             .targets
             .iter()
@@ -522,11 +721,7 @@ pub fn run(
                 )
             })
             .collect();
-        let targets_value: Vec<Value> = missing
-            .targets
-            .iter()
-            .map(|item| json!({"repository": item.repository, "default_branch": item.default_branch}))
-            .collect();
+        let targets_value = plan_targets(&missing, &approved);
         let outputs = vec![
             format!("has_targets={}", !missing.targets.is_empty()),
             format!(
@@ -538,29 +733,26 @@ pub fn run(
                     .collect::<Vec<&str>>()
                     .join(",")
             ),
-            format!("targets_json={}", Value::Array(targets_value)),
+            format!("targets_json={targets_value}"),
         ];
         return Ok(EnrollmentOutcome {
             masks,
             outputs,
             message: format!(
-                "Central CI discovery: {} accessible, {} bridge PR candidates, {} existing bridge PRs pending, {} empty repositories deferred without coverage; identities withheld.",
+                "Central CI discovery: {} accessible, {} bridge PR candidates ({} approved upgrades), {} existing bridge PRs pending, {} empty repositories deferred, {} unapproved bridges untouched, {} upgrades without branch authority deferred; identities withheld.",
                 inventory.len(),
                 missing.targets.len(),
+                missing.previous_blobs.len(),
                 missing.pending,
-                missing.uninitialized
+                missing.uninitialized,
+                missing.unapproved,
+                missing.unauthorized_upgrades
             ),
         });
     }
     let selected: Value = serde_json::from_str(targets_json)
         .map_err(|_| "Central CI scoped target list is invalid.".to_string())?;
-    let missing_value = Value::Array(
-        missing
-            .targets
-            .iter()
-            .map(|item| json!({"repository": item.repository, "default_branch": item.default_branch}))
-            .collect(),
-    );
+    let missing_value = plan_targets(&missing, &approved);
     if writer_token.is_empty()
         || !selected.is_array()
         || serde_json::to_string(&selected).ok() != serde_json::to_string(&missing_value).ok()
@@ -568,12 +760,20 @@ pub fn run(
     {
         return Err("Central CI bridge write scope changed or was not authorized.".to_string());
     }
-    let template = approved_bridge_template()?;
     let writer = GithubClient::from_env(writer_token);
     let mut created = 0;
     let mut already_pending = 0;
     for target in &missing.targets {
-        if create_bridge_pull_request(reader, &writer, target, &template)? {
+        if create_bridge_pull_request(
+            reader,
+            &writer,
+            target,
+            &approved,
+            missing
+                .previous_blobs
+                .get(&target.repository)
+                .map(String::as_str),
+        )? {
             created += 1;
         } else {
             already_pending += 1;
@@ -665,6 +865,208 @@ mod tests {
         }
     }
 
+    fn approved_fixture() -> ApprovedBridge {
+        let template = "current workflow\n".to_string();
+        let digest = hex_sha256(template.as_bytes());
+        let hashes = [digest.clone(), hex_sha256(b"old workflow\n")]
+            .into_iter()
+            .collect();
+        ApprovedBridge {
+            template,
+            digest,
+            hashes,
+        }
+    }
+
+    fn bridge_file(content: &str, sha: &str) -> Value {
+        json!({
+            "type": "file",
+            "sha": sha,
+            "encoding": "base64",
+            "content": base64::engine::general_purpose::STANDARD.encode(content.as_bytes())
+        })
+    }
+
+    #[test]
+    fn approved_old_bridge_is_upgraded_but_current_and_unapproved_are_not_touched() {
+        let sha = "b".repeat(40);
+        let reader = FakeReader {
+            handler: Box::new(move |path| {
+                if path.contains("/old/contents/") {
+                    Ok(bridge_file("old workflow\r\n", &sha))
+                } else if path.contains("/current/contents/") {
+                    Ok(bridge_file("current workflow\n", &sha))
+                } else if path.contains("/unknown/contents/") {
+                    Ok(bridge_file("custom workflow\n", &sha))
+                } else if path.contains("/old/pulls?state=open") {
+                    Ok(json!([]))
+                } else {
+                    Err(missing(None))
+                }
+            }),
+        };
+        let candidates = ["old", "current", "unknown"].map(|name| BridgeTarget {
+            repository: format!("fongap-labs/{name}"),
+            default_branch: "main".to_string(),
+        });
+        let approved = approved_fixture();
+        let plan = plan_bridges(
+            &reader,
+            &candidates,
+            &approved,
+            &["fongap-labs/old".to_string()].into_iter().collect(),
+        )
+        .unwrap();
+        assert_eq!(plan.targets, vec![candidates[0].clone()]);
+        assert_eq!(plan.unapproved, 1);
+        assert_eq!(
+            plan.previous_blobs.get("fongap-labs/old"),
+            Some(&"b".repeat(40))
+        );
+        assert_eq!(
+            plan_targets(&plan, &approved)[0]["previous_blob"],
+            "b".repeat(40)
+        );
+        assert_eq!(
+            plan_targets(&plan, &approved)[0]["template_sha256"],
+            approved.digest
+        );
+    }
+
+    #[test]
+    fn approved_bridge_without_governed_branch_authority_is_not_updated() {
+        let reader = FakeReader {
+            handler: Box::new(|path| {
+                if path.contains("/contents/") {
+                    Ok(bridge_file("old workflow\n", &"a".repeat(40)))
+                } else {
+                    Err(missing(None))
+                }
+            }),
+        };
+        let plan = plan_bridges(
+            &reader,
+            &[BridgeTarget {
+                repository: "fongap-labs/unmanaged".to_string(),
+                default_branch: "main".to_string(),
+            }],
+            &approved_fixture(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(plan.targets.is_empty());
+        assert_eq!(plan.unauthorized_upgrades, 1);
+    }
+
+    #[test]
+    fn pending_bridge_pull_prevents_duplicate_migration() {
+        let reader = FakeReader {
+            handler: Box::new(|path| {
+                if path.contains("/contents/") {
+                    Ok(bridge_file("old workflow\n", &"a".repeat(40)))
+                } else if path.contains("/pulls?state=open") {
+                    Ok(json!([{"number": 123}]))
+                } else if path.contains("/pulls/123/files") {
+                    Ok(json!([{"filename": BRIDGE_PATH, "status": "modified"}]))
+                } else {
+                    Err(missing(None))
+                }
+            }),
+        };
+        let plan = plan_bridges(
+            &reader,
+            &[BridgeTarget {
+                repository: "fongap-labs/old".to_string(),
+                default_branch: "main".to_string(),
+            }],
+            &approved_fixture(),
+            &["fongap-labs/old".to_string()].into_iter().collect(),
+        )
+        .unwrap();
+        assert!(plan.targets.is_empty());
+        assert_eq!(plan.pending, 1);
+    }
+
+    #[test]
+    fn changed_predecessor_and_unapproved_replacement_fail_closed() {
+        let old = "a".repeat(40);
+        assert!(
+            require_planned_state(BridgeState::ApprovedPrevious(old.clone()), Some(&old)).is_ok()
+        );
+        for state in [
+            BridgeState::Current,
+            BridgeState::Missing,
+            BridgeState::Unapproved,
+            BridgeState::ApprovedPrevious("b".repeat(40)),
+        ] {
+            assert!(require_planned_state(state, Some(&old)).is_err());
+        }
+        assert!(require_planned_state(BridgeState::Missing, None).is_ok());
+    }
+
+    #[test]
+    fn only_expected_single_file_commit_and_unchanged_branch_can_open_pr() {
+        let main = "a".repeat(40);
+        let commit = "b".repeat(40);
+        let old_blob = "c".repeat(40);
+        for case in [
+            "good",
+            "extra-file",
+            "wrong-parent",
+            "branch-moved",
+            "wrong-content",
+        ] {
+            let main = main.clone();
+            let commit = commit.clone();
+            let read_main = main.clone();
+            let read_commit = commit.clone();
+            let reader = FakeReader {
+                handler: Box::new(move |path| {
+                    if path.contains("/commits/") {
+                        let files = if case == "extra-file" {
+                            json!([{"filename": BRIDGE_PATH, "status": "modified"}, {"filename": "src/other.ts", "status": "modified"}])
+                        } else {
+                            json!([{"filename": BRIDGE_PATH, "status": "modified"}])
+                        };
+                        let parent = if case == "wrong-parent" {
+                            "d".repeat(40)
+                        } else {
+                            read_main.clone()
+                        };
+                        Ok(
+                            json!({"sha": read_commit, "parents": [{"sha": parent}], "files": files}),
+                        )
+                    } else if path.contains("/contents/") {
+                        Ok(bridge_file(
+                            if case == "wrong-content" {
+                                "custom workflow\n"
+                            } else {
+                                "current workflow\n"
+                            },
+                            &"e".repeat(40),
+                        ))
+                    } else if path.contains("/git/ref/heads/") {
+                        Ok(
+                            json!({"object": {"sha": if case == "branch-moved" { "f".repeat(40) } else { read_commit.clone() }}}),
+                        )
+                    } else {
+                        Err(missing(None))
+                    }
+                }),
+            };
+            let result = verify_bridge_commit(
+                &reader,
+                "fongap-labs/example",
+                "automation/bridge",
+                &main,
+                &commit,
+                Some(&old_blob),
+                &approved_fixture(),
+            );
+            assert_eq!(result.is_ok(), case == "good", "{case}");
+        }
+    }
+
     #[test]
     fn empty_repositories_defer_bridge_creation() {
         let repository = "fongap-labs/new-public".to_string();
@@ -687,14 +1089,16 @@ mod tests {
                 }
             }),
         };
-        let outcome = missing_bridges(
+        let outcome = plan_bridges(
             &reader,
             &[BridgeTarget { repository: repository.to_string(), default_branch: "main".to_string() }],
+            &approved_fixture(),
+            &BTreeSet::new(),
         )
         .unwrap();
         assert_eq!(
             outcome,
-            MissingBridges { targets: Vec::new(), pending: 0, uninitialized: 1 }
+            BridgePlan { targets: Vec::new(), previous_blobs: BTreeMap::new(), pending: 0, uninitialized: 1, unapproved: 0, unauthorized_upgrades: 0 }
         );
         let calls = calls.borrow().clone();
         assert!(calls.contains(&format!("repos/{repository}/git/ref/heads/main")));
@@ -718,17 +1122,22 @@ mod tests {
                 }
             }),
         };
-        let outcome = missing_bridges(
+        let outcome = plan_bridges(
             &reader,
             &[BridgeTarget { repository: repository.to_string(), default_branch: "main".to_string() }],
+            &approved_fixture(),
+            &BTreeSet::new(),
         )
         .unwrap();
         assert_eq!(
             outcome,
-            MissingBridges {
+            BridgePlan {
                 targets: vec![BridgeTarget { repository: repository.to_string(), default_branch: "main".to_string() }],
+                previous_blobs: BTreeMap::new(),
                 pending: 0,
-                uninitialized: 0
+                uninitialized: 0,
+                unapproved: 0,
+                unauthorized_upgrades: 0
             }
         );
     }
@@ -752,9 +1161,11 @@ mod tests {
                     }
                 }),
             };
-            assert!(missing_bridges(
+            assert!(plan_bridges(
                 &reader,
                 &[BridgeTarget { repository: repository.to_string(), default_branch: "main".to_string() }],
+                &approved_fixture(),
+                &BTreeSet::new(),
             )
             .is_err());
         }

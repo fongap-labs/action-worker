@@ -219,7 +219,7 @@ gh variable set AW_DISPATCH_RUNS_ON --repo fongap-labs/<repo>   --body "$(node s
 - 输出 HTTP 状态及有限错误类别：`token-access-denied`、`bad-credentials`、`organization-authorization`、`rate-limit`、`secondary-rate-limit` 或 `unknown`。
 - 仅输出经过数字格式校验的 `x-ratelimit-remaining`、`x-ratelimit-limit`、`x-ratelimit-reset`、`retry-after` 响应头；不输出其他头或 GitHub 原始错误正文。
 - `403` 本身不能证明 Token 没有配置。若出现速率限制，应按 GitHub 返回的时间窗口处理；若为 `token-access-denied`，需检查目标 `action-worker` 的授权、Token 有效性及组织审批。
-- 分发桥接模板受 SHA-256 白名单约束。先更新中央模板及 `policies/security.json` 并通过治理；再以模板完整内容更新各业务仓库的 `.github/workflows/notify-action-worker.yml`。不得临时绕过安全白名单。
+- 分发桥接模板受 SHA-256 白名单约束。先更新中央模板及 `policies/security.json` 并通过治理；再由既有组织仓库接入流程对已声明受管分支的已批准旧桥接提出单文件更新 PR，沿用既有中央 CI 与合并规则。未批准、自定义、已有迁移 PR 或基线发生变化的桥接不会自动覆盖。不得临时绕过安全白名单。
 
 ## 12. 发布 构建脚本与可移植产物
 

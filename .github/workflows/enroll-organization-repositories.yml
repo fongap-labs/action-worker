@@ -104,7 +104,7 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" enroll-organization-repositories
 
-      # Discover missing bridges without granting cross-repository write access.
+      # Discover missing and approved obsolete bridges without granting cross-repository write access.
       - name: Mint repository policy Environment token
         if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         id: policy_environment
@@ -211,7 +211,7 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
 
-      - name: Open missing central CI bridge pull requests
+      - name: Open approved central CI bridge pull requests
         if: steps.ci_scope.outputs.has_targets == 'true'
         env:
           AW_INVENTORY_TOKEN: ${{ steps.inventory.outputs.token }}
