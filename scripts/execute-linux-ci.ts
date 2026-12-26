@@ -38,6 +38,24 @@ function gitChangedPaths(
   return diff.stdout.split("\n").filter(Boolean);
 }
 
+// Only manifest changes can be an execution-manifest bootstrap. Avoid collecting
+// unrelated paths for an ordinary public PR with an unchanged trusted manifest.
+function executionManifestChanged(targetRoot: string, base: string, head: string): boolean {
+  const errorMessage = "Trusted Linux CI manifest changed paths are unavailable.";
+  if (![base, head].every((sha) => /^[0-9a-f]{40}$/.test(sha))) {
+    throw new CliError(errorMessage, 65);
+  }
+  const diff = spawnSync(
+    "git",
+    ["diff", "--quiet", "--no-ext-diff", "--no-renames", base, head, "--", executionManifestPath],
+    { cwd: targetRoot, encoding: "utf8", timeout: 15_000, maxBuffer: 64 * 1024 }
+  );
+  if (diff.error || (diff.status !== 0 && diff.status !== 1)) {
+    throw new CliError(errorMessage, 65);
+  }
+  return diff.status === 1;
+}
+
 export type LinuxManifestChoice =
   | { kind: "bootstrap" }
   | { kind: "node"; script: string; args: string[]; timeoutMs: number };
@@ -213,7 +231,11 @@ export async function executeManifestLinuxCi(
   }
   // A candidate-control checkout already carries the PR manifest, so the missing-manifest
   // bootstrap branch is unreachable. Accept only the verified empty-repository manifest bootstrap.
-  if (process.env.TARGET_PRIVATE === "false" && shard === "all") {
+  if (
+    process.env.TARGET_PRIVATE === "false" &&
+    shard === "all" &&
+    executionManifestChanged(targetRoot, base, head)
+  ) {
     const changedPaths = gitChangedPaths(
       targetRoot,
       base,
