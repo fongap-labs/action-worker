@@ -484,13 +484,17 @@ jobs:
 
           [ "$state" = "success" ] || exit 1
 
-          current_head="$(
-            GH_TOKEN="$AW_CONTROL_TOKEN" gh api \
-              "repos/$REPOSITORY/pulls/$PR_NUMBER" \
-              --jq '.head.sha'
+          current_pull="$(
+            GH_TOKEN="$AW_CONTROL_TOKEN" gh api "repos/$REPOSITORY/pulls/$PR_NUMBER"
           )"
-          [[ "$current_head" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "::error::Current PR head SHA is invalid." >&2
+          if [[ "$(jq -er .state <<< "$current_pull")" != "open" ]]; then
+            echo "::notice::PR is closed; no further governance dispatch is required."
+            exit 0
+          fi
+          current_head="$(jq -er .head.sha <<< "$current_pull")"
+          target_branch="$(jq -er .base.ref <<< "$current_pull")"
+          [[ "$current_head" =~ ^[0-9a-f]{40}$ && -n "$target_branch" ]] || {
+            echo "::error::Current PR identity is invalid." >&2
             exit 65
           }
 
@@ -510,6 +514,7 @@ jobs:
               --arg repository "$REPOSITORY" \
               --argjson pr_number "$PR_NUMBER" \
               --arg head_sha "$current_head" \
+              --arg target_branch "$target_branch" \
               '{
                 event_type: $event_type,
                 client_payload: {
@@ -519,7 +524,7 @@ jobs:
                   pr_number: $pr_number,
                   head_sha: $head_sha
                 }
-              }'
+              } | if $event_type == "run-pr-governance" then .client_payload.target_branch = $target_branch else . end'
           )"
 
           GH_TOKEN="$AW_DISPATCH_API_TOKEN" gh api \

@@ -152,6 +152,10 @@
   "approved_workflows": [
     {
       "path": ".github/workflows/notify-action-worker.yml",
+      "sha256": "012b209b2590b7a6f14940c84e16446a40db8978c92e2d4ce2048cdca4acf1cc"
+    },
+    {
+      "path": ".github/workflows/notify-action-worker.yml",
       "sha256": "798342c3b387abb56c132221095b4a6f23cac3387ac813c4854dd7b0a827bd41"
     },
     {

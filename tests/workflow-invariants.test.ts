@@ -576,6 +576,26 @@ test("legacy next notifications route only to next governance", async () => {
   assert.doesNotMatch(wake?.run ?? "", /event_type:"run-intake"/);
 });
 
+test("auto merge uses the same admitted PR identity as governance during bridge migration", async () => {
+  const dispatch = await workflow("handle-pr-dispatch.yml");
+  const gate = dispatch.jobs.govern?.steps?.find((step) => step.name === "Validate PR request");
+  const merge = dispatch.jobs["auto-merge"]?.steps?.find((step) => step.name === "Validate PR request");
+  assert.ok(gate?.run && merge?.run);
+  assert.deepEqual(merge.env, gate.env);
+  assert.equal(merge.run, gate.run);
+  assert.match(String(merge.env?.ROUTED_HEAD_SHA), /needs\.route-legacy\.outputs\.head_sha/);
+  const execute = dispatch.jobs["auto-merge"]?.steps?.find(
+    (step) => step.name === "Automatically merge CI-green PR"
+  );
+  assert.equal(execute?.env?.HEAD_SHA, "${{ steps.payload.outputs.head_sha }}");
+  const dependency = await workflow("dependency-repair-dispatch.yml");
+  const repair = dependency.jobs.finalize?.steps?.find(
+    (step) => step.name === "Publish repair status and continue intake"
+  );
+  assert.match(repair?.run ?? "", /target_branch="\$\(jq -er \.base\.ref/);
+  assert.match(repair?.run ?? "", /if \$event_type == "run-pr-governance" then \.client_payload\.target_branch = \$target_branch/);
+});
+
 test("production workflows install a trusted engine before engine-dependent scripts", async () => {
   const engineCallers: Array<[string, string, string]> = [
     ["deploy-source-script.yml", "prepare", "Validate deploy source"],
