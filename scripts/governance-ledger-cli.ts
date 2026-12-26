@@ -14,6 +14,7 @@ import {
   maintainStateLedger,
   measureStateLedgerCapacity,
   parseStateLedgerKey,
+  STATE_LEDGER_ARCHIVE_SUFFIX,
   STATE_LEDGER_BRANCH,
   STATE_LEDGER_REPOSITORY_GOVERNANCE_BYTES,
   STATE_LEDGER_REPOSITORY_WARNING_BYTES,
@@ -156,6 +157,10 @@ async function main(): Promise<void> {
   if (command === "capacity") {
     const entries = await store.listEntries();
     const snapshotBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
+    const archiveEntries = entries.filter((entry) =>
+      entry.path.endsWith(`${STATE_LEDGER_ARCHIVE_SUFFIX}.json`)
+    );
+    const archiveBytes = archiveEntries.reduce((sum, entry) => sum + entry.size, 0);
     const shards = await store.listShards();
     const details: unknown[] = [];
     for (const shardName of shards) {
@@ -163,7 +168,14 @@ async function main(): Promise<void> {
       if (!loaded) continue;
       const capacity = measureStateLedgerCapacity(loaded.document);
       const encrypted = entries.find((entry) => entry.path === loaded.path)?.size ?? null;
-      details.push({ ...capacity, encrypted_bytes: encrypted });
+      const archivePath = `${loaded.path.slice(0, -".json".length)}${STATE_LEDGER_ARCHIVE_SUFFIX}.json`;
+      const archiveEncrypted =
+        archiveEntries.find((entry) => entry.path === archivePath)?.size ?? null;
+      details.push({
+        ...capacity,
+        encrypted_bytes: encrypted,
+        archive_encrypted_bytes: archiveEncrypted,
+      });
       if (capacity.level !== "ok") {
         console.log(
           `::warning::State shard ${shardName} plaintext is ${capacity.plaintext_bytes}/${capacity.max_plaintext_bytes} bytes (${Math.round(capacity.ratio * 100)}%).`
@@ -229,7 +241,9 @@ async function main(): Promise<void> {
         {
           branch,
           shards: shards.length,
+          archive_shards: archiveEntries.length,
           snapshot_bytes: snapshotBytes,
+          archive_bytes: archiveBytes,
           snapshot_warning_bytes: STATE_LEDGER_SNAPSHOT_WARNING_BYTES,
           repository,
           history,

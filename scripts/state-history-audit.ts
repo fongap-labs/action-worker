@@ -47,6 +47,8 @@ export type StateHistoryAudit = {
   snapshot: {
     files: number;
     bytes: number;
+    state_shards: number;
+    payloads: { gzip: number; raw: number; legacy: number };
     largest: SnapshotFile[];
     manifest_digest: string;
   };
@@ -57,6 +59,7 @@ export type StateHistoryAudit = {
     noop_commits: number;
     exclusive_objects: number;
     exclusive_bytes: number;
+    bytes_7d_estimate: number;
     first_commit_at: string;
     last_commit_at: string;
     bytes_per_day_estimate: number;
@@ -178,6 +181,31 @@ export function auditStateHistory(
   }
   snapshotFiles.sort((left, right) => right.bytes - left.bytes || left.path.localeCompare(right.path));
   const snapshotBytes = snapshotFiles.reduce((sum, file) => sum + file.bytes, 0);
+  const stateFiles = snapshotFiles.filter((file) => /^state\/v1\/[^/]+\.json$/.test(file.path));
+  const payloads = { gzip: 0, raw: 0, legacy: 0 };
+  for (const file of stateFiles) {
+    let text: string;
+    try {
+      text = run(["cat-file", "-p", `${stateBranch}:${file.path}`]);
+    } catch {
+      continue;
+    }
+    let envelope: unknown;
+    try {
+      envelope = JSON.parse(text);
+    } catch {
+      payloads.legacy += 1;
+      continue;
+    }
+    if (envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
+      const payload = (envelope as Record<string, unknown>).payload;
+      if (payload === "gzip") payloads.gzip += 1;
+      else if (payload === "raw") payloads.raw += 1;
+      else payloads.legacy += 1;
+    } else {
+      payloads.legacy += 1;
+    }
+  }
   const manifestDigest = createHash("sha256")
     .update(snapshotFiles.map((file) => `${file.path}\0${file.blob}\0${file.bytes}`).join("\n"), "utf8")
     .digest("hex");
@@ -225,6 +253,35 @@ export function auditStateHistory(
   }
   const exclusiveBytes = sizes.reduce((sum, size) => sum + nonNegativeInteger(size, "object size"), 0);
 
+  const recentCommits = run(["log", "--format=%H", "--since=7 days ago", stateBranch])
+    .split(/\r?\n/)
+    .filter(Boolean);
+  let bytes7d = 0;
+  if (recentCommits.length > 0) {
+    const recentObjects = run(
+      ["rev-list", "--objects", "--stdin", "--not", mainBranch],
+      `${recentCommits.join("\n")}\n`
+    )
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => line.split(" ")[0] as string);
+    if (recentObjects.length > MAX_AUDITED_OBJECTS) {
+      throw new CliError("Recent history audit object count exceeds its bound.", 65);
+    }
+    if (recentObjects.length > 0) {
+      const recentSizes = run(
+        ["cat-file", "--batch-check=%(objectsize:disk)"],
+        `${recentObjects.join("\n")}\n`
+      )
+        .split(/\r?\n/)
+        .filter(Boolean);
+      if (recentSizes.length !== recentObjects.length) {
+        throw new CliError("Recent history audit object size listing is incomplete.", 65);
+      }
+      bytes7d = recentSizes.reduce((sum, size) => sum + nonNegativeInteger(size, "object size"), 0);
+    }
+  }
+
   const paths: PathHistory[] = [];
   for (const file of snapshotFiles) {
     const versions = run(["rev-list", stateBranch, "--", file.path]).split(/\r?\n/).filter(Boolean);
@@ -268,6 +325,8 @@ export function auditStateHistory(
     snapshot: {
       files: snapshotFiles.length,
       bytes: snapshotBytes,
+      state_shards: stateFiles.length,
+      payloads,
       largest: snapshotFiles.slice(0, 10),
       manifest_digest: manifestDigest,
     },
@@ -278,6 +337,7 @@ export function auditStateHistory(
       noop_commits: noopCommits,
       exclusive_objects: objects.length,
       exclusive_bytes: exclusiveBytes,
+      bytes_7d_estimate: bytes7d,
       first_commit_at: new Date(firstCommitAt).toISOString(),
       last_commit_at: new Date(lastCommitAt).toISOString(),
       bytes_per_day_estimate: Math.round(exclusiveBytes / ageDays),
@@ -298,7 +358,10 @@ function printText(audit: StateHistoryAudit, plan: CompactionPlan): void {
   const mib = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
   console.log(`aw-state snapshot: ${audit.snapshot.files} files, ${mib(audit.snapshot.bytes)} (${audit.capacity.snapshot_level})`);
   console.log(
-    `aw-state history: ${audit.history.commits} commits (${audit.history.commits_7d} in 7d), ${mib(audit.history.exclusive_bytes)} exclusive, ${audit.history.noop_commits} tree-identical`
+    `state shards: ${audit.snapshot.state_shards} files (gzip=${audit.snapshot.payloads.gzip}, raw=${audit.snapshot.payloads.raw}, legacy=${audit.snapshot.payloads.legacy})`
+  );
+  console.log(
+    `aw-state history: ${audit.history.commits} commits (${audit.history.commits_7d} in 7d), ${mib(audit.history.exclusive_bytes)} exclusive, ${mib(audit.history.bytes_7d_estimate)} in 7d, ${audit.history.noop_commits} tree-identical`
   );
   console.log(
     `growth estimate: ${mib(audit.history.bytes_per_day_estimate)}/day; whole local object store ${mib(audit.repository.local_object_bytes)} (${audit.capacity.repository_level})`

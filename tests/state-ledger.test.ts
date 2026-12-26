@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import {
   acquireDocumentLease,
   acquireLease,
@@ -36,6 +37,7 @@ import {
   validateApiBudgetPool,
   validateStateLedgerDocument,
   validateTaskIdentity,
+  STATE_LEDGER_PATH_PREFIX,
   STATE_LEDGER_SCHEMA_VERSION,
   type ApiBudgetPool,
   type ApiPriority,
@@ -397,7 +399,7 @@ test("store updates increment revisions and retry CAS conflicts", async () => {
     key,
     namespace,
     transport: {
-      read: () => transport.read(store.pathFor(shard)),
+      read: (path) => transport.read(path),
       write: async (_path, _content, _expected) => {
         if (exhausted++ === 0) {
           transport.conflictNext = false;
@@ -599,8 +601,10 @@ test("T03: a CAS retry re-reads the latest ledger and can still decide not to wr
   const external = appendRecovery(initial, "task-external", "external-writer", nowIso);
   let reads = 0;
   let writes = 0;
+  const corePath = `${STATE_LEDGER_PATH_PREFIX}/${shard}.json`;
   const transport: StateLedgerTransport = {
-    read: async () => {
+    read: async (path) => {
+      if (path !== corePath) return null;
       reads += 1;
       return reads === 1
         ? { content: sealStateLedger(key, namespace, shard, initial), version: "v1" }
@@ -787,4 +791,102 @@ test("T15: sealed v2 ledgers migrate with an empty terminal summary map", () => 
   assert.equal(opened.schema_version, STATE_LEDGER_SCHEMA_VERSION);
   assert.deepEqual(opened.terminal, {});
   assert.deepEqual(opened.tasks, {});
+});
+
+function largeLedger(): StateLedgerDocument {
+  const tasks: Record<string, ReturnType<typeof createTaskRecord>> = {};
+  for (let index = 0; index < 400; index += 1) {
+    const sha = index.toString(16).padStart(40, "0");
+    const record = createTaskRecord(identity({ head_sha: sha, effective_merge_sha: sha }), nowIso);
+    tasks[record.task_id] = record;
+  }
+  return validateStateLedgerDocument({ ...baseDocument(), tasks });
+}
+
+test("sealed v4 ledgers compress large documents and skip small ones", () => {
+  const small = JSON.parse(sealStateLedger(key, namespace, shard, baseDocument()));
+  assert.equal(small.schema_version, "4");
+  assert.equal(small.payload, "raw");
+  assert.ok(Buffer.from(small.sealed, "base64").length <= JSON.stringify(baseDocument()).length + 40);
+
+  const document = largeLedger();
+  const envelopeText = sealStateLedger(key, namespace, shard, document);
+  const sealedEnvelope = JSON.parse(envelopeText);
+  assert.equal(sealedEnvelope.schema_version, "4");
+  assert.equal(sealedEnvelope.payload, "gzip");
+  const plainBytes = Buffer.byteLength(JSON.stringify(document), "utf8");
+  assert.ok(Buffer.from(sealedEnvelope.sealed, "base64").length < plainBytes / 10);
+  const opened = openStateLedger(key, namespace, shard, envelopeText);
+  assert.ok(stateLedgerDocumentsEquivalent(opened, document));
+});
+
+test("sealed v3 ledgers migrate in place while payload AAD and tampering fail closed", () => {
+  const document = largeLedger();
+  const v3Plain = Buffer.from(JSON.stringify({ ...document, schema_version: "3" }), "utf8");
+  const v3Sealed = sealBytes(key, "state-ledger", namespace, shard, v3Plain);
+  const v3Envelope = JSON.stringify({
+    schema_version: "3",
+    shard,
+    sealed: v3Sealed.toString("base64"),
+  });
+  assert.ok(stateLedgerDocumentsEquivalent(openStateLedger(key, namespace, shard, v3Envelope), document));
+
+  const v4Envelope = JSON.parse(sealStateLedger(key, namespace, shard, document));
+  assert.throws(
+    () =>
+      openStateLedger(
+        key,
+        namespace,
+        shard,
+        JSON.stringify({ ...v4Envelope, payload: "raw" })
+      ),
+    { message: "Sealed artifact does not belong to this key, repository and project." }
+  );
+  const raw = Buffer.from(v4Envelope.sealed, "base64");
+  const last = raw.length - 1;
+  raw[last] = (raw[last] ?? 0) ^ 1;
+  assert.throws(
+    () =>
+      openStateLedger(
+        key,
+        namespace,
+        shard,
+        JSON.stringify({ ...v4Envelope, sealed: raw.toString("base64") })
+      ),
+    { message: "Sealed artifact does not belong to this key, repository and project." }
+  );
+});
+
+test("compressed ledger envelopes reject corrupt or oversized decompression", () => {
+  const corrupt = sealBytes(
+    key,
+    "state-ledger-v4",
+    namespace,
+    shard,
+    Buffer.from("not-gzip", "utf8"),
+    undefined,
+    "gzip"
+  );
+  assert.throws(
+    () =>
+      openStateLedger(
+        key,
+        namespace,
+        shard,
+        JSON.stringify({ schema_version: "4", shard, payload: "gzip", sealed: corrupt.toString("base64") })
+      ),
+    { message: "State ledger compressed document is invalid or oversized." }
+  );
+  const oversized = gzipSync(Buffer.alloc(300 * 1024, "a"), { level: 9 });
+  const bomb = sealBytes(key, "state-ledger-v4", namespace, shard, oversized, undefined, "gzip");
+  assert.throws(
+    () =>
+      openStateLedger(
+        key,
+        namespace,
+        shard,
+        JSON.stringify({ schema_version: "4", shard, payload: "gzip", sealed: bomb.toString("base64") })
+      ),
+    { message: "State ledger compressed document is invalid or oversized." }
+  );
 });
