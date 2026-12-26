@@ -65,14 +65,13 @@ export function owned(svg: string | null) {
 export function rewrite(readme: string, show: boolean) {
   const eol = readme.includes("\r\n") ? "\r\n" : "\n";
   const block = [
-    heading,
-    "",
     begin,
     '<div align="center">',
     `<img src="${asset}" width="480" alt="仓库语言构成">`,
     "</div>",
     end,
   ].join(eol);
+  const legacyBlock = [heading, "", block].join(eol);
   let text = readme;
   if (text.includes(begin) || text.includes(end)) {
     if (
@@ -85,7 +84,9 @@ export function rewrite(readme: string, show: boolean) {
       text.indexOf(begin),
       text.indexOf(end) + end.length,
     );
-    if (text.includes(block))
+    if (text.includes(legacyBlock))
+      text = text.replace(legacyBlock + eol, "").replace(legacyBlock, "");
+    else if (text.includes(block))
       text = text.replace(block + eol, "").replace(block, "");
     else if (
       show &&

@@ -152,7 +152,11 @@ test("donut geometry, colors, escaping, adaptive height and tiny shares", () => 
 test("migrates only the known top region, preserves manual content and is idempotent", () => {
   const old = `<!-- BEGIN GENERATED readme-language-stats -->\n<img src="${asset}" width="80%" alt="语言构成：abc">\n<!-- END GENERATED readme-language-stats -->`;
   const text = rewrite(`logo\n\n${old}\n\nnav\n`, true);
-  assert.ok(text.startsWith("logo\n\nnav\n\n## 仓库语言构成"));
+  assert.ok(text.startsWith("logo\n\nnav\n\n<!-- BEGIN GENERATED readme-language-stats -->"));
+  assert.ok(!text.includes("## 仓库语言构成"));
+  const legacy = text.replace("<!-- BEGIN GENERATED readme-language-stats -->", "## 仓库语言构成\n\n<!-- BEGIN GENERATED readme-language-stats -->");
+  assert.equal(rewrite(legacy, true), text);
+  assert.equal(rewrite(legacy, false), "logo\n\nnav\n");
   assert.equal(rewrite(text, true), text);
   assert.equal(rewrite(text, false), "logo\n\nnav\n");
   assert.throws(() => rewrite(old + old, true));

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="1010" viewBox="0 0 680 1010" role="img" aria-labelledby="title desc">
+  <title id="title">Action Worker 中央工程治理架构</title>
+  <desc id="desc">项目仓库提供源码、清单和事件，中央规则校验身份、风险并编排隔离执行；控制域根据真实证据确定门禁，写回状态。AI 为可选辅助，公开修复任务入库为试点，README 治理独立于产品运行时。</desc>
+  <style>
+    svg { font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+    .bg { fill: #f7f8fa; }
+    .panel { fill: #ffffff; stroke: #9ba6b2; stroke-width: 1.3; }
+    .zone { fill: #eef1f5; stroke: #97a2af; stroke-width: 1.4; }
+    .head { fill: #374151; }
+    .headtext { fill: #ffffff; }
+    .main { fill: #202b38; }
+    .muted { fill: #465464; }
+    .edge { stroke: #627184; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .arrow { fill: #627184; }
+    .sep { stroke: #9ba6b2; stroke-width: 1.3; stroke-dasharray: 5 5; }
+    .strong { font-size: 22px; font-weight: 700; text-anchor: middle; }
+    .label { font-size: 18px; font-weight: 650; text-anchor: middle; }
+    .small { font-size: 15px; text-anchor: middle; }
+    .tiny { font-size: 14px; text-anchor: middle; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #141920; }
+      .panel { fill: #202831; stroke: #7b8798; }
+      .zone { fill: #1b222c; stroke: #7b8798; }
+      .head { fill: #455365; }
+      .main { fill: #f2f5f8; }
+      .muted { fill: #c3ceda; }
+      .edge, .sep { stroke: #a3b1c1; }
+      .arrow { fill: #a3b1c1; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" class="arrow"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="1" y="1" width="678" height="1008" rx="16"/>
+  <rect class="head" x="25" y="18" width="630" height="62" rx="10"/>
+  <text class="headtext strong" x="340" y="43">Fongap Labs · 组织级工程治理</text>
+  <text class="headtext small" x="340" y="65">中央规则 · 确定性门禁 · 结果治理</text>
+
+  <path class="edge" marker-end="url(#arrow)" d="M340 80 V93"/>
+  <rect class="panel" x="25" y="94" width="630" height="98" rx="10"/>
+  <text class="main label" x="340" y="119">项目仓库 · 源码及执行意图</text>
+  <text class="muted small" x="340" y="143">产品源码 · 执行清单 · 测试 / 构建 / 打包 / 发布脚本</text>
+  <text class="muted small" x="340" y="168">PR / Push / 任务 / 发布 · 薄事件桥接</text>
+
+  <path class="edge" marker-end="url(#arrow)" d="M340 192 V210"/>
+  <rect class="zone" x="25" y="211" width="630" height="272" rx="12"/>
+  <text class="main label" x="340" y="238">Action Worker 控制域</text>
+  <text class="muted small" x="340" y="261">持有受控授权 · 不执行不可信 PR 代码</text>
+
+  <rect class="panel" x="42" y="278" width="289" height="78" rx="8"/>
+  <text class="main label" x="186.5" y="304">中央权威规则</text>
+  <text class="muted small" x="186.5" y="329">Contracts · Policies · Rules</text>
+  <rect class="panel" x="349" y="278" width="289" height="78" rx="8"/>
+  <text class="main label" x="493.5" y="304">身份与权限校验</text>
+  <text class="muted small" x="493.5" y="329">仓库授权 · 源提交 · 执行需求</text>
+  <path class="edge" marker-end="url(#arrow)" d="M186.5 356 V371 H340 V384"/>
+  <path class="edge" d="M493.5 356 V371 H340"/>
+  <rect class="panel" x="42" y="386" width="596" height="78" rx="8"/>
+  <text class="main label" x="340" y="412">确定性引擎与编排</text>
+  <text class="muted small" x="340" y="435">aw-engine · 工作流 / 脚本 · 风险分级 · Runner 解析</text>
+  <text class="muted tiny" x="340" y="454">快速验证 / 完整验证 · 授权后的项目执行</text>
+
+  <path class="edge" marker-end="url(#arrow)" d="M340 483 V501"/>
+  <rect class="zone" x="25" y="502" width="630" height="170" rx="12"/>
+  <text class="main label" x="340" y="529">受控执行域 · 项目专属验证</text>
+  <text class="muted small" x="340" y="552">不可信源码不接收中央管理或生产凭据</text>
+  <rect class="panel" x="42" y="568" width="289" height="83" rx="8"/>
+  <text class="main label" x="186.5" y="595">公开仓库</text>
+  <text class="muted small" x="186.5" y="619">中央隔离 Runner</text>
+  <text class="muted tiny" x="186.5" y="639">测试 · 构建 · 安全校验</text>
+  <rect class="panel" x="349" y="568" width="289" height="83" rx="8"/>
+  <text class="main label" x="493.5" y="595">私有仓库源码 CI</text>
+  <text class="muted small" x="493.5" y="619">来源仓受控执行</text>
+  <text class="muted tiny" x="493.5" y="639">签名证据 · 授权范围</text>
+
+  <path class="edge" marker-end="url(#arrow)" d="M340 672 V690"/>
+  <rect class="panel" x="25" y="691" width="630" height="91" rx="10"/>
+  <text class="main label" x="340" y="715">证据汇总与确定性门禁</text>
+  <text class="muted small" x="340" y="741">CI Evidence · Security Gate · Provenance</text>
+  <text class="muted small" x="340" y="763">验证通过 → 合并 / 发布 / 部署；失败 → 阻断</text>
+  <path class="edge" d="M340 782 V791 H179"/>
+  <path class="edge" marker-end="url(#arrow)" d="M179 791 V800"/>
+  <path class="edge" marker-end="url(#arrow)" d="M340 791 H501 V800"/>
+  <rect class="panel" x="25" y="801" width="308" height="88" rx="10"/>
+  <text class="main label" x="179" y="827">状态与结果治理</text>
+  <text class="muted small" x="179" y="850">GitHub 状态 · 任务账本</text>
+  <text class="muted tiny" x="179" y="872">README 徽标 · 适用分支语言统计</text>
+  <rect class="panel" x="347" y="801" width="308" height="88" rx="10"/>
+  <text class="main label" x="501" y="827">受控 AI / 修复辅助</text>
+  <text class="muted small" x="501" y="850">AI 审查 · 依赖修复 · 故障发现</text>
+  <text class="muted tiny" x="501" y="872">公开修复入库试点 · 不决定放行</text>
+
+  <line class="sep" x1="25" y1="913" x2="655" y2="913"/>
+  <text class="main label" x="340" y="940">工程治理独立于产品运行时</text>
+  <text class="muted small" x="340" y="963">实线：已存在的治理关系；试点按文字明确标注</text>
+  <text class="muted tiny" x="340" y="985">不预设下游项目的产品架构或执行引擎</text>
+</svg>

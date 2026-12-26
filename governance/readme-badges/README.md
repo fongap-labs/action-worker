@@ -6,7 +6,7 @@
 
 `readme-languages.yml` 仅由 Action Worker 的 intake 调度器在每周日北京时间 04:00（周六 20:00 UTC）定期扫描，并支持在受信任默认分支手动触发（指定仓库，或留空扫描全组织）；它不响应普通代码变更、push、PR 合并、下游中央事件或语言统计 PR 自身合并。组织发现只决定扫描范围；版本化仓库策略仍是唯一 GitHub App 授权来源。仅当统计结果变化时更新 README，无变化不创建分支、提交或 PR；已有同仓库、同目标分支、同目的的 PR 沿用现有机制，不重复创建。动态 CI 徽标仍由 intake 按原事件与每小时兜底刷新，不受此触发收口影响。
 
-`languages.ts` 从每个分支的 Git blob 按字节独立分类，应用 Git 解析的 `.gitattributes` 和 LinguistJS 3.0.5 的 Linguist 元数据。结果采用 `products-v3` 分类规则与统计器版本缓存。单产品仓库保留 GitHub 原生语言条，已有中央生成区在可信完整分类后通过 PR 清理；多产品仓库在各产品分支的 README 末尾通过 `aw-readme/*` PR 更新静态 SVG。失败或 UNKNOWN 分类不会清理内容。
+`languages.ts` 从每个分支的 Git blob 按字节独立分类，应用 Git 解析的 `.gitattributes` 和 LinguistJS 3.0.5 的 Linguist 元数据。结果采用 `products-v3` 分类规则与统计器版本缓存。单产品仓库保留 GitHub 原生语言条，已有中央生成区在可信完整分类后通过 PR 清理；多产品仓库在各产品分支的 README 末尾通过 `aw-readme/*` PR 更新静态 SVG；生成区无独立章节标题。失败或 UNKNOWN 分类不会清理内容。
 
 分类遵循 `DEFAULT > STATE > TASK > ARCHIVED > MIRROR > PRODUCT > UNKNOWN`。`engine/**` 上游只读镜像分支记为 MIRROR，不参与产品语言构成。孤立历史加独立项目清单和源码足以成为 PRODUCT；共享历史线路还要求新增产品清单、发行入口、产品源码及多个已合并的跨线路 PR。每个分支保留分类依据，UNKNOWN 停止可能有破坏性的清理。
 
@@ -89,7 +89,7 @@ https://img.shields.io/endpoint?url=<aw-state 上的状态 JSON>
 | `registry.json` | 状态数据位置、冻结分支模式、按仓库/分支的徽标数据 |
 | `generate.mjs` | 零依赖生成器：按配置输出 README 徽标行、状态文档与仓库范围 |
 | `refresh-state.mjs` | 零依赖状态刷新器：读取真实 CI 状态，只把变化的 JSON 提交到 `aw-state` |
-| `../../templates/readme/README.template.md` | 仓库 README 模板，徽标行只允许中央生成结果 |
+| [README 编写规范与四类模板](../readme/README.md) | README 正文结构和模板的唯一权威；徽标行只允许本目录生成结果 |
 | `../../tests/kit/readme-badges.test.mjs` | 一致性测试（色板、跨仓同色、相邻异色、平台词表、状态映射、路径唯一、对比度） |
 | `../../tests/kit/readme-badges-state.test.mjs` | 状态刷新测试（语义映射、保留上一有效状态、增量提交计划） |
 
