@@ -13,7 +13,7 @@ type WorkflowStep = {
 };
 
 type WorkflowJob = {
-  needs?: string;
+  needs?: string | string[];
   if?: string;
   outputs?: Record<string, string>;
   "continue-on-error"?: boolean;
@@ -45,7 +45,7 @@ test("main-write gate completion never depends on automatic merge execution", ()
     "the signed approval job cannot execute the merge side effect"
   );
 
-  assert.equal(merge.needs, "govern");
+  assert.deepEqual(merge.needs, ["route-legacy", "govern"]);
   assert.equal(merge["continue-on-error"], true);
   assert.match(merge.if ?? "", /needs\.govern\.result == 'success'/);
   assert.match(merge.if ?? "", /needs\.govern\.outputs\.approved == 'true'/);
@@ -58,11 +58,11 @@ test("main-write gate completion never depends on automatic merge execution", ()
   assert.match(mergeRun.run ?? "", /scripts\/auto-merge-pr\.ts/);
   assert.match(mergeRun.env?.RUN_URL ?? "", /github\.run_id/);
   assert.match(mergeRun.env?.AW_STATUS_KEYRING ?? "", /AW_STATUS_KEYRING/);
-  assert.match(mergeRun.env?.HEAD_SHA ?? "", /steps\.facts\.outputs\.head_sha/);
+  assert.equal(mergeRun.env?.HEAD_SHA, "${{ steps.payload.outputs.head_sha }}");
   const facts = merge.steps.find((step) => step.name === "Fetch exact pull request identity");
   assert.equal(facts?.env?.ALLOW_MERGED_PR, "true");
 
-  assert.equal(recovery.needs, "govern");
+  assert.deepEqual(recovery.needs, ["route-legacy", "govern"]);
   assert.equal(
     recovery.if,
     "${{ always() && (needs.govern.result == 'failure' || needs.govern.result == 'cancelled') }}"
