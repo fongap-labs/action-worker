@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { parse } from "yaml";
 import { dispatcherRunsOn } from "../scripts/resolve-dispatcher-runs-on.ts";
 import { parseRunnerPolicy } from "../scripts/runner-policy.ts";
@@ -100,4 +101,39 @@ test("the dispatcher runner comes from central policy and never leaves the contr
 
   assert.throws(() => dispatcherRunsOn(hosted, "linux-standard"), /control-domain/);
   assert.throws(() => dispatcherRunsOn(hosted, "production-deploy"), /control-domain/);
+});
+
+test("PR bridge emits the complete immutable governance identity", async () => {
+  const workflow = parse(await readFile(templateFile, "utf8")) as {
+    jobs: Record<string, { steps: Array<{ name: string; env: Record<string, string>; run: string }> }>;
+  };
+  const step = workflow.jobs["pull-request"]?.steps.find(
+    (candidate) => candidate.name === "Dispatch central governance"
+  );
+  assert.ok(step);
+  assert.equal(step.env.HEAD_SHA, "${{ github.event.pull_request.head.sha }}");
+  assert.equal(step.env.TARGET_BRANCH, "${{ github.event.pull_request.base.ref }}");
+  const script = step.run.slice(step.run.lastIndexOf('payload="$(\n'), step.run.lastIndexOf('dispatch_with_diagnostics "$payload"'));
+  assert.ok(script.length > 0);
+  const available = spawnSync("jq", ["--version"]);
+  if (available.status !== 0) {
+    // The static contract is checked on all platforms; the runner executes jq.
+    assert.match(script, /head_sha: \$head_sha/);
+    assert.match(script, /target_branch: \$target_branch/);
+    return;
+  }
+  for (const branch of ["main", "next"]) {
+    const head = "5".repeat(40);
+    const result = spawnSync("bash", ["-c", 'set -Eeuo pipefail\n' + script + 'printf "%s" "$payload"'], {
+      encoding: "utf8",
+      env: { ...process.env, REPOSITORY: "fongap-labs/delta", PR_NUMBER: "535",
+        REQUEST_ID: "pr-535-test", HEAD_SHA: head, TARGET_BRANCH: branch },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      event_type: "run-pr-governance",
+      client_payload: { schema_version: "1", request_id: "pr-535-test",
+        repository: "fongap-labs/delta", pr_number: 535, head_sha: head, target_branch: branch },
+    });
+  }
 });

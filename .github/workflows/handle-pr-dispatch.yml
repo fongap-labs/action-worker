@@ -198,6 +198,7 @@ jobs:
             'if (has("target_branch") | not) and $branch != "" then .target_branch = $branch else . end
              | if (has("head_sha") | not) and $head != "" then .head_sha = $head else . end' <<< "$PAYLOAD")"
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$payload" --pr-governance
+          printf 'head_sha=%s\n' "$(jq -er .head_sha <<< "$payload")" >> "$GITHUB_OUTPUT"
 
       - name: Resolve PR API scope
         id: api_scope
@@ -256,8 +257,7 @@ jobs:
           INITIAL_TITLE: ${{ steps.facts.outputs.title }}
           INITIAL_BODY_PATH: ${{ steps.facts.outputs.body_path }}
           AW_CI_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
-          # The bridge payload may omit the head; the routing job read it from the pull request.
-          AW_EXPECTED_PR_HEAD: ${{ github.event.client_payload.head_sha || needs.route-legacy.outputs.head_sha }}
+          AW_EXPECTED_PR_HEAD: ${{ steps.payload.outputs.head_sha }}
         run: node scripts/resolve-pr-facts.ts resolve
 
       # Best effort: a failure here never blocks governance, it only leaves an older
@@ -774,7 +774,7 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Automatic squash merge (operational)
-    needs: govern
+    needs: [route-legacy, govern]
     if: ${{ !cancelled() && needs.govern.result == 'success' && needs.govern.outputs.approved == 'true' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
@@ -824,8 +824,19 @@ jobs:
         id: payload
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          ROUTED_TARGET_BRANCH: ${{ needs.route-legacy.outputs.target_branch }}
+          ROUTED_HEAD_SHA: ${{ needs.route-legacy.outputs.head_sha }}
         run: |
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$PAYLOAD" --pr-governance
+          # The bridge payload may omit the branch and head it is about. The routing job
+          # reads them live from the pull request, so admit exactly that snapshot. When
+          # routing was skipped the payload already carries them and is validated as is.
+          payload="$(jq -c \
+            --arg branch "$ROUTED_TARGET_BRANCH" \
+            --arg head "$ROUTED_HEAD_SHA" \
+            'if (has("target_branch") | not) and $branch != "" then .target_branch = $branch else . end
+             | if (has("head_sha") | not) and $head != "" then .head_sha = $head else . end' <<< "$PAYLOAD")"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-payload "$payload" --pr-governance
+          printf 'head_sha=%s\n' "$(jq -er .head_sha <<< "$payload")" >> "$GITHUB_OUTPUT"
 
       - name: Resolve PR API scope
         id: api_scope
@@ -904,7 +915,7 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.facts.outputs.head_sha }}
+          HEAD_SHA: ${{ steps.payload.outputs.head_sha }}
           BASE_SHA: ${{ steps.facts.outputs.base_sha }}
           AW_PR_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -922,7 +933,7 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Resolve unfinished PR Governance
-    needs: govern
+    needs: [route-legacy, govern]
     if: ${{ always() && (needs.govern.result == 'failure' || needs.govern.result == 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1005,7 +1016,7 @@ jobs:
           PR_NUMBER: ${{ github.event.client_payload.pr_number }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AW_PR_TARGET_BRANCH: ${{ needs.govern.outputs.target_branch || github.event.client_payload.target_branch }}
-          AW_EXPECTED_PR_HEAD: ${{ github.event.client_payload.head_sha }}
+          AW_EXPECTED_PR_HEAD: ${{ github.event.client_payload.head_sha || needs.route-legacy.outputs.head_sha }}
           REQUESTED_BRANCH: ${{ needs.govern.outputs.target_branch || github.event.client_payload.target_branch }}
         run: |
           [[ -n "$AW_PR_TARGET_BRANCH" && "$AW_PR_TARGET_BRANCH" == "$REQUESTED_BRANCH" ]] || exit 0
