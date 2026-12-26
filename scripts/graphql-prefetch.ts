@@ -40,6 +40,7 @@ export type RepositorySnapshot = {
   repository: string;
   nameWithOwner: string;
   isPrivate: boolean;
+  isArchived: boolean;
   defaultBranch: string;
   headSha: string;
   statuses: JsonRecord[];
@@ -69,6 +70,7 @@ type GraphqlIssue = {
 type GraphqlRepository = {
   nameWithOwner?: string;
   isPrivate?: boolean;
+  isArchived?: boolean;
   defaultBranchRef?: {
     name?: string;
     target?: {
@@ -116,6 +118,7 @@ function snapshotsQuery(names: readonly string[]): string {
     r${index}: repository(owner: $o, name: $n${index}) {
       nameWithOwner
       isPrivate
+      isArchived
       defaultBranchRef {
         name
         target {
@@ -230,6 +233,7 @@ export async function prefetchRepositorySnapshots(
         repository,
         nameWithOwner,
         isPrivate: value.isPrivate,
+        isArchived: value.isArchived === true,
         defaultBranch,
         headSha,
         statuses,
@@ -239,6 +243,7 @@ export async function prefetchRepositorySnapshots(
         name: repository.split("/")[1],
         full_name: repository,
         private: value.isPrivate,
+        archived: value.isArchived === true,
         default_branch: defaultBranch,
       });
       overrides.set(`repos/${repository}/commits?per_page=1`, [
