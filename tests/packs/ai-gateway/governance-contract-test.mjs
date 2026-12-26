@@ -5,6 +5,7 @@ import { __resetAllStateForTests, getNodeState } from '#target/src/reliability/n
 import { __resetTier1StateForTests } from '#target/src/reliability/tier1-state.ts';
 import { __resetTier1AffinityForTests } from '#target/src/scheduler/tier1-affinity.ts';
 import assert from 'node:assert/strict';
+import { defaultTier2Cap } from './contract-version.mjs';
 
 // ==========================================================================
 // architecture-contract-test.mjs
@@ -454,6 +455,7 @@ try {
       2: [runtimeNode('t2-a', 'tier-2')],
     };
     const req = { model: 'Code-Max', protocol: 'openai', surface: 'chat_completions' };
+    const defaultTier2 = defaultTier2Cap ? { tier2DefaultAttempts: 1 } : {};
 
     const caps = computeTierCaps(
       tiers,
@@ -462,6 +464,7 @@ try {
       {
         maxAttempts: 6,
         tierAttempts: null,
+        ...defaultTier2,
         hedge: null,
         firstEventTimeoutMs: null,
         maxInFlight: null,
@@ -477,6 +480,7 @@ try {
       {
         maxAttempts: 6,
         tierAttempts: { tier2: 3 },
+        ...defaultTier2,
         hedge: null,
         firstEventTimeoutMs: null,
         maxInFlight: null,
@@ -492,6 +496,7 @@ try {
       {
         maxAttempts: 6,
         tierAttempts: { tier2: 0 },
+        ...defaultTier2,
         hedge: null,
         firstEventTimeoutMs: null,
         maxInFlight: null,

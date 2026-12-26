@@ -18,6 +18,7 @@ import { __resetTier1AffinityForTests, readTier1Affinity, shouldEvaluateAffinity
 import { pickTier1Candidate } from '#target/src/scheduler/tier1-scheduler.ts';
 import { calculateTier1Score } from '#target/src/scheduler/tier1-scoring.ts';
 import assert from 'node:assert/strict';
+import { defaultTier2Cap } from './contract-version.mjs';
 
 try {
 
@@ -828,13 +829,14 @@ try {
   }
   const REQ = { model: 'm1', protocol: 'openai', surface: 'chat_completions' };
   const KNOWN = new Set(['m1']);
+  const defaultTier2 = defaultTier2Cap ? { tier2DefaultAttempts: 1 } : {};
 
   await test('strict tier precedence gives each dispatchable tier a baseline then surplus to Tier 1', () => {
     const tiers = {
       1: [node('t1-a', 'tier-1'), node('t1-b', 'tier-1')],
       2: [node('t2-a', 'tier-2')],
     };
-    const policy = { maxAttempts: 6, tierAttempts: null, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
+    const policy = { maxAttempts: 6, tierAttempts: null, ...defaultTier2, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
     assert.deepEqual(computeTierCaps(tiers, REQ, new Set(), policy, KNOWN), { 1: 5, 2: 1 });
   });
 
@@ -843,9 +845,15 @@ try {
       1: [node('e1', 'tier-1')],
       2: [node('e2', 'tier-2')],
     };
-    const policy = { maxAttempts: 6, tierAttempts: { tier1: 2 }, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
-    const caps = computeTierCaps(tiers, REQ, new Set(), policy, KNOWN);
-    assert.deepEqual(caps, { 1: 2, 2: 4 });
+    const policy = { maxAttempts: 6, tierAttempts: { tier1: 2 }, ...defaultTier2, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
+    assert.deepEqual(computeTierCaps(tiers, REQ, new Set(), policy, KNOWN), { 1: 2, 2: defaultTier2Cap ? 1 : 4 });
+    if (defaultTier2Cap) {
+      assert.deepEqual(
+        computeTierCaps(tiers, REQ, new Set(), { ...policy, tierAttempts: { tier1: 2, tier2: 4 } }, KNOWN),
+        { 1: 2, 2: 4 },
+        'an explicit Tier 2 cap may still use the remaining request budget',
+      );
+    }
   });
 
   await test('explicit zero disables a tier without redistributing against precedence', () => {
@@ -853,7 +861,7 @@ try {
       1: [node('z1', 'tier-1')],
       2: [node('z2', 'tier-2')],
     };
-    const policy = { maxAttempts: 4, tierAttempts: { tier2: 0 }, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
+    const policy = { maxAttempts: 4, tierAttempts: { tier2: 0 }, ...defaultTier2, hedge: null, firstEventTimeoutMs: null, maxInFlight: null };
     assert.deepEqual(computeTierCaps(tiers, REQ, new Set(), policy, KNOWN), { 1: 4, 2: 0 });
   });
 
@@ -868,6 +876,9 @@ try {
       const policy = policies[policyName];
       assert.equal(policy.maxAttempts, 8, `${policyName} must not underuse available Tier 1 capacity`);
       assert.equal(policy.tierAttempts, null, 'No artificial per-tier cap on the free pool');
+      if (defaultTier2Cap) {
+        assert.equal(policy.tier2DefaultAttempts, 1, `${policyName} defaults to one paid Tier 2 fallback`);
+      }
       assert.deepEqual(policy.hedge, { enabled: false }, 'No duplicate free-tier requests');
       assert.deepEqual(computeTierCaps(tiers, REQ, new Set(), policy, KNOWN), { 1: 7, 2: 1 });
     }

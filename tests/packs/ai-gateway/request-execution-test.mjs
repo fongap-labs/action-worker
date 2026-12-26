@@ -19,6 +19,7 @@ import { pickTier1Candidate } from '#target/src/scheduler/tier1-scheduler.ts';
 import { collectOpenAIStreamObject } from '#target/src/stream/assemble.ts';
 import { UPSTREAM_PROCESSING_ERROR, upstreamProcessingError, upstreamProcessingErrorCode } from '#target/src/types/upstream-processing.ts';
 import assert from 'node:assert/strict';
+import { defaultTier2Cap } from './contract-version.mjs';
 
 try {
 
@@ -675,10 +676,17 @@ try {
     'tier2-stall.example.com': () => hangingErrorBody(503),
     'tier2-good.example.com': () => jsonResponse(completedResponsesObject('solo-upstream', 'fallback node succeeded')),
   });
+  // Default policies cap Tier 2 at one paid attempt; explicitly widen it when supported to exercise stalled-body rotation.
+  const errorBodyPolicy = {
+    max_attempts: 2,
+    ...(defaultTier2Cap ? { tier_attempts: { tier2: 2 } } : {}),
+    failover_budget_ms: 1000,
+    hedge: { enabled: false },
+  };
   const errorBodyEnv = envFor([badTier2, goodTier2], {
     AIG_FAILOVER_BUDGET_MS: '1000',
     AIG_MODELS_CONFIG: JSON.stringify({ Solo: { policy: 'default' } }),
-    AIG_POLICIES_CONFIG: JSON.stringify({ default: { max_attempts: 2, failover_budget_ms: 1000, hedge: { enabled: false } } }),
+    AIG_POLICIES_CONFIG: JSON.stringify({ default: errorBodyPolicy }),
   });
   const errorStarted = Date.now();
   const errorResponse = await withDeadline(worker.fetch(responsesRequest('Solo', false), errorBodyEnv, {}), 1800, 'non-ok diagnostic body failover');
@@ -690,6 +698,31 @@ try {
     ['tier2-stall.example.com', 'tier2-good.example.com'],
   );
   assert.equal(centerExecuteCount, calls.length, 'each fallback attempt must be center-owned');
+
+  if (defaultTier2Cap) {
+    reset();
+    const defaultBadTier2 = configNode('tier2-default-stall', 2, { SoloDefault: 'solo-default-upstream' }, 1);
+    const defaultGoodTier2 = configNode('tier2-default-good', 2, { SoloDefault: 'solo-default-upstream' }, 2);
+    installFetch({
+      'tier2-default-stall.example.com': () => hangingErrorBody(503),
+      'tier2-default-good.example.com': () => jsonResponse(completedResponsesObject('solo-default-upstream', 'must not be reached')),
+    });
+    const defaultCapEnv = envFor([defaultBadTier2, defaultGoodTier2], {
+      AIG_FAILOVER_BUDGET_MS: '1000',
+      AIG_MODELS_CONFIG: JSON.stringify({ SoloDefault: { policy: 'default' } }),
+      AIG_POLICIES_CONFIG: JSON.stringify({ default: { max_attempts: 4, failover_budget_ms: 1000, hedge: { enabled: false } } }),
+    });
+    const defaultCapStarted = Date.now();
+    const defaultCapResponse = await withDeadline(
+      worker.fetch(responsesRequest('SoloDefault', false), defaultCapEnv, {}),
+      1800,
+      'default Tier 2 cap request',
+    );
+    assert.notEqual(defaultCapResponse.status, 200, 'default policy must not rotate to a second paid Tier 2 node');
+    await defaultCapResponse.text().catch(() => {});
+    assert.ok(Date.now() - defaultCapStarted < 1800);
+    assert.deepEqual(calls.map((c) => c.host), ['tier2-default-stall.example.com']);
+  }
 
   reset();
   const synthNode = configNode('synth-json', 1, { SoloStream: 'solo-stream-upstream' });

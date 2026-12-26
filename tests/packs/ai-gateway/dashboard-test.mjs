@@ -15,6 +15,11 @@ import assert from 'node:assert/strict';
 import fs, { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { squareBrandLogo } from './contract-version.mjs';
+
+// The compact dashboard layout is identified by structure, not by a single brand hex:
+// the approved palette can change while the grid, favicon canvas and compact table stay.
+const compactDashboard = THEME_CSS.includes('.activity-summary');
 
 try {
   // @ts-check
@@ -504,7 +509,7 @@ try {
     assert.ok(sep1, 'cell for 2026-09-01 exists');
     assert.match(sep1, /data-week="51"/, 'data-week comes from the HeatmapDay');
     assert.match(sep1, /data-weekday="1"/, 'data-weekday comes from the HeatmapDay');
-    assert.match(sep1, THEME_CSS.includes('.activity-summary') ? /style="grid-column:53;grid-row:3"/ : /style="grid-column:52;grid-row:2"/, 'explicit placement — position never depends on DOM order');
+    assert.match(sep1, compactDashboard ? /style="grid-column:53;grid-row:3"/ : /style="grid-column:52;grid-row:2"/, 'explicit placement — position never depends on DOM order');
     for (const c of cells) {
       assert.match(c, /style="grid-column:\d+;grid-row:\d+"/, 'every cell positions itself explicitly');
       assert.match(c, /data-week="\d+" data-weekday="\d+"/, 'every cell carries its position facts');
@@ -703,7 +708,7 @@ try {
       const col = Number(html.match(/grid-column:(\d+)/)?.[1]);
       const row = Number(html.match(/grid-row:(\d+)/)?.[1]);
       const b = byDate.get(date);
-      if (!b || b.weekIndex !== week || b.weekdayIndex !== weekday || col !== week + (THEME_CSS.includes('.activity-summary') ? 2 : 1) || row !== weekday + (THEME_CSS.includes('.activity-summary') ? 2 : 1)) {
+      if (!b || b.weekIndex !== week || b.weekdayIndex !== weekday || col !== week + (compactDashboard ? 2 : 1) || row !== weekday + (compactDashboard ? 2 : 1)) {
         cellsOk = false;
         break;
       }
@@ -731,15 +736,15 @@ try {
     const monthsRule = css.match(/\.months\{[^}]*\}/)?.[0] || '';
     const heatmapRule = css.match(/\.heatmap\{[^}]*\}/)?.[0] || '';
     const cellRule = css.match(/\.cell\{[^}]*\}/)?.[0] || '';
-    const cobalt = css.includes("BRAND_COLOR = '#2458CC'");
+    const fluidGrid = compactDashboard;
     const sharedGrid = css.includes('.activity-summary');
     const sharedRule = sharedGrid ? monthsRule : css.match(/\.months,\.heatmap\{[^}]*\}/)?.[0] || '';
     const fillWidth = sharedRule.includes('repeat(var(--week-count,52),minmax(0,1fr))');
     const weekTrack = fillWidth ? 'repeat(var(--week-count,52),minmax(0,1fr))' : 'repeat(var(--week-count,52),minmax(0,10px))';
-    const monthsGrid = cobalt ? sharedRule.includes('display:grid') && sharedRule.includes(weekTrack) : monthsRule.includes('display:grid') && monthsRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
-    const notFlex = !(cobalt ? sharedRule : monthsRule).includes('display:flex') && !(cobalt ? sharedRule : monthsRule).includes('space-between');
-    const heatmapSameTracks = sharedGrid ? (css.match(/\.heatmap-wrap\{[^}]*\}/)?.[0] || '').includes(weekTrack) && css.includes('.heatmap,.weekdays{display:contents}') : cobalt ? monthsGrid : heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
-    const cellsStretch = cobalt ? css.includes('.cell,.heat-swatch{display:block;width:100%;aspect-ratio:1') : heatmapRule.includes('1fr') && !cellRule.includes('width:10px');
+    const monthsGrid = fluidGrid ? sharedRule.includes('display:grid') && sharedRule.includes(weekTrack) : monthsRule.includes('display:grid') && monthsRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
+    const notFlex = !(fluidGrid ? sharedRule : monthsRule).includes('display:flex') && !(fluidGrid ? sharedRule : monthsRule).includes('space-between');
+    const heatmapSameTracks = sharedGrid ? (css.match(/\.heatmap-wrap\{[^}]*\}/)?.[0] || '').includes(weekTrack) && css.includes('.heatmap,.weekdays{display:contents}') : fluidGrid ? monthsGrid : heatmapRule.includes('grid-template-columns:repeat(var(--week-count,52),1fr)');
+    const cellsStretch = fluidGrid ? css.includes('.cell,.heat-swatch{display:block;width:100%;aspect-ratio:1') : heatmapRule.includes('1fr') && !cellRule.includes('width:10px');
     const usageView = readFileSync(join(root, 'src/dashboard/usage-view.ts'), 'utf8');
     const weekCountWired = /class="heatmap" style="\$\{weekTracks\}"/.test(usageView) && /class="months" style="\$\{weekTracks\}"/.test(usageView);
     const titleUpdated = usageView.includes('Token 活动 · 近 52 周');
@@ -804,8 +809,8 @@ try {
     assert.ok(!html.includes('Code 模型'), 'mixed-language Code 模型 label is removed');
     // The compact renderer and the previously deployed renderer are independently
     // versioned while the central pack is deployed ahead of the product PR.
-    if (THEME_CSS.includes('--brand:#2458CC;')) {
-      assert.match(html, THEME_CSS.includes('.activity-summary') ? /<div class="panel-head inline-heading"><h3 class="panel-title">服务状态<\/h3><p class="panel-note">首字延迟 TTFT（近 24 小时）<\/p>/ : /仅展示首字延迟 TTFT/);
+    if (compactDashboard) {
+      assert.match(html, /<div class="panel-head inline-heading"><h3 class="panel-title">服务状态<\/h3><p class="panel-note">首字延迟 TTFT（近 24 小时）<\/p>/);
       assert.equal((html.match(/class="model-row"/g) || []).length, 4);
       assert.match(html, /<th scope="col">P50 \(TTFT\)<\/th><th scope="col">P95 \(TTFT\)<\/th><th scope="col">样本数<\/th>/);
       assert.doesNotMatch(html, /P99/);
@@ -821,7 +826,7 @@ try {
       assert.ok(html.includes('服务状态 · TTFT (24h)'), 'TTFT scope is shown once in the status-panel note');
       assert.match(html, /<span>P95 \/ P99<\/span>/);
     }
-    assert.ok(html.includes('<span>Samples</span>') || (THEME_CSS.includes('--brand:#2458CC;') && html.includes('<th scope="col">样本数</th>')), 'sample column header is shortened to Samples');
+    assert.ok(html.includes('<span>Samples</span>') || (compactDashboard && html.includes('<th scope="col">样本数</th>')), 'sample column header is shortened to Samples');
     assert.ok(!html.includes('Samples (24h)'), '24h is not repeated in the Samples column header');
   }
 
@@ -933,7 +938,7 @@ try {
       modelUsage: { available: true, rows: [{ model: 'code-pro', total: 1, requests: 1 }] },
     };
     const html = await usageSection({ AIG_DASHBOARD_MODELS: 'Code-Pro' }, now, stats, new Map([['code-pro', 'Code-Pro']]));
-    if (THEME_CSS.includes('--brand:#2458CC;')) {
+    if (compactDashboard) {
       assert.match(html, /<h3 class="panel-title">模型使用 · 近 7 天<\/h3>/);
       assert.match(html, /Top 3/);
       assert.match(THEME_CSS, /--content:72rem/);
@@ -1087,17 +1092,40 @@ try {
 
   {
     const source = fs.readFileSync(join(root, 'src', 'dashboard', 'pages.ts'), 'utf8');
-    assert.ok(source.includes("viewBox='0 0 48 48'"), 'favicon uses a compact square canvas for the AI Gateway mark');
     assert.ok(!source.includes('<text'), 'favicon must not depend on a font glyph');
     const page = await dashboardResponse(new Request('https://gateway.example.com/'), { AIG_LOG_LEVEL: 'none' });
     const html = await page.text();
-    const compact = THEME_CSS.includes('.model-table{');
-    const expectedStroke = THEME_CSS.includes('--brand:#2458CC;') ? '%232458CC' : compact ? '%2319283E' : '%230f5d53';
-    assert.ok(
-      html.includes(`stroke='${expectedStroke}'`) && source.includes("d='M7 37L24 5L41 37Q33 40 24 31Q15 40 7 37Z'"),
-      'the emitted favicon uses the approved palette and preserves the original triangle-convergence mark',
-    );
-    assert.match(THEME_CSS, compact ? /\.brand-logo\{[^}]*color:var\(--brand\)/ : /\.brand-logo\{[^}]*color:#0f5d53/, 'header mark and favicon use the same approved color');
+    if (squareBrandLogo) {
+      const theme = fs.readFileSync(join(root, 'src', 'dashboard', 'theme.ts'), 'utf8');
+      const brandColor = THEME_CSS.match(/--brand:(#[0-9A-Fa-f]{6});/)?.[1];
+      assert.ok(brandColor, 'dashboard declares an approved brand color');
+      assert.ok(!theme.includes('<text'), 'logo must not depend on a font glyph');
+      const favicon = html.match(/href="(data:image\/svg\+xml[^"]*)"/)?.[1];
+      assert.ok(favicon, 'the public dashboard emits an inline SVG favicon');
+      const payload = favicon.slice(favicon.indexOf(',') + 1);
+      const svg = favicon.includes(';base64,')
+        ? Buffer.from(payload, 'base64').toString('utf8')
+        : decodeURIComponent(payload);
+      assert.match(svg, /viewBox="0 0 48 48"/, 'favicon uses a compact square canvas for the AI Gateway mark');
+      assert.match(svg, new RegExp(`<rect width="48" height="48" rx="12" fill="${brandColor}"\\/>`), 'favicon uses the approved square background');
+      assert.match(svg, /d="M7 37L24 5L41 37Q33 40 24 31Q15 40 7 37Z"/, 'the original triangle-convergence mark is preserved');
+      assert.match(svg, /stroke="#fff"/, 'the mark contrasts with the approved palette');
+      assert.match(
+        html,
+        new RegExp(`<a class="brand"[^>]*>[\\s\\S]*?<svg[^>]*viewBox="0 0 48 48"[^>]*><rect width="48" height="48" rx="12" fill="${brandColor}"\\/>`),
+        'header and favicon use the same square-canvas logo',
+      );
+      assert.match(THEME_CSS, /\.brand-logo\{[^}]*width:36px;height:36px;flex-shrink:0/, 'header mark keeps its compact square sizing');
+    } else {
+      assert.ok(source.includes("viewBox='0 0 48 48'"), 'favicon uses a compact square canvas for the AI Gateway mark');
+      const compact = THEME_CSS.includes('.model-table{');
+      const expectedStroke = compactDashboard ? '%232458CC' : compact ? '%2319283E' : '%230f5d53';
+      assert.ok(
+        html.includes(`stroke='${expectedStroke}'`) && source.includes("d='M7 37L24 5L41 37Q33 40 24 31Q15 40 7 37Z'"),
+        'the emitted favicon uses the approved palette and preserves the original triangle-convergence mark',
+      );
+      assert.match(THEME_CSS, compact ? /\.brand-logo\{[^}]*color:var\(--brand\)/ : /\.brand-logo\{[^}]*color:#0f5d53/, 'header mark and favicon use the same approved color');
+    }
     assert.ok(!source.includes('M17.5 20H30.5'), 'logo does not rely on an A crossbar');
     assert.ok(!source.includes("preserveAspectRatio='none'"), 'favicon must not stretch the logo');
     assert.ok(source.includes('One endpoint. Built for upstream change.'), 'brand slogan stays in the compact header instead of a hero block');
@@ -1110,7 +1138,7 @@ try {
     for (const group of ['AIR', 'PRO', 'MAX', 'ULTRA', 'AGENT']) {
       assert.ok(!html.includes(group), `quick start must not render access-key group ${group}`);
     }
-    if (THEME_CSS.includes('--brand:#2458CC;')) {
+    if (compactDashboard) {
       assert.ok(html.includes('https://runtime.example/v1/chat/completions'));
       assert.ok(html.includes('https://runtime.example/v1/messages'));
       assert.ok(html.includes('https://runtime.example/health/ready'));
