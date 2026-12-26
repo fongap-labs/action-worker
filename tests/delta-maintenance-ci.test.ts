@@ -3,6 +3,8 @@ import test from "node:test";
 import {
 	isAllowedDeltaMaintenanceChange,
 	isDeltaMaintenanceRoot,
+	matchesMaintenanceRoot,
+	matchesDshProposal,
 	verifyDeltaBaseline,
 } from "../scripts/delta-maintenance-ci.ts";
 
@@ -89,4 +91,31 @@ test("Delta maintenance baseline must retain the versioned JSON schema", () => {
 			),
 		/schema is invalid/,
 	);
+});
+
+test("maintenance root requires a single pinned history and matching tree", () => {
+	const root = "2f269afdd6ba920e8d19afb877c99229c8f3b105";
+	const tree = "cf5b5eba671c7758a11afcbb323274c608da3224";
+	assert.equal(matchesMaintenanceRoot(root, tree), true);
+	assert.equal(matchesMaintenanceRoot(root, "0".repeat(40)), false);
+	assert.equal(matchesMaintenanceRoot("0".repeat(40), tree), false);
+	assert.equal(matchesMaintenanceRoot(root + "\n" + root, tree), false);
+});
+
+test("only the pinned regular DSH lock transition is eligible for static review", () => {
+	const before =
+		"100644 blob 8a9800371a59aab07cb5923ef78744c71f0e9d89\tengine/lock.json";
+	const after =
+		"100644 blob f680d6fc3dd7ae55f376e8baf39783a2efb6c6d0\tengine/lock.json";
+	assert.equal(matchesDshProposal(before, after), true);
+	assert.equal(matchesDshProposal(after, before), false);
+	assert.equal(
+		matchesDshProposal(before, after.replace("100644", "120000")),
+		false,
+	);
+	assert.equal(
+		matchesDshProposal(before, after.replace("f680", "f681")),
+		false,
+	);
+	assert.equal(isAllowedDeltaMaintenanceChange("engine/lock.json", "M"), false);
 });

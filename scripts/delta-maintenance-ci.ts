@@ -10,6 +10,32 @@ import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 const repository = "fongap-labs/delta";
 const shaPattern = /^[0-9a-f]{40}$/;
+// The reset snapshot contains maintenance records. It must never qualify
+// for the separate empty-repository bootstrap exception.
+const maintenanceRoots = new Map([
+	[deltaCleanRootSha, deltaCleanRootTreeSha],
+	[
+		"2f269afdd6ba920e8d19afb877c99229c8f3b105",
+		"cf5b5eba671c7758a11afcbb323274c608da3224",
+	],
+]);
+
+export function matchesMaintenanceRoot(root: string, tree: string): boolean {
+	return maintenanceRoots.get(root) === tree;
+}
+
+// Pin both regular-file blobs for the DSH 0.3.0-rc.5 -> 0.4.0-rc.1
+// proposal. Static review does not attest upstream compatibility.
+const engineLock = "engine/lock.json";
+export function matchesDshProposal(before: string, after: string): boolean {
+	return (
+		before ===
+			`100644 blob 8a9800371a59aab07cb5923ef78744c71f0e9d89\t${engineLock}` &&
+		after ===
+			`100644 blob f680d6fc3dd7ae55f376e8baf39783a2efb6c6d0\t${engineLock}`
+	);
+}
+
 const documentRoots = ["docs/", "evidence/"];
 const rootDocuments = new Set([
 	"AGENTS.md",
@@ -125,9 +151,11 @@ export async function verifyDeltaMaintenanceCi(
 	) {
 		return false;
 	}
-	const [filesRaw, rootTree] = await Promise.all([
-		git(targetRoot, ["ls-tree", "-r", "--name-only", context.head]),
-		git(targetRoot, ["rev-parse", `${deltaCleanRootSha}^{tree}`]),
+	const filesRaw = await git(targetRoot, [
+		"ls-tree",
+		"-r",
+		"--name-only",
+		context.head,
 	]);
 	const files = filesRaw.trim().split(/\r?\n/).filter(Boolean);
 	if (!isDeltaMaintenanceRoot(files)) return false;
@@ -137,14 +165,25 @@ export async function verifyDeltaMaintenanceCi(
 	if (controlSha !== expectedControlSha) {
 		throw new CliError("Delta maintenance control checkout is not pinned.", 65);
 	}
-	if (rootTree.trim() !== deltaCleanRootTreeSha) {
+	const root = await git(targetRoot, [
+		"rev-list",
+		"--max-parents=0",
+		context.base,
+	]);
+	if (
+		!maintenanceRoots.has(root) ||
+		!matchesMaintenanceRoot(
+			root,
+			await git(targetRoot, ["rev-parse", `${root}^{tree}`]),
+		)
+	) {
 		throw new CliError(
 			"Delta clean-root trust anchor tree does not match.",
 			65,
 		);
 	}
 	const ancestry: Array<[string, string]> = [
-		[deltaCleanRootSha, context.base],
+		[root, context.base],
 		[context.base, context.head],
 	];
 	for (const [ancestor, descendant] of ancestry) {
@@ -174,7 +213,19 @@ export async function verifyDeltaMaintenanceCi(
 		"--",
 	]);
 	const changes = parseNameStatus(rawChanges);
-	if (
+	const lockOnly =
+		changes.length === 1 &&
+		changes[0]?.path === engineLock &&
+		changes[0].status === "M";
+	if (lockOnly) {
+		const entry = (sha: string) =>
+			git(targetRoot, ["ls-tree", sha, "--", engineLock]);
+		if (
+			!matchesDshProposal(await entry(context.base), await entry(context.head))
+		) {
+			throw new CliError("Unapproved Delta engine lock transition.", 65);
+		}
+	} else if (
 		(changes.length === 0 && context.prNumber !== "0") ||
 		changes.some(
 			({ status, path }) => !isAllowedDeltaMaintenanceChange(path, status),
