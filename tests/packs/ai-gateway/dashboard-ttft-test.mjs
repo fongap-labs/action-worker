@@ -233,3 +233,63 @@ test('full model accounting reconciles both delivered and undelivered attempts a
   assert.doesNotMatch(incomplete, /class="model-rank-row"/);
   db.close();
 });
+
+test('the transition ranks only the latest contiguous reconciled hours and restores the seven-day scope', async () => {
+  const usageStore = await import('#target/src/observability/token-usage-store.ts');
+  if (typeof usageStore.loadReconciledDashboardModelUsage !== 'function') {
+    // The preceding renderer intentionally refuses to rank an incomplete seven-day window.
+    assert.ok(THEME_CSS.includes('.activity-summary'));
+    return;
+  }
+  reset();
+  assert.match(THEME_CSS, /--composition-input:#9AB8FF;--composition-output:#D99A0D;/);
+  assert.match(THEME_CSS, /\.composition-input,\.metric-dot\.input\{background:var\(--composition-input\)\}/);
+  assert.match(THEME_CSS, /\.composition-output,\.metric-dot\.output\{background:var\(--composition-output\)\}/);
+  assert.doesNotMatch(THEME_CSS, /\.composition-metric\.metric-left strong\{color:/);
+  const { db, d1 } = database();
+  let reconciliationReads = 0;
+  const prepare = d1.prepare.bind(d1);
+  d1.prepare = (sql) => {
+    if (sql.includes('WITH model_hours AS')) reconciliationReads++;
+    return prepare(sql);
+  };
+  const hour = 3600_000;
+  const now = Date.UTC(2026, 11, 26, 6, 30);
+  const env = { TOKEN_STATS_DB: d1 };
+  await persistTokenUsage(env, { prompt_tokens: 99_999 }, now - 72 * hour, 'old-complete');
+  await persistTokenUsage(env, { prompt_tokens: 50_000 }, now - 25 * hour, 'old-sample');
+  for (const [model, tokens] of [['Alpha', 400], ['Beta', 300], ['Gamma', 200], ['Delta', 100]]) {
+    await persistTokenUsage(env, { prompt_tokens: tokens }, now - 2 * hour, model);
+    await persistUpstreamAttemptUsage(env, { prompt_tokens: 10 }, now, model);
+  }
+  await flushUsageBuffer();
+  db.exec("UPDATE token_usage_model_hourly SET upstream_total_tokens=1, upstream_attempts=0 WHERE model='old-sample'");
+  const transition = await usageSection(env, now);
+  assert.match(transition, /模型使用 · 近 1 天<\/h3>/);
+  assert.match(transition, /class="stat-value" title="151,039"/);
+  assert.match(transition, /class="badge activity-summary" title="6 次请求 · 151,039 Token"/);
+  assert.equal((transition.match(/class="model-rank-row"/g) || []).length, 3);
+  assert.match(transition, /Alpha<\/div>/i);
+  assert.match(transition, /39\.4%/);
+  assert.doesNotMatch(transition, /old-sample|old-complete|历史模型明细尚不完整/);
+  assert.equal(reconciliationReads, 1, 'one bounded fallback read during incomplete coverage');
+  await usageSection(env, now);
+  assert.equal(reconciliationReads, 1, 'the fallback shares the existing dashboard cache');
+  // A newer gap cannot be hidden by older valid rows. It leaves no complete suffix.
+  db.exec("DELETE FROM token_usage_model_hourly WHERE model='delta' AND hour='2026-12-26T06:00:00Z'");
+  __resetDashboardCacheForTests();
+  const blocked = await usageSection(env, now);
+  assert.match(blocked, /历史模型明细尚不完整/);
+  assert.doesNotMatch(blocked, /class="model-rank-row"/);
+  // After the previous gap has rolled out, the ordinary seven-day rank returns.
+  db.exec("DELETE FROM token_usage_hourly WHERE hour < '2026-12-26T00:00:00Z'");
+  db.exec("DELETE FROM token_usage_model_hourly WHERE hour < '2026-12-26T00:00:00Z'");
+  await persistUpstreamAttemptUsage(env, { prompt_tokens: 10 }, now + 8 * 24 * hour, 'Alpha');
+  await flushUsageBuffer();
+  __resetDashboardCacheForTests();
+  const complete = await usageSection(env, now + 8 * 24 * hour);
+  assert.match(complete, /模型使用 · 近 7 天<\/h3>/);
+  assert.match(complete, /Alpha<\/div>/i);
+  assert.equal(reconciliationReads, 2, 'normal seven-day accounting does not require the fallback query');
+  db.close();
+});
