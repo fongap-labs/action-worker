@@ -783,6 +783,7 @@ jobs:
           CENTRAL_CI_BASE_SHA: ${{ steps.identities.outputs[inputs.base_sha] || inputs.base_sha }}
           CENTRAL_CI_HEAD_SHA: ${{ steps.identities.outputs[inputs.head_sha] || inputs.head_sha }}
           CENTRAL_CI_PR_NUMBER: ${{ inputs.pr_number }}
+          CENTRAL_CI_SHARD: ${{ inputs.shard }}
           CENTRAL_CI_TARGET_BRANCH: ${{ inputs.target_branch }}
           CENTRAL_CI_EVENT_ACTION: ${{ github.event.action }}
           CENTRAL_CI_QUEUE_REF: ${{ github.event.client_payload.head_ref }}
@@ -808,6 +809,15 @@ jobs:
           $manifestPath = Join-Path $controlRoot '.github\execution-manifest.json'
           if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
             $manifestPath = '-'
+          }
+          $maintenanceScript = Join-Path $env:GITHUB_WORKSPACE 'aw-security/scripts/delta-maintenance-ci.ts'
+          $maintenanceOutput = @(& node.exe $maintenanceScript $targetRoot $env:CENTRAL_CI_BASE_SHA $env:CENTRAL_CI_HEAD_SHA $env:CENTRAL_CI_PR_NUMBER $env:CENTRAL_CI_SHARD $controlRoot)
+          if ($LASTEXITCODE -ne 0) { throw "Delta maintenance CI verification failed." }
+          if ($maintenanceOutput -contains 'maintenance') {
+            $message = "Delta zero-inheritance maintenance verified; product and release tests did not run."
+            Write-Host $message
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $message
+            exit 0
           }
           $resolverScript = Join-Path $env:GITHUB_WORKSPACE 'aw-security/scripts/resolve-ci-capabilities.ts'
           $resolverArguments = @(
