@@ -27,7 +27,7 @@ fn branch_contexts() -> Vec<(String, String)> {
 }
 
 fn repository() -> &'static str {
-    "fongap-labs/plugins"
+    "fongap-labs/ai-gateway"
 }
 
 fn base() -> String {

@@ -336,11 +336,11 @@ test("main write guard accepts central merge authority and preserves local self-
   const mainSha = "2".repeat(40);
   const prHeadSha = "3".repeat(40);
   const paths = new Map<string, unknown>([
-    ["repos/fongap-labs/plugins", { default_branch: "main" }],
-    [`repos/fongap-labs/plugins/commits/${mainSha}`, { sha: mainSha }],
-    ["repos/fongap-labs/plugins/issues?state=open&per_page=100&page=1", []],
+    ["repos/fongap-labs/ai-gateway", { default_branch: "main" }],
+    [`repos/fongap-labs/ai-gateway/commits/${mainSha}`, { sha: mainSha }],
+    ["repos/fongap-labs/ai-gateway/issues?state=open&per_page=100&page=1", []],
     [
-      `repos/fongap-labs/plugins/commits/${mainSha}/pulls?per_page=100`,
+      `repos/fongap-labs/ai-gateway/commits/${mainSha}/pulls?per_page=100`,
       [
         {
           number: 7,
@@ -351,7 +351,7 @@ test("main write guard accepts central merge authority and preserves local self-
       ],
     ],
     [
-      "repos/fongap-labs/plugins/pulls/7",
+      "repos/fongap-labs/ai-gateway/pulls/7",
       {
         number: 7,
         merged_at: "2026-09-25T00:00:00Z",
@@ -361,7 +361,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap-labs/plugins/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
+      `repos/fongap-labs/ai-gateway/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
       {
         check_runs: [
           {
@@ -374,7 +374,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap-labs/plugins/commits/${prHeadSha}/statuses?per_page=100&page=1`,
+      `repos/fongap-labs/ai-gateway/commits/${prHeadSha}/statuses?per_page=100&page=1`,
       [
         {
           context: "PR Governance",
@@ -436,7 +436,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap-labs/plugins/commits/${mainSha}/status`,
+      `repos/fongap-labs/ai-gateway/commits/${mainSha}/status`,
       {
         statuses: [
           {
@@ -449,7 +449,7 @@ test("main write guard accepts central merge authority and preserves local self-
       },
     ],
     [
-      `repos/fongap-labs/plugins/statuses/${mainSha}?per_page=100`,
+      `repos/fongap-labs/ai-gateway/statuses/${mainSha}?per_page=100`,
       [
         {
           context: "Main Write Guard",
@@ -469,14 +469,14 @@ test("main write guard accepts central merge authority and preserves local self-
     },
   } as unknown as GithubReader;
 
-  const provenance = await validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, true);
+  const provenance = await validateMainWriteProvenance(reader, "fongap-labs/ai-gateway", mainSha, true);
   const forgedRun = {
     ...(paths.get("repos/fongap-labs/action-worker/actions/runs/2") as Record<string, unknown>),
     path: ".github/workflows/validate-ci.yml",
   };
   paths.set("repos/fongap-labs/action-worker/actions/runs/2", forgedRun);
   await assert.rejects(
-    () => validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, true),
+    () => validateMainWriteProvenance(reader, "fongap-labs/ai-gateway", mainSha, true),
     /CI Evidence/
   );
   paths.set("repos/fongap-labs/action-worker/actions/runs/2", {
@@ -486,22 +486,22 @@ test("main write guard accepts central merge authority and preserves local self-
   assert.equal(provenance.pr_number, 7);
   assert.equal(provenance.pr_head_sha, prHeadSha);
   assert.equal(
-    (await validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, false)).pr_number,
+    (await validateMainWriteProvenance(reader, "fongap-labs/ai-gateway", mainSha, false)).pr_number,
     7
   );
   assert.equal(
-    (await assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, true)).main_sha,
+    (await assertTrustedMainWrite(reader, "fongap-labs/ai-gateway", mainSha, true)).main_sha,
     mainSha
   );
   assert.equal(
     await hasVerifiedMainWriteGuard(
       reader,
       attestFixtureStatuses(
-        paths.get(`repos/fongap-labs/plugins/commits/${mainSha}/status`),
-        "fongap-labs/plugins",
+        paths.get(`repos/fongap-labs/ai-gateway/commits/${mainSha}/status`),
+        "fongap-labs/ai-gateway",
         mainSha
       ),
-      "fongap-labs/plugins",
+      "fongap-labs/ai-gateway",
       mainSha
     ),
     true
@@ -516,11 +516,11 @@ test("main write guard accepts central merge authority and preserves local self-
     await hasVerifiedMainWriteGuard(
       reader,
       attestFixtureStatuses(
-        paths.get(`repos/fongap-labs/plugins/commits/${mainSha}/status`),
-        "fongap-labs/plugins",
+        paths.get(`repos/fongap-labs/ai-gateway/commits/${mainSha}/status`),
+        "fongap-labs/ai-gateway",
         mainSha
       ),
-      "fongap-labs/plugins",
+      "fongap-labs/ai-gateway",
       mainSha
     ),
     false
@@ -538,12 +538,12 @@ test("main write guard accepts central merge authority and preserves local self-
       target_url: "https://github.com/fongap-labs/action-worker/actions/runs/3",
     },
   ];
-  paths.set(`repos/fongap-labs/plugins/commits/${mainSha}/status`, { statuses: failedGuard });
-  paths.set(`repos/fongap-labs/plugins/statuses/${mainSha}?per_page=100`, failedGuard);
+  paths.set(`repos/fongap-labs/ai-gateway/commits/${mainSha}/status`, { statuses: failedGuard });
+  paths.set(`repos/fongap-labs/ai-gateway/statuses/${mainSha}?per_page=100`, failedGuard);
   await assert.rejects(
-    () => assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, true),
+    () => assertTrustedMainWrite(reader, "fongap-labs/ai-gateway", mainSha, true),
     (error: Error) =>
-      error.message.includes(`fongap-labs/plugins@${mainSha.slice(0, 12)}`) &&
+      error.message.includes(`fongap-labs/ai-gateway@${mainSha.slice(0, 12)}`) &&
       error.message.includes("merging a pull request that passed validate-merge")
   );
 });
@@ -614,8 +614,8 @@ test("a newer in-progress main write attestation does not shadow an older verifi
     assert.equal(
       await hasVerifiedMainWriteGuard(
         reader,
-        attestFixtureStatuses(status, "fongap-labs/plugins", "1".repeat(40)),
-        "fongap-labs/plugins",
+        attestFixtureStatuses(status, "fongap-labs/ai-gateway", "1".repeat(40)),
+        "fongap-labs/ai-gateway",
         "1".repeat(40)
       ),
       true
@@ -626,8 +626,8 @@ test("a newer in-progress main write attestation does not shadow an older verifi
     assert.equal(
       await hasVerifiedMainWriteGuard(
         reader,
-        attestFixtureStatuses({ statuses: [selfStatus] }, "fongap-labs/plugins", "1".repeat(40)),
-        "fongap-labs/plugins",
+        attestFixtureStatuses({ statuses: [selfStatus] }, "fongap-labs/ai-gateway", "1".repeat(40)),
+        "fongap-labs/ai-gateway",
         "1".repeat(40)
       ),
       false
@@ -674,8 +674,8 @@ test("a main write attestation outside its control run window names the rejected
     assert.equal(
       await hasVerifiedMainWriteGuard(
         reader,
-        attestFixtureStatuses(status, "fongap-labs/plugins", "1".repeat(40)),
-        "fongap-labs/plugins",
+        attestFixtureStatuses(status, "fongap-labs/ai-gateway", "1".repeat(40)),
+        "fongap-labs/ai-gateway",
         "1".repeat(40),
         (step) => steps.push(step)
       ),
@@ -703,11 +703,11 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
     created_at: "2026-09-25T00:00:50Z",
   };
   const paths = new Map<string, unknown>([
-    ["repos/fongap-labs/plugins", { default_branch: "main" }],
-    [`repos/fongap-labs/plugins/commits/${mainSha}`, { sha: mainSha }],
-    ["repos/fongap-labs/plugins/issues?state=open&per_page=100&page=1", []],
+    ["repos/fongap-labs/ai-gateway", { default_branch: "main" }],
+    [`repos/fongap-labs/ai-gateway/commits/${mainSha}`, { sha: mainSha }],
+    ["repos/fongap-labs/ai-gateway/issues?state=open&per_page=100&page=1", []],
     [
-      `repos/fongap-labs/plugins/commits/${mainSha}/pulls?per_page=100`,
+      `repos/fongap-labs/ai-gateway/commits/${mainSha}/pulls?per_page=100`,
       [
         {
           number: 7,
@@ -718,7 +718,7 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
       ],
     ],
     [
-      "repos/fongap-labs/plugins/pulls/7",
+      "repos/fongap-labs/ai-gateway/pulls/7",
       {
         number: 7,
         merged_at: "2026-09-25T00:00:00Z",
@@ -728,7 +728,7 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
       },
     ],
     [
-      `repos/fongap-labs/plugins/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
+      `repos/fongap-labs/ai-gateway/commits/${prHeadSha}/check-runs?per_page=100&page=1`,
       {
         check_runs: [
           {
@@ -741,9 +741,9 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
       },
     ],
     // The combined endpoint keeps only the newest status per context: the deploy's own.
-    [`repos/fongap-labs/plugins/commits/${mainSha}/status`, { statuses: [selfStatus] }],
+    [`repos/fongap-labs/ai-gateway/commits/${mainSha}/status`, { statuses: [selfStatus] }],
     // The full list keeps the earlier Intake attestation as well.
-    [`repos/fongap-labs/plugins/statuses/${mainSha}?per_page=100`, [selfStatus, intakeStatus]],
+    [`repos/fongap-labs/ai-gateway/statuses/${mainSha}?per_page=100`, [selfStatus, intakeStatus]],
     [
       "repos/fongap-labs/action-worker/actions/runs/3",
       {
@@ -768,7 +768,7 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
   const previousRunId = process.env.GITHUB_RUN_ID;
   process.env.GITHUB_RUN_ID = "9";
   try {
-    const provenance = await assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, false);
+    const provenance = await assertTrustedMainWrite(reader, "fongap-labs/ai-gateway", mainSha, false);
     assert.equal(provenance.main_sha, mainSha);
     assert.equal(provenance.pr_number, 7);
   } finally {
@@ -780,12 +780,12 @@ test("a deploy's own attestation does not hide the Intake attestation of the sam
 test("main write provenance rejects direct pushes and fake status-only trust", async () => {
   const mainSha = "4".repeat(40);
   const paths = new Map<string, unknown>([
-    ["repos/fongap-labs/plugins", { default_branch: "main" }],
-    [`repos/fongap-labs/plugins/commits/${mainSha}`, { sha: mainSha }],
-    ["repos/fongap-labs/plugins/issues?state=open&per_page=100&page=1", []],
-    [`repos/fongap-labs/plugins/commits/${mainSha}/pulls?per_page=100`, []],
+    ["repos/fongap-labs/ai-gateway", { default_branch: "main" }],
+    [`repos/fongap-labs/ai-gateway/commits/${mainSha}`, { sha: mainSha }],
+    ["repos/fongap-labs/ai-gateway/issues?state=open&per_page=100&page=1", []],
+    [`repos/fongap-labs/ai-gateway/commits/${mainSha}/pulls?per_page=100`, []],
     [
-      `repos/fongap-labs/plugins/commits/${mainSha}/status`,
+      `repos/fongap-labs/ai-gateway/commits/${mainSha}/status`,
       {
         statuses: [
           {
@@ -807,17 +807,17 @@ test("main write provenance rejects direct pushes and fake status-only trust", a
     await hasVerifiedMainWriteGuard(
       reader,
       attestFixtureStatuses(
-        paths.get(`repos/fongap-labs/plugins/commits/${mainSha}/status`),
-        "fongap-labs/plugins",
+        paths.get(`repos/fongap-labs/ai-gateway/commits/${mainSha}/status`),
+        "fongap-labs/ai-gateway",
         mainSha
       ),
-      "fongap-labs/plugins",
+      "fongap-labs/ai-gateway",
       mainSha
     ),
     false
   );
-  await assert.rejects(() => validateMainWriteProvenance(reader, "fongap-labs/plugins", mainSha, false));
-  await assert.rejects(() => assertTrustedMainWrite(reader, "fongap-labs/plugins", mainSha, false));
+  await assert.rejects(() => validateMainWriteProvenance(reader, "fongap-labs/ai-gateway", mainSha, false));
+  await assert.rejects(() => assertTrustedMainWrite(reader, "fongap-labs/ai-gateway", mainSha, false));
 });
 
 

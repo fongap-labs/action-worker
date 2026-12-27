@@ -8,7 +8,7 @@ import {
   scopedMcpHubVariables,
   validateDeployVariablePolicy,
 } from "../scripts/export-repository-variables.ts";
-import { npmReleaseRepository } from "../scripts/npm-release-policy.ts";
+import { authorizedNpmRepository, npmReleaseRepository } from "../scripts/npm-release-policy.ts";
 
 const controlRepository = "fongap-labs/action-worker";
 const businessRepo = /fongap-labs\/[a-z0-9._-]+/g;
@@ -109,8 +109,8 @@ test("npm source repository stays consistent across policy, Rust gate and workfl
   const repository = npmReleaseRepository();
   assert.equal(repository, "fongap-labs/plugins");
   const grants = json("policies/repository-access.json").grants as Record<string, string[]>;
-  assert.ok(grants[repository]?.includes("release-source"));
-  assert.ok(grants[repository]?.includes("release-target"));
+  assert.equal(grants[repository], undefined);
+  assert.equal(authorizedNpmRepository(), undefined);
   const rust = readFileSync("rust-engine/src/release.rs", "utf8");
   assert.match(
     rust,
@@ -137,7 +137,7 @@ test("npm source repository stays consistent across policy, Rust gate and workfl
   );
   assert.equal(
     workflow.jobs.publish?.if?.replace(/\s+/g, " ").trim(),
-    "github.event.sender.login == 'fongap-ops[bot]' && github.event.client_payload.source_repository == needs.prepare.outputs.authorized_repository && github.event.client_payload.target_repository == needs.prepare.outputs.authorized_repository"
+    "needs.prepare.outputs.authorized_repository != '' && github.event.sender.login == 'fongap-ops[bot]' && github.event.client_payload.source_repository == needs.prepare.outputs.authorized_repository && github.event.client_payload.target_repository == needs.prepare.outputs.authorized_repository"
   );
   for (const message of [
     readFileSync("scripts/release-npm-gate.ts", "utf8"),

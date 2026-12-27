@@ -176,7 +176,7 @@ test("central PR intake scans every managed repository independent of visibility
       [{ number: 11, head: { sha: shaA } }],
     ],
     [
-      "repos/fongap-labs/plugins/pulls?state=open&per_page=100&page=1",
+      "repos/fongap-labs/ai-gateway/pulls?state=open&per_page=100&page=1",
       [
         { number: 12, head: { sha: shaB } },
         { number: 13, head: { sha: shaC } },
@@ -184,7 +184,7 @@ test("central PR intake scans every managed repository independent of visibility
     ],
     [`repos/fongap-labs/app-source/commits/${shaA}/status`, { statuses: [] }],
     [
-      `repos/fongap-labs/plugins/commits/${shaB}/status`,
+      `repos/fongap-labs/ai-gateway/commits/${shaB}/status`,
       {
         statuses: [
           {
@@ -202,7 +202,7 @@ test("central PR intake scans every managed repository independent of visibility
       },
     ],
     [
-      `repos/fongap-labs/plugins/commits/${shaC}/status`,
+      `repos/fongap-labs/ai-gateway/commits/${shaC}/status`,
       {
         statuses: [
           {
@@ -229,7 +229,7 @@ test("central PR intake scans every managed repository independent of visibility
   const result = await scanOpenPullRequests(
     {
       "fongap-labs/app-source": ["pr"],
-      "fongap-labs/plugins": ["pr"],
+      "fongap-labs/ai-gateway": ["pr"],
     },
     {
       async get(path: string): Promise<unknown> {
@@ -879,7 +879,7 @@ test("completed public main failures still admit one previously undispatched dep
 });
 
 test("central PR intake leaves unauthorized heads blocked without reading PR reviews", async () => {
-  const repository = "fongap-labs/plugins";
+  const repository = "fongap-labs/ai-gateway";
   const rejected = {
     context: "PR Governance",
     state: "failure",

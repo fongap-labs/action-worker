@@ -5,7 +5,7 @@
       "repository": "fongap-labs/plugins",
       "proposal_prefix": "packages/delta-code/skill-proposals/",
       "catalog_path": "packages/delta-code/src/delta-code-strategy/trusted-github-skills.ts",
-      "enabled": true,
+      "enabled": false,
       "max_closed_prs": 40
     }
   ]

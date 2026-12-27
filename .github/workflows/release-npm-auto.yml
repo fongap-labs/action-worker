@@ -43,6 +43,7 @@ jobs:
     name: Verified stable npm publication
     needs: prepare
     if: >-
+      needs.prepare.outputs.authorized_repository != '' &&
       github.event.sender.login == 'fongap-ops[bot]' &&
       github.event.client_payload.source_repository == needs.prepare.outputs.authorized_repository &&
       github.event.client_payload.target_repository == needs.prepare.outputs.authorized_repository

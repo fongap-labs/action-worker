@@ -192,7 +192,7 @@ test("new repositories are discovered without grants, and private details stay r
   const result = await inventoryDependencies(
     reader,
     [
-      { full_name: "fongap-labs/plugins", private: false, archived: false },
+      { full_name: "fongap-labs/ai-gateway", private: false, archived: false },
       { full_name: "fongap-labs/delta-suite", private: false, archived: false },
       { full_name: "fongap-labs/internal-vault", private: true, archived: false },
       { full_name: "fongap-labs/mcp-hub", private: false, archived: true },

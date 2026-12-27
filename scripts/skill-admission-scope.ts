@@ -7,6 +7,10 @@ async function main(): Promise<void> {
   const targets = parseSkillAdmissionPolicy(
     JSON.parse(readFileSync("policies/skill-admission.json", "utf8")) as unknown
   ).filter((target) => target.enabled);
+  if (targets.length === 0) {
+    await appendLines(process.env.GITHUB_OUTPUT, ["scan=false"]);
+    return;
+  }
   if (targets.length !== 1) {
     throw new CliError("Skill admission requires exactly one approved active target.", 65);
   }

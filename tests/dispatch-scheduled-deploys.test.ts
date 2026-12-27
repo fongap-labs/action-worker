@@ -23,7 +23,7 @@ import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 const head = "0123456789abcdef0123456789abcdef01234567";
 const newerHead = "abcdef0123456789abcdef0123456789abcdef01";
 const controlRepository = "fongap-labs/action-worker";
-const repository = "fongap-labs/plugins";
+const repository = "fongap-labs/ai-gateway";
 const stableBranch = defaultBranch(repository);
 const betaBranch = repositoryBranches(repository).find(
   (record) => !record.isDefault && record.channels.includes("beta")

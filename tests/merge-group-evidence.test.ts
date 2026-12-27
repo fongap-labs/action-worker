@@ -21,7 +21,7 @@ import {
 } from "../scripts/branch-publication-policy.ts";
 
 const controlRepository = "fongap-labs/action-worker";
-const repository = "fongap-labs/plugins";
+const repository = "fongap-labs/ai-gateway";
 const stableBranch = defaultBranch(repository);
 const betaBranch = repositoryBranches(repository).find((record) =>
   supportsChannel(repository, record.branch, "beta")

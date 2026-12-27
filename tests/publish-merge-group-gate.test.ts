@@ -37,7 +37,7 @@ test("merge group gate rejects a mismatched branch or missing PR scope before wr
   await assert.rejects(
     () =>
       publishMergeGroupGate(reader, {
-        repository: "fongap-labs/plugins",
+        repository: "fongap-labs/ai-gateway",
         headSha: prHead,
         baseSha: base,
         targetBranch: "next",
@@ -60,7 +60,7 @@ test("merge group gate rejects a mismatched branch or missing PR scope before wr
           },
         },
         {
-          repository: "fongap-labs/plugins",
+          repository: "fongap-labs/ai-gateway",
           headSha: prHead,
           baseSha: base,
           targetBranch: "main",
@@ -77,7 +77,7 @@ test("merge group gate rejects a mismatched branch or missing PR scope before wr
 });
 
 test("non-reusable queue gate trusts the live rebuilt group and active signed queue evidence", async () => {
-  const repository = "fongap-labs/plugins";
+  const repository = "fongap-labs/ai-gateway";
   const controlRepository = "fongap-labs/action-worker";
   const mainBranch = defaultBranch(repository);
   const prHead = "1".repeat(40);

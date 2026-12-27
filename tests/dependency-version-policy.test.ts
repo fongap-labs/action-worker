@@ -13,7 +13,7 @@ const betaBranch = repositoryBranches("fongap-labs/action-worker").find(
 )!.branch;
 
 const date = "2026-11-27";
-const repo = "fongap-labs/plugins";
+const repo = "fongap-labs/ai-gateway";
 const source = {
   schema_version: 1,
   mode: "advisory",
@@ -92,7 +92,7 @@ test("central version catalog validates and enforces the ratchet mode", () => {
   assert.equal(
     evaluateDeclaration(
       policy,
-      "fongap-labs/plugins",
+      "fongap-labs/ai-gateway",
       stableBranch,
       "npm:typescript",
       "^6.0.3",
