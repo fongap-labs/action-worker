@@ -148,6 +148,35 @@ test("Linux fallback accepts only a safe Windows job from the trusted manifest",
   }
 });
 
+test("Windows-only manifests cannot execute an unverified Linux product command", () => {
+  const windowsOnly = {
+    schema_version: "1",
+    operations: {
+      ci: {
+        jobs: [
+          {
+            id: "windows",
+            runner_profile: "windows-build",
+            command: [
+              "pwsh",
+              "-File",
+              "{control_root}/.github/scripts/central-ci.ps1",
+              "-TargetRoot",
+              "{target_root}",
+            ],
+            timeout_minutes: 60,
+            capability_requests: ["source.read"],
+          },
+        ],
+      },
+    },
+  };
+  assert.throws(
+    () => chooseLinuxManifestCommand(windowsOnly, process.cwd()),
+    /requires one Linux job and at most one safe Windows job/
+  );
+});
+
 test("bridge bootstrap detection does not require a changelog update", () => {
   assert.equal(isBridgeBootstrapChange([".github/workflows/notify-action-worker.yml"]), true);
   assert.equal(

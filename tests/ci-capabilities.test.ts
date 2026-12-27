@@ -115,7 +115,7 @@ test("CI rejects declared jobs that Central CI will never schedule", () => {
   assert.deepEqual(resolveLinuxShards(manifestWith({}, [windows])), ["all"]);
 });
 
-test("CI manifest cannot silently omit the Linux runner", () => {
+test("Windows-only manifests retain the central Linux maintenance fallback", () => {
   const manifest = {
     schema_version: "1",
     operations: {
@@ -132,7 +132,7 @@ test("CI manifest cannot silently omit the Linux runner", () => {
       },
     },
   };
-  assert.throws(() => resolveLinuxShards(manifest), /must declare a Linux job/);
+  assert.deepEqual(resolveLinuxShards(manifest), ["all"]);
 });
 
 test("shard declarations fail closed instead of silently running fewer jobs", () => {

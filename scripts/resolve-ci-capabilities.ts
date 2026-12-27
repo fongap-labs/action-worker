@@ -267,10 +267,14 @@ export function resolveLinuxShards(manifestValue: unknown): string[] {
       throw new CliError(`CI job "${job.id}" is declared but not scheduled by Central CI.`, 65);
     }
   }
-  if (jobs.length > 0 && !jobs.some((item) => item.id === "linux")) {
+  const hasLinux = jobs.some((item) => item.id === "linux");
+  const windowsOnly = jobs.length === 1 && jobs[0]?.id === "windows";
+  if (jobs.length > 0 && !hasLinux && !windowsOnly) {
     throw new CliError("CI manifest must declare a Linux job.", 65);
   }
   const job = jobs.find((item) => item.id === "linux");
+  // The Linux sandbox still runs the trusted maintenance verifier before it
+  // requires a product script, so Windows-only manifests keep that fallback.
   const matrix = job?.matrix;
   if (!matrix) {
     return [unshardedLinuxCi];

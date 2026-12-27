@@ -721,6 +721,22 @@ jobs:
           fi
           node scripts/set-pr-status.ts "$REPOSITORY" "$HEAD_SHA" "$STATE" "$DESCRIPTION" "$RUN_URL"
 
+      - name: Finalize Delta notification governance status
+        if: ${{ always() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.repository == 'fongap-labs/delta' && steps.payload.outputs.target_branch == 'main' }}
+        env:
+          GH_TOKEN: ${{ steps.final_status_app.outputs.token }}
+          AW_STATUS_API_TOKEN: ${{ steps.final_status_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          REPOSITORY: ${{ steps.payload.outputs.repository }}
+          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATE: ${{ steps.cancellation.outputs.cancelled != 'true' && steps.gate.outputs.passed == 'true' && 'success' || 'failure' }}
+          DESCRIPTION: ${{ steps.cancellation.outputs.cancelled == 'true' && 'Central PR governance was cancelled' || steps.gate.outputs.passed == 'true' && 'Central PR governance passed' || 'Central PR governance failed' }}
+          AW_PR_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
+          PR_STATUS_CONTEXT: PR Governance
+        shell: bash
+        run: node scripts/set-pr-status.ts "$REPOSITORY" "$HEAD_SHA" "$STATE" "$DESCRIPTION" "$RUN_URL"
+
       # The security verdict is final at this point. Automatic merge execution
       # runs in an independent non-blocking job, never inside PR Governance.
 
