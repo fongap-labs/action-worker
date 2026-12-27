@@ -404,7 +404,7 @@ export function engineChart(s: EngineStatus) {
   const kernels = [dsh, dah];
   const groups = kernels.map((k) => chartRows(k.languages)!);
   const width = 860;
-  const height = 512 + Math.max(...groups.map((g) => g.rows.length)) * 29 + 22;
+  const height = 534 + Math.max(...groups.map((g) => g.rows.length)) * 29 + 22;
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="DSH and DAH engine status and language composition">`,
     "<style>svg{font-family:system-ui,sans-serif;fill:#1f2328;font-variant-numeric:tabular-nums}.card{fill:#fff;stroke:#d0d7de}.muted{fill:#57606a}.rule{fill:#d0d7de}.dsh{fill:#4D6BFE}.dah{fill:#286F78}@media(prefers-color-scheme:dark){svg{fill:#f0f6fc}.card{fill:#0d1117;stroke:#30363d}.muted{fill:#b1bac4}.rule{fill:#30363d}.dsh{fill:#92a5ff}.dah{fill:#79bbc1}}</style>",
@@ -415,7 +415,7 @@ export function engineChart(s: EngineStatus) {
     const x = 18 + i * 421,
       right = x + 403,
       cx = x + 201.5,
-      cy = 421;
+      cy = 437;
     const name = i === 0 ? "DSH" : "DAH";
     const brand = i === 0 ? "#4D6BFE" : "#286F78";
     const brandClass = i === 0 ? "dsh" : "dah";
@@ -456,10 +456,10 @@ export function engineChart(s: EngineStatus) {
       ...field(
         224,
         i === 0
-          ? "同步日期（UTC）"
+          ? "同步日期"
           : dah.published
-            ? "发布日期（UTC）"
-            : "基线日期（UTC）",
+            ? "发布日期"
+            : "基线日期",
         k.date.slice(0, 10),
       ),
       ...field(249, "Commit", k.source.slice(0, 12)),
@@ -492,12 +492,12 @@ export function engineChart(s: EngineStatus) {
       );
     }
     parts.push(rule(350));
-    const circumference = 2 * Math.PI * 57;
+    const circumference = 2 * Math.PI * 62;
     let start = 0;
     for (const row of group.rows) {
       const share = row.bytes / group.total;
       parts.push(
-        `<circle cx="${cx}" cy="${cy}" r="57" fill="none" stroke="${row.color}" stroke-width="20" stroke-dasharray="${share * circumference} ${circumference}" transform="rotate(${(360 * start) / group.total - 90} ${cx} ${cy})"/>`,
+        `<circle cx="${cx}" cy="${cy}" r="62" fill="none" stroke="${row.color}" stroke-width="21" stroke-dasharray="${share * circumference} ${circumference}" transform="rotate(${(360 * start) / group.total - 90} ${cx} ${cy})"/>`,
       );
       start += row.bytes;
     }
@@ -506,7 +506,7 @@ export function engineChart(s: EngineStatus) {
       label(cy + 19, k.ref, 13, "", false, cx, "middle"),
     );
     for (const [index, row] of group.rows.entries()) {
-      const y = 506 + index * 29;
+      const y = 528 + index * 29;
       parts.push(
         `<circle cx="${x + 6}" cy="${y - 5}" r="5.5" fill="${row.color}"/>`,
         label(y, row.name, 16, "", false, x + 20),
