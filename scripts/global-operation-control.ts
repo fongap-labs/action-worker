@@ -1,0 +1,394 @@
+import { createHash } from "node:crypto";
+import { appendFileSync, closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defaultControlRepository } from "./ci-evidence.ts";
+import { GithubReader, isJsonRecord } from "./github-api.ts";
+import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
+
+/**
+ * Candidate only. A versioned, trusted control-plane policy must explicitly
+ * activate enforcement. No event inputs, target repository files, or missing
+ * runtime values may disable an enforced fence.
+ */
+export type OperationControlPolicy = {
+  schema_version: 1;
+  enforcement: "staged" | "enforced";
+};
+export type ControlledOperation = "merge" | "branch-refresh" | "deploy";
+export type ControlMode = "running" | "draining" | "stopped";
+export type OperationControlState = {
+  schema_version: 1;
+  generation: number;
+  mode: ControlMode;
+  decision_ref: string;
+};
+type LiveControlState = OperationControlState & { updated_at: string };
+export type OperationIdentity = {
+  operation: ControlledOperation;
+  run_id: string;
+  run_attempt: string;
+};
+type Receipt = OperationIdentity & {
+  schema_version: 1;
+  generation: number;
+  state_digest: string;
+};
+type Reader = { get(path: string): Promise<unknown> };
+
+export const operationControlVariable = "AW_GLOBAL_OPERATION_CONTROL";
+export const operationControlVariablePath =
+  `repos/${defaultControlRepository}/actions/variables/${operationControlVariable}`;
+export const operationControlReadCredential = "AW_GLOBAL_CONTROL_READ_TOKEN";
+
+const exactKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+const isOperation = (operation: unknown): operation is ControlledOperation =>
+  operation === "merge" || operation === "branch-refresh" || operation === "deploy";
+
+function requireIdentity(identity: OperationIdentity): void {
+  if (
+    !isOperation(identity.operation) ||
+    !/^[1-9][0-9]{0,19}$/.test(identity.run_id) ||
+    !/^[1-9][0-9]{0,8}$/.test(identity.run_attempt)
+  ) {
+    throw new CliError("Global operation control requires trusted workflow run identity.", 77);
+  }
+}
+
+export function parseOperationControlPolicy(value: unknown): OperationControlPolicy {
+  if (
+    !isJsonRecord(value) ||
+    !exactKeys(value, ["schema_version", "enforcement"]) ||
+    value.schema_version !== 1 ||
+    (value.enforcement !== "staged" && value.enforcement !== "enforced")
+  ) {
+    throw new CliError("Global operation control policy invalid; refusing privileged work.", 77);
+  }
+  return value as OperationControlPolicy;
+}
+
+export function parseOperationControlState(value: unknown): OperationControlState {
+  if (
+    !isJsonRecord(value) ||
+    !exactKeys(value, ["schema_version", "generation", "mode", "decision_ref"]) ||
+    value.schema_version !== 1 ||
+    typeof value.generation !== "number" ||
+    !Number.isSafeInteger(value.generation) ||
+    value.generation < 1 ||
+    !["running", "draining", "stopped"].includes(value.mode as string) ||
+    typeof value.decision_ref !== "string" ||
+    !/^[A-Za-z0-9._:/-]{1,160}$/.test(value.decision_ref)
+  ) {
+    throw new CliError("Global operation control state invalid; refusing privileged work.", 77);
+  }
+  return value as OperationControlState;
+}
+
+/** The operator must increase generation for every change, even a later resume. */
+export function assertControlTransition(previous: OperationControlState, next: OperationControlState): void {
+  const prior = parseOperationControlState(previous);
+  const candidate = parseOperationControlState(next);
+  if (candidate.generation <= prior.generation) {
+    throw new CliError("Global operation control generation must advance.", 77);
+  }
+}
+
+/**
+ * Read the dedicated variable from the control repository's REST API, never
+ * GitHub's frozen job variable context. GithubReader does not cache mutable
+ * paths (this endpoint is not an immutable commit or content lookup).
+ */
+async function readLiveState(reader: Reader): Promise<LiveControlState> {
+  try {
+    const record = await reader.get(operationControlVariablePath);
+    if (
+      !isJsonRecord(record) ||
+      record.name !== operationControlVariable ||
+      typeof record.value !== "string" ||
+      record.value.length > 2048 ||
+      typeof record.updated_at !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(record.updated_at) ||
+      !Number.isFinite(Date.parse(record.updated_at))
+    ) {
+      throw new Error("Invalid repository variable response.");
+    }
+    const state = parseOperationControlState(JSON.parse(record.value));
+    return { ...state, updated_at: record.updated_at };
+  } catch {
+    // Do not print variable values, tokens, or transport error details.
+    throw new CliError("Global operation control is unavailable or invalid; privileged work blocked.", 77);
+  }
+}
+
+function requireRunning(state: LiveControlState): void {
+  if (state.mode !== "running") {
+    throw new CliError(`Global operation control is ${state.mode}; privileged work blocked.`, 75);
+  }
+}
+
+function digest(state: LiveControlState): string {
+  return createHash("sha256").update(JSON.stringify([
+    state.schema_version,
+    state.generation,
+    state.mode,
+    state.decision_ref,
+    state.updated_at,
+  ])).digest("hex");
+}
+
+function encodeReceipt(receipt: Receipt): string {
+  return Buffer.from(JSON.stringify(receipt), "utf8").toString("base64url");
+}
+
+function decodeReceipt(value: string, identity: OperationIdentity): Receipt {
+  try {
+    if (!/^[A-Za-z0-9_-]{1,1024}$/.test(value)) throw new Error("receipt format");
+    const parsed: unknown = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+    if (
+      !isJsonRecord(parsed) ||
+      !exactKeys(parsed, ["schema_version", "operation", "run_id", "run_attempt", "generation", "state_digest"]) ||
+      parsed.schema_version !== 1 ||
+      parsed.operation !== identity.operation ||
+      parsed.run_id !== identity.run_id ||
+      parsed.run_attempt !== identity.run_attempt ||
+      typeof parsed.generation !== "number" ||
+      !Number.isSafeInteger(parsed.generation) ||
+      parsed.generation < 1 ||
+      typeof parsed.state_digest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(parsed.state_digest)
+    ) {
+      throw new Error("receipt identity");
+    }
+    const receipt = parsed as Receipt;
+    if (encodeReceipt(receipt) !== value) throw new Error("noncanonical receipt");
+    return receipt;
+  } catch {
+    throw new CliError("Global operation control admission receipt missing or mismatched.", 77);
+  }
+}
+
+/**
+ * These are control receipts, not original authorization. The calling workflow
+ * must still satisfy the existing repository/branch/CI/security gates. Trusted
+ * workflow output transfers the receipt only within the same run and attempt.
+ */
+export async function admitOperation(
+  policyInput: OperationControlPolicy,
+  identity: OperationIdentity,
+  reader: Reader
+): Promise<string> {
+  const policy = parseOperationControlPolicy(policyInput);
+  if (policy.enforcement === "staged") return "staged";
+  requireIdentity(identity);
+  const state = await readLiveState(reader);
+  requireRunning(state);
+  return encodeReceipt({
+    schema_version: 1,
+    ...identity,
+    generation: state.generation,
+    state_digest: digest(state),
+  });
+}
+
+/** A resume never revives earlier-generation or earlier-attempt approvals. */
+export async function recheckOperation(
+  policyInput: OperationControlPolicy,
+  identity: OperationIdentity,
+  receipt: string,
+  reader: Reader
+): Promise<void> {
+  const policy = parseOperationControlPolicy(policyInput);
+  if (policy.enforcement === "staged") return;
+  requireIdentity(identity);
+  const admitted = decodeReceipt(receipt, identity);
+  const state = await readLiveState(reader);
+  requireRunning(state);
+  if (admitted.generation !== state.generation || admitted.state_digest !== digest(state)) {
+    throw new CliError("Global operation control changed since admission; revalidate work.", 75);
+  }
+}
+
+/** No cached authorization is reused between privileged effects. */
+export function operationFence(
+  policy: OperationControlPolicy,
+  identity: OperationIdentity,
+  receipt: string,
+  reader: Reader
+): () => Promise<void> {
+  return () => recheckOperation(policy, identity, receipt, reader);
+}
+
+function trustedPolicy(): OperationControlPolicy {
+  try {
+    // Relative to trusted control checkout, never cwd/target/source files.
+    return parseOperationControlPolicy(JSON.parse(
+      readFileSync(new URL("../policies/global-operation-control.json", import.meta.url), "utf8")
+    ));
+  } catch {
+    throw new CliError("Global operation control policy missing or invalid.", 77);
+  }
+}
+
+function runtimeContext(operation: ControlledOperation) {
+  const policy = trustedPolicy();
+  const token = process.env[operationControlReadCredential] ?? "";
+  // The dedicated read credential is not passed to subprocesses/product entrypoints.
+  delete process.env[operationControlReadCredential];
+  const identity: OperationIdentity = {
+    operation,
+    run_id: process.env.GITHUB_RUN_ID ?? "",
+    run_attempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
+  };
+  const reader: Reader = {
+    async get(path) {
+      if (process.env.GITHUB_REPOSITORY !== defaultControlRepository || !token) {
+        throw new CliError("Dedicated operation-control variable read credential required.", 77);
+      }
+      // No fallback to write credentials, untrusted API URL, or stale job vars.
+      return await new GithubReader("https://api.github.com", token, {
+        attemptLimit: 1,
+        timeoutMs: 5000,
+      }).get(path);
+    },
+  };
+  return { policy, identity, reader };
+}
+
+// Deployment deliberately keeps the original product execution step free of
+// control credentials (including environment-bound secrets). A trusted control
+// step reads the live authority immediately before secret staging, and transfers
+// one short-lived local checkpoint. The product runner verifies it twice.
+const deployCheckpointMaxAgeMs = 30_000;
+type DeployCheckpoint = { schema_version: 1; checked_at_ms: number; receipt: string };
+
+export function assertFreshDeployCheckpoint(
+  identity: OperationIdentity,
+  value: unknown,
+  now = Date.now()
+): void {
+  requireIdentity(identity);
+  if (
+    identity.operation !== "deploy" ||
+    !Number.isSafeInteger(now) ||
+    !isJsonRecord(value) ||
+    !exactKeys(value, ["schema_version", "checked_at_ms", "receipt"]) ||
+    value.schema_version !== 1 ||
+    typeof value.checked_at_ms !== "number" ||
+    !Number.isSafeInteger(value.checked_at_ms) ||
+    value.checked_at_ms > now ||
+    now - value.checked_at_ms > deployCheckpointMaxAgeMs ||
+    typeof value.receipt !== "string"
+  ) {
+    throw new CliError("Global operation control deploy checkpoint missing, stale or invalid.", 75);
+  }
+  decodeReceipt(value.receipt, identity);
+}
+
+function deployCheckpointPath(identity: OperationIdentity): string {
+  requireIdentity(identity);
+  if (identity.operation !== "deploy" || !process.env.RUNNER_TEMP) {
+    throw new CliError("Global operation control deploy checkpoint requires trusted RUNNER_TEMP.", 77);
+  }
+  return join(process.env.RUNNER_TEMP, `aw-global-operation-deploy-${identity.run_id}-${identity.run_attempt}.json`);
+}
+
+function deploymentIdentity(): OperationIdentity {
+  return {
+    operation: "deploy",
+    run_id: process.env.GITHUB_RUN_ID ?? "",
+    run_attempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
+  };
+}
+
+async function issueDeployCheckpoint(): Promise<void> {
+  const { policy, identity, reader } = runtimeContext("deploy");
+  const receipt = process.env.AW_GLOBAL_CONTROL_RECEIPT ?? "";
+  if (policy.enforcement === "staged") return;
+  await recheckOperation(policy, identity, receipt, reader);
+  const checkpoint: DeployCheckpoint = { schema_version: 1, checked_at_ms: Date.now(), receipt };
+  // Exclusive creation disallows overwrites/replays and symlink following.
+  writeFileSync(deployCheckpointPath(identity), JSON.stringify(checkpoint), { flag: "wx", mode: 0o600 });
+}
+
+export function runtimeDeployCheckpoint(): () => void {
+  const policy = trustedPolicy();
+  const identity = deploymentIdentity();
+  return () => {
+    if (policy.enforcement === "staged") return;
+    let fd: number | undefined;
+    try {
+      if (process.env.GITHUB_REPOSITORY !== defaultControlRepository) throw new Error("Invalid control repository");
+      fd = openSync(deployCheckpointPath(identity), constants.O_RDONLY | constants.O_NOFOLLOW);
+      const info = fstatSync(fd);
+      if (!info.isFile() || info.size > 2048 || (info.mode & 0o077) !== 0) {
+        throw new Error("Unsafe checkpoint");
+      }
+      assertFreshDeployCheckpoint(identity, JSON.parse(readFileSync(fd, "utf8")));
+    } catch {
+      reportControlBlocked();
+      throw new CliError("Global operation control deploy checkpoint missing, stale or invalid.", 75);
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  };
+}
+
+let blockedReported = false;
+function reportControlBlocked(): void {
+  if (blockedReported) return;
+  blockedReported = true;
+  // The automatic-merge job is operational and may be tolerated by its workflow.
+  // Do not emit a success verdict: expose explicit BLOCKED evidence without
+  // changing any existing CI/PR status or recovery semantics.
+  console.error("::error::GLOBAL_OPERATION_CONTROL=BLOCKED");
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary) {
+    try {
+      appendFileSync(summary, "Global operation control: **BLOCKED** (no new authorization).\n", "utf8");
+    } catch {
+      // The original refusal wins even if the local summary cannot be written.
+    }
+  }
+}
+
+export function runtimeOperationFence(operation: ControlledOperation): () => Promise<void> {
+  const { policy, identity, reader } = runtimeContext(operation);
+  const beforePrivilege = operationFence(policy, identity, process.env.AW_GLOBAL_CONTROL_RECEIPT ?? "", reader);
+  return async () => {
+    try {
+      await beforePrivilege();
+    } catch (error) {
+      reportControlBlocked();
+      throw error;
+    }
+  };
+}
+
+async function main(): Promise<void> {
+  const [command, operation] = process.argv.slice(2);
+  if (process.argv.length !== 4 || !isOperation(operation) ||
+      (command !== "admit" && command !== "recheck" && command !== "deploy-checkpoint") ||
+      (command === "deploy-checkpoint" && operation !== "deploy")) {
+    throw new CliError("Usage: global-operation-control.ts <admit|recheck|deploy-checkpoint> <merge|branch-refresh|deploy>", 64);
+  }
+  if (command === "admit") {
+    const { policy, identity, reader } = runtimeContext(operation);
+    if (!process.env.GITHUB_OUTPUT) {
+      throw new CliError("Global operation control admission requires GITHUB_OUTPUT.", 77);
+    }
+    const receipt = await admitOperation(policy, identity, reader);
+    await appendLines(process.env.GITHUB_OUTPUT, [`receipt=${receipt}`]);
+    console.log(policy.enforcement === "staged"
+      ? "GLOBAL_OPERATION_CONTROL=STAGED_NOT_ENFORCED"
+      : "Global operation control: admitted; existing governance still required.");
+  } else if (command === "deploy-checkpoint") {
+    await issueDeployCheckpoint();
+  } else {
+    await runtimeOperationFence(operation)();
+  }
+}
+if (isMain(import.meta.url)) main().catch(error => {
+  reportControlBlocked();
+  handleError(error);
+});

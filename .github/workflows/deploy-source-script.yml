@@ -77,6 +77,7 @@ jobs:
       gateway_variable_handoff: ${{ steps.source.outputs.gateway_variable_handoff }}
       public_variable_handoff: ${{ steps.source.outputs.public_variable_handoff }}
       control_sha: ${{ steps.control_revision.outputs.commit }}
+      operation_control_receipt: ${{ steps.operation_deploy.outputs.receipt }}
 
     steps:
       # On a rerun github.sha is the old event revision. Pin the actual default-branch checkout once.
@@ -96,6 +97,13 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
           cache: npm
+
+      - name: Admit deployment under global operation control
+        if: "!(github.event_name == 'workflow_dispatch' && inputs.validation_only)"
+        id: operation_deploy
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit deploy
 
       - name: Install dependencies
         run: npm ci
@@ -553,6 +561,12 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Recheck global operation control after Environment approval
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ needs.prepare.outputs.operation_control_receipt }}
+        run: node control/scripts/global-operation-control.ts recheck deploy
+
       - name: Recheck Beta HEAD after Environment approval
         if: needs.prepare.outputs.release_channel == 'beta'
         shell: bash
@@ -657,6 +671,12 @@ jobs:
             "target/${DEPLOY_PRODUCT_DIRECTORY}/deploy.secrets.allowed" \
             "control/policies/deploy-secrets.json" \
             "$DEPLOY_SOURCE_REPOSITORY" "$DEPLOY_ENVIRONMENT" "$DEPLOY_PRODUCT"
+
+      - name: Final live deployment authorization checkpoint
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ needs.prepare.outputs.operation_control_receipt }}
+        run: node control/scripts/global-operation-control.ts deploy-checkpoint deploy
 
       - name: Stage authorized deployment Secrets
         env:

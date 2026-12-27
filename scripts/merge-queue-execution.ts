@@ -70,7 +70,8 @@ export async function enqueueVerifiedQueue(
   reader: JsonReader,
   scope: PrCiScope,
   writeToken: string,
-  requireCurrent: () => Promise<PrCiScope>
+  requireCurrent: () => Promise<PrCiScope>,
+  beforePrivilege: () => Promise<void> = async () => undefined
 ): Promise<string> {
   const branch = scope.targetBranch;
   if (!isGovernedBranch(scope.repository, branch)) {
@@ -88,12 +89,14 @@ export async function enqueueVerifiedQueue(
     writeToken
   );
   if (existing) return existing;
+  await beforePrivilege();
   const entry = await enqueueManagedPull(nodeId, scope.headSha, writeToken);
   if (!entry) throw new CliError("GitHub did not confirm the queue entry.", 75);
   try {
     await wakeQueueIntakeAfterEnqueue(
       async () => listPullQueueRefs(reader, scope),
       async () => {
+        await beforePrivilege();
         await wakeQueueIntake(scope.repository);
       }
     );

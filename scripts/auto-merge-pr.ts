@@ -18,6 +18,7 @@ import {
   requiredGateContexts,
 } from "./governance-gate-contract.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
+import { runtimeOperationFence } from "./global-operation-control.ts";
 import { isPullMergeQueueEnabled, squashManagedPull } from "./managed-pr-squash.ts";
 import { isApprovedPrivateCiCallerBootstrapPull } from "./private-ci-evidence.ts";
 import { enqueueVerifiedQueue } from "./merge-queue-execution.ts";
@@ -421,13 +422,16 @@ export async function armNativeAutoMerge(
   pull: unknown,
   run: (args: readonly string[], token: string) => Promise<string>,
   token: string,
-  readPull: () => Promise<unknown>
+  readPull: () => Promise<unknown>,
+  beforePrivilege: () => Promise<void> = async () => undefined
 ): Promise<NativeAutoMergeArm> {
   if (!isJsonRecord(pull)) return "unsupported";
   if (pull.merged === true) return "already-merged";
   const nodeId = getJsonString(pull, "node_id");
   if (!/^PR_[A-Za-z0-9_]+$/.test(nodeId)) return "unsupported";
   if (pull.auto_merge !== null && pull.auto_merge !== undefined) return "already-armed";
+  // Fence refusal must not fall through to the unsupported/native recovery path.
+  await beforePrivilege();
   try {
     await run(
       [
@@ -535,7 +539,8 @@ async function enqueueThroughQueue(
     governanceRunUrl: string;
     targetBranch: string;
   },
-  writeToken: string
+  writeToken: string,
+  beforePrivilege: () => Promise<void>
 ): Promise<void> {
   const { repository, prNumber, headSha, baseSha, governanceRunUrl, targetBranch } = identity;
   const statusPath = `repos/${repository}/commits/${headSha}/status`;
@@ -577,7 +582,7 @@ async function enqueueThroughQueue(
     }
     return current;
   };
-  await enqueueVerifiedQueue(reader, approved, writeToken, requireCurrent);
+  await enqueueVerifiedQueue(reader, approved, writeToken, requireCurrent, beforePrivilege);
   // The central queue scan intentionally skips repeating CI for a queued tree
   // identical to verified PR CI. In that reusable path the merge gate must be
   // published here; otherwise no central merge-group run would be dispatched.
@@ -607,6 +612,7 @@ async function enqueueThroughQueue(
     description,
     targetUrl: governanceRunUrl,
   };
+  await beforePrivilege();
   await postGithubCommitStatus({
     ...status,
     token: requireToken("status"),
@@ -618,6 +624,8 @@ async function enqueueThroughQueue(
 }
 
 async function main(): Promise<void> {
+  const beforePrivilege = runtimeOperationFence("merge");
+  await beforePrivilege();
   const [repository = "", number = "", headSha = "", baseSha = "", governanceRunUrl = ""] =
     process.argv.slice(2);
   const readToken = process.env.AW_MERGE_READ_TOKEN ?? "";
@@ -714,6 +722,7 @@ async function main(): Promise<void> {
   // GitHub's update-branch endpoint atomically checks the old head SHA; this
   // creates a new PR head and triggers fresh CI, rather than merging stale code.
   if (mustRefreshBehindBranch(pull, repository, targetBranch)) {
+    await beforePrivilege();
     await runGithubCli(
       [
         "api",
@@ -734,6 +743,7 @@ async function main(): Promise<void> {
   // snapshot must never be merged: refresh the unchanged head and let CI run again.
   const latestPull = await getGithubJson(pullPath, readToken);
   if (mustRefreshAdvancedBase(latestPull, headSha, baseSha, targetBranch)) {
+    await beforePrivilege();
     await runGithubCli(
       [
         "api",
@@ -773,7 +783,8 @@ async function main(): Promise<void> {
     await enqueueThroughQueue(
       reader,
       { repository, prNumber: Number(number), headSha, baseSha, governanceRunUrl, targetBranch },
-      writeToken
+      writeToken,
+      beforePrivilege
     );
     console.log(
       `Enqueued CI-approved pull request ${repository}#${number}@${headSha}; the GitHub merge queue completes validation and merge.`
@@ -788,7 +799,8 @@ async function main(): Promise<void> {
     autoMergePull,
     (args, token) => runGithubCli(args, token),
     writeToken,
-    () => getGithubJson(pullPath, readToken)
+    () => getGithubJson(pullPath, readToken),
+    beforePrivilege
   );
   if (armed === "already-merged") {
     if (
@@ -839,6 +851,7 @@ async function main(): Promise<void> {
     );
     return;
   }
+  await beforePrivilege();
   try {
     await squashManagedPull(repository, Number(number), headSha, writeToken);
   } catch (error) {

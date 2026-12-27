@@ -415,6 +415,13 @@ jobs:
             fi
           fi
 
+      - name: Admit branch refresh under global operation control
+        if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
+        id: operation_refresh
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit branch-refresh
+
       - name: Mint PR branch refresh token
         if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
         id: refresh_app
@@ -434,12 +441,16 @@ jobs:
         if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
         env:
           GH_TOKEN: ${{ steps.refresh_app.outputs.token }}
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_refresh.outputs.receipt }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
+          node scripts/global-operation-control.ts recheck branch-refresh
+          unset AW_GLOBAL_CONTROL_READ_TOKEN AW_GLOBAL_CONTROL_RECEIPT
           gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" -f "expected_head_sha=$HEAD_SHA"
           echo "::error::PR branch refreshed before CI; new HEAD requires a fresh signed gate."
           exit 75
@@ -897,6 +908,12 @@ jobs:
           ALLOW_MERGED_PR: "true"
         run: node scripts/resolve-pr-facts.ts fetch
 
+      - name: Admit automatic merge under global operation control
+        id: operation_merge
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit merge
+
       - name: Mint queue status token
         # A governed target is required by the payload contract.
         id: queue_status_app
@@ -937,6 +954,8 @@ jobs:
         # A governed target is required by the payload contract.
         env:
           AW_MERGE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_merge.outputs.receipt }}
           AW_MERGE_WRITE_TOKEN: ${{ steps.merge_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.queue_status_app.outputs.token }}
           AW_DISPATCH_API_TOKEN: ${{ steps.wake_app.outputs.token }}

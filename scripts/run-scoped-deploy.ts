@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { runtimeDeployCheckpoint } from "./global-operation-control.ts";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { deploySecretDirectory, deploySecretPlanPath } from "./resolve-deploy-secret-plan.ts";
@@ -176,6 +177,7 @@ function textValue(value: unknown): string {
 }
 
 async function main(): Promise<void> {
+  const verifyCheckpoint = runtimeDeployCheckpoint();
   const runnerTemp = process.env.RUNNER_TEMP ?? "";
   const entrypoint = process.env.DEPLOY_ENTRYPOINT ?? "";
   if (!runnerTemp) throw new CliError("RUNNER_TEMP is not set.", 64);
@@ -189,6 +191,7 @@ async function main(): Promise<void> {
   const planPath = join(runnerTemp, deploySecretPlanPath);
   const secretDirectory = join(runnerTemp, deploySecretDirectory);
   try {
+    verifyCheckpoint();
     const plan = JSON.parse(await readFile(planPath, "utf8")) as SecretPlan;
     const values = await loadScopedSecretValues(secretDirectory, plan);
     const publicVariablePath = join(runnerTemp, "action-worker-repository-vars.json");
@@ -212,6 +215,7 @@ async function main(): Promise<void> {
     }
     await rm(secretDirectory, { recursive: true, force: true });
     await rm(planPath, { force: true });
+    verifyCheckpoint();
     const child = spawnSync("bash", [entrypoint], {
       cwd: target,
       env,
