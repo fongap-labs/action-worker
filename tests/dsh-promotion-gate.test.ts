@@ -19,6 +19,41 @@ const make = () => {
   return doc;
 };
 const context={base,head,pr:12,baseLock,candidateLock,policyDigest};
+type LockFixture = {
+  engine: { repository:string; ref:string; version:string; commit:string };
+  source: { mode:string; tarball_integrity:string };
+};
+const correctionCase=(
+  mutateCandidate:(candidate:LockFixture)=>void=()=>{},
+  mutateBase:(base:LockFixture)=>void=()=>{},
+)=>{
+  const baseValue=JSON.parse(lock("0.4.0-rc.1",commit,"d")) as LockFixture;
+  mutateBase(baseValue);
+  const correctionBaseLock=JSON.stringify(baseValue)+"\n";
+  const candidate=JSON.parse(lock("0.4.0-rc.1",commit,"e")) as LockFixture;
+  mutateCandidate(candidate);
+  const correctionCandidateLock=JSON.stringify(candidate)+"\n";
+  const correctionReceipt={
+    ...receipt,
+    base_lock_digest:digest(correctionBaseLock),
+    candidate_lock_digest:digest(correctionCandidateLock),
+  };
+  const document=make();
+  const candidateRecord=document.dsh_upstream.candidates[record.candidate_key]!;
+  candidateRecord.tag=candidate.engine.ref;
+  candidateRecord.version=candidate.engine.version;
+  candidateRecord.commit_sha=candidate.engine.commit;
+  candidateRecord.promotion_receipt=correctionReceipt;
+  const observedTag=document.dsh_upstream.observed_tags["a".repeat(64)]!;
+  observedTag.tag=candidate.engine.ref;
+  observedTag.original_commit_sha=candidate.engine.commit;
+  observedTag.current_commit_sha=candidate.engine.commit;
+  return {
+    document,
+    context:{...context,baseLock:correctionBaseLock,candidateLock:correctionCandidateLock},
+    receipt:correctionReceipt,
+  };
+};
 test("only current complete immutable receipt permits candidate promotion",()=>{
   assert.deepEqual(matchingPromotionReceipt(make(),context),receipt);
   for(const wrong of [{...context,base:sha("1")},{...context,head:sha("1")},{...context,pr:13},{...context,candidateLock:candidateLock+" "},{...context,policyDigest:digest("other")}]) assert.throws(()=>matchingPromotionReceipt(make(),wrong));
@@ -28,6 +63,49 @@ test("only current complete immutable receipt permits candidate promotion",()=>{
   assert.throws(()=>matchingPromotionReceipt(moved,context),/moved/);
   const failed=make(); failed.dsh_upstream.candidates[record.candidate_key]!.status="REVIEW_REQUIRED";
   assert.throws(()=>matchingPromotionReceipt(failed,context),/lacks current/);
+});
+test("same-release artifact corrections require a matching complete promotion receipt",()=>{
+  const valid=correctionCase();
+  assert.deepEqual(matchingPromotionReceipt(valid.document,valid.context),valid.receipt);
+  delete valid.document.dsh_upstream.candidates[record.candidate_key]!.promotion_receipt;
+  assert.throws(
+    ()=>matchingPromotionReceipt(valid.document,valid.context),
+    /lacks current/,
+  );
+  const wrongReceipt=correctionCase();
+  wrongReceipt.document.dsh_upstream.candidates[record.candidate_key]!.promotion_receipt!.candidate_lock_digest=digest("wrong");
+  assert.throws(()=>matchingPromotionReceipt(wrongReceipt.document,wrongReceipt.context),/lacks current/);
+  const movedTag=correctionCase();
+  movedTag.document.dsh_upstream.observed_tags["a".repeat(64)]!.moved_at=record.updated_at;
+  assert.throws(()=>matchingPromotionReceipt(movedTag.document,movedTag.context),/moved/);
+});
+test("same-release correction rejects changes to release identity or an unchanged digest",()=>{
+  const cases=[
+    (candidate:LockFixture)=>{candidate.engine.repository="https://example.test/fork";},
+    (candidate:LockFixture)=>{candidate.engine.ref="dsh-v0.4.0-rc.2";},
+    (candidate:LockFixture)=>{candidate.engine.version="0.4.0-rc.2";},
+    (candidate:LockFixture)=>{candidate.engine.commit=sha("9");},
+    (candidate:LockFixture)=>{candidate.source.mode="registry";},
+    (candidate:LockFixture)=>{candidate.source.tarball_integrity="sha256:"+"d".repeat(64);},
+  ];
+  for(const mutate of cases){
+    const invalid=correctionCase(mutate);
+    assert.throws(
+      ()=>matchingPromotionReceipt(invalid.document,invalid.context),
+      /DSH upgrade must pin a new version and verified artifact digest/,
+    );
+  }
+  const baseIdentityCases=[
+    (baseLock:LockFixture)=>{baseLock.engine.repository="https://example.test/fork";},
+    (baseLock:LockFixture)=>{baseLock.source.mode="registry";},
+  ];
+  for(const mutateBase of baseIdentityCases){
+    const invalid=correctionCase(undefined,mutateBase);
+    assert.throws(
+      ()=>matchingPromotionReceipt(invalid.document,invalid.context),
+      /DSH upgrade must pin a new version and verified artifact digest/,
+    );
+  }
 });
 test("promotion receipt requires three distinct successful run identities",()=>{
   assert.deepEqual(validateDshPromotionReceipt(receipt),receipt);

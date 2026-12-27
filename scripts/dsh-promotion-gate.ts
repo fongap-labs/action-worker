@@ -25,8 +25,18 @@ export function matchingPromotionReceipt(document: StateLedgerDocument, context:
       value.engine.repository !== "https://github.com/deepseek-ai/deepseek-harness" ||
       value.source.mode !== "fixed-commit" || typeof value.source.tarball_integrity !== "string" ||
       !/^sha256:[0-9a-f]{64}$/.test(value.source.tarball_integrity) ||
-      value.source.tarball_integrity === prior.source.tarball_integrity ||
-      value.engine.version === prior.engine.version || value.engine.commit === prior.engine.commit) {
+      value.source.tarball_integrity === prior.source.tarball_integrity) {
+    throw new CliError("DSH upgrade must pin a new version and verified artifact digest.", 65);
+  }
+  const newRelease =
+    value.engine.version !== prior.engine.version && value.engine.commit !== prior.engine.commit;
+  const artifactCorrection =
+    value.engine.repository === prior.engine.repository &&
+    value.engine.ref === prior.engine.ref &&
+    value.engine.version === prior.engine.version &&
+    value.engine.commit === prior.engine.commit &&
+    value.source.mode === prior.source.mode;
+  if (!newRelease && !artifactCorrection) {
     throw new CliError("DSH upgrade must pin a new version and verified artifact digest.", 65);
   }
   const engine = value.engine;
