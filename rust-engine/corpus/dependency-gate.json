@@ -337,7 +337,7 @@
       "branch": "main",
       "key": "npm:typescript",
       "version": "^6.0.3",
-      "status": "excepted"
+      "status": "range-review"
     },
     {
       "repository": "fongap-labs/delta",

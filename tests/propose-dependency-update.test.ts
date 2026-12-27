@@ -226,7 +226,7 @@ test("only changed public plans require administrator authorization and publish 
   assert.equal(requiresProposalAuthorization("publish", 1), true);
 });
 
-test("known compatibility declarations require review after expiry rather than automatic upgrade", () => {
+test("removed compatibility exception requires an authorized alignment proposal", () => {
   const snapshot = {
     sha: "a".repeat(40),
     tree: "b".repeat(40),
@@ -240,6 +240,54 @@ test("known compatibility declarations require review after expiry rather than a
             typescript: "^6.0.3",
             "@typescript/native": "npm:typescript@7.0.2",
           },
+        }),
+      ],
+      ["pnpm-lock.yaml", "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies: {}\n"],
+      ["CHANGELOG.md", record],
+    ]),
+  };
+  const expected = JSON.stringify(
+    {
+      engines: { node: target },
+      packageManager: "pnpm@11.29.1",
+      devDependencies: {
+        typescript: "7.0.2",
+        "@typescript/native": "npm:typescript@7.0.2",
+      },
+    },
+    null,
+    2
+  );
+  for (const branch of [stableBranch] as const) {
+    for (const day of [date, "2027-01-01"]) {
+      const result = buildEngineeringProposal(
+        policy,
+        "fongap-labs/delta",
+        branch,
+        snapshot,
+        day,
+        true
+      );
+      assert.deepEqual(result.changes, [
+        { path: "package.json", mode: "100644", type: "blob", content: expected },
+      ]);
+      assert.equal(result.lockPath, "pnpm-lock.yaml");
+      assert.equal(requiresProposalAuthorization("prepare", result.changes.length), true);
+    }
+  }
+});
+
+test("active compatibility exceptions still suppress alignment proposals", () => {
+  const snapshot = {
+    sha: "a".repeat(40),
+    tree: "b".repeat(40),
+    files: new Map([
+      [
+        "package.json",
+        JSON.stringify({
+          engines: { node: target },
+          packageManager: "pnpm@11.29.1",
+          devDependencies: { vite: "^6.4.3" },
         }),
       ],
       ["pnpm-lock.yaml", "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies: {}\n"],
