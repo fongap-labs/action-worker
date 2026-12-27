@@ -22,7 +22,6 @@ export type ControlledOperation =
   | "release-dispatch"
   | "npm-release"
   | "engine-release"
-  | "mirror-dispatch"
   | "scheduler-dispatch"
   | "task-execution";
 export type ControlMode = "running" | "draining" | "stopped";
@@ -56,7 +55,7 @@ const exactKeys = (value: Record<string, unknown>, keys: readonly string[]): boo
 const isOperation = (operation: unknown): operation is ControlledOperation =>
   operation === "merge" || operation === "branch-refresh" || operation === "deploy" ||
   operation === "release" || operation === "release-dispatch" || operation === "npm-release" ||
-  operation === "engine-release" || operation === "mirror-dispatch" || operation === "scheduler-dispatch" || operation === "task-execution";
+  operation === "engine-release" || operation === "scheduler-dispatch" || operation === "task-execution";
 
 function requireIdentity(identity: OperationIdentity): void {
   if (
@@ -363,7 +362,7 @@ function runtimeContext(operation: ControlledOperation) {
 // step reads the live authority immediately before secret staging, and transfers
 // one short-lived local checkpoint. The product runner verifies it twice.
 const checkpointMaxAgeMs = 30_000;
-type CheckpointOperation = "deploy" | "mirror-dispatch";
+type CheckpointOperation = "deploy";
 type OperationCheckpoint = { schema_version: 1; checked_at_ms: number; receipt: string };
 
 export function assertFreshOperationCheckpoint(
@@ -373,7 +372,7 @@ export function assertFreshOperationCheckpoint(
 ): void {
   requireIdentity(identity);
   if (
-    (identity.operation !== "deploy" && identity.operation !== "mirror-dispatch") ||
+    identity.operation !== "deploy" ||
     !Number.isSafeInteger(now) ||
     !isJsonRecord(value) ||
     !exactKeys(value, ["schema_version", "checked_at_ms", "receipt"]) ||
@@ -396,7 +395,7 @@ export function assertFreshDeployCheckpoint(identity: OperationIdentity, value: 
 
 function operationCheckpointPath(identity: OperationIdentity): string {
   requireIdentity(identity);
-  if ((identity.operation !== "deploy" && identity.operation !== "mirror-dispatch") || !process.env.RUNNER_TEMP) {
+  if (identity.operation !== "deploy" || !process.env.RUNNER_TEMP) {
     throw new CliError("Global operation control checkpoint requires trusted RUNNER_TEMP.", 77);
   }
   return join(process.env.RUNNER_TEMP, `aw-global-operation-${identity.operation}-${identity.run_id}-${identity.run_attempt}.json`);
@@ -420,7 +419,7 @@ async function issueOperationCheckpoint(operation: CheckpointOperation): Promise
   writeFileSync(operationCheckpointPath(identity), JSON.stringify(checkpoint), { flag: "wx", mode: 0o600 });
 }
 
-export function runtimeOperationCheckpoint(operation: CheckpointOperation): () => void {
+function runtimeOperationCheckpoint(operation: CheckpointOperation): () => void {
   const policy = trustedPolicy();
   const identity = checkpointIdentity(operation);
   return () => {
@@ -428,11 +427,6 @@ export function runtimeOperationCheckpoint(operation: CheckpointOperation): () =
     let fd: number | undefined;
     try {
       if (process.env.GITHUB_REPOSITORY !== defaultControlRepository) throw new Error("Invalid control repository");
-      // The existing mirror observation step intentionally uses always(). A
-      // failed/skipped checkpoint step must never allow a prior local file.
-      if (operation === "mirror-dispatch" && process.env.AW_GLOBAL_CONTROL_CHECKPOINT_READY !== "true") {
-        throw new Error("Mirror checkpoint step did not succeed");
-      }
       fd = openSync(operationCheckpointPath(identity), constants.O_RDONLY | constants.O_NOFOLLOW);
       const info = fstatSync(fd);
       if (!info.isFile() || info.size > 2048 || (info.mode & 0o077) !== 0) {
@@ -514,11 +508,10 @@ export function runtimeOperationFence(operation: ControlledOperation): (() => Pr
 async function main(): Promise<void> {
   const [command, operation] = process.argv.slice(2);
   if (process.argv.length !== 4 || !isOperation(operation) ||
-      (command !== "admit" && command !== "admit-dispatch" && command !== "recheck" && command !== "deploy-checkpoint" && command !== "mirror-checkpoint") ||
+      (command !== "admit" && command !== "admit-dispatch" && command !== "recheck" && command !== "deploy-checkpoint") ||
       (command === "admit-dispatch" && operation !== "release" && operation !== "npm-release" && operation !== "deploy" && operation !== "scheduler-dispatch" && operation !== "task-execution") ||
-      (command === "deploy-checkpoint" && operation !== "deploy") ||
-      (command === "mirror-checkpoint" && operation !== "mirror-dispatch")) {
-    throw new CliError("Usage: global-operation-control.ts <admit|admit-dispatch|recheck|deploy-checkpoint|mirror-checkpoint> <controlled-operation>", 64);
+      (command === "deploy-checkpoint" && operation !== "deploy")) {
+    throw new CliError("Usage: global-operation-control.ts <admit|admit-dispatch|recheck|deploy-checkpoint> <controlled-operation>", 64);
   }
   if (command === "admit" || command === "admit-dispatch") {
     const { policy, identity, reader } = runtimeContext(operation);
@@ -541,8 +534,6 @@ async function main(): Promise<void> {
       : "Global operation control: admitted; existing governance still required.");
   } else if (command === "deploy-checkpoint") {
     await issueOperationCheckpoint("deploy");
-  } else if (command === "mirror-checkpoint") {
-    await issueOperationCheckpoint("mirror-dispatch");
   } else {
     await runtimeOperationFence(operation)();
   }

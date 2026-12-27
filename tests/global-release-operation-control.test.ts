@@ -9,7 +9,7 @@ import {
   admitDispatchedOperation,
   operationNotBefore,
   withDispatchControlReceipt,
-  assertFreshOperationCheckpoint,
+  assertFreshDeployCheckpoint,
   type ControlledOperation,
   type OperationControlPolicy,
   type OperationIdentity,
@@ -50,7 +50,7 @@ function authority() {
     },
   };
 }
-const ops: ControlledOperation[] = ["release", "release-dispatch", "npm-release", "engine-release", "mirror-dispatch"];
+const ops: ControlledOperation[] = ["release", "release-dispatch", "npm-release", "engine-release"];
 
 test("all second-stage operations retain staged/no-network and fail closed on stopped or stale generation", async () => {
   for (const operation of ops) {
@@ -73,7 +73,7 @@ test("all second-stage operations retain staged/no-network and fail closed on st
 test("release producer receipt is not an npm, engine or mirror admission, even in same run", async () => {
   const source = authority();
   const receipt = await admitOperation(active, id("release-dispatch"), source.reader);
-  for (const op of ["release", "npm-release", "engine-release", "mirror-dispatch"] as const) {
+  for (const op of ["release", "npm-release", "engine-release"] as const) {
     await assert.rejects(() => recheckOperation(active, id(op), receipt, source.reader), /receipt/);
   }
 });
@@ -310,23 +310,22 @@ test("trusted npm process strips control credential and receipt before building 
   }
 });
 
-test("mirror checkpoint binds operation/run/attempt and cannot recycle deploy or stale proof", async () => {
+test("deploy checkpoint only accepts the deployment identity after mirror exemption", async () => {
   const source = authority();
-  const identity = id("mirror-dispatch");
+  const identity = id("deploy");
   const receipt = await admitOperation(active, identity, source.reader);
   const proof = { schema_version: 1, checked_at_ms: 100000, receipt };
-  assert.doesNotThrow(() => assertFreshOperationCheckpoint(identity, proof, 100001));
-  assert.throws(() => assertFreshOperationCheckpoint(identity, proof, 130001), /stale/);
-  assert.throws(() => assertFreshOperationCheckpoint({ ...identity, run_attempt: "2" }, proof, 100001), /receipt/);
-  assert.throws(() => assertFreshOperationCheckpoint(id("deploy"), proof, 100001), /receipt/);
+  assert.doesNotThrow(() => assertFreshDeployCheckpoint(identity, proof, 100001));
+  assert.throws(() => assertFreshDeployCheckpoint(identity, proof, 130001), /stale/);
+  assert.throws(() => assertFreshDeployCheckpoint({ ...identity, run_attempt: "2" }, proof, 100001), /receipt/);
+  assert.throws(() => assertFreshDeployCheckpoint(id("release"), proof, 100001), /operation/);
 });
 
-test("actual mirror reconciliation remains read-only on no-change/inflight and refuses dispatch on stop", async () => {
+test("pure mirror still follows upstream while product operations are stopped", async () => {
   const source = authority();
-  const identity = id("mirror-dispatch");
-  const receipt = await admitOperation(active, identity, source.reader);
   source.set("stopped");
-  const fence = operationFence(active, identity, receipt, source.reader);
+  await assert.rejects(() => admitOperation(active, id("merge"), source.reader), /stopped/);
+  const reads = source.calls();
   const candidate = { tag: "dsh-v0.4.0-rc.1", version: "0.4.0-rc.1", sha: "a".repeat(40) };
   const old = { tag: "dsh-v0.3.0-rc.5", version: "0.3.0-rc.5", sha: "b".repeat(40) };
   const head = "c".repeat(40);
@@ -346,14 +345,13 @@ test("actual mirror reconciliation remains read-only on no-change/inflight and r
   } };
   const actions = (status: string) => ({ get: async () => ({ workflow_runs: [{ status }] }) });
   let calls = 0;
-  const dispatch = async () => { await fence(); calls += 1; };
+  const dispatch = async () => { calls += 1; };
   assert.equal(await reconcileDshMirror(candidate, mirror(candidate), upstream, actions("completed"), dispatch), "NO_CHANGE");
   assert.equal(await reconcileDshMirror(candidate, mirror(), upstream, actions("in_progress"), dispatch), "PENDING");
-  await assert.rejects(
-    () => reconcileDshMirror(candidate, mirror(), upstream, actions("completed"), dispatch),
-    /stopped/
-  );
   assert.equal(calls, 0);
+  assert.equal(await reconcileDshMirror(candidate, mirror(), upstream, actions("completed"), dispatch), "DISPATCHED");
+  assert.equal(calls, 1);
+  assert.equal(source.calls(), reads, "mirror must not read the product stop authority");
 });
 
 type Step = { name: string; id?: string; if?: string; run?: string; env?: Record<string, string> };
@@ -429,18 +427,17 @@ test("engine actual shell keeps all existing effects and gates every mutation, r
   assert.equal(syntax.status, 0, syntax.stderr);
 });
 
-test("mirror checkpoint is separate trusted step, original reconcile receives no new secret or write token", () => {
+test("pure mirror workflow remains independent of product stop and new credentials", () => {
   const steps = workflow("intake").jobs["state-recovery"]!.steps;
-  ordered(steps, "Admit mirror dispatch under global operation control", "Verify mirror dispatch control checkpoint");
-  ordered(steps, "Verify mirror dispatch control checkpoint", "Reconcile pure DSH engine mirror");
+  assert.ok(!steps.some(x => x.id === "operation_mirror" || x.id === "operation_mirror_checkpoint"));
   const mirror = step(steps, "Reconcile pure DSH engine mirror");
-  assert.ok(mirror.if?.includes("always()"));
+  assert.equal(mirror.if, "always() && steps.dsh_discovery.outcome == 'success' && steps.dsh_actions_app.outcome == 'success'");
   assert.equal(mirror.env?.AW_GLOBAL_CONTROL_READ_TOKEN, undefined);
   assert.equal(mirror.env?.AW_DSH_TARGET_WRITE_TOKEN, undefined);
-  assert.match(mirror.env?.AW_GLOBAL_CONTROL_CHECKPOINT_READY ?? "", /steps\.operation_mirror_checkpoint\.outcome == 'success'/);
-  assert.match(readFileSync("scripts/global-operation-control.ts", "utf8"), /AW_GLOBAL_CONTROL_CHECKPOINT_READY !== "true"/);
-  assert.match(step(steps, "Verify mirror dispatch control checkpoint").run ?? "", /mirror-checkpoint mirror-dispatch/);
-  assert.match(readFileSync("scripts/dsh-mirror-reconcile.ts", "utf8"), /verifyCheckpoint\(\);\s+await runText\("gh"/);
+  assert.equal(mirror.env?.AW_GLOBAL_CONTROL_CHECKPOINT_READY, undefined);
+  assert.equal(mirror.run, "node scripts/dsh-mirror-reconcile.ts");
+  assert.doesNotMatch(readFileSync("scripts/dsh-mirror-reconcile.ts", "utf8"), /global-operation-control|verifyCheckpoint/);
+  assert.doesNotMatch(readFileSync("scripts/global-operation-control.ts", "utf8"), /mirror-dispatch|mirror-checkpoint/);
 });
 
 test("manual task and CI follow-up deploy dispatches use the existing scheduler authority before transport", () => {

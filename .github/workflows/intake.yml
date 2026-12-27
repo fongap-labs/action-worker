@@ -1056,25 +1056,9 @@ jobs:
           AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
         run: node scripts/dsh-upstream-report-consumer.ts
 
-      - name: Admit mirror dispatch under global operation control
-        if: always() && steps.dsh_discovery.outcome == 'success' && steps.dsh_actions_app.outcome == 'success'
-        id: operation_mirror
-        env:
-          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
-        run: node scripts/global-operation-control.ts admit mirror-dispatch
-
-      - name: Verify mirror dispatch control checkpoint
-        if: always() && steps.operation_mirror.outcome == 'success'
-        id: operation_mirror_checkpoint
-        env:
-          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
-          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_mirror.outputs.receipt }}
-        run: node scripts/global-operation-control.ts mirror-checkpoint mirror-dispatch
-
       - name: Reconcile pure DSH engine mirror
         if: always() && steps.dsh_discovery.outcome == 'success' && steps.dsh_actions_app.outcome == 'success'
         env:
-          AW_GLOBAL_CONTROL_CHECKPOINT_READY: ${{ steps.operation_mirror_checkpoint.outcome == 'success' }}
           AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
           AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
           DSH_MIRROR_TAG: ${{ steps.dsh_discovery.outputs.mirror_tag }}
