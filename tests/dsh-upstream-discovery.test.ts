@@ -220,7 +220,7 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   const job = jobs["state-recovery"] as Record<string, unknown>;
   assert.equal(
     job.if,
-    "(github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery')"
+    "(github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)"
   );
   assert.deepEqual(job.permissions, { contents: "read" });
   const steps = job.steps as Array<Record<string, unknown>>;
@@ -254,9 +254,9 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   assert.deepEqual(actionsTokenWith["permission-actions"], "write");
   const reportConsumer = steps.find((step) => step.run === "node scripts/dsh-upstream-report-consumer.ts");
   assert.ok(reportConsumer);
-  assert.equal(discovery.if, undefined);
-  assert.equal(candidatePr.if, undefined);
-  assert.equal(reportConsumer.if, undefined);
+  assert.equal(discovery.if, "steps.recovery_trigger.outputs.run == 'true'");
+  assert.equal(candidatePr.if, "steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'");
+  assert.equal(reportConsumer.if, "steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'");
   const reportConsumerEnv = reportConsumer.env as Record<string, unknown>;
   assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_READ_TOKEN, "${{ steps.dsh_target_app.outputs.token }}");
   assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_ACTIONS_TOKEN, "${{ steps.dsh_actions_app.outputs.token }}");

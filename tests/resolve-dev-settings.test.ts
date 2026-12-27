@@ -38,7 +38,7 @@ test("retired dev protection wake path stays absent from settings reconciliation
     /github\.ref_name == github\.event\.repository\.default_branch/
   );
   assert.deepEqual(intake.on.push.branches, ["main"]);
-  assert.deepEqual(intake.on.push.paths, ["policies/**", "contracts/**"]);
+  assert.deepEqual(intake.on.push.paths, ["policies/**", "contracts/**", ".github/workflows/intake.yml", "scripts/dsh-mirror-reconcile.ts", "scripts/dsh-upstream-discovery.ts", "scripts/resolve-dsh-target-scope.ts"]);
   const recovery = parse(intakeSource).jobs["state-recovery"];
   assert.match(recovery.if, /github\.event\.schedule == '17 \* \* \* \*'/);
   assert.match(recovery.if, /github\.event\.action == 'run-state-recovery'/);

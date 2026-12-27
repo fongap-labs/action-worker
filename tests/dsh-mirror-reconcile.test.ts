@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { test } from "node:test";
 import { assessDshCandidates, parseDshTagRefs, selectDshMirrorCandidate } from "../scripts/dsh-upstream-discovery.ts";
 import { readDshValidationPolicy } from "../scripts/dsh-upstream-validation.ts";
@@ -64,4 +68,41 @@ test("hourly recovery uses freshly persisted observations and existing actions s
   assert.match(step, /steps\.dsh_target_app\.outputs\.token/);
   assert.match(step, /steps\.dsh_discovery\.outputs\.mirror_sha/);
   assert.doesNotMatch(step, /AW_DSH_TARGET_WRITE_TOKEN|secrets\./);
+});
+
+test("trusted control repair push triggers only immediate mirror recovery", (t) => {
+  const workflow = parseYaml(readFileSync(".github/workflows/intake.yml", "utf8"));
+  const steps = workflow.jobs["state-recovery"].steps as Array<{ name: string; id?: string; if?: string; run?: string }>;
+  const gate = steps.find((step) => step.id === "recovery_trigger")!;
+  assert.ok(gate.run);
+  for (const name of ["Recover orphaned and due governance tasks", "Open one governed DSH candidate pull request", "Consume identity-bound DSH validation reports"]) {
+    assert.match(steps.find((step) => step.name === name)?.if ?? "", /github\.event_name != 'push'/);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "dsh-recovery-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "--quiet"); git("config", "user.name", "fixture"); git("config", "user.email", "fixture");
+  mkdirSync(join(dir, "scripts")); mkdirSync(join(dir, "policies"));
+  writeFileSync(join(dir, "scripts/dsh-mirror-reconcile.ts"), "baseline");
+  writeFileSync(join(dir, "policies/repository-access.json"), "baseline");
+  git("add", "."); git("commit", "-qm", "baseline");
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(join(dir, "policies/repository-access.json"), "unrelated");
+  git("add", "."); git("commit", "-qm", "unrelated");
+  const unrelated = git("rev-parse", "HEAD");
+  writeFileSync(join(dir, "scripts/dsh-mirror-reconcile.ts"), "repair");
+  git("add", "."); git("commit", "-qm", "mirror repair");
+  const head = git("rev-parse", "HEAD");
+  const run = (event: string, before: string, control: string) => {
+    const out = join(dir, "github-output");
+    writeFileSync(out, "");
+    const r = spawnSync("bash", ["-c", gate.run!], { cwd: dir, env: { ...process.env, RECOVERY_EVENT: event, BEFORE_SHA: before, CONTROL_SHA: control, GITHUB_OUTPUT: out }, encoding: "utf8" });
+    return { status: r.status, output: readFileSync(out, "utf8").trim() };
+  };
+  assert.deepEqual(run("push", unrelated, head), { status: 0, output: "run=true" });
+  git("checkout", "--quiet", "--detach", unrelated);
+  assert.deepEqual(run("push", base, unrelated), { status: 0, output: "run=false" });
+  assert.deepEqual(run("push", "invalid", unrelated), { status: 65, output: "" });
+  assert.deepEqual(run("schedule", "", unrelated), { status: 0, output: "run=true" });
+  assert.deepEqual(run("repository_dispatch", "", unrelated), { status: 0, output: "run=true" });
 });
