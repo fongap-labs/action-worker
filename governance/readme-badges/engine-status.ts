@@ -554,12 +554,7 @@ export function renderRegion(s: EngineStatus, eol = "\n") {
     `<img src="${engineAsset}" width="860" alt="${xml(`DSH 镜像 ${dsh.version}，锁定 ${lock.version}，同步日期 ${dsh.date.slice(0, 10)}；DAH ${dah.version ?? "未发布"}，未接入，${dah.published ? "发布" : "基线"}日期 ${dah.date.slice(0, 10)}。两内核语言构成。`)}">`,
     "</div>",
     "",
-    "| DSH | DAH |",
-    "| :---: | :---: |",
-    `| [查看上游镜像](https://github.com/${delta}/tree/engine/dsh) · [${dsh.hasReleaseNotes ? "版本说明" : "上游版本"}](https://github.com/${upstream}/${dsh.hasReleaseNotes ? "releases/tag" : "tree"}/dsh-v${dsh.version}) | [查看自研内核](https://github.com/${delta}/tree/engine/dah)${dah.published ? ` · [版本说明](https://github.com/${delta}/releases/tag/${dah.releaseTag})` : ""} |`,
-    `| [上游 Commit](https://github.com/${upstream}/commit/${dsh.source})${dsh.previous ? ` · ${diffCell(dsh, upstream)}` : ""} | [${dah.published ? "发布 Commit" : "基线 Commit"}](https://github.com/${delta}/commit/${dah.sha})${dah.published && dah.previous ? ` · ${diffCell(dah, delta)}` : ""} |`,
-    "",
-    "锁定版本以 [engine/lock.json](engine/lock.json) 为准，不代表实际发行。DAH 未发布期间展示固定研发基线。语言占比按中央统计规则计算，低于 0.1% 合并为 Other。",
+    `锁定版本以 [engine/lock.json](engine/lock.json) 为准，不代表实际发行。DSH [${dsh.hasReleaseNotes ? "版本说明" : "上游版本"}](https://github.com/${upstream}/${dsh.hasReleaseNotes ? "releases/tag" : "tree"}/dsh-v${dsh.version}) · [提交](https://github.com/${upstream}/commit/${dsh.source})${dsh.previous ? ` · ${diffCell(dsh, upstream)}` : ""}；DAH ${dah.published ? `[版本说明](https://github.com/${delta}/releases/tag/${dah.releaseTag}) · [提交](https://github.com/${delta}/commit/${dah.sha})${dah.previous ? ` · ${diffCell(dah, delta)}` : ""}` : `未发布期间展示[固定研发基线](https://github.com/${delta}/commit/${dah.sha})`}。语言占比按中央统计规则计算，低于 0.1% 合并为 Other。`,
     "",
     engineEnd,
   ];

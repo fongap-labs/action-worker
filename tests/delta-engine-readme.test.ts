@@ -119,8 +119,12 @@ test("bootstrap uses only the exact old region; both versions and colors are dis
   assert.match(svg, /未接入/);
   assert.match(svg, /engine\/dsh/);
   assert.match(svg, /engine\/dah/);
-  assert.match(readme, /查看上游镜像/);
-  assert.match(readme, /查看自研内核/);
+  assert.doesNotMatch(readme, /\| DSH \| DAH \|/);
+  assert.match(readme, /DSH \[版本说明\]/);
+  assert.match(
+    readme,
+    /固定研发基线\]\(https:\/\/github.com\/fongap-labs\/delta\/commit\//,
+  );
   assert.equal(calls(), 2);
   const next = await collectStatus({ ...opts, previous: s });
   assert.equal(calls(), 2);
