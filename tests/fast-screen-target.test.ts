@@ -124,7 +124,7 @@ test("fast screen blocks malformed source and redacts private paths", (context) 
   assert.match(describeFastScreenFailure(result.failures[0]!, false), /settings\.json/);
 });
 
-test("only the central generated engine status SVG gets a safe XML fast-screen", (t) => {
+test("the central generated engine status SVG retains digest-bound safe XML screening", (t) => {
   const { root, commit } = createRepository();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = "docs/assets/engine-status.svg";
@@ -173,4 +173,59 @@ test("only the central generated engine status SVG gets a safe XML fast-screen",
       "syntax",
     );
   }
+});
+
+test("the exact README architecture SVG is screened as passive XML", (t) => {
+  const { root, commit } = createRepository();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = "docs/assets/architecture.svg";
+  mkdirSync(join(root, "docs", "assets"), { recursive: true });
+  assert.equal(fastScreenParser(path), "xml");
+  assert.equal(fastScreenParser("docs/assets/unreviewed.svg"), undefined);
+  assert.equal(fastScreenParser("src/architecture.svg"), undefined);
+  const wrap = (body: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 1050" role="img" aria-labelledby="title desc">${body}</svg>\n`;
+  const write = (source: string) => writeFileSync(join(root, path), source);
+  write(wrap(`<title id="title">Architecture</title><desc id="desc">职责边界</desc>
+    <!-- documented brand asset -->
+    <style>svg{font-family:system-ui,"Segoe UI",sans-serif}
+      .card{fill:#FFFFFF;stroke:#005A9C}
+      @media (prefers-color-scheme:dark){.card{fill:#111B2A}}</style>
+    <g><rect class="card" x="10" y="10" width="80" height="40" rx="4"/>
+    <path d="M10 50 H40 V80" stroke="#005A9C" fill="none"/>
+    <text x="30" y="30" font-size="14">Delta</text></g>`));
+  const head = commit();
+  const screen = () => screenChangedFiles(root, "0".repeat(40), head, [path]);
+  assert.deepEqual(screen(), { checked: 1, deferred: 0, failures: [] });
+  const maliciousBody = [
+    "<script>bad()</script>",
+    '<animate attributeName="href"/>',
+    "<foreignObject/>",
+    '<image href="https://example.invalid/image.svg"/>',
+    '<a href="https://example.invalid/"><rect/></a>',
+    '<use href="#shape"/>',
+    '<rect onclick="bad()"/>',
+    '<rect style="fill:red"/>',
+    '<rect fill="url(https://example.invalid/asset.svg)"/>',
+    '<style>svg{fill:URL(https://example.invalid/asset.svg)}</style>',
+    '<style>@import "evil.css";</style>',
+    '<style>@font-face{font-family:test;src:"evil"}</style>',
+    '<style>svg{fill:image-set("evil")}</style>',
+    '<style>svg{fill:u\\72l("evil")}</style>',
+    "<g>",
+  ];
+  for (const body of maliciousBody) {
+    write(wrap(body));
+    assert.equal(screen().failures[0]?.reason, "syntax", body);
+  }
+  for (const prefix of [
+    '<?xml-stylesheet href="https://example.invalid/evil.css"?>',
+    '<!DOCTYPE svg [<!ENTITY remote SYSTEM "https://example.invalid/evil">]>',
+  ]) {
+    write(prefix + wrap("<rect/>"));
+    assert.equal(screen().failures[0]?.reason, "syntax", prefix);
+  }
+  write(" ".repeat(8 * 1024 * 1024 + 1));
+  assert.equal(screen().failures[0]?.reason, "syntax");
+  assert.equal(screen().deferred, 0);
 });
