@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
 	isAllowedDeltaMaintenanceChange,
+	isDeltaMaintenanceControlAuthorized,
 	isDeltaMaintenanceRoot,
 	matchesChannelRepair,
 	matchesChannelRepairCandidateControl,
@@ -104,10 +105,7 @@ test("only the exact reviewed Delta PR may pin maintenance control to its head",
 	assert.equal(matchesCandidate("fongap-labs/delta", "556"), false);
 	assert.equal(matchesCandidate("fongap-labs/delta", "555", "a".repeat(40)), false);
 	assert.equal(matchesCandidate("fongap-labs/delta", "555", head, "b".repeat(40)), false);
-	assert.equal(
-		matchesCandidate("fongap-labs/delta", "555", "b".repeat(40), "b".repeat(40)),
-		true,
-	);
+	assert.equal(matchesCandidate("fongap-labs/delta", "555", "b".repeat(40), "b".repeat(40)), false);
 	assert.equal(
 		matchesCandidate("fongap-labs/delta", "555", head, head, [
 			...changes,
@@ -130,6 +128,81 @@ test("only the exact reviewed Delta PR may pin maintenance control to its head",
 			headEntries.map(entry => entry.replace("3b89571", "4b89571")),
 		),
 		false,
+	);
+});
+
+test("Delta channel repair requires the exact PR head control in the real authorization branch", () => {
+	const base = "d".repeat(40);
+	const head = "c241fa150a276d32dea0a9d97c83d179446d07c8";
+	const changes = [
+		{ path: ".github/execution-manifest.json", status: "M" },
+		{ path: ".github/dependabot.yml", status: "M" },
+	];
+	const baseEntries = [
+		"100644 blob e8e260acca0fde9c5a01b8456285bc2fc3e298f9\t.github/execution-manifest.json",
+		"100644 blob 52cb5f227b8154dc0c3394c4d8cc5c432c513e0a\t.github/dependabot.yml",
+	];
+	const headEntries = [
+		"100644 blob 3b89571da878bbd35a31f57fb67d1bc70e816a54\t.github/execution-manifest.json",
+		"100644 blob a4420a81d8e10c969f4407cbd3785e2b19d7049f\t.github/dependabot.yml",
+	];
+	const authorize = (
+		prNumber: string,
+		controlSha: string,
+		repairChanges = changes,
+		before = baseEntries,
+		after = headEntries,
+	) =>
+		isDeltaMaintenanceControlAuthorized(
+			"fongap-labs/delta",
+			prNumber,
+			controlSha,
+			base,
+			head,
+			repairChanges,
+			before,
+			after,
+		);
+
+	assert.equal(authorize("555", head), true);
+	assert.equal(authorize("555", base), false);
+	assert.equal(authorize("556", base), false);
+	assert.equal(authorize("0", head), false);
+	assert.equal(
+		authorize(
+			"555",
+			base,
+			changes,
+			baseEntries,
+			headEntries.map(entry => entry.replace("3b89571", "4b89571")),
+		),
+		false,
+	);
+	assert.equal(
+		isDeltaMaintenanceControlAuthorized(
+			"fongap-labs/delta",
+			"556",
+			base,
+			base,
+			head,
+			[{ path: "README.md", status: "M" }],
+			[],
+			[],
+		),
+		true,
+	);
+	assert.equal(
+		isDeltaMaintenanceControlAuthorized(
+			"fongap-labs/delta",
+			"0",
+			head,
+			base,
+			head,
+			[{ path: "README.md", status: "M" }],
+			[],
+			[],
+		),
+		true,
 	);
 });
 

@@ -84,6 +84,7 @@ export function matchesVerifierRepair(
 // Exact transitional admission for the reviewed Delta CI channel repair.
 // The base may advance, but both sides of each reviewed blob transition stay pinned.
 const channelRepairPrNumber = "555";
+const channelRepairHead = "c241fa150a276d32dea0a9d97c83d179446d07c8";
 const channelRepairBlobs = new Map([
   [".github/execution-manifest.json", ["e8e260acca0fde9c5a01b8456285bc2fc3e298f9", "3b89571da878bbd35a31f57fb67d1bc70e816a54"]],
   [".github/dependabot.yml", ["52cb5f227b8154dc0c3394c4d8cc5c432c513e0a", "a4420a81d8e10c969f4407cbd3785e2b19d7049f"]],
@@ -104,18 +105,46 @@ export function matchesChannelRepair(
 }
 
 export function matchesChannelRepairCandidateControl(
-  repository: string,
-  prNumber: string,
-  controlSha: string,
+	repository: string,
+	prNumber: string,
+	controlSha: string,
   head: string,
   changes: readonly {status: string; path: string}[],
   baseEntries: readonly string[],
   headEntries: readonly string[],
 ): boolean {
-  return repository === "fongap-labs/delta" &&
-    prNumber === channelRepairPrNumber &&
-    controlSha === head &&
-    matchesChannelRepair(changes, baseEntries, headEntries);
+	return repository === "fongap-labs/delta" &&
+		prNumber === channelRepairPrNumber &&
+		head === channelRepairHead &&
+		controlSha === head &&
+		matchesChannelRepair(changes, baseEntries, headEntries);
+}
+
+export function isDeltaMaintenanceControlAuthorized(
+	repository: string,
+	prNumber: string,
+	controlSha: string,
+	baseSha: string,
+	headSha: string,
+	changes: readonly { status: string; path: string }[],
+	baseEntries: readonly string[],
+	headEntries: readonly string[],
+): boolean {
+	const isChannelRepairChangeSet =
+		changes.length === channelRepairBlobs.size &&
+		changes.every(({ path }) => channelRepairBlobs.has(path));
+	if (isChannelRepairChangeSet) {
+		return matchesChannelRepairCandidateControl(
+			repository,
+			prNumber,
+			controlSha,
+			headSha,
+			changes,
+			baseEntries,
+			headEntries,
+		);
+	}
+	return controlSha === (prNumber === "0" ? headSha : baseSha);
 }
 
 const documentRoots = ["docs/", "evidence/"];
@@ -286,14 +315,12 @@ export async function verifyDeltaMaintenanceCi(
 	);
 
 	const controlSha = (await git(controlRoot, ["rev-parse", "HEAD"])).trim();
-	const expectedControlSha =
-		context.prNumber === "0" ? context.head : context.base;
 	if (
-		controlSha !== expectedControlSha &&
-		!matchesChannelRepairCandidateControl(
+		!isDeltaMaintenanceControlAuthorized(
 			context.repository,
 			context.prNumber,
 			controlSha,
+			context.base,
 			context.head,
 			changes,
 			channelRepairEntries.base,
