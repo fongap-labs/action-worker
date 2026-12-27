@@ -120,14 +120,6 @@
     {
       "repository": "fongap-labs/delta",
       "branch": "main",
-      "dependency": "npm:typescript",
-      "declaration": "^6.0.3",
-      "reason": "Delta #112/#115 validated native TypeScript 7.0.2 via @typescript/native; TypeScript 6 remains necessary for Typert, repository semantic tools and bundler peers. Review when the supported programmatic API is available; do not auto-extend.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "repository": "fongap-labs/delta",
-      "branch": "main",
       "dependency": "npm:vite",
       "declaration": "^6.4.3",
       "reason": "Delta Custom apps/web keeps its Vite 6 and Vite 6 React plugin profile while migration compatibility is validated; review this exception before expiry. (carried from former custom branch after main cutover)",
