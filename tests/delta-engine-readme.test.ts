@@ -119,6 +119,14 @@ test("bootstrap uses only the exact old region; both versions and colors are dis
   assert.match(svg, /未接入/);
   assert.match(svg, /engine\/dsh/);
   assert.match(svg, /engine\/dah/);
+  assert.match(svg, /height="614" viewBox="0 0 860 614"/);
+  assert.match(svg, /cy="437" r="62".*stroke-width="21"/);
+  assert.match(svg, /y="528".*TypeScript/);
+  assert.match(svg, /同步日期/);
+  assert.match(svg, /基线日期/);
+  assert.doesNotMatch(svg, /（UTC）/);
+  const firstDash = Number(svg.match(/stroke-dasharray="([\d.]+) /)?.[1]);
+  assert.ok(Math.abs(firstDash - (2 / 3) * 2 * Math.PI * 62) < 1e-8);
   assert.doesNotMatch(readme, /\| DSH \| DAH \|/);
   assert.match(readme, /DSH \[版本说明\]/);
   assert.match(
@@ -359,6 +367,8 @@ test("simultaneous valid DSH and DAH update yields one deterministic main-only p
   assert.ok(plan["README.md"]);
   assert.deepEqual(Object.keys(plan).sort(), ["README.md", engineAsset].sort()); // version and date now share the visual card
   assert.match(plan[engineAsset]!, /0\.1\.0/);
+  assert.match(plan[engineAsset]!, /发布日期/);
+  assert.doesNotMatch(plan[engineAsset]!, /（UTC）/);
   const repeat = await collectStatus({
     ...opts,
     previous: snapshot,
