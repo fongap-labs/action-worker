@@ -12,10 +12,11 @@ import { buildHeatmap, selectDashboardModelUsageRows, usageSection } from '#targ
 import { loadUpstreamDaily } from '#target/src/observability/token-usage-store.ts';
 import { preflight } from '#target/apps/gateway/preflight.ts';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs, { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { squareBrandLogo } from './contract-version.mjs';
+import { pngBrandLogo, squareBrandLogo } from './contract-version.mjs';
 
 // The compact dashboard layout is identified by structure, not by a single brand hex:
 // the approved palette can change while the grid, favicon canvas and compact table stay.
@@ -1095,7 +1096,28 @@ try {
     assert.ok(!source.includes('<text'), 'favicon must not depend on a font glyph');
     const page = await dashboardResponse(new Request('https://gateway.example.com/'), { AIG_LOG_LEVEL: 'none' });
     const html = await page.text();
-    if (squareBrandLogo) {
+    if (pngBrandLogo) {
+      assert.match(THEME_CSS, /--brand:#2458CC;--brand-hover:#1B44A3;--brand-soft:#EAF0FD;/);
+      assert.match(THEME_CSS, /--brand:#6C9BFF;--brand-hover:#9AB8FF;--brand-soft:#1E2E5C;/);
+      const favicon = html.match(/<link rel="icon" type="image\/png" sizes="48x48" href="(data:image\/png;base64,[^"]+)"/)?.[1];
+      const header = html.match(/<a class="brand"[^>]*>\s*<img class="brand-logo" src="(data:image\/png;base64,[^"]+)" width="36" height="36" alt="" aria-hidden="true">/)?.[1];
+      const assets = [
+        [header, 256, 'd01b46a28a32dea3c118134c9f9b53c4690fbb064e7d8ca76ee844db7d7f5f23'],
+        [favicon, 48, '6b9ee386599a5771a4f37a74cdc4b4dddaff3ea2ad1db7ed8aef733476d33952'],
+      ];
+      for (const [uri, size, digest] of assets) {
+        assert.ok(uri, 'the dashboard emits the approved inline PNG');
+        const bytes = Buffer.from(uri.split(',')[1], 'base64');
+        const file = readFileSync(join(root, 'resources', 'brand', `ai-gateway-logo-${size}x${size}.png`));
+        assert.deepEqual(bytes, file, 'dashboard and repository must use the same asset');
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), digest, 'asset must match the approved logo');
+        assert.equal(bytes.readUInt32BE(16), size);
+        assert.equal(bytes.readUInt32BE(20), size);
+      }
+      assert.match(THEME_CSS, /\.brand-logo\{[^}]*width:36px;height:36px;flex-shrink:0/);
+      assert.match(page.headers.get('content-security-policy') ?? '', /img-src 'self' data:/);
+      assert.match(readFileSync(join(root, 'README.md'), 'utf8'), /<img src="resources\/brand\/ai-gateway-logo-256x256\.png"/);
+    } else if (squareBrandLogo) {
       const theme = fs.readFileSync(join(root, 'src', 'dashboard', 'theme.ts'), 'utf8');
       const brandColor = THEME_CSS.match(/--brand:(#[0-9A-Fa-f]{6});/)?.[1];
       assert.ok(brandColor, 'dashboard declares an approved brand color');

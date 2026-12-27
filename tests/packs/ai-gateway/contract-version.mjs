@@ -41,3 +41,4 @@ const probe = trackStreamResponse(
 await probe.arrayBuffer();
 export const missingFinishReasonContract = chatDoneOutcome === "failure";
 export const squareBrandLogo = typeof theme.BRAND_LOGO_SVG === "string";
+export const pngBrandLogo = "BRAND_LOGO_DATA_URL" in theme || "BRAND_FAVICON_DATA_URL" in theme;
