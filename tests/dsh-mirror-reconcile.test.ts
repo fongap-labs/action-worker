@@ -7,7 +7,7 @@ import { parse as parseYaml } from "yaml";
 import { test } from "node:test";
 import { assessDshCandidates, parseDshTagRefs, selectDshMirrorCandidate } from "../scripts/dsh-upstream-discovery.ts";
 import { readDshValidationPolicy } from "../scripts/dsh-upstream-validation.ts";
-import { reconcileDshMirror, parseMirrorSnapshot } from "../scripts/dsh-mirror-reconcile.ts";
+import { reconcileDshMirror, parseMirrorSnapshot, waitForDshMirror } from "../scripts/dsh-mirror-reconcile.ts";
 
 const policy = readDshValidationPolicy();
 const candidate = { tag: "dsh-v0.4.0-rc.1", version: "0.4.0-rc.1", sha: "a".repeat(40) };
@@ -105,4 +105,32 @@ test("trusted control repair push triggers only immediate mirror recovery", (t) 
   assert.deepEqual(run("push", "invalid", unrelated), { status: 65, output: "" });
   assert.deepEqual(run("schedule", "", unrelated), { status: 0, output: "run=true" });
   assert.deepEqual(run("repository_dispatch", "", unrelated), { status: 0, output: "run=true" });
+});
+
+test("post-dispatch observation waits for a verified actual mirror without dispatching twice", async () => {
+  let count = 0;
+  let pauses = 0;
+  const nextHead = "f".repeat(40);
+  const reader = { get: async (path: string) => {
+    if (path.includes("/git/ref/")) {
+      count++;
+      return { object: { sha: count < 3 ? mirrorHead : nextHead } };
+    }
+    return path.endsWith(nextHead) ? { ...snapshot(candidate, newTree), sha: nextHead } : snapshot();
+  } };
+  const upstreamReader = { get: async () => ({ sha: candidate.sha, commit: { tree: { sha: newTree } } }) };
+  assert.equal(await waitForDshMirror(candidate, reader, upstreamReader, async () => { pauses++; }, 4), "SYNCED");
+  assert.equal(count, 3);
+  assert.equal(pauses, 2);
+});
+
+test("mirror observation times out without inventing a sync, and rejects a wrong immutable tree", async () => {
+  let pauses = 0;
+  const waiting = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : snapshot() };
+  const upstreamReader = { get: async () => ({ sha: candidate.sha, commit: { tree: { sha: newTree } } }) };
+  assert.equal(await waitForDshMirror(candidate, waiting, upstreamReader, async () => { pauses++; }, 3), "PENDING");
+  assert.equal(pauses, 2);
+  const wrong = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : snapshot(candidate, oldTree) };
+  await assert.rejects(waitForDshMirror(candidate, wrong, upstreamReader, async () => {}, 1), /tree does not match/);
+  await assert.rejects(waitForDshMirror(candidate, waiting, upstreamReader, async () => {}, 10), /bound is invalid/);
 });
