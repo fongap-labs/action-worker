@@ -83,12 +83,20 @@ export function matchesVerifierRepair(
 
 // Exact transitional admission for the reviewed Delta CI channel repair.
 // The base may advance, but both sides of each reviewed blob transition stay pinned.
-const channelRepairPrNumber = "555";
-const channelRepairHead = "c241fa150a276d32dea0a9d97c83d179446d07c8";
-const channelRepairBlobs = new Map([
-  [".github/execution-manifest.json", ["e8e260acca0fde9c5a01b8456285bc2fc3e298f9", "3b89571da878bbd35a31f57fb67d1bc70e816a54"]],
-  [".github/dependabot.yml", ["52cb5f227b8154dc0c3394c4d8cc5c432c513e0a", "a4420a81d8e10c969f4407cbd3785e2b19d7049f"]],
-]);
+// Shared with the Rust compatibility inventory, inside the fingerprinted engine tree.
+// This remains the exact existing #555 approval, not a product CI exemption.
+const channelRepairPolicy = JSON.parse(readFileSync(
+  new URL("../rust-engine/src/delta-maintenance-channel.json", import.meta.url),
+  "utf8",
+)) as {
+  repository: string;
+  pr_number: string;
+  candidate_head: string;
+  blobs: Record<string, [string, string]>;
+};
+const channelRepairPrNumber = channelRepairPolicy.pr_number;
+const channelRepairHead = channelRepairPolicy.candidate_head;
+const channelRepairBlobs = new Map(Object.entries(channelRepairPolicy.blobs));
 export function matchesChannelRepair(
   changes: readonly {status: string; path: string}[],
   baseEntries: readonly string[],
@@ -113,7 +121,7 @@ export function matchesChannelRepairCandidateControl(
   baseEntries: readonly string[],
   headEntries: readonly string[],
 ): boolean {
-	return repository === "fongap-labs/delta" &&
+	return repository === channelRepairPolicy.repository &&
 		prNumber === channelRepairPrNumber &&
 		head === channelRepairHead &&
 		controlSha === head &&

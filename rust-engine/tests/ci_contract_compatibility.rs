@@ -75,6 +75,7 @@ fn compatibility_inventory_counts_all_authorized_repositories() {
             archived: 1,
             manifests: 2,
             incompatible: 0,
+            maintenance_only: 0,
         }
     );
 }
@@ -166,4 +167,99 @@ impl ReadJson for ChangingInventory {
 fn truncated_or_inconsistent_pagination_never_reports_success() {
     let reader = ChangingInventory { page: Cell::new(0) };
     assert!(scan(&reader).unwrap_err().contains("changed"));
+}
+
+// The actual reviewed #555 manifest bytes, including the final newline.
+const DELTA_APPROVED_MANIFEST: &str = r#"{
+  "schema_version": "1",
+  "operations": {
+    "ci": {
+      "jobs": [
+        {
+          "id": "windows",
+          "runner_profile": "windows-standard",
+          "command": [
+            "pwsh",
+            "-NoProfile",
+            "-File",
+            "{central_root}/tests/packs/delta/windows-desktop-ci.ps1",
+            "-TargetRoot",
+            "{target_root}"
+          ],
+          "timeout_minutes": 90,
+          "capability_requests": [
+            "source.read"
+          ]
+        }
+      ]
+    }
+  }
+}
+"#;
+
+fn reviewed_delta_fixture(name: &str, private: bool, response: Value) -> Fixture {
+    Fixture {
+        repositories: json!({
+            "total_count": 1,
+            "repositories": [{
+                "full_name": name, "default_branch": "product", "private": private, "archived": false
+            }]
+        }),
+        manifests: HashMap::from([(name.to_string(), Some(response))]),
+    }
+}
+
+fn reviewed_delta_response() -> Value {
+    json!({
+        "type": "file",
+        "sha": "3b89571da878bbd35a31f57fb67d1bc70e816a54",
+        "encoding": "base64",
+        "content": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, DELTA_APPROVED_MANIFEST)
+    })
+}
+
+#[test]
+fn reviewed_delta_manifest_is_classified_as_maintenance_not_product_acceptance() {
+    let result = scan(&reviewed_delta_fixture(
+        "fongap-labs/delta",
+        false,
+        reviewed_delta_response(),
+    ))
+    .expect("scan");
+    assert_eq!(result.incompatible, 0);
+    assert_eq!(result.maintenance_only, 1);
+
+    // Product and private CI still require real Linux CI.
+    let manifest: Value = serde_json::from_str(DELTA_APPROVED_MANIFEST).unwrap();
+    assert!(aw_engine::execution::resolve_linux_shards(&manifest).is_err());
+    assert!(aw_engine::execution::inspect_private_ci_plan(Some(&manifest), true).is_err());
+}
+
+#[test]
+fn maintenance_classification_rejects_other_repos_private_and_modified_blobs() {
+    let assert_rejected = |name: &str, private: bool, response: Value| {
+        let result = scan(&reviewed_delta_fixture(name, private, response)).expect("scan");
+        assert_eq!(result.incompatible, 1);
+        assert_eq!(result.maintenance_only, 0);
+    };
+    assert_rejected("fongap-labs/other", false, reviewed_delta_response());
+    assert_rejected("fongap-labs/delta", true, reviewed_delta_response());
+    let mut changed_sha = reviewed_delta_response();
+    changed_sha["sha"] = json!("a".repeat(40));
+    assert_rejected("fongap-labs/delta", false, changed_sha);
+    let mut changed_type = reviewed_delta_response();
+    changed_type["type"] = json!("symlink");
+    assert_rejected("fongap-labs/delta", false, changed_type);
+    let mut changed_bytes = reviewed_delta_response();
+    let changed = DELTA_APPROVED_MANIFEST.replace("90", "91");
+    changed_bytes["content"] = json!(base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        changed,
+    ));
+    assert_rejected("fongap-labs/delta", false, changed_bytes);
+    // A normal valid Linux manifest automatically exits the maintenance classification.
+    let result = scan(&reviewed_delta_fixture("fongap-labs/delta", false, encode(compatible())))
+        .expect("scan");
+    assert_eq!(result.incompatible, 0);
+    assert_eq!(result.maintenance_only, 0);
 }

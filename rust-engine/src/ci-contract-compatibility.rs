@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 const MAX_PAGES: usize = 5;
 const MANIFEST: &str = ".github/execution-manifest.json";
@@ -11,6 +12,7 @@ pub struct ScanResult {
     pub archived: usize,
     pub manifests: usize,
     pub incompatible: usize,
+    pub maintenance_only: usize,
 }
 
 pub trait ReadJson {
@@ -23,7 +25,7 @@ fn object(value: &Value) -> Result<&serde_json::Map<String, Value>, String> {
         .ok_or_else(|| "CI compatibility inventory is malformed.".to_string())
 }
 
-fn decode_manifest(value: &Value) -> Result<Value, String> {
+fn decode_manifest(value: &Value) -> Result<(Value, String), String> {
     let data = object(value)?;
     if data.get("encoding").and_then(Value::as_str) != Some("base64") {
         return Err("CI compatibility manifest response is invalid.".to_string());
@@ -42,8 +44,10 @@ fn decode_manifest(value: &Value) -> Result<Value, String> {
     if STANDARD.encode(&bytes) != compact {
         return Err("CI compatibility manifest is not canonical base64.".to_string());
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|_| "CI compatibility manifest is malformed.".to_string())
+    let manifest = serde_json::from_slice(&bytes)
+        .map_err(|_| "CI compatibility manifest is malformed.".to_string())?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    Ok((manifest, digest))
 }
 
 fn manifest_is_compatible(value: &Value) -> bool {
@@ -88,13 +92,52 @@ fn manifest_is_compatible(value: &Value) -> bool {
     !jobs.is_empty() && has_linux
 }
 
+// Recognize only the existing, reviewed public Delta maintenance channel.
+// This inventory classification is not a CI receipt, product test, or release approval.
+// The shared authority lives in the locked Rust source tree and is consumed by
+// delta-maintenance-ci.ts for the original PR transition as well.
+fn reviewed_maintenance_channel(
+    policy: &Value,
+    repository: &str,
+    private: bool,
+    response: &Value,
+    manifest: &Value,
+    digest: &str,
+) -> bool {
+    if private
+        || policy.get("repository").and_then(Value::as_str) != Some(repository)
+        || response.get("type").and_then(Value::as_str) != Some("file")
+        || policy.get("manifest_sha256").and_then(Value::as_str) != Some(digest)
+    {
+        return false;
+    }
+    let approved_blob = policy
+        .get("blobs")
+        .and_then(|blobs| blobs.get(MANIFEST))
+        .and_then(|transition| transition.get(1))
+        .and_then(Value::as_str);
+    if approved_blob.is_none() || response.get("sha").and_then(Value::as_str) != approved_blob {
+        return false;
+    }
+    // Verify the approved bytes are still a valid, single Windows CI declaration.
+    // Do not relax the Linux product executor or the private CI contract.
+    let Ok(parsed) = crate::execution::parse_execution_manifest(manifest) else {
+        return false;
+    };
+    let jobs = parsed.jobs("ci");
+    jobs.len() == 1 && jobs[0].id == "windows"
+}
+
 pub fn scan(reader: &dyn ReadJson) -> Result<ScanResult, String> {
+    let policy: Value = serde_json::from_str(include_str!("delta-maintenance-channel.json"))
+        .map_err(|_| "CI compatibility maintenance authority is malformed.".to_string())?;
     let mut result = ScanResult {
         repositories: 0,
         active: 0,
         archived: 0,
         manifests: 0,
         incompatible: 0,
+        maintenance_only: 0,
     };
     let mut seen = std::collections::HashSet::new();
     let mut expected_total: Option<u64> = None;
@@ -157,7 +200,19 @@ pub fn scan(reader: &dyn ReadJson) -> Result<ScanResult, String> {
             let Some(response) = response else { continue };
             result.manifests += 1;
             match decode_manifest(&response) {
-                Ok(value) if manifest_is_compatible(&value) => {}
+                Ok((value, _)) if manifest_is_compatible(&value) => {}
+                Ok((value, digest))
+                    if reviewed_maintenance_channel(
+                        &policy,
+                        name,
+                        entry.get("private").and_then(Value::as_bool) != Some(false),
+                        &response,
+                        &value,
+                        &digest,
+                    ) =>
+                {
+                    result.maintenance_only += 1;
+                }
                 _ => result.incompatible += 1,
             }
         }

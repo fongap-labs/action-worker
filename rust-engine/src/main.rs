@@ -381,8 +381,9 @@ fn ci_contract_compatibility() -> Result<(), String> {
     }
     let result = scan(&GithubReader)?;
     println!(
-        "CI compatibility inventory: {} authorized, {} active, {} archived, {} manifests, {} incompatible; identities withheld.",
-        result.repositories, result.active, result.archived, result.manifests, result.incompatible
+        "CI compatibility inventory: {} authorized, {} active, {} archived, {} manifests, {} incompatible, {} reviewed maintenance-only (not product acceptance); identities withheld.",
+        result.repositories, result.active, result.archived, result.manifests, result.incompatible,
+        result.maintenance_only
     );
     if result.incompatible > 0 {
         return Err("Downstream CI manifests require migration; merge refused.".to_string());
