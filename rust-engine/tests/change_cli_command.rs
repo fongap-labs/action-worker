@@ -92,12 +92,6 @@ fn non_breaking_changes_do_not_require_a_changelog() {
         "feat(engine): add optional capability",
         "fix(engine): correct edge behavior",
         "chore(ci): update runner",
-        "refactor(engine): simplify execution",
-        "ci: update workflow",
-        "test: adjust fixture",
-        "build: refresh engine",
-        "docs: clarify setup",
-        "style: align formatting",
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
             .args([
@@ -120,6 +114,30 @@ fn non_breaking_changes_do_not_require_a_changelog() {
         let stdout = String::from_utf8(output.stdout).expect("stdout must be UTF-8");
         assert!(stdout.contains("\"changelog_required\":false"), "{title}: {stdout}");
         assert!(stdout.contains("\"changelog_changed\":false"), "{title}: {stdout}");
+    }
+
+    for title in [
+        "refactor(engine): simplify execution",
+        "ci: update workflow",
+        "test: adjust fixture",
+        "build: refresh engine",
+        "docs: clarify setup",
+        "style: align formatting",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
+            .args([
+                "validate-change-record",
+                title,
+                &base,
+                &head,
+                root.to_str().expect("UTF-8 root"),
+                policies.to_str().expect("UTF-8 policies"),
+            ])
+            .env_remove("GITHUB_OUTPUT")
+            .current_dir(&root)
+            .output()
+            .expect("engine binary must run");
+        assert!(!output.status.success(), "removed type must be rejected: {title}");
     }
 
     let _ = fs::remove_dir_all(&root);
