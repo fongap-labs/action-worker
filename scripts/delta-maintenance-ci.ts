@@ -103,6 +103,21 @@ export function matchesChannelRepair(
       entries.includes(`100644 blob ${after}\t${path}`));
 }
 
+export function matchesChannelRepairCandidateControl(
+  repository: string,
+  prNumber: string,
+  controlSha: string,
+  base: string,
+  head: string,
+  changes: readonly {status: string; path: string}[],
+  entries: readonly string[],
+): boolean {
+  return repository === "fongap-labs/delta" &&
+    prNumber !== "0" &&
+    controlSha === head &&
+    matchesChannelRepair(base, changes, entries);
+}
+
 const documentRoots = ["docs/", "evidence/"];
 const rootDocuments = new Set([
 	"AGENTS.md",
@@ -238,10 +253,49 @@ export async function verifyDeltaMaintenanceCi(
 	]);
 	const files = filesRaw.trim().split(/\r?\n/).filter(Boolean);
 	if (!isDeltaMaintenanceRoot(files)) return false;
+
+	const rawChanges = await git(targetRoot, [
+		"diff",
+		"--no-ext-diff",
+		"--no-textconv",
+		"--no-renames",
+		"--name-status",
+		"-z",
+		context.base,
+		context.head,
+		"--",
+	]);
+	const changes = parseNameStatus(rawChanges);
+	const isChannelRepairChangeSet =
+		changes.length === channelRepairBlobs.size &&
+		changes.every(({ path }) => channelRepairBlobs.has(path));
+	const channelRepairEntries = isChannelRepairChangeSet
+		? (await Promise.all([...channelRepairBlobs.keys()].flatMap(path => [
+				git(targetRoot, ["ls-tree", context.base, "--", path]),
+				git(targetRoot, ["ls-tree", context.head, "--", path]),
+			]))).flatMap(item => item.trim().split(/\r?\n/)).filter(Boolean)
+		: [];
+	const channelRepairAuthorized = matchesChannelRepair(
+		context.base,
+		changes,
+		channelRepairEntries,
+	);
+
 	const controlSha = (await git(controlRoot, ["rev-parse", "HEAD"])).trim();
 	const expectedControlSha =
 		context.prNumber === "0" ? context.head : context.base;
-	if (controlSha !== expectedControlSha) {
+	if (
+		controlSha !== expectedControlSha &&
+		!matchesChannelRepairCandidateControl(
+			context.repository,
+			context.prNumber,
+			controlSha,
+			context.base,
+			context.head,
+			changes,
+			channelRepairEntries,
+		)
+	) {
 		throw new CliError("Delta maintenance control checkout is not pinned.", 65);
 	}
 	const root = await git(targetRoot, [
@@ -280,18 +334,6 @@ export async function verifyDeltaMaintenanceCi(
 			);
 		}
 	}
-	const rawChanges = await git(targetRoot, [
-		"diff",
-		"--no-ext-diff",
-		"--no-textconv",
-		"--no-renames",
-		"--name-status",
-		"-z",
-		context.base,
-		context.head,
-		"--",
-	]);
-	const changes = parseNameStatus(rawChanges);
 	const lockOnly =
 		changes.length === 1 &&
 		changes[0]?.path === engineLock &&
@@ -346,13 +388,8 @@ export async function verifyDeltaMaintenanceCi(
 		) {
 			throw new CliError("Unapproved Delta engine lock transition.", 65);
 		}
-	} else if (changes.length === channelRepairBlobs.size &&
-		changes.every(({path}) => channelRepairBlobs.has(path))) {
-		const entries = (await Promise.all([...channelRepairBlobs.keys()].flatMap(path => [
-			git(targetRoot, ["ls-tree", context.base, "--", path]),
-			git(targetRoot, ["ls-tree", context.head, "--", path]),
-		]))).flatMap(item => item.trim().split(/\r?\n/)).filter(Boolean);
-		if (!matchesChannelRepair(context.base, changes, entries)) {
+	} else if (isChannelRepairChangeSet) {
+		if (!channelRepairAuthorized) {
 			throw new CliError("Unapproved Delta channel repair identity.", 65);
 		}
 		console.log("Delta exact channel repair verified: static allowlist only; product and release tests did not run.");

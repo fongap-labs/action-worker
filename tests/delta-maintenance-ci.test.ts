@@ -5,12 +5,100 @@ import {
 	isAllowedDeltaMaintenanceChange,
 	isDeltaMaintenanceRoot,
 	matchesMaintenanceRoot,
+	matchesChannelRepairCandidateControl,
 	matchesDshProposal,
 	matchesVerifierRepair,
 	matchesMirrorRepair,
 	verifyDeltaBaseline,
 	verifyDeltaDshArtifactCorrection,
 } from "../scripts/delta-maintenance-ci.ts";
+
+test("only the exact reviewed Delta channel PR may pin maintenance control to its head", () => {
+	const base = "250c9cf36157cf017a4d4ef3456730555f47b0c6";
+	const head = "b".repeat(40);
+	const changes = [
+		{ path: ".github/execution-manifest.json", status: "M" },
+		{ path: ".github/dependabot.yml", status: "M" },
+	];
+	const entries = [
+		"100644 blob e8e260acca0fde9c5a01b8456285bc2fc3e298f9\t.github/execution-manifest.json",
+		"100644 blob 3b89571da878bbd35a31f57fb67d1bc70e816a54\t.github/execution-manifest.json",
+		"100644 blob 52cb5f227b8154dc0c3394c4d8cc5c432c513e0a\t.github/dependabot.yml",
+		"100644 blob a4420a81d8e10c969f4407cbd3785e2b19d7049f\t.github/dependabot.yml",
+	];
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/delta",
+			"555",
+			head,
+			base,
+			head,
+			changes,
+			entries,
+		),
+		true,
+	);
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/delta",
+			"555",
+			"a".repeat(40),
+			base,
+			head,
+			changes,
+			entries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/delta",
+			"555",
+			head,
+			base,
+			head,
+			changes,
+			entries.map(entry => entry.replace("3b89571d", "4b89571d")),
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/delta",
+			"0",
+			head,
+			base,
+			head,
+			changes,
+			entries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/other",
+			"555",
+			head,
+			base,
+			head,
+			changes,
+			entries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/delta",
+			"555",
+			head,
+			base,
+			head,
+			[...changes, { path: "scripts/unrelated.mjs", status: "A" }],
+			entries,
+		),
+		false,
+	);
+});
 
 test("Delta maintenance root requires the manifest and no runnable product entrypoint", () => {
 	const baseline = [
