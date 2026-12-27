@@ -36,6 +36,28 @@ export function matchesDshProposal(before: string, after: string): boolean {
 	);
 }
 
+
+// Transitional admission for the exact reviewed mirror-only repair, never product CI.
+const mirrorRepairBase = "f3cc2970d73914061c9d3ef58294707fd2e7550f";
+const mirrorRepairBlobs = new Map([
+  [".github/workflows/dsh-engine-mirror.yml", "71ccc52bba4969a6e0b876d97dfae5e9571c9b41"],
+  ["engine/mirror/dsh-engine-mirror.mjs", "53e11f8f9d8cb29a57b396e70d11052eda2f7d2f"],
+  ["engine/mirror/dsh-engine-mirror.spec.mjs", "ec8516d4e8ed5d9b903914c02a7871893b4dafce"],
+  ["engine/mirror/dsh-mirror-app-identity.mjs", "8f4ff2ce289f040c5368635c46ba49b60f4c6028"],
+]);
+export function matchesMirrorRepair(
+  base: string,
+  changes: readonly {status: string; path: string}[],
+  entries: readonly string[],
+): boolean {
+  return base === mirrorRepairBase && changes.length === mirrorRepairBlobs.size &&
+    new Set(changes.map(item => item.path)).size === mirrorRepairBlobs.size &&
+    changes.every(({status,path}) => mirrorRepairBlobs.has(path) &&
+      status === (path.startsWith(".github/") ? "M" : "A")) &&
+    entries.length === mirrorRepairBlobs.size &&
+    [...mirrorRepairBlobs].every(([path,sha]) => entries.includes(`100644 blob ${sha}\t${path}`));
+}
+
 const documentRoots = ["docs/", "evidence/"];
 const rootDocuments = new Set([
 	"AGENTS.md",
@@ -217,7 +239,29 @@ export async function verifyDeltaMaintenanceCi(
 		changes.length === 1 &&
 		changes[0]?.path === engineLock &&
 		changes[0].status === "M";
-	if (lockOnly) {
+	const mirrorOnly = changes.length === mirrorRepairBlobs.size &&
+		changes.every(({ path }) => mirrorRepairBlobs.has(path));
+	if (mirrorOnly) {
+		const entries = await Promise.all([...mirrorRepairBlobs.keys()].map(path =>
+			git(targetRoot, ["ls-tree", context.head, "--", path])));
+		if (!matchesMirrorRepair(context.base, changes, entries)) {
+			throw new CliError("Unapproved Delta mirror-only repair identity.", 65);
+		}
+		const result = await runText(process.execPath, ["--test", "--test-reporter=tap", "engine/mirror/dsh-engine-mirror.spec.mjs"], {
+			cwd: targetRoot,
+			env: {PATH: process.env.PATH, Path: process.env.Path, SystemRoot: process.env.SystemRoot,
+				SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP,
+				TMPDIR: process.env.TMPDIR, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
+				COMSPEC: process.env.COMSPEC, GIT_TERMINAL_PROMPT: "0"},
+			timeoutMs: 120000,
+			maxBuffer: 1024 * 1024,
+		});
+		if (!/^# pass 7$/m.test(result) || !/^# fail 0$/m.test(result)) {
+			throw new CliError("Delta mirror-only fixture test summary is incomplete.", 65);
+		}
+		console.log("Delta exact mirror maintenance verified: seven mirror fixture tests passed; product and release tests did not run.");
+		return true;
+	} else if (lockOnly) {
 		const entry = (sha: string) =>
 			git(targetRoot, ["ls-tree", sha, "--", engineLock]);
 		if (
