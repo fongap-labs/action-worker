@@ -971,6 +971,7 @@ jobs:
 
       - name: Consume identity-bound DSH validation reports
         env:
+          AW_DSH_TARGET_WRITE_TOKEN: ${{ steps.dsh_write_app.outputs.token }}
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
           AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}

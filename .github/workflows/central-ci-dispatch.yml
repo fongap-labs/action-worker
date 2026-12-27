@@ -941,6 +941,24 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies/security.json"
 
+      - name: Verify DSH promotion receipt for CI snapshot
+        if: needs.prepare.outputs.owner == 'fongap-labs' && needs.prepare.outputs.repository_name == 'delta' && needs.prepare.outputs.target_branch == 'main'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ github.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.base_sha] || needs.prepare.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
+          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          EVENT_ACTION: ${{ github.event.action }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mode=pr
+          if [[ "$EVENT_ACTION" == run-central-ci-merge-group ]]; then mode=queue
+          elif [[ "$PR_NUMBER" == 0 ]]; then mode=branch; fi
+          node scripts/dsh-promotion-gate.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER" "$mode"
+
       - name: Check dependency lockfile integrity
         env:
           BASE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.diff_base_sha] || needs.prepare.outputs.diff_base_sha }}

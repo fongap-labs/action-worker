@@ -11,6 +11,7 @@ import type {
 } from "./dsh-upstream-validation.ts";
 import type {
   DshCandidateRecord,
+  DshPromotionReceipt,
   DshTagObservationRecord,
   DshUpstreamLedgerState,
   StateLedgerDocument,
@@ -402,6 +403,7 @@ export function recordDshValidationDecision(
   decision: DshValidationDecision,
   reasons: readonly string[],
   now: string,
+  promotionReceipt?: DshPromotionReceipt,
 ): StateLedgerDocument {
   const existing = document.dsh_upstream.candidates[candidateKey];
   if (!existing || existing.pr_number !== prNumber) {
@@ -423,14 +425,18 @@ export function recordDshValidationDecision(
   }
   const status = decision === "PASS" ? "VALIDATED" : "REVIEW_REQUIRED";
   const reason = decision === "PASS" ? null : `${decision}: ${reasons.join("; ")}`.slice(0, 512);
-  if (existing.status === status && existing.reason === reason) return document;
+  const { promotion_receipt: oldReceipt, ...withoutReceipt } = existing;
+  const nextReceipt = decision === "PASS" ? promotionReceipt : undefined;
+  if (existing.status === status && existing.reason === reason &&
+      JSON.stringify(oldReceipt) === JSON.stringify(nextReceipt)) return document;
   return {
     ...document,
     dsh_upstream: {
       ...document.dsh_upstream,
       candidates: {
         ...document.dsh_upstream.candidates,
-        [candidateKey]: { ...existing, status, reason, updated_at: now },
+        [candidateKey]: { ...withoutReceipt, status, reason, updated_at: now,
+          ...(nextReceipt === undefined ? {} : { promotion_receipt: nextReceipt }) },
       },
     },
   };

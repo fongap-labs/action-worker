@@ -494,6 +494,18 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies/security.json"
 
+      - name: Verify DSH promotion receipt
+        if: steps.payload.outputs.repository == 'fongap-labs/delta' && steps.payload.outputs.target_branch == 'main'
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
+        shell: bash
+        run: node scripts/dsh-promotion-gate.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER" pr
+
       # Change code from an author without write access runs centrally only after a maintainer
       # approves the current head commit. Until then the run reports "awaiting approval" and stops
       # before CI; central intake picks the pull request up again once the approval exists.
