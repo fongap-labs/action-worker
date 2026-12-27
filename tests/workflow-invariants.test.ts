@@ -566,6 +566,16 @@ test("retired development merge path is absent and the merge gate publishes afte
   const finalGate = steps[finalGateIndex];
   assert.match(String(finalGate?.if), /always\(\)/);
   assert.doesNotMatch(String(finalGate?.env?.STATE), /dev_admission/);
+  const deltaStatus = steps.find(
+    (step) => step.name === "Finalize Delta notification governance status"
+  );
+  assert.ok(deltaStatus);
+  assert.match(String(deltaStatus?.if), /steps\.ownership\.outputs\.current == 'true'/);
+  assert.match(String(deltaStatus?.if), /fongap-labs\/delta/);
+  assert.match(String(deltaStatus?.if), /target_branch == 'main'/);
+  assert.equal(deltaStatus?.env?.PR_STATUS_CONTEXT, "PR Governance");
+  assert.equal(deltaStatus?.env?.STATE, finalGate?.env?.STATE);
+  assert.match(deltaStatus?.run ?? "", /scripts\/set-pr-status\.ts/);
 });
 test("legacy next notifications route only to next governance", async () => {
   const dispatch = await workflow("handle-pr-dispatch.yml");
