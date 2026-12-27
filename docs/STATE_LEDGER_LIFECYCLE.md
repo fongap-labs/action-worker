@@ -99,7 +99,7 @@ Badge 刷新本来就按文档文本比较（`planState`），只在展示内容
 
 | 指标 | 控制值 | 常量 |
 |---|---|---|
-| 单仓库状态明文 | 256 KiB 上限 | `STATE_LEDGER_MAX_PLAINTEXT_BYTES` |
+| 单仓库状态明文 | 512 KiB 上限 | `STATE_LEDGER_MAX_PLAINTEXT_BYTES` |
 | 单仓库状态明文预警 | 80% | `STATE_LEDGER_WARNING_RATIO` |
 | aw-state 当前快照总量预警 | 5 MiB | `STATE_LEDGER_SNAPSHOT_WARNING_BYTES` |
 | 整个 Git 仓库预警 | 300 MiB | `STATE_LEDGER_REPOSITORY_WARNING_BYTES` |
@@ -121,6 +121,7 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 （复用现有维护工作流，不产生新的状态历史）。达到预警线时优先在常规维护中安全清理；
 无法安全清理时输出明确告警，不截断有效状态，也不会因此停止所有治理任务。
 单分片达到上限时，`sealStateLedger` 按现有安全失败策略拒绝写入。
+当前上限为 512 KiB；兼容旧版账本写入器仍可能按 256 KiB 拒绝更大的文档，部署后应避免旧版写入任务与新上限写入重叠。
 
 ## 6. Git 历史安全整理（P5，受控自动化）
 
@@ -196,7 +197,7 @@ GitHub 是否回收旧对象不作承诺。
   `state-ledger-v4\0<namespace>\0<shard>\0<payload>`。随机 12 字节 IV 与 16 字节
   GCM 认证标签保持不变，密钥仍由 `AW_STATUS_KEYRING` 派生。
 - **压缩边界**：确定性序列化 → 语义指纹去重 → gzip（≥1 KiB 且节省 ≥10% 才启用）→
-  AES-256-GCM。`gunzipSync` 设置 `maxOutputLength = 256 KiB`，并拒绝损坏或超限输入；
+  AES-256-GCM。`gunzipSync` 设置 `maxOutputLength = 512 KiB`，并拒绝损坏或超限输入；
   小文档跳过压缩，避免无收益开销。
 - **分片迁移**：`StateLedgerStore.read` 自动合并核心与归档分片。`update` 在首次真实
   变更时按「先写幂等的归档分片，再以核心分片 CAS 切换」的顺序拆分旧单文件；若核心

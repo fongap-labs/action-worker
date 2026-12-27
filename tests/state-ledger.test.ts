@@ -429,7 +429,7 @@ test("store updates increment revisions and retry CAS conflicts", async () => {
 
 test("oversized ledger documents fail before sealing", () => {
   const tasks: Record<string, ReturnType<typeof createTaskRecord>> = {};
-  for (let index = 0; index < 400; index += 1) {
+  for (let index = 0; index < 900; index += 1) {
     const sha = index.toString(16).padStart(40, "0");
     const record = createTaskRecord(identity({ head_sha: sha, effective_merge_sha: sha }), nowIso);
     tasks[record.task_id] = { ...record, last_error: "x".repeat(512) };
@@ -757,7 +757,7 @@ test("T04/T08/T09: maintenance archives only eligible records and preserves live
 
 test("T11: capacity reports exact plaintext bytes and the 80% warning line", () => {
   const capacity = measureStateLedgerCapacity(baseDocument());
-  assert.equal(capacity.max_plaintext_bytes, 256 * 1024);
+  assert.equal(capacity.max_plaintext_bytes, 512 * 1024);
   assert.equal(capacity.level, "ok");
   assert.equal(capacity.plaintext_bytes, Buffer.byteLength(JSON.stringify(baseDocument())));
   const tasks: Record<string, ReturnType<typeof createTaskRecord>> = {};
@@ -795,7 +795,7 @@ test("T15: sealed v2 ledgers migrate with an empty terminal summary map", () => 
 
 function largeLedger(): StateLedgerDocument {
   const tasks: Record<string, ReturnType<typeof createTaskRecord>> = {};
-  for (let index = 0; index < 400; index += 1) {
+  for (let index = 0; index < 600; index += 1) {
     const sha = index.toString(16).padStart(40, "0");
     const record = createTaskRecord(identity({ head_sha: sha, effective_merge_sha: sha }), nowIso);
     tasks[record.task_id] = record;
@@ -815,6 +815,8 @@ test("sealed v4 ledgers compress large documents and skip small ones", () => {
   assert.equal(sealedEnvelope.schema_version, "4");
   assert.equal(sealedEnvelope.payload, "gzip");
   const plainBytes = Buffer.byteLength(JSON.stringify(document), "utf8");
+  assert.ok(plainBytes > 256 * 1024);
+  assert.ok(plainBytes <= 512 * 1024);
   assert.ok(Buffer.from(sealedEnvelope.sealed, "base64").length < plainBytes / 10);
   const opened = openStateLedger(key, namespace, shard, envelopeText);
   assert.ok(stateLedgerDocumentsEquivalent(opened, document));
@@ -877,7 +879,7 @@ test("compressed ledger envelopes reject corrupt or oversized decompression", ()
       ),
     { message: "State ledger compressed document is invalid or oversized." }
   );
-  const oversized = gzipSync(Buffer.alloc(300 * 1024, "a"), { level: 9 });
+  const oversized = gzipSync(Buffer.alloc(600 * 1024, "a"), { level: 9 });
   const bomb = sealBytes(key, "state-ledger-v4", namespace, shard, oversized, undefined, "gzip");
   assert.throws(
     () =>
