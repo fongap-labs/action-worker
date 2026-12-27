@@ -27,7 +27,7 @@ async function fixture(t: import("node:test").TestContext) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   git(dir, ["init", "--quiet"]);
   git(dir, ["config", "user.name", "fixture"]);
-  git(dir, ["config", "user.email", "fixture@example.com"]);
+  git(dir, ["config", "user.email", "fixture"]);
   const write = (p: string, v: string) => {
     mkdirSync(join(dir, p.split("/").slice(0, -1).join("/")), {
       recursive: true,
