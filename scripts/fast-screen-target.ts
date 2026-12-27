@@ -1,10 +1,26 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDocument } from "yaml";
+import type { parseDocument as parseYamlDocument } from "yaml";
 import { CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 import { sharedChangeSet } from "./shared-change-set.ts";
+
+const require = createRequire(import.meta.url);
+let yamlParser: typeof parseYamlDocument | null | undefined;
+
+function loadYamlDocument(source: string): ReturnType<typeof parseYamlDocument> | null {
+  if (yamlParser === undefined) {
+    try {
+      const module = require("yaml") as { parseDocument?: typeof parseYamlDocument };
+      yamlParser = typeof module.parseDocument === "function" ? module.parseDocument : null;
+    } catch {
+      yamlParser = null;
+    }
+  }
+  return yamlParser ? yamlParser(source) : null;
+}
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const maxFileBytes = 8 * 1024 * 1024;
@@ -165,7 +181,10 @@ function checkSource(path: string, parser: FastScreenParser, source: string): bo
       source
     );
   }
-  if (parser === "yaml") return parseDocument(source).errors.length === 0;
+  if (parser === "yaml") {
+    const document = loadYamlDocument(source);
+    return document === null ? null : document.errors.length === 0;
+  }
   if (parser === "toml")
     return run("python3", ["-c", "import sys,tomllib; tomllib.loads(sys.stdin.read())"], source);
   if (parser === "python")
