@@ -3,9 +3,11 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
 	isAllowedDeltaMaintenanceChange,
+	isDeltaMaintenanceControlAuthorized,
 	isDeltaMaintenanceRoot,
-	matchesMaintenanceRoot,
+	matchesChannelRepair,
 	matchesChannelRepairCandidateControl,
+	matchesMaintenanceRoot,
 	matchesDshProposal,
 	matchesVerifierRepair,
 	matchesMirrorRepair,
@@ -13,114 +15,194 @@ import {
 	verifyDeltaDshArtifactCorrection,
 } from "../scripts/delta-maintenance-ci.ts";
 
-test("only the exact reviewed Delta channel PR may pin maintenance control to its head", () => {
-	const base = "da21f708deb4dbc563607c9524db7081c7b4c642";
+test("Delta channel repair admits only pinned before/after blobs across base revisions", () => {
+	const changes = [
+		{ status: "M", path: ".github/execution-manifest.json" },
+		{ status: "M", path: ".github/dependabot.yml" },
+	];
+	const baseEntries = [
+		"100644 blob e8e260acca0fde9c5a01b8456285bc2fc3e298f9\t.github/execution-manifest.json",
+		"100644 blob 52cb5f227b8154dc0c3394c4d8cc5c432c513e0a\t.github/dependabot.yml",
+	];
+	const headEntries = [
+		"100644 blob 3b89571da878bbd35a31f57fb67d1bc70e816a54\t.github/execution-manifest.json",
+		"100644 blob a4420a81d8e10c969f4407cbd3785e2b19d7049f\t.github/dependabot.yml",
+	];
+	assert.equal(matchesChannelRepair(changes, baseEntries, headEntries), true);
+	assert.equal(matchesChannelRepair(changes, headEntries, baseEntries), false);
+	assert.equal(
+		matchesChannelRepair(
+			[...changes, { status: "M", path: "README.md" }],
+			baseEntries,
+			headEntries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepair(
+			[{ ...changes[0]!, status: "A" }, changes[1]!],
+			baseEntries,
+			headEntries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepair([changes[0]!, changes[0]!], baseEntries, headEntries),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepair(
+			changes,
+			baseEntries.map(entry => entry.replace("e8e260", "f8e260")),
+			headEntries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepair(
+			changes,
+			baseEntries,
+			headEntries.map(entry => entry.replace("3b89571", "4b89571")),
+		),
+		false,
+	);
+});
+
+test("only the exact reviewed Delta PR may pin maintenance control to its head", () => {
+	const head = "c241fa150a276d32dea0a9d97c83d179446d07c8";
+	const changes = [
+		{path: ".github/execution-manifest.json", status: "M"},
+		{path: ".github/dependabot.yml", status: "M"},
+	];
+	const baseEntries = [
+		"100644 blob e8e260acca0fde9c5a01b8456285bc2fc3e298f9\t.github/execution-manifest.json",
+		"100644 blob 52cb5f227b8154dc0c3394c4d8cc5c432c513e0a\t.github/dependabot.yml",
+	];
+	const headEntries = [
+		"100644 blob 3b89571da878bbd35a31f57fb67d1bc70e816a54\t.github/execution-manifest.json",
+		"100644 blob a4420a81d8e10c969f4407cbd3785e2b19d7049f\t.github/dependabot.yml",
+	];
+	const matchesCandidate = (
+		repository = "fongap-labs/delta",
+		prNumber = "555",
+		controlSha = head,
+		candidateHead = head,
+		changedFiles = changes,
+		before = baseEntries,
+		after = headEntries,
+	) =>
+		matchesChannelRepairCandidateControl(
+			repository,
+			prNumber,
+			controlSha,
+			candidateHead,
+			changedFiles,
+			before,
+			after,
+		);
+	assert.equal(matchesCandidate(), true);
+	assert.equal(matchesCandidate("fongap-labs/other"), false);
+	assert.equal(matchesCandidate("fongap-labs/delta", "556"), false);
+	assert.equal(matchesCandidate("fongap-labs/delta", "555", "a".repeat(40)), false);
+	assert.equal(matchesCandidate("fongap-labs/delta", "555", head, "b".repeat(40)), false);
+	assert.equal(matchesCandidate("fongap-labs/delta", "555", "b".repeat(40), "b".repeat(40)), false);
+	assert.equal(
+		matchesCandidate("fongap-labs/delta", "555", head, head, [
+			...changes,
+			{ path: "src/index.ts", status: "A" },
+		]),
+		false,
+	);
+	assert.equal(
+		matchesCandidate("fongap-labs/delta", "555", head, head, changes, headEntries, baseEntries),
+		false,
+	);
+	assert.equal(
+		matchesCandidate(
+			"fongap-labs/delta",
+			"555",
+			head,
+			head,
+			changes,
+			baseEntries,
+			headEntries.map(entry => entry.replace("3b89571", "4b89571")),
+		),
+		false,
+	);
+});
+
+test("Delta channel repair requires the exact PR head control in the real authorization branch", () => {
+	const base = "d".repeat(40);
 	const head = "c241fa150a276d32dea0a9d97c83d179446d07c8";
 	const changes = [
 		{ path: ".github/execution-manifest.json", status: "M" },
 		{ path: ".github/dependabot.yml", status: "M" },
 	];
-	const entries = [
+	const baseEntries = [
 		"100644 blob e8e260acca0fde9c5a01b8456285bc2fc3e298f9\t.github/execution-manifest.json",
-		"100644 blob 3b89571da878bbd35a31f57fb67d1bc70e816a54\t.github/execution-manifest.json",
 		"100644 blob 52cb5f227b8154dc0c3394c4d8cc5c432c513e0a\t.github/dependabot.yml",
+	];
+	const headEntries = [
+		"100644 blob 3b89571da878bbd35a31f57fb67d1bc70e816a54\t.github/execution-manifest.json",
 		"100644 blob a4420a81d8e10c969f4407cbd3785e2b19d7049f\t.github/dependabot.yml",
 	];
-	assert.equal(
-		matchesChannelRepairCandidateControl(
+	const authorize = (
+		prNumber: string,
+		controlSha: string,
+		repairChanges = changes,
+		before = baseEntries,
+		after = headEntries,
+	) =>
+		isDeltaMaintenanceControlAuthorized(
 			"fongap-labs/delta",
-			"555",
-			head,
+			prNumber,
+			controlSha,
 			base,
 			head,
+			repairChanges,
+			before,
+			after,
+		);
+
+	assert.equal(authorize("555", head), true);
+	assert.equal(authorize("555", base), false);
+	assert.equal(authorize("556", base), false);
+	assert.equal(authorize("0", head), false);
+	assert.equal(
+		authorize(
+			"555",
+			base,
 			changes,
-			entries,
+			baseEntries,
+			headEntries.map(entry => entry.replace("3b89571", "4b89571")),
+		),
+		false,
+	);
+	assert.equal(
+		isDeltaMaintenanceControlAuthorized(
+			"fongap-labs/delta",
+			"556",
+			base,
+			base,
+			head,
+			[{ path: "README.md", status: "M" }],
+			[],
+			[],
 		),
 		true,
 	);
 	assert.equal(
-		matchesChannelRepairCandidateControl(
+		isDeltaMaintenanceControlAuthorized(
 			"fongap-labs/delta",
-			"555",
-			"a".repeat(40),
-			base,
-			head,
-			changes,
-			entries,
-		),
-		false,
-	);
-	assert.equal(
-		matchesChannelRepairCandidateControl(
-			"fongap-labs/delta",
-			"555",
-			head,
-			"250c9cf36157cf017a4d4ef3456730555f47b0c6",
-			head,
-			changes,
-			entries,
-		),
-		false,
-	);
-	assert.equal(
-		matchesChannelRepairCandidateControl(
-			"fongap-labs/delta",
-			"555",
+			"0",
 			head,
 			base,
 			head,
-			changes,
-			entries.map(entry => entry.replace("3b89571d", "4b89571d")),
+			[{ path: "README.md", status: "M" }],
+			[],
+			[],
 		),
-		false,
-	);
-	assert.equal(
-		matchesChannelRepairCandidateControl(
-			"fongap-labs/delta",
-			"556",
-			head,
-			base,
-			head,
-			changes,
-			entries,
-		),
-		false,
-	);
-	assert.equal(
-		matchesChannelRepairCandidateControl(
-			"fongap-labs/delta",
-			"555",
-			"b".repeat(40),
-			base,
-			"b".repeat(40),
-			changes,
-			entries,
-		),
-		false,
-	);
-	assert.equal(
-		matchesChannelRepairCandidateControl(
-			"fongap-labs/other",
-			"555",
-			head,
-			base,
-			head,
-			changes,
-			entries,
-		),
-		false,
-	);
-	assert.equal(
-		matchesChannelRepairCandidateControl(
-			"fongap-labs/delta",
-			"555",
-			head,
-			base,
-			head,
-			[...changes, { path: "scripts/unrelated.mjs", status: "A" }],
-			entries,
-		),
-		false,
+		true,
 	);
 });
 

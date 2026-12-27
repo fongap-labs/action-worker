@@ -82,8 +82,7 @@ export function matchesVerifierRepair(
 }
 
 // Exact transitional admission for the reviewed Delta CI channel repair.
-// Allows only the two pinned blob transitions below; never product CI.
-const channelRepairBase = "da21f708deb4dbc563607c9524db7081c7b4c642";
+// The base may advance, but both sides of each reviewed blob transition stay pinned.
 const channelRepairPrNumber = "555";
 const channelRepairHead = "c241fa150a276d32dea0a9d97c83d179446d07c8";
 const channelRepairBlobs = new Map([
@@ -91,34 +90,61 @@ const channelRepairBlobs = new Map([
   [".github/dependabot.yml", ["52cb5f227b8154dc0c3394c4d8cc5c432c513e0a", "a4420a81d8e10c969f4407cbd3785e2b19d7049f"]],
 ]);
 export function matchesChannelRepair(
-  base: string,
   changes: readonly {status: string; path: string}[],
-  entries: readonly string[],
+  baseEntries: readonly string[],
+  headEntries: readonly string[],
 ): boolean {
-  return base === channelRepairBase &&
-    changes.length === channelRepairBlobs.size &&
+  return changes.length === channelRepairBlobs.size &&
     new Set(changes.map(item => item.path)).size === channelRepairBlobs.size &&
     changes.every(({status, path}) => status === "M" && channelRepairBlobs.has(path)) &&
-    entries.length === channelRepairBlobs.size * 2 &&
+    baseEntries.length === channelRepairBlobs.size &&
+    headEntries.length === channelRepairBlobs.size &&
     [...channelRepairBlobs].every(([path, [before, after]]) =>
-      entries.includes(`100644 blob ${before}\t${path}`) &&
-      entries.includes(`100644 blob ${after}\t${path}`));
+      baseEntries.includes(`100644 blob ${before}\t${path}`) &&
+      headEntries.includes(`100644 blob ${after}\t${path}`));
 }
 
 export function matchesChannelRepairCandidateControl(
-  repository: string,
-  prNumber: string,
-  controlSha: string,
-  base: string,
+	repository: string,
+	prNumber: string,
+	controlSha: string,
   head: string,
   changes: readonly {status: string; path: string}[],
-  entries: readonly string[],
+  baseEntries: readonly string[],
+  headEntries: readonly string[],
 ): boolean {
-  return repository === "fongap-labs/delta" &&
-    prNumber === channelRepairPrNumber &&
-    head === channelRepairHead &&
-    controlSha === head &&
-    matchesChannelRepair(base, changes, entries);
+	return repository === "fongap-labs/delta" &&
+		prNumber === channelRepairPrNumber &&
+		head === channelRepairHead &&
+		controlSha === head &&
+		matchesChannelRepair(changes, baseEntries, headEntries);
+}
+
+export function isDeltaMaintenanceControlAuthorized(
+	repository: string,
+	prNumber: string,
+	controlSha: string,
+	baseSha: string,
+	headSha: string,
+	changes: readonly { status: string; path: string }[],
+	baseEntries: readonly string[],
+	headEntries: readonly string[],
+): boolean {
+	const isChannelRepairChangeSet =
+		changes.length === channelRepairBlobs.size &&
+		changes.every(({ path }) => channelRepairBlobs.has(path));
+	if (isChannelRepairChangeSet) {
+		return matchesChannelRepairCandidateControl(
+			repository,
+			prNumber,
+			controlSha,
+			headSha,
+			changes,
+			baseEntries,
+			headEntries,
+		);
+	}
+	return controlSha === (prNumber === "0" ? headSha : baseSha);
 }
 
 const documentRoots = ["docs/", "evidence/"];
@@ -273,30 +299,32 @@ export async function verifyDeltaMaintenanceCi(
 		changes.length === channelRepairBlobs.size &&
 		changes.every(({ path }) => channelRepairBlobs.has(path));
 	const channelRepairEntries = isChannelRepairChangeSet
-		? (await Promise.all([...channelRepairBlobs.keys()].flatMap(path => [
-				git(targetRoot, ["ls-tree", context.base, "--", path]),
-				git(targetRoot, ["ls-tree", context.head, "--", path]),
-			]))).flatMap(item => item.trim().split(/\r?\n/)).filter(Boolean)
-		: [];
+		? {
+				base: (await Promise.all([...channelRepairBlobs.keys()].map(path =>
+					git(targetRoot, ["ls-tree", context.base, "--", path]),
+				))).map(item => item.trim()).filter(Boolean),
+				head: (await Promise.all([...channelRepairBlobs.keys()].map(path =>
+					git(targetRoot, ["ls-tree", context.head, "--", path]),
+				))).map(item => item.trim()).filter(Boolean),
+			}
+		: {base: [], head: []};
 	const channelRepairAuthorized = matchesChannelRepair(
-		context.base,
 		changes,
-		channelRepairEntries,
+		channelRepairEntries.base,
+		channelRepairEntries.head,
 	);
 
 	const controlSha = (await git(controlRoot, ["rev-parse", "HEAD"])).trim();
-	const expectedControlSha =
-		context.prNumber === "0" ? context.head : context.base;
 	if (
-		controlSha !== expectedControlSha &&
-		!matchesChannelRepairCandidateControl(
+		!isDeltaMaintenanceControlAuthorized(
 			context.repository,
 			context.prNumber,
 			controlSha,
 			context.base,
 			context.head,
 			changes,
-			channelRepairEntries,
+			channelRepairEntries.base,
+			channelRepairEntries.head,
 		)
 	) {
 		throw new CliError("Delta maintenance control checkout is not pinned.", 65);
