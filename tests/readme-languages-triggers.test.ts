@@ -926,7 +926,7 @@ test("T16 other central events and governance jobs keep working after the trigge
   const security = requireJob(intake, "security-scans");
   assert.equal(security.if, "github.event.schedule == '17 3 * * 1'");
   const recovery = requireJob(intake, "state-recovery");
-  assert.equal(recovery.if, "(github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery')");
+  assert.equal(recovery.if, "(github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)");
 });
 
 test("T17 cached language analysis is reused without refetching Git objects", async (t) => {

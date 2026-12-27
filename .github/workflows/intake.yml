@@ -14,6 +14,10 @@ on:
     paths:
       - "policies/**"
       - "contracts/**"
+      - ".github/workflows/intake.yml"
+      - "scripts/dsh-mirror-reconcile.ts"
+      - "scripts/dsh-upstream-discovery.ts"
+      - "scripts/resolve-dsh-target-scope.ts"
   repository_dispatch:
     types: [run-intake, run-state-recovery]
   schedule:
@@ -863,7 +867,7 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Recover persisted governance tasks
-    if: (github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery')
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -878,19 +882,56 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # Scheduled recovery remains authoritative. A reviewed control-plane
+      # repair also gets one immediate mirror-only recovery, not a second cron.
+      - name: Resolve DSH recovery trigger
+        id: recovery_trigger
+        shell: bash
+        env:
+          RECOVERY_EVENT: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CONTROL_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$RECOVERY_EVENT" != 'push' ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ && "$CONTROL_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 65
+          [[ "$(git rev-parse HEAD)" == "$CONTROL_SHA" ]] || exit 65
+          if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
+          fi
+          if git diff --quiet "$BEFORE_SHA" "$CONTROL_SHA" -- \
+              .github/workflows/intake.yml \
+              scripts/dsh-mirror-reconcile.ts \
+              scripts/dsh-upstream-discovery.ts \
+              scripts/resolve-dsh-target-scope.ts \
+              policies/dsh-upstream-validation.json; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            result=$?
+            [[ "$result" == '1' ]] || exit "$result"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Resolve central runtime versions
+        if: steps.recovery_trigger.outputs.run == 'true'
         id: runtime
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
+        if: steps.recovery_trigger.outputs.run == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
       - name: Install production dependencies
+        if: steps.recovery_trigger.outputs.run == 'true'
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Mint state ledger token
+        if: steps.recovery_trigger.outputs.run == 'true'
         id: state_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -901,6 +942,7 @@ jobs:
           permission-contents: write
 
       - name: Recover orphaned and due governance tasks
+        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -910,12 +952,14 @@ jobs:
         run: node scripts/governance-ledger-cli.ts recover-all
 
       - name: Resolve exact DSH target read scope
+        if: steps.recovery_trigger.outputs.run == 'true'
         id: dsh_scope
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/resolve-dsh-target-scope.ts
 
       - name: Mint DSH target contents read token
+        if: steps.recovery_trigger.outputs.run == 'true'
         id: dsh_target_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -928,6 +972,7 @@ jobs:
           permission-pull-requests: read
 
       - name: Discover configured DSH releases and persist tag history
+        if: steps.recovery_trigger.outputs.run == 'true'
         id: dsh_discovery
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
@@ -938,6 +983,7 @@ jobs:
         run: node scripts/dsh-upstream-discovery.ts
 
       - name: Mint DSH candidate pull request token
+        if: steps.recovery_trigger.outputs.run == 'true'
         id: dsh_write_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -949,6 +995,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Mint DSH validation dispatch token
+        if: steps.recovery_trigger.outputs.run == 'true'
         id: dsh_actions_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -959,6 +1006,7 @@ jobs:
           permission-actions: write
 
       - name: Open one governed DSH candidate pull request
+        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -970,6 +1018,7 @@ jobs:
         run: node scripts/dsh-upstream-pr.ts
 
       - name: Consume identity-bound DSH validation reports
+        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'
         env:
           AW_DSH_TARGET_WRITE_TOKEN: ${{ steps.dsh_write_app.outputs.token }}
           AW_STATE_NAMESPACE: ${{ github.repository }}
