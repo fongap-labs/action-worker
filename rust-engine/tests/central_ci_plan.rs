@@ -36,6 +36,19 @@ fn documentation_only_changes_use_the_fast_tier() {
     assert_eq!(engine_status["tier"], "fast");
     assert_eq!(engine_status["run_linux"], false);
     assert_eq!(engine_status["run_windows"], false);
+    let architecture = resolve_central_ci_plan(
+        &context(
+            vec!["README.md", "docs/assets/architecture.svg"],
+            vec!["documentation", "static-assets"],
+            "low",
+        ),
+        true,
+        false,
+    )
+    .expect("architecture SVG fast plan");
+    assert_eq!(architecture["tier"], "fast");
+    assert_eq!(architecture["run_linux"], false);
+    assert_eq!(architecture["run_windows"], false);
 }
 
 #[test]
@@ -85,6 +98,14 @@ fn path_classification_matches_the_central_rules() {
     assert_eq!(
         change_area_for_path("docs/assets/engine-status.svg", &prefixes, "CHANGELOG.md"),
         "static-assets"
+    );
+    assert_eq!(
+        change_area_for_path("docs/assets/architecture.svg", &prefixes, "CHANGELOG.md"),
+        "static-assets"
+    );
+    assert_eq!(
+        change_area_for_path("src/architecture.svg", &prefixes, "CHANGELOG.md"),
+        "source"
     );
     assert_eq!(
         change_area_for_path("docs/assets/unreviewed.svg", &prefixes, "CHANGELOG.md"),

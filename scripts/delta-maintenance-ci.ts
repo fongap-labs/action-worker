@@ -7,6 +7,7 @@ import {
 	deltaCleanRootTreeSha,
 } from "./delta-clean-root.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
+import { architectureSvg, screenChangedFiles } from "./fast-screen-target.ts";
 
 const repository = "fongap-labs/delta";
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -118,6 +119,7 @@ export function isAllowedDeltaMaintenanceChange(
 ): boolean {
 	if (status !== "A" && status !== "M" && status !== "D") return false;
 	if (rootDocuments.has(path)) return true;
+	if (path === architectureSvg) return status === "A" || status === "M";
 	if (documentRoots.some((prefix) => path.startsWith(prefix))) {
 		return (
 			/\.md$|\.json$/.test(path) ||
@@ -318,6 +320,18 @@ export async function verifyDeltaMaintenanceCi(
 			"Delta maintenance change includes files outside the static-check allowlist.",
 			65,
 		);
+	}
+	// If a broader validation tier invokes this maintenance route, use the
+	// same passive SVG checker as the security screen; do not bypass it.
+	if (changes.some(({ path }) => path === architectureSvg)) {
+		const entry = await git(targetRoot, ["ls-tree", context.head, "--", architectureSvg]);
+		if (!/^100644 blob [0-9a-f]{40}\t/.test(entry)) {
+			throw new CliError("Delta architecture SVG is not a regular document blob.", 65);
+		}
+		const screened = screenChangedFiles(targetRoot, context.base, context.head, [architectureSvg]);
+		if (screened.checked !== 1 || screened.deferred !== 0 || screened.failures.length !== 0) {
+			throw new CliError("Delta architecture SVG failed passive document validation.", 65);
+		}
 	}
 	const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 	if (changes.some(({ path }) => path === trustedBridgePath)) {

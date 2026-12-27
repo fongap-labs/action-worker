@@ -65,6 +65,11 @@ test("Delta maintenance changes stay inside static documents and approved mainte
 		),
 		true,
 	);
+	assert.equal(isAllowedDeltaMaintenanceChange("docs/assets/architecture.svg", "A"), true);
+	assert.equal(isAllowedDeltaMaintenanceChange("docs/assets/architecture.svg", "M"), true);
+	assert.equal(isAllowedDeltaMaintenanceChange("docs/assets/architecture.svg", "D"), false);
+	assert.equal(isAllowedDeltaMaintenanceChange("docs/assets/unreviewed.svg", "A"), false);
+	assert.equal(isAllowedDeltaMaintenanceChange("src/architecture.svg", "A"), false);
 	assert.equal(isAllowedDeltaMaintenanceChange("src/index.ts", "A"), false);
 	assert.equal(
 		isAllowedDeltaMaintenanceChange(".github/workflows/ci.yml", "M"),
