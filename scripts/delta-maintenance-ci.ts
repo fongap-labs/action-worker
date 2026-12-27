@@ -81,6 +81,28 @@ export function matchesVerifierRepair(
     [...verifierRepairBlobs].every(([path,sha]) => entries.includes(`100644 blob ${sha}\t${path}`));
 }
 
+// Exact transitional admission for the reviewed Delta CI channel repair.
+// Allows only the two pinned blob transitions below; never product CI.
+const channelRepairBase = "250c9cf36157cf017a4d4ef3456730555f47b0c6";
+const channelRepairBlobs = new Map([
+  [".github/execution-manifest.json", ["e8e260acca0fde9c5a01b8456285bc2fc3e298f9", "3b89571da878bbd35a31f57fb67d1bc70e816a54"]],
+  [".github/dependabot.yml", ["52cb5f227b8154dc0c3394c4d8cc5c432c513e0a", "a4420a81d8e10c969f4407cbd3785e2b19d7049f"]],
+]);
+export function matchesChannelRepair(
+  base: string,
+  changes: readonly {status: string; path: string}[],
+  entries: readonly string[],
+): boolean {
+  return base === channelRepairBase &&
+    changes.length === channelRepairBlobs.size &&
+    new Set(changes.map(item => item.path)).size === channelRepairBlobs.size &&
+    changes.every(({status, path}) => status === "M" && channelRepairBlobs.has(path)) &&
+    entries.length === channelRepairBlobs.size * 2 &&
+    [...channelRepairBlobs].every(([path, [before, after]]) =>
+      entries.includes(`100644 blob ${before}\t${path}`) &&
+      entries.includes(`100644 blob ${after}\t${path}`));
+}
+
 const documentRoots = ["docs/", "evidence/"];
 const rootDocuments = new Set([
 	"AGENTS.md",
@@ -324,6 +346,17 @@ export async function verifyDeltaMaintenanceCi(
 		) {
 			throw new CliError("Unapproved Delta engine lock transition.", 65);
 		}
+	} else if (changes.length === channelRepairBlobs.size &&
+		changes.every(({path}) => channelRepairBlobs.has(path))) {
+		const entries = (await Promise.all([...channelRepairBlobs.keys()].flatMap(path => [
+			git(targetRoot, ["ls-tree", context.base, "--", path]),
+			git(targetRoot, ["ls-tree", context.head, "--", path]),
+		]))).flatMap(item => item.trim().split(/\r?\n/)).filter(Boolean);
+		if (!matchesChannelRepair(context.base, changes, entries)) {
+			throw new CliError("Unapproved Delta channel repair identity.", 65);
+		}
+		console.log("Delta exact channel repair verified: static allowlist only; product and release tests did not run.");
+		return true;
 	} else if (
 		(changes.length === 0 && context.prNumber !== "0") ||
 		changes.some(
