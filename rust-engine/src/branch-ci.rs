@@ -146,6 +146,7 @@ pub fn should_run_central_ci(
         repository,
         sha,
         &control_head,
+        contract.context(repository, branch, "ci_evidence").unwrap_or(""),
         branch_policy,
         authority,
         wait,

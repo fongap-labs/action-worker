@@ -62,9 +62,10 @@ fn pending_intake_status(
     control_head_sha: &str,
     target_repository: &str,
     target_sha: &str,
+    ci_context: &str,
     authority: &StatusAuthority,
 ) -> Option<(Value, u64)> {
-    let latest = latest_ci_status(response, "CI Evidence")?;
+    let latest = latest_ci_status(response, ci_context)?;
     if text(&latest, "state") != "pending"
         || StatusAuthority::original_status_description(&latest) != INTAKE_QUEUED_DESCRIPTION
         || !is_sha(control_head_sha)
@@ -73,7 +74,7 @@ fn pending_intake_status(
             &crate::status::Subject {
                 repository: target_repository.to_string(),
                 sha: target_sha.to_string(),
-                context: "CI Evidence".to_string(),
+                context: ci_context.to_string(),
             },
             None,
         )
@@ -92,6 +93,7 @@ pub fn is_trusted_intake_ci_handoff(
     target_repository: &str,
     target_sha: &str,
     control_head_sha: &str,
+    ci_context: &str,
     branch_policy: &Value,
     authority: &StatusAuthority,
 ) -> PolicyResult<bool> {
@@ -101,6 +103,7 @@ pub fn is_trusted_intake_ci_handoff(
         control_head_sha,
         target_repository,
         target_sha,
+        ci_context,
         authority,
     ) else {
         return Ok(false);
@@ -162,6 +165,7 @@ pub fn wait_for_signed_intake_completion(
     target_repository: &str,
     target_sha: &str,
     control_head_sha: &str,
+    ci_context: &str,
     branch_policy: &Value,
     authority: &StatusAuthority,
     wait: &mut dyn FnMut(u64),
@@ -173,6 +177,7 @@ pub fn wait_for_signed_intake_completion(
         control_head_sha,
         target_repository,
         target_sha,
+        ci_context,
         authority,
     ) else {
         return Ok(false);
@@ -280,6 +285,7 @@ pub fn should_run_ref_ci(
             target_repository,
             target_sha,
             control_head_sha,
+            &ci_context,
             branch_policy,
             authority,
         )?;
@@ -622,6 +628,16 @@ mod tests {
     }
 
     fn fixture_signed(authority: &StatusAuthority, state: &str, description: &str, updated_at: &str) -> Value {
+        fixture_signed_context(authority, "CI Evidence", state, description, updated_at)
+    }
+
+    fn fixture_signed_context(
+        authority: &StatusAuthority,
+        context: &str,
+        state: &str,
+        description: &str,
+        updated_at: &str,
+    ) -> Value {
         use crate::status::CommitStatus;
         let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/1234";
         let signed = authority
@@ -630,7 +646,7 @@ mod tests {
                     repository: "fongap-labs/delta".to_string(),
                     sha: "a".repeat(40),
                     state: state.to_string(),
-                    context: "CI Evidence".to_string(),
+                    context: context.to_string(),
                     description: description.to_string(),
                     target_url: target_url.to_string(),
                 },
@@ -638,7 +654,7 @@ mod tests {
             )
             .unwrap();
         serde_json::json!({
-            "context": "CI Evidence",
+            "context": context,
             "state": state,
             "description": signed,
             "target_url": target_url,
@@ -852,7 +868,7 @@ mod tests {
         let mut delays = 0;
         assert!(wait_for_signed_intake_completion(
             &status, &reader, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| { delays += 1; }, 4
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "CI Evidence", &policy, &authority, &mut |_| { delays += 1; }, 4
         ).unwrap());
         assert_eq!(*reader.attempts.borrow(), 3);
         assert_eq!(delays, 2);
@@ -862,19 +878,19 @@ mod tests {
         ));
         assert!(!wait_for_signed_intake_completion(
             &status, &wrong, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "CI Evidence", &policy, &authority, &mut |_| {}, 2
         ).unwrap());
         let mismatched = serde_json::json!({"statuses": [fixture_signed(&authority, "pending", "Central CI running; awaiting test verdict", "2026-01-01T00:00:00Z")]});
         assert!(!wait_for_signed_intake_completion(
             &mismatched, &wrong, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "CI Evidence", &policy, &authority, &mut |_| {}, 2
         ).unwrap());
         let unfinished = Fixed(control_run(
             serde_json::json!({"path": ".github/workflows/intake.yml", "status": "in_progress", "conclusion": null}),
         ));
         assert!(!wait_for_signed_intake_completion(
             &status, &unfinished, "fongap-labs/action-worker", "fongap-labs/delta", &"a".repeat(40),
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &policy, &authority, &mut |_| {}, 2
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "CI Evidence", &policy, &authority, &mut |_| {}, 2
         ).unwrap());
     }
 
@@ -923,6 +939,36 @@ mod tests {
     }
 
     #[test]
+    fn signed_intake_resumes_only_in_the_requested_branch_context() {
+        let authority = fixture_authority();
+        let policy = fixture_policy();
+        let contract = fixture_contract();
+        let repo = "fongap-labs/delta";
+        let control = "fongap-labs/action-worker";
+        let sha = "a".repeat(40);
+        let reader = IntakeHandoffReader {
+            old_sha: "c".repeat(40),
+            current_sha: "b".repeat(40),
+            comparison: "ahead",
+        };
+        let context = contract.context(repo, "next", "ci_evidence").unwrap();
+        let status = serde_json::json!({"statuses": [fixture_signed_context(
+            &authority, context, "pending", INTAKE_QUEUED_DESCRIPTION, "2026-01-01T00:00:00Z"
+        )]});
+        let head = &reader.current_sha;
+        assert!(wait_for_signed_intake_completion(
+            &status, &reader, control, repo, &sha, head, context, &policy, &authority, &mut |_| {}, 2
+        ).unwrap());
+        assert!(!is_trusted_intake_ci_handoff(
+            &status, &reader, control, repo, &sha, head, "CI Evidence", &policy, &authority
+        ).unwrap());
+        assert!(should_run_ref_ci(
+            &status, &reader, control, repo, "next", &sha, head,
+            parse_timestamp("2026-01-01T00:00:10Z").unwrap(), true, &contract, &policy, &authority
+        ).unwrap());
+    }
+
+    #[test]
     fn trusted_intake_handoff_from_older_control_revision_resumes_queued_ci() {
         let authority = fixture_authority();
         let policy = fixture_policy();
@@ -946,6 +992,7 @@ mod tests {
             "fongap-labs/delta",
             &"a".repeat(40),
             &current_sha,
+            "CI Evidence",
             &policy,
             &authority
         )
@@ -957,6 +1004,7 @@ mod tests {
             "fongap-labs/delta",
             &"a".repeat(40),
             &current_sha,
+            "CI Evidence",
             &policy,
             &authority,
             &mut |_| {},
@@ -1004,6 +1052,7 @@ mod tests {
             "fongap-labs/delta",
             &"a".repeat(40),
             &current_sha,
+            "CI Evidence",
             &policy,
             &authority
         )
@@ -1015,6 +1064,7 @@ mod tests {
             "fongap-labs/delta",
             &"a".repeat(40),
             &current_sha,
+            "CI Evidence",
             &policy,
             &authority,
             &mut |_| {},
