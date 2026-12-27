@@ -1,3 +1,4 @@
+import { runtimeOperationFence, withDispatchControlReceipt } from "./global-operation-control.ts";
 import { createHash } from "node:crypto";
 import { requireStatusToken } from "./control-token.ts";
 import {
@@ -23,6 +24,7 @@ import { readRepositoryPolicyText, repositoriesForCapability } from "./repositor
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
   dispatchWithReservation,
+  shouldSkipScheduledSlot,
   hasScheduledDispatchForSlot,
   writeScheduledDispatchStatus,
 } from "./scheduled-dispatch-statuses.ts";
@@ -293,7 +295,8 @@ async function markDispatched(task: ScheduledTask, token: string): Promise<void>
 async function dispatchTask(
   controlRepository: string,
   token: string,
-  task: ScheduledTask
+  task: ScheduledTask,
+  controlReceipt?: string
 ): Promise<void> {
   const identity = createHash("sha256")
     .update(`${task.repository}\n${task.project}\n${task.slot}\n${task.head_sha}`)
@@ -314,7 +317,7 @@ async function dispatchTask(
     ["api", "--method", "POST", `repos/${controlRepository}/dispatches`, "--input", "-"],
     {
       env: githubEnvironment(token),
-      input: JSON.stringify(body),
+      input: withDispatchControlReceipt(JSON.stringify(body), controlReceipt),
       timeoutMs: 30_000,
       maxBuffer: 1024 * 1024,
     }
@@ -322,6 +325,8 @@ async function dispatchTask(
 }
 
 async function main(): Promise<void> {
+  const controlReceipt = process.env.AW_GLOBAL_CONTROL_RECEIPT;
+  const beforePrivilege = runtimeOperationFence("scheduler-dispatch");
   const policyRaw = readRepositoryPolicyText() ?? "";
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
   const statusToken = requireStatusToken();
@@ -376,15 +381,23 @@ async function main(): Promise<void> {
 
   let dispatched = 0;
   let deduplicated = 0;
+  let skippedBeforeGeneration = 0;
+  const notBefore = tasks.length > 0 ? await beforePrivilege.notBefore() : undefined;
   for (const task of tasks) {
+    // A new generation never backfills slots which were due before it began.
+    if (shouldSkipScheduledSlot(Date.parse(task.slot), notBefore)) {
+      skippedBeforeGeneration += 1;
+      continue;
+    }
     if (await wasDispatched(task, (path) => reader.get(path))) {
       deduplicated += 1;
       continue;
     }
     await dispatchWithReservation(
       () => reserveDispatch(task, statusToken),
-      () => dispatchTask(controlRepository, ingressToken, task),
-      () => markDispatched(task, statusToken)
+      () => dispatchTask(controlRepository, ingressToken, task, controlReceipt),
+      () => markDispatched(task, statusToken),
+      beforePrivilege
     );
     dispatched += 1;
   }
@@ -395,6 +408,7 @@ async function main(): Promise<void> {
       due: tasks.length,
       dispatched,
       deduplicated,
+      SKIPPED_BEFORE_GENERATION: skippedBeforeGeneration,
       tasks,
     })
   );

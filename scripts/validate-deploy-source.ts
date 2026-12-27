@@ -54,6 +54,7 @@ export type DeployRequest = {
   product?: string;
   environment?: string;
   trigger?: DeployTrigger;
+  global_control_receipt?: string;
 };
 
 const requestPattern = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -61,7 +62,7 @@ const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 const triggers: readonly string[] = ["manual", "push", "schedule"];
 const requiredKeys = ["request_id", "schema_version", "source_repository", "source_sha"];
-const optionalKeys = ["environment", "product", "source_branch", "trigger"];
+const optionalKeys = ["environment", "product", "source_branch", "trigger", "global_control_receipt"];
 
 /** Deploy channels are capabilities: production needs stable, the beta environment needs beta. */
 function deployChannel(
@@ -86,6 +87,8 @@ export function parseDeployRequest(value: unknown): DeployRequest {
     !isJsonRecord(value) ||
     !hasOnlyKeys(value) ||
     value.schema_version !== "1" ||
+    (Object.hasOwn(value, "global_control_receipt") &&
+      (typeof value.global_control_receipt !== "string" || !/^[A-Za-z0-9_-]{1,1024}$/.test(value.global_control_receipt))) ||
     typeof value.request_id !== "string" ||
     !requestPattern.test(value.request_id) ||
     typeof value.source_repository !== "string" ||

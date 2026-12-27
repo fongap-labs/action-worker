@@ -68,7 +68,7 @@ jobs:
         id: operation_npm
         env:
           AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
-        run: node scripts/global-operation-control.ts admit npm-release
+        run: node scripts/global-operation-control.ts admit-dispatch npm-release
 
       - name: Mint target-scoped Draft Release token
         id: npm_read_app

@@ -68,6 +68,26 @@ test("deploy dispatch contract accepts an empty environment for a single-environ
   assert.throws(() => parseDeployRequest({ ...request, unexpected: true }));
 });
 
+test("deploy accepts optional scheduler receipt with strict syntax only", () => {
+  const request = { schema_version: "1", request_id: "deploy:1",
+    source_repository: "fongap-labs/ai-gateway", source_sha: sha };
+  const validate = new Ajv2020({ strict: false }).compile(contract("deploy-dispatch.json"));
+  for (const [receipt, accepted] of [["abc-123_", true], ["", false], ["bad token", false], [null, false], ["a".repeat(1025), false]] as const) {
+    const body = { ...request, global_control_receipt: receipt };
+    assert.equal(validate(body), accepted);
+    if (accepted) assert.doesNotThrow(() => parseDeployRequest(body));
+    else assert.throws(() => parseDeployRequest(body));
+  }
+});
+test("task dispatch contract preserves old payloads and rejects malformed producer receipts", () => {
+  const validate = new Ajv2020({ strict: false }).compile(contract("task-dispatch.json"));
+  const request = { schema_version: "1", request_id: "task-schedule-abc", project: "test",
+    bootstrap_ref: sha, repository: "fongap-labs/ai-gateway" };
+  assert.equal(validate(request), true);
+  for (const [receipt, accepted] of [["abc-123_", true], ["", false], ["bad token", false], [null, false], ["a".repeat(1025), false]] as const) {
+    assert.equal(validate({ ...request, global_control_receipt: receipt }), accepted);
+  }
+});
 test("release dispatch contract, TypeScript validator and Rust validator agree on required keys", () => {
   const keys = requiredKeys("release-dispatch.json").sort();
   const rust = readFileSync("rust-engine/src/release.rs", "utf8");
@@ -77,6 +97,17 @@ test("release dispatch contract, TypeScript validator and Rust validator agree o
   assert.throws(() => validateRelease({ ...request, extra: true }, undefined, releasePolicy));
 });
 
+test("release dispatch allows only well-formed optional control handoff metadata", () => {
+  const validateContract = new Ajv2020({ strict: false }).compile(contract("release-dispatch.json"));
+  const request = releaseRequest("1.2.3");
+  for (const [receipt, accepted] of [["abc-DEF_123", true], ["", false], ["bad value", false],
+    ["a".repeat(1025), false], [123, false], [null, false]] as const) {
+    const value = { ...request, global_control_receipt: receipt };
+    assert.equal(validateContract(value), accepted);
+    if (accepted) assert.doesNotThrow(() => validateRelease(value, undefined, releasePolicy));
+    else assert.throws(() => validateRelease(value, undefined, releasePolicy));
+  }
+});
 test("release dispatch version syntax agrees across contract, TypeScript and Rust", () => {
   const validateContract = ajv.compile(contract("release-dispatch.json"));
   const rust = readFileSync("rust-engine/src/release.rs", "utf8");

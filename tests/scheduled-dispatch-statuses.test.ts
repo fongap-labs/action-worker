@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import {
+  admitOperation,
+  operationControlVariable,
+  operationControlVariablePath,
+  operationFence,
+  type OperationControlPolicy,
+  type OperationIdentity,
+} from "../scripts/global-operation-control.ts";
 import { wasScheduledDeployDispatched } from "../scripts/dispatch-scheduled-deploys.ts";
 import { type ScheduledTask, wasDispatched } from "../scripts/dispatch-scheduled-tasks.ts";
 import {
   dispatchWithReservation,
   hasScheduledDispatchReceipt,
   scheduledDispatchStatusPayload,
+  shouldSkipScheduledSlot,
 } from "../scripts/scheduled-dispatch-statuses.ts";
 import {
   hasValidStatusAttestation,
@@ -319,4 +328,81 @@ test("task and deploy scheduled receipts preserve signed status payloads", () =>
       assert.equal(hasValidStatusAttestation(payload, { repository, sha, context }), true);
     }
   }
+});
+
+test("an older or exact-generation slot is skipped without recording a dispatch", () => {
+  const boundary = Date.parse("2026-12-28T06:00:00Z");
+  assert.equal(shouldSkipScheduledSlot(boundary - 60000, boundary), true);
+  assert.equal(shouldSkipScheduledSlot(boundary, boundary), true);
+  assert.equal(shouldSkipScheduledSlot(boundary + 60000, boundary), false);
+  assert.equal(shouldSkipScheduledSlot(boundary - 60000), false);
+  assert.throws(() => shouldSkipScheduledSlot(Number.NaN, boundary), /invalid/);
+  assert.throws(() => shouldSkipScheduledSlot(boundary, Number.NaN), /invalid/);
+});
+
+test("scheduled dispatch stops before creating a reservation when admission is invalid", async () => {
+  const effects: string[] = [];
+  await assert.rejects(() => dispatchWithReservation(
+    async () => { effects.push("reserve"); },
+    async () => { effects.push("post"); },
+    async () => { effects.push("confirm"); },
+    async () => { throw new Error("stopped"); }
+  ), /stopped/);
+  assert.deepEqual(effects, []);
+});
+
+test("generation change after reservation never dispatches or forges success", async () => {
+  const effects: string[] = [];
+  let checks = 0;
+  await assert.rejects(() => dispatchWithReservation(
+    async () => { effects.push("reserve"); },
+    async () => { effects.push("post"); },
+    async () => { effects.push("confirm"); },
+    async () => {
+      if (++checks === 2) throw new Error("generation changed");
+    }
+  ), /generation changed/);
+  assert.deepEqual(effects, ["reserve"]);
+  assert.equal(checks, 2);
+});
+
+test("successful POST retains its evidence even if stop occurs during transport", async () => {
+  const effects: string[] = [];
+  let stopped = false;
+  await dispatchWithReservation(
+    async () => { effects.push("reserve"); },
+    async () => { effects.push("post"); stopped = true; },
+    async () => { effects.push("confirm"); },
+    async () => {
+      if (stopped) throw new Error("stopped");
+      effects.push("check");
+    }
+  );
+  assert.deepEqual(effects, ["check", "reserve", "check", "post", "confirm"]);
+});
+
+test("scheduler live authority prevents a dispatched reservation from crossing generations", async () => {
+  const policy: OperationControlPolicy = { schema_version: 1, enforcement: "enforced" };
+  const identity: OperationIdentity = { operation: "scheduler-dispatch", run_id: "100", run_attempt: "1" };
+  let generation = 1;
+  const reader = { async get(path: string): Promise<unknown> {
+    assert.equal(path, operationControlVariablePath);
+    return {
+      name: operationControlVariable,
+      value: JSON.stringify({ schema_version: 1, generation, mode: "running", decision_ref: "approved/test" }),
+      updated_at: "2026-12-28T06:00:00Z",
+    };
+  } };
+  const receipt = await admitOperation(policy, identity, reader);
+  let reserved = 0;
+  let posted = 0;
+  let confirmed = 0;
+  await assert.rejects(() => dispatchWithReservation(
+    async () => { reserved += 1; generation += 1; },
+    async () => { posted += 1; },
+    async () => { confirmed += 1; },
+    operationFence(policy, identity, receipt, reader)
+  ), /changed/);
+  assert.deepEqual([reserved, posted, confirmed], [1, 0, 0]);
+  // No old receipt is converted to success even when the mode has resumed running.
 });

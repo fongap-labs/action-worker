@@ -102,13 +102,34 @@ function historyPredatesSlot(statuses: unknown[], slot: string): boolean {
   return statuses.length > 0 && preceding < cutoff;
 }
 
+/** Drop schedules due before or at the current authority generation start. */
+export function shouldSkipScheduledSlot(slotTimeMs: number, notBefore?: number): boolean {
+  if (notBefore === undefined) return false;
+  if (!Number.isSafeInteger(slotTimeMs) || !Number.isSafeInteger(notBefore)) {
+    throw new CliError("Scheduled dispatch generation boundary or slot is invalid.", 75);
+  }
+  return slotTimeMs <= notBefore;
+}
+
 /** Persist a reservation before dispatch so an ambiguous API result cannot trigger a replay. */
 export async function dispatchWithReservation(
   reserve: () => Promise<void>,
   dispatch: () => Promise<void>,
-  confirm: () => Promise<void>
+  confirm: () => Promise<void>,
+  beforePrivilege?: () => Promise<void>
 ): Promise<void> {
+  // Never reserve a slot while stopped. A second live check is required before
+  // transport because the reservation may take time or the generation may change.
+  await beforePrivilege?.();
   await reserve();
+  try {
+    await beforePrivilege?.();
+  } catch (error) {
+    // Retain the signed pending reservation: erasing it can enable a replay
+    // if transport state is ambiguous. Do not forge a success receipt.
+    console.error("Scheduled dispatch blocked after reservation; pending receipt retained, no POST attempted.");
+    throw error;
+  }
   await dispatch();
   await confirm();
 }

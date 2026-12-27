@@ -40,6 +40,13 @@
       "minLength": 1,
       "maxLength": 32
     },
+    "global_control_receipt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Central dispatch generation receipt; required for enforced public asynchronous task execution."
+    },
     "operation": {
       "type": "string",
       "enum": ["ci", "review", "build", "release", "deploy", "task", "scheduled"]

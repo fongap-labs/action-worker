@@ -96,3 +96,47 @@ test("irrelevant wake-up targets skip token mint, but not main-write audit", asy
     false
   );
 });
+
+test("scheduler dispatcher control gates precede write credentials without changing audit jobs", async () => {
+  const workflow = parse(await readFile(".github/workflows/intake.yml", "utf8")) as {
+    jobs: Record<string, { steps: Array<{
+      name?: string; id?: string; run?: string; env?: Record<string, string>;
+      with?: Record<string, string>;
+    }> }>;
+  };
+  for (const job of ["task-sources", "task-schedules", "deploy-schedules"]) {
+    const steps = workflow.jobs[job]!.steps;
+    const admit = steps.findIndex(step => step.id === "operation_scheduler");
+    assert.ok(admit >= 0, job);
+    assert.equal(steps[admit]?.run, "node scripts/global-operation-control.ts admit scheduler-dispatch");
+    const writers = steps.filter(step =>
+      step.with?.["permission-contents"] === "write" || step.with?.["permission-statuses"] === "write"
+    );
+    assert.ok(writers.length > 0, job);
+    assert.ok(writers.every(step => steps.indexOf(step) > admit), job);
+    assert.equal(steps.at(-1)?.env?.AW_GLOBAL_CONTROL_RECEIPT, "${{ steps.operation_scheduler.outputs.receipt }}");
+    assert.equal(steps.at(-1)?.env?.AW_GLOBAL_CONTROL_READ_TOKEN, "${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}");
+    assert.deepEqual(steps.filter(step => step.env?.AW_GLOBAL_CONTROL_READ_TOKEN),
+      [steps[admit], steps.at(-1)], job);
+  }
+  assert.equal(workflow.jobs["main-writes"]?.steps.some(step =>
+    step.env?.AW_GLOBAL_CONTROL_READ_TOKEN || step.env?.AW_GLOBAL_CONTROL_RECEIPT), false);
+});
+
+test("scheduler dispatch entrypoints retain the live fence, slot cutoff, and signed reservations", async () => {
+  const tasks = await readFile("scripts/dispatch-scheduled-tasks.ts", "utf8");
+  const deploys = await readFile("scripts/dispatch-scheduled-deploys.ts", "utf8");
+  const sources = await readFile("scripts/intake-task-sources.ts", "utf8");
+  const beta = await readFile("scripts/beta-push-dispatch.ts", "utf8");
+  for (const source of [tasks, deploys, sources]) {
+    assert.match(source, /runtimeOperationFence\("scheduler-dispatch"\)/);
+  }
+  for (const source of [tasks, deploys]) {
+    assert.ok(source.indexOf("shouldSkipScheduledSlot(", source.indexOf("async function main")) <
+      source.indexOf("await dispatchWithReservation(", source.indexOf("async function main")));
+    assert.match(source, /\(\) => markDispatched\([^\n]+\),\s+beforePrivilege/);
+  }
+  assert.match(sources, /await beforePrivilege\(\);\s+await dispatchTaskSource\(/);
+  assert.match(deploys, /dispatch: \(body\) => dispatchDeploy\([^\n]+\),\s+beforePrivilege/);
+  assert.match(beta, /options\.beforePrivilege\s+\);/);
+});

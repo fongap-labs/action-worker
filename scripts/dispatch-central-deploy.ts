@@ -1,3 +1,4 @@
+import { runtimeOperationFence, withDispatchControlReceipt } from "./global-operation-control.ts";
 import { assertDefaultPublicationBranch } from "./branch-publication-policy.ts";
 import { requireToken } from "./control-token.ts";
 import {
@@ -283,6 +284,8 @@ async function main(): Promise<void> {
     return;
   }
 
+  const controlReceipt = process.env.AW_GLOBAL_CONTROL_RECEIPT;
+  const beforePrivilege = runtimeOperationFence("scheduler-dispatch");
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
   const dispatchToken = requireToken("dispatch");
   const controlRepository = process.env.GITHUB_REPOSITORY ?? "";
@@ -434,12 +437,13 @@ async function main(): Promise<void> {
       },
     });
 
+    await beforePrivilege();
     await runText(
       "gh",
       ["api", "--method", "POST", `repos/${controlRepository}/dispatches`, "--input", "-"],
       {
         env: githubEnvironment(dispatchToken),
-        input: payload,
+        input: withDispatchControlReceipt(payload, controlReceipt),
       }
     );
 

@@ -122,7 +122,7 @@ jobs:
         id: operation_release
         env:
           AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
-        run: node scripts/global-operation-control.ts admit release
+        run: node scripts/global-operation-control.ts admit-dispatch release
 
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -276,7 +276,7 @@ jobs:
         id: operation_release
         env:
           AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
-        run: node scripts/global-operation-control.ts admit release
+        run: node scripts/global-operation-control.ts admit-dispatch release
 
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund

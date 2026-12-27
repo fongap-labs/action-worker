@@ -75,8 +75,12 @@ export function validateRelease(
         "source_branch",
         "source_repository",
         "source_sha",
-      ]
+      ],
+      ["global_control_receipt"]
     ) ||
+    (Object.hasOwn(request, "global_control_receipt") &&
+      (typeof request.global_control_receipt !== "string" ||
+        !/^[A-Za-z0-9_-]{1,1024}$/.test(request.global_control_receipt))) ||
     request.schema_version !== "2" ||
     typeof request.source_branch !== "string" ||
     typeof request.requested_version !== "string" ||

@@ -78,8 +78,13 @@ test("only optional intake jobs defer; important CI and governance continue", as
     );
     assert.deepEqual(
       deferredSteps.map((step) => step.id ?? step.name),
-      ["status_app", "dispatch_app", steps.at(-1)?.name]
+      job === "task-sources"
+        ? ["status_app", "operation_scheduler", "dispatch_app", steps.at(-1)?.name]
+        : ["operation_scheduler", "status_app", "dispatch_app", steps.at(-1)?.name]
     );
+    const operation = steps.find((step) => step.id === "operation_scheduler");
+    assert.equal(operation?.run, "node scripts/global-operation-control.ts admit scheduler-dispatch");
+    assert.deepEqual(Object.keys(operation?.env ?? {}), ["AW_GLOBAL_CONTROL_READ_TOKEN"]);
     assert.ok(preflight);
     assert.ok(
       steps.findIndex((step) => step.id === "control_read_app") < steps.indexOf(preflight),

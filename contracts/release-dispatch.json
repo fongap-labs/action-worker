@@ -52,6 +52,13 @@
       "type": "integer",
       "minimum": 1
     },
+    "global_control_receipt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Generation-bound central producer receipt; required by the enforced global operation control, not by staged release dispatch."
+    },
     "artifact_name": {
       "type": "string",
       "minLength": 1,

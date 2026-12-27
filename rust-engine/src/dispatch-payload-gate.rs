@@ -36,7 +36,7 @@ const REQUIRED_KEYS: [&str; 5] = [
     "bootstrap_ref",
     "repository",
 ];
-const OPTIONAL_KEYS: [&str; 3] = ["agent_domain", "operation", "target_branch"];
+const OPTIONAL_KEYS: [&str; 4] = ["agent_domain", "operation", "target_branch", "global_control_receipt"];
 const REPOSITORY_PATTERN: &str = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";
 const CAPABILITIES: [&str; 6] = [
     "pr",
@@ -145,6 +145,12 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
             &format!("::error::Unsupported fields: {}.", unknown.join(", ")),
             64,
         ));
+    }
+
+    if object.get("global_control_receipt").is_some_and(|receipt| {
+        !receipt.as_str().is_some_and(|value| is_match(r"^[A-Za-z0-9_-]{1,1024}$", value))
+    }) {
+        return Err(ValidationError::new("::error::global_control_receipt is invalid.", 64));
     }
 
     let agent_domain = as_str(object.get("agent_domain")).unwrap_or("coding");

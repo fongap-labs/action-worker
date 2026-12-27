@@ -170,6 +170,20 @@ test("non-reusable queue gate trusts the live rebuilt group and active signed qu
   assert.equal(writes[0]!.sha, queueHead);
   assert.equal(writes[0]!.description, `title-sha256=${prTitleFingerprint(pull.title)} `);
   assert.equal(writes[0]!.targetUrl, runUrl);
+  let stoppedChecks = 0;
+  await assert.rejects(
+    () => publishMergeGroupGate(reader, {
+      ...options,
+      beforePrivilege: async () => {
+        stoppedChecks += 1;
+        throw new Error("control no longer running");
+      },
+    }),
+    /control no longer running/
+  );
+  assert.equal(stoppedChecks, 1);
+  assert.equal(writes.length, 1, "no signed success posted after stop");
+
   await assert.rejects(
     () =>
       publishMergeGroupGate(reader, {

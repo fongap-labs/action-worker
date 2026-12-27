@@ -427,6 +427,13 @@ jobs:
           repositories: ${{ steps.task_scope.outputs.repositories_csv }}
           permission-statuses: read
 
+      - name: Admit scheduler dispatch under global operation control
+        if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: operation_scheduler
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit scheduler-dispatch
+
       - name: Mint control dispatch token
         if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         id: dispatch_app
@@ -441,6 +448,8 @@ jobs:
       - name: Reconcile task sources
         if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_scheduler.outputs.receipt }}
           AW_CONTROL_TOKEN: ${{ steps.control_read_app.outputs.token }}
           AW_GITHUB_API_METRICS: "1"
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
@@ -518,6 +527,13 @@ jobs:
           AW_GITHUB_API_METRICS: "1"
         run: node scripts/check-github-api-budget.ts
 
+      - name: Admit scheduler dispatch under global operation control
+        if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: operation_scheduler
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit scheduler-dispatch
+
       - name: Mint task status write token
         if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         id: status_app
@@ -545,6 +561,8 @@ jobs:
       - name: Dispatch due scheduled tasks
         if: steps.task_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_scheduler.outputs.receipt }}
           AW_CONTROL_TOKEN: ${{ steps.control_read_app.outputs.token }}
           AW_GITHUB_API_METRICS: "1"
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
@@ -624,6 +642,13 @@ jobs:
           AW_GITHUB_API_METRICS: "1"
         run: node scripts/check-github-api-budget.ts
 
+      - name: Admit scheduler dispatch under global operation control
+        if: steps.deploy_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
+        id: operation_scheduler
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit scheduler-dispatch
+
       - name: Mint deploy status write token
         if: steps.deploy_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         id: status_app
@@ -650,6 +675,8 @@ jobs:
       - name: Dispatch due scheduled deploys
         if: steps.deploy_scope.outputs.scan != 'false' && steps.api_budget.outputs.run == 'true'
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_scheduler.outputs.receipt }}
           AW_CONTROL_TOKEN: ${{ steps.control_read_app.outputs.token }}
           AW_GITHUB_API_METRICS: "1"
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}

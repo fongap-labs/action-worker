@@ -58,6 +58,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Admit task source dispatch under global operation control
+        id: operation_scheduler
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            node scripts/global-operation-control.ts admit-dispatch scheduler-dispatch
+          else
+            node scripts/global-operation-control.ts admit scheduler-dispatch
+          fi
+
       - name: Resolve task source read scope
         id: source_read_scope
         env:
@@ -298,6 +310,8 @@ jobs:
 
       - name: Dispatch selected tasks
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_scheduler.outputs.receipt }}
           GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
           REPOSITORY: ${{ steps.source.outputs.repository }}
           HEAD_SHA: ${{ steps.source.outputs.head_sha }}
@@ -319,6 +333,7 @@ jobs:
 
             payload="$(
               jq -cn \
+                --arg operation_receipt "$AW_GLOBAL_CONTROL_RECEIPT" \
                 --arg request_id "$request_id" \
                 --arg project "$project" \
                 --arg bootstrap_ref "$HEAD_SHA" \
@@ -332,13 +347,18 @@ jobs:
                     bootstrap_ref: $bootstrap_ref,
                     repository: $repository
                   }
-                }'
+                } | if $operation_receipt == "staged" then . else
+                  .client_payload.global_control_receipt = $operation_receipt end'
             )"
 
-            gh api \
-              --method POST \
-              "repos/${GITHUB_REPOSITORY}/dispatches" \
-              --input - <<< "$payload"
+            node scripts/global-operation-control.ts recheck scheduler-dispatch
+            (
+              unset AW_GLOBAL_CONTROL_READ_TOKEN AW_GLOBAL_CONTROL_RECEIPT
+              gh api \
+                --method POST \
+                "repos/${GITHUB_REPOSITORY}/dispatches" \
+                --input - <<< "$payload"
+            )
 
             echo "Dispatched $project at $HEAD_SHA"
           done < <(jq -r '.[]' <<< "$PROJECTS")

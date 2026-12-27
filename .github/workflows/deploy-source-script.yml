@@ -103,7 +103,13 @@ jobs:
         id: operation_deploy
         env:
           AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
-        run: node scripts/global-operation-control.ts admit deploy
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            node scripts/global-operation-control.ts admit-dispatch deploy
+          else
+            node scripts/global-operation-control.ts admit deploy
+          fi
 
       - name: Install dependencies
         run: npm ci

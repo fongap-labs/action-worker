@@ -118,6 +118,8 @@ export async function postGithubCommitStatus(request: {
   context: string;
   description: string;
   targetUrl?: string;
+  // Optional only for callers with an additional live privilege fence.
+  beforeWrite?: () => Promise<void>;
 }): Promise<void> {
   if (
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(request.repository) ||
@@ -131,6 +133,8 @@ export async function postGithubCommitStatus(request: {
   const apiUrl = (process.env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, "");
   const url = `${apiUrl}/repos/${request.repository}/statuses/${request.sha}`;
   await retryTransientStatusWrite(async () => {
+    // A transient retry must not reuse a now-stale privileged authorization.
+    await request.beforeWrite?.();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {

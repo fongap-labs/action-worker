@@ -77,6 +77,7 @@ export async function dispatchAndWaitForNpm(options: {
   runId: string;
   attempt: string;
   beforePrivilege?: () => Promise<void>;
+  controlReceipt?: string;
   dispatch?: typeof runGithubCli;
 }): Promise<void> {
   const authorizedRepository = npmReleaseRepository();
@@ -98,6 +99,12 @@ export async function dispatchAndWaitForNpm(options: {
     "-f",
     `client_payload[${key}]=${value}`,
   ]);
+  if (options.controlReceipt && options.controlReceipt !== "staged") {
+    if (!/^[A-Za-z0-9_-]{1,1024}$/.test(options.controlReceipt)) {
+      throw new CliError("Global operation control dispatch receipt is invalid.", 77);
+    }
+    params.push("-f", `client_payload[global_control_receipt]=${options.controlReceipt}`);
+  }
   await options.beforePrivilege?.();
   await (options.dispatch ?? runGithubCli)(
     [

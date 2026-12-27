@@ -160,7 +160,7 @@ test("central CI validates a merge group without release, deploy or PR evidence 
   // A green queue gate is released only after central CI re-verifies PR approval and evidence.
   assert.match(
     finalize,
-    /if \[\[ "\$state" == "success" \]\]; then\n\s+set \+e\n\s+node scripts\/publish-merge-group-gate\.ts\n\s+gate_code=\$\?\n\s+set -e/
+    /if \[\[ "\$state" == "success" \]\]; then\n\s+set \+e\n\s+if \[\[ "\$AW_QUEUE_GATE_CONTROL_OUTCOME" == "success" \]\]; then\n\s+AW_GLOBAL_CONTROL_READ_TOKEN="\$queue_gate_control_token" AW_GLOBAL_CONTROL_RECEIPT="\$queue_gate_control_receipt" node scripts\/publish-merge-group-gate\.ts\n\s+gate_code=\$\?\n\s+else[\s\S]*?gate_code=77\n\s+fi\n\s+set -e/
   );
   assert.match(finalize, /publish-merge-group-gate\.ts/);
   assert.match(finalize, /Merge group gate publication failed/);

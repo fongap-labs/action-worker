@@ -38,6 +38,13 @@
       "description": "Environment declared by the source manifest. Empty when the manifest declares one environment.",
       "pattern": "^$|^[a-z][a-z0-9-]{0,63}$"
     },
+    "global_control_receipt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Central scheduler generation receipt; required for enforced asynchronous deployment."
+    },
     "trigger": {
       "type": "string",
       "description": "What started the deploy. Only manual and push run in this version; schedule is reserved.",

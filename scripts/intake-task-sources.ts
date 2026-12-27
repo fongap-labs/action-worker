@@ -1,3 +1,4 @@
+import { runtimeOperationFence, withDispatchControlReceipt } from "./global-operation-control.ts";
 import { requireStatusToken } from "./control-token.ts";
 import { parseTaskSourceManifest } from "./dispatch-scheduled-tasks.ts";
 import {
@@ -160,7 +161,8 @@ async function dispatchTaskSource(
   token: string,
   repository: string,
   beforeSha: string,
-  headSha: string
+  headSha: string,
+  controlReceipt?: string
 ): Promise<void> {
   const safeRepository = repository.replace(/[^A-Za-z0-9_.-]/g, "-");
   const body = {
@@ -180,7 +182,7 @@ async function dispatchTaskSource(
     ["api", "--method", "POST", `repos/${controlRepository}/dispatches`, "--input", "-"],
     {
       env: githubEnvironment(token),
-      input: JSON.stringify(body),
+      input: withDispatchControlReceipt(JSON.stringify(body), controlReceipt),
       timeoutMs: 30_000,
       maxBuffer: 1024 * 1024,
     }
@@ -195,6 +197,8 @@ export function assertTaskSourceSigningReady(raw: string): void {
 }
 
 async function main(): Promise<void> {
+  const controlReceipt = process.env.AW_GLOBAL_CONTROL_RECEIPT;
+  const beforePrivilege = runtimeOperationFence("scheduler-dispatch");
   const policyRaw = readRepositoryPolicyText() ?? "";
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
   assertTaskSourceSigningReady(process.env.AW_STATUS_KEYRING ?? "");
@@ -228,7 +232,8 @@ async function main(): Promise<void> {
       get: async (path) => await reader.get(path),
     },
     async (repository, beforeSha, headSha) => {
-      await dispatchTaskSource(controlRepository, ingressToken, repository, beforeSha, headSha);
+      await beforePrivilege();
+      await dispatchTaskSource(controlRepository, ingressToken, repository, beforeSha, headSha, controlReceipt);
     },
     controlRepository,
     target

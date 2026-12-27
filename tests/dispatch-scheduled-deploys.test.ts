@@ -422,6 +422,8 @@ test("the Intake deploy-schedules job matches the task-schedules job", async () 
   const run = deploy.steps?.at(-1);
   assert.equal(run?.run, "node scripts/dispatch-scheduled-deploys.ts");
   assert.deepEqual(run?.env, {
+    AW_GLOBAL_CONTROL_READ_TOKEN: "${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}",
+    AW_GLOBAL_CONTROL_RECEIPT: "${{ steps.operation_scheduler.outputs.receipt }}",
     AW_CONTROL_TOKEN: "${{ steps.control_read_app.outputs.token }}",
     AW_GITHUB_API_METRICS: "1",
     AW_STATUS_API_TOKEN: "${{ steps.status_app.outputs.token }}",

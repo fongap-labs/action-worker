@@ -173,9 +173,18 @@ jobs:
           MAIN_WRITE_AUDIT_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/audit-main-writes.ts
 
-      - name: Dispatch automatic deploy
+      - name: Admit automatic deploy dispatch under global operation control
+        id: operation_scheduler
         if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && steps.verified.outputs.target_is_default == 'true' && steps.attest.outcome == 'success' }}
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit scheduler-dispatch
+
+      - name: Dispatch automatic deploy
+        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && steps.verified.outputs.target_is_default == 'true' && steps.attest.outcome == 'success' && steps.operation_scheduler.outcome == 'success' }}
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_scheduler.outputs.receipt }}
           AW_DISPATCH_API_TOKEN: ${{ steps.dispatch_app.outputs.token }}
           AW_CONTROL_TOKEN: ${{ steps.control_read_app.outputs.token }}
           TARGET_REPOSITORY: ${{ github.event.client_payload.repository }}

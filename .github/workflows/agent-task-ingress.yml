@@ -34,6 +34,7 @@ jobs:
       repository_name: ${{ steps.validate.outputs.repository_name }}
       project: ${{ steps.validate.outputs.project }}
       request_id: ${{ steps.validate.outputs.request_id }}
+      operation_control_receipt: ${{ steps.operation_scheduler.outputs.receipt }}
     steps:
       - name: Checkout trusted control branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +52,11 @@ jobs:
       - name: Validate authenticated sender and repository task capability
         id: validate
         run: node scripts/agent-task-ingress.ts admit
+      - name: Admit authorized Agent dispatch under global operation control
+        id: operation_scheduler
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit scheduler-dispatch
 
   dispatch:
     name: Send verified task using fongap-ops
@@ -99,6 +105,8 @@ jobs:
           permission-contents: write
       - name: Revalidate sender and dispatch fixed task contract
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ needs.admit.outputs.operation_control_receipt }}
           AW_AGENT_SOURCE_READ_TOKEN: ${{ steps.target_read.outputs.token }}
           AW_AGENT_DISPATCH_WRITE_TOKEN: ${{ steps.dispatch_write.outputs.token }}
         run: node scripts/agent-task-ingress.ts dispatch

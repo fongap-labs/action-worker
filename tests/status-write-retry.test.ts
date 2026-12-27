@@ -252,3 +252,29 @@ test("status POST surfaces GitHub HTTP 422 validation details without retrying",
     globalThis.fetch = previousFetch;
   }
 });
+
+test("commit status POST rechecks privilege before retries, not only admission", async () => {
+  const previousFetch = globalThis.fetch;
+  let calls = 0;
+  let checks = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(null, { status: 502 });
+  };
+  try {
+    await assert.rejects(
+      postGithubCommitStatus({
+        ...sampleStatus,
+        beforeWrite: async () => {
+          checks += 1;
+          if (checks === 2) throw new Error("control changed; blocked");
+        },
+      }),
+      /control changed; blocked/
+    );
+    assert.equal(calls, 1);
+    assert.equal(checks, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});

@@ -10,6 +10,7 @@ import {
   isJsonRecord,
   runGithubCli,
 } from "./github-api.ts";
+import { runtimeOperationFence } from "./global-operation-control.ts";
 import { npmReleaseRepository } from "./npm-release-policy.ts";
 import { configureNpmAuth, npmRegistry, publishNpmTarball } from "./npm-publish.ts";
 
@@ -273,6 +274,7 @@ export async function ensureDistTag(
 }
 
 async function main(): Promise<void> {
+  const beforePrivilege = runtimeOperationFence("npm-release");
   const releaseToken = requireToken("release").trim();
   const npmToken = (process.env.AW_NPM_TOKEN ?? process.env.NPM_TOKEN)?.trim();
   const repository = process.env.NPM_REPUBLISH_REPOSITORY?.trim() ?? "";
@@ -339,7 +341,7 @@ async function main(): Promise<void> {
     );
     let status: string;
     if (publishedIntegrity === undefined) {
-      await publishNpmTarball(tarballPath, workDir, npmToken, packageManifest.version);
+      await publishNpmTarball(tarballPath, workDir, npmToken, packageManifest.version, beforePrivilege);
       const verifiedIntegrity = await waitForPublishedIntegrity(
         packageManifest.name,
         packageManifest.version,
@@ -362,7 +364,7 @@ async function main(): Promise<void> {
       }
       status = "already published";
     }
-    await ensureDistTag(packageManifest.name, packageManifest.version, workDir, npmEnv);
+    await ensureDistTag(packageManifest.name, packageManifest.version, workDir, npmEnv, beforePrivilege);
     await appendLines(process.env.GITHUB_STEP_SUMMARY, [
       "## npm Release Republish",
       "",

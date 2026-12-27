@@ -1095,6 +1095,13 @@ jobs:
           permission-pull-requests: read
           permission-statuses: read
 
+      - name: Admit global operation control for live queue gate
+        id: queue_gate_control
+        if: github.event.action == 'run-central-ci-merge-group'
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit merge
+
       - name: Classify failed CI evidence
         if: >-
           always() && needs.prepare.outputs.branch_role != 'unmanaged' &&
@@ -1128,6 +1135,9 @@ jobs:
           AW_CI_SCOPE_MERGE_SHA: ${{ steps.identities.outputs[needs.prepare.outputs.merge_sha] || needs.prepare.outputs.merge_sha }}
           CI_ACTION: ${{ github.event.action }}
           QUEUE_READ_TOKEN: ${{ steps.queue_read_app.outputs.token }}
+          AW_QUEUE_GATE_CONTROL_OUTCOME: ${{ steps.queue_gate_control.outcome }}
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ github.event.action == 'run-central-ci-merge-group' && secrets.AW_GLOBAL_CONTROL_READ_TOKEN || '' }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.queue_gate_control.outputs.receipt }}
           LINUX_RESULT: ${{ needs.linux.result }}
           SECURITY_RESULT: ${{ needs.security.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
@@ -1149,6 +1159,10 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          # Retain the dedicated credential only for the trusted queue gate child.
+          queue_gate_control_token="${AW_GLOBAL_CONTROL_READ_TOKEN:-}"
+          queue_gate_control_receipt="${AW_GLOBAL_CONTROL_RECEIPT:-}"
+          unset AW_GLOBAL_CONTROL_READ_TOKEN AW_GLOBAL_CONTROL_RECEIPT
           # A cancelled run carries no verdict: a newer dispatch of the same head cancelled it, or
           # the pull request closed. Writing failure here would replace the pending status of the
           # newer run, and PR Governance would fail on a run that was superseded.
@@ -1283,8 +1297,13 @@ jobs:
             # approval, scope and queue evidence; this is event-driven and needs no Runner polling.
             if [[ "$state" == "success" ]]; then
               set +e
-              node scripts/publish-merge-group-gate.ts
-              gate_code=$?
+              if [[ "$AW_QUEUE_GATE_CONTROL_OUTCOME" == "success" ]]; then
+                AW_GLOBAL_CONTROL_READ_TOKEN="$queue_gate_control_token" AW_GLOBAL_CONTROL_RECEIPT="$queue_gate_control_receipt" node scripts/publish-merge-group-gate.ts
+                gate_code=$?
+              else
+                echo "::error::GLOBAL_OPERATION_CONTROL=BLOCKED"
+                gate_code=77
+              fi
               set -e
               if [[ "$gate_code" -eq 0 ]]; then
                 echo "Published signed queue gate for the live merge group."

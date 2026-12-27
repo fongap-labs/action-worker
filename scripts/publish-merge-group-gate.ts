@@ -5,6 +5,7 @@ import {
 import { defaultControlRepository, type JsonReader } from "./ci-evidence.ts";
 import { readCurrentPrCiScope } from "./ci-scope-receipt.ts";
 import { getJsonString, GithubReader, isJsonRecord } from "./github-api.ts";
+import { runtimeOperationFence } from "./global-operation-control.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import {
   verifyLiveQueuedMergeGroupEvidence,
@@ -59,9 +60,13 @@ export type PublishMergeGroupGateOptions = {
   activeControlRunUrl?: string;
   statusToken: string;
   publish?: (status: MergeGroupGateStatus) => Promise<void>;
+  beforePrivilege?: () => Promise<void>;
 };
 
-async function publishSignedStatus(status: MergeGroupGateStatus): Promise<void> {
+async function publishSignedStatus(
+  status: MergeGroupGateStatus,
+  beforePrivilege: () => Promise<void>
+): Promise<void> {
   await postGithubCommitStatus({
     repository: status.repository,
     sha: status.sha,
@@ -70,6 +75,7 @@ async function publishSignedStatus(status: MergeGroupGateStatus): Promise<void> 
     description: signedStatusDescription(status),
     targetUrl: status.targetUrl,
     token: status.token,
+    beforeWrite: beforePrivilege,
   });
 }
 
@@ -202,7 +208,11 @@ export async function publishMergeGroupGate(
     sha: options.headSha,
     context: contexts.merge_validation,
   });
+  // Verify the authority even when a signed success was already present.
+  // This does not revoke a gate previously accepted by GitHub.
+  const beforePrivilege = options.beforePrivilege ?? runtimeOperationFence("merge");
   if (existing?.state === "success" && originalStatusDescription(existing) === description) {
+    await beforePrivilege();
     return "already-present";
   }
   const status: MergeGroupGateStatus = {
@@ -214,7 +224,12 @@ export async function publishMergeGroupGate(
     targetUrl,
     token: options.statusToken,
   };
-  await (options.publish ?? publishSignedStatus)(status);
+  if (options.publish) {
+    await beforePrivilege();
+    await options.publish(status);
+  } else {
+    await publishSignedStatus(status, beforePrivilege);
+  }
   return "published";
 }
 
@@ -239,7 +254,10 @@ async function main(): Promise<void> {
     throw new CliError("Merge group gate publication requires complete immutable identity and credentials.", 77);
   }
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", readToken);
+  // Extract the dedicated credential before processing any target data.
+  const beforePrivilege = runtimeOperationFence("merge");
   const result = await publishMergeGroupGate(reader, {
+    beforePrivilege,
     repository,
     headSha,
     baseSha,

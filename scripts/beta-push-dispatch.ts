@@ -73,6 +73,7 @@ type BetaPushOptions = {
   resolveManifests?: TrustedDeployManifestBatchResolver;
   runnerPolicy?: unknown;
   dispatch(body: string): Promise<void>;
+  beforePrivilege?: () => Promise<void>;
 };
 
 export type BetaPushCandidate = {
@@ -215,7 +216,8 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
             },
           })
         ),
-      () => writeScheduledDispatchStatus(target, statusToken, "success", receipts[1]!.description)
+      () => writeScheduledDispatchStatus(target, statusToken, "success", receipts[1]!.description),
+      options.beforePrivilege
     );
     count += 1;
   }

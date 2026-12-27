@@ -127,8 +127,14 @@ pub fn validate_release(
             "source_repository",
             "source_sha",
         ],
-        &[],
-    ) {
+        &["global_control_receipt"],
+    ) || object.get("global_control_receipt").is_some_and(|receipt| {
+        !receipt.as_str().is_some_and(|value| {
+            !value.is_empty()
+                && value.len() <= 1024
+                && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+    }) {
         return Err(invalid());
     }
     let request_id = text(request, "request_id");
@@ -1112,6 +1118,26 @@ mod tests {
             "artifact_repository": request["artifact_repository"],
             "artifact_run_id": request["artifact_run_id"]
         })
+    }
+
+    #[test]
+    fn release_request_accepts_only_well_formed_optional_control_receipt() {
+        let cameras = (branch_policy(), repository_policy());
+        for (receipt, accepted) in [
+            (json!("abc-DEF_123"), true),
+            (json!(""), false),
+            (json!("bad value"), false),
+            (json!("a".repeat(1025)), false),
+            (json!(123), false),
+            (Value::Null, false),
+        ] {
+            let mut request = request();
+            request["global_control_receipt"] = receipt;
+            assert_eq!(
+                validate_release(&request, None, &cameras.1, &cameras.0).is_ok(),
+                accepted
+            );
+        }
     }
 
     #[test]

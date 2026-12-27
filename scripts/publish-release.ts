@@ -410,6 +410,7 @@ async function assertSourceCurrent(
 }
 
 async function main(): Promise<void> {
+  const controlReceipt = process.env.AW_GLOBAL_CONTROL_RECEIPT;
   const beforePrivilege = runtimeOperationFence("release");
   const protectionToken = takeProtectionReadToken();
   const requestPath =
@@ -934,6 +935,7 @@ async function main(): Promise<void> {
         runId: process.env.GITHUB_RUN_ID ?? "",
         attempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
         beforePrivilege,
+        controlReceipt,
       });
       await verifyPublishedNpmBeforeTag({
         tarballPath: join(verifyDir, preTagNpmAsset.name),

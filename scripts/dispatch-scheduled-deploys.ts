@@ -1,3 +1,4 @@
+import { runtimeOperationFence, withDispatchControlReceipt } from "./global-operation-control.ts";
 import { createHash } from "node:crypto";
 import {
   type BetaDeployTarget,
@@ -53,6 +54,7 @@ import {
 } from "./runtime-command.ts";
 import {
   dispatchWithReservation,
+  shouldSkipScheduledSlot,
   hasScheduledDispatchForSlot,
   writeScheduledDispatchStatus,
 } from "./scheduled-dispatch-statuses.ts";
@@ -431,6 +433,8 @@ async function dispatchDeploy(
 }
 
 async function main(): Promise<void> {
+  const controlReceipt = process.env.AW_GLOBAL_CONTROL_RECEIPT;
+  const beforePrivilege = runtimeOperationFence("scheduler-dispatch");
   const policyRaw = readRepositoryPolicyText() ?? "";
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
   const statusToken = requireStatusToken();
@@ -495,6 +499,7 @@ async function main(): Promise<void> {
   );
   const results: DeployResult[] = [];
   let dispatched = 0;
+  const notBefore = deploys.length > 0 ? await beforePrivilege.notBefore() : undefined;
   for (const deploy of deploys) {
     const label = {
       repository: deploy.repository,
@@ -504,6 +509,10 @@ async function main(): Promise<void> {
       slot_beijing: beijingText(deploy.slot_time),
       commit: deploy.head_sha,
     };
+    if (shouldSkipScheduledSlot(deploy.slot_time.getTime(), notBefore)) {
+      results.push({ ...label, result: "SKIPPED_BEFORE_GENERATION" });
+      continue;
+    }
     if (await wasScheduledDeployDispatched(deploy, (path) => reader.get(path))) {
       results.push({ ...label, result: "skipped (already dispatched)" });
       continue;
@@ -558,9 +567,10 @@ async function main(): Promise<void> {
         dispatchDeploy(
           controlRepository,
           ingressToken,
-          scheduledDeployRequestBody(deploy, eventType)
+          withDispatchControlReceipt(scheduledDeployRequestBody(deploy, eventType), controlReceipt)
         ),
-      () => markDispatched(deploy, statusToken)
+      () => markDispatched(deploy, statusToken),
+      beforePrivilege
     );
     dispatched += 1;
     results.push({ ...label, result: "dispatched" });
@@ -576,7 +586,8 @@ async function main(): Promise<void> {
     statusToken,
     resolveManifests: resolveDeployManifestsWithTrustedEngine,
     runnerPolicy,
-    dispatch: (body) => dispatchDeploy(controlRepository, ingressToken, body),
+    dispatch: (body) => dispatchDeploy(controlRepository, ingressToken, withDispatchControlReceipt(body, controlReceipt)),
+    beforePrivilege,
   });
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "## Scheduled deploys",

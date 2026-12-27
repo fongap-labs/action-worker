@@ -98,3 +98,21 @@
 ### 第二阶段隔离验收
 
 新增 `tests/global-release-operation-control.test.ts`：五种 operation 的 staged 零网络和 active 拒绝、跨操作 receipt、实际 rollback/npm dispatch/npm publish/dist-tag transport 注入 mock（零真实网络写）、控制凭据不进入 npm 子进程、mirror 过期/错 attempt/错 operation proof、实际镜像 reconcile 无变/在途只读和拒绝 dispatch、全部实际 workflow 接线及 engine shell 语法。未改已有用例；沿用中央相关测试，真实生产验证仍 BLOCKED。
+
+## 第三阶段：中央实际写入路径与跨代际补偿（未启用）
+
+本阶段以 #2970 已自动更新的 head `267b8ec4a2945c91c14ba560069a1b8a003deb90` 为施工基线。
+
+- 原生合并队列新的 signed gate 放行已接入同一个控制准入，读取既有成功签名和每一次 status POST 重试前均复核；不再把陈旧授权用于新的队列放行。GitHub 已经接受的队列或 auto-merge 仍可能独立推进，不能将此修改解释为已排空。
+- 现有定时任务、定时/推送部署、变更任务、手动任务分发、CI 后续自动部署接入 `scheduler-dispatch`。签名预约写入前及实际 POST 前分别复核，保留已成功发送的结果确认；如预约后停止，不清除 pending 或伪造成功。实时权威的更新时间用于跳过当前代际之前的定时槽，不补跑停机期间旧槽。
+- 中央 Release 构建/工具分发至 Release 治理，以及 Release 至 npm 的两条异步 handoff 附带原签发 receipt。启用后接收步骤检查可信 central sender、来源运行身份、对应操作、实时代际及摘要，不因新接收 run 而重新授权过去的事件；staged 保留原 payload，旧事件缺 receipt 仅在 staged 兼容。Release JSON Schema、TypeScript 和 Rust 验证器同步接受格式正确的可选字段。该 receipt 是代际校验而非新身份签名，不代替原产物来源、安全门禁和发布授权。未接入的手工或旧来源要在启用前明确迁移。
+- 现存 standalone npm republish CLI 的实际 publish/dist-tag 都改走同一 fence；无合法中央 run receipt 的外部直接执行在 enforced 下不得写入。
+- 公共任务接收端在可信可见性核查后验证来源代际，并在实际执行、受控发布前复核；可信发布脚本在 Git push、创建 PR、派发中央治理前复核，控制读凭据不能传入产品或 Git/gh 子进程。公开隔离试点当前不能安全获得实时控制凭据，强制模式拒绝开始；私有任务执行路径保持原样，公开任务已开始的外部子进程仍非原子可撤销。定时/变更任务、任务源中转和授权 Agent 分发附带代际 receipt；部署自动分发同样保留原代际，旧异步事件不能通过接收端重新取得当前授权。手动触发本身若在恢复前已排队及其他未迁移生产者仍需明确核查。
+- 原生队列已新增实际排空 transport adapter（暂未接入生产工作流）。读取限定精确公开受管 PR、head/base/队列/auto-merge，强制逐动作 live draining permit，使用既有 GitHub GraphQL 并独立回读，拒绝模糊结果、并发变动和堆叠 auto-merge。GitHub dequeue/disable API 无 expectedHeadOid，不能原子消除竞争；只有当前 PR 的观察能被验证，不能代替组织级库存、排空和另行授权。未启用阶段真实 adapter 直接拒绝。
+- 仍未覆盖私有任务执行/发布及全部跨源 CI 事件、其他授权写入、历史 control SHA 的旧运行与在途外部事务。镜像最终写入缺独立可信中央变量读取凭据。上述局限未消除前不能把本阶段当作完整停机能力。
+
+### 镜像最后一跳：明确技术阻塞
+
+Delta `19471c6f974ba756629600396bf217976a799d97` 的独立 `dsh-engine-mirror.yml` 只读 job 和专用镜像 App 按现有中央约束严格限定 Delta 仓的 contents/workflows 写权限；`engine/mirror/dsh-mirror-app-identity.mjs` 拒绝额外仓库和权限。GitHub Variables GET 即便在公开仓也要求对应仓的 Variables:read。现有镜像写入 token 无法读取 action-worker 私有运行变量，已有 dispatch token 没有证据具备该读取权限。不能往事件中复制一个静态停机状态、复用镜像写入凭据或将中央 App 私钥交给下游。需另外批准并核实现有短时、限定 action-worker 仅 Variables:read 的安全凭据分发，使可信镜像执行器在最终 push 前检查实时权威、代际并保留原纯净树验证；若不可安全供给则保持 BLOCKED。这不是修改镜像源码树或扩大 mirror App 权限的理由。
+
+当前政策始终是 staged，无任何真实变量初始化、凭据分发、队列撤销、发布、部署、镜像写入或停机；不能合并启用。真实并发事务已被外部 API 接受时无法原子撤销，必须明确处理已接受结果。

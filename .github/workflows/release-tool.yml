@@ -132,6 +132,7 @@ jobs:
 
           payload="$(
             jq -cn \
+              --arg operation_receipt "$AW_GLOBAL_CONTROL_RECEIPT" \
               --arg request_id "tool-sync-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
               --arg source_repository "$SOURCE_REPOSITORY" \
               --arg source_branch "$SOURCE_BRANCH" \
@@ -153,7 +154,8 @@ jobs:
                   artifact_run_id: $artifact_run_id,
                   artifact_name: $artifact_name
                 }
-              }'
+              } | if $operation_receipt == "staged" then . else
+                .client_payload.global_control_receipt = $operation_receipt end'
           )"
 
           node scripts/global-operation-control.ts recheck release-dispatch

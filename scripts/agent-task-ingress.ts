@@ -1,3 +1,4 @@
+import { runtimeOperationFence, withDispatchControlReceipt } from "./global-operation-control.ts";
 import { readFileSync } from "node:fs";
 import {
   findDefaultBranch,
@@ -280,11 +281,17 @@ async function main(): Promise<void> {
     return;
   }
 
+  const controlReceipt = process.env.AW_GLOBAL_CONTROL_RECEIPT;
+  const beforePrivilege = runtimeOperationFence("scheduler-dispatch");
   const sourceToken = process.env.AW_AGENT_SOURCE_READ_TOKEN ?? "";
   const dispatchToken = process.env.AW_AGENT_DISPATCH_WRITE_TOKEN ?? "";
   if (!sourceToken || !dispatchToken) throw new CliError("Scoped App tokens are missing.", 77);
   const source = await resolveTrustedTaskSource(request.repository, sourceToken);
-  await dispatchAgentTask(agentDispatchPayload(request, source), dispatchToken);
+  await beforePrivilege();
+  await dispatchAgentTask(
+    JSON.parse(withDispatchControlReceipt(JSON.stringify(agentDispatchPayload(request, source)), controlReceipt)),
+    dispatchToken
+  );
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "## Private Agent task accepted",
     "",
