@@ -79,6 +79,7 @@ jobs:
       manifest_path: ${{ steps.request.outputs.manifest_path }}
       product_root: ${{ steps.request.outputs.product_root }}
       release_notes: ${{ steps.request.outputs.release_notes }}
+      operation_control_receipt: ${{ steps.operation_release_dispatch.outputs.receipt }}
 
     steps:
       - name: Checkout control plane
@@ -95,6 +96,13 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
           cache: npm
+
+      - name: Admit release dispatch under global operation control
+        if: "!(github.event_name == 'workflow_dispatch' && inputs.validation_only)"
+        id: operation_release_dispatch
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit release-dispatch
 
       - name: Install dependencies
         run: npm ci
@@ -1088,6 +1096,8 @@ jobs:
         if: needs.prepare.outputs.release_channel == 'stable' || needs.prepare.outputs.beta_release_enabled == 'true'
         env:
           GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ needs.prepare.outputs.operation_control_receipt }}
           SOURCE_REPOSITORY: ${{ needs.prepare.outputs.source_repository }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           ARTIFACT_NAME: ${{ needs.prepare.outputs.artifact_name }}
@@ -1123,6 +1133,8 @@ jobs:
               }'
           )"
 
+          node scripts/global-operation-control.ts recheck release-dispatch
+          unset AW_GLOBAL_CONTROL_READ_TOKEN AW_GLOBAL_CONTROL_RECEIPT
           gh api \
             --method POST \
             "repos/$GITHUB_REPOSITORY/dispatches" \

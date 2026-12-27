@@ -38,11 +38,14 @@ export async function publishNpmTarball(
   tarballPath: string,
   workingDirectory: string,
   token: string,
-  version: string
+  version: string,
+  beforePrivilege: () => Promise<void> = async () => undefined,
+  run: typeof runCommand = runCommand
 ): Promise<void> {
   const args = npmPublishArgs(tarballPath, version);
   const env = await configureNpmAuth(workingDirectory, token);
-  await runCommand("npm", args, {
+  await beforePrivilege();
+  await run("npm", args, {
     cwd: workingDirectory,
     env,
     timeoutMs: 300_000,

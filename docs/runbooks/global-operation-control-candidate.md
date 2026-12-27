@@ -4,15 +4,15 @@
 
 这是隔离施工候选，`policies/global-operation-control.json` 为 `staged`。它不是生产停机开关，不批准任何合并、发布、部署、权限修改或白名单扩展。现有门禁仍独立、完整生效。默认分支不作任何变更。
 
-本候选实际接入中央现存的三条特权路径：
+第一阶段（#2970 初始草稿）实际接入中央现存的三条特权路径：
 
 - `.github/workflows/handle-pr-dispatch.yml`：普通 PR 提前补齐分支之前完成准入，在原 PUT 前重新读权威状态；自动合并 job 授权前准入、原脚本内对分支刷新、直接 squash、GitHub 原生 auto-merge arm、merge queue enqueue、重用队列成功状态和 wake dispatch 逐次复核。
 - `.github/workflows/deploy-source-script.yml`：正常中央部署（包括定时调度转发的 repository_dispatch 与手动 workflow_dispatch）在依赖安装之前准入；部署 Environment 通过后复核同一 receipt；暂存 scoped Secret 之前在独立可信步骤进行最终实时复核，并交付同 run/attempt 的 30 秒本地 checkpoint；源脚本执行器在读 Secret 前和实际 spawn 前验证这个 checkpoint。原产品执行步骤没有新增环境变量或控制凭据，避免破坏原有 Secret 隔离门禁。validation_only 仍为只读，不要求特权准入。
 - `scripts/global-operation-control.ts`：唯一共同实现，不搭新服务、不引入新的自动执行路径。
 
-尚未覆盖：中央总控的普通入站任务和补偿调度、已被 Github queue/native auto-merge 接受的操作与其他签名状态发布路径（这些状态可能独立触发合并），中央 Release/npm/engine 发布、Mirror 推送、Agent/依赖修复/Skill 写入、仓库设置及批准清单、其他 GitHub App/人工操作、外部进程已经接受的命令。也没有接入独立的 Rust 写入路径。不能用本候选替代上述库存、原生队列排空、在途运行取消及完整演练；**当前不可激活**。
+第一阶段尚未覆盖（第二阶段新增范围见末尾）：中央总控的普通入站任务和补偿调度、已被 Github queue/native auto-merge 接受的操作与其他签名状态发布路径（这些状态可能独立触发合并），中央 Release/npm/engine 发布、Mirror 推送、Agent/依赖修复/Skill 写入、仓库设置及批准清单、其他 GitHub App/人工操作、外部进程已经接受的命令。也没有接入独立的 Rust 写入路径。不能用本候选替代上述库存、原生队列排空、在途运行取消及完整演练；**当前不可激活**。
 
-## 阶段覆盖矩阵
+## 第一阶段覆盖矩阵（历史基线）
 
 | 权威入口 / 效果 | 现有路径与候选接入 | 隔离验收 |
 |---|---|---|
@@ -65,3 +65,36 @@
 ## 本地证据边界
 
 运行 `npm run typecheck`、`npm run lint` 及相关中央测试均不得改动既有测试。全量 Node 测试需要可用 Rust engine、Bubblewrap 运行环境与允许在源码树外生成测试密钥的环境；本地施工环境缺这些条件。对同一未修改基线重新运行失败用例作对照，不把环境错误当成新候选通过。中央真实CI和产品/生产验收仍未运行。
+
+
+## 第二阶段：发布及镜像（仍未启用）
+
+施工基线为已存在的 #2970 Draft head `211b0e564d341e73745fa231b77df4aa45d4fb9d`。保留第一阶段同一 `AW_GLOBAL_OPERATION_CONTROL`、版本化 `staged` 策略、live API、read credential、代际 receipt；只扩展固定 operation 类型 `release`、`release-dispatch`、`npm-release`、`engine-release`、`mirror-dispatch`，不另造服务/状态/变量/权限。没有执行发布、部署、镜像写入、真实停止或配置操作。
+
+| 权威入口 / 效果 | 第二阶段实际接入 | 覆盖状态（非线上验收） |
+|---|---|---|
+| 全局事件接入 | 下游 PR、source CI、task ingress 尚未全部进入同一控制门禁；新上线事件仍可能来自历史工作流 | BLOCKED |
+| repository_dispatch / 手动发布 | `release-app.yml` prepare（非 validation_only），`release-tool.yml` 准入；实际 `run-release` POST 前重读控制；`handle-release-dispatch.yml` stable/Beta 独立准入 | PARTIAL |
+| 定时调度 | `intake.yml`常规 scheduler/lease 不改，仅现有镜像恢复步骤增加控制与 checkpoint。已接收的异步事件不会被撤回 | PARTIAL |
+| Release 特权写入 | `publish-release.ts` 新 draft POST、原资产上传进程、npm dispatch、正式 PATCH、既有 draft 回滚 DELETE 前分别重读；原 CI、hash、artifact、签名、来源及目标授权不变。停止后保留 draft，不自动删除；原 PATCH 不确定性仍不得自动回滚 | PARTIAL；真实发布不做 |
+| npm | `release-npm-auto.yml` 独立准入；`release-npm-dispatch.ts` 可信控制代码将只读 credential/receipt 从子进程环境分离，`npm-publish.ts`实际 publish、`republish-release-npm.ts`共享 dist-tag add 各检查。独立手工运行 republish 脚本的入口仍未接入 | PARTIAL；真实 registry 不做 |
+| engine | `engine-distribution.yml`仅未发布 fingerprint 准入，已发布 fingerprint 原只读复验不变；attestation 前单独重读，shell 每个现有 draft/tag DELETE、draft POST、每个 asset POST、最终 PATCH 前重读。shell 本地保存控制凭据不 export，不传给其他 gh 命令 | PARTIAL；真实发布不做 |
+| source deploy | 第一阶段真实脚本启动前短时 checkpoint，原部署 Secret 隔离不变 | PARTIAL |
+| Mirror 中央 dispatch | `intake.yml`在既有 DSH candidate 工作后，仅增加相邻准入和同代际实时 checkpoint；`dsh-mirror-reconcile.ts`仅在实际 POST 前验证 proof。原 mirror step 仍不接收任何新增 secret 或 target write token；`always()` read-only NO_CHANGE/PENDING 仍可执行。必须同时有 checkpoint step 成功且 proof ≤30秒；步骤失败/跳过，拒绝陈旧本地文件。实际读超时/限流、状态变更或 checkpoint 过期保守拒绝新派发 | PARTIAL |
+| Mirror 最终写入 | 实查 Delta `19471c6f974ba756629600396bf217976a799d97` 的 `.github/workflows/dsh-engine-mirror.yml` blob `71ccc52bba4969a6e0b876d97dfae5e9571c9b41`：独立 workflow_dispatch、配置专用 mirror App 在目标仓以现有内容/工作流写权限运行。其 `engine/mirror/dsh-engine-mirror.mjs` blob `53e11f8f9d8cb29a57b396e70d11052eda2f7d2f` 833-854/972-984 实际 force-with-lease push 和回读。中央 gate 无权中断已派送或人工发起的该 workflow，不能视为最终镜像硬停机。本候选不修改 Delta/纯净镜像或 mirror App 权限 | BLOCKED |
+| 原生 Merge Queue / auto-merge | 第一阶段只覆盖 enqueue/arm 及部分签名 gate；已入队/已 arm 的 GitHub 原生操作可在中央工作流停止后继续。独立 `publish-merge-group-gate.ts`/其他签名状态仍未全部覆盖 | BLOCKED |
+| AW 状态、保护、白名单、只读审计 | 不修改 state ledger、README badges、audit-config-scope、仓库设置、权限、批准清单；现有控制仍需逐项审计 | BLOCKED；只读保留 |
+| 取消/排空与恢复 | 既有 `cancel-pr-work.yml`只接受真实 closed PR，保护已合并 PR 的证明，利用 GitHub concurrency 取消旧 governance/review/CI run；没有全局取消、native dequeue/disable auto-merge、npm/Cloudflare 已接收请求的回滚能力，本阶段不改 | BLOCKED |
+
+### 重要边界
+
+- 发布准入与具体特权命令之间仍存在 GitHub 外部事务窗口。已有 gh 批量 release upload 进程可在 stop 后继续；不擅自拆分既有上传机制。npm publish 后而 dist-tag add 前若停止，已发布 registry bytes 不自动回滚；独立下一步 GitHub 正式 tag 仍需运行代际复核与 registry 证明，保留现行防错。engine 的 attestation Action 可能已接受，后续 Release 写入仍逐次实时检查；没有已写外部结果的原子撤销。
+- Release 与 npm、Release build 与 handler、中央镜像 dispatch 与 Delta workflow 是不同运行。每个新受控 run 校验自己的 receipt 和原有真实业务证据；但现有事件合同不传发起代际，恢复后旧排队 dispatch 可能再次取得新 receipt。全局启用前必须证明排空旧事件、旧 control SHA 与已放行原生队列，并明确授权恢复/重新准入，或经单独审批收敛同一事件合同，不能声称本阶段已覆盖。release-app 构建产物上传、构建验签/attestation 现有路径仍执行，不是正式发布，但亦需纳入后续全局停机策略。
+- Mirror checkpoint 只在中央实际 dispatch 前验证，读取限30秒，因此慢 upstream/read API 检查导致超过预算时可能保守失败；staged 不改变当前行为。单独 checkpoint step 失败时现有 `always()` 镜像观察仍读，不产生新派发；调度可能显式报 BLOCKED（即使最终观察 NO_CHANGE）。不能用其绿/红推断远端镜像已停止。
+- 当前用户硬边界内不执行取消、dequeue、关闭 auto-merge、不删除文件，不改变保护/权限。未来排空演练先只读列出已经取得原生 queue、auto-merge 和在途 Runner/镜像真实状态，逐项建立已接收与未接收副作用清单；隔离 mock 下验证受批准取消请求绑定 repo/head/ref/run，确认终止后再暂停，不把取消发出或流程绿当作完成。生产动作各自须明确批准。
+- 已有中央 App 的 `actions_variables:read` 真实成功证据：run 52083876256/job 161047014091；本阶段重用同一计划的独立只读凭据名称。**不假定**每个新步骤现有 Environment 能安全提供该凭据，不能为了方便将 App 私钥给 npm/product Runner，也不能给原有限权 token 扩权限。仅可信 control 读取，credential/receipt 不传给 npm CLI，engine shell 内从环境移除，只给再检查子进程，mirror 原步骤无额外秘密。缺少安全既有分发方式即 BLOCKED，不开新授权、不配置实际 Secrets。
+- 不能合并此草稿作为激活方式：`engine-distribution.yml` 本身列入 engine 自动触发 path，`intake.yml` 变更还可能促发一次镜像恢复，即使策略 staged，也不能将自动触发等同于用户授权发布/发布演练。保持本地／Draft，不合并。
+
+### 第二阶段隔离验收
+
+新增 `tests/global-release-operation-control.test.ts`：五种 operation 的 staged 零网络和 active 拒绝、跨操作 receipt、实际 rollback/npm dispatch/npm publish/dist-tag transport 注入 mock（零真实网络写）、控制凭据不进入 npm 子进程、mirror 过期/错 attempt/错 operation proof、实际镜像 reconcile 无变/在途只读和拒绝 dispatch、全部实际 workflow 接线及 engine shell 语法。未改已有用例；沿用中央相关测试，真实生产验证仍 BLOCKED。

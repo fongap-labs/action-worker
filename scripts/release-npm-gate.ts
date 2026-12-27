@@ -106,6 +106,7 @@ export async function publishNpmBeforeTag(options: {
   releaseKey: string;
   version: string;
   token: string;
+  beforePrivilege?: () => Promise<void>;
 }): Promise<void> {
   const { tarballPath, workDir, releaseKey, version, token } = options;
   // Guard the publishing function itself against accidental direct beta invocation.
@@ -137,7 +138,7 @@ export async function publishNpmBeforeTag(options: {
   const env = await configureNpmAuth(workDir, token);
   let observedIntegrity = await readPublishedIntegrity(manifest.name, version, workDir, env);
   if (observedIntegrity === undefined) {
-    await publishNpmTarball(tarballPath, workDir, token, version);
+    await publishNpmTarball(tarballPath, workDir, token, version, options.beforePrivilege);
     observedIntegrity = await waitForPublishedIntegrity(manifest.name, version, workDir, env);
   }
   if (observedIntegrity !== expectedIntegrity) {
@@ -146,7 +147,7 @@ export async function publishNpmBeforeTag(options: {
       65
     );
   }
-  await ensureDistTag(manifest.name, version, workDir, env);
+  await ensureDistTag(manifest.name, version, workDir, env, options.beforePrivilege);
   const distTag = "latest";
   const tags = parseJson(
     await runText(

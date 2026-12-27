@@ -118,6 +118,12 @@ jobs:
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
+      - name: Admit governed release under global operation control
+        id: operation_release
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit release
+
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
@@ -201,6 +207,8 @@ jobs:
       - name: Publish governed release
         id: release
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_release.outputs.receipt }}
           AW_CONTROL_TOKEN: ${{ steps.release_read_app.outputs.token }}
           AW_RELEASE_WRITE_API_TOKEN: ${{ steps.release_write_app.outputs.token }}
           AW_RELEASE_TARGET_REPOSITORY: ${{ steps.release_target.outputs.target_repository }}
@@ -263,6 +271,12 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Admit governed release under global operation control
+        id: operation_release
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit release
 
       - name: Install production dependencies
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -336,6 +350,8 @@ jobs:
       - name: Publish governed release
         id: release
         env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_release.outputs.receipt }}
           AW_PROTECTION_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
           AW_CONTROL_TOKEN: ${{ steps.release_read_app.outputs.token }}
           AW_RELEASE_WRITE_API_TOKEN: ${{ steps.release_write_app.outputs.token }}

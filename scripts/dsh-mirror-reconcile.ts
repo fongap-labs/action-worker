@@ -1,3 +1,4 @@
+import { runtimeOperationCheckpoint } from "./global-operation-control.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { GithubReader, isJsonRecord, getJsonString } from "./github-api.ts";
 import { compareDshVersions } from "./dsh-upstream-discovery.ts";
@@ -116,6 +117,7 @@ export async function waitForDshMirror(
 }
 
 async function main(): Promise<void> {
+  const verifyCheckpoint = runtimeOperationCheckpoint("mirror-dispatch");
   const policy = readDshValidationPolicy();
   if (policy.target_repository !== target || policy.target_branch !== "main" ||
       policy.upstream_repository !== upstream || policy.release_tag_prefix !== "dsh-v") {
@@ -132,6 +134,7 @@ async function main(): Promise<void> {
   const reader = new GithubReader(api, readToken);
   const upstreamReader = new GithubReader(api, "");
   const result = await reconcileDshMirror(candidate, reader, upstreamReader, new GithubReader(api, actionsToken), async (identity) => {
+    verifyCheckpoint();
     await runText("gh", ["api", `repos/${target}/actions/workflows/${workflow}/dispatches`, "--method", "POST", "--input", "-"], {
       env: { ...process.env, GH_TOKEN: actionsToken },
       input: JSON.stringify({ ref: "main", inputs: { candidate_tag: identity.tag, candidate_version: identity.version, candidate_sha: identity.sha } }),

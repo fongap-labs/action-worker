@@ -9,6 +9,7 @@ import {
   runGithubCli,
 } from "./github-api.ts";
 import { npmReleaseRepository } from "./npm-release-policy.ts";
+import { runtimeOperationFence } from "./global-operation-control.ts";
 import { publishNpmBeforeTag } from "./release-npm-gate.ts";
 import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
 
@@ -75,6 +76,8 @@ export async function dispatchAndWaitForNpm(options: {
   token: string;
   runId: string;
   attempt: string;
+  beforePrivilege?: () => Promise<void>;
+  dispatch?: typeof runGithubCli;
 }): Promise<void> {
   const authorizedRepository = npmReleaseRepository();
   const request = validateNpmDispatch({
@@ -95,7 +98,8 @@ export async function dispatchAndWaitForNpm(options: {
     "-f",
     `client_payload[${key}]=${value}`,
   ]);
-  await runGithubCli(
+  await options.beforePrivilege?.();
+  await (options.dispatch ?? runGithubCli)(
     [
       "api",
       "--method",
@@ -260,7 +264,8 @@ export async function prepareNpmDispatch(requestValue: unknown, token: string): 
 
 export async function publishPreparedNpmDispatch(
   requestValue: unknown,
-  npmToken: string
+  npmToken: string,
+  beforePrivilege: () => Promise<void> = async () => undefined
 ): Promise<void> {
   const request = validateNpmDispatch(requestValue);
   if (!npmToken) {
@@ -281,6 +286,7 @@ export async function publishPreparedNpmDispatch(
       releaseKey: request.release_key,
       version: request.version,
       token: npmToken,
+      beforePrivilege,
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -296,7 +302,9 @@ if (isMain(import.meta.url)) {
   if (process.argv[2] === "prepare") {
     prepareNpmDispatch(request, process.env.AW_CONTROL_TOKEN ?? "").catch(handleError);
   } else if (process.argv[2] === "publish") {
-    publishPreparedNpmDispatch(request, process.env.AW_NPM_TOKEN ?? "").catch(handleError);
+    publishPreparedNpmDispatch(
+      request, process.env.AW_NPM_TOKEN ?? "", runtimeOperationFence("npm-release")
+    ).catch(handleError);
   } else {
     handleError(new CliError("::error::Automatic npm workflow requires prepare or publish.", 64));
   }

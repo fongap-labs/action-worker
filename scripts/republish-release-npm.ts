@@ -246,9 +246,12 @@ export async function ensureDistTag(
   packageName: string,
   version: string,
   workingDirectory: string,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  beforePrivilege: () => Promise<void> = async () => undefined,
+  read: typeof runText = runText,
+  mutate: typeof runCommand = runCommand
 ): Promise<void> {
-  const distTagsText = await runText(
+  const distTagsText = await read(
     "npm",
     ["view", packageName, "dist-tags", "--json", "--registry", npmRegistry],
     { cwd: workingDirectory, env, timeoutMs: 30_000 }
@@ -261,7 +264,8 @@ export async function ensureDistTag(
   }
   const tag = version.includes("-beta.") ? "beta" : "latest";
   if (isJsonRecord(distTags) && distTags[tag] === version) return;
-  await runCommand("npm", ["dist-tag", "add", `${packageName}@${version}`, tag], {
+  await beforePrivilege();
+  await mutate("npm", ["dist-tag", "add", `${packageName}@${version}`, tag], {
     cwd: workingDirectory,
     env,
     timeoutMs: 30_000,

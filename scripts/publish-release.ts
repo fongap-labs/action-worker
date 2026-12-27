@@ -19,6 +19,7 @@ import { gateContextsForBranch, loadGateContract } from "./governance-gate-contr
 import { prepareReleaseNotes, type ReleasePolicy } from "./changelog-release-notes.ts";
 import { controlRepositoryOf, hasVerifiedCiEvidence } from "./ci-evidence.ts";
 import { requireStatusToken } from "./control-token.ts";
+import { runtimeOperationFence } from "./global-operation-control.ts";
 import {
   getGithubJson,
   getGithubJsonIfExists,
@@ -329,13 +330,15 @@ export function shouldRollbackDraftRelease(
   return isDraftCreated && releaseId.length > 0 && !isPublishAttempted;
 }
 
-async function rollbackRelease(
+export async function rollbackRelease(
   repository: string,
   tag: string,
   releaseId: string,
   isReleaseCreated: boolean,
   isPublishAttempted: boolean,
-  token: string
+  token: string,
+  beforePrivilege: () => Promise<void> = async () => undefined,
+  run: typeof runGithubCli = runGithubCli
 ): Promise<void> {
   if (isReleaseCreated && isPublishAttempted) {
     console.log(
@@ -343,14 +346,17 @@ async function rollbackRelease(
     );
   }
   if (shouldRollbackDraftRelease(isReleaseCreated, releaseId, isPublishAttempted)) {
-    console.log(`::warning::Release publication failed; rolling back draft Release: ${tag}.`);
     try {
-      await runGithubCli(
+      // A global stop or changed generation must also block new rollback deletes.
+      await beforePrivilege();
+      console.log(`::warning::Release publication failed; rolling back draft Release: ${tag}.`);
+      await run(
         ["api", "--method", "DELETE", `repos/${repository}/releases/${releaseId}`],
         token
       );
     } catch {
-      // Rollback is best effort and the original publication error remains authoritative.
+      // Rollback remains best effort. In particular, a stopped fence retains the draft.
+      console.warn("::warning::Draft rollback was not confirmed; retain for authorized reconciliation.");
     }
   }
 }
@@ -404,6 +410,7 @@ async function assertSourceCurrent(
 }
 
 async function main(): Promise<void> {
+  const beforePrivilege = runtimeOperationFence("release");
   const protectionToken = takeProtectionReadToken();
   const requestPath =
     process.argv[2] ??
@@ -829,6 +836,7 @@ async function main(): Promise<void> {
         targetRepository
       );
     }
+    await beforePrivilege();
     const releaseJson = JSON.parse(
       await runGithubCli(
         [
@@ -859,6 +867,7 @@ async function main(): Promise<void> {
     const uploadFiles = (
       await listRootFiles(artifactDir, ["release-manifest.json", "release-provenance.json"])
     ).map((file) => join(artifactDir, file));
+    await beforePrivilege();
     await runGithubCli(
       ["release", "upload", tag, ...uploadFiles, "--repo", targetRepository],
       releaseWriteToken
@@ -924,6 +933,7 @@ async function main(): Promise<void> {
         token: process.env.AW_NPM_DISPATCH_TOKEN ?? "",
         runId: process.env.GITHUB_RUN_ID ?? "",
         attempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
+        beforePrivilege,
       });
       await verifyPublishedNpmBeforeTag({
         tarballPath: join(verifyDir, preTagNpmAsset.name),
@@ -947,6 +957,7 @@ async function main(): Promise<void> {
       );
     }
     assertReleaseTag(sourceRepository, sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);
+    await beforePrivilege();
     isPublishAttempted = true;
     await runGithubCli(
       [
@@ -993,7 +1004,8 @@ async function main(): Promise<void> {
       releaseId,
       isReleaseCreated,
       isPublishAttempted,
-      releaseWriteToken
+      releaseWriteToken,
+      beforePrivilege
     );
     throw error;
   } finally {

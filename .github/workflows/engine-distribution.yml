@@ -35,6 +35,7 @@ jobs:
       rust_tree: ${{ steps.inputs.outputs.rust_tree }}
       toolchain_channel: ${{ steps.inputs.outputs.toolchain_channel }}
       published: ${{ steps.existing.outputs.published }}
+      operation_control_receipt: ${{ steps.operation_engine.outputs.receipt }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,6 +65,13 @@ jobs:
             echo "Engine fingerprint $FINGERPRINT is already published; builds are skipped."
           fi
           echo "published=$published" >> "$GITHUB_OUTPUT"
+
+      - name: Admit unpublished engine under global operation control
+        if: steps.existing.outputs.published == 'false'
+        id: operation_engine
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit engine-release
 
   build:
     name: Build engine (${{ matrix.target }})
@@ -167,6 +175,12 @@ jobs:
           path: publish
           merge-multiple: true
 
+      - name: Recheck engine publication before attestation
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ needs.fingerprint.outputs.operation_control_receipt }}
+        run: node scripts/global-operation-control.ts recheck engine-release
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -175,12 +189,22 @@ jobs:
       - name: Publish immutable fingerprint release
         env:
           GH_TOKEN: ${{ github.token }}
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ needs.fingerprint.outputs.operation_control_receipt }}
           REPOSITORY: ${{ github.repository }}
           FINGERPRINT: ${{ needs.fingerprint.outputs.fingerprint }}
           BUILD_COMMIT: ${{ github.sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
+          # Keep the control credential out of all other subprocess environments.
+          control_read_token="${AW_GLOBAL_CONTROL_READ_TOKEN:-}"
+          control_receipt="${AW_GLOBAL_CONTROL_RECEIPT:-}"
+          unset AW_GLOBAL_CONTROL_READ_TOKEN AW_GLOBAL_CONTROL_RECEIPT
+          fence() {
+            AW_GLOBAL_CONTROL_READ_TOKEN="$control_read_token" AW_GLOBAL_CONTROL_RECEIPT="$control_receipt" \
+              node scripts/global-operation-control.ts recheck engine-release
+          }
           tag="engine-$FINGERPRINT"
           # Draft releases are invisible to the by-tag endpoint and the release list
           # can lag behind a fresh write, so stale drafts are reconciled through the
@@ -198,12 +222,15 @@ jobs:
                 exit 65
               }
               # A draft is not a published artifact; recreate it from this verified build.
+              fence
               gh api --method DELETE "repos/$REPOSITORY/releases/$existing_id" >/dev/null
             done <<< "$existing_lines"
             if gh api "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+              fence
               gh api --method DELETE "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null
             fi
           fi
+          fence
           release="$(gh api --method POST "repos/$REPOSITORY/releases" \
             -f tag_name="$tag" \
             -f target_commitish="$BUILD_COMMIT" \
@@ -219,6 +246,7 @@ jobs:
           jq -e --arg tag "$tag" '.tag_name == $tag and .draft == true and .prerelease == true' \
             <<< "$release" >/dev/null
           for asset in publish/*; do
+            fence
             gh api --method POST \
               --header "Content-Type: application/octet-stream" \
               "https://uploads.github.com/repos/$REPOSITORY/releases/$release_id/assets?name=$(basename "$asset")" \
@@ -262,6 +290,7 @@ jobs:
               exit 65
             }
           done
+          fence
           release="$(gh api --method PATCH "repos/$REPOSITORY/releases/$release_id" -F draft=false)"
           jq -e '.prerelease == true and .draft == false' <<< "$release" >/dev/null
           # Publishing creates the tag ref asynchronously; wait for it to appear

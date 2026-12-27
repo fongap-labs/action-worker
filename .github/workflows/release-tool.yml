@@ -80,6 +80,12 @@ jobs:
           repositories: ${{ steps.release_scope.outputs.repositories_csv }}
           permission-statuses: read
 
+      - name: Admit tool release dispatch under global operation control
+        id: operation_release_dispatch
+        env:
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+        run: node scripts/global-operation-control.ts admit release-dispatch
+
       - name: Mint release dispatch token
         id: dispatch_app
         uses: ./.github/actions/mint-app-token
@@ -113,6 +119,8 @@ jobs:
         if: ${{ steps.sync.outputs.publish == 'true' }}
         env:
           GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
+          AW_GLOBAL_CONTROL_READ_TOKEN: ${{ secrets.AW_GLOBAL_CONTROL_READ_TOKEN }}
+          AW_GLOBAL_CONTROL_RECEIPT: ${{ steps.operation_release_dispatch.outputs.receipt }}
           SOURCE_REPOSITORY: ${{ steps.sync.outputs.source_repository }}
           SOURCE_BRANCH: ${{ steps.sync.outputs.source_branch }}
           SOURCE_SHA: ${{ steps.sync.outputs.source_sha }}
@@ -148,6 +156,8 @@ jobs:
               }'
           )"
 
+          node scripts/global-operation-control.ts recheck release-dispatch
+          unset AW_GLOBAL_CONTROL_READ_TOKEN AW_GLOBAL_CONTROL_RECEIPT
           gh api \
             --method POST \
             "repos/$GITHUB_REPOSITORY/dispatches" \
