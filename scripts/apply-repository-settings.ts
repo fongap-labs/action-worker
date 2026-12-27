@@ -377,10 +377,13 @@ export async function readQueueConfiguration(
     if (!current.rules.some((item) => isJsonRecord(item) && item.type === "merge_queue")) continue;
     const refs = isJsonRecord(current.conditions) && isJsonRecord(current.conditions.ref_name)
       ? current.conditions.ref_name.include : undefined;
-    if (current.enforcement !== "active" || !Array.isArray(refs) || refs.length !== 1 || refs[0] !== `refs/heads/${rule.branch}`) {
+    if (!Array.isArray(refs) || refs.length !== 1 || refs[0] !== `refs/heads/${rule.branch}` ||
+      (current.enforcement !== "active" && current.enforcement !== "disabled")) {
       throw new CliError("Existing merge queue scope could not be verified.", 75);
     }
-    branches.add(rule.branch);
+    // A disabled queue with an exact managed branch scope is safe to reconcile
+    // from policy. Only active queues are evidence of currently supported scope.
+    if (current.enforcement === "active") branches.add(rule.branch);
   }
   return { visibility, branches, archived: false };
 }
