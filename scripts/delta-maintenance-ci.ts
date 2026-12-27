@@ -8,6 +8,7 @@ import {
 } from "./delta-clean-root.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 import { architectureSvg, screenChangedFiles } from "./fast-screen-target.ts";
+import { parseDshArtifactCorrection, verifyDshArtifactCorrection } from "./dsh-promotion-gate.ts";
 
 const repository = "fongap-labs/delta";
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -171,6 +172,17 @@ function parseNameStatus(raw: string): Array<{ status: string; path: string }> {
 	return changes;
 }
 
+export async function verifyDeltaDshArtifactCorrection(
+	baseLock: string,
+	candidateLock: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+	const correction = parseDshArtifactCorrection(baseLock, candidateLock);
+	if (correction === null) return false;
+	await verifyDshArtifactCorrection(correction, fetchImpl);
+	return true;
+}
+
 async function git(cwd: string, args: string[]): Promise<string> {
 	return runText("git", args, { cwd });
 }
@@ -299,6 +311,11 @@ export async function verifyDeltaMaintenanceCi(
 		console.log("Delta exact DSH verifier maintenance verified: three tests passed; runtime and product acceptance did not run.");
 		return true;
 	} else if (lockOnly) {
+		const lockAt = (sha: string) => git(targetRoot, ["show", `${sha}:${engineLock}`]);
+		if (await verifyDeltaDshArtifactCorrection(await lockAt(context.base), await lockAt(context.head))) {
+			console.log("Delta exact DSH artifact digest correction verified against the official npm tarball; no upgrade or product acceptance is implied.");
+			return true;
+		}
 		if (context.prNumber !== "0") throw new CliError("DSH lock changes require product acceptance; zero-product maintenance cannot approve upgrades.", 65);
 		const entry = (sha: string) =>
 			git(targetRoot, ["ls-tree", sha, "--", engineLock]);

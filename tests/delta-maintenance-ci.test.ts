@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import {
 	isAllowedDeltaMaintenanceChange,
@@ -8,6 +9,7 @@ import {
 	matchesVerifierRepair,
 	matchesMirrorRepair,
 	verifyDeltaBaseline,
+	verifyDeltaDshArtifactCorrection,
 } from "../scripts/delta-maintenance-ci.ts";
 
 test("Delta maintenance root requires the manifest and no runnable product entrypoint", () => {
@@ -138,6 +140,42 @@ test("mirror maintenance admits only reviewed four regular blobs at exact base",
   assert.equal(matchesMirrorRepair(base, changes, entries.map((entry,index) => index ? entry : entry.replace("71ccc", "81ccc"))), false);
   assert.equal(isAllowedDeltaMaintenanceChange("engine/mirror/other.mjs","A"), false);
   assert.equal(isDeltaMaintenanceRoot([".github/execution-manifest.json", ...changes.map(item=>item.path)]), true);
+});
+
+test("same-release DSH digest correction requires the official npm artifact", async () => {
+	const version = "0.4.0-rc.1";
+	const commit = "a".repeat(40);
+	const lock = (digest: string, engineVersion = version, commitSha = commit) =>
+		JSON.stringify({
+			schema_version: 1,
+			engine: {
+				repository: "https://github.com/deepseek-ai/deepseek-harness",
+				ref: `dsh-v${engineVersion}`,
+				version: engineVersion,
+				commit: commitSha,
+			},
+			source: { mode: "fixed-commit", tarball_integrity: digest },
+		});
+	const base = lock(`sha256:${"d".repeat(64)}`);
+	const bytes = "official delta correction fixture";
+	const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+	const candidate = lock(digest);
+	const fetchArtifact = (payload: string): typeof fetch => {
+		const integrity = `sha512-${createHash("sha512").update(payload).digest("base64")}`;
+		const tarball = `https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${version}.tgz`;
+		const meta = { name: "@deepseek-ai/dsh", version, dist: { tarball, integrity } };
+		return (async (url: string | URL | Request) =>
+			String(url).endsWith(".tgz") ? new Response(payload) : Response.json(meta)) as typeof fetch;
+	};
+	assert.equal(await verifyDeltaDshArtifactCorrection(base, candidate, fetchArtifact(bytes)), true);
+	await assert.rejects(
+		verifyDeltaDshArtifactCorrection(base, candidate, fetchArtifact("tampered bytes")),
+		/does not match the official verified tarball digest/,
+	);
+	assert.equal(
+		await verifyDeltaDshArtifactCorrection(base, lock(digest, "0.4.0", "b".repeat(40)), fetchArtifact(bytes)),
+		false,
+	);
 });
 
 test("DSH verifier maintenance accepts only exact reviewed three blobs", () => {
