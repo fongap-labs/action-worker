@@ -14,8 +14,8 @@ import {
 } from "../scripts/delta-maintenance-ci.ts";
 
 test("only the exact reviewed Delta channel PR may pin maintenance control to its head", () => {
-	const base = "250c9cf36157cf017a4d4ef3456730555f47b0c6";
-	const head = "b".repeat(40);
+	const base = "da21f708deb4dbc563607c9524db7081c7b4c642";
+	const head = "c241fa150a276d32dea0a9d97c83d179446d07c8";
 	const changes = [
 		{ path: ".github/execution-manifest.json", status: "M" },
 		{ path: ".github/dependabot.yml", status: "M" },
@@ -55,6 +55,18 @@ test("only the exact reviewed Delta channel PR may pin maintenance control to it
 			"fongap-labs/delta",
 			"555",
 			head,
+			"250c9cf36157cf017a4d4ef3456730555f47b0c6",
+			head,
+			changes,
+			entries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/delta",
+			"555",
+			head,
 			base,
 			head,
 			changes,
@@ -65,10 +77,22 @@ test("only the exact reviewed Delta channel PR may pin maintenance control to it
 	assert.equal(
 		matchesChannelRepairCandidateControl(
 			"fongap-labs/delta",
-			"0",
+			"556",
 			head,
 			base,
 			head,
+			changes,
+			entries,
+		),
+		false,
+	);
+	assert.equal(
+		matchesChannelRepairCandidateControl(
+			"fongap-labs/delta",
+			"555",
+			"b".repeat(40),
+			base,
+			"b".repeat(40),
 			changes,
 			entries,
 		),

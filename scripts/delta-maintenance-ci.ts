@@ -83,7 +83,9 @@ export function matchesVerifierRepair(
 
 // Exact transitional admission for the reviewed Delta CI channel repair.
 // Allows only the two pinned blob transitions below; never product CI.
-const channelRepairBase = "250c9cf36157cf017a4d4ef3456730555f47b0c6";
+const channelRepairBase = "da21f708deb4dbc563607c9524db7081c7b4c642";
+const channelRepairPrNumber = "555";
+const channelRepairHead = "c241fa150a276d32dea0a9d97c83d179446d07c8";
 const channelRepairBlobs = new Map([
   [".github/execution-manifest.json", ["e8e260acca0fde9c5a01b8456285bc2fc3e298f9", "3b89571da878bbd35a31f57fb67d1bc70e816a54"]],
   [".github/dependabot.yml", ["52cb5f227b8154dc0c3394c4d8cc5c432c513e0a", "a4420a81d8e10c969f4407cbd3785e2b19d7049f"]],
@@ -113,7 +115,8 @@ export function matchesChannelRepairCandidateControl(
   entries: readonly string[],
 ): boolean {
   return repository === "fongap-labs/delta" &&
-    prNumber !== "0" &&
+    prNumber === channelRepairPrNumber &&
+    head === channelRepairHead &&
     controlSha === head &&
     matchesChannelRepair(base, changes, entries);
 }
