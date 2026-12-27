@@ -216,34 +216,6 @@
         }
       }
     },
-    "fongap-labs/plugins": {
-      "release_key": "plugins",
-      "default_branch": "main",
-      "governed_branches": {
-        "main": {
-          "line_id": "main",
-          "release_id": "",
-          "channels": [
-            "stable"
-          ],
-          "ruleset": {
-            "name": "Protect Stable Branch",
-            "template": "protected-branch"
-          }
-        },
-        "next": {
-          "line_id": "next",
-          "release_id": "",
-          "channels": [
-            "beta"
-          ],
-          "ruleset": {
-            "name": "Protect Beta Branch",
-            "template": "protected-branch"
-          }
-        }
-      }
-    },
     "fongap-labs/mcp-hub": {
       "release_key": "mcp-hub",
       "default_branch": "main",

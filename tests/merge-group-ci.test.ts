@@ -16,7 +16,7 @@ import {
 } from "../scripts/branch-publication-policy.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
-const repository = "fongap-labs/plugins";
+const repository = "fongap-labs/ai-gateway";
 const baseSha = "a".repeat(40);
 const headSha = "b".repeat(40);
 const prHeadSha = "c".repeat(40);
@@ -65,7 +65,7 @@ test("merge gate on a queue commit carries the same queue scope as its CI Eviden
 });
 
 test("queue-scoped CI Evidence never verifies as branch or PR CI evidence", async () => {
-  const targetRepository = "fongap-labs/plugins";
+  const targetRepository = "fongap-labs/ai-gateway";
   const targetSha = "a".repeat(40);
   const run = {
     id: 42,

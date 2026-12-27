@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { parsePrivateRefArgs } from "../scripts/private-ref-gate.ts";
 
-const repository = "fongap-labs/plugins";
+const repository = "fongap-labs/ai-gateway";
 const betaBranch = repositoryBranches(repository).find(
   (record) => !record.isDefault && record.channels.includes("beta")
 )!.branch;

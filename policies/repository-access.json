@@ -2,7 +2,9 @@
   "schema_version": 1,
   "organization": "fongap-labs",
   "auto_enroll_created_after": "2026-11-07T00:00:00Z",
-  "excluded_repositories": [],
+  "excluded_repositories": [
+    "fongap-labs/plugins"
+  ],
   "grants": {
     "fongap-labs/action-worker": [
       "pr",
@@ -51,12 +53,6 @@
       "pr",
       "task",
       "deploy",
-      "merge-queue"
-    ],
-    "fongap-labs/plugins": [
-      "pr",
-      "release-source",
-      "release-target",
       "merge-queue"
     ]
   }

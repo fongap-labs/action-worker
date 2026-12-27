@@ -11,7 +11,7 @@ import {
 } from "../scripts/propose-dependency-update.ts";
 import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
-const repo = "fongap-labs/plugins";
+const repo = "fongap-labs/ai-gateway";
 const stableBranch = defaultBranch(repo);
 const betaBranch = repositoryBranches(repo).find(
   (record) => !record.isDefault && record.channels.includes("beta")

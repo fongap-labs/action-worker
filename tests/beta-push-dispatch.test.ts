@@ -10,7 +10,7 @@ import { GithubHttpError } from "../scripts/github-api.ts";
 import { defaultBranch, repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
-const repository = "fongap-labs/plugins";
+const repository = "fongap-labs/ai-gateway";
 const controlRepository = "fongap-labs/action-worker";
 const stableBranch = defaultBranch(repository);
 const betaBranch = repositoryBranches(repository).find(

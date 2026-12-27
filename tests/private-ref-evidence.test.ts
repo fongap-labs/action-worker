@@ -11,10 +11,10 @@ import {
 } from "../scripts/private-ref-evidence.ts";
 
 const identity: PrivateRefIdentity = {
-  repository: "fongap-labs/plugins",
+  repository: "fongap-labs/ai-gateway",
   headSha: "b".repeat(40),
   beforeSha: "a".repeat(40),
-  branchName: defaultBranch("fongap-labs/plugins"),
+  branchName: defaultBranch("fongap-labs/ai-gateway"),
   linuxShards: ["checks", "desktop"],
   hasWindows: true,
 };

@@ -171,7 +171,7 @@ mod tests {
         json!({
             "schema_version": "1",
             "request_id": "queue-1-42-1",
-            "repository": "fongap-labs/plugins",
+            "repository": "fongap-labs/ai-gateway",
             "target_branch": "next",
             "head_ref": head_ref("next"),
             "head_sha": HEAD,
@@ -216,9 +216,9 @@ mod tests {
     fn live_queue_must_point_at_the_combined_commit() {
         let request = parse_merge_group_ci_request(&payload()).unwrap();
         let ref_path = format!(
-            "repos/fongap-labs/plugins/git/ref/heads/gh-readonly-queue/next/pr-638-{PR_HEAD}"
+            "repos/fongap-labs/ai-gateway/git/ref/heads/gh-readonly-queue/next/pr-638-{PR_HEAD}"
         );
-        let commit_path = format!("repos/fongap-labs/plugins/git/commits/{HEAD}");
+        let commit_path = format!("repos/fongap-labs/ai-gateway/git/commits/{HEAD}");
         let live = |reference: Value, commit: Value| {
             let mut responses = std::collections::BTreeMap::new();
             responses.insert(ref_path.clone(), reference);

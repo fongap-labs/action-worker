@@ -26,7 +26,7 @@ after(() => {
 });
 
 const target: SkillAdmissionTarget = {
-  repository: "fongap-labs/plugins",
+  repository: "fongap-labs/ai-gateway",
   proposal_prefix: "packages/delta-code/skill-proposals/",
   catalog_path: "packages/delta-code/src/delta-code-strategy/trusted-github-skills.ts",
   enabled: true,
@@ -326,11 +326,11 @@ test("Skill promotion reads the renamed Delta Code compiled entrypoints", () => 
   assert.ok(!source.includes("packages/dsh-delta-code/"));
 });
 
-test("central Skill admission policy matches renamed plugins source paths", () => {
+test("archived plugins is disabled for Skill admission", () => {
   const policy = JSON.parse(
     readFileSync(new URL("../policies/skill-admission.json", import.meta.url), "utf8")
   ) as unknown;
-  assert.deepEqual(parseSkillAdmissionPolicy(policy), [target]);
-  assert.equal(target.repository, "fongap-labs/plugins");
+  assert.deepEqual(parseSkillAdmissionPolicy(policy), [{ ...target, repository: "fongap-labs/plugins", enabled: false }]);
+  assert.equal(parseSkillAdmissionPolicy(policy).some((item) => item.enabled), false);
   assert.ok(!JSON.stringify(policy).includes("dsh-delta-code"));
 });

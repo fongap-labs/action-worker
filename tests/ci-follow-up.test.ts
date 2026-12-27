@@ -10,7 +10,7 @@ import {
 } from "../scripts/verify-ci-follow-up.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 
-const repository = "fongap-labs/plugins";
+const repository = "fongap-labs/ai-gateway";
 const stableBranch = defaultBranch(repository);
 const betaBranch = repositoryBranches(repository).find(
   (record) => !record.isDefault && record.channels.includes("beta")

@@ -114,7 +114,7 @@ test("merge queue follows the explicit capability for each governed branch", () 
   assert.equal(mergeQueueRule(policy, plainRepository, defaultBranch(plainRepository), pilot), undefined);
   assert.equal(mergeQueueRule(policy, plainRepository, channelBranch(plainRepository, "beta"), pilot), undefined);
   for (const branch of [stableBranch, betaBranch]) {
-    assert.ok(mergeQueueRule(policy, "fongap-labs/plugins", branch, pilot), branch);
+    assert.equal(mergeQueueRule(policy, "fongap-labs/plugins", branch, pilot), undefined);
   }
   assert.equal(mergeQueueRule(policy, plainRepository, stableBranch, pilot), undefined);
   assert.equal(mergeQueueRule(policy, control, stableBranch, pilot), undefined);

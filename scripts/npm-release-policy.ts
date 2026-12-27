@@ -13,6 +13,17 @@ export function npmReleaseRepository(): string {
   return repository;
 }
 
+export function authorizedNpmRepository(): string | undefined {
+  const repository = npmReleaseRepository();
+  const policy = JSON.parse(
+    readFileSync(new URL("../policies/repository-access.json", import.meta.url), "utf8")
+  ) as { grants: Record<string, string[]> };
+  const grants = policy.grants[repository];
+  return grants?.includes("release-source") && grants.includes("release-target")
+    ? repository
+    : undefined;
+}
+
 if (isMain(import.meta.url)) {
-  console.log(npmReleaseRepository());
+  console.log(authorizedNpmRepository() ?? "");
 }

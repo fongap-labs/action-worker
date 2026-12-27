@@ -12,7 +12,7 @@ import {
 
 const sha = "a".repeat(40);
 const repository = "fongap-labs/internal-vault";
-const publicRepository = "fongap-labs/plugins";
+const publicRepository = "fongap-labs/ai-gateway";
 const largeRepository = "fongap-labs/mcp-hub";
 const incident = {
   number: 128,

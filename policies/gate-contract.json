@@ -92,18 +92,6 @@
         "merge_validation": "validate-merge-next"
       }
     },
-    "fongap-labs/plugins": {
-      "main": {
-        "pr_governance": "PR Governance",
-        "ci_evidence": "CI Evidence",
-        "merge_validation": "validate-merge"
-      },
-      "next": {
-        "pr_governance": "Next PR Governance",
-        "ci_evidence": "Next CI Evidence",
-        "merge_validation": "validate-merge-next"
-      }
-    },
     "fongap-labs/mcp-hub": {
       "main": {
         "pr_governance": "PR Governance",
