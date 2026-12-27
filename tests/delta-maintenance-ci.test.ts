@@ -5,6 +5,7 @@ import {
 	isDeltaMaintenanceRoot,
 	matchesMaintenanceRoot,
 	matchesDshProposal,
+	matchesMirrorRepair,
 	verifyDeltaBaseline,
 } from "../scripts/delta-maintenance-ci.ts";
 
@@ -118,4 +119,17 @@ test("only the pinned regular DSH lock transition is eligible for static review"
 		false,
 	);
 	assert.equal(isAllowedDeltaMaintenanceChange("engine/lock.json", "M"), false);
+});
+
+test("mirror maintenance admits only reviewed four regular blobs at exact base", () => {
+  const base = "f3cc2970d73914061c9d3ef58294707fd2e7550f";
+  const changes = [{"path":".github/workflows/dsh-engine-mirror.yml","status":"M"},{"path":"engine/mirror/dsh-engine-mirror.mjs","status":"A"},{"path":"engine/mirror/dsh-engine-mirror.spec.mjs","status":"A"},{"path":"engine/mirror/dsh-mirror-app-identity.mjs","status":"A"}];
+  const entries = ["100644 blob 71ccc52bba4969a6e0b876d97dfae5e9571c9b41\t.github/workflows/dsh-engine-mirror.yml","100644 blob 53e11f8f9d8cb29a57b396e70d11052eda2f7d2f\tengine/mirror/dsh-engine-mirror.mjs","100644 blob ec8516d4e8ed5d9b903914c02a7871893b4dafce\tengine/mirror/dsh-engine-mirror.spec.mjs","100644 blob 8f4ff2ce289f040c5368635c46ba49b60f4c6028\tengine/mirror/dsh-mirror-app-identity.mjs"];
+  assert.equal(matchesMirrorRepair(base, changes, entries), true);
+  assert.equal(matchesMirrorRepair("a".repeat(40), changes, entries), false);
+  assert.equal(matchesMirrorRepair(base, [...changes, {status:"A",path:"engine/lock.json"}], entries), false);
+  assert.equal(matchesMirrorRepair(base, changes, entries.map((entry,index) => index ? entry : entry.replace("100644","120000"))), false);
+  assert.equal(matchesMirrorRepair(base, changes, entries.map((entry,index) => index ? entry : entry.replace("71ccc", "81ccc"))), false);
+  assert.equal(isAllowedDeltaMaintenanceChange("engine/mirror/other.mjs","A"), false);
+  assert.equal(isDeltaMaintenanceRoot([".github/execution-manifest.json", ...changes.map(item=>item.path)]), true);
 });
