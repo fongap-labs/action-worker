@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import {
   GithubHttpError,
   GithubReader,
@@ -517,6 +518,19 @@ export function createDshStateStore(): StateLedgerStore | null {
   return new StateLedgerStore({ key, namespace, transport });
 }
 
+/** The pure mirror follows official releases, never the product lock or PR acceptance. */
+export function selectDshMirrorCandidate(
+  policy: DshValidationPolicy,
+  candidates: readonly DshCandidateAssessment[]
+): DshCandidateAssessment | undefined {
+  const newest = candidates
+    .filter((item) => item.channel !== null && policy.candidate_channels.includes(item.channel))
+    .sort((a, b) => compareDshVersions(b.version, a.version) || a.tag.localeCompare(b.tag))[0];
+  if (!newest || newest.tag !== policy.release_tag_prefix + newest.version ||
+      !shaPattern.test(newest.commit_sha) || newest.status === "REVIEW_REQUIRED") return undefined;
+  return newest;
+}
+
 async function main(): Promise<void> {
   const policy = readDshValidationPolicy();
   const accessPolicy = JSON.parse(readRepositoryPolicyText()) as unknown;
@@ -554,6 +568,16 @@ async function main(): Promise<void> {
     }
   }
   result.tag_history_available = store !== null;
+  // Only publish the freshly discovered identity after durable tag history succeeds.
+  const mirror = store ? selectDshMirrorCandidate(policy, result.candidates) : undefined;
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, [
+      `mirror_tag=${mirror?.tag ?? ""}`,
+      `mirror_version=${mirror?.version ?? ""}`,
+      `mirror_sha=${mirror?.commit_sha ?? ""}`,
+      "",
+    ].join("\n"), "utf8");
+  }
   const candidates = result.candidates.filter(
     (candidate) => candidate.status !== "NOT_NEWER" && candidate.status !== "BASELINE"
   );
