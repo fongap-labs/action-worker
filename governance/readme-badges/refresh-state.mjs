@@ -21,6 +21,7 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COMMIT_MESSAGE = 'chore(readme-badges): refresh badge state';
+const STATE_CAS_ATTEMPTS = 5;
 
 export class GitHubApiError extends Error {
   /** @param {number} status @param {string} message */
@@ -29,6 +30,16 @@ export class GitHubApiError extends Error {
     this.name = 'GitHubApiError';
     this.status = status;
   }
+}
+
+// A non-fast-forward response means a different writer moved the ref. Only
+// that class of 422 (or a ref-update 409) should restart the state transaction;
+// other 422 responses can indicate invalid input or a repository rule.
+/** @param {unknown} error */
+export function isRefConflict(error) {
+  return error instanceof GitHubApiError &&
+    (error.status === 409 ||
+      (error.status === 422 && /not a fast forward|non[- ]fast[- ]forward|ref moved/i.test(error.message)));
 }
 
 /** @param {number} ms */
@@ -54,6 +65,9 @@ export class GitHubApi {
    */
   async request(method, endpoint, body) {
     const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+    // A ref update is the CAS commit point. Retrying a rejected commit SHA
+    // against a moved ref can never repair the transaction.
+    const refUpdate = method === 'PATCH' && url.includes('/git/refs/heads/');
     for (let attempt = 1; ; attempt += 1) {
       try {
         const response = await this.fetchImpl(url, {
@@ -66,7 +80,7 @@ export class GitHubApi {
           },
           body: body === undefined ? undefined : JSON.stringify(body),
         });
-        if (response.status === 404) return null;
+        if (response.status === 404 && !refUpdate) return null;
         if (!response.ok) {
           const text = await response.text();
           throw new GitHubApiError(response.status, `${method} ${url}: ${response.status} ${text.slice(0, 300)}`);
@@ -78,6 +92,8 @@ export class GitHubApi {
           error instanceof GitHubApiError
             ? [403, 409, 422, 429, 500, 502, 503, 504].includes(error.status)
             : error instanceof TypeError;
+        if (refUpdate && error instanceof GitHubApiError &&
+            (isRefConflict(error) || error.status === 422)) throw error;
         if (!retryable || attempt >= this.retries) throw error;
         await delay(500 * 2 ** (attempt - 1));
       }
@@ -112,7 +128,10 @@ export async function fetchSemantic(api, org, repo, workflow, ref, statusSemanti
     const body = await api.get(
       `/repos/${org}/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(ref)}&per_page=1`,
     );
-    const run = body?.workflow_runs?.[0];
+    // A successful empty run list means unknown; a missing/malformed
+    // response means the observation failed and must retain old state.
+    if (!Array.isArray(body?.workflow_runs)) return null;
+    const run = body.workflow_runs[0];
     return resolveSemantic(run ? { status: run.status, conclusion: run.conclusion } : null, statusSemantics);
   } catch {
     return null;
@@ -120,21 +139,47 @@ export async function fetchSemantic(api, org, repo, workflow, ref, statusSemanti
 }
 
 /**
- * Read every managed state document currently on the data branch.
+ * Resolve the exact parent and tree of the configured data branch.
+ * A missing or unreadable ref is not an empty state branch.
  * @param {GitHubApi} api
  * @param {import('./generate.mjs').Config['registry']['state']} state
+ * @returns {Promise<{sha: string, treeSha: string}>}
+ */
+async function readStateHead(api, state) {
+  const ref = await api.get(`/repos/${state.repository}/git/ref/heads/${state.branch}`);
+  const sha = ref?.object?.sha;
+  if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) {
+    throw new Error('State branch head is missing or invalid.');
+  }
+  const commit = await api.get(`/repos/${state.repository}/git/commits/${sha}`);
+  const treeSha = commit?.tree?.sha;
+  if (typeof treeSha !== 'string' || !/^[0-9a-f]{40}$/.test(treeSha)) {
+    throw new Error('State branch tree is missing or invalid.');
+  }
+  return { sha, treeSha };
+}
+
+/**
+ * Read every managed state document from the exact tree being compared.
+ * An incomplete tree/blob read must not be mistaken for absent state.
+ * @param {GitHubApi} api
+ * @param {import('./generate.mjs').Config['registry']['state']} state
+ * @param {{sha: string, treeSha: string}} [head]
  * @returns {Promise<Map<string, {sha: string, text: string}>>}
  */
-export async function readCurrentState(api, state) {
-  const ref = await api.get(`/repos/${state.repository}/git/ref/heads/${state.branch}`);
-  if (!ref) return new Map();
-  const commit = await api.get(`/repos/${state.repository}/git/commits/${ref.object.sha}`);
-  const tree = await api.get(`/repos/${state.repository}/git/trees/${commit.tree.sha}?recursive=1`);
+export async function readCurrentState(api, state, head) {
+  const snapshot = head ?? await readStateHead(api, state);
+  const tree = await api.get(`/repos/${state.repository}/git/trees/${snapshot.treeSha}?recursive=1`);
+  if (!Array.isArray(tree?.tree) || tree.truncated !== false) {
+    throw new Error('State branch tree is missing, invalid or truncated.');
+  }
   const current = new Map();
-  for (const entry of tree?.tree ?? []) {
+  for (const entry of tree.tree) {
     if (entry.type !== 'blob' || !entry.path.startsWith(`${state.base_path}/`)) continue;
     const blob = await api.get(`/repos/${state.repository}/git/blobs/${entry.sha}`);
-    if (!blob) continue;
+    if (!blob || typeof blob.content !== 'string' || !['base64', 'utf8', 'utf-8'].includes(blob.encoding)) {
+      throw new Error(`State document is missing or unreadable: ${entry.path}`);
+    }
     const text = Buffer.from(blob.content, blob.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8');
     current.set(entry.path, { sha: entry.sha, text });
   }
@@ -159,7 +204,13 @@ export function planState({ config, current, semantics }) {
       const file = statePath(config.registry, target.repo, target.ref, badge.workflow);
       let semantic = semantics.get(file);
       if (semantic === null || semantic === undefined) {
-        if (current.has(file)) continue;
+        const previous = current.get(file);
+        if (previous) {
+          // Include the retained document in desired; otherwise the stale
+          // document cleanup would delete the very state we meant to keep.
+          desired.set(file, previous.text);
+          continue;
+        }
         semantic = 'unknown';
       }
       desired.set(file, serializeStateDocument(buildStateDocument(semantic, config)));
@@ -174,20 +225,23 @@ export function planState({ config, current, semantics }) {
 }
 
 /**
- * Commit a plan as one tree update on the data branch, retrying when another
- * governance writer moved the branch in between.
+ * Commit freshly planned state as one tree update. As with the shared
+ * state ledger CAS, a conflict restarts the whole read/compare transaction,
+ * not just the write. The base tree and sole parent always come from the
+ * same snapshot, preserving other central writers' files.
  * @param {GitHubApi} api
  * @param {import('./generate.mjs').Config['registry']['state']} state
- * @param {{writes: Array<{path: string, text: string}>, deletes: string[]}} plan
- * @param {string} [message]
- * @returns {Promise<string|null>}
+ * @param {(head: {sha: string, treeSha: string}) => Promise<{writes: Array<{path: string, text: string}>, deletes: string[]}>} buildPlan
+ * @param {{message?: string, wait?: (ms: number) => Promise<void>, log?: (line: string) => void}} [options]
+ * @returns {Promise<{plan: {writes: Array<{path: string, text: string}>, deletes: string[]}, commit: string|null}>}
  */
-export async function applyPlan(api, state, plan, message = COMMIT_MESSAGE) {
-  if (plan.writes.length === 0 && plan.deletes.length === 0) return null;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const ref = await api.get(`/repos/${state.repository}/git/ref/heads/${state.branch}`);
-    const headSha = ref.object.sha;
-    const head = await api.get(`/repos/${state.repository}/git/commits/${headSha}`);
+export async function applyPlan(api, state, buildPlan, { message = COMMIT_MESSAGE, wait = delay, log = console.log } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    const head = await readStateHead(api, state);
+    const plan = await buildPlan(head);
+    if (plan.writes.length === 0 && plan.deletes.length === 0) {
+      return { plan, commit: null };
+    }
     const entries = [];
     for (const write of plan.writes) {
       const blob = await api.post(`/repos/${state.repository}/git/blobs`, { content: write.text, encoding: 'utf-8' });
@@ -196,24 +250,29 @@ export async function applyPlan(api, state, plan, message = COMMIT_MESSAGE) {
     for (const removed of plan.deletes) {
       entries.push({ path: removed, mode: '100644', type: 'blob', sha: null });
     }
-    const tree = await api.post(`/repos/${state.repository}/git/trees`, { base_tree: head.tree.sha, tree: entries });
+    const tree = await api.post(`/repos/${state.repository}/git/trees`, { base_tree: head.treeSha, tree: entries });
     const commit = await api.post(`/repos/${state.repository}/git/commits`, {
       message,
       tree: tree.sha,
-      parents: [headSha],
+      parents: [head.sha],
     });
     try {
-      await api.request('PATCH', `/repos/${state.repository}/git/refs/heads/${state.branch}`, {
+      const updated = await api.request('PATCH', `/repos/${state.repository}/git/refs/heads/${state.branch}`, {
         sha: commit.sha,
         force: false,
       });
-      return commit.sha;
+      if (updated?.object?.sha !== commit.sha) {
+        throw new Error('State ref update returned no matching commit proof.');
+      }
+      return { plan, commit: commit.sha };
     } catch (error) {
-      if (!(error instanceof GitHubApiError) || ![409, 422].includes(error.status) || attempt === 3) throw error;
-      await delay(500 * attempt);
+      if (!isRefConflict(error) || attempt >= STATE_CAS_ATTEMPTS) throw error;
+      log(`state ref moved; refreshing snapshot and CI observations (CAS attempt ${attempt + 1}/${STATE_CAS_ATTEMPTS})`);
+      // Bound retries and spread concurrent refreshers instead of repeatedly
+      // racing on the same parent (three writer types share this branch).
+      await wait(200 * 2 ** (attempt - 1) + Math.floor(Math.random() * 100));
     }
   }
-  return null;
 }
 
 /**
@@ -222,38 +281,47 @@ export async function applyPlan(api, state, plan, message = COMMIT_MESSAGE) {
  *   actionsApi: GitHubApi,
  *   stateApi: GitHubApi,
  *   dryRun?: boolean,
- *   log?: (line: string) => void
+ *   log?: (line: string) => void,
+ *   wait?: (ms: number) => Promise<void>
  * }} options
  */
-export async function refresh({ config = loadConfig(), actionsApi, stateApi, dryRun = false, log = console.log }) {
+export async function refresh({ config = loadConfig(), actionsApi, stateApi, dryRun = false, log = console.log, wait = delay }) {
   const { org, state } = config.registry;
-  const semantics = new Map();
-  for (const target of targetEntries(config.registry)) {
-    for (const badge of target.badges) {
-      if (badge.type !== 'ci' || !badge.workflow) continue;
-      const file = statePath(config.registry, target.repo, target.ref, badge.workflow);
-      const semantic = await fetchSemantic(
-        actionsApi,
-        org,
-        target.repo,
-        badge.workflow,
-        target.ref,
-        config.categories.statusSemantics,
-      );
-      semantics.set(file, semantic);
-      log(`${target.repo}@${target.ref} ${badge.workflow}: ${semantic ?? 'unreadable (keep previous)'}`);
+  /** @param {{sha: string, treeSha: string}} head */
+  const buildPlan = async (head) => {
+    const current = await readCurrentState(stateApi, state, head);
+    const semantics = new Map();
+    // Observe CI after reading the snapshot, on every CAS attempt. In
+    // particular, do not overwrite a newer badge value using an earlier
+    // observation when another refresher moved the ref.
+    for (const target of targetEntries(config.registry)) {
+      for (const badge of target.badges) {
+        if (badge.type !== 'ci' || !badge.workflow) continue;
+        const file = statePath(config.registry, target.repo, target.ref, badge.workflow);
+        const semantic = await fetchSemantic(
+          actionsApi,
+          org,
+          target.repo,
+          badge.workflow,
+          target.ref,
+          config.categories.statusSemantics,
+        );
+        semantics.set(file, semantic);
+        log(`${target.repo}@${target.ref} ${badge.workflow}: ${semantic ?? 'unreadable (keep previous)'}`);
+      }
     }
-  }
-  const current = await readCurrentState(stateApi, state);
-  const plan = planState({ config, current, semantics });
-  log(`planned writes: ${plan.writes.length}, deletes: ${plan.deletes.length}`);
+    const plan = planState({ config, current, semantics });
+    log(`planned writes: ${plan.writes.length}, deletes: ${plan.deletes.length}`);
+    return plan;
+  };
   if (dryRun) {
+    const plan = await buildPlan(await readStateHead(stateApi, state));
     log(JSON.stringify({ writes: plan.writes.map((write) => write.path), deletes: plan.deletes }, null, 2));
     return { plan, commit: null };
   }
-  const commit = await applyPlan(stateApi, state, plan);
-  log(commit ? `committed ${commit}` : 'no changes');
-  return { plan, commit };
+  const result = await applyPlan(stateApi, state, buildPlan, { log, wait });
+  log(result.commit ? `committed ${result.commit}` : 'no changes');
+  return result;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
