@@ -207,7 +207,7 @@ test('a TTFT query failure is distinguished from an empty result', async () => {
 test('full model accounting reconciles both delivered and undelivered attempts and refuses incomplete history', async () => {
   if (!fullAccounting) {
     // Old product versions retain the sampled accounting contract until the gateway PR merges.
-    assert.ok(THEME_CSS.includes('.summary-bar') || !THEME_CSS.includes('--brand:#2458CC;'));
+    assert.ok(THEME_CSS.includes('.summary-bar') || !['--brand:#2458CC;', '--brand:#005A9C;'].some((value) => THEME_CSS.includes(value)));
     return;
   }
   reset();

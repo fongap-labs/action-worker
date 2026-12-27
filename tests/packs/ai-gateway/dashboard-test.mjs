@@ -1097,13 +1097,26 @@ try {
     const page = await dashboardResponse(new Request('https://gateway.example.com/'), { AIG_LOG_LEVEL: 'none' });
     const html = await page.text();
     if (pngBrandLogo) {
-      assert.match(THEME_CSS, /--brand:#2458CC;--brand-hover:#1B44A3;--brand-soft:#EAF0FD;/);
-      assert.match(THEME_CSS, /--brand:#6C9BFF;--brand-hover:#9AB8FF;--brand-soft:#1E2E5C;/);
+      // Keep the exact approved historical and replacement asset/palette pairs.
+      // This permits staged governance rollout, not arbitrary project-selected logos.
+      const approved = THEME_CSS.includes('--brand:#005A9C;') ? {
+        light: '--brand:#005A9C;--brand-hover:#004779;--brand-soft:#E6F1FA;',
+        dark: '--brand:#70B4F2;--brand-hover:#A3D0FA;--brand-soft:#183A53;',
+        logo: '7e29ff579ce6a28f7a1495c51ff3898593c8fad65fa8d3183334ea62d62f84b4',
+        favicon: '7bee36dbf7372a2a541d29667e15152c881034146c8670c517e799f6d960a777',
+      } : {
+        light: '--brand:#2458CC;--brand-hover:#1B44A3;--brand-soft:#EAF0FD;',
+        dark: '--brand:#6C9BFF;--brand-hover:#9AB8FF;--brand-soft:#1E2E5C;',
+        logo: 'd01b46a28a32dea3c118134c9f9b53c4690fbb064e7d8ca76ee844db7d7f5f23',
+        favicon: '6b9ee386599a5771a4f37a74cdc4b4dddaff3ea2ad1db7ed8aef733476d33952',
+      };
+      assert.ok(THEME_CSS.includes(approved.light), 'approved light brand palette');
+      assert.ok(THEME_CSS.includes(approved.dark), 'approved dark brand palette');
       const favicon = html.match(/<link rel="icon" type="image\/png" sizes="48x48" href="(data:image\/png;base64,[^"]+)"/)?.[1];
       const header = html.match(/<a class="brand"[^>]*>\s*<img class="brand-logo" src="(data:image\/png;base64,[^"]+)" width="36" height="36" alt="" aria-hidden="true">/)?.[1];
       const assets = [
-        [header, 256, 'd01b46a28a32dea3c118134c9f9b53c4690fbb064e7d8ca76ee844db7d7f5f23'],
-        [favicon, 48, '6b9ee386599a5771a4f37a74cdc4b4dddaff3ea2ad1db7ed8aef733476d33952'],
+        [header, 256, approved.logo],
+        [favicon, 48, approved.favicon],
       ];
       for (const [uri, size, digest] of assets) {
         assert.ok(uri, 'the dashboard emits the approved inline PNG');
