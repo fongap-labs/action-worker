@@ -1,4 +1,5 @@
 import { minimumConfigImpact } from "./config-security-classification.ts";
+import { verifyControlBranchIdentity } from "./control-branch-identity.ts";
 import { GithubHttpError, GithubReader, isJsonRecord } from "./github-api.ts";
 import { discoverOrganizationRepositoryMetadata } from "./organization-repository-discovery.ts";
 import { readRepositoryPolicyText } from "./repository-policy.ts";
@@ -485,6 +486,53 @@ export async function auditStorageMetadata(
   return result;
 }
 
+/** Read-only controller proof for the automatic configuration audit entry only. */
+export async function verifyConfigurationAuditController(
+  reader: Reader,
+  env: NodeJS.ProcessEnv
+): Promise<void> {
+  const eventName = env.GITHUB_EVENT_NAME ?? "";
+  if (eventName !== "push" && eventName !== "schedule") {
+    throw new CliError("Configuration audit control proof requires an automatic event.", 75);
+  }
+  await verifyControlBranchIdentity(reader, controlRepository, {
+    eventName,
+    repository: env.GITHUB_REPOSITORY ?? "",
+    ref: env.GITHUB_REF ?? "",
+    refType: env.GITHUB_REF_TYPE ?? "",
+    defaultBranch: env.AW_CONFIG_AUDIT_EVENT_DEFAULT_BRANCH ?? "",
+    refProtected: env.GITHUB_REF_PROTECTED === "true",
+  });
+}
+
+export type ConfigurationAuditControlObservation = {
+  mode: "observe-only-control-identity";
+  proof_status: "VERIFIED" | "UNVERIFIED";
+  enforced: false;
+  reason: string | null;
+};
+
+/**
+ * A staged diagnostic, not an authorization verdict. The existing automatic
+ * read-only audit continues independently of this observation until the actual
+ * runner credential can be shown to disclose complete ruleset bypass evidence.
+ * Never weaken the strict identity verifier or log the credential/exception.
+ */
+export async function observeConfigurationAuditController(
+  reader: Reader,
+  env: NodeJS.ProcessEnv
+): Promise<ConfigurationAuditControlObservation> {
+  try {
+    await verifyConfigurationAuditController(reader, env);
+    return { mode: "observe-only-control-identity", proof_status: "VERIFIED", enforced: false, reason: null };
+  } catch (error) {
+    const reason = error instanceof GithubHttpError
+      ? `http_${error.status}_${error.kind}`
+      : "control_identity_unverified";
+    return { mode: "observe-only-control-identity", proof_status: "UNVERIFIED", enforced: false, reason };
+  }
+}
+
 async function main(): Promise<void> {
   const token = process.env.AW_CONFIG_AUDIT_READ_TOKEN ?? "";
   if (!token) throw new CliError("Read-only configuration audit identity is not configured.", 77);
@@ -493,6 +541,10 @@ async function main(): Promise<void> {
   const api = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token, {
     attemptLimit: 2,
   });
+  // Keep the existing audit and credential boundary unchanged while collecting
+  // real runner proof. UNVERIFIED is never represented as a gate success.
+  const controller = await observeConfigurationAuditController(api, process.env);
+  console.log(JSON.stringify(controller));
   let failureScope: "organization" | "environment" | "repository" = "organization";
   const reader = {
     async get(path: string): Promise<unknown> {

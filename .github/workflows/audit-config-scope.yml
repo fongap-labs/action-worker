@@ -73,6 +73,7 @@ jobs:
       - name: Read configuration metadata using existing protected admin identity
         env:
           AW_CONFIG_AUDIT_READ_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
+          AW_CONFIG_AUDIT_EVENT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: node scripts/config-storage-audit.ts
       # Only metadata from the accessible GitHub App installation is inspected.
       - name: Mint organization inventory read token
