@@ -18,12 +18,18 @@ function fit(text: string, width: number, size: number) {
     ? ` textLength="${width}" lengthAdjust="spacingAndGlyphs"`
     : "";
 }
-export function chart(data: Language[]) {
+export function chartRows(data: Language[]) {
   const total = data.reduce((n, d) => n + d.bytes, 0);
   if (!total) return null;
   const rows = data.filter((d, i) => !i || d.bytes * 1000 >= total);
   const other = total - rows.reduce((n, d) => n + d.bytes, 0);
   if (other) rows.push({ name: "Other", bytes: other, color: "#8b949e" });
+  return { total, rows };
+}
+export function chart(data: Language[]) {
+  const grouped = chartRows(data);
+  if (!grouped) return null;
+  const { total, rows } = grouped;
   const height = Math.max(240, rows.length * 24 + 24),
     cy = height / 2;
   const pct = (d: Language) => `${((100 * d.bytes) / total).toFixed(1)}%`;

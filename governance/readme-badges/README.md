@@ -103,3 +103,9 @@ https://img.shields.io/endpoint?url=<aw-state 上的状态 JSON>
 ## 成本与边界
 
 复用 Shields.io 成熟服务与现有 Action Worker 调度；生成器与刷新器均为零依赖 Node 脚本，状态仅存于 `aw-state` 数据分支。没有新增常驻服务、工作流、重型依赖或阻断性门禁。本次仅修订徽标视觉规范及相关实现，不改变其他治理规则。
+
+### Delta 双内核状态（集中于 main）
+
+Delta 的 `engine/dsh`、`engine/dah` 只用于只读采集，均不作为语言对账写入目标。首次迁移以审核后的 PR 建立 `DELTA_ENGINE_STATUS_START/END` 唯一区域与 `docs/assets/engine-status.svg`；后续复用 `reconcile.ts` 的唯一发布入口。区域内保留版本化采集数据供连续更新比较，区域外不重新格式化。DSH 镜像提交的 Snapshot-Format、上游 tag、commit、tree 必须与官方对象相符；产品锁定值单独读取 `engine/lock.json`。DAH 首次以真实分支 HEAD 固定研发基线，显示未发布；此后不因普通开发提交或周扫更新。仅中央发布策略已登记的 DAH 路线，其已发布 Stable Release、独立 tag、来源证据、分支祖先关系全部一致时推进版本。当前中央未登记 engine/dah，不新增发布权限或发布流程；此时保持未发布基线。首次没有上次 DSH 展示基线时变更显示暂无数据。
+
+每周及手动对账扫描两分支；既有 intake 的 DSH state-recovery 步骤复用已有令牌，仅在镜像 SHA、产品锁或经过验证的 DAH 正式发布变化后更新，不新增 cron、工作流或 DAH 周期。未发现变化不获取源码、不提交。同步成功后下一轮现有调度观察已验证的镜像树，不依赖修改镜像源码或添加推送事件。采集异常、标记异常或镜像不一致时停止本次更新、保留上一完整有效区域；扫描器升级等待完整扫描。生成图复用中央语言分组、色彩和字节统计，品牌色仅用于内核标题及标识。自动更新只通过普通文档 PR，不触发产品发布。

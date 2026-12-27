@@ -978,6 +978,16 @@ jobs:
           AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
         run: node scripts/dsh-upstream-report-consumer.ts
 
+      - name: Reconcile changed Delta engine status
+        # The existing reconciliation workflow scans DAH weekly or manually.
+        # The existing DSH recovery cadence observes changed mirror/lock or verified DAH publication.
+        if: ${{ !cancelled() && steps.dsh_write_app.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.dsh_write_app.outputs.token }}
+          AW_LANGUAGE_SCOPE: ${{ steps.dsh_scope.outputs.repository_name }}
+          AW_INTAKE_TARGET_REPOSITORY: fongap-labs/delta
+        run: node governance/readme-badges/reconcile.ts --apply --delta-mirror-only
+
   readme-badges:
     environment:
       name: governance-policy

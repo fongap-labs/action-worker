@@ -23,6 +23,7 @@ import {
   type Pull,
 } from "./branches.ts";
 import { asset, chart, owned, rewrite } from "./composition.ts";
+import { collectStatus, engineAsset, enginePlan, engineStart, engineEnd, previousStatus, dahPublicationRoute, discoverDahRelease } from "./engine-status.ts";
 import {
   countLanguages,
   filesAt,
@@ -57,6 +58,7 @@ const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const cache = process.env.AW_LANGUAGE_CACHE;
 const apply = process.argv.includes("--apply");
+const mirrorOnly = process.argv.includes("--delta-mirror-only");
 const scope = (process.env.AW_LANGUAGE_SCOPE ?? "").split(",");
 const target = process.env.AW_INTAKE_TARGET_REPOSITORY;
 const organization =
@@ -206,7 +208,7 @@ export function changes(dir: string, sha: string, svg: string | null): Plan {
 }
 function publish(repo: string, branch: Branch, plan: Plan) {
   if (
-    Object.keys(plan).some((path) => path !== asset && path !== "README.md") ||
+    Object.keys(plan).some((path) => path !== asset && path !== "README.md" && !(repo === "fongap-labs/delta" && branch.name === "main" && path === engineAsset)) ||
     plan["README.md"] === null
   )
     throw Error("Invalid language plan");
@@ -230,7 +232,9 @@ function publish(repo: string, branch: Branch, plan: Plan) {
   }));
   const next = api(`${root}/git/trees`, { base_tree, tree });
   if (next.sha === base_tree) return "unchanged";
-  const message = "docs(readme): reconcile product language composition";
+  const message = repo === "fongap-labs/delta" && branch.name === "main" && (plan[engineAsset] || plan["README.md"]?.includes(engineStart))
+    ? "docs(readme): refresh Delta engine status"
+    : "docs(readme): reconcile product language composition";
   const ref = `refs/heads/${head}`;
   const existing = api(`${root}/git/matching-refs/heads/${head}`).find(
     (item: { ref: string; object: { sha: string } }) => item.ref === ref,
@@ -293,8 +297,71 @@ async function review(
     decision: preliminary(r.name, base.name),
   }));
   report.branches = refs;
-  const candidates = refs.filter((r) => !r.decision);
   const eligible = policy[repo] && !meta.isArchived && meta.isFork === false;
+  // Dedicated main-only view for the two engine refs. Their trees are never
+  // treated as product publication targets, and the original stats are not
+  // removed by generic single-product reconciliation during the migration.
+  if (repo === "fongap-labs/delta" && base.name === "main" && eligible) {
+    const dsh = refs.find(r => r.name === "engine/dsh");
+    const dah = refs.find(r => r.name === "engine/dah");
+    if ((dsh && dah) || mirrorOnly) {
+      if (!dsh || !dah) throw Error("Missing one or more Delta engine refs");
+      const root = api(`repos/${repo}/git/trees/${base.sha}`);
+      if (root.truncated) throw Error("Incomplete root tree");
+      const entry = root.tree.find((t: {path: string; type: string}) => t.path === "README.md" && t.type === "blob");
+      if (!entry) throw Error("Missing Delta README");
+      const readme = Buffer.from(api(`repos/${repo}/git/blobs/${entry.sha}`).content, "base64").toString("utf8");
+      if (!readme.includes(engineStart) && !readme.includes(engineEnd)) {
+        report.skip = "engine status migration not yet accepted";
+        return;
+      }
+      const previous = previousStatus(readme);
+      const route = dahPublicationRoute();
+      const release = route ? discoverDahRelease(list(`repos/${repo}/releases`), dah.sha, api, route) : null;
+      const hasNewRelease = release && (!previous.dah.published || release.date > previous.dah.date || (release.tag === previous.dah.releaseTag && (release.sha !== previous.dah.sha || release.version !== previous.dah.version || release.date !== previous.dah.date)));
+      if (mirrorOnly) {
+        // No clone or DAH scan when the immutable mirror and product lock
+        // have not changed. A scanner upgrade is handled by weekly/manual.
+        if (previous.scanner !== version) { report.skip = "await full scan after scanner change"; return; }
+        const lock = JSON.parse(Buffer.from(api(`repos/${repo}/contents/engine/lock.json?ref=${base.sha}`).content, "base64").toString("utf8")).engine;
+        if (!hasNewRelease && previous.dsh.sha === dsh.sha && previous.lock.version === lock.version && previous.lock.sha === lock.commit) {
+          report.skip = "engine publication, mirror and lock unchanged";
+          return;
+        }
+      }
+      fetchObjects(dir, repo, [base, dsh, ...(!mirrorOnly || hasNewRelease ? [dah] : []), ...(hasNewRelease && release ? [{name:"published DAH",sha:release.sha}] : []), ...(!mirrorOnly && previous.scanner !== version ? [{name:"displayed DAH",sha:previous.dah.sha}] : [])]);
+      const state = await collectStatus({
+        dir, main: base.sha, dsh: dsh.sha, dah: dah.sha, previous, mirrorOnly, release, api,
+        count: sha => cached(meta, ["engine-language", sha], () => countLanguages(dir, sha)),
+      });
+      const paths = filesAt(dir, base.sha);
+      const svg = paths.some(f => f.path === engineAsset) ? git(dir, ["show", `${base.sha}:${engineAsset}`]) : null;
+      const plan = enginePlan(readme, null, svg, state);
+      const branch = refs.find(r => r.name === base.name)!;
+      branch.files = Object.keys(plan);
+      report.products = 1;
+      report.multiple = false;
+      if (output && branch.files.length) {
+        const path = join(output, hash([repo, branch.name]).slice(0, 16));
+        mkdirSync(path, { recursive: true });
+        branch.preview = path;
+        for (const [name, text] of Object.entries(plan))
+          if (text !== null) writeFileSync(join(path, name.split("/").at(-1) ?? name), text);
+      }
+      if (apply && branch.files.length) {
+        if (!scope.includes("delta")) throw Error("Missing central PR authorization");
+        const fresh = api(`repos/${repo}`);
+        const current = branches(repo);
+        if (fresh.id !== meta.id || fresh.archived || fresh.fork || fresh.default_branch !== base.name ||
+          [base,dsh,...(mirrorOnly && !hasNewRelease ? [] : [dah])].some(r => current.find(x => x.name === r.name)?.sha !== r.sha))
+          throw Error("Inventory changed; defer");
+        branch.pr = publish(repo, branch, plan);
+      }
+      return;
+    }
+  }
+  if (mirrorOnly) throw Error("Mirror-only status target is not eligible");
+  const candidates = refs.filter((r) => !r.decision);
   let fetched = false;
   function fetchOnce() {
     if (!fetched) {
@@ -408,6 +475,7 @@ export function isDeferredReview(message: string): boolean {
 }
 
 async function run() {
+  if (mirrorOnly && target !== "fongap-labs/delta") throw Error("Mirror-only update requires exact Delta scope");
   if (target) {
     const error = targetRepositoryPolicyError(target, organization, policy);
     if (error) throw Error(error);
