@@ -151,6 +151,16 @@ export const dshCandidateStatuses = [
 ] as const;
 export type DshCandidateStatus = (typeof dshCandidateStatuses)[number];
 
+export type DshPromotionReceipt = {
+  base_sha: string;
+  head_sha: string;
+  head_tree: string;
+  base_lock_digest: string;
+  candidate_lock_digest: string;
+  policy_digest: string;
+  run_ids: [number, number, number];
+};
+
 export type DshCandidateRecord = {
   candidate_key: string;
   target_repository: string;
@@ -165,6 +175,7 @@ export type DshCandidateRecord = {
   pr_number: number | null;
   reason: string | null;
   rejected_at: string | null;
+  promotion_receipt?: DshPromotionReceipt;
 };
 
 export type DshTagObservationRecord = {
@@ -698,10 +709,27 @@ function emptyDshUpstreamLedgerState(): DshUpstreamLedgerState {
   return { candidates: {}, observed_tags: {} };
 }
 
+export function validateDshPromotionReceipt(value: unknown): DshPromotionReceipt {
+  if (!isJsonRecord(value) ||
+      Object.keys(value).sort().join(",") !== "base_lock_digest,base_sha,candidate_lock_digest,head_sha,head_tree,policy_digest,run_ids" ||
+      typeof value.base_sha !== "string" || !SHA.test(value.base_sha) ||
+      typeof value.head_sha !== "string" || !SHA.test(value.head_sha) ||
+      typeof value.head_tree !== "string" || !SHA.test(value.head_tree) ||
+      value.base_sha === value.head_sha ||
+      ![value.base_lock_digest, value.candidate_lock_digest, value.policy_digest].every(
+        (digest) => typeof digest === "string" && /^sha256:[0-9a-f]{64}$/.test(digest)) ||
+      !Array.isArray(value.run_ids) || value.run_ids.length !== 3 ||
+      new Set(value.run_ids).size !== 3 ||
+      !value.run_ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
+    throw new CliError("State ledger DSH promotion receipt is invalid.", 65);
+  }
+  return value as DshPromotionReceipt;
+}
+
 function validateDshCandidateRecord(value: unknown): DshCandidateRecord {
   if (
     !isJsonRecord(value) ||
-    Object.keys(value).sort().join(",") !==
+    Object.keys(value).filter(key => key !== "promotion_receipt").sort().join(",") !==
       "candidate_key,commit_sha,first_seen_at,pr_number,reason,rejected_at,status,tag,target_branch,target_repository,updated_at,upstream_repository,version" ||
     typeof value.candidate_key !== "string" ||
     !DSH_CANDIDATE_KEY.test(value.candidate_key) ||
@@ -760,6 +788,7 @@ function validateDshCandidateRecord(value: unknown): DshCandidateRecord {
     pr_number: value.pr_number as number | null,
     reason,
     rejected_at: rejectedAt,
+    ...(value.promotion_receipt === undefined ? {} : { promotion_receipt: validateDshPromotionReceipt(value.promotion_receipt) }),
   };
 }
 

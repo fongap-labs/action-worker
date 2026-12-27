@@ -5,6 +5,7 @@ import {
 	isDeltaMaintenanceRoot,
 	matchesMaintenanceRoot,
 	matchesDshProposal,
+	matchesVerifierRepair,
 	matchesMirrorRepair,
 	verifyDeltaBaseline,
 } from "../scripts/delta-maintenance-ci.ts";
@@ -132,4 +133,15 @@ test("mirror maintenance admits only reviewed four regular blobs at exact base",
   assert.equal(matchesMirrorRepair(base, changes, entries.map((entry,index) => index ? entry : entry.replace("71ccc", "81ccc"))), false);
   assert.equal(isAllowedDeltaMaintenanceChange("engine/mirror/other.mjs","A"), false);
   assert.equal(isDeltaMaintenanceRoot([".github/execution-manifest.json", ...changes.map(item=>item.path)]), true);
+});
+
+test("DSH verifier maintenance accepts only exact reviewed three blobs", () => {
+  const base = "2a2eacde058b31fb64c2c2402890912b53c490ac";
+  const changes = [{"status":"M","path":".github/workflows/dsh-upstream-validation.yml"},{"status":"A","path":"engine/validation/dsh-candidate-report.mjs"},{"status":"A","path":"engine/validation/dsh-candidate-report.spec.mjs"}];
+  const entries = ["100644 blob 3f6bab47c50d796b976a1645ed0255ad585cdefc\t.github/workflows/dsh-upstream-validation.yml","100644 blob 66d557e06767e3540feacb6c8cd2b707b40eb50f\tengine/validation/dsh-candidate-report.mjs","100644 blob ced4ae219d0b73e26f0344c45cbfbf8903a3cbdf\tengine/validation/dsh-candidate-report.spec.mjs"];
+  assert.equal(matchesVerifierRepair(base,changes,entries),true);
+  assert.equal(matchesVerifierRepair("a".repeat(40),changes,entries),false);
+  assert.equal(matchesVerifierRepair(base,[...changes,{status:"M",path:"engine/lock.json"}],entries),false);
+  assert.equal(matchesVerifierRepair(base,changes,entries.map((entry,index)=>index?entry:entry.replace("100644","120000"))),false);
+  assert.equal(isAllowedDeltaMaintenanceChange("engine/validation/other.mjs","A"),false);
 });

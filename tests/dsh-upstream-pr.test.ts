@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import {
   buildDshCandidatePullRequest,
   dshCandidateBranchName,
   mergedCandidateRequiresValidation,
   prepareDshCandidateEngineLock,
+  resolveDshNpmArtifact,
   selectDshCandidateForPr,
 } from "../scripts/dsh-upstream-pr.ts";
 import { createEmptyLedger, type DshCandidateRecord } from "../scripts/state-ledger.ts";
@@ -15,6 +17,7 @@ const candidate = {
   commit_sha: "a".repeat(40),
 };
 
+const artifactDigest = "sha256:" + "c".repeat(64);
 const baseline = {
   schema_version: 1 as const,
   engine: {
@@ -46,6 +49,7 @@ test("candidate lock changes only the authoritative engine pin and preserves pro
     "deepseek-ai/deepseek-harness",
     "dsh-v",
     "2026-12-23",
+    artifactDigest,
   );
   const updated = JSON.parse(output) as typeof baseline;
   assert.equal(updated.engine.version, candidate.version);
@@ -54,26 +58,26 @@ test("candidate lock changes only the authoritative engine pin and preserves pro
   assert.equal(updated.engine.selected_at, "2026-12-23");
   assert.deepEqual(updated.excluded, baseline.excluded);
   assert.deepEqual(updated.patches, baseline.patches);
-  assert.deepEqual(updated.source, baseline.source);
+  assert.deepEqual(updated.source, {...baseline.source, tarball_integrity: artifactDigest});
   assert.match(updated.engine.selection, /validation and review are required/u);
 });
 
 test("candidate lock rejects a mismatched tag, SHA, source, or date", () => {
   const raw = JSON.stringify(baseline);
   assert.throws(
-    () => prepareDshCandidateEngineLock(raw, { ...candidate, tag: "dsh-v0.3.0-rc.3" }, "deepseek-ai/deepseek-harness", "dsh-v", "2026-12-23"),
+    () => prepareDshCandidateEngineLock(raw, { ...candidate, tag: "dsh-v0.3.0-rc.3" }, "deepseek-ai/deepseek-harness", "dsh-v", "2026-12-23", artifactDigest),
     /release tag and commit/u,
   );
   assert.throws(
-    () => prepareDshCandidateEngineLock(raw, { ...candidate, commit_sha: "bad" }, "deepseek-ai/deepseek-harness", "dsh-v", "2026-12-23"),
+    () => prepareDshCandidateEngineLock(raw, { ...candidate, commit_sha: "bad" }, "deepseek-ai/deepseek-harness", "dsh-v", "2026-12-23", artifactDigest),
     /release tag and commit/u,
   );
   assert.throws(
-    () => prepareDshCandidateEngineLock(raw, candidate, "another-owner/dsh", "dsh-v", "2026-12-23"),
+    () => prepareDshCandidateEngineLock(raw, candidate, "another-owner/dsh", "dsh-v", "2026-12-23", artifactDigest),
     /configured fixed upstream/u,
   );
   assert.throws(
-    () => prepareDshCandidateEngineLock(raw, candidate, "deepseek-ai/deepseek-harness", "dsh-v", "not-a-date"),
+    () => prepareDshCandidateEngineLock(raw, candidate, "deepseek-ai/deepseek-harness", "dsh-v", "not-a-date", artifactDigest),
     /release tag and commit/u,
   );
 });
@@ -89,11 +93,11 @@ test("candidate pull requests are created as drafts and retain validation after 
   assert.equal(payload.title, "chore(deps): propose DSH 0.3.0-rc.4");
   assert.equal(payload.head, "automation/dsh-upgrade-0.3.0-rc.4-aaaaaaaaaaaa");
   assert.equal(payload.base, "custom");
-  assert.match(String(payload.body), /不会自动合并/u);
+  assert.match(String(payload.body), /完整 L1-L3/u);
   assert.equal(mergedCandidateRequiresValidation({ status: "REVIEW_REQUIRED" }), true);
   assert.equal(mergedCandidateRequiresValidation({ status: "PR_OPEN" }), true);
   assert.equal(mergedCandidateRequiresValidation({ status: "VALIDATING" }), true);
-  assert.equal(mergedCandidateRequiresValidation({ status: "VALIDATED" }), false);
+  assert.equal(mergedCandidateRequiresValidation({ status: "VALIDATED" }), true);
 });
 
 test("only the newest discovered candidate is selected and an open PR serializes candidates", () => {
@@ -141,4 +145,18 @@ test("only the newest discovered candidate is selected and an open PR serializes
     },
   };
   assert.equal(selectDshCandidateForPr(serialized), null);
+});
+
+test("candidate artifact is freshly verified and baseline hash cannot be reused", async () => {
+  const bytes = Buffer.from("official fixture");
+  const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
+  const sha256 = "sha256:" + createHash("sha256").update(bytes).digest("hex");
+  const tarball = "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0-rc.4.tgz";
+  const meta = {name:"@deepseek-ai/dsh",version:candidate.version,dist:{tarball,integrity}};
+  const mock = (async (url: string | URL | Request) => String(url).endsWith(".tgz") ? new Response(bytes) : Response.json(meta)) as typeof fetch;
+  assert.equal(await resolveDshNpmArtifact(candidate.version,mock),sha256);
+  const wrong = (async (url: string | URL | Request) => String(url).endsWith(".tgz") ? new Response("bad") : Response.json(meta)) as typeof fetch;
+  await assert.rejects(resolveDshNpmArtifact(candidate.version,wrong),/integrity mismatch/);
+  assert.throws(() => prepareDshCandidateEngineLock(JSON.stringify({...baseline,source:{...baseline.source,tarball_integrity:artifactDigest}}),
+    candidate,"deepseek-ai/deepseek-harness","dsh-v","2026-12-23",artifactDigest));
 });
