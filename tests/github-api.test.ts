@@ -523,3 +523,108 @@ test("scoped App reads share primary cooldown and native reads share secondary c
     globalThis.fetch = originalFetch;
   }
 });
+
+test("primary and secondary REST/GraphQL cooldowns respect the later bound and malformed headers fail closed", async () => {
+  const originalFetch = globalThis.fetch;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const exhausted = { "x-ratelimit-remaining": "0" };
+  const cases = [
+    // The reset has passed, but a longer Retry-After still governs.
+    { kind: "primary-rate-limit", headers: { ...exhausted, "x-ratelimit-reset": String(nowSeconds), "retry-after": "120" } },
+    { kind: "primary-rate-limit", headers: { ...exhausted, "x-ratelimit-reset": String(nowSeconds + 120), "retry-after": "1" } },
+    // Missing / malformed primary reset cannot create a retry opportunity.
+    { kind: "primary-rate-limit", headers: { ...exhausted, "retry-after": "0" } },
+    { kind: "primary-rate-limit", headers: { ...exhausted, "x-ratelimit-reset": "not-a-time", "retry-after": "0" } },
+    // Safe integer milliseconds, but outside the JavaScript Date range.
+    { kind: "primary-rate-limit", headers: { ...exhausted, "x-ratelimit-reset": "9000000000000", "retry-after": "0" } },
+    { kind: "secondary-rate-limit", headers: { "retry-after": "120" } },
+    { kind: "secondary-rate-limit", headers: { ...exhausted, "x-ratelimit-reset": String(nowSeconds + 120), "retry-after": "0" } },
+    { kind: "secondary-rate-limit", headers: {} },
+    { kind: "secondary-rate-limit", headers: { "retry-after": "not-a-time" } },
+  ];
+  try {
+    for (const channel of ["REST", "GraphQL"]) {
+      for (const fixture of cases) {
+        let calls = 0;
+        globalThis.fetch = async () => {
+          calls += 1;
+          if (calls > 1) return Response.json({ ok: true, data: { ok: true } });
+          return Response.json(
+            { message: fixture.kind === "primary-rate-limit" ? "API rate limit exceeded" : "secondary rate limit" },
+            { status: 403, headers: new Headers(fixture.headers as Record<string, string>) }
+          );
+        };
+        const reader = new GithubReader("https://api.github.test", "", {
+          attemptLimit: 2, retryDelayMs: 0, timeoutMs: 1000,
+        });
+        const invoke = () => channel === "REST"
+          ? reader.get("repos/example/project")
+          : reader.graphql("{ viewer { login } }");
+        const verifyRateError = (error: unknown) => {
+          assert.ok(error instanceof GithubHttpError);
+          assert.equal(error.kind, fixture.kind);
+          assert.equal(error.exitCode, 75);
+          return true;
+        };
+        await assert.rejects(invoke, verifyRateError);
+        await assert.rejects(invoke, verifyRateError);
+        assert.equal(calls, 1, `${channel} ${JSON.stringify(fixture)} must defer without re-requesting`);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+for (const channel of ["REST", "GraphQL"] as const) {
+  for (const fixture of [
+    { kind: "primary", resetSeconds: 2, retryAfter: "30", expectMs: 30_000, jitter: 0.999 },
+    { kind: "primary", resetSeconds: 6, retryAfter: "1", expectMs: 6250, jitter: 0 },
+    { kind: "secondary", resetSeconds: 2, retryAfter: "30", expectMs: 30_000, jitter: 0.999 },
+    { kind: "secondary", resetSeconds: 6, retryAfter: "1", expectMs: 6000, jitter: 0 },
+  ]) {
+    test(`${channel} ${fixture.kind} retries at the later bound without exceeding the 30-second wait budget (${fixture.expectMs}ms)`, async (t) => {
+      const now = 1_700_000_000_000;
+      t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+      t.mock.method(Math, "random", () => fixture.jitter);
+      const originalFetch = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        if (calls > 1) return Response.json({ ok: true, data: { ok: true } });
+        return Response.json(
+          { message: fixture.kind === "primary" ? "API rate limit exceeded" : "secondary rate limit" },
+          {
+            status: 403,
+            headers: {
+              "x-ratelimit-remaining": "0",
+              "x-ratelimit-reset": String(now / 1000 + fixture.resetSeconds),
+              "retry-after": fixture.retryAfter,
+            },
+          }
+        );
+      };
+      try {
+        const reader = new GithubReader("https://api.github.test", "", {
+          attemptLimit: 2, retryDelayMs: 0, timeoutMs: 60_000,
+        });
+        const invoke = channel === "REST"
+          ? reader.get("repos/example/project")
+          : reader.graphql("{ viewer { login } }");
+        // Flush response parsing so the wait (not the fetch timeout) is armed.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(calls, 1);
+        t.mock.timers.tick(fixture.expectMs - 1);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(calls, 1, "must not retry early");
+        t.mock.timers.tick(1);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(calls, 2, "must not add jitter outside the allowed wait budget");
+        const result = await invoke;
+        assert.deepEqual(result, channel === "REST" ? { ok: true, data: { ok: true } } : { ok: true });
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+  }
+}

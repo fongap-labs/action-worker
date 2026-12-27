@@ -128,7 +128,9 @@ function rateLimitReset(headers: Headers): number | undefined {
   const raw = headers.get("x-ratelimit-reset");
   if (raw === null || !/^\d+$/.test(raw)) return undefined;
   const millis = Number(raw) * 1000;
-  return Number.isSafeInteger(millis) ? millis : undefined;
+  return Number.isSafeInteger(millis) && Number.isFinite(new Date(millis).getTime())
+    ? millis
+    : undefined;
 }
 
 export class GithubHttpError extends CliError {
@@ -197,6 +199,29 @@ export function parseRetryAfter(value: string | null, now = Date.now()): number 
   }
   const retryAt = Date.parse(value);
   return Number.isNaN(retryAt) ? undefined : Math.max(0, retryAt - now);
+}
+
+const maxGithubRetryDelayMs = 30_000;
+
+/** Both REST and GraphQL obey the later server-provided limit. Without a
+ * primary reset, fail closed rather than guessing when the quota refreshes. */
+function githubRateLimitDelayMs(error: GithubHttpError, now: number): number {
+  if (error.kind === "primary-rate-limit") {
+    return Math.max(
+      error.retryAfterMs ?? 0,
+      Math.max(0, (error.resetAtMs ?? Number.POSITIVE_INFINITY) - now) + 250
+    );
+  }
+  return Math.max(
+    error.retryAfterMs ?? 60_000,
+    error.resetAtMs === undefined ? 0 : error.resetAtMs - now
+  );
+}
+
+/** Spread wake-ups without extending the existing per-retry wait budget. */
+function githubRetryJitterMs(delayMs: number): number {
+  const available = Math.min(1000, delayMs, maxGithubRetryDelayMs - delayMs);
+  return available > 0 ? Math.floor(Math.random() * available) : 0;
 }
 
 /** Keep at least a quarter of the REST core budget for the critical merge path. */
@@ -330,13 +355,7 @@ export class GithubReader {
         if (error instanceof GithubHttpError) {
           if (error.kind === "primary-rate-limit" || error.kind === "secondary-rate-limit") {
             const now = Date.now();
-            retryDelay =
-              error.kind === "primary-rate-limit"
-                ? Math.max(0, (error.resetAtMs ?? Number.POSITIVE_INFINITY) - now) + 250
-                : Math.max(
-                    error.retryAfterMs ?? 60_000,
-                    error.resetAtMs === undefined ? 0 : error.resetAtMs - now
-                  );
+            retryDelay = githubRateLimitDelayMs(error, now);
             const until = now + retryDelay;
             const limit =
               error.kind === "primary-rate-limit" ? this.primaryLimit : this.secondaryLimit;
@@ -349,10 +368,9 @@ export class GithubReader {
             retryDelay = error.retryAfterMs ?? retryDelay;
           }
         }
-        if (attempt + 1 >= this.attemptLimit || retryDelay > 30_000) throw error;
+        if (attempt + 1 >= this.attemptLimit || retryDelay > maxGithubRetryDelayMs) throw error;
         this.audit.retry();
-        const jitter = retryDelay > 0 ? Math.floor(Math.random() * Math.min(1000, retryDelay)) : 0;
-        await sleep(retryDelay + jitter);
+        await sleep(retryDelay + githubRetryJitterMs(retryDelay));
       } finally {
         clearTimeout(timer);
       }
@@ -483,13 +501,7 @@ export class GithubReader {
         if (error instanceof GithubHttpError) {
           if (error.kind === "primary-rate-limit" || error.kind === "secondary-rate-limit") {
             const now = Date.now();
-            retryDelay =
-              error.kind === "primary-rate-limit"
-                ? Math.max(0, (error.resetAtMs ?? Number.POSITIVE_INFINITY) - now) + 250
-                : Math.max(
-                    error.retryAfterMs ?? 60_000,
-                    error.resetAtMs === undefined ? 0 : error.resetAtMs - now
-                  );
+            retryDelay = githubRateLimitDelayMs(error, now);
             const until = now + retryDelay;
             const limit =
               error.kind === "primary-rate-limit" ? this.primaryLimit : this.secondaryLimit;
@@ -502,11 +514,10 @@ export class GithubReader {
             retryDelay = error.retryAfterMs ?? retryDelay;
           }
         }
-        if (attempt + 1 >= this.attemptLimit || retryDelay > 30_000) throw error;
+        if (attempt + 1 >= this.attemptLimit || retryDelay > maxGithubRetryDelayMs) throw error;
         this.audit.retry();
         // Spread wake-ups so concurrent jobs do not hit the pool at the same instant.
-        const jitter = retryDelay > 0 ? Math.floor(Math.random() * Math.min(1000, retryDelay)) : 0;
-        await sleep(retryDelay + jitter);
+        await sleep(retryDelay + githubRetryJitterMs(retryDelay));
       } finally {
         clearTimeout(timer);
       }
