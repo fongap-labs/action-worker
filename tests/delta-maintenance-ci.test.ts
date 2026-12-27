@@ -36,6 +36,18 @@ test("Delta maintenance changes stay inside static documents and approved mainte
 		true,
 	);
 	assert.equal(
+		isAllowedDeltaMaintenanceChange("docs/assets/architecture.svg", "A"),
+		true,
+	);
+	assert.equal(
+		isAllowedDeltaMaintenanceChange("docs/architecture.svg", "A"),
+		false,
+	);
+	assert.equal(
+		isAllowedDeltaMaintenanceChange("docs/assets/architecture.js", "A"),
+		false,
+	);
+	assert.equal(
 		isAllowedDeltaMaintenanceChange(
 			"evidence/delivery/C1-RULE-INVENTORY.md",
 			"A",

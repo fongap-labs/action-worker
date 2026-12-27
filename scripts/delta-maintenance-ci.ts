@@ -119,7 +119,10 @@ export function isAllowedDeltaMaintenanceChange(
 	if (status !== "A" && status !== "M" && status !== "D") return false;
 	if (rootDocuments.has(path)) return true;
 	if (documentRoots.some((prefix) => path.startsWith(prefix))) {
-		return /\.md$|\.json$/.test(path);
+		return (
+			/\.md$|\.json$/.test(path) ||
+			(path.startsWith("docs/assets/") && /\.svg$/.test(path))
+		);
 	}
 	if (path === "delta-baseline.json") return status !== "D";
 	if (path === clearedSnapshotPath) return status === "D" || status === "M";
