@@ -284,13 +284,29 @@ pub fn has_stale_ci_evidence_failure(
         && context == "main CI Evidence"
         && run_id == 51941648645
         && description == "Central CI failed";
-    if !reviewed_cleanup_retry && parse_ci_failure_marker(&description).is_none() {
+    // The reviewed mirror-only gate was installed after this exact #546 failure.
+    // Its old central run cannot be repaired by rerunning the old workflow.
+    let reviewed_mirror_retry = control_repository == "fongap-labs/action-worker"
+        && target_repository == "fongap-labs/delta"
+        && target_sha == "afa84e4d9b5c011165b4536a1de2a54e4217c19d"
+        && context == "main CI Evidence"
+        && run_id == 52035574145
+        && description == "Central CI failed";
+    if !reviewed_cleanup_retry
+        && !reviewed_mirror_retry
+        && parse_ci_failure_marker(&description).is_none()
+    {
         return Ok(false);
     }
     let run_path = format!("repos/{control_repository}/actions/runs/{run_id}");
     let run = read(reader, &run_path)?;
     if reviewed_cleanup_retry
         && text(&run, "head_sha") != "1ef93cac1df3dd350acef7bac899645cf53e6bf3"
+    {
+        return Ok(false);
+    }
+    if reviewed_mirror_retry
+        && text(&run, "head_sha") != "c5fcef3e0ef849c038da584354da4fcbfdabe6ea"
     {
         return Ok(false);
     }
@@ -797,6 +813,68 @@ mod tests {
                 other_target, other_sha, current, context, &policy, &authority
             ).unwrap());
         }
+        run["status"] = json!("in_progress");
+        let active = FakeReader(std::collections::BTreeMap::from([(run_path, run)]));
+        assert!(!has_stale_ci_evidence_failure(
+            &signed(target, sha, url), &active, CONTROL, target, sha, current,
+            context, &policy, &authority
+        ).unwrap());
+    }
+
+    #[test]
+    fn reviewed_delta_mirror_only_retries_the_exact_old_signed_failure() {
+        let authority = authority();
+        let policy = branch_policy();
+        let target = "fongap-labs/delta";
+        let sha = "afa84e4d9b5c011165b4536a1de2a54e4217c19d";
+        let current = "5408b0904b08f58fd83903c05a98f9398236c37a";
+        let old = "c5fcef3e0ef849c038da584354da4fcbfdabe6ea";
+        let url = "https://github.com/fongap-labs/action-worker/actions/runs/52035574145";
+        let context = "main CI Evidence";
+        let signed = |target: &str, sha: &str, url: &str| {
+            let description = authority.sign(&CommitStatus {
+                repository: target.to_string(),
+                sha: sha.to_string(),
+                state: "failure".to_string(),
+                context: context.to_string(),
+                description: "Central CI failed".to_string(),
+                target_url: url.to_string(),
+            }, "1").unwrap();
+            json!({"statuses": [{"context": context, "state": "failure",
+                "description": description, "target_url": url,
+                "created_at": "2026-12-26T12:01:00Z", "updated_at": "2026-12-26T12:01:00Z"}]})
+        };
+        let run_path = format!("repos/{CONTROL}/actions/runs/52035574145");
+        let mut run = failed_control_run(old);
+        run["id"] = json!(52035574145_u64);
+        run["run_attempt"] = json!(1);
+        let reader = FakeReader(std::collections::BTreeMap::from([
+            (run_path.clone(), run.clone()),
+            control_comparison(old, current, "ahead"),
+        ]));
+        assert!(has_stale_ci_evidence_failure(
+            &signed(target, sha, url), &reader, CONTROL, target, sha, current,
+            context, &policy, &authority
+        ).unwrap());
+        for (other_target, other_sha, other_url) in [
+            (TARGET, sha, url),
+            (target, SHA, url),
+            (target, sha, "https://github.com/fongap-labs/action-worker/actions/runs/52035574146"),
+        ] {
+            assert!(!has_stale_ci_evidence_failure(
+                &signed(other_target, other_sha, other_url), &reader, CONTROL,
+                other_target, other_sha, current, context, &policy, &authority
+            ).unwrap());
+        }
+        let mut different_control = run.clone();
+        different_control["head_sha"] = json!("a".repeat(40));
+        let wrong_control = FakeReader(std::collections::BTreeMap::from([
+            (run_path.clone(), different_control),
+        ]));
+        assert!(!has_stale_ci_evidence_failure(
+            &signed(target, sha, url), &wrong_control, CONTROL, target, sha, current,
+            context, &policy, &authority
+        ).unwrap());
         run["status"] = json!("in_progress");
         let active = FakeReader(std::collections::BTreeMap::from([(run_path, run)]));
         assert!(!has_stale_ci_evidence_failure(
