@@ -2,115 +2,182 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { createEmptyLedger, validateDshPromotionReceipt, type DshCandidateRecord } from "../scripts/state-ledger.ts";
-import { matchingPromotionReceipt, promotionPolicyDigest, assertCurrentDshTag } from "../scripts/dsh-promotion-gate.ts";
-const sha = (char:string)=>char.repeat(40);
-const digest = (value:string)=>"sha256:"+createHash("sha256").update(value).digest("hex");
-const base=sha("a"),head=sha("b"),commit=sha("c");
-const lock=(version:string, source:string, artifact:string)=>JSON.stringify({schema_version:1,engine:{repository:"https://github.com/deepseek-ai/deepseek-harness",ref:"dsh-v"+version,version,commit:source},source:{mode:"fixed-commit",tarball_integrity:"sha256:"+artifact.repeat(64)}})+"\n";
-const baseLock=lock("0.3.0-rc.5",sha("d"),"d");
-const candidateLock=lock("0.4.0-rc.1",commit,"e");
-const policyDigest=promotionPolicyDigest();
-const receipt={base_sha:base,head_sha:head,head_tree:sha("f"),base_lock_digest:digest(baseLock),candidate_lock_digest:digest(candidateLock),policy_digest:policyDigest,run_ids:[1,2,3] as [number,number,number]};
-const record: DshCandidateRecord={candidate_key:"dsh-"+"a".repeat(64),target_repository:"fongap-labs/delta",target_branch:"main",upstream_repository:"deepseek-ai/deepseek-harness",tag:"dsh-v0.4.0-rc.1",version:"0.4.0-rc.1",commit_sha:commit,status:"VALIDATED",first_seen_at:"2026-12-27T00:00:00Z",updated_at:"2026-12-27T00:00:00Z",pr_number:12,reason:null,rejected_at:null,promotion_receipt:receipt};
+import {
+  assertCurrentDshTag,
+  matchingPromotionReceipt,
+  parseDshArtifactCorrection,
+  promotionPolicyDigest,
+  verifyDshArtifactCorrection,
+} from "../scripts/dsh-promotion-gate.ts";
+
+const sha = (char: string) => char.repeat(40);
+const digest = (value: string) => `sha256:${createHash("sha256").update(value).digest("hex")}`;
+const base = sha("a");
+const head = sha("b");
+const commit = sha("c");
+const lock = (version: string, source: string, artifact: string) =>
+  `${JSON.stringify({
+    schema_version: 1,
+    engine: {
+      repository: "https://github.com/deepseek-ai/deepseek-harness",
+      ref: `dsh-v${version}`,
+      version,
+      commit: source,
+    },
+    source: { mode: "fixed-commit", tarball_integrity: `sha256:${artifact.repeat(64)}` },
+  })}\n`;
+const baseLock = lock("0.3.0-rc.5", sha("d"), "d");
+const candidateLock = lock("0.4.0-rc.1", commit, "e");
+const policyDigest = promotionPolicyDigest();
+const receipt = {
+  base_sha: base,
+  head_sha: head,
+  head_tree: sha("f"),
+  base_lock_digest: digest(baseLock),
+  candidate_lock_digest: digest(candidateLock),
+  policy_digest: policyDigest,
+  run_ids: [1, 2, 3] as [number, number, number],
+};
+const record: DshCandidateRecord = {
+  candidate_key: "dsh-" + "a".repeat(64),
+  target_repository: "fongap-labs/delta",
+  target_branch: "main",
+  upstream_repository: "deepseek-ai/deepseek-harness",
+  tag: "dsh-v0.4.0-rc.1",
+  version: "0.4.0-rc.1",
+  commit_sha: commit,
+  status: "VALIDATED",
+  first_seen_at: "2026-12-27T00:00:00Z",
+  updated_at: "2026-12-27T00:00:00Z",
+  pr_number: 12,
+  reason: null,
+  rejected_at: null,
+  promotion_receipt: receipt,
+};
 const make = () => {
-  const doc=createEmptyLedger("dsh-upstream","2026-12-27T00:00:00Z");
-  doc.dsh_upstream.candidates[record.candidate_key]={...record};
-  doc.dsh_upstream.observed_tags["a".repeat(64)]={tag_key:"a".repeat(64),target_repository:record.target_repository,target_branch:record.target_branch,upstream_repository:record.upstream_repository,tag:record.tag,original_commit_sha:commit,current_commit_sha:commit,first_seen_at:record.first_seen_at,moved_at:null,moved_to_sha:null};
+  const doc = createEmptyLedger("dsh-upstream", "2026-12-27T00:00:00Z");
+  doc.dsh_upstream.candidates[record.candidate_key] = { ...record };
+  doc.dsh_upstream.observed_tags["a".repeat(64)] = {
+    tag_key: "a".repeat(64),
+    target_repository: record.target_repository,
+    target_branch: record.target_branch,
+    upstream_repository: record.upstream_repository,
+    tag: record.tag,
+    original_commit_sha: commit,
+    current_commit_sha: commit,
+    first_seen_at: record.first_seen_at,
+    moved_at: null,
+    moved_to_sha: null,
+  };
   return doc;
 };
-const context={base,head,pr:12,baseLock,candidateLock,policyDigest};
+const context = { base, head, pr: 12, baseLock, candidateLock, policyDigest };
+
+test("only current complete immutable receipt permits candidate promotion", () => {
+  assert.deepEqual(matchingPromotionReceipt(make(), context), receipt);
+  for (const wrong of [
+    { ...context, base: sha("1") },
+    { ...context, head: sha("1") },
+    { ...context, pr: 13 },
+    { ...context, candidateLock: candidateLock + " " },
+    { ...context, policyDigest: digest("other") },
+  ]) {
+    assert.throws(() => matchingPromotionReceipt(make(), wrong));
+  }
+  const noReceipt = make();
+  delete noReceipt.dsh_upstream.candidates[record.candidate_key]!.promotion_receipt;
+  assert.throws(() => matchingPromotionReceipt(noReceipt, context), /lacks current/);
+  const moved = make();
+  moved.dsh_upstream.observed_tags["a".repeat(64)]!.moved_at = record.updated_at;
+  assert.throws(() => matchingPromotionReceipt(moved, context), /moved/);
+  const failed = make();
+  failed.dsh_upstream.candidates[record.candidate_key]!.status = "REVIEW_REQUIRED";
+  assert.throws(() => matchingPromotionReceipt(failed, context), /lacks current/);
+});
+
+const officialFetch = (version: string, bytes: string): typeof fetch => {
+  const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+  const tarball = `https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${version}.tgz`;
+  const meta = { name: "@deepseek-ai/dsh", version, dist: { tarball, integrity } };
+  return (async (url: string | URL | Request) =>
+    String(url).endsWith(".tgz") ? new Response(bytes) : Response.json(meta)) as typeof fetch;
+};
+
 type LockFixture = {
-  engine: { repository:string; ref:string; version:string; commit:string };
-  source: { mode:string; tarball_integrity:string };
+  engine: { repository: string; ref: string; version: string; commit: string };
+  source: { mode: string; tarball_integrity: string };
+  excluded?: string[];
 };
-const correctionCase=(
-  mutateCandidate:(candidate:LockFixture)=>void=()=>{},
-  mutateBase:(base:LockFixture)=>void=()=>{},
-)=>{
-  const baseValue=JSON.parse(lock("0.4.0-rc.1",commit,"d")) as LockFixture;
-  mutateBase(baseValue);
-  const correctionBaseLock=JSON.stringify(baseValue)+"\n";
-  const candidate=JSON.parse(lock("0.4.0-rc.1",commit,"e")) as LockFixture;
-  mutateCandidate(candidate);
-  const correctionCandidateLock=JSON.stringify(candidate)+"\n";
-  const correctionReceipt={
-    ...receipt,
-    base_lock_digest:digest(correctionBaseLock),
-    candidate_lock_digest:digest(correctionCandidateLock),
-  };
-  const document=make();
-  const candidateRecord=document.dsh_upstream.candidates[record.candidate_key]!;
-  candidateRecord.tag=candidate.engine.ref;
-  candidateRecord.version=candidate.engine.version;
-  candidateRecord.commit_sha=candidate.engine.commit;
-  candidateRecord.promotion_receipt=correctionReceipt;
-  const observedTag=document.dsh_upstream.observed_tags["a".repeat(64)]!;
-  observedTag.tag=candidate.engine.ref;
-  observedTag.original_commit_sha=candidate.engine.commit;
-  observedTag.current_commit_sha=candidate.engine.commit;
-  return {
-    document,
-    context:{...context,baseLock:correctionBaseLock,candidateLock:correctionCandidateLock},
-    receipt:correctionReceipt,
-  };
+
+const correctionFixture = () => {
+  const bytes = "official rc1 tarball fixture";
+  const official = digest(bytes);
+  const value = JSON.parse(lock("0.4.0-rc.1", commit, "e")) as LockFixture;
+  value.source.tarball_integrity = official;
+  const prior = JSON.parse(lock("0.4.0-rc.1", commit, "d")) as LockFixture;
+  return { bytes, official, prior, value };
 };
-test("only current complete immutable receipt permits candidate promotion",()=>{
-  assert.deepEqual(matchingPromotionReceipt(make(),context),receipt);
-  for(const wrong of [{...context,base:sha("1")},{...context,head:sha("1")},{...context,pr:13},{...context,candidateLock:candidateLock+" "},{...context,policyDigest:digest("other")}]) assert.throws(()=>matchingPromotionReceipt(make(),wrong));
-  const noReceipt=make(); delete noReceipt.dsh_upstream.candidates[record.candidate_key]!.promotion_receipt;
-  assert.throws(()=>matchingPromotionReceipt(noReceipt,context),/lacks current/);
-  const moved=make(); moved.dsh_upstream.observed_tags["a".repeat(64)]!.moved_at=record.updated_at;
-  assert.throws(()=>matchingPromotionReceipt(moved,context),/moved/);
-  const failed=make(); failed.dsh_upstream.candidates[record.candidate_key]!.status="REVIEW_REQUIRED";
-  assert.throws(()=>matchingPromotionReceipt(failed,context),/lacks current/);
-});
-test("same-release artifact corrections require a matching complete promotion receipt",()=>{
-  const valid=correctionCase();
-  assert.deepEqual(matchingPromotionReceipt(valid.document,valid.context),valid.receipt);
-  delete valid.document.dsh_upstream.candidates[record.candidate_key]!.promotion_receipt;
-  assert.throws(
-    ()=>matchingPromotionReceipt(valid.document,valid.context),
-    /lacks current/,
+
+test("same-release artifact correction is verified against the official npm tarball", async () => {
+  const fixture = correctionFixture();
+  const baseRaw = JSON.stringify(fixture.prior) + "\n";
+  const candidateRaw = JSON.stringify(fixture.value) + "\n";
+  const correction = parseDshArtifactCorrection(baseRaw, candidateRaw);
+  assert.deepEqual(correction, { version: "0.4.0-rc.1", commit, digest: fixture.official });
+  await verifyDshArtifactCorrection(correction!, officialFetch("0.4.0-rc.1", fixture.bytes));
+  await assert.rejects(
+    verifyDshArtifactCorrection(correction!, officialFetch("0.4.0-rc.1", "tampered tarball")),
+    /does not match the official verified tarball digest/,
   );
-  const wrongReceipt=correctionCase();
-  wrongReceipt.document.dsh_upstream.candidates[record.candidate_key]!.promotion_receipt!.candidate_lock_digest=digest("wrong");
-  assert.throws(()=>matchingPromotionReceipt(wrongReceipt.document,wrongReceipt.context),/lacks current/);
-  const movedTag=correctionCase();
-  movedTag.document.dsh_upstream.observed_tags["a".repeat(64)]!.moved_at=record.updated_at;
-  assert.throws(()=>matchingPromotionReceipt(movedTag.document,movedTag.context),/moved/);
+  assert.throws(
+    () => matchingPromotionReceipt(make(), { ...context, baseLock: baseRaw, candidateLock: candidateRaw }),
+    /must pin a new version/,
+  );
 });
-test("same-release correction rejects changes to release identity or an unchanged digest",()=>{
-  const cases=[
-    (candidate:LockFixture)=>{candidate.engine.repository="https://example.test/fork";},
-    (candidate:LockFixture)=>{candidate.engine.ref="dsh-v0.4.0-rc.2";},
-    (candidate:LockFixture)=>{candidate.engine.version="0.4.0-rc.2";},
-    (candidate:LockFixture)=>{candidate.engine.commit=sha("9");},
-    (candidate:LockFixture)=>{candidate.source.mode="registry";},
-    (candidate:LockFixture)=>{candidate.source.tarball_integrity="sha256:"+"d".repeat(64);},
+
+test("same-release correction rejects release identity or non-digest changes", () => {
+  const fixture = correctionFixture();
+  const parse = (prior: unknown, value: unknown) =>
+    parseDshArtifactCorrection(JSON.stringify(prior) + "\n", JSON.stringify(value) + "\n");
+  assert.notEqual(parse(fixture.prior, fixture.value), null);
+  const candidateMutations: Array<(value: LockFixture) => void> = [
+    (value) => { value.engine.repository = "https://example.test/fork"; },
+    (value) => { value.engine.ref = "dsh-v0.4.0-rc.2"; },
+    (value) => { value.engine.version = "0.4.0-rc.2"; },
+    (value) => { value.engine.commit = sha("9"); },
+    (value) => { value.source.mode = "registry"; },
+    (value) => { value.source.tarball_integrity = fixture.prior.source.tarball_integrity; },
+    (value) => { value.source.tarball_integrity = "sha256:not-a-digest"; },
+    (value) => { value.excluded = [...(value.excluded ?? []), "packages/extra"]; },
   ];
-  for(const mutate of cases){
-    const invalid=correctionCase(mutate);
-    assert.throws(
-      ()=>matchingPromotionReceipt(invalid.document,invalid.context),
-      /DSH upgrade must pin a new version and verified artifact digest/,
-    );
+  for (const mutate of candidateMutations) {
+    const value = structuredClone(fixture.value);
+    mutate(value);
+    assert.equal(parse(fixture.prior, value), null);
   }
-  const baseIdentityCases=[
-    (baseLock:LockFixture)=>{baseLock.engine.repository="https://example.test/fork";},
-    (baseLock:LockFixture)=>{baseLock.source.mode="registry";},
+  const baseMutations: Array<(prior: LockFixture) => void> = [
+    (prior) => { prior.engine.repository = "https://example.test/fork"; },
+    (prior) => { prior.engine.ref = "dsh-v0.4.0-rc.2"; },
+    (prior) => { prior.source.mode = "registry"; },
   ];
-  for(const mutateBase of baseIdentityCases){
-    const invalid=correctionCase(undefined,mutateBase);
-    assert.throws(
-      ()=>matchingPromotionReceipt(invalid.document,invalid.context),
-      /DSH upgrade must pin a new version and verified artifact digest/,
-    );
+  for (const mutate of baseMutations) {
+    const prior = structuredClone(fixture.prior);
+    mutate(prior);
+    assert.equal(parse(prior, fixture.value), null);
   }
+  const mismatchedTag = structuredClone(fixture);
+  mismatchedTag.prior.engine.version = "1.2.3";
+  mismatchedTag.prior.engine.ref = "dsh-v1.2.4";
+  mismatchedTag.value.engine.version = "1.2.3";
+  mismatchedTag.value.engine.ref = "dsh-v1.2.4";
+  assert.equal(parse(mismatchedTag.prior, mismatchedTag.value), null);
 });
-test("promotion receipt requires three distinct successful run identities",()=>{
-  assert.deepEqual(validateDshPromotionReceipt(receipt),receipt);
-  assert.throws(()=>validateDshPromotionReceipt({...receipt,run_ids:[1,1,3]}));
+
+test("promotion receipt requires three distinct successful run identities", () => {
+  assert.deepEqual(validateDshPromotionReceipt(receipt), receipt);
+  assert.throws(() => validateDshPromotionReceipt({ ...receipt, run_ids: [1, 1, 3] }));
 });
-test("invalid upstream tag does not perform a network read",async()=>{
-  await assert.rejects(assertCurrentDshTag("../invalid",commit),/Invalid DSH/);
+
+test("invalid upstream tag does not perform a network read", async () => {
+  await assert.rejects(assertCurrentDshTag("../invalid", commit), /Invalid DSH/);
 });
