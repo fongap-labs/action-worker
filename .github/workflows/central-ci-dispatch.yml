@@ -954,9 +954,9 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          mode=pr
-          if [[ "$EVENT_ACTION" == run-central-ci-merge-group ]]; then mode=queue
-          elif [[ "$PR_NUMBER" == 0 ]]; then mode=branch; fi
+          mode='pr'
+          if [[ "$EVENT_ACTION" == run-central-ci-merge-group ]]; then mode='queue'
+          elif [[ "$PR_NUMBER" == 0 ]]; then mode='branch'; fi
           node scripts/dsh-promotion-gate.ts "$GITHUB_WORKSPACE/target" "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER" "$mode"
 
       - name: Check dependency lockfile integrity
