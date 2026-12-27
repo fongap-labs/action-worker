@@ -99,6 +99,10 @@ pub fn change_area_for_path(path: &str, prefixes: &[String], changelog: &str) ->
     if ["AGENTS.MD", "CODEOWNERS", "SECURITY.MD"].contains(&name.as_str()) {
         return "workflow";
     }
+    // Central generator output only: the existing fast screen validates the SVG payload.
+    if path == "docs/assets/engine-status.svg" {
+        return "static-assets";
+    }
     if [
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".tif", ".tiff",
         ".woff", ".woff2", ".ttf", ".otf",

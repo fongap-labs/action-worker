@@ -23,6 +23,19 @@ fn documentation_only_changes_use_the_fast_tier() {
     assert_eq!(plan["run_linux"], false);
     assert_eq!(plan["run_windows"], false);
     assert_eq!(plan["reason"], "documentation-or-static-assets-only");
+    let engine_status = resolve_central_ci_plan(
+        &context(
+            vec!["README.md", "docs/assets/engine-status.svg"],
+            vec!["documentation", "static-assets"],
+            "low",
+        ),
+        true,
+        false,
+    )
+    .expect("engine status fast plan");
+    assert_eq!(engine_status["tier"], "fast");
+    assert_eq!(engine_status["run_linux"], false);
+    assert_eq!(engine_status["run_windows"], false);
 }
 
 #[test]
@@ -68,6 +81,14 @@ fn path_classification_matches_the_central_rules() {
     assert_eq!(
         change_area_for_path("docs/ARCHITECTURE.md", &prefixes, "CHANGELOG.md"),
         "documentation"
+    );
+    assert_eq!(
+        change_area_for_path("docs/assets/engine-status.svg", &prefixes, "CHANGELOG.md"),
+        "static-assets"
+    );
+    assert_eq!(
+        change_area_for_path("docs/assets/unreviewed.svg", &prefixes, "CHANGELOG.md"),
+        "source"
     );
     assert_eq!(
         project_type_for_path("crates/core/src/lib.rs"),
