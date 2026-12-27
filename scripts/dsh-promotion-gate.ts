@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { isJsonRecord } from "./github-api.ts";
+import { resolveDshNpmArtifact } from "./dsh-npm-artifact.ts";
 import { createGithubContentsTransport, deriveStateLedgerKeyFromStatusKeyring,
   StateLedgerStore, STATE_LEDGER_BRANCH, type StateLedgerDocument, type DshPromotionReceipt } from "./state-ledger.ts";
 import { CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
@@ -30,13 +31,7 @@ export function matchingPromotionReceipt(document: StateLedgerDocument, context:
   }
   const newRelease =
     value.engine.version !== prior.engine.version && value.engine.commit !== prior.engine.commit;
-  const artifactCorrection =
-    value.engine.repository === prior.engine.repository &&
-    value.engine.ref === prior.engine.ref &&
-    value.engine.version === prior.engine.version &&
-    value.engine.commit === prior.engine.commit &&
-    value.source.mode === prior.source.mode;
-  if (!newRelease && !artifactCorrection) {
+  if (!newRelease) {
     throw new CliError("DSH upgrade must pin a new version and verified artifact digest.", 65);
   }
   const engine = value.engine;
@@ -63,6 +58,62 @@ export function matchingPromotionReceipt(document: StateLedgerDocument, context:
     throw new CliError("DSH immutable tag observation is missing or moved.", 65);
   }
   return candidate.promotion_receipt!;
+}
+
+export type DshArtifactCorrection = { version: string; commit: string; digest: string };
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (isJsonRecord(value)) {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function lockIdentityWithoutDigest(lock: Record<string, unknown>): string {
+  const source = isJsonRecord(lock.source) ? lock.source : {};
+  const { tarball_integrity: _digest, ...rest } = source;
+  return stableJson({ ...lock, source: rest });
+}
+
+export function parseDshArtifactCorrection(baseLock: string, candidateLock: string): DshArtifactCorrection | null {
+  let prior: unknown;
+  let value: unknown;
+  try {
+    prior = JSON.parse(baseLock);
+    value = JSON.parse(candidateLock);
+  } catch {
+    throw new CliError("DSH engine lock is invalid JSON.", 65);
+  }
+  if (!isJsonRecord(prior) || !isJsonRecord(value) || !isJsonRecord(prior.engine) || !isJsonRecord(value.engine) ||
+      !isJsonRecord(prior.source) || !isJsonRecord(value.source)) {
+    return null;
+  }
+  const priorDigest = prior.source.tarball_integrity;
+  const nextDigest = value.source.tarball_integrity;
+  const version = value.engine.version;
+  const commit = value.engine.commit;
+  if (value.engine.repository !== "https://github.com/deepseek-ai/deepseek-harness" ||
+      value.source.mode !== "fixed-commit" ||
+      typeof version !== "string" || typeof commit !== "string" || typeof value.engine.ref !== "string" ||
+      value.engine.ref !== `dsh-v${version}` || !sha.test(commit) ||
+      typeof priorDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(priorDigest) ||
+      typeof nextDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(nextDigest) ||
+      priorDigest === nextDigest ||
+      lockIdentityWithoutDigest(prior) !== lockIdentityWithoutDigest(value)) {
+    return null;
+  }
+  return { version, commit, digest: nextDigest };
+}
+
+export async function verifyDshArtifactCorrection(
+  correction: DshArtifactCorrection,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  const official = await resolveDshNpmArtifact(correction.version, fetchImpl);
+  if (official !== correction.digest) {
+    throw new CliError("DSH artifact correction does not match the official verified tarball digest.", 65);
+  }
 }
 
 export async function assertCurrentDshTag(tag: string, shaValue: string): Promise<void> {
@@ -92,13 +143,24 @@ async function main(): Promise<void> {
     transport: createGithubContentsTransport({ repository: namespace, branch: STATE_LEDGER_BRANCH, readToken: token, writeToken: token, apiUrl: process.env.GITHUB_API_URL }) });
   const state = await store.read("dsh-upstream");
   if (!state) throw new CliError("DSH promotion receipt ledger does not exist.", 65);
-  const receipt = matchingPromotionReceipt(state.document, { base, head, pr: Number(prRaw), baseLock, candidateLock, policyDigest: promotionPolicyDigest(), mode });
+  const correction = parseDshArtifactCorrection(baseLock, candidateLock);
+  let receipt: DshPromotionReceipt | null = null;
+  if (correction !== null) {
+    await verifyDshArtifactCorrection(correction);
+  } else {
+    receipt = matchingPromotionReceipt(state.document, { base, head, pr: Number(prRaw), baseLock, candidateLock, policyDigest: promotionPolicyDigest(), mode });
+  }
   const liveTree = await git(["rev-parse", `${head}^{tree}`]);
-  const receiptTree = receipt.head_tree;
-  if (!["pr", "queue", "branch"].includes(mode) || (mode === "pr" && head !== receipt.head_sha) || (head !== receipt.head_sha && receiptTree !== liveTree)) throw new CliError("DSH queue tree differs from the validated candidate.", 65);
+  if (!["pr", "queue", "branch"].includes(mode)) throw new CliError("DSH gate mode is invalid.", 65);
+  if (receipt !== null &&
+      ((mode === "pr" && head !== receipt.head_sha) || (head !== receipt.head_sha && receipt.head_tree !== liveTree))) {
+    throw new CliError("DSH queue tree differs from the validated candidate.", 65);
+  }
   const lock = JSON.parse(candidateLock);
   await assertCurrentDshTag(lock.engine.ref, lock.engine.commit);
-  console.log("DSH immutable L1-L3 promotion receipt, current lock, tag and tree verified.");
+  console.log(correction !== null
+    ? "DSH official npm artifact correction, current lock and tag verified."
+    : "DSH immutable L1-L3 promotion receipt, current lock, tag and tree verified.");
 }
 
 if (isMain(import.meta.url)) void main().catch(handleError);
