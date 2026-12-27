@@ -400,42 +400,127 @@ export async function collectStatus(opts: {
   });
 }
 export function engineChart(s: EngineStatus) {
-  validate(s);
-  const groups = [chartRows(s.dsh.languages)!, chartRows(s.dah.languages)!];
-  const height = 228 + Math.max(...groups.map((g) => g.rows.length)) * 23 + 14;
+  const { dsh, dah, lock } = validate(s);
+  const kernels = [dsh, dah];
+  const groups = kernels.map((k) => chartRows(k.languages)!);
+  const width = 860;
+  const height = 512 + Math.max(...groups.map((g) => g.rows.length)) * 29 + 22;
   const parts = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="660" height="${height}" viewBox="0 0 660 ${height}" role="img" aria-label="DSH and DAH language composition">`,
-    "<style>svg{font-family:system-ui,sans-serif;fill:#1f2328;font-variant-numeric:tabular-nums} .card{fill:#fff;stroke:#d0d7de} .muted{fill:#57606a}.dsh{fill:#4D6BFE}.dah{fill:#286F78}@media(prefers-color-scheme:dark){svg{fill:#f0f6fc}.card{fill:#161b22;stroke:#30363d}.muted{fill:#b1bac4}.dsh,.dah{fill:#f0f6fc}}</style>",
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="DSH and DAH engine status and language composition">`,
+    "<style>svg{font-family:system-ui,sans-serif;fill:#1f2328;font-variant-numeric:tabular-nums}.card{fill:#fff;stroke:#d0d7de}.muted{fill:#57606a}.rule{fill:#d0d7de}.dsh{fill:#4D6BFE}.dah{fill:#286F78}@media(prefers-color-scheme:dark){svg{fill:#f0f6fc}.card{fill:#0d1117;stroke:#30363d}.muted{fill:#b1bac4}.rule{fill:#30363d}.dsh{fill:#92a5ff}.dah{fill:#79bbc1}}</style>",
+    `<rect class="card" x="1" y="1" width="${width - 2}" height="${height - 2}" rx="14"/>`,
   ];
   for (const [i, group] of groups.entries()) {
-    const x = i * 330 + 8,
-      cx = x + 157,
-      cy = 130;
-    const name =
-      i === 0 ? "DSH · DeepSeek Harness" : "DAH · Delta Agent Harness";
+    const k = kernels[i]!;
+    const x = 18 + i * 421,
+      right = x + 403,
+      cx = x + 201.5,
+      cy = 421;
+    const name = i === 0 ? "DSH" : "DAH";
     const brand = i === 0 ? "#4D6BFE" : "#286F78";
+    const brandClass = i === 0 ? "dsh" : "dah";
+    const label = (
+      y: number,
+      value: string,
+      size = 16,
+      klass = "",
+      bold = false,
+      at = x,
+      align = "start",
+    ) =>
+      `<text x="${at}" y="${y}" font-size="${size}" text-anchor="${align}"${klass ? ` class="${klass}"` : ""}${bold ? ' font-weight="bold"' : ""}>${xml(value)}</text>`;
+    const rule = (y: number) =>
+      `<rect class="rule" x="${x}" y="${y}" width="403" height="1"/>`;
+    const field = (y: number, key: string, value: string) => [
+      label(y, key, 15, "muted"),
+      label(y, value, 15, "", false, right, "end"),
+    ];
     parts.push(
-      `<rect class="card" x="${x}" y="8" width="314" height="${height - 16}" rx="10"/>`,
-      `<rect x="${x + 16}" y="25" width="5" height="19" rx="2" fill="${brand}"/>`,
-      `<text x="${x + 29}" y="40" font-size="17" font-weight="bold" class="${i === 0 ? "dsh" : "dah"}">${name}</text>`,
+      `<rect x="${x}" y="18" width="403" height="5" rx="2.5" fill="${brand}"/>`,
+      label(53, name, 25, brandClass, true),
+      label(
+        78,
+        i === 0 ? "DeepSeek Harness" : "Delta Agent Harness",
+        17,
+        "muted",
+      ),
+      label(101, i === 0 ? "上游镜像" : "自研内核", 15, "muted"),
+      rule(115),
+      label(138, i === 0 ? "镜像版本" : "研发版本", 15, "muted"),
+      label(172, k.version ?? "未发布", 29, "", true),
+      ...field(
+        199,
+        i === 0 ? "锁定版本" : "产品接入",
+        i === 0 ? lock.version : "未接入",
+      ),
+      ...field(
+        224,
+        i === 0
+          ? "同步日期（UTC）"
+          : dah.published
+            ? "发布日期（UTC）"
+            : "基线日期（UTC）",
+        k.date.slice(0, 10),
+      ),
+      ...field(249, "Commit", k.source.slice(0, 12)),
+      rule(264),
+      label(289, "版本变更", 19, "", true),
     );
+    if (i === 1 && !dah.published) {
+      parts.push(
+        label(313, "首次建立研发基线"),
+        label(335, "暂无正式版本变更", 15, "muted"),
+      );
+    } else {
+      const summary = !k.previous
+        ? "暂无数据（首次展示）"
+        : k.commits === null
+          ? "查看 Git 差异"
+          : `${k.commits} 个提交`;
+      parts.push(
+        label(313, summary),
+        label(
+          335,
+          (i === 0 && dsh.hasReleaseNotes) || (i === 1 && dah.published)
+            ? "版本说明见下方链接"
+            : k.previous
+              ? "源码差异见下方链接"
+              : "上游版本见下方链接",
+          15,
+          "muted",
+        ),
+      );
+    }
+    parts.push(rule(350));
+    const circumference = 2 * Math.PI * 57;
     let start = 0;
     for (const row of group.rows) {
       const share = row.bytes / group.total;
       parts.push(
-        `<circle cx="${cx}" cy="${cy}" r="63" fill="none" stroke="${row.color}" stroke-width="23" pathLength="1" stroke-dasharray="${share} 1" transform="rotate(${(360 * start) / group.total - 90} ${cx} ${cy})"/>`,
+        `<circle cx="${cx}" cy="${cy}" r="57" fill="none" stroke="${row.color}" stroke-width="20" stroke-dasharray="${share * circumference} ${circumference}" transform="rotate(${(360 * start) / group.total - 90} ${cx} ${cy})"/>`,
       );
       start += row.bytes;
     }
-    const first = group.rows[0]!;
     parts.push(
-      `<text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="13">${xml(first.name)}</text>`,
-      `<text x="${cx}" y="${cy + 20}" text-anchor="middle" font-size="24" font-weight="bold">${((100 * first.bytes) / group.total).toFixed(1)}%</text>`,
+      label(cy - 1, name, 23, brandClass, true, cx, "middle"),
+      label(cy + 19, k.ref, 13, "", false, cx, "middle"),
     );
     for (const [index, row] of group.rows.entries()) {
-      const y = 222 + index * 23;
+      const y = 506 + index * 29;
       parts.push(
-        `<circle cx="${x + 22}" cy="${y}" r="5" fill="${row.color}"/><text x="${x + 35}" y="${y + 4}" font-size="13">${xml(row.name)}</text><text x="${x + 294}" y="${y + 4}" font-size="13" text-anchor="end">${((100 * row.bytes) / group.total).toFixed(1)}%</text>`,
+        `<circle cx="${x + 6}" cy="${y - 5}" r="5.5" fill="${row.color}"/>`,
+        label(y, row.name, 16, "", false, x + 20),
+        label(
+          y,
+          (100 * row.bytes) / group.total < 0.1
+            ? "<0.1%"
+            : `${((100 * row.bytes) / group.total).toFixed(1)}%`,
+          16,
+          "",
+          false,
+          right,
+          "end",
+        ),
       );
     }
   }
@@ -466,17 +551,13 @@ export function renderRegion(s: EngineStatus, eol = "\n") {
     `<!-- AW_ENGINE_STATUS_V1 ${Buffer.from(JSON.stringify(s)).toString("base64")} -->`,
     "",
     '<div align="center">',
-    `<img src="${engineAsset}" width="660" alt="DSH 与 DAH 内核语言构成圆环图">`,
+    `<img src="${engineAsset}" width="860" alt="${xml(`DSH 镜像 ${dsh.version}，锁定 ${lock.version}，同步日期 ${dsh.date.slice(0, 10)}；DAH ${dah.version ?? "未发布"}，未接入，${dah.published ? "发布" : "基线"}日期 ${dah.date.slice(0, 10)}。两内核语言构成。`)}">`,
     "</div>",
     "",
-    "| 状态 | DSH | DAH |",
-    "| :--- | :--- | :--- |",
-    `| 版本 | [${dsh.version}](https://github.com/${upstream}/${dsh.hasReleaseNotes ? "releases/tag" : "tree"}/dsh-v${dsh.version})（镜像） | ${dah.published ? `[${dah.version}](https://github.com/${delta}/releases/tag/${dah.releaseTag})` : "未发布"} |`,
-    `| 锁定 / 接入 | [${lock.version}](https://github.com/${upstream}/commit/${lock.sha})（主线锁定） | 未接入 |`,
-    `| 日期（UTC） | ${dsh.date.slice(0, 10)}（镜像快照提交） | ${dah.date.slice(0, 10)}（${dah.published ? "正式发布" : "研发基线"}） |`,
-    `| Commit | [${dsh.source.slice(0, 12)}](https://github.com/${upstream}/commit/${dsh.source})（上游） | [${dah.sha.slice(0, 12)}](https://github.com/${delta}/commit/${dah.sha}) |`,
-    `| 变更 | ${diffCell(dsh, upstream)} | ${dah.published ? diffCell(dah, delta) : "首次建立研发基线；暂无正式版本变更"} |`,
-    `| 源码入口 | [engine/dsh](https://github.com/${delta}/tree/engine/dsh) | [engine/dah](https://github.com/${delta}/tree/engine/dah) |`,
+    "| DSH | DAH |",
+    "| :---: | :---: |",
+    `| [查看上游镜像](https://github.com/${delta}/tree/engine/dsh) · [${dsh.hasReleaseNotes ? "版本说明" : "上游版本"}](https://github.com/${upstream}/${dsh.hasReleaseNotes ? "releases/tag" : "tree"}/dsh-v${dsh.version}) | [查看自研内核](https://github.com/${delta}/tree/engine/dah)${dah.published ? ` · [版本说明](https://github.com/${delta}/releases/tag/${dah.releaseTag})` : ""} |`,
+    `| [上游 Commit](https://github.com/${upstream}/commit/${dsh.source})${dsh.previous ? ` · ${diffCell(dsh, upstream)}` : ""} | [${dah.published ? "发布 Commit" : "基线 Commit"}](https://github.com/${delta}/commit/${dah.sha})${dah.published && dah.previous ? ` · ${diffCell(dah, delta)}` : ""} |`,
     "",
     "锁定版本以 [engine/lock.json](engine/lock.json) 为准，不代表实际发行。DAH 未发布期间展示固定研发基线。语言占比按中央统计规则计算，低于 0.1% 合并为 Other。",
     "",

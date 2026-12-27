@@ -110,7 +110,17 @@ test("bootstrap uses only the exact old region; both versions and colors are dis
   assert.match(svg, /#286F78/);
   assert.match(svg, /#3178c6/);
   assert.match(svg, /#dea584/);
-  assert.equal((svg.match(/class="card"/g) ?? []).length, 2);
+  assert.equal((svg.match(/class="card"/g) ?? []).length, 1);
+  assert.match(svg, /上游镜像/);
+  assert.match(svg, /自研内核/);
+  assert.match(svg, /0\.3\.0-rc\.5/);
+  assert.match(svg, /0\.4\.0-rc\.1/);
+  assert.match(svg, /未发布/);
+  assert.match(svg, /未接入/);
+  assert.match(svg, /engine\/dsh/);
+  assert.match(svg, /engine\/dah/);
+  assert.match(readme, /查看上游镜像/);
+  assert.match(readme, /查看自研内核/);
   assert.equal(calls(), 2);
   const next = await collectStatus({ ...opts, previous: s });
   assert.equal(calls(), 2);
@@ -343,7 +353,8 @@ test("simultaneous valid DSH and DAH update yields one deterministic main-only p
     snapshot,
   );
   assert.ok(plan["README.md"]);
-  assert.deepEqual(Object.keys(plan), ["README.md"]); // same language arrays, SVG doesn't change
+  assert.deepEqual(Object.keys(plan).sort(), ["README.md", engineAsset].sort()); // version and date now share the visual card
+  assert.match(plan[engineAsset]!, /0\.1\.0/);
   const repeat = await collectStatus({
     ...opts,
     previous: snapshot,
@@ -352,7 +363,7 @@ test("simultaneous valid DSH and DAH update yields one deterministic main-only p
     api,
   });
   assert.deepEqual(
-    enginePlan(plan["README.md"]!, null, first[engineAsset]!, repeat),
+    enginePlan(plan["README.md"]!, null, plan[engineAsset]!, repeat),
     {},
   );
 });
