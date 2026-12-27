@@ -69,8 +69,8 @@ test("L0 returns all stable, Beta and RC candidates without selecting one", () =
   ]);
   assert.deepEqual(result.map(({ channel_allows_automatic_upgrade }) => channel_allows_automatic_upgrade), [
     true,
-    false,
-    false,
+    true,
+    true,
     false,
   ]);
   assert.equal(new Set(result.map(({ candidate_key }) => candidate_key)).size, result.length);

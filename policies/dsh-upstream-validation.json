@@ -11,7 +11,9 @@
     "rc"
   ],
   "automatic_upgrade_channels": [
-    "stable"
+    "stable",
+    "rc",
+    "beta"
   ],
   "required_checks_by_tier": {
     "L1": [

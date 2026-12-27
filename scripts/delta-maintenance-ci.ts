@@ -58,6 +58,27 @@ export function matchesMirrorRepair(
     [...mirrorRepairBlobs].every(([path,sha]) => entries.includes(`100644 blob ${sha}\t${path}`));
 }
 
+
+// Exact independent validation repair for the zero-product maintenance tree.
+const verifierRepairBase = "2a2eacde058b31fb64c2c2402890912b53c490ac";
+const verifierRepairBlobs = new Map([
+  [".github/workflows/dsh-upstream-validation.yml", "3f6bab47c50d796b976a1645ed0255ad585cdefc"],
+  ["engine/validation/dsh-candidate-report.mjs", "66d557e06767e3540feacb6c8cd2b707b40eb50f"],
+  ["engine/validation/dsh-candidate-report.spec.mjs", "ced4ae219d0b73e26f0344c45cbfbf8903a3cbdf"],
+]);
+export function matchesVerifierRepair(
+  base: string,
+  changes: readonly {status: string; path: string}[],
+  entries: readonly string[],
+): boolean {
+  return base === verifierRepairBase && changes.length === verifierRepairBlobs.size &&
+    new Set(changes.map(item => item.path)).size === verifierRepairBlobs.size &&
+    changes.every(({status,path}) => verifierRepairBlobs.has(path) &&
+      status === (path.startsWith(".github/") ? "M" : "A")) &&
+    entries.length === verifierRepairBlobs.size &&
+    [...verifierRepairBlobs].every(([path,sha]) => entries.includes(`100644 blob ${sha}\t${path}`));
+}
+
 const documentRoots = ["docs/", "evidence/"];
 const rootDocuments = new Set([
 	"AGENTS.md",
@@ -261,7 +282,22 @@ export async function verifyDeltaMaintenanceCi(
 		}
 		console.log("Delta exact mirror maintenance verified: seven mirror fixture tests passed; product and release tests did not run.");
 		return true;
+	} else if (changes.length === verifierRepairBlobs.size && changes.every(({path}) => verifierRepairBlobs.has(path))) {
+		const entries = await Promise.all([...verifierRepairBlobs.keys()].map(path => git(targetRoot, ["ls-tree", context.head, "--", path])));
+		if (!matchesVerifierRepair(context.base, changes, entries)) throw new CliError("Unapproved DSH verifier repair identity.", 65);
+		const result = await runText(process.execPath, ["--test", "--test-reporter=tap", "engine/validation/dsh-candidate-report.spec.mjs"], {
+			cwd: targetRoot,
+			env: {PATH: process.env.PATH, Path: process.env.Path, SystemRoot: process.env.SystemRoot,
+				SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP,
+				TMPDIR: process.env.TMPDIR, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
+				COMSPEC: process.env.COMSPEC, GIT_TERMINAL_PROMPT: "0"},
+			timeoutMs: 120000, maxBuffer: 1024 * 1024,
+		});
+		if (!/^# pass 3$/m.test(result) || !/^# fail 0$/m.test(result)) throw new CliError("DSH verifier fixture test summary incomplete.", 65);
+		console.log("Delta exact DSH verifier maintenance verified: three tests passed; runtime and product acceptance did not run.");
+		return true;
 	} else if (lockOnly) {
+		if (context.prNumber !== "0") throw new CliError("DSH lock changes require product acceptance; zero-product maintenance cannot approve upgrades.", 65);
 		const entry = (sha: string) =>
 			git(targetRoot, ["ls-tree", sha, "--", engineLock]);
 		if (

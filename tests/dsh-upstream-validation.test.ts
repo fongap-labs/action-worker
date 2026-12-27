@@ -107,7 +107,7 @@ test("central policy is valid and required checks grow by tier", () => {
   const parsed = parseDshValidationPolicy(source);
   assert.deepEqual(parsed.required_checks_by_tier.L1, policy.required_checks_by_tier.L1);
   assert.deepEqual(policy.candidate_channels, ["stable", "beta", "rc"]);
-  assert.deepEqual(policy.automatic_upgrade_channels, ["stable"]);
+  assert.deepEqual(policy.automatic_upgrade_channels, ["stable", "rc", "beta"]);
   assert.ok(policy.required_checks_by_tier.L2.includes("runtime.start.windows"));
   assert.ok(policy.required_checks_by_tier.L3.includes("performance.regression.linux"));
   assert.throws(

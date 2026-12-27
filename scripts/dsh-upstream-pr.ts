@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   decodeGithubContent,
   getJsonNumber,
@@ -80,9 +81,11 @@ export function prepareDshCandidateEngineLock(
   upstreamRepository: string,
   tagPrefix: string,
   selectedAt: string,
+  tarballDigest: string,
 ): string {
   const lock = parseEngineLock(raw, upstreamRepository);
   if (
+    !/^sha256:[0-9a-f]{64}$/.test(tarballDigest) || tarballDigest === lock.source.tarball_integrity ||
     !shaPattern.test(candidate.commit_sha) ||
     candidate.tag !== `${tagPrefix}${candidate.version}` ||
     !/^\d{4}-\d{2}-\d{2}$/u.test(selectedAt) ||
@@ -93,6 +96,7 @@ export function prepareDshCandidateEngineLock(
   return `${JSON.stringify(
     {
       ...lock,
+      source: { ...lock.source, tarball_integrity: tarballDigest },
       engine: {
         ...lock.engine,
         ref: candidate.tag,
@@ -105,6 +109,37 @@ export function prepareDshCandidateEngineLock(
     null,
     2,
   )}\n`;
+}
+
+/** Resolve and hash the exact official npm distribution, never reuse the baseline hash. */
+export async function resolveDshNpmArtifact(version: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new CliError("Invalid DSH npm version.", 65);
+  const origin = "https://registry.npmjs.org";
+  const tarball = `${origin}/@deepseek-ai/dsh/-/dsh-${version}.tgz`;
+  const get = (url: string) => fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(60_000) });
+  const metadataResponse = await get(`${origin}/@deepseek-ai%2Fdsh/${version}`);
+  if (!metadataResponse.ok) throw new CliError("Official DSH npm metadata unavailable.", 65);
+  const metadata: unknown = await metadataResponse.json();
+  if (!isJsonRecord(metadata) || metadata.name !== "@deepseek-ai/dsh" || metadata.version !== version ||
+      !isJsonRecord(metadata.dist) || metadata.dist.tarball !== tarball ||
+      typeof metadata.dist.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(metadata.dist.integrity)) {
+    throw new CliError("Official DSH npm metadata identity invalid.", 65);
+  }
+  const response = await get(tarball);
+  if (!response.ok || !response.body) throw new CliError("Official DSH npm artifact unavailable.", 65);
+  const h256 = createHash("sha256");
+  const h512 = createHash("sha512");
+  let size = 0;
+  const reader = response.body.getReader();
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > 32 * 1024 * 1024) { await reader.cancel(); throw new CliError("DSH artifact exceeds verified size boundary.", 65); }
+    h256.update(value); h512.update(value);
+  }
+  if (!size || `sha512-${h512.digest("base64")}` !== metadata.dist.integrity) throw new CliError("DSH artifact integrity mismatch.", 65);
+  return `sha256:${h256.digest("hex")}`;
 }
 
 export function selectDshCandidateForPr(
@@ -256,7 +291,8 @@ async function commitCandidateBranch(
       existingLock.engine.version !== candidate.version ||
       existingLock.engine.commit !== candidate.commit_sha ||
       existingLock.engine.ref !== candidate.tag ||
-      expectedLock.engine.commit !== existingLock.engine.commit
+      expectedLock.engine.commit !== existingLock.engine.commit ||
+      expectedLock.source.tarball_integrity !== existingLock.source.tarball_integrity
     ) {
       throw new CliError("Existing DSH candidate branch has a different lock; automatic update is blocked.", 65);
     }
@@ -330,7 +366,7 @@ function pullRequestBody(candidate: CandidatePullIdentity, baseline: EngineLock)
     `- 上游 commit：${candidate.commit_sha}`,
     `- 当前稳定基线：${baseline.engine.version} (${baseline.engine.commit})`,
     "- 只修改权威运行时锁 engine/lock.json；未通过可信验证及中央门禁前不得合并。",
-    "- 本候选不会自动合并或提升为正式稳定版本。",
+    "- 只有完整 L1-L3 受信验收通过后才自动进入普通安全、CI 与合并队列；未通过仍保留人工审核。",
   ].join("\n");
 }
 
@@ -352,9 +388,9 @@ export function buildDshCandidatePullRequest(
 
 /** Post-merge validation is still required until the durable candidate is VALIDATED. */
 export function mergedCandidateRequiresValidation(
-  candidate: Pick<DshCandidateRecord, "status">,
+  candidate: Pick<DshCandidateRecord, "status" | "promotion_receipt">,
 ): boolean {
-  return candidate.status !== "VALIDATED";
+  return candidate.status !== "VALIDATED" || !candidate.promotion_receipt;
 }
 
 async function recordPullRequest(
@@ -536,6 +572,7 @@ async function main(): Promise<void> {
     policy.upstream_repository,
     policy.release_tag_prefix,
     new Date().toISOString().slice(0, 10),
+    await resolveDshNpmArtifact(candidate.version),
   );
   const branch = dshCandidateBranchName(candidate.version, candidate.commit_sha);
   const pulls = await reader.get(
@@ -572,7 +609,7 @@ async function main(): Promise<void> {
       await targetLockAt(reader, policy.target_repository, headSha),
       policy.upstream_repository,
     );
-    if (lock.engine.version !== candidate.version || lock.engine.commit !== candidate.commit_sha) {
+    if (lock.engine.version !== candidate.version || lock.engine.commit !== candidate.commit_sha || lock.source.tarball_integrity !== parseEngineLock(candidateLock, policy.upstream_repository).source.tarball_integrity) {
       throw new CliError("Existing DSH candidate PR no longer pins the discovered candidate.", 65);
     }
     await assertPullChangesOnlyEngineLock(reader, policy.target_repository, prNumber);

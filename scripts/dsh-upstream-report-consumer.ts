@@ -27,13 +27,14 @@ import {
   dshCandidateHasPendingValidation,
   recordDshValidationDecision,
 } from "./dsh-upstream-state.ts";
-import type { DshCandidateRecord } from "./state-ledger.ts";
+import { assertCurrentDshTag, promotionPolicyDigest } from "./dsh-promotion-gate.ts";
+import type { DshCandidateRecord, DshPromotionReceipt } from "./state-ledger.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/u;
 const workflowPath = ".github/workflows/dsh-upstream-validation.yml";
 
-type EngineLock = { engine: { repository: string; version: string; commit: string; ref?: string } };
+type EngineLock = { engine: { repository: string; version: string; commit: string; ref?: string }; source: {tarball_integrity?: string} };
 
 function sha256(value: string): string {
   return `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`;
@@ -327,6 +328,7 @@ async function recordDecision(
   tier: DshValidationTier,
   decision: DshValidationDecision,
   reasons: readonly string[],
+  promotionReceipt?: DshPromotionReceipt,
 ): Promise<void> {
   const store = createDshStateStore();
   if (!store) throw new CliError("DSH report consumption requires durable candidate state.", 77);
@@ -334,6 +336,12 @@ async function recordDecision(
     "dsh-upstream",
     (current, now) => {
       if (!current) throw new CliError("DSH durable candidate state disappeared.", 65);
+      if (promotionReceipt && !Object.values(current.dsh_upstream.observed_tags).some(item =>
+        item.target_repository === candidate.target_repository && item.target_branch === candidate.target_branch &&
+        item.upstream_repository === candidate.upstream_repository && item.tag === candidate.tag &&
+        item.moved_at === null && item.original_commit_sha === candidate.commit_sha && item.current_commit_sha === candidate.commit_sha)) {
+        throw new CliError("DSH durable tag identity changed before promotion.", 65);
+      }
       return recordDshValidationDecision(
         current,
         candidate.candidate_key,
@@ -341,6 +349,7 @@ async function recordDecision(
         decision,
         reasons,
         now.toISOString(),
+        promotionReceipt,
       );
     },
     `Record central DSH ${tier} validation decision`,
@@ -383,6 +392,7 @@ async function main(): Promise<void> {
   );
   const workflowRuns = getJsonArray(runs, "workflow_runs");
   const workflowRef = `${repository}/${workflowPath}@refs/heads/${branch}`;
+  const passedRuns: number[] = [];
   for (const stage of stages) {
     const matchingRuns = workflowRuns
       .filter((run) => trustedRunMatches(run, stage.expectedName, repository, branch))
@@ -407,7 +417,10 @@ async function main(): Promise<void> {
     const runId = getJsonNumber(latest, "id");
     const runAttempt = getJsonNumber(latest, "run_attempt");
     const verifierSha = getJsonString(latest, "head_sha");
-    if (!shaPattern.test(verifierSha)) throw new CliError("Trusted DSH verifier SHA is invalid.", 65);
+    if (!shaPattern.test(verifierSha) || verifierSha !== baseSha) {
+      await recordDecision(candidate, candidate.pr_number, stage.tier, "REVIEW_REQUIRED", ["VERIFIER_BASE_MISMATCH"]);
+      return;
+    }
     const report = await readRunReport(reader, repository, runId, stage.expectedArtifact);
     if (report === null) {
       await recordDecision(candidate, candidate.pr_number, stage.tier, "REVIEW_REQUIRED", [
@@ -417,19 +430,20 @@ async function main(): Promise<void> {
       return;
     }
 
-    const [baselineLock, candidateLock, reviewedSurface, capabilityDecisions, verifier, surfaceAudit, decisionAudit, nodeVersion] =
+    const [baselineLock, candidateLock, reviewedSurface, capabilityDecisions, verifier, surfaceAudit, decisionAudit] =
       await Promise.all([
         readTargetFile(reader, repository, "engine/lock.json", baseSha),
         readTargetFile(reader, repository, "engine/lock.json", headSha),
-        readTargetFile(reader, repository, "scripts/acceptance/upstream-surface.json", verifierSha),
-        readTargetFile(reader, repository, "scripts/acceptance/upstream-decisions.json", verifierSha),
-        readTargetFile(reader, repository, "scripts/acceptance/dsh-upstream-candidate-report.mjs", verifierSha),
-        readTargetFile(reader, repository, "scripts/acceptance/upstream-surface.mjs", verifierSha),
-        readTargetFile(reader, repository, "scripts/acceptance/upstream-decisions.mjs", verifierSha),
-        readTargetFile(reader, repository, ".node-version", verifierSha),
+        readTargetFile(reader, repository, ".github/execution-manifest.json", verifierSha),
+        readTargetFile(reader, repository, "engine/upstream-decisions.json", verifierSha),
+        readTargetFile(reader, repository, "engine/validation/dsh-candidate-report.mjs", verifierSha),
+        readTargetFile(reader, repository, "engine/validation/dsh-candidate-report.spec.mjs", verifierSha),
+        readTargetFile(reader, repository, ".github/workflows/dsh-upstream-validation.yml", verifierSha),
       ]);
     const baseline = parseEngineLock(baselineLock, candidate.upstream_repository);
     const candidateLockValue = parseCandidateLock(candidateLock, candidate);
+    const nodeVersion = /node-version:\s*['"]?(\d+\.\d+\.\d+)/.exec(decisionAudit)?.[1];
+    if (!nodeVersion) throw new CliError("Trusted candidate Node version unavailable.", 65);
     const digests = expectedDigests({
       baselineLock,
       candidateLock,
@@ -438,7 +452,7 @@ async function main(): Promise<void> {
       verifier,
       upstreamSurfaceAudit: surfaceAudit,
       capabilityDecisionAudit: decisionAudit,
-      nodeVersion: nodeVersion.trim(),
+      nodeVersion,
     });
     const evaluation = evaluateDshValidationReport(
       report,
@@ -464,6 +478,16 @@ async function main(): Promise<void> {
     if (candidateLockValue.engine.commit !== candidate.commit_sha) {
       throw new CliError("Candidate lock changed while its report was being consumed.", 65);
     }
+    const reportIdentity = isJsonRecord(report) && report.tier === stage.tier && isJsonRecord(report.candidate) && isJsonRecord(report.upstream) &&
+      report.candidate.version === candidate.version && report.candidate.tag === candidate.tag &&
+      report.upstream.version === candidate.version && report.upstream.tag === candidate.tag &&
+      typeof candidateLockValue.source.tarball_integrity === "string" &&
+      /^sha256:[0-9a-f]{64}$/.test(candidateLockValue.source.tarball_integrity) &&
+      report.candidate.digest === candidateLockValue.source.tarball_integrity;
+    if (evaluation.decision === "PASS" && (!reportIdentity || getJsonString(latest, "conclusion") !== "success")) {
+      await recordDecision(candidate, candidate.pr_number, stage.tier, "REVIEW_REQUIRED", ["RUN_OR_ARTIFACT_IDENTITY_INVALID"]);
+      return;
+    }
     if (evaluation.decision !== "PASS") {
       const nextStatus = "REVIEW_REQUIRED";
       const nextReason = `${evaluation.decision}: ${evaluation.reasons.join("; ")}`.slice(0, 512);
@@ -477,13 +501,47 @@ async function main(): Promise<void> {
       );
       return;
     }
+    passedRuns.push(runId);
     if (stage.tier === stages[stages.length - 1]?.tier) {
-      if (candidate.status === "VALIDATED" && candidate.reason === null) {
-        console.log(`DSH ${stage.tier} central decision for PR #${candidate.pr_number} remains PASS; no state write needed.`);
+      if (passedRuns.length !== 3) throw new CliError("Complete L1-L3 validation required.", 65);
+      await assertCurrentDshTag(candidate.tag, candidate.commit_sha);
+      const live = await reader.get(`repos/${repository}/pulls/${candidate.pr_number}`);
+      if (!candidatePullIsConsumable(live, candidate.pr_number, repository, branch) ||
+          getJsonString(live.head, "sha") !== headSha || getJsonString(live.base, "sha") !== baseSha ||
+          live.state !== "open") {
+        console.log("DSH candidate is no longer an open immutable promotion snapshot; no readiness change.");
         return;
       }
-      await recordDecision(candidate, candidate.pr_number, stage.tier, "PASS", []);
-      console.log(`DSH ${stage.tier} central decision for PR #${candidate.pr_number}: PASS`);
+      const liveMain = await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`);
+      if (getJsonString(liveMain, "sha") !== baseSha) throw new CliError("DSH current target base moved; revalidation required.", 65);
+      const commit = await reader.get(`repos/${repository}/commits/${headSha}`);
+      const tree = isJsonRecord(commit) && isJsonRecord(commit.commit) ? getJsonString(commit.commit.tree, "sha") : "";
+      if (!shaPattern.test(tree) || getJsonString(commit, "sha") !== headSha) throw new CliError("DSH promotion tree unavailable.", 65);
+      const receipt: DshPromotionReceipt = {
+        base_sha: baseSha, head_sha: headSha, head_tree: tree,
+        base_lock_digest: sha256(baselineLock), candidate_lock_digest: sha256(candidateLock),
+        policy_digest: promotionPolicyDigest(), run_ids: passedRuns as [number, number, number],
+      };
+      await recordDecision(candidate, candidate.pr_number, stage.tier, "PASS", [], receipt);
+      const channel = candidate.version.includes("-") ? /-rc(?:[.-]|$)/.test(candidate.version) ? "rc" :
+        /-beta(?:[.-]|$)/.test(candidate.version) ? "beta" : "other_prerelease" : "stable";
+      if (live.draft === true && policy.automatic_upgrade_channels.includes(channel)) {
+        const token = process.env.AW_DSH_TARGET_WRITE_TOKEN ?? "";
+        const id = getJsonString(live, "node_id");
+        if (!token || !id) throw new CliError("DSH readiness requires the existing scoped PR writer.", 77);
+        const result = JSON.parse(await runText("gh", ["api", "graphql", "--input", "-"], {
+          env: { ...process.env, GH_TOKEN: token },
+          input: JSON.stringify({ query: "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}", variables: {id} }),
+          timeoutMs: 30_000, maxBuffer: 64 * 1024,
+        })) as unknown;
+        if (!isJsonRecord(result) || !isJsonRecord(result.data) || !isJsonRecord(result.data.markPullRequestReadyForReview) ||
+            !isJsonRecord(result.data.markPullRequestReadyForReview.pullRequest) ||
+            result.data.markPullRequestReadyForReview.pullRequest.id !== id ||
+            result.data.markPullRequestReadyForReview.pullRequest.isDraft !== false) {
+          throw new CliError("DSH readiness transition was not verified.", 65);
+        }
+      }
+      console.log(`DSH L1-L3 validated for PR #${candidate.pr_number}; ordinary security, CI and merge queue still required.`);
       return;
     }
     console.log(`DSH ${stage.tier} report for PR #${candidate.pr_number} passed; continuing to the next validation tier.`);
