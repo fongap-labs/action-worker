@@ -8,6 +8,7 @@ import { sharedChangeSet } from "./shared-change-set.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const maxFileBytes = 8 * 1024 * 1024;
+const engineStatusSvg = "docs/assets/engine-status.svg";
 // The package entry is a Node script on every platform; .bin/tsc is a POSIX shim.
 const tscScript = resolve(dirname(fileURLToPath(import.meta.url)), "../node_modules/typescript/bin/tsc");
 
@@ -52,7 +53,7 @@ export function fastScreenParser(path: string): FastScreenParser | undefined {
   if (extension === ".py") return "python";
   if ([".sh", ".bash"].includes(extension)) return "shell";
   if (extension === ".go") return "go";
-  if (extension === ".xml") return "xml";
+  if (extension === ".xml" || path === engineStatusSvg) return "xml";
   if (extension === ".ps1") return "powershell";
   return undefined;
 }
@@ -166,6 +167,31 @@ function checkSource(path: string, parser: FastScreenParser, source: string): bo
     return run("python3", ["-c", "import ast,sys; ast.parse(sys.stdin.read())"], source);
   if (parser === "shell") return run("bash", ["-n"], source);
   if (parser === "go") return run("gofmt", ["-e"], source);
+  if (parser === "xml" && path === engineStatusSvg) {
+    // This exact centrally generated asset must use a passive SVG subset.
+    const validator = String.raw`import sys,re,hashlib,xml.etree.ElementTree as ET
+data=sys.stdin.read()
+header,sep,body=data.partition("\n")
+if not sep or header != "<!-- action-worker engine-status "+hashlib.sha256(body.encode("utf-8")).hexdigest()+" -->": sys.exit(1)
+if re.search(r"<!|<\?",body): sys.exit(1)
+root=ET.fromstring(body)
+ns="{http://www.w3.org/2000/svg}"
+if root.tag != ns+"svg": sys.exit(1)
+allowed={"svg":{"width","height","viewBox","role","aria-label"},"style":set(),"rect":{"class","x","y","width","height","rx","fill"},"circle":{"cx","cy","r","fill","stroke","stroke-width","pathLength","stroke-dasharray","transform"},"text":{"x","y","font-size","font-weight","text-anchor","class","textLength","lengthAdjust"}}
+for el in root.iter():
+ if not el.tag.startswith(ns): sys.exit(1)
+ kind=el.tag[len(ns):]
+ if kind not in allowed or not set(el.attrib)<=allowed[kind]: sys.exit(1)
+ for key,value in el.attrib.items():
+  if re.search(r"url\s*\(|javascript|expression|\\",value,re.I): sys.exit(1)
+  if key in {"fill","stroke"} and not re.fullmatch(r"none|#[0-9a-fA-F]{6}",value): sys.exit(1)
+ if kind=="style":
+  css=el.text or ""
+  rest=css.replace("@media(prefers-color-scheme:dark)","")
+  if not re.fullmatch(r"[a-zA-Z0-9#.,{}():;_ -]+",rest) or re.search(r"url\s*\(|import|expression|javascript",rest,re.I): sys.exit(1)
+`;
+    return run("python3", ["-c", validator], source);
+  }
   if (parser === "xml") {
     return run(
       "python3",
@@ -292,9 +318,13 @@ export function screenChangedFiles(
     let source: string;
     try {
       const stat = lstatSync(file);
-      if (!stat.isFile()) continue;
+      if (!stat.isFile()) {
+        if (path === engineStatusSvg) result.failures.push({ path, parser, reason: "unsafe-path" });
+        continue;
+      }
       if (stat.size > maxFileBytes) {
-        result.deferred += 1;
+        if (path === engineStatusSvg) result.failures.push({ path, parser, reason: "syntax" });
+        else result.deferred += 1;
         continue;
       }
       const bytes = readFileSync(file);

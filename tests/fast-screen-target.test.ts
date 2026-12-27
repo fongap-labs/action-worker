@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -121,4 +122,55 @@ test("fast screen blocks malformed source and redacts private paths", (context) 
   assert.match(message, /private path redacted/);
   assert.equal(message.includes("settings.json"), false);
   assert.match(describeFastScreenFailure(result.failures[0]!, false), /settings\.json/);
+});
+
+test("only the central generated engine status SVG gets a safe XML fast-screen", (t) => {
+  const { root, commit } = createRepository();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = "docs/assets/engine-status.svg";
+  mkdirSync(join(root, "docs", "assets"), { recursive: true });
+  assert.equal(fastScreenParser(path), "xml");
+  assert.equal(fastScreenParser("docs/assets/other.svg"), undefined);
+  // Test the safe static vocabulary and the ownership header; even a freshly
+  // digest-bearing malicious payload must be rejected, not merely a bad digest.
+  const write = (body: string) => {
+    const digest = createHash("sha256").update(body).digest("hex");
+    writeFileSync(
+      join(root, path),
+      `<!-- action-worker engine-status ${digest} -->\n${body}`,
+    );
+  };
+  const wrap = (body: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="660" height="449">${body}</svg>\n`;
+  write(
+    wrap(
+      '<style>svg{fill:#1f2328}@media(prefers-color-scheme:dark){svg{fill:#f0f6fc}}</style><circle cx="15" cy="15" r="10" fill="none" stroke="#3178c6"/>',
+    ),
+  );
+  const head = commit();
+  assert.deepEqual(
+    screenChangedFiles(root, "0".repeat(40), head, [path]).failures,
+    [],
+  );
+  writeFileSync(join(root, path), wrap("<rect/>"));
+  assert.equal(
+    screenChangedFiles(root, "0".repeat(40), head, [path]).failures[0]?.reason,
+    "syntax",
+  );
+  for (const malicious of [
+    "<script>bad()</script>",
+    '<image href="https://example.invalid/file.svg"/>',
+    '<rect onclick="bad()" width="1"/>',
+    "<foreignObject/>",
+    "<style>svg{fill:url(https://example.invalid/file)}</style>",
+    '<style>@import "https://example.invalid/file"</style>',
+    "<g>", // invalid XML
+  ]) {
+    write(wrap(malicious));
+    assert.equal(
+      screenChangedFiles(root, "0".repeat(40), head, [path]).failures[0]
+        ?.reason,
+      "syntax",
+    );
+  }
 });
