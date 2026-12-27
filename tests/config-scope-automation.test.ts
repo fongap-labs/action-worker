@@ -42,8 +42,15 @@ test("organization configuration scope audit is automatic and bound to protected
   const metadata = steps.find(
     (step) => step.name === "Read configuration metadata using existing protected admin identity"
   );
-  assert.equal(metadata?.env?.AW_CONFIG_AUDIT_READ_TOKEN, "${{ secrets.AW_ADMIN_TOKEN }}");
+  assert.deepEqual(metadata?.env, {
+    AW_CONFIG_AUDIT_READ_TOKEN: "${{ secrets.AW_ADMIN_TOKEN }}",
+    AW_CONFIG_AUDIT_EVENT_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
+  });
   assert.equal(metadata?.run, "node scripts/config-storage-audit.ts");
+  const auditScript = readFileSync("scripts/config-storage-audit.ts", "utf8");
+  assert.match(auditScript, /await observeConfigurationAuditController\(api, process\.env\)/);
+  assert.match(auditScript, /console\.log\(JSON\.stringify\(controller\)\);/);
+  assert.doesNotMatch(auditScript, /if\s*\(controller\.proof_status/);
   const mint = steps.find((step) => step.id === "privacy_inventory");
   assert.equal(mint?.if, "${{ !cancelled() && steps.node_setup.outcome == 'success' }}");
   for (const name of [
