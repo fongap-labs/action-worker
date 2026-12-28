@@ -335,7 +335,7 @@ impl<'a> Default for VerifiedCiEvidenceOptions<'a> {
     }
 }
 
-fn run_inside_window(run: &Value, created_at: i64) -> bool {
+pub(crate) fn run_inside_window(run: &Value, created_at: i64) -> bool {
     let started = parse_timestamp(text(run, "run_started_at"));
     let updated = parse_timestamp(text(run, "updated_at"));
     match (started, updated) {

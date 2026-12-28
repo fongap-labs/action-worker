@@ -12,8 +12,9 @@ use aw_engine::{
         change_record_json, validate_change,
     },
     ci_diagnostics_gate::{
-        ci_failure_fingerprint, markdown_failure_summary, summarize_failures, WorkflowJobFact,
+        markdown_failure_summary, summarize_failures, WorkflowJobFact,
     },
+    failure::{ci_failure_marker, CiFailureFinding, MarkerContext},
     dispatch_payload_gate::{
         assert_task_execution_allowed, task_concurrency_group, validate_dispatch,
         validate_repository_capability,
@@ -836,15 +837,31 @@ fn diagnose_ci_failure_command() -> Result<(), String> {
             && !operation.is_empty()
             && !env_path.is_empty()
         {
-            let first = findings.first().ok_or("No failure findings.".to_string())?;
-            let marker = ci_failure_fingerprint(
-                &target,
-                &workflow,
-                &first.job,
-                &first.step,
-                &first.kind,
-                &source_sha,
-                &operation,
+            let marker_findings: Vec<CiFailureFinding> = findings
+                .iter()
+                .map(|finding| CiFailureFinding {
+                    job: finding.job.clone(),
+                    step: finding.step.clone(),
+                    kind: finding.kind.clone(),
+                    recoverability: finding.recoverability.as_str().to_string(),
+                    evidence: finding.evidence.as_str().to_string(),
+                })
+                .collect();
+            let error_text = failed.iter().map(|(_, log)| log.as_str()).collect::<Vec<_>>().join("\n");
+            let now_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| "System clock precedes Unix epoch.".to_string())?
+                .as_millis() as i64;
+            let marker = ci_failure_marker(
+                &marker_findings,
+                &MarkerContext {
+                    target_repository: target,
+                    workflow,
+                    source_sha,
+                    repair_operation: operation,
+                },
+                &error_text,
+                now_ms,
             );
             let mut env = OpenOptions::new()
                 .create(true)

@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::ci_evidence::{
-    is_verified_ci_failure_run, latest_ci_status, trusted_control_run_id, GateContract,
+    is_verified_ci_failure_run, latest_ci_status, run_inside_window, trusted_control_run_id, GateContract,
     VerifiedCiEvidenceOptions,
 };
 use crate::failure::{
@@ -234,6 +234,86 @@ pub fn has_active_ci_evidence_reservation(
     })
 }
 
+/// A historic signed but unclassified verdict may be reconsidered only if the
+/// immutable comparison proves both the marker protocol repair and an actual
+/// change to this repository's own test recipe. Other generic failures remain
+/// closed. An incomplete compare or a renamed/missing identity is not proof.
+fn legacy_marker_recipe_changed(comparison: &Value, target_repository: &str) -> bool {
+    if text(comparison, "status") != "ahead" || !crate::is_repository_name(target_repository) {
+        return false;
+    }
+    let Some((_, name)) = target_repository.split_once('/') else {
+        return false;
+    };
+    let Some(files) = comparison.get("files").and_then(Value::as_array) else {
+        return false;
+    };
+    if files.is_empty() || files.len() >= 300 {
+        return false;
+    }
+    let prefix = format!("tests/packs/{name}/");
+    let mut recipe_changed = false;
+    let mut marker_repaired = false;
+    for file in files {
+        let path = text(file, "filename");
+        let status = text(file, "status");
+        if !crate::is_safe_relative_path(path)
+            || !["added", "removed", "modified", "renamed", "copied", "changed"].contains(&status)
+        {
+            return false;
+        }
+        if status == "renamed" && !crate::is_safe_relative_path(text(file, "previous_filename")) {
+            return false;
+        }
+        // A purely descriptive pack edit is not evidence that tests changed.
+        let test_recipe_path = |value: &str| {
+            value.strip_prefix(&prefix).is_some_and(|relative| {
+                relative.ends_with(".py") || relative == "pack.json"
+            })
+        };
+        recipe_changed |= test_recipe_path(path)
+            || (status == "renamed" && test_recipe_path(text(file, "previous_filename")));
+        if path == "rust-engine/src/main.rs" && status == "modified" {
+            let patch = text(file, "patch");
+            marker_repaired |= patch.lines().any(|line| {
+                line.starts_with('-') && line[1..].trim() == "let marker = ci_failure_fingerprint("
+            }) && patch.lines().any(|line| {
+                line.starts_with('+') && line[1..].trim() == "let marker = ci_failure_marker("
+            });
+        }
+    }
+    recipe_changed && marker_repaired
+}
+
+fn legacy_marker_publish_attempt(jobs: &Value, run_id: u64, attempt: u64) -> bool {
+    let Some(items) = jobs.get("jobs").and_then(Value::as_array) else {
+        return false;
+    };
+    if items.is_empty() || jobs.get("total_count").and_then(Value::as_u64) != Some(items.len() as u64) {
+        return false;
+    }
+    let publishes: Vec<_> = items.iter().filter(|job| text(job, "name") == "Publish Central CI").collect();
+    if publishes.len() != 1 {
+        return false;
+    }
+    let job = publishes[0];
+    job.get("run_id").and_then(Value::as_u64) == Some(run_id)
+        && job.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0)
+        // The authenticated list endpoint is already scoped to this exact attempt;
+        // if GitHub supplies its optional duplicate field, it must agree.
+        && job.get("run_attempt").is_none_or(|value| value.as_u64() == Some(attempt))
+        && text(job, "status") == "completed"
+        && text(job, "conclusion") == "failure"
+        && job.get("steps").and_then(Value::as_array).is_some_and(|steps| {
+            steps.iter().any(|step| text(step, "name") == "Classify failed CI evidence"
+                && text(step, "status") == "completed"
+                && text(step, "conclusion") == "success")
+                && steps.iter().any(|step| text(step, "name") == "Publish target status"
+                    && text(step, "status") == "completed"
+                    && text(step, "conclusion") == "failure")
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn has_stale_ci_evidence_failure(
     response: &Value,
@@ -292,14 +372,25 @@ pub fn has_stale_ci_evidence_failure(
         && context == "main CI Evidence"
         && run_id == 52035574145
         && description == "Central CI failed";
+    let legacy_marker_retry = description == "Central CI failed"
+        && !reviewed_cleanup_retry && !reviewed_mirror_retry;
     if !reviewed_cleanup_retry
         && !reviewed_mirror_retry
+        && !legacy_marker_retry
         && parse_ci_failure_marker(&description).is_none()
     {
         return Ok(false);
     }
     let run_path = format!("repos/{control_repository}/actions/runs/{run_id}");
-    let run = read(reader, &run_path)?;
+    let run = if legacy_marker_retry {
+        match reader.get(&run_path) {
+            Ok(run) => run,
+            Err(error) if error.status == Some(404) => return Ok(false),
+            Err(error) => return Err(PolicyError::new(error.message, 65)),
+        }
+    } else {
+        read(reader, &run_path)?
+    };
     if reviewed_cleanup_retry
         && text(&run, "head_sha") != "1ef93cac1df3dd350acef7bac899645cf53e6bf3"
     {
@@ -348,6 +439,11 @@ pub fn has_stale_ci_evidence_failure(
     if !verified_failure {
         return Ok(false);
     }
+    if legacy_marker_retry && !parse_timestamp(text(&latest, "created_at"))
+        .is_some_and(|created_at| run_inside_window(&failed_run, created_at))
+    {
+        return Ok(false);
+    }
     let comparison = read(
         reader,
         &format!(
@@ -355,6 +451,14 @@ pub fn has_stale_ci_evidence_failure(
             text(&run, "head_sha")
         ),
     )?;
+    if legacy_marker_retry {
+        if !legacy_marker_recipe_changed(&comparison, target_repository)
+        {
+            return Ok(false);
+        }
+        let jobs = read(reader, &format!("{run_path}/attempts/{attempt}/jobs?per_page=100"))?;
+        return Ok(legacy_marker_publish_attempt(&jobs, run_id, attempt));
+    }
     Ok(text(&comparison, "status") == "ahead")
 }
 
@@ -766,6 +870,83 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn legacy_marker_migration_needs_the_target_recipe_and_exact_publisher_transition() {
+        let comparison = json!({"status": "ahead", "files": [
+            {"filename": "rust-engine/src/main.rs", "status": "modified",
+             "patch": "- let marker = ci_failure_fingerprint(\n+ let marker = ci_failure_marker("},
+            {"filename": "tests/packs/example/conftest.py", "status": "modified"}
+        ]});
+        assert!(legacy_marker_recipe_changed(&comparison, TARGET));
+        assert!(!legacy_marker_recipe_changed(&comparison, "fongap-labs/other"));
+        for path in ["docs/guide.md", "tests/packs/other/conftest.py", "tests/packs/example/README.md"] {
+            let mut unrelated = comparison.clone();
+            unrelated["files"][1]["filename"] = json!(path);
+            assert!(!legacy_marker_recipe_changed(&unrelated, TARGET));
+        }
+        let mut incomplete = comparison.clone();
+        incomplete["files"] = json!(vec![json!({"filename": "tests/packs/example/pack.json", "status": "modified"}); 300]);
+        assert!(!legacy_marker_recipe_changed(&incomplete, TARGET));
+        let mut no_transition = comparison.clone();
+        no_transition["files"][0]["patch"] = json!("+ let marker = ci_failure_marker(");
+        assert!(!legacy_marker_recipe_changed(&no_transition, TARGET));
+        let mut behind = comparison.clone();
+        behind["status"] = json!("behind");
+        assert!(!legacy_marker_recipe_changed(&behind, TARGET));
+    }
+
+    #[test]
+    fn legacy_marker_migration_is_tied_to_the_exact_signed_attempt_and_one_new_revision() {
+        let authority = authority();
+        let policy = branch_policy();
+        let old = "d".repeat(40);
+        let current = "e".repeat(40);
+        let run_path = format!("repos/{CONTROL}/actions/runs/42");
+        let jobs_path = format!("{run_path}/attempts/1/jobs?per_page=100");
+        let mut run = failed_control_run(&old);
+        run["run_started_at"] = json!("2025-12-31T23:59:00Z");
+        run["updated_at"] = json!("2026-01-01T00:01:00Z");
+        let compare_path = format!("repos/{CONTROL}/compare/{old}...{current}");
+        let comparison = json!({"status": "ahead", "files": [
+            {"filename": "rust-engine/src/main.rs", "status": "modified",
+             "patch": "- let marker = ci_failure_fingerprint(\n+ let marker = ci_failure_marker("},
+            {"filename": "tests/packs/example/pack.json", "status": "modified"}
+        ]});
+        let jobs = json!({"total_count": 1, "jobs": [{"id": 71, "name": "Publish Central CI", "run_id": 42,
+            "run_attempt": 1, "status": "completed", "conclusion": "failure", "steps": [
+                {"name": "Classify failed CI evidence", "status": "completed", "conclusion": "success"},
+                {"name": "Publish target status", "status": "completed", "conclusion": "failure"}
+            ]}]});
+        let response = json!({"statuses": [signed_failure_status(&authority, "Central CI failed")]});
+        let evaluate = |response: &Value, run: Value, jobs: Value| {
+            let reader = FakeReader(std::collections::BTreeMap::from([
+                (run_path.clone(), run), (compare_path.clone(), comparison.clone()), (jobs_path.clone(), jobs)
+            ]));
+            has_stale_ci_evidence_failure(response, &reader, CONTROL, TARGET, SHA, &current,
+                "CI Evidence", &policy, &authority).unwrap()
+        };
+        assert!(evaluate(&response, run.clone(), jobs.clone()));
+        let mut current_run = run.clone();
+        current_run["head_sha"] = json!(current);
+        assert!(!evaluate(&response, current_run, jobs.clone()));
+        let mut wrong_attempt = jobs.clone();
+        wrong_attempt["jobs"][0]["run_attempt"] = json!(2);
+        assert!(!evaluate(&response, run.clone(), wrong_attempt));
+        let mut missing_classification = jobs.clone();
+        missing_classification["jobs"][0]["steps"][0]["conclusion"] = json!("skipped");
+        assert!(!evaluate(&response, run.clone(), missing_classification));
+        let mut different_time = run.clone();
+        different_time["run_started_at"] = json!("2026-01-02T00:00:00Z");
+        different_time["updated_at"] = json!("2026-01-02T00:01:00Z");
+        assert!(!evaluate(&response, different_time, jobs.clone()));
+        let mut unsigned = response.clone();
+        unsigned["statuses"][0]["description"] = json!("Central CI failed");
+        assert!(!evaluate(&unsigned, run.clone(), jobs.clone()));
+        let mut pending = response.clone();
+        pending["statuses"][0] = pending_status(&authority);
+        assert!(!evaluate(&pending, run, jobs));
     }
 
     #[test]
