@@ -16,11 +16,13 @@ import { createHash } from 'node:crypto';
 import fs, { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { pngBrandLogo, squareBrandLogo } from './contract-version.mjs';
 
 // The compact dashboard layout is identified by structure, not by a single brand hex:
 // the approved palette can change while the grid, favicon canvas and compact table stay.
 const compactDashboard = THEME_CSS.includes('.activity-summary');
+const derivedPalette = fs.existsSync(join(root, 'src', 'dashboard', 'palette.ts'));
 
 try {
   // @ts-check
@@ -404,6 +406,11 @@ try {
     assert.match(satCell, /data-level="0"/, 'future Saturday is level 0');
     assert.match(satCell, /data-future="1"/);
     assert.match(satCell, /data-tooltip="2026-09-05(?: · 未来日期)?"/, 'future tooltip is bare ISO');
+    if (derivedPalette) {
+      assert.match(satCell, /tabindex="0"/, 'future date remains keyboard focusable');
+      assert.match(satCell, /data-tooltip="2026-09-05 · 未来日期"/, 'future date is explicitly named');
+      assert.match(satCell, /aria-label="2026-09-05 · 未来日期"/, 'future date is not distinguished by color alone');
+    }
     assert.ok(!satCell.includes('次请求'), 'future cell has no request count');
   });
 
@@ -947,7 +954,58 @@ try {
       // Historical palette remains valid for pinned consumers during the staged rollout.
       // The updated palette must match as one complete, exact pair: mixed color sets fail.
       const businessPalette = THEME_CSS.includes('--code:var(--brand-soft);');
-      if (businessPalette) {
+      if (derivedPalette) {
+        const { createDashboardPalette, DASHBOARD_NEUTRALS } = await import('#target/src/dashboard/palette.ts');
+        const { BRAND_COLOR } = await import('#target/src/dashboard/theme.ts');
+        assert.equal(BRAND_COLOR, '#005A9C', 'owner-approved brand input');
+        const palette = createDashboardPalette(BRAND_COLOR);
+        const alternative = createDashboardPalette('#286F78');
+        const luminance = (hex) => {
+          const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((v) =>
+            v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const contrast = (a, b) => {
+          const values = [luminance(a), luminance(b)].sort((x, y) => y - x);
+          return (values[0] + 0.05) / (values[1] + 0.05);
+        };
+        for (const mode of ['light', 'dark']) {
+          const neutral = DASHBOARD_NEUTRALS[mode];
+          const css = mode === 'light' ? THEME_CSS.split(':root[data-theme')[0] : THEME_CSS.split(':root[data-theme')[1].split('*{')[0];
+          const tokens = {
+            brand: 'brand', 'brand-hover': 'brandHover', 'brand-soft': 'brandSoft',
+            'data-1': 'data1', 'data-2': 'data2', 'data-3': 'data3', 'data-4': 'data4',
+            'composition-input': 'compositionInput', 'composition-output': 'compositionOutput',
+            'heat-1': 'heat1', 'heat-2': 'heat2', 'heat-3': 'heat3', 'heat-4': 'heat4',
+            ok: 'ok', 'ok-soft': 'okSoft', amber: 'amber', 'amber-soft': 'amberSoft',
+            red: 'red', 'red-soft': 'redSoft', 'control-border': 'controlBorder',
+          };
+          for (const [token, field] of Object.entries(tokens)) {
+            assert.ok(css.includes(`--${token}:${palette[mode][field]};`), `${mode} ${token} comes from derived palette`);
+            assert.notEqual(palette[mode][field], alternative[mode][field], `${mode} ${token} follows a changed brand input`);
+          }
+          assert.ok(css.includes(`--future:${neutral.future};`));
+          assert.notEqual(neutral.future, neutral.heat0, 'future is not zero usage');
+          for (const brand of [BRAND_COLOR, '#286F78', '#2458CC', '#D9B400', '#15171B', '#FFFFFF', '#000000']) {
+            const p = createDashboardPalette(brand)[mode];
+            for (const fg of [p.brand, p.brandHover, p.ok, p.amber, p.red]) {
+              for (const bg of [neutral.paper, neutral.surface, p.brandSoft]) assert.ok(contrast(fg, bg) >= 4.5, 'WCAG normal text contrast');
+            }
+            for (const [fg, bg] of [[p.ok, p.okSoft], [p.amber, p.amberSoft], [p.red, p.redSoft]]) {
+              assert.ok(contrast(fg, bg) >= 4.5, 'semantic badge text contrast');
+            }
+            for (const bg of [neutral.paper, neutral.surface, p.brandSoft]) {
+              assert.ok(contrast(p.controlBorder, bg) >= 3, 'control boundary contrast');
+            }
+            const heat = [neutral.heat0, p.heat1, p.heat2, p.heat3, p.heat4].map(luminance);
+            assert.ok(heat.slice(1).every((level, i) => mode === 'dark' ? level > heat[i] : level < heat[i]), 'ordered heatmap luminance');
+          }
+        }
+        assert.match(THEME_CSS, /\.cell\[data-future="1"\]\{background:var\(--future\);border:0\}/);
+        assert.doesNotMatch(THEME_CSS, /dashed/);
+        assert.match(THEME_CSS, /\.github,\.theme-toggle,\.filter-tabs button,\.idle-toggle,\.copy,\.model-select select\{border:1px solid var\(--control-border\)/);
+        assert.doesNotMatch(THEME_CSS.slice(THEME_CSS.indexOf('*{')), /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\(/i);
+      } else if (businessPalette) {
         assert.ok(THEME_CSS.includes('--brand:#005A9C;'));
         assert.ok(THEME_CSS.includes('--data-1:var(--brand);--data-2:#66A0C4;--data-3:#FBBF24;--data-4:#BFD6E6;'));
         assert.ok(THEME_CSS.includes('--composition-input:#99BDD7;--composition-output:#D99A0D;'));
@@ -1174,6 +1232,24 @@ try {
       };
       assert.ok(THEME_CSS.includes(approved.light), 'approved light brand palette');
       assert.ok(THEME_CSS.includes(approved.dark), 'approved dark brand palette');
+      if (derivedPalette) {
+        assert.match(html, /<html lang="zh-CN" data-theme="dark">/);
+        assert.match(html, /class="theme-toggle"[^>]+aria-pressed="true">☀ 浅色/);
+        const init = html.match(/<script nonce="[^"]+">([^<]+)<\/script>/)?.[1];
+        assert.ok(init, 'initial theme runs before rendering');
+        for (const saved of ['light', 'dark', null, 'invalid', 'storage unavailable']) {
+          const dataset = { theme: 'dark' };
+          runInNewContext(init, {
+            document: { documentElement: { dataset } },
+            localStorage: { getItem(key) {
+              assert.equal(key, 'aig-theme');
+              if (saved === 'storage unavailable') throw new Error('Storage disabled');
+              return saved;
+            } },
+          });
+          assert.equal(dataset.theme, saved === 'light' ? 'light' : 'dark');
+        }
+      }
       const favicon = html.match(/<link rel="icon" type="image\/png" sizes="48x48" href="(data:image\/png;base64,[^"]+)"/)?.[1];
       const header = html.match(/<a class="brand"[^>]*>\s*<img class="brand-logo" src="(data:image\/png;base64,[^"]+)" width="36" height="36" alt="" aria-hidden="true">/)?.[1];
       const assets = [
