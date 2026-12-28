@@ -10,8 +10,9 @@ import {
 import {
   listPullQueueRefs,
   verifyLiveQueuedMergeGroupEvidence,
-  verifyReusablePrCiForQueue,
+  hasCompletedQueueDelivery,
 } from "../scripts/merge-group-evidence.ts";
+import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { CliError } from "../scripts/runtime-command.ts";
 import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
 import {
@@ -133,57 +134,66 @@ test("queue refs list only the combined commits still queued for the approved PR
   );
 });
 
-test("verified PR CI is reusable only for a queued commit with the identical tree", async () => {
-  const headStatusPath = `${prefix}/commits/${approved.headSha}/status`;
-  const expected = {
-    baseRef: `refs/heads/${betaBranch}`,
-    baseSha: approved.baseSha,
-    headRef,
-    headSha: queueSha,
+test("native and intake duplicate delivery reuse only completed identical queue evidence and gate", async () => {
+  const controlSha = "9".repeat(40);
+  const currentRunId = 43;
+  const title = "Fix queue receipt";
+  const runUrl = `https://github.com/${controlRepository}/actions/runs/42`;
+  const pullPath = `${prefix}/pulls/${approved.prNumber}`;
+  const branchPath = `${prefix}/git/ref/heads/${betaBranch}`;
+  const runPath = `repos/${controlRepository}/actions/runs/42`;
+  const queueStatus = {
+    context: "Next CI Evidence", state: "success",
+    description: mergeGroupCiScopeDescription(queueScope),
+    target_url: runUrl, created_at: "2026-10-02T13:11:43Z",
   };
-  const reusable = queue({
-    [headStatusPath]: evidence(prCiScopeDescription(approved), { sha: approved.headSha }),
-  });
-  assert.deepEqual(
-    await verifyReusablePrCiForQueue(reusable, approved, controlRepository),
-    expected
-  );
-  for (const overrides of [
-    { [headStatusPath]: undefined },
-    {
-      [headStatusPath]: evidence(prCiScopeDescription(approved), {
-        sha: approved.headSha,
-        signed: false,
-      }),
-    },
-    { [headStatusPath]: evidence("scope-v1=foreign", { sha: approved.headSha }) },
-    {
-      [headStatusPath]: evidence(prCiScopeDescription(approved), {
-        sha: approved.headSha,
-        context: "CI Evidence",
-      }),
-    },
-    {
-      [`${prefix}/git/commits/${queueSha}`]: {
-        sha: queueSha,
-        parents: [{ sha: approved.baseSha }],
-        tree: { sha: otherSha },
-      },
-    },
-    { [matchingPath]: [] },
-  ]) {
-    assert.equal(
-      await verifyReusablePrCiForQueue(
-        queue({
-          [headStatusPath]: evidence(prCiScopeDescription(approved), { sha: approved.headSha }),
-          ...overrides,
-        }),
-        approved,
-        controlRepository
-      ),
-      undefined
+  const gate = {
+    context: "validate-merge-next", state: "success",
+    description: `title-sha256=${prTitleFingerprint(title)} `,
+    target_url: runUrl, created_at: "2026-10-02T13:11:44Z",
+  };
+  const signed = attestFixtureStatuses({ statuses: [queueStatus, gate] }, repository, queueSha);
+  const actualRun = { ...run, head_sha: controlSha, event: "repository_dispatch", run_attempt: 1 };
+  const pull = {
+    number: approved.prNumber, state: "open", draft: false, merged: false, title,
+    base: { ref: betaBranch }, head: { sha: approved.headSha },
+  };
+  const fixture = {
+    [pullPath]: pull,
+    [branchPath]: queueRef(`refs/heads/${betaBranch}`, approved.baseSha),
+    [statusPath]: signed,
+    [runPath]: actualRun,
+  };
+  const check = (overrides: Record<string, unknown> = {}, firstStatus: unknown = signed,
+    candidateControl = controlSha, candidateRun = currentRunId) => hasCompletedQueueDelivery(
+      queue({ ...fixture, ...overrides }), queueScope, controlRepository,
+      candidateControl, candidateRun, firstStatus
     );
+  assert.equal(await check(), true);
+  // Different delivery IDs intentionally are not inputs. A different policy,
+  // attempt, gate URL, signature, title, target or queue head cannot reuse it.
+  for (const overrides of [
+    { [runPath]: { ...actualRun, head_sha: otherSha } },
+    { [runPath]: { ...actualRun, conclusion: "failure" } },
+    { [runPath]: { ...actualRun, status: "in_progress" } },
+    { [runPath]: { ...actualRun, run_attempt: 2 } },
+    { [runPath]: { ...actualRun, path: ".github/workflows/handle-pr-dispatch.yml" } },
+    { [runPath]: { ...actualRun, event: "push" } },
+    { [pullPath]: { ...pull, title: "Changed title" } },
+    { [pullPath]: { ...pull, draft: true } },
+    { [refPath]: queueRef(headRef, otherSha) },
+    { [statusPath]: attestFixtureStatuses({ statuses: [{ ...queueStatus, state: "pending" }, gate] }, repository, queueSha) },
+  ]) {
+    assert.equal(await check(overrides), false);
   }
+  for (const firstStatus of [
+    { statuses: [queueStatus, gate] },
+    attestFixtureStatuses({ statuses: [queueStatus] }, repository, queueSha),
+    attestFixtureStatuses({ statuses: [{ ...queueStatus, description: prCiScopeDescription(approved) }, gate] }, repository, queueSha),
+    attestFixtureStatuses({ statuses: [queueStatus, { ...gate, target_url: runUrl + "0" }] }, repository, queueSha),
+  ]) assert.equal(await check({}, firstStatus), false);
+  assert.equal(await check({}, signed, otherSha), false);
+  assert.equal(await check({}, signed, controlSha, 42), false);
 });
 
 test("queue-scoped Dev CI Evidence counts only when the caller names the verified queue scope", async () => {

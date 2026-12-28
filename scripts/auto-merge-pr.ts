@@ -10,7 +10,6 @@ import {
   prCiScopeDescription,
   readCurrentPrCiScope,
 } from "./ci-scope-receipt.ts";
-import { requireToken } from "./control-token.ts";
 import { getGithubJson, getJsonString, isJsonRecord, runGithubCli } from "./github-api.ts";
 import {
   gateContextsForBranch,
@@ -21,7 +20,6 @@ import { sleep } from "./lib/promise-delay-runtime.ts";
 import { isPullMergeQueueEnabled, squashManagedPull } from "./managed-pr-squash.ts";
 import { isApprovedPrivateCiCallerBootstrapPull } from "./private-ci-evidence.ts";
 import { enqueueVerifiedQueue } from "./merge-queue-execution.ts";
-import { verifyReusablePrCiForQueue } from "./merge-group-evidence.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { hasRepositoryCapability, readRepositoryPolicyText } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
@@ -29,9 +27,7 @@ import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
   latestAttestedStatus,
   originalStatusDescription,
-  signedStatusDescription,
 } from "./status-attestation.ts";
-import { postGithubCommitStatus } from "./status-write-retry.ts";
 
 const SHA = /^[0-9a-f]{40}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -664,42 +660,11 @@ async function enqueueThroughQueue(
     return current;
   };
   await enqueueVerifiedQueue(reader, approved, writeToken, requireCurrent);
-  // The central queue scan intentionally skips repeating CI for a queued tree
-  // identical to verified PR CI. In that reusable path the merge gate must be
-  // published here; otherwise no central merge-group run would be dispatched.
-  const current = await requireCurrent();
-  const reusable = await verifyReusablePrCiForQueue(reader, current, defaultControlRepository);
-  if (!reusable) {
-    console.log(
-      `Enqueued ${repository}#${prNumber}; central CI will validate the merge group and publish its gate.`
-    );
-    return;
-  }
-  const context = gateContextsForBranch(gateContract, repository, targetBranch).merge_validation;
-  const gate = latestAttestedStatus(await reader.get(statusPath), {
-    repository,
-    sha: headSha,
-    context,
-  });
-  const description = originalStatusDescription(gate);
-  if (gate?.state !== "success" || !description) {
-    throw new CliError("Merge queue requires the current signed head gate.", 75);
-  }
-  const status = {
-    repository,
-    sha: reusable.headSha,
-    state: "success" as const,
-    context,
-    description,
-    targetUrl: governanceRunUrl,
-  };
-  await postGithubCommitStatus({
-    ...status,
-    token: requireToken("status"),
-    description: signedStatusDescription(status),
-  });
+  // Admission is not a queue CI verdict: a matching source tree cannot prove
+  // queue-specific execution inputs or checks. Only the queue CI publisher
+  // may release this required gate once the exact queue scope is verified.
   console.log(
-    `Published signed merge-group gate for reusable CI tree ${repository}#${prNumber}@${reusable.headSha}.`
+    `Enqueued ${repository}#${prNumber}; central CI will validate the merge group and publish its gate.`
   );
 }
 
