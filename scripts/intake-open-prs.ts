@@ -27,6 +27,7 @@ import {
 import {
   getGithubJsonIfExists,
   getJsonArray,
+  getJsonNumber,
   getJsonString,
   githubEnvironment,
   type GithubReader,
@@ -38,6 +39,9 @@ import { prefetchOpenPullRequests } from "./graphql-prefetch.ts";
 import { hasRelevantControlChange, trustedIntakeTarget } from "./intake-event-scope.ts";
 import { postMergeQueueDispatch, scanMergeQueues } from "./intake-merge-queues.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
+import { evaluateGithubCoreBudget } from "./check-github-api-budget.ts";
+import { parsePrLifecycleFacts, planHistoricalPrReads, reconcileHistoricalPrObservation, type PrLifecycleFacts } from "./governance-reconcile.ts";
+import { appendRecovery, createGithubContentsTransport, deriveStateLedgerKeyFromStatusKeyring, StateLedgerStore, stateShardForRepository } from "./state-ledger.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { evaluatePrTrust } from "./pr-trust.ts";
 import {
@@ -1106,6 +1110,68 @@ async function dispatchEvent(
   );
 }
 
+/** Low-priority reconciliation of existing observer records. No PR statuses,
+ * CI dispatch, merge or repository mutation is performed by this path. */
+export async function reconcileRepositoryPrHistory(
+  reader: GithubGet, store: Pick<StateLedgerStore, "read" | "update">,
+  repository: string, pulls: readonly PullFacts[], limit: number
+): Promise<{ checked: number; retired: number; unverified: number }> {
+  const summary = { checked: 0, retired: 0, unverified: 0 };
+  const metadata = await reader.get(`repos/${repository}`);
+  const id = getJsonNumber(metadata, "id");
+  if (!isJsonRecord(metadata) || metadata.full_name !== repository || !Number.isSafeInteger(id) || id < 1 || metadata.archived === true) return summary;
+  const shard = stateShardForRepository(id);
+  const existing = await store.read(shard);
+  if (!existing) return summary;
+  const open = new Map<number, Pick<PrLifecycleFacts, "branch" | "headSha" | "baseSha" | "titleFingerprint">>();
+  for (const pull of pulls) {
+    if (!isJsonRecord(pull.pull.base)) continue;
+    const branch = getJsonString(pull.pull.base, "ref");
+    const baseSha = getJsonString(pull.pull.base, "sha");
+    const title = getJsonString(pull.pull, "title").replace(/[\r\n]/g, " ");
+    if (!branch || !shaPattern.test(baseSha)) continue;
+    open.set(pull.number, { branch, baseSha, titleFingerprint: prTitleFingerprint(title), headSha: pull.headSha });
+  }
+  const plan = planHistoricalPrReads(existing.document, id, open, Date.now(), limit);
+  const facts: PrLifecycleFacts[] = [];
+  const unverified: { taskId: string; observedAt: number }[] = [];
+  for (const candidate of plan) {
+    const observedAt = Date.now();
+    summary.checked++;
+    try {
+      // The open-list snapshot is only a hint. Require a fresh exact PR read.
+      const raw = await reader.get(`repos/${repository}/pulls/${candidate.prNumber}`);
+      const lifecycle = parsePrLifecycleFacts(raw, repository, id, candidate.prNumber, observedAt);
+      if (lifecycle) facts.push(lifecycle);
+      else unverified.push({ taskId: candidate.taskId, observedAt });
+    } catch {
+      unverified.push({ taskId: candidate.taskId, observedAt });
+      // A degraded read is never a closure proof; avoid a burst of extra reads.
+      break;
+    }
+  }
+  summary.unverified = unverified.length;
+  if (!facts.length && !unverified.length) return summary;
+  await store.update(shard, (current, now) => {
+    if (!current) throw new CliError("PR history observation shard disappeared.", 75);
+    let ledger = current;
+    let retired = 0;
+    for (const item of facts) {
+      const next = reconcileHistoricalPrObservation(ledger, item, now.getTime());
+      ledger = next.document;
+      retired += next.retired;
+    }
+    for (const item of unverified) {
+      const task = ledger.tasks[item.taskId];
+      if (task && Date.parse(task.updated_at) <= item.observedAt &&
+          !["Merged", "Superseded"].includes(task.state)) ledger = appendRecovery(ledger, item.taskId, "pr-history-unverified", now.toISOString());
+    }
+    summary.retired = retired;
+    return ledger;
+  }, "Reconcile historical PR observations");
+  return summary;
+}
+
 async function main(): Promise<void> {
   const policyRaw = readRepositoryPolicyText() ?? "";
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
@@ -1150,6 +1216,7 @@ async function main(): Promise<void> {
     target
   );
   console.log(JSON.stringify({ merge_queues: queues }));
+  const historicalCandidates: { repository: string; pulls: readonly PullFacts[] }[] = [];
   const result = await scanOpenPullRequests(
     policy,
     reader,
@@ -1193,6 +1260,7 @@ async function main(): Promise<void> {
     branchPolicy,
     process.env.GITHUB_SHA ?? "",
     async (repository, pulls) => {
+      if (process.env.GITHUB_EVENT_NAME === "schedule") historicalCandidates.push({ repository, pulls });
       // Only repositories granted queue governance can own queue refs.
       if (!hasRepositoryCapability(repository, policy, "merge-queue")) return;
       try {
@@ -1203,6 +1271,41 @@ async function main(): Promise<void> {
     }
   );
 
+  // Complete critical PR intake first. Historical reconciliation is optional,
+  // bounded by the existing REST reserve, and reuses the existing state
+  // transport and scoped controller credentials. No new scheduler or grants.
+  if (historicalCandidates.length > 0) {
+    const summary = { checked: 0, retired: 0, unverified: 0, deferred: false };
+    try {
+      const budget = evaluateGithubCoreBudget(await baseReader.get("rate_limit"));
+      if (budget.remaining <= budget.reserve + 80) summary.deferred = true;
+      else {
+        const store = new StateLedgerStore({
+          key: deriveStateLedgerKeyFromStatusKeyring(process.env.AW_STATUS_KEYRING ?? ""),
+          namespace: controlRepository,
+          transport: createGithubContentsTransport({ repository: controlRepository, readToken: controlToken, writeToken: dispatchToken, apiUrl }),
+        });
+        const offset = Math.floor(Date.now() / 3_600_000) % historicalCandidates.length;
+        const ordered = [...historicalCandidates.slice(offset), ...historicalCandidates.slice(0, offset)];
+        for (const item of ordered) {
+          if (summary.checked >= 12) { summary.deferred = true; break; }
+          const next = await reconcileRepositoryPrHistory(baseReader, store, item.repository, item.pulls, Math.min(2, 12 - summary.checked));
+          summary.checked += next.checked;
+          summary.retired += next.retired;
+          summary.unverified += next.unverified;
+          if (next.unverified) { summary.deferred = true; break; }
+        }
+      }
+    } catch {
+      summary.deferred = true;
+      console.warn("Historical PR observation reconciliation unavailable; signed gates remain authoritative.");
+    }
+    console.log(JSON.stringify({ pr_history_observations: summary }));
+    await appendLines(process.env.GITHUB_STEP_SUMMARY, [
+      "### Historical PR observations (read-back only)",
+      `Checked: ${summary.checked}; observations retired: ${summary.retired}; unverified: ${summary.unverified}; deferred: ${summary.deferred}.`,
+    ]);
+  }
   console.log(JSON.stringify(result));
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "### PR intake (not final PR verdicts)",

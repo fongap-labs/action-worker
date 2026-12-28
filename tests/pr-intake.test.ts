@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createEmptyLedger, createTaskRecord, stateShardForRepository, upsertTask, validateTaskIdentity } from "../scripts/state-ledger.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import {
   scanOpenPullRequests,
+  reconcileRepositoryPrHistory,
   shouldRetryDependencyPublish,
   shouldRetryOperationalMerge,
 } from "../scripts/intake-open-prs.ts";
@@ -1029,4 +1031,34 @@ test("private terminal CI failure is blocked without another reservation or disp
   undefined, async () => { throw new Error("must not reserve"); }, "", undefined, shaC);
   assert.equal(result.blocked_ci_evidence, 1);
   assert.equal(result.dispatched, 0);
+});
+
+test("historical intake reuses state transport and performs exact read-only PR checks without inferring historical success", async () => {
+  const repository = "fongap-labs/ai-gateway";
+  const id = 1810;
+  const shard = stateShardForRepository(id);
+  const old = createTaskRecord(validateTaskIdentity({
+    repository_id: id, target_ref: "refs/heads/main", pr_number: 99, merge_group_id: null,
+    head_sha: shaA, effective_merge_sha: shaA, workflow_version: "old",
+    policy_digest: "old", execution_scope: "pr-governance"
+  }), "2026-01-01T00:00:00Z");
+  let ledger = upsertTask(createEmptyLedger(shard, "2026-01-01T00:00:00Z"), old);
+  const calls: string[] = [];
+  const fixture = {
+    async read(key: string) { assert.equal(key, shard); return { document: ledger, version: "v", path: "ledger" }; },
+    async update(key: string, mutate: (record: typeof ledger | null, now: Date) => typeof ledger) {
+      assert.equal(key, shard); ledger = mutate(ledger, new Date());
+      return { document: ledger, version: "v2", retries: 0, written: true };
+    }
+  };
+  const result = await reconcileRepositoryPrHistory({ async get(path) {
+    calls.push(path);
+    if (path === `repos/${repository}`) return { id, full_name: repository, archived: false };
+    if (path.endsWith("/pulls/99")) return { number: 99, state: "closed", merged: true, title: "fix: example",
+      base: { ref: "main", sha: shaB, repo: { id, full_name: repository } }, head: { sha: shaA } };
+    throw new Error("unexpected read");
+  } }, fixture, repository, [], 2);
+  assert.deepEqual(calls, [`repos/${repository}`, `repos/${repository}/pulls/99`]);
+  assert.deepEqual(result, { checked: 1, retired: 1, unverified: 0 });
+  assert.equal(ledger.tasks[old.task_id]?.state, "Superseded");
 });

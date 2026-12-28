@@ -179,11 +179,14 @@ async function main(): Promise<void> {
     if (command === "close-pr-observations") {
       const merged = process.env.AW_STATE_PR_MERGED;
       if (merged !== "true" && merged !== "false") throw new CliError("Closed PR observation is invalid.", 65);
-      const closed: ClosedPrObservation = { repository_id: repositoryId, target_ref: `refs/heads/${branch}`, pr_number: prNumber, head_sha: headSha, merged: merged === "true" };
+      const observedAt = Date.parse(process.env.AW_STATE_PR_OBSERVED_AT ?? "");
+      const titleFingerprint = process.env.AW_STATE_TITLE_FINGERPRINT ?? "";
+      if (!Number.isFinite(observedAt) || !/^[0-9a-f]{64}$/.test(titleFingerprint)) throw new CliError("Closed PR observation time or title is invalid.", 65);
+      const closed: ClosedPrObservation = { repository_id: repositoryId, target_ref: `refs/heads/${branch}`, pr_number: prNumber, head_sha: headSha, merged: merged === "true", title_fingerprint: titleFingerprint };
       let count = 0;
       const result = await store.update(shard, (current, now) => {
         if (!current) throw new CliError("PR observation shard disappeared.", 75);
-        const next = closePrObservations(current, closed, now.getTime());
+        const next = closePrObservations(current, closed, now.getTime(), observedAt);
         count = next.closed;
         return next.document;
       }, "Record observed PR closure");
@@ -246,10 +249,15 @@ async function main(): Promise<void> {
     const archiveBytes = archiveEntries.reduce((sum, entry) => sum + entry.size, 0);
     const shards = await store.listShards();
     const details: unknown[] = [];
+    const prObservationStates: Record<string, number> = {};
     for (const shardName of shards) {
       const loaded = await store.read(shardName);
       if (!loaded) continue;
       const capacity = measureStateLedgerCapacity(loaded.document);
+      for (const task of Object.values(loaded.document.tasks)) {
+        if (!task.identity.execution_scope.startsWith("pr-governance")) continue;
+        prObservationStates[task.state] = (prObservationStates[task.state] ?? 0) + 1;
+      }
       const encrypted = entries.find((entry) => entry.path === loaded.path)?.size ?? null;
       const archivePath = `${loaded.path.slice(0, -".json".length)}${STATE_LEDGER_ARCHIVE_SUFFIX}.json`;
       const archiveEncrypted =
@@ -330,7 +338,8 @@ async function main(): Promise<void> {
           snapshot_warning_bytes: STATE_LEDGER_SNAPSHOT_WARNING_BYTES,
           repository,
           history,
-          shards_detail: details,
+        pr_observation_states: prObservationStates,
+        shards_detail: details,
         },
         null,
         2

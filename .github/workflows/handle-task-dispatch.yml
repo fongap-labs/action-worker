@@ -83,6 +83,18 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-dispatch-payload
 
+      - name: Record scheduled delivery correlation
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          request_id="$(jq -r '.client_payload.request_id // empty' "$GITHUB_EVENT_PATH")"
+          if [[ "$request_id" =~ ^task-schedule-[0-9a-f]{32}$ ]]; then
+            # The raw request identifier is already masked. Only its digest is
+            # logged, so dispatch can be linked to the actual jobs and result.
+            correlation="$(printf '%s' "$request_id" | sha256sum | cut -d ' ' -f 1)"
+            printf 'Scheduled task delivery correlation: %s\n' "$correlation"
+          fi
+
       - name: Resolve task source read scope
         id: task_scope
         env:

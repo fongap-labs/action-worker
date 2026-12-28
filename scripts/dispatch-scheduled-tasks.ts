@@ -291,25 +291,37 @@ async function markDispatched(task: ScheduledTask, token: string): Promise<void>
   );
 }
 
+export function scheduledTaskRequestId(task: ScheduledTask): string {
+  const identity = createHash("sha256")
+    .update(`${task.repository}\n${task.project}\n${task.slot}\n${task.head_sha}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `task-schedule-${identity}`;
+}
+
+/** Safe correlation with the receiver's workflow run. It is not admission,
+ * a terminal verdict or a raw private task identifier. */
+export function scheduledTaskDeliveryCorrelation(task: ScheduledTask): string {
+  return createHash("sha256").update(scheduledTaskRequestId(task)).digest("hex");
+}
+
 async function dispatchTask(
   controlRepository: string,
   token: string,
   task: ScheduledTask
 ): Promise<void> {
-  const identity = createHash("sha256")
-    .update(`${task.repository}\n${task.project}\n${task.slot}\n${task.head_sha}`)
-    .digest("hex")
-    .slice(0, 32);
   const body = {
     event_type: "run-task",
     client_payload: {
       schema_version: "1",
-      request_id: `task-schedule-${identity}`,
+      request_id: scheduledTaskRequestId(task),
       project: task.project,
       bootstrap_ref: task.head_sha,
       repository: task.repository,
     },
   };
+  const correlation = scheduledTaskDeliveryCorrelation(task);
+  console.log(`Scheduled task request correlation: ${correlation} (delivery attempted).`);
   await runCommand(
     "gh",
     ["api", "--method", "POST", `repos/${controlRepository}/dispatches`, "--input", "-"],
@@ -320,6 +332,7 @@ async function dispatchTask(
       maxBuffer: 1024 * 1024,
     }
   );
+  console.log(`Scheduled task delivery correlation: ${correlation} (accepted; inspect matching receiver jobs for execution outcome).`);
 }
 
 async function main(): Promise<void> {

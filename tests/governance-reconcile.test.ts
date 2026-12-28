@@ -7,11 +7,15 @@ import {
   completePrObservation,
   closePrObservations,
   readVerifiedPrObservation,
+  parsePrLifecycleFacts,
+  planHistoricalPrReads,
+  reconcileHistoricalPrObservation,
   reconcileGovernanceEvent,
   type GovernanceEvent,
 } from "../scripts/governance-reconcile.ts";
 import {
   acquireDocumentLease,
+  appendRecovery,
   createEmptyLedger,
   createTaskRecord,
   maintainStateLedger,
@@ -657,4 +661,49 @@ test("actual outcome requires both latest signed gates from the exact PR, head, 
   assert.deepEqual(await read(attestFixtureStatuses(statuses.map(s => ({ ...s, description: "wrong title" })), repository, headSha, 2)), { kind: "interrupted" });
   assert.deepEqual(await read(attestFixtureStatuses([statuses[0], { ...statuses[1], state: "failure" }], repository, headSha, 2)), { kind: "interrupted" });
   assert.deepEqual(await read(attestFixtureStatuses(statuses.map(s => ({ ...s, state: "failure" })), repository, headSha, 2)), { kind: "verified", state: "failure", observedAt: nowIso, merged: false });
+});
+
+test("historical observation reads are bounded, back off on unavailable evidence, and never infer closure from an open-list hint", () => {
+  const title = prTitleFingerprint("fix: example");
+  const base = "c".repeat(40);
+  const i = identity(1, { execution_scope: `pr-governance:${base}:${title}` });
+  const old = createTaskRecord(i, nowIso);
+  const unrelated = createTaskRecord(identity(2, { execution_scope: "ci" }), nowIso);
+  const unverified = createTaskRecord(identity(3, { execution_scope: "pr-governance" }), nowIso);
+  let doc = upsertTask(upsertTask(upsertTask(baseDocument(), old), unrelated), unverified);
+  doc = appendRecovery(doc, unverified.task_id, "pr-history-unverified", nowIso);
+  const current = { branch: "main", headSha, baseSha: base, titleFingerprint: title };
+  assert.deepEqual(planHistoricalPrReads(doc, 1810, new Map([[1, current]]), nowMs+1000, 12), []);
+  assert.deepEqual(planHistoricalPrReads(doc, 1810, new Map(), nowMs+1000, 1), [{ prNumber: 1, taskId: old.task_id }]);
+  assert.deepEqual(planHistoricalPrReads(doc, 1810, new Map([[1, { ...current, titleFingerprint: "d".repeat(64) }]]), nowMs+1000, 1), [{ prNumber: 1, taskId: old.task_id }]);
+  assert.deepEqual(planHistoricalPrReads(doc, 1810, new Map([[1, current]]), nowMs+25*60*60_000, 1), [{ prNumber: 3, taskId: unverified.task_id }]);
+  assert.equal(planHistoricalPrReads(doc, 1810, new Map(), nowMs+1000, 0).length, 0);
+  assert.equal(doc.tasks[old.task_id]?.state, "Pending");
+});
+
+test("historical exact PR metadata retires stale observations, protects active/new work, and does not invent a pass", () => {
+  const repository = "fongap-labs/ai-gateway";
+  const title = "fix: example";
+  const scope = `pr-governance:${"c".repeat(40)}:${prTitleFingerprint(title)}`;
+  const old = createTaskRecord(identity(1, { execution_scope: scope }), nowIso);
+  const ledger = upsertTask(baseDocument(), old);
+  const raw = { number: 1, title, state: "closed", merged: true,
+    base: { ref: "main", sha: "c".repeat(40), repo: { id: 1810, full_name: repository } },
+    head: { sha: headSha } };
+  const facts = parsePrLifecycleFacts(raw, repository, 1810, 1, nowMs+1000)!;
+  assert.ok(facts);
+  const retired = reconcileHistoricalPrObservation(ledger, facts, nowMs+2000);
+  assert.equal(retired.retired, 1);
+  assert.equal(retired.document.tasks[old.task_id]?.state, "Superseded");
+  assert.match(retired.document.tasks[old.task_id]?.last_error ?? "", /no matching observed signed pass/);
+  const newer = upsertTask(ledger, { ...old, updated_at: new Date(nowMs+1500).toISOString() });
+  assert.equal(reconcileHistoricalPrObservation(newer, facts, nowMs+2000).retired, 0);
+  assert.equal(parsePrLifecycleFacts({ ...raw, base: { ...raw.base, repo: { id: 999, full_name: repository } } }, repository, 1810, 1, nowMs+1000), undefined);
+  const open = parsePrLifecycleFacts({ ...raw, state: "open", merged: false, title: "fix: changed" }, repository, 1810, 1, nowMs+1000)!;
+  assert.equal(reconcileHistoricalPrObservation(ledger, open, nowMs+2000).document.tasks[old.task_id]?.state, "Superseded");
+  const passed = { ...old, state: "Passed" as const };
+  const exact = reconcileHistoricalPrObservation(upsertTask(ledger, passed), facts, nowMs+2000);
+  assert.equal(exact.document.tasks[old.task_id]?.state, "Merged");
+  const changed = parsePrLifecycleFacts({ ...raw, title: "fix: changed" }, repository, 1810, 1, nowMs+1000)!;
+  assert.equal(reconcileHistoricalPrObservation(upsertTask(ledger, passed), changed, nowMs+2000).document.tasks[old.task_id]?.state, "Superseded");
 });

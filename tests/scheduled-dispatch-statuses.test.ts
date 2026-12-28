@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { wasScheduledDeployDispatched } from "../scripts/dispatch-scheduled-deploys.ts";
-import { type ScheduledTask, wasDispatched } from "../scripts/dispatch-scheduled-tasks.ts";
+import { type ScheduledTask, scheduledTaskRequestId, scheduledTaskDeliveryCorrelation, wasDispatched } from "../scripts/dispatch-scheduled-tasks.ts";
 import {
   blockedSourceEvidence,
   dispatchWithReservation,
@@ -330,4 +332,20 @@ test("known signed source failure blocks task dispatch, unverified or pending cl
   assert.equal(blockedSourceEvidence({ statuses: [attestFixtureStatuses({ ...failed, context: "Main Write Guard" }, repository, sha)] }, repository, sha, control), "main-write");
   assert.equal(blockedSourceEvidence({ statuses: [failed] }, repository, sha, control), null);
   assert.equal(blockedSourceEvidence({ statuses: [attestFixtureStatuses({ ...failed, state: "pending" }, repository, sha)] }, repository, sha, control), null);
+});
+
+test("scheduled requests expose the same opaque delivery correlation in the receiver without exposing private request ids", () => {
+  const task: ScheduledTask = { repository, head_sha: sha, project: "MarketBrief", slot: recentSlot };
+  const id = scheduledTaskRequestId(task);
+  assert.match(id, /^task-schedule-[0-9a-f]{32}$/);
+  const receipt = scheduledTaskDeliveryCorrelation(task);
+  assert.equal(receipt, createHash("sha256").update(id).digest("hex"));
+  assert.notEqual(receipt, scheduledTaskDeliveryCorrelation({ ...task, slot: oldSlot }));
+  assert.notEqual(receipt, scheduledTaskDeliveryCorrelation({ ...task, head_sha: "b".repeat(40) }));
+  const workflow = readFileSync(".github/workflows/handle-task-dispatch.yml", "utf8");
+  const step = workflow.slice(workflow.indexOf("      - name: Record scheduled delivery correlation"), workflow.indexOf("      - name: Resolve task source read scope"));
+  assert.match(step, /sha256sum/);
+  assert.match(step, /Scheduled task delivery correlation: %s/);
+  assert.doesNotMatch(step, /echo "\$request_id"/);
+  assert.ok(workflow.indexOf("      - name: Validate request payload") < workflow.indexOf("      - name: Record scheduled delivery correlation"));
 });
