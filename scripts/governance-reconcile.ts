@@ -530,6 +530,7 @@ export type ClosedPrObservation = {
   pr_number: number;
   head_sha: string;
   merged: boolean;
+  title_fingerprint?: string;
 };
 
 /** Closing a PR is an operational fact, not a gate verdict. Only a previously
@@ -537,7 +538,8 @@ export type ClosedPrObservation = {
 export function closePrObservations(
   document: StateLedgerDocument,
   closed: ClosedPrObservation,
-  nowMs: number
+  nowMs: number,
+  observedAtMs = nowMs
 ): { document: StateLedgerDocument; closed: number } {
   let ledger = validateStateLedgerDocument(document);
   const now = shaTime(nowMs);
@@ -546,13 +548,15 @@ export function closePrObservations(
     const i = task.identity;
     if (!i.execution_scope.startsWith("pr-governance") || i.repository_id !== closed.repository_id ||
         i.target_ref !== closed.target_ref || i.pr_number !== closed.pr_number ||
-        task.state === "Merged" || task.state === "Superseded") continue;
+        Date.parse(task.updated_at) > observedAtMs || task.state === "Merged" || task.state === "Superseded") continue;
     const lease = ledger.leases[task.task_id];
     // On a merge, leave the exact in-flight gate to publish its own signed
     // verdict first. A closed-unmerged PR cannot authorize a new attempt.
     if (closed.merged && i.head_sha === closed.head_sha && task.state === "Running" &&
         lease && leaseIsActive(lease, nowMs)) continue;
+    const title = /^pr-governance:[0-9a-f]{40}:([0-9a-f]{64})$/.exec(i.execution_scope)?.[1];
     const merged = closed.merged && i.head_sha === closed.head_sha &&
+      (closed.title_fingerprint === undefined || title === closed.title_fingerprint) &&
       (task.state === "Passed" || task.state === "Queued");
     if (lease) ledger = releaseDocumentLease(ledger, task.task_id, lease.lease_id, lease.owner);
     ledger = upsertTask(ledger, validateTaskRecord({
@@ -564,4 +568,103 @@ export function closePrObservations(
     count++;
   }
   return { document: ledger, closed: count };
+}
+
+export type PrLifecycleFacts = {
+  repositoryId: number;
+  prNumber: number;
+  branch: string;
+  headSha: string;
+  baseSha: string;
+  titleFingerprint: string;
+  state: "open" | "closed";
+  merged: boolean;
+  observedAt: number;
+};
+
+export function parsePrLifecycleFacts(
+  raw: unknown, repository: string, repositoryId: number, prNumber: number, observedAt: number
+): PrLifecycleFacts | undefined {
+  if (!isJsonRecord(raw) || raw.number !== prNumber || !Number.isFinite(observedAt) ||
+      (raw.state !== "open" && raw.state !== "closed") || typeof raw.merged !== "boolean" ||
+      !isJsonRecord(raw.base) || !isJsonRecord(raw.base.repo) || !isJsonRecord(raw.head) ||
+      raw.base.repo.id !== repositoryId || raw.base.repo.full_name !== repository ||
+      typeof raw.base.ref !== "string" || !raw.base.ref || typeof raw.title !== "string" ||
+      !/^[0-9a-f]{40}$/.test(getJsonString(raw.head, "sha")) ||
+      !/^[0-9a-f]{40}$/.test(getJsonString(raw.base, "sha")) ||
+      (raw.state === "open" && raw.merged)) return undefined;
+  return {
+    repositoryId, prNumber, observedAt, branch: raw.base.ref,
+    headSha: getJsonString(raw.head, "sha"), baseSha: getJsonString(raw.base, "sha"),
+    titleFingerprint: prTitleFingerprint(raw.title.replace(/[\r\n]/g, " ")),
+    state: raw.state, merged: raw.merged,
+  };
+}
+
+function prInputObsolete(task: TaskRecord, facts: Pick<PrLifecycleFacts, "branch" | "headSha" | "baseSha" | "titleFingerprint">): boolean {
+  const i = task.identity;
+  if (i.target_ref !== `refs/heads/${facts.branch}` || i.head_sha !== facts.headSha) return true;
+  const scope = /^pr-governance:([0-9a-f]{40}):([0-9a-f]{64})$/.exec(i.execution_scope);
+  return scope !== null && (scope[1] !== facts.baseSha || scope[2] !== facts.titleFingerprint);
+}
+
+type PrReadHint = Pick<PrLifecycleFacts, "branch" | "headSha" | "baseSha" | "titleFingerprint">;
+
+/** Plan only a bounded set of potentially stale observations. Open PR list
+ * data is a hint, never closure proof. An unavailable exact read backs off. */
+export function planHistoricalPrReads(
+  document: StateLedgerDocument, repositoryId: number, open: ReadonlyMap<number, PrReadHint>, nowMs: number, limit: number
+): { prNumber: number; taskId: string }[] {
+  if (!Number.isSafeInteger(limit) || limit < 0 || limit > 12) throw new CliError("PR observation read budget is invalid.", 65);
+  const chosen = new Map<number, { prNumber: number; taskId: string }>();
+  const recentUnverified = new Set(document.recovery.filter(r => r.event === "pr-history-unverified" &&
+    nowMs - Date.parse(r.at) < 24 * 60 * 60_000).map(r => document.tasks[r.task_id]?.identity.pr_number));
+  const tasks = Object.values(document.tasks).sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+  for (const task of tasks) {
+    const i = task.identity;
+    if (chosen.size >= limit) break;
+    if (i.repository_id !== repositoryId || i.pr_number === null || !i.execution_scope.startsWith("pr-governance") ||
+        ["Merged", "Superseded"].includes(task.state) || chosen.has(i.pr_number) || recentUnverified.has(i.pr_number)) continue;
+    const lease = document.leases[task.task_id];
+    if (lease && leaseIsActive(lease, nowMs)) continue;
+    const current = open.get(i.pr_number);
+    if (current && !prInputObsolete(task, current)) continue;
+    chosen.set(i.pr_number, { prNumber: i.pr_number, taskId: task.task_id });
+  }
+  return [...chosen.values()];
+}
+
+/** Project only independently fetched lifecycle facts. Never synthesize a
+ * historical gate result: an old record without a signed pass stays unverified
+ * on closure. A changed head/base/title/branch retires only inactive records. */
+export function reconcileHistoricalPrObservation(
+  document: StateLedgerDocument, facts: PrLifecycleFacts, nowMs: number
+): { document: StateLedgerDocument; retired: number } {
+  let ledger = validateStateLedgerDocument(document);
+  let count = 0;
+  if (facts.state === "closed") {
+    const closed = closePrObservations(ledger, {
+      repository_id: facts.repositoryId, pr_number: facts.prNumber, target_ref: `refs/heads/${facts.branch}`,
+      head_sha: facts.headSha, merged: facts.merged, title_fingerprint: facts.titleFingerprint,
+    }, nowMs, facts.observedAt);
+    ledger = closed.document;
+    count += closed.closed;
+  }
+  const now = shaTime(nowMs);
+  for (const task of Object.values(ledger.tasks)) {
+    const i = task.identity;
+    if (!i.execution_scope.startsWith("pr-governance") || i.repository_id !== facts.repositoryId ||
+        i.pr_number !== facts.prNumber || ["Merged", "Superseded"].includes(task.state) ||
+        Date.parse(task.updated_at) > facts.observedAt || !prInputObsolete(task, facts)) continue;
+    // If a PR merged, its exact matching in-flight observation still owns its
+    // chance to record the result. Unrelated active work is not overwritten.
+    const lease = ledger.leases[task.task_id];
+    if (lease && leaseIsActive(lease, nowMs)) continue;
+    if (lease) ledger = releaseDocumentLease(ledger, task.task_id, lease.lease_id, lease.owner);
+    ledger = upsertTask(ledger, validateTaskRecord({ ...task, state: "Superseded",
+      failure_class: null, resume_at: null, last_error: "Observed PR input moved; no historical pass inferred", updated_at: now }));
+    ledger = appendRecovery(ledger, task.task_id, "pr-history-obsolete", now);
+    count++;
+  }
+  return { document: ledger, retired: count };
 }

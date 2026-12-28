@@ -82,6 +82,7 @@ jobs:
         run: |
           set -Eeuo pipefail
 
+          observed_at="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
           pull="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
           state="$(jq -r '.state' <<< "$pull")"
           [ "$state" = "closed" ] || {
@@ -92,6 +93,8 @@ jobs:
           head_sha="$(jq -r '.head.sha' <<< "$pull")"
           target_branch="$(jq -r '.base.ref' <<< "$pull")"
           repository_id="$(jq -r '.base.repo.id' <<< "$pull")"
+          title="$(jq -r '.title // empty' <<< "$pull")"
+          title_fingerprint="$(printf '%s' "$title" | tr '\r\n' ' ' | sha256sum | cut -d ' ' -f 1)"
           [[ "$repository_id" =~ ^[1-9][0-9]*$ ]] || exit 65
           [[ "$(jq -r '.base.repo.full_name' <<< "$pull")" == "$REPOSITORY" ]] || exit 65
           [[ "$(jq -r '.number' <<< "$pull")" == "$PR_NUMBER" ]] || exit 65
@@ -102,6 +105,8 @@ jobs:
             echo "head_sha=$head_sha"
             echo "target_branch=$target_branch"
             echo "repository_id=$repository_id"
+            echo "title_fingerprint=$title_fingerprint"
+            echo "observed_at=$observed_at"
           } >> "$GITHUB_OUTPUT"
 
       - name: Resolve target branch record
@@ -139,6 +144,8 @@ jobs:
           AW_STATE_PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           AW_STATE_HEAD_SHA: ${{ steps.closed.outputs.head_sha }}
           AW_STATE_PR_MERGED: ${{ steps.closed.outputs.merged }}
+          AW_STATE_TITLE_FINGERPRINT: ${{ steps.closed.outputs.title_fingerprint }}
+          AW_STATE_PR_OBSERVED_AT: ${{ steps.closed.outputs.observed_at }}
         run: node scripts/governance-ledger-cli.ts close-pr-observations
 
   # A merged pull request keeps its governance run: the Main Write Guard proves the main write
