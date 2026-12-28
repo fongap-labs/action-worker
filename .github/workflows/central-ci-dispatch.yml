@@ -60,9 +60,11 @@ jobs:
       source: ${{ steps.request_metadata.outputs.source || 'event' }}
       request_id: ${{ steps.request_metadata.outputs.request_id || github.run_id }}
       ci_recipe_plan: ${{ steps.recipe_prepare.outputs.plan }}
+      ci_recipe_public: ${{ steps.identity_mask.outputs.shadow_public_identity == 'true' && steps.visibility.outputs.shadow_public_identity == 'true' && 'true' || 'false' }}
 
     steps:
       - name: Mask target repository and commit identities
+        id: identity_mask
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -71,12 +73,20 @@ jobs:
           # Private or unverifiable repositories remain masked (fail closed).
           target_repository="$(jq -r '.client_payload.repository // empty' "$GITHUB_EVENT_PATH")"
           public_repository=""
+          shadow_public_identity=false
           if [[ "$target_repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-            is_private="$(curl -fsS --max-time 8 --header 'Accept: application/vnd.github+json' "https://api.github.com/repos/$target_repository" 2>/dev/null | jq -r 'if .private == false then "false" else empty end' || true)"
+            repository_metadata="$(curl -fsS --max-time 8 --header 'Accept: application/vnd.github+json' "https://api.github.com/repos/$target_repository" 2>/dev/null || true)"
+            is_private="$(jq -r 'if .private == false then "false" else empty end' <<< "$repository_metadata" 2>/dev/null || true)"
             if [[ "$is_private" == "false" ]]; then
               public_repository="$target_repository"
+              # Shadow observations have a stricter public-only boundary than
+              # generic CI. An unknown or masked identity is not reconstructed.
+              if jq -e --arg expected "$target_repository" '.full_name == $expected and .private == false and .visibility == "public"' <<< "$repository_metadata" >/dev/null 2>&1; then
+                shadow_public_identity=true
+              fi
             fi
           fi
+          echo "shadow_public_identity=$shadow_public_identity" >> "$GITHUB_OUTPUT"
           # Job outputs use field names for matching revisions, so even valid SHAs stay masked.
           jq -r '
             (.client_payload // {}) |
@@ -246,7 +256,13 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          echo "is_private=$(gh api "repos/$REPOSITORY" --jq '.private')" >> "$GITHUB_OUTPUT"
+          repository_metadata="$(gh api "repos/$REPOSITORY")"
+          echo "is_private=$(jq -r '.private' <<< "$repository_metadata")" >> "$GITHUB_OUTPUT"
+          shadow_public_identity=false
+          if jq -e --arg expected "$REPOSITORY" '.full_name == $expected and .private == false and .visibility == "public"' <<< "$repository_metadata" >/dev/null 2>&1; then
+            shadow_public_identity=true
+          fi
+          echo "shadow_public_identity=$shadow_public_identity" >> "$GITHUB_OUTPUT"
 
       # Queue CI is public-only until private queue commits have source-owned evidence.
       - name: Require a public repository for queued commit CI
@@ -614,10 +630,11 @@ jobs:
       # execution plan, required jobs, the CI verdict, or any repository write.
       - name: Observe trusted CI recipe
         id: recipe_prepare
-        if: steps.visibility.outputs.is_private == 'false' && steps.execution_plan.outputs.full_ci_required == 'true' && steps.execution_plan.outputs.run_linux == 'true'
+        if: steps.identity_mask.outputs.shadow_public_identity == 'true' && steps.visibility.outputs.shadow_public_identity == 'true' && steps.visibility.outputs.is_private == 'false' && steps.execution_plan.outputs.full_ci_required == 'true' && steps.execution_plan.outputs.run_linux == 'true'
         continue-on-error: true
         env:
           CI_RECIPE_PRIVATE: ${{ steps.visibility.outputs.is_private }}
+          CI_RECIPE_PUBLIC_VERIFIED: ${{ steps.identity_mask.outputs.shadow_public_identity == 'true' && steps.visibility.outputs.shadow_public_identity == 'true' && 'true' || 'false' }}
           CI_RECIPE_REPOSITORY: ${{ format('{0}/{1}', steps.api_scope.outputs.owner, steps.api_scope.outputs.repository_name) }}
           CI_RECIPE_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch }}
           CI_RECIPE_EVENT: ${{ github.event.action }}
@@ -1334,10 +1351,11 @@ jobs:
       # the existing Actions artifact service. It cannot release a gate.
       - name: Record successful CI recipe observation
         id: recipe_observation
-        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.is_private == 'false' && needs.prepare.outputs.ci_recipe_plan != ''
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.is_private == 'false' && needs.prepare.outputs.ci_recipe_public == 'true' && needs.prepare.outputs.ci_recipe_plan != ''
         continue-on-error: true
         env:
           CI_RECIPE_PRIVATE: ${{ needs.prepare.outputs.is_private }}
+          CI_RECIPE_PUBLIC_VERIFIED: ${{ needs.prepare.outputs.ci_recipe_public }}
           CI_RECIPE_PLAN: ${{ needs.prepare.outputs.ci_recipe_plan }}
           CI_RECIPE_HEAD: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
           GH_TOKEN: ${{ github.token }}

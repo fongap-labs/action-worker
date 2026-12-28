@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { CliError } from "../scripts/runtime-command.ts";
 import {
   canonicalSourceScript, collectShadowPlan, createSignedShadowReceipt, declaredCanonicalControl,
@@ -178,4 +179,29 @@ test("shadow CI observation cannot affect execution, gate or deployment and is p
   assert.match(workflow, /- name: Record successful CI recipe observation[\s\S]*?ci_publish.outputs.state == 'success'[\s\S]*?is_private == 'false'[\s\S]*?continue-on-error: true/);
   assert.equal((workflow.match(/needs\.prepare\.outputs\.ci_recipe_plan/g) ?? []).length, 2);
   assert.match(workflow, /- name: Store CI recipe observation[\s\S]*?if: steps\.recipe_observation\.outputs\.ready == 'true'[\s\S]*?retention-days: 14/);
+});
+
+
+test("shadow observation requires exact public identity from both existing visibility probes", () => {
+  const workflow = readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8");
+  const expression = '.full_name == $expected and .private == false and .visibility == "public"';
+  assert.equal(workflow.split(expression).length - 1, 2);
+  assert.match(workflow, /- name: Observe trusted CI recipe[\s\S]*?if: steps\.identity_mask\.outputs\.shadow_public_identity == 'true' && steps\.visibility\.outputs\.shadow_public_identity == 'true'/);
+  assert.match(workflow, /- name: Record successful CI recipe observation[\s\S]*?needs\.prepare\.outputs\.ci_recipe_public == 'true'/);
+  assert.match(workflow, /CI_RECIPE_PUBLIC_VERIFIED:.*needs\.prepare\.outputs\.ci_recipe_public/);
+  for (const [metadata, verified] of [
+    [{ full_name: input.repository, private: false, visibility: "public" }, true],
+    [{ full_name: input.repository, private: true, visibility: "private" }, false],
+    [{ full_name: input.repository, private: false }, false],
+    [{ full_name: input.repository, private: false, visibility: "internal" }, false],
+    [{ full_name: "outside/elsewhere", private: false, visibility: "public" }, false],
+    [{ message: "rate limited" }, false],
+    [null, false],
+  ] as const) {
+    const actual = spawnSync("jq", ["-e", "--arg", "expected", input.repository, expression], {
+      input: JSON.stringify(metadata), encoding: "utf8",
+    });
+    assert.equal(actual.error, undefined);
+    assert.equal(actual.status === 0, verified);
+  }
 });
