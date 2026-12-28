@@ -242,7 +242,9 @@ test('the transition ranks only the latest contiguous reconciled hours and resto
     return;
   }
   reset();
-  assert.match(THEME_CSS, /--composition-input:#9AB8FF;--composition-output:#D99A0D;/);
+  assert.ok(THEME_CSS.includes(THEME_CSS.includes('--code:var(--brand-soft);')
+    ? '--composition-input:#99BDD7;--composition-output:#D99A0D;'
+    : '--composition-input:#9AB8FF;--composition-output:#D99A0D;'));
   assert.match(THEME_CSS, /\.composition-input,\.metric-dot\.input\{background:var\(--composition-input\)\}/);
   assert.match(THEME_CSS, /\.composition-output,\.metric-dot\.output\{background:var\(--composition-output\)\}/);
   assert.doesNotMatch(THEME_CSS, /\.composition-metric\.metric-left strong\{color:/);

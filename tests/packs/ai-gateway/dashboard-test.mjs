@@ -944,8 +944,23 @@ try {
       assert.match(html, /Top 3/);
       assert.match(THEME_CSS, /--content:72rem/);
       assert.match(THEME_CSS, /--heat-0:#EBEEF5/);
-      assert.match(THEME_CSS, /--heat-4:#163680/);
-      assert.match(THEME_CSS, /--heat-4:#9AB8FF/);
+      // Historical palette remains valid for pinned consumers during the staged rollout.
+      // The updated palette must match as one complete, exact pair: mixed color sets fail.
+      const businessPalette = THEME_CSS.includes('--code:var(--brand-soft);');
+      if (businessPalette) {
+        assert.ok(THEME_CSS.includes('--brand:#005A9C;'));
+        assert.ok(THEME_CSS.includes('--data-1:var(--brand);--data-2:#66A0C4;--data-3:#FBBF24;--data-4:#BFD6E6;'));
+        assert.ok(THEME_CSS.includes('--composition-input:#99BDD7;--composition-output:#D99A0D;'));
+        assert.ok(THEME_CSS.includes('--heat-0:#EBEEF5;--heat-1:var(--data-4);--heat-2:var(--data-2);--heat-3:var(--brand);--heat-4:#003D6B;'));
+        assert.ok(THEME_CSS.includes('--heat-0:#202738;--heat-1:var(--brand-soft);--heat-2:var(--data-1);--heat-3:var(--data-2);--heat-4:var(--composition-input);'));
+        assert.doesNotMatch(THEME_CSS, /#(?:2458CC|7BA2F2|C7D6FA|9AB8FF|163680|1D3263|5785F0|EAF0FD)/i);
+      } else {
+        assert.ok(THEME_CSS.includes('--code:#EAF0FD;'));
+        assert.ok(THEME_CSS.includes('--data-1:var(--brand);--data-2:#7BA2F2;--data-3:#FBBF24;--data-4:#C7D6FA;'));
+        assert.ok(THEME_CSS.includes('--composition-input:#9AB8FF;--composition-output:#D99A0D;'));
+        assert.ok(THEME_CSS.includes('--heat-0:#EBEEF5;--heat-1:var(--data-4);--heat-2:var(--data-2);--heat-3:var(--brand);--heat-4:#163680;'));
+        assert.ok(THEME_CSS.includes('--heat-0:#202738;--heat-1:#1D3263;--heat-2:var(--data-1);--heat-3:#5785F0;--heat-4:#9AB8FF;'));
+      }
       assert.match(THEME_CSS, /\.usage-detail-grid\{[^}]*grid-template-columns:repeat\(12,minmax\(0,1fr\)\)/);
       assert.match(THEME_CSS, /\.activity-panel\{grid-column:span 8\}/);
       assert.match(THEME_CSS, /\.model-panel\{grid-column:span 4\}/);
