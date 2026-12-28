@@ -9,7 +9,7 @@ import {
   requiredGateContexts,
   workflowTrustRoles,
 } from "../scripts/governance-gate-contract.ts";
-import { governedBranches } from "../scripts/branch-publication-policy.ts";
+import { governedBranches, readBranchPolicy } from "../scripts/branch-publication-policy.ts";
 
 function fixture(): Record<string, unknown> {
   return JSON.parse(
@@ -161,4 +161,21 @@ test("every governed branch resolves exactly one gate identity", () => {
     missing.branch_status_contexts as Record<string, Record<string, Record<string, unknown>>>
   )["fongap-labs/delta"]!.main!.ci_evidence;
   assert.throws(() => parseGateContract(missing), /missing or unsupported keys/);
+});
+
+test("CI-only branch contexts remain separate from default and other branches", () => {
+  const sample = readBranchPolicy() as { repositories: Record<string, { governed_branches: Record<string, unknown> }> };
+  sample.repositories[control]!.governed_branches["engine/research"] = {
+    line_id: "research", release_id: "", ci_only: true, channels: [],
+    ruleset: { name: "Protect research", template: "protected" },
+  };
+  const gates = fixture();
+  const branches = (gates.branch_status_contexts as Record<string, Record<string, unknown>>)[control]!;
+  branches["engine/research"] = {
+    pr_governance: "research PR Governance", ci_evidence: "research CI Evidence", merge_validation: "research validate-merge",
+  };
+  const parsed = parseGateContract(gates, sample);
+  assert.notDeepEqual(requiredGateContexts(parsed, control, "engine/research"), requiredGateContexts(parsed, control, "main"));
+  branches["engine/research"] = branches.main!;
+  assert.throws(() => parseGateContract(gates, sample), /must be unique/);
 });

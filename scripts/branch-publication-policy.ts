@@ -19,6 +19,7 @@ export type GovernedBranch = {
   lineId: string;
   releaseId: string;
   channels: ReleaseChannel[];
+  ciOnly?: boolean;
   isDefault: boolean;
   rulesetName: string;
   rulesetTemplate: string;
@@ -27,7 +28,10 @@ export type GovernedBranch = {
 };
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const branchPattern = /^[A-Za-z0-9._-]+$/;
+const branchPattern = /^(?!.*\.\.)(?!.*(?:\.lock|\.)(?:\/|$))[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+export function isSafeBranchName(value: string): boolean {
+  return value.length <= 255 && value === value.trim() && branchPattern.test(value);
+}
 const identityPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function invalid(message = "Managed branch policy is invalid."): never {
@@ -54,7 +58,7 @@ function derivedLineId(branch: string): string {
 }
 
 function parseChannels(value: unknown, field: string): ReleaseChannel[] {
-  if (!Array.isArray(value) || value.length === 0) {
+  if (!Array.isArray(value)) {
     invalid(`Managed branch policy is invalid: ${field}.`);
   }
   const channels: ReleaseChannel[] = [];
@@ -90,6 +94,7 @@ function parseBranchPolicy(policy: unknown): Map<string, RepositoryBranchPolicy>
       `${repository}.default_branch`,
       branchPattern
     );
+    if (!isSafeBranchName(defaultBranch)) invalid();
     if (!isJsonRecord(value.governed_branches) || Object.keys(value.governed_branches).length === 0) {
       invalid();
     }
@@ -97,7 +102,7 @@ function parseBranchPolicy(policy: unknown): Map<string, RepositoryBranchPolicy>
     const lineIds = new Set<string>();
     const releaseIds = new Set<string>();
     for (const [branch, entry] of Object.entries(value.governed_branches)) {
-      if (!branchPattern.test(branch) || !isJsonRecord(entry)) invalid();
+      if (!isSafeBranchName(branch) || !isJsonRecord(entry)) invalid();
       const lineId =
         entry.line_id === undefined
           ? derivedLineId(branch)
@@ -109,6 +114,13 @@ function parseBranchPolicy(policy: unknown): Map<string, RepositoryBranchPolicy>
         true
       );
       const channels = parseChannels(entry.channels, `${repository}.${branch}.channels`);
+      if (entry.ci_only !== undefined && typeof entry.ci_only !== "boolean") invalid();
+      const ciOnly = entry.ci_only === true;
+      if (
+        ciOnly
+          ? channels.length !== 0 || branch === defaultBranch || releaseId !== "" || entry.merge_queue === true
+          : channels.length === 0
+      ) invalid();
       if (!isJsonRecord(entry.ruleset)) invalid();
       const rulesetName = text(
         entry.ruleset.name,
@@ -149,6 +161,7 @@ function parseBranchPolicy(policy: unknown): Map<string, RepositoryBranchPolicy>
         lineId,
         releaseId,
         channels,
+        ciOnly,
         isDefault,
         rulesetName,
         rulesetTemplate,
@@ -240,6 +253,17 @@ export function isGovernedBranchName(
   policy: unknown = readBranchPolicy()
 ): boolean {
   return governedBranchNames(policy).includes(branch);
+}
+
+/** Non-default public PR CI uses the existing branch-scoped path, not publication grants. */
+export function supportsNonDefaultPrCi(
+  repository: string,
+  branch: string,
+  policy: unknown = readBranchPolicy()
+): boolean {
+  const record = governedBranch(repository, branch, policy);
+  return record !== undefined && !record.isDefault &&
+    (record.ciOnly || record.channels.includes("beta"));
 }
 
 export function supportsChannel(
@@ -335,7 +359,8 @@ export function assertDefaultPublicationBranch(
   branch: string,
   policy: unknown = readBranchPolicy()
 ): void {
-  if (!isGovernedBranch(repository, branch, policy)) {
+  const record = governedBranch(repository, branch, policy);
+  if (!record || record.ciOnly) {
     throw new CliError("Publication requires a governed repository default branch.", 75);
   }
 }
@@ -385,7 +410,8 @@ export async function resolveOrdinaryTargetBranch(
     !isJsonRecord(metadata) ||
     metadata.full_name !== repository ||
     branch === "" ||
-    !isGovernedBranch(repository, branch, policy)
+    !isGovernedBranch(repository, branch, policy) ||
+    governedBranch(repository, branch, policy)?.ciOnly
   ) {
     throw new CliError("Managed repository default branch is not governed.", 75);
   }
@@ -482,6 +508,7 @@ export function mergeQueueRule(
   if (
     !supported ||
     !isGovernedBranch(repository, branch, policy) ||
+    governedBranch(repository, branch, policy)?.ciOnly ||
     !hasRepositoryCapability(repository, grants, "merge-queue")
   ) {
     return undefined;

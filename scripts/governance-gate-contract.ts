@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   findDefaultBranch,
   governedBranches,
+  isSafeBranchName,
   readBranchPolicy,
   repositoryBranches,
 } from "./branch-publication-policy.ts";
@@ -28,7 +29,6 @@ export type GateContract = {
 };
 
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const branchPattern = /^[A-Za-z0-9._-]+$/;
 
 function object(value: unknown, field: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -95,7 +95,7 @@ export function parseGateContract(raw: unknown, policy?: unknown): GateContract 
     const seen = new Set<string>();
     const repositoryContexts: Record<string, BranchGateContexts> = {};
     for (const branch of Object.keys(declaredBranches)) {
-      if (!branchPattern.test(branch)) {
+      if (!isSafeBranchName(branch)) {
         throw new CliError(`Invalid gate contract: branch ${repository}.${branch}.`, 65);
       }
       const entry = object(

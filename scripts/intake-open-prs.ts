@@ -6,6 +6,7 @@ import {
   isGovernedBranch,
   readBranchPolicy,
   supportsChannel,
+  supportsNonDefaultPrCi,
 } from "./branch-publication-policy.ts";
 import { hasVerifiedCiEvidence, trustedControlRunId } from "./ci-evidence.ts";
 import {
@@ -261,6 +262,7 @@ export async function observeMergeGroups(
       isJsonRecord(base.repo) &&
       base.repo.private === false &&
       base.repo.full_name === repository &&
+      !supportsNonDefaultPrCi(repository, getJsonString(base, "ref")) &&
       !supportsChannel(repository, getJsonString(base, "ref"), "beta") &&
       !isReservedMergeSourceRef(getJsonString(pull.pull.head, "ref"))
     );
@@ -696,8 +698,7 @@ export async function scanOpenPullRequests(
       const baseRepo = isJsonRecord(pull.pull.base) ? pull.pull.base.repo : undefined;
       const headRepo = isJsonRecord(pull.pull.head) ? pull.pull.head.repo : undefined;
       if (
-        !isDefaultBranch(repository, baseRef) &&
-        supportsChannel(repository, baseRef, "beta") &&
+        supportsNonDefaultPrCi(repository, baseRef) &&
         repository !== controlRepository &&
         headRef !== "" &&
         !isReservedMergeSourceRef(headRef) &&
@@ -1136,7 +1137,7 @@ async function main(): Promise<void> {
       await dispatchEvent(
         controlRepository,
         dispatchToken,
-        !isDefaultBranch(repository, branch) && supportsChannel(repository, branch, "beta")
+        supportsNonDefaultPrCi(repository, branch)
           ? "run-central-ci"
           : "run-pr-governance",
         repository,

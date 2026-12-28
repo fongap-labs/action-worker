@@ -113,6 +113,7 @@ pub struct GovernedBranch {
     pub line_id: String,
     pub release_id: String,
     pub channels: Vec<String>,
+    pub ci_only: bool,
     pub ruleset_name: String,
     pub ruleset_template: String,
     /// Explicit reviewed bootstrap: keep the native queue even before one is live.
@@ -213,11 +214,16 @@ impl BranchPolicy {
     }
 }
 
-fn valid_branch_name(branch: &str) -> bool {
+pub(crate) fn valid_branch_name(branch: &str) -> bool {
     !branch.is_empty()
-        && branch
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        && branch.len() <= 255
+        && !branch.contains("..")
+        && branch.split('/').all(|segment| {
+            segment.as_bytes().first().is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                && !segment.ends_with('.')
+                && !segment.ends_with(".lock")
+                && segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        })
 }
 
 /// Line identity defaults to the branch name at enrollment, then stays frozen in policy.
@@ -308,7 +314,15 @@ pub fn parse_branch_policy(policy: &Value) -> PolicyResult<BranchPolicy> {
                 }
                 parsed_channels.push(channel.to_string());
             }
-            if parsed_channels.is_empty() || !is_release_identity(&line_id) {
+            let ci_only = match entry.get("ci_only") {
+                None => false,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => return Err(invalid()),
+            };
+            if (ci_only && (!parsed_channels.is_empty() || branch == default_branch || !release_id.is_empty()))
+                || (!ci_only && parsed_channels.is_empty())
+                || !is_release_identity(&line_id)
+            {
                 return Err(invalid());
             }
             // Release identity is frozen per governed line and independent of the
@@ -343,6 +357,9 @@ pub fn parse_branch_policy(policy: &Value) -> PolicyResult<BranchPolicy> {
                 Some(Value::Bool(value)) => *value,
                 Some(_) => return Err(invalid()),
             };
+            if ci_only && merge_queue {
+                return Err(invalid());
+            }
             entries.push(GovernedBranch {
                 repository: repository.clone(),
                 branch: branch.clone(),
@@ -351,6 +368,7 @@ pub fn parse_branch_policy(policy: &Value) -> PolicyResult<BranchPolicy> {
                 line_id: line_id.to_string(),
                 release_id: release_id.to_string(),
                 channels: parsed_channels,
+                ci_only,
                 ruleset_name: ruleset_name.to_string(),
                 ruleset_template: ruleset_template.to_string(),
                 merge_queue,
@@ -791,7 +809,10 @@ pub fn assert_default_publication_branch(
     repository: &str,
     branch: &str,
 ) -> PolicyResult<()> {
-    if !parse_branch_policy(branch_policy)?.is_governed(repository, branch) {
+    if !parse_branch_policy(branch_policy)?
+        .get(repository, branch)
+        .is_some_and(|record| !record.ci_only)
+    {
         return Err(PolicyError::new(
             "Publication requires a governed repository default branch.",
             75,
@@ -1509,13 +1530,65 @@ mod tests {
         let unsafe_name = json!({
             "schema_version": 2,
             "repositories": {CONTROL: {"release_key": "control", "default_branch": "main", "governed_branches": {
-                "release/canary": {"line_id": "canary", "release_id": "", "channels": ["stable"], "ruleset": {"name": "c", "template": "p"}}
+                "release/../canary": {"line_id": "canary", "release_id": "", "channels": ["stable"], "ruleset": {"name": "c", "template": "p"}}
             }}}
         });
         assert!(parse_branch_policy(&unsafe_name).is_err(), "unsafe branch names are rejected");
         let mut missing = single_contract.clone();
         missing["branch_status_contexts"].as_object_mut().unwrap().remove(CONTROL);
         assert!(resolve_branch_policy_output(&single, &missing, None, Some(CONTROL)).is_err());
+    }
+
+    #[test]
+    fn ci_only_lines_admit_prs_without_publication_or_default_capability() {
+        let mut policy = branch_policy_fixture();
+        let mut gate = contract();
+        let branch = "engine/research";
+        let record = json!({
+            "line_id": "research", "release_id": "", "ci_only": true, "channels": [],
+            "ruleset": {"name": "Protect research", "template": "protected"}
+        });
+        policy["repositories"][CONTROL]["governed_branches"][branch] = record.clone();
+        gate["branch_status_contexts"][CONTROL][branch] = json!({
+            "pr_governance": "research PR Governance", "ci_evidence": "research CI Evidence", "merge_validation": "research validate-merge"
+        });
+        let parsed = parse_branch_policy(&policy).unwrap();
+        let line = parsed.get(CONTROL, branch).unwrap();
+        assert!(line.ci_only && !line.is_default() && !line.merge_queue);
+        assert!(!line.supports("stable") && !line.supports("beta"));
+        assert!(resolve_branch_policy_output(&policy, &gate, Some(branch), Some(CONTROL)).is_ok());
+        gate["trusted_workflows"] = json!({
+            "ci_evidence":[".github/workflows/central-ci-dispatch.yml"],
+            "ci_failure":[".github/workflows/central-ci-dispatch.yml"],
+            "pr_governance":[".github/workflows/handle-pr-dispatch.yml"],
+            "main_write_guard":[".github/workflows/main-write-guard.yml"]
+        });
+        let parsed_gate = crate::ci_evidence::parse_gate_contract(&gate).unwrap();
+        assert_eq!(parsed_gate.context(CONTROL, branch, "ci_evidence"), Some("research CI Evidence"));
+        assert!(assert_release_version(&policy, CONTROL, branch, "1.0.0", false).is_err());
+        assert!(assert_release_version(&policy, CONTROL, branch, "1.0.0-beta.1", true).is_err());
+        assert!(assert_default_publication_branch(&policy, CONTROL, branch).is_err());
+        let payload = json!({"schema_version":"1", "request_id":"ci-only-1", "repository":CONTROL,
+            "pr_number":1, "head_sha":"a".repeat(40), "target_branch":branch});
+        assert!(validate_pr_payload(&payload, &policy, true, true).is_ok());
+        let mut unknown = payload.clone();
+        unknown["target_branch"] = json!("engine/unknown");
+        assert!(validate_pr_payload(&unknown, &policy, true, true).is_err());
+        for (key, invalid) in [
+            ("channels", json!(["beta"])), ("release_id", json!("control-research")),
+            ("ci_only", json!(false)), ("merge_queue", json!(true))
+        ] {
+            let mut broken = policy.clone();
+            broken["repositories"][CONTROL]["governed_branches"][branch][key] = invalid;
+            assert!(parse_branch_policy(&broken).is_err());
+        }
+        policy["repositories"][CONTROL]["default_branch"] = json!(branch);
+        assert!(parse_branch_policy(&policy).is_err());
+        assert!(valid_branch_name("engine/research"));
+        for invalid in ["/engine", "engine//research", "engine/../research", "engine/.hidden",
+            "engine/research.lock", "engine/research.", "engine/research/", "engine/research\n", "-engine/research"] {
+            assert!(!valid_branch_name(invalid));
+        }
     }
 
     #[test]

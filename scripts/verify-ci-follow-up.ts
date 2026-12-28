@@ -7,6 +7,7 @@ import {
   isDefaultBranch,
   isGovernedBranch,
   supportsChannel,
+  supportsNonDefaultPrCi,
 } from "./branch-publication-policy.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
@@ -103,7 +104,7 @@ export function isCurrentFollowUpTarget(
   return (
     getJsonString(target, "state") === "open" &&
     isGovernedPullDirection(target, request.repository, targetBranch) &&
-    (!supportsChannel(request.repository, targetBranch, "beta") ||
+    (!(supportsChannel(request.repository, targetBranch, "beta") || supportsNonDefaultPrCi(request.repository, targetBranch)) ||
       isBetaFollowUpTarget(target, request.repository)) &&
     isJsonRecord(target.head) &&
     getJsonString(target.head, "sha") === request.head_sha
