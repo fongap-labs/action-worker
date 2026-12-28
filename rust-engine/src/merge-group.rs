@@ -64,7 +64,8 @@ pub fn parse_merge_group_ci_request(payload: &Value) -> PolicyResult<MergeGroupC
             64,
         ));
     }
-    if target_branch.is_empty() || text(payload, "target_branch") != target_branch {
+    if target_branch.is_empty() || text(payload, "target_branch") != target_branch
+        || !crate::is_queue_branch(repository, &target_branch) {
         return Err(PolicyError::new(
             "Merge group head_ref does not match its target branch.",
             64,

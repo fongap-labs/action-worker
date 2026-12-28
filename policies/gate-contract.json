@@ -30,6 +30,11 @@
         "pr_governance": "main PR Governance",
         "ci_evidence": "main CI Evidence",
         "merge_validation": "main validate-merge"
+      },
+      "engine/dah": {
+        "pr_governance": "engine/dah PR Governance",
+        "ci_evidence": "engine/dah CI Evidence",
+        "merge_validation": "engine/dah validate-merge"
       }
     },
     "fongap-labs/delta-suite": {

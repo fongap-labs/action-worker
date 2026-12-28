@@ -13,6 +13,7 @@ import {
   isDefaultBranch,
   isGovernedBranch,
   isGovernedBranchName,
+  isQueueBranch,
 } from "./branch-publication-policy.ts";
 import { CliError } from "./runtime-command.ts";
 
@@ -135,7 +136,7 @@ export function mergeGroupCiScopeDescription(scope: MergeGroupCiScope): string {
     !repositoryPattern.test(scope.repository) ||
     !queueRef ||
     queueRef[1] !== scope.targetBranch ||
-    !isGovernedBranch(scope.repository, scope.targetBranch) ||
+    !isQueueBranch(scope.repository, scope.targetBranch) ||
     !shaPattern.test(scope.baseSha) ||
     !shaPattern.test(scope.headSha) ||
     scope.baseSha === scope.headSha

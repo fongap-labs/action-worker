@@ -35,8 +35,90 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  apply-control-plane:
+  scope-settings:
     if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    name: Resolve settings change scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - name: Check out exact control commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+      - name: Install production dependencies
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Classify exact change scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            echo "mode=general" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/apply-repository-settings.ts --scope "$BEFORE_SHA" "$AFTER_SHA"
+          fi
+
+  apply-scoped:
+    needs: scope-settings
+    if: needs.scope-settings.outputs.mode == 'scoped'
+    name: Apply reviewed scoped ruleset
+    environment:
+      name: admin-ops
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
+    steps:
+      - name: Check out exact reviewed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+      - name: Install production dependencies
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Apply exact existing ruleset in one update
+        env:
+          GH_TOKEN: ${{ secrets.AW_ADMIN_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          CONTROL_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          live="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$CONTROL_BRANCH" --jq .object.sha)"
+          [[ "$live" == "$AFTER_SHA" ]] || {
+            echo "::error::Control branch advanced; scoped settings change withheld." >&2
+            exit 75
+          }
+          node scripts/apply-repository-settings.ts --apply-scoped "$BEFORE_SHA" "$AFTER_SHA"
+
+  apply-control-plane:
+    needs: scope-settings
+    if: needs.scope-settings.outputs.mode == 'general'
     name: Apply control-plane settings
     environment:
       name: admin-ops
@@ -73,7 +155,8 @@ jobs:
         run: node scripts/audit-beta-readiness.ts deploy
 
   verify-ai-gateway:
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    needs: scope-settings
+    if: needs.scope-settings.outputs.mode == 'general'
     name: Verify AI Gateway review model access
     environment:
       name: ai-gateway-ops
@@ -111,8 +194,8 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-ai-endpoint-access
 
   apply-review-model:
-    needs: verify-ai-gateway
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    needs: [scope-settings, verify-ai-gateway]
+    if: needs.scope-settings.outputs.mode == 'general'
     name: Apply AI Review model
     environment:
       name: admin-ops
@@ -150,7 +233,8 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" apply-review-models "$TARGET_REPOSITORY"
 
   bootstrap-signing:
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    needs: scope-settings
+    if: needs.scope-settings.outputs.mode == 'general'
     name: Bootstrap CI evidence signing keys
     environment:
       name: admin-ops
@@ -200,12 +284,13 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" bootstrap-status-signing
 
   resolve-managed:
+    needs: scope-settings
     environment:
       name: governance-policy
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    if: needs.scope-settings.outputs.mode == 'general'
     name: Resolve managed repositories
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -238,8 +323,8 @@ jobs:
         run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" repository-policy list pr'
 
   apply-actions-event-policy:
-    needs: resolve-managed
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    needs: [scope-settings, resolve-managed]
+    if: needs.scope-settings.outputs.mode == 'general'
     name: Allow the approved bridge events
     environment:
       name: admin-ops
@@ -272,8 +357,8 @@ jobs:
         run: node scripts/apply-actions-event-policy.ts
 
   apply-managed:
-    needs: resolve-managed
-    if: needs.resolve-managed.outputs.repositories != '[]' && needs.resolve-managed.outputs.repositories != ''
+    needs: [scope-settings, resolve-managed]
+    if: needs.scope-settings.outputs.mode == 'general' && needs.resolve-managed.outputs.repositories != '[]' && needs.resolve-managed.outputs.repositories != ''
     name: Apply managed settings · ${{ matrix.repository }}
     environment:
       name: admin-ops

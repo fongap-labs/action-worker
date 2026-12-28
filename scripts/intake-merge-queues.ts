@@ -1,6 +1,6 @@
 import { trustedControlRunId } from "./ci-evidence.ts";
 import { parseManagedQueueHead, readCurrentPrCiScope } from "./ci-scope-receipt.ts";
-import { isGovernedBranch } from "./branch-publication-policy.ts";
+import { isQueueBranch } from "./branch-publication-policy.ts";
 import {
   getGithubJsonIfExists,
   getJsonString,
@@ -93,7 +93,7 @@ async function listQueueEntries(reader: Reader, repository: string): Promise<Mer
     const prNumber = queueHead?.pr_number ?? 0;
     if (
       !targetBranch ||
-      !isGovernedBranch(repository, targetBranch) ||
+      !isQueueBranch(repository, targetBranch) ||
       getJsonString(item.object, "type") !== "commit" ||
       !shaPattern.test(headSha) ||
       !Number.isSafeInteger(prNumber)

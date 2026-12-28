@@ -75,6 +75,7 @@ pub fn pr_ci_scope_description(
 
 pub fn merge_group_ci_scope_description(scope: &MergeGroupCiScope) -> PolicyResult<String> {
     if !crate::is_repository_name(&scope.repository)
+        || !crate::is_queue_branch(&scope.repository, &scope.target_branch)
         || parse_queue_head(&scope.head_ref).map(|queue| queue.target_branch)
             != Some(scope.target_branch.as_str())
         || !is_sha(&scope.base_sha)

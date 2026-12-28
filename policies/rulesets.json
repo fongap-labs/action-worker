@@ -73,6 +73,21 @@
             "name": "Protect main Branch",
             "template": "protected-branch"
           }
+        },
+        "engine/dah": {
+          "line_id": "engine-dah",
+          "release_id": "",
+          "ci_only": true,
+          "channels": [],
+          "ruleset": {
+            "name": "Protect engine/dah Branch",
+            "template": "protected-branch",
+            "transition": {
+              "id": 29888312,
+              "previous_snapshot_sha256": "df31fda891b2ee9f30ac3bea0e9f137d32ec7329e8b2db4df6f7ef8779eff66f",
+              "expected_snapshot_sha256": "e2ba8024a2498c816610aa6b1b6c42afb383633e2511ee374e0029b7aa7b8a73"
+            }
+          }
         }
       }
     },
