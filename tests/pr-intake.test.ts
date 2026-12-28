@@ -616,6 +616,9 @@ test("central PR intake re-dispatches completed failures from an older control r
             conclusion: "failure",
           };
         }
+        if (path === `repos/${controlRepository}/compare/${shaB}...${shaC}`) {
+          return { status: "ahead", files: [{ filename: "scripts/ci-evidence.ts" }] };
+        }
         throw new Error(`unexpected API path: ${path}`);
       },
     },
@@ -1005,4 +1008,25 @@ test("repository-dispatch intake reads only the authorized wake-up target", asyn
   );
   assert.deepEqual(fetched, [`repos/${alpha}/pulls?state=open&per_page=100&page=1`]);
   assert.equal(result.repositories, 1);
+});
+
+test("private terminal CI failure is blocked without another reservation or dispatch", async () => {
+  const repository = "fongap-labs/app-private";
+  const controlRepository = "fongap-labs/action-worker";
+  const result = await scanOpenPullRequests({ [repository]: ["pr"] }, {
+    async get(path) {
+      if (path.includes("/pulls?")) return [{ number: 42, title: "fix: example", author_association: "MEMBER",
+        head: { sha: shaA, ref: "fix/example", repo: { full_name: repository } },
+        base: { sha: shaB, ref: "main", repo: { full_name: repository, private: true } } }];
+      if (path.endsWith("/status")) return attestFixtureResponseForPath(path, { statuses: [
+        { context: "CI Evidence", state: "failure", target_url: `https://github.com/${controlRepository}/actions/runs/55` },
+        { context: "PR Governance", state: "failure", target_url: `https://github.com/${controlRepository}/actions/runs/56` },
+        { context: "validate-merge", state: "failure", target_url: `https://github.com/${controlRepository}/actions/runs/56` },
+      ] });
+      throw new Error(`unexpected read: ${path}`);
+    }
+  }, async () => { throw new Error("must not dispatch"); }, controlRepository,
+  undefined, async () => { throw new Error("must not reserve"); }, "", undefined, shaC);
+  assert.equal(result.blocked_ci_evidence, 1);
+  assert.equal(result.dispatched, 0);
 });

@@ -47,6 +47,8 @@ test("discovery failures report only a fixed safe classification", () => {
   assert.doesNotMatch(permission, /secret\/private/);
   const contract = safeDiscoveryFailure(new CliError("fongap-labs/private-name", 77));
   assert.match(contract, /exit 77/);
+  assert.match(safeDiscoveryFailure(new CliError("GitHub workflow inventory changed during discovery.", 75)), /RUNS_CHANGED/);
+  assert.match(safeDiscoveryFailure(new CliError("GitHub discovery exceeds its bounded scan budget.", 75)), /SCAN_BUDGET/);
   assert.doesNotMatch(contract, /fongap-labs\/private-name/);
   assert.match(safeDiscoveryFailure(new Error("boom")), /did not complete/);
 });

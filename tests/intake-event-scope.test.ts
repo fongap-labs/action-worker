@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { trustedIntakeTarget } from "../scripts/intake-event-scope.ts";
+import { hasRelevantControlChange, trustedIntakeTarget } from "../scripts/intake-event-scope.ts";
 import { shouldRunIntakeCapability } from "../scripts/repository-policy.ts";
 
 const policy = {
@@ -95,4 +95,15 @@ test("irrelevant wake-up targets skip token mint, but not main-write audit", asy
     (workflow.jobs["main-writes"]?.steps ?? []).some((step) => step.if?.includes("outputs.scan")),
     false
   );
+});
+
+test("only forward relevant complete changes can reopen a failed task", async () => {
+  const check = (files: unknown[], status = "ahead") =>
+    hasRelevantControlChange({ async get() { return { files, status }; } }, "fongap-labs/action-worker", "a".repeat(40), "b".repeat(40), "fongap-labs/delta");
+  assert.equal(await check([{ filename: "docs/README.md" }, { filename: "tests/packs/ai-gateway/dashboard-test.mjs" }]), false);
+  assert.equal(await check([{ filename: "tests/packs/delta/browser-use-smoke.mjs" }]), true);
+  assert.equal(await check([{ filename: "scripts/intake-main-ci.ts" }]), true);
+  assert.equal(await check([{ filename: "docs/README.md", status: "renamed", previous_filename: "scripts/ci.ts" }]), true);
+  assert.equal(await check([{ filename: "scripts/ci.ts" }], "diverged"), false);
+  assert.equal(await check(Array.from({ length: 300 }, (_, i) => ({ filename: `scripts/${i}.ts` }))), false);
 });

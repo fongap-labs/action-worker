@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isDefaultBranch } from "./branch-publication-policy.ts";
 import { sleep } from "./lib/promise-delay-runtime.ts";
 import { GithubReader, isJsonRecord, getJsonString } from "./github-api.ts";
 import { compareDshVersions } from "./dsh-upstream-discovery.ts";
@@ -115,9 +119,44 @@ export async function waitForDshMirror(
   return "PENDING";
 }
 
+/** Public Git transport for immutable commit/tree proofs. Discovery already
+ * observes official tags through Git. Fetch commit metadata only, never check
+ * out or execute upstream code, and avoid shared anonymous REST rate limits. */
+export function upstreamGitCommitReader(): Reader {
+  const cache = new Map<string, Promise<unknown>>();
+  return {
+    async get(path) {
+      const match = /^repos\/deepseek-ai\/deepseek-harness\/commits\/([0-9a-f]{40})$/u.exec(path);
+      const sha = match?.[1];
+      if (!sha) throw new CliError("Unsupported DSH upstream commit proof.", 65);
+      let proof = cache.get(sha);
+      if (!proof) {
+        proof = (async () => {
+          const dir = await mkdtemp(join(tmpdir(), "aw-dsh-proof-"));
+          try {
+            await runText("git", ["init", "--bare", "-q", dir]);
+            await runText("git", [`--git-dir=${dir}`, "-c", "credential.helper=", "-c", "protocol.file.allow=never",
+              "fetch", "--depth=1", "--filter=tree:0", "--no-tags", "--no-recurse-submodules",
+              `https://github.com/${upstream}.git`, sha], { timeoutMs: 60_000, maxBuffer: 64 * 1024 });
+            const fetched = (await runText("git", [`--git-dir=${dir}`, "rev-parse", "FETCH_HEAD^{commit}"])).trim();
+            const content = await runText("git", [`--git-dir=${dir}`, "cat-file", "-p", sha]);
+            const tree = /^tree ([0-9a-f]{40})\n/u.exec(content)?.[1];
+            if (fetched !== sha || !tree) throw new CliError("DSH official Git commit proof is invalid.", 65);
+            return { sha, commit: { tree: { sha: tree } } };
+          } finally {
+            await rm(dir, { recursive: true, force: true });
+          }
+        })();
+        cache.set(sha, proof);
+      }
+      return await proof;
+    },
+  };
+}
+
 async function main(): Promise<void> {
   const policy = readDshValidationPolicy();
-  if (policy.target_repository !== target || policy.target_branch !== "main" ||
+  if (policy.target_repository !== target || !isDefaultBranch(target, policy.target_branch) ||
       policy.upstream_repository !== upstream || policy.release_tag_prefix !== "dsh-v") {
     throw new CliError("DSH mirror dispatch scope is invalid.", 65);
   }
@@ -130,11 +169,11 @@ async function main(): Promise<void> {
   if (!readToken || !actionsToken) throw new CliError("DSH mirror dispatch requires existing scoped tokens.", 77);
   const api = process.env.GITHUB_API_URL ?? "https://api.github.com";
   const reader = new GithubReader(api, readToken);
-  const upstreamReader = new GithubReader(api, "");
+  const upstreamReader = upstreamGitCommitReader();
   const result = await reconcileDshMirror(candidate, reader, upstreamReader, new GithubReader(api, actionsToken), async (identity) => {
     await runText("gh", ["api", `repos/${target}/actions/workflows/${workflow}/dispatches`, "--method", "POST", "--input", "-"], {
       env: { ...process.env, GH_TOKEN: actionsToken },
-      input: JSON.stringify({ ref: "main", inputs: { candidate_tag: identity.tag, candidate_version: identity.version, candidate_sha: identity.sha } }),
+      input: JSON.stringify({ ref: policy.target_branch, inputs: { candidate_tag: identity.tag, candidate_version: identity.version, candidate_sha: identity.sha } }),
       maxBuffer: 64 * 1024, timeoutMs: 30_000
     });
   });

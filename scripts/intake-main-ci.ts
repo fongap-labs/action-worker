@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   isCiNotRunVerdict,
   isHistoricalCiRevalidation,
@@ -14,14 +15,16 @@ import { parseCiFailureMarker } from "./ci-failure-fingerprint.ts";
 import { readJobLog } from "./diagnose-ci-failure.ts";
 import {
   GithubHttpError,
+  getJsonArray,
   getJsonNumber,
   getJsonString,
   githubEnvironment,
+  isGithubMissing,
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
 import { prefetchRepositorySnapshots } from "./graphql-prefetch.ts";
-import { trustedIntakeTarget } from "./intake-event-scope.ts";
+import { hasRelevantControlChange, trustedIntakeTarget } from "./intake-event-scope.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { canRevalidateMainCi } from "./main-ci-revalidation.ts";
 import { previousMainCommitSha } from "./main-status-reconcile.ts";
@@ -30,7 +33,7 @@ import {
   readRepositoryPolicyText,
   repositoriesForCapability,
 } from "./repository-policy.ts";
-import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
   latestAttestedStatus,
   originalStatusDescription,
@@ -55,6 +58,7 @@ export type CiIntakeResult = {
   in_flight: number;
   already_processed: number;
   failed_repositories: string[];
+  blocked_ci_evidence?: number;
 };
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -182,7 +186,8 @@ async function ciState(
     ) {
       return "processed";
     }
-    return "dispatch";
+    return await hasRelevantControlChange(reader, controlRepository, getJsonString(failedRun, "head_sha"), currentControlHeadSha, repository)
+      ? "dispatch" : "processed";
   }
   if (fact.state !== "pending") return "processed";
 
@@ -218,7 +223,7 @@ async function ciState(
 async function defaultHead(
   reader: GithubGet,
   repository: string
-): Promise<{ headSha: string; baseSha: string; targetBranch: string; archived: boolean }> {
+): Promise<{ headSha: string; baseSha: string; targetBranch: string; archived: boolean; privateRepository: boolean }> {
   // Resolve the live default branch from GitHub metadata. This is the one task
   // whose semantics explicitly require the repository default branch; the
   // branch name is then carried explicitly as target_branch end to end.
@@ -233,7 +238,7 @@ async function defaultHead(
     throw new CliError(`Repository default branch metadata is invalid: ${repository}.`, 65);
   }
   if (isArchivedRepository(metadata)) {
-    return { headSha: "", baseSha: "", targetBranch, archived: true };
+    return { headSha: "", baseSha: "", targetBranch, archived: true, privateRepository: metadata.private === true };
   }
   const commits = await reader.get(`repos/${repository}/commits?per_page=1`);
   if (!Array.isArray(commits) || !isJsonRecord(commits[0])) {
@@ -252,7 +257,44 @@ async function defaultHead(
     baseSha: shaPattern.test(baseSha) ? baseSha : headSha,
     targetBranch,
     archived: false,
+    privateRepository: metadata.private === true,
   };
+}
+
+/** A new native source-owned success may wake read-only verification of the
+ * exact failed head, never a private source rerun. Enrollment is taken from the
+ * same reviewed caller registry as the native-ref gate. */
+export async function hasFreshNativePrivateRefSuccess(
+  reader: GithubGet, repository: string, branch: string, headSha: string, failedAt: string,
+  policy: unknown = JSON.parse(readFileSync("policies/private-ref-callers.json", "utf8"))
+): Promise<boolean> {
+  if (!isJsonRecord(policy) || policy.schema_version !== 1 || !Array.isArray(policy.callers)) {
+    throw new CliError("Private ref caller registry is invalid.", 65);
+  }
+  if (policy.callers.filter((caller) => isJsonRecord(caller) &&
+    caller.repository === repository && caller.path === ".github/workflows/private-ref-ci.yml" &&
+    /^[0-9a-f]{64}$/.test(getJsonString(caller, "sha256"))).length !== 1) return false;
+  const previous = Date.parse(failedAt);
+  if (!Number.isFinite(previous)) return false;
+  let response: unknown;
+  try {
+    response = await reader.get(`repos/${repository}/actions/workflows/private-ref-ci.yml/runs?event=push&head_sha=${headSha}&per_page=100`);
+  } catch (error) {
+    if (isGithubMissing(error)) return false;
+    throw error;
+  }
+  if (!isJsonRecord(response) || !Number.isSafeInteger(response.total_count) ||
+      getJsonNumber(response, "total_count") !== getJsonArray(response, "workflow_runs").length) return false;
+  const matching = getJsonArray(response, "workflow_runs").filter((run) =>
+    isJsonRecord(run) && getJsonString(run.repository, "full_name") === repository &&
+    run.path === ".github/workflows/private-ref-ci.yml" && run.event === "push" &&
+    run.head_sha === headSha && run.head_branch === branch &&
+    run.name === `private-ref-${headSha}` && run.display_title === `private-ref-${headSha}` &&
+    getJsonNumber(run, "id") > 0 && getJsonNumber(run, "run_attempt") > 0
+  ).sort((a, b) => getJsonNumber(b, "id") - getJsonNumber(a, "id"));
+  const latest = matching[0];
+  return isJsonRecord(latest) && latest.status === "completed" && latest.conclusion === "success" &&
+    Date.parse(getJsonString(latest, "updated_at")) > previous;
 }
 
 export async function scanMainCi(
@@ -287,13 +329,27 @@ export async function scanMainCi(
 
   for (const repository of repositories) {
     try {
-      const { headSha, baseSha, targetBranch, archived } = await defaultHead(reader, repository);
+      const { headSha, baseSha, targetBranch, archived, privateRepository } = await defaultHead(reader, repository);
       if (archived) {
         console.log(`::notice::${repository} is archived; central CI intake skipped (read-only).`);
         continue;
       }
       const status = await reader.get(`repos/${repository}/commits/${headSha}/status`);
-      if (revalidate) {
+      const existing = privateRepository ? latestStatus(status, mainCiContext(repository, targetBranch, excludedRepository), repository, headSha) : null;
+      // A terminal private result is not a license to rerun private source.
+      // New source commits and independently authorized exact CI events retain
+      // their existing paths; the intake scan records the unresolved block.
+      if (privateRepository && existing && ["failure", "error"].includes(existing.state)) {
+        if (await hasFreshNativePrivateRefSuccess(reader, repository, targetBranch, headSha, existing.updated_at)) {
+          if (reserve) await reserve(repository, headSha, targetBranch);
+          await dispatch(repository, headSha, baseSha, targetBranch);
+          result.dispatched += 1;
+        } else {
+          result.blocked_ci_evidence = (result.blocked_ci_evidence ?? 0) + 1;
+        }
+        continue;
+      }
+      if (revalidate && !privateRepository) {
         const recovery = await revalidate(repository, headSha, status, targetBranch);
         result.dispatched += recovery.count;
         if (recovery.isCurrentDispatched) continue;
@@ -507,6 +563,11 @@ async function main(): Promise<void> {
   );
 
   console.log(JSON.stringify(result));
+  await appendLines(process.env.GITHUB_STEP_SUMMARY, [
+    "### Default-branch CI reconciliation (not product acceptance)",
+    `Dispatched: ${result.dispatched}; in flight: ${result.in_flight}; already processed: ${result.already_processed}; blocked by failed CI evidence: ${result.blocked_ci_evidence ?? 0}.`,
+    "An existing verdict or a delivered request does not prove product tests ran."
+  ]);
   if (result.failed_repositories.length > 0) {
     throw new CliError(
       `Main CI intake partially failed for ${result.failed_repositories.length} repositories: ${result.failed_repositories.join(", ")}.`,

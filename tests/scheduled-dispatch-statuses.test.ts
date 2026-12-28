@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { wasScheduledDeployDispatched } from "../scripts/dispatch-scheduled-deploys.ts";
 import { type ScheduledTask, wasDispatched } from "../scripts/dispatch-scheduled-tasks.ts";
 import {
+  blockedSourceEvidence,
   dispatchWithReservation,
   hasScheduledDispatchReceipt,
   scheduledDispatchStatusPayload,
@@ -319,4 +320,14 @@ test("task and deploy scheduled receipts preserve signed status payloads", () =>
       assert.equal(hasValidStatusAttestation(payload, { repository, sha, context }), true);
     }
   }
+});
+
+test("known signed source failure blocks task dispatch, unverified or pending claims do not impersonate a verdict", () => {
+  const control = "fongap-labs/action-worker";
+  const failed = { context: "CI Evidence", state: "failure", description: "Central CI failed", target_url: `https://github.com/${control}/actions/runs/1` };
+  const signed = attestFixtureStatuses(failed, repository, sha);
+  assert.equal(blockedSourceEvidence({ statuses: [signed] }, repository, sha, control), "ci-evidence");
+  assert.equal(blockedSourceEvidence({ statuses: [attestFixtureStatuses({ ...failed, context: "Main Write Guard" }, repository, sha)] }, repository, sha, control), "main-write");
+  assert.equal(blockedSourceEvidence({ statuses: [failed] }, repository, sha, control), null);
+  assert.equal(blockedSourceEvidence({ statuses: [attestFixtureStatuses({ ...failed, state: "pending" }, repository, sha)] }, repository, sha, control), null);
 });

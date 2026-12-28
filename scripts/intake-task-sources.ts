@@ -13,6 +13,7 @@ import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import { hasValidStatusAttestation } from "./status-attestation.ts";
+import { blockedSourceEvidence } from "./scheduled-dispatch-statuses.ts";
 import { parseStatusSigningKeys } from "./status-signing-keys.ts";
 
 type GithubSource = {
@@ -27,6 +28,7 @@ export type TaskIntakeResult = {
   dispatched: number;
   in_flight: number;
   already_processed: number;
+  blocked_source?: number;
 };
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -148,6 +150,10 @@ export async function scanTaskSources(
       continue;
     }
 
+    if (blockedSourceEvidence(status, repository, facts.head_sha, excludedRepository)) {
+      result.blocked_source = (result.blocked_source ?? 0) + 1;
+      continue;
+    }
     await dispatch(repository, facts.before_sha, facts.head_sha);
     result.dispatched += 1;
   }

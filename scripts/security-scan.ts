@@ -1,5 +1,5 @@
 import { isGovernedBranch } from "./branch-publication-policy.ts";
-import { getJsonString, isJsonRecord } from "./github-api.ts";
+import { GithubHttpError, getJsonString, isJsonRecord } from "./github-api.ts";
 import { CliError } from "./runtime-command.ts";
 
 export type SecurityScanManifest = {
@@ -201,4 +201,59 @@ export async function resolveSecurityScanFacts(
 
 export function scanEnabled(manifest: SecurityScanManifest, prNumber: number): boolean {
   return prNumber > 0 ? manifest.pull_requests : manifest.default_branch;
+}
+
+/** A conservative absence proof for Python in a source-only scan. Unknown,
+ * executable, symlink and submodule entries retain Python coverage. Only a
+ * complete immutable Git tree of ordinary files in known other formats can
+ * establish the no-Python case. The source manifest itself is never changed. */
+export function provenPythonAbsent(tree: unknown, expectedTreeSha: string): boolean {
+  if (!shaPattern.test(expectedTreeSha) || !isJsonRecord(tree) ||
+      tree.sha !== expectedTreeSha || tree.truncated !== false ||
+      !Array.isArray(tree.tree) || tree.tree.length === 0) return false;
+  const paths = new Set<string>();
+  let blobs = 0;
+  for (const item of tree.tree) {
+    if (!isJsonRecord(item) || typeof item.path !== "string" || !item.path ||
+        paths.has(item.path) || !shaPattern.test(getJsonString(item, "sha"))) return false;
+    paths.add(item.path);
+    if (item.type === "tree" && item.mode === "040000") continue;
+    if (item.type !== "blob" || item.mode !== "100644") return false;
+    blobs++;
+    const path = item.path;
+    if (/^(?:LICENSE|(?:\.github\/)?CODEOWNERS)$/.test(path)) continue;
+    // Do not infer absence for extensionless or unfamiliar files.
+    if (!/\.(?:md|json|jsonl|mjs|cjs|js|jsx|ts|tsx|yml|yaml|png|svg|ico|patch)$/i.test(path)) return false;
+  }
+  return blobs > 0;
+}
+
+export async function applicableSecurityLanguages(
+  reader: GithubGet,
+  facts: SecurityScanFacts,
+  manifest: SecurityScanManifest
+): Promise<{ languages: string[]; skipped: string[]; treeSha: string }> {
+  const unchanged = { languages: manifest.languages, skipped: [], treeSha: "" };
+  if (manifest.build_mode !== "none" || !manifest.languages.includes("python")) return unchanged;
+  // CodeQL lists .py as the supported Python source extension:
+  // https://codeql.github.com/docs/codeql-overview/supported-languages-and-frameworks/
+  let treeSha = "";
+  let tree: unknown;
+  try {
+    const commit = await reader.get(`repos/${facts.repository}/git/commits/${facts.source_sha}`);
+    treeSha = isJsonRecord(commit) && commit.sha === facts.source_sha &&
+      isJsonRecord(commit.tree) ? getJsonString(commit.tree, "sha") : "";
+    if (!shaPattern.test(treeSha)) return unchanged;
+    tree = await reader.get(`repos/${facts.repository}/git/trees/${treeSha}?recursive=1`);
+  } catch (error) {
+    if (!(error instanceof GithubHttpError)) throw error;
+    // Failure to prove absence never reduces configured security coverage.
+    console.warn("Source applicability unavailable; retaining all configured security scans.");
+    return unchanged;
+  }
+  if (!provenPythonAbsent(tree, treeSha)) return unchanged;
+  const selected = manifest.languages.filter((language) => language !== "python");
+  // A Python-only manifest must not turn into an empty success matrix.
+  if (selected.length === 0) return unchanged;
+  return { languages: selected, skipped: ["python"], treeSha };
 }

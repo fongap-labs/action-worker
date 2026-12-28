@@ -35,7 +35,7 @@ import {
 } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { prefetchOpenPullRequests } from "./graphql-prefetch.ts";
-import { trustedIntakeTarget } from "./intake-event-scope.ts";
+import { hasRelevantControlChange, trustedIntakeTarget } from "./intake-event-scope.ts";
 import { postMergeQueueDispatch, scanMergeQueues } from "./intake-merge-queues.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
@@ -50,7 +50,7 @@ import {
   repositoriesForCapability,
 } from "./repository-policy.ts";
 import { isReservedMergeSourceRef } from "./resolve-pr-facts.ts";
-import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
   originalStatusDescription,
@@ -84,6 +84,7 @@ export type IntakeResult = {
   already_processed: number;
   blocked_unauthorized: number;
   blocked_status_capacity?: number;
+  blocked_ci_evidence?: number;
 };
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -323,9 +324,10 @@ async function needsDispatch(
   repository: string,
   targetBranch = defaultBranch(repository),
   currentControlSha = "",
-  hasDispatchCapacity = true
+  hasDispatchCapacity = true,
+  privateRepository = false
 ): Promise<{
-  action: "dispatch" | "in-flight" | "processed" | "deferred";
+  action: "dispatch" | "in-flight" | "processed" | "deferred" | "blocked-ci";
   isStaleControlFailure: boolean;
 }> {
   const contract = loadGateContract();
@@ -361,6 +363,17 @@ async function needsDispatch(
   if (facts.some((item) => item.state === "pending" && pendingLeaseActive(item))) {
     return { action: "in-flight", isStaleControlFailure: false };
   }
+  // Private CI is not automatically rerun by a periodic sweep. A signed failed
+  // source verdict stays blocked until a new head or independently refreshed
+  // CI evidence arrives. The explicit completion event path remains intact.
+  if (privateRepository && evidence && ["failure", "error"].includes(evidence.state)) {
+    return { action: "blocked-ci", isStaleControlFailure: false };
+  }
+  if (privateRepository && governance?.state === "failure" && evidence?.state === "success" &&
+      Date.parse(evidence.updated_at) > Date.parse(governance.updated_at)) {
+    return { action: "dispatch", isStaleControlFailure: false };
+  }
+
   // A cancelled verdict run was stopped on purpose, usually by a newer dispatch for the same PR.
   // Retrying it here would cancel the job that is running for this head, so the head is left alone.
   if (cancelledPendingRun.size > 0) {
@@ -387,6 +400,7 @@ async function needsDispatch(
   // failure stays processed, so scheduled intake cannot loop on a broken PR.
   if (governance && evidence && mergeGate && shaPattern.test(currentControlSha)) {
     const controlRuns = new Map<number, Promise<unknown>>();
+    const comparisons = new Map<string, Promise<boolean>>();
     const failed = [
       { fact: governance, paths: contract.trusted_workflows.pr_governance },
       { fact: evidence, paths: contract.trusted_workflows.ci_evidence },
@@ -407,13 +421,15 @@ async function needsDispatch(
                 run = reader.get(`repos/${controlRepository}/actions/runs/${fact.run_id}`);
                 controlRuns.set(fact.run_id, run);
               }
-              return isStaleControlFailure(
-                await run,
-                fact,
-                paths,
-                controlRepository,
-                currentControlSha
-              );
+              const prior = await run;
+              if (!isStaleControlFailure(prior, fact, paths, controlRepository, currentControlSha)) return false;
+              const revision = getJsonString(prior, "head_sha");
+              let relevant = comparisons.get(revision);
+              if (!relevant) {
+                relevant = hasRelevantControlChange(reader, controlRepository, revision, currentControlSha, repository);
+                comparisons.set(revision, relevant);
+              }
+              return await relevant;
             })
           )
         ).every(Boolean)
@@ -841,9 +857,14 @@ export async function scanOpenPullRequests(
         repository,
         stableBranch,
         currentControlSha,
-        dispatchCapacityAvailable()
+        dispatchCapacityAvailable(),
+        isJsonRecord(baseRepo) && baseRepo.private === true
       );
       const governanceAction = dispatchDecision.action;
+      if (governanceAction === "blocked-ci") {
+        result.blocked_ci_evidence = (result.blocked_ci_evidence ?? 0) + 1;
+        continue;
+      }
       if (governanceAction === "in-flight") {
         result.in_flight += 1;
         continue;
@@ -1183,6 +1204,11 @@ async function main(): Promise<void> {
   );
 
   console.log(JSON.stringify(result));
+  await appendLines(process.env.GITHUB_STEP_SUMMARY, [
+    "### PR intake (not final PR verdicts)",
+    `Dispatched: ${result.dispatched}; in flight: ${result.in_flight}; already processed: ${result.already_processed}; blocked by failed CI evidence: ${result.blocked_ci_evidence ?? 0}.`,
+    "Dispatched means a request was delivered, not that its CI or governance passed. Inspect each signed target verdict."
+  ]);
 }
 
 if (isMain(import.meta.url)) {

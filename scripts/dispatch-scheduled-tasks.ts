@@ -20,8 +20,9 @@ import { prefetchTaskSourceRepositories } from "./graphql-prefetch.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { assertExactKeys as exactKeys } from "./lib/manifest-input-validation.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
-import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
+  blockedSourceEvidence,
   dispatchWithReservation,
   hasScheduledDispatchForSlot,
   writeScheduledDispatchStatus,
@@ -376,9 +377,23 @@ async function main(): Promise<void> {
 
   let dispatched = 0;
   let deduplicated = 0;
+  let blockedSource = 0;
+  const sourceStatuses = new Map<string, Promise<unknown>>();
   for (const task of tasks) {
     if (await wasDispatched(task, (path) => reader.get(path))) {
       deduplicated += 1;
+      continue;
+    }
+    const key = `${task.repository}@${task.head_sha}`;
+    let source = sourceStatuses.get(key);
+    if (!source) {
+      source = reader.get(`repos/${task.repository}/commits/${task.head_sha}/status`);
+      sourceStatuses.set(key, source);
+    }
+    const blocker = blockedSourceEvidence(await source, task.repository, task.head_sha, controlRepository);
+    if (blocker) {
+      blockedSource++;
+      console.log(`Scheduled task BLOCKED_SOURCE (${blocker}); no reservation or dispatch.`);
       continue;
     }
     await dispatchWithReservation(
@@ -388,6 +403,11 @@ async function main(): Promise<void> {
     );
     dispatched += 1;
   }
+  await appendLines(process.env.GITHUB_STEP_SUMMARY, [
+    "### Scheduled task delivery (not task completion)",
+    `Due: ${tasks.length}; delivered: ${dispatched}; deduplicated: ${deduplicated}; blocked by source evidence: ${blockedSource}.`,
+    "Delivered and deduplicated are dispatch receipts only. The task runner owns the final result."
+  ]);
   console.log(
     JSON.stringify({
       now: minuteFloor(now).toISOString(),
@@ -395,6 +415,8 @@ async function main(): Promise<void> {
       due: tasks.length,
       dispatched,
       deduplicated,
+      blocked_source: blockedSource,
+      dispatch_receipt: "delivery only; execution result is independent",
       tasks,
     })
   );

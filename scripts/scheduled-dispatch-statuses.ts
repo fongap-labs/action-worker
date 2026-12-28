@@ -1,8 +1,10 @@
+import { defaultBranchCiContext, loadGateContract } from "./governance-gate-contract.ts";
 import { githubEnvironment, isJsonRecord } from "./github-api.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
 import { scheduledDispatchCandidateShas } from "./scheduled-dispatch-candidates.ts";
 import {
   hasValidStatusAttestation,
+  latestAttestedStatus,
   originalStatusDescription,
   signedStatusDescription,
 } from "./status-attestation.ts";
@@ -184,4 +186,22 @@ export async function hasScheduledDispatchForSlot(
     if (found) return true;
   }
   return false;
+}
+
+/** A known, signed source failure is a blocker, not an instruction to launch
+ * a new worker. Missing/pending evidence follows the existing validator path.
+ * This is only an admission optimization; the execution gate still verifies
+ * CI and write provenance independently. */
+export function blockedSourceEvidence(
+  statuses: unknown, repository: string, sha: string, controlRepository: string
+): "ci-evidence" | "main-write" | null {
+  const contexts = [
+    [defaultBranchCiContext(loadGateContract(), repository, controlRepository), "ci-evidence"],
+    ["Main Write Guard", "main-write"],
+  ] as const;
+  for (const [context, reason] of contexts) {
+    const status = latestAttestedStatus(statuses, { repository, sha, context });
+    if (isJsonRecord(status) && (status.state === "failure" || status.state === "error")) return reason;
+  }
+  return null;
 }

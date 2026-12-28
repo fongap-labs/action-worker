@@ -360,7 +360,21 @@ export function safeDiscoveryFailure(error: unknown): string {
     return `::error::Repair discovery did not complete (HTTP ${error.status}, ${error.kind}); no inventory is certified.`;
   }
   if (error instanceof CliError) {
-    return `::error::Repair discovery did not complete (exit ${error.exitCode}); no inventory is certified.`;
+    // Only exact, locally defined messages are translated. Never print an
+    // external/private error body or repository identity.
+    const reasons: Record<string, string> = {
+      "GitHub discovery exceeds its bounded scan budget.": "SCAN_BUDGET",
+      "GitHub App installation inventory changed during discovery.": "INSTALLATION_CHANGED",
+      "GitHub App inventory was truncated before the final page.": "INSTALLATION_TRUNCATED",
+      "GitHub App installation inventory pagination exhausted.": "INSTALLATION_PAGINATION",
+      "GitHub workflow inventory changed during discovery.": "RUNS_CHANGED",
+      "GitHub discovery failure run has inconsistent provenance.": "RUN_PROVENANCE",
+      "Duplicate GitHub workflow run in discovery pages.": "RUN_DUPLICATE",
+      "GitHub workflow inventory is incomplete.": "RUNS_INCOMPLETE",
+      "Repair discovery candidate budget exceeded; no scan is certified.": "CANDIDATE_BUDGET",
+    };
+    const reason = Object.hasOwn(reasons, error.message) ? reasons[error.message] : "UNCLASSIFIED";
+    return `::error::Repair discovery did not complete (exit ${error.exitCode}, ${reason}); no inventory is certified.`;
   }
   return "::error::Repair discovery did not complete; no inventory is certified.";
 }
