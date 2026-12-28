@@ -88,8 +88,37 @@ try {
   const migrationsCheck = fs.readFileSync(targetScript('migrations-check'), 'utf8');
 
   assert.match(workflow, /run-central-ci-ref/, 'main CI must dispatch to Action Worker');
-  assert.match(central, /npm run validate:merge/, 'central CI must execute merge validation with full checkout history');
-  assert.match(central, /CENTRAL_CI_PR_NUMBER/, 'central CI must distinguish PR and default-branch validation');
+  const pkg = JSON.parse(readFileSync(targetPath('package.json'), 'utf8'));
+  if (pkg.scripts['validate:source'] !== undefined) {
+    const source = pkg.scripts['validate:source'];
+    assert.equal(pkg.scripts['validate:merge'], 'npm run validate:source');
+    assert.equal(pkg.scripts['validate:deploy'], 'npm run validate:source');
+    assert.equal((central.match(/^run_phase validate-source npm run validate:source$/gm) ?? []).length, 1);
+    assert.doesNotMatch(central, /CENTRAL_CI_(?:PR_NUMBER|EVENT_ACTION|QUEUE_REF)/);
+    assert.deepEqual(source.split(' && '), ['check', 'check:deployment-config', 'check:access-key-sync',
+      'migrations:check', 'security:scan', 'check:docs', 'lint', 'typecheck', 'check:stream', 'check:links',
+      'validate:shared-contracts'].map((command) => 'npm run ' + command));
+    for (const phase of ['source', 'merge', 'deploy']) {
+      assert.equal(Object.hasOwn(pkg.scripts, 'prevalidate:' + phase), false);
+      assert.equal(Object.hasOwn(pkg.scripts, 'postvalidate:' + phase), false);
+    }
+    for (const phase of ['npm-ci', 'biome', 'typecheck', 'validate-source', 'test-pack', 'check-deploy']) {
+      assert.equal((central.match(new RegExp('^run_phase ' + phase + ' ', 'gm')) ?? []).length, 1);
+    }
+    assert.doesNotMatch(central, /run_phase validate-(?:merge|deploy) /);
+    assert.match(central, /run_phase check-deploy npm run check:deploy/);
+    assert.match(migrationsCheck, /CENTRAL_CI_BASE_SHA/, 'CI migration checks must use the trusted immutable base');
+    const invalid = spawnSync(process.execPath, [targetScript('migrations-check')], {
+      cwd: root, env: { ...process.env, CENTRAL_CI_BASE_SHA: 'invalid' }, encoding: 'utf8', timeout: 5000,
+    });
+    assert.notEqual(invalid.status, 0, 'Invalid explicit central base must not fall back to local Git history');
+    assert.match(invalid.stderr, /invalid central CI base SHA/);
+
+  } else {
+    assert.match(central, /npm run validate:merge/, 'central CI must execute merge validation with full checkout history');
+    assert.match(central, /CENTRAL_CI_PR_NUMBER/, 'legacy CI must distinguish PR and default-branch validation');
+  }
+
   assert.ok(!/skipping immutability check/i.test(migrationsCheck));
   assert.match(migrationsCheck, /immutability check requires complete git history/);
 

@@ -59,6 +59,7 @@ jobs:
       queue_verified: ${{ steps.queue_facts.outcome == 'success' }}
       source: ${{ steps.request_metadata.outputs.source || 'event' }}
       request_id: ${{ steps.request_metadata.outputs.request_id || github.run_id }}
+      ci_recipe_plan: ${{ steps.recipe_prepare.outputs.plan }}
 
     steps:
       - name: Mask target repository and commit identities
@@ -608,6 +609,27 @@ jobs:
               git -C "$GITHUB_WORKSPACE/target" fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" "$HAS_WINDOWS" false
+
+      # Observations are advisory only. No result influences should_run, the
+      # execution plan, required jobs, the CI verdict, or any repository write.
+      - name: Observe trusted CI recipe
+        id: recipe_prepare
+        if: steps.visibility.outputs.is_private == 'false' && steps.execution_plan.outputs.full_ci_required == 'true' && steps.execution_plan.outputs.run_linux == 'true'
+        continue-on-error: true
+        env:
+          CI_RECIPE_PRIVATE: ${{ steps.visibility.outputs.is_private }}
+          CI_RECIPE_REPOSITORY: ${{ format('{0}/{1}', steps.api_scope.outputs.owner, steps.api_scope.outputs.repository_name) }}
+          CI_RECIPE_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch }}
+          CI_RECIPE_EVENT: ${{ github.event.action }}
+          CI_RECIPE_BASE: ${{ steps.revisions.outputs.base_sha }}
+          CI_RECIPE_DIFF_BASE: ${{ steps.revisions.outputs.diff_base_sha }}
+          CI_RECIPE_HEAD: ${{ steps.revisions.outputs.head_sha }}
+          CI_RECIPE_SOURCE: ${{ steps.revisions.outputs.merge_sha || steps.revisions.outputs.head_sha }}
+          CI_RECIPE_CONTROL: ${{ steps.revisions.outputs.control_ref }}
+          CI_RECIPE_LINUX_SHARDS: ${{ steps.capabilities.outputs.linux_shards }}
+          CI_RECIPE_WINDOWS: ${{ steps.capabilities.outputs.has_windows }}
+          CI_RECIPE_TARGET_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
+        run: node scripts/ci-recipe-observation.ts prepare
 
   native-private-pilot:
     name: Verify native private CI evidence (pilot)
@@ -1307,6 +1329,30 @@ jobs:
             exit 1
           fi
           echo "Central CI audit repository=$REPOSITORY pr=$PR_NUMBER base_sha=$AW_CI_SCOPE_BASE_SHA head_sha=$HEAD_SHA action_worker_sha=$ACTION_WORKER_SHA source=$CENTRAL_SOURCE request_id=$CENTRAL_REQUEST_ID run_id=$GITHUB_RUN_ID result=$state"
+
+      # Publish a small signed observation only after the real verdict, using
+      # the existing Actions artifact service. It cannot release a gate.
+      - name: Record successful CI recipe observation
+        id: recipe_observation
+        if: success() && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.is_private == 'false' && needs.prepare.outputs.ci_recipe_plan != ''
+        continue-on-error: true
+        env:
+          CI_RECIPE_PRIVATE: ${{ needs.prepare.outputs.is_private }}
+          CI_RECIPE_PLAN: ${{ needs.prepare.outputs.ci_recipe_plan }}
+          CI_RECIPE_HEAD: ${{ steps.identities.outputs[needs.prepare.outputs.head_sha] || needs.prepare.outputs.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+        run: node scripts/ci-recipe-observation.ts publish
+
+      - name: Store CI recipe observation
+        if: steps.recipe_observation.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-recipe-observation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-recipe-observation.json
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Dispatch asynchronous CI follow-ups
         if: success() && github.event.action != 'run-central-ci-merge-group' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
