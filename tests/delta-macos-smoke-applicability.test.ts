@@ -17,7 +17,7 @@ test("desktop smoke only skips an absent product, rejects incomplete entry point
   const root = mkdtempSync(join(tmpdir(), "delta-smoke-"));
   try {
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
-    git("init", "-q"); git("config", "user.email", "test@example.com"); git("config", "user.name", "Test");
+    git("init", "-q"); git("config", "user.email", "fixture"); git("config", "user.name", "Test");
     writeFileSync(join(root, "README.md"), "# Delta");
     git("add", "README.md"); git("commit", "-qm", "baseline");
     const output = join(root, "output");

@@ -109,9 +109,10 @@ jobs:
         working-directory: delta
         env:
           PNPM_VERSION: ${{ steps.runtime.outputs.pnpm }}
+          EXPECTED_SOURCE_SHA: ${{ needs.applicability.outputs.source_sha }}
         run: |
           set -Eeuo pipefail
-          test "$(git rev-parse HEAD)" = "${{ needs.applicability.outputs.source_sha }}"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
           echo "Delta source revision: $(git rev-parse --short=12 HEAD)"
           test "$(pnpm --version)" = "$PNPM_VERSION"
           pnpm install --frozen-lockfile
