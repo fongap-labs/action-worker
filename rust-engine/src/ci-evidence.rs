@@ -170,10 +170,7 @@ pub fn parse_gate_contract(value: &Value) -> PolicyResult<GateContract> {
         let mut parsed_branches = BTreeMap::new();
         let mut seen_contexts = BTreeSet::new();
         for (branch, entry) in branches {
-            let valid_branch = !branch.is_empty()
-                && branch
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+            let valid_branch = crate::policy::valid_branch_name(branch);
             let entry = entry.as_object().filter(|entry| entry.len() == 3);
             if !valid_branch || entry.is_none() {
                 return Err(PolicyError::new(

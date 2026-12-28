@@ -57,7 +57,7 @@ pub fn resolve_native_ci_pilot(
 ) -> PolicyResult<bool> {
     let policy = parse_branch_policy(branch_policy)?;
     let record = policy.get(repository, target_branch);
-    let is_beta_only = record.is_some_and(|record| record.is_beta_only());
+    let is_beta_only = record.is_some_and(|record| record.is_beta_only() || record.ci_only);
     if (is_beta_only && private_flag != "false")
         || !is_repository(repository)
         || !matches!(private_flag, "true" | "false")

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import {
   assertDeployEnvironment,
+  assertDefaultPublicationBranch,
+  isSafeBranchName,
+  supportsNonDefaultPrCi,
   assertOrdinaryTarget,
   assertReleaseTag,
   assertReleaseVersion,
@@ -248,4 +252,50 @@ test("invalid records fail closed", () => {
   invalid((value) => {
     value.schema_version = 1;
   });
+});
+
+test("CI-only lines admit scoped PRs but no publication, default, queue or release namespace", () => {
+  const sample = structuredClone(policy);
+  const branches = sample.repositories[repository].governed_branches as Record<string, unknown>;
+  const ciBranch = "engine/research";
+  const record = {
+    line_id: "research", release_id: "", ci_only: true, channels: [],
+    ruleset: { name: "Protect research", template: "protected" },
+  };
+  branches[ciBranch] = record;
+  const parsed = governedBranch(repository, ciBranch, sample)!;
+  assert.equal(parsed.ciOnly, true);
+  assert.deepEqual(parsed.channels, []);
+  assert.equal(supportsNonDefaultPrCi(repository, ciBranch, sample), true);
+  assert.equal(supportsNonDefaultPrCi("fongap-labs/other", ciBranch, sample), false);
+  for (const [version, prerelease] of [["1.0.0", false], ["1.0.0-beta.1", true]] as const) {
+    assert.throws(() => assertReleaseVersion(repository, ciBranch, version, prerelease, sample));
+  }
+  for (const environment of ["production", "beta"]) {
+    assert.throws(() => assertDeployEnvironment(repository, ciBranch, environment, sample));
+  }
+  assert.throws(() => assertDefaultPublicationBranch(repository, ciBranch, sample));
+  assert.throws(() => releaseArtifactName(parsed, "stable", "artifact.zip", sample));
+  assert.equal(mergeQueueRule(sample, repository, ciBranch, { [repository]: ["pr", "merge-queue"] }, "public"), undefined);
+  for (const patch of [
+    { channels: ["beta"] }, { ci_only: false }, { release_id: "example-research" }, { merge_queue: true },
+  ]) {
+    branches[ciBranch] = { ...record, ...patch };
+    assert.throws(() => governedBranch(repository, ciBranch, sample));
+  }
+  branches[ciBranch] = record;
+  sample.repositories[repository].default_branch = ciBranch;
+  assert.throws(() => governedBranch(repository, ciBranch, sample));
+});
+
+test("branch grammar rejects traversal, unsafe characters, and dangling separators", () => {
+  assert.equal(isSafeBranchName("engine/research"), true);
+  const schema = JSON.parse(readFileSync(new URL("../contracts/pr-task.json", import.meta.url), "utf8"));
+  const grammar = new RegExp(schema.properties.target_branch.pattern);
+  assert.equal(grammar.test("engine/research"), true);
+  for (const name of ["", "/", "/engine/research", "engine//research", "engine/research/", "engine/../research",
+    "engine/.hidden", "engine/research.lock", "engine/research.", "-engine/research", "engine/research\n", "engine/$research", "engine/research@{"]) {
+    assert.equal(isSafeBranchName(name), false, name);
+    assert.equal(grammar.test(name), false, name);
+  }
 });

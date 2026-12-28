@@ -164,7 +164,7 @@ pub fn validate_dispatch(value: &Value) -> Result<DispatchFields, ValidationErro
     }
     let default_branch = crate::default_branch(repository).unwrap_or_default();
     let target_branch = as_str(object.get("target_branch")).unwrap_or(default_branch);
-    if !crate::is_governed_branch(repository, target_branch) {
+    if !crate::governed_branch(repository, target_branch).is_some_and(|record| !record.ci_only) {
         return Err(ValidationError::new(
             "::error::Task target_branch must be a governed branch of the repository.",
             64,

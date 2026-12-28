@@ -112,6 +112,8 @@ fn branch_label(record: &GovernedBranch) -> String {
         "stable".to_string()
     } else if record.supports("beta") {
         "beta".to_string()
+    } else if record.ci_only {
+        "ci-only".to_string()
     } else {
         "unmanaged".to_string()
     }
@@ -229,7 +231,7 @@ pub fn resolve_branch_ci_ref_facts(
     }
     // Default-branch status is a repository setting, not a CI capability. Every
     // governed branch runs central CI from the event's explicit target ref.
-    if record.is_beta_only() && metadata.get("private").and_then(Value::as_bool) != Some(false) {
+    if (record.is_beta_only() || record.ci_only) && metadata.get("private").and_then(Value::as_bool) != Some(false) {
         return Ok(BranchCiFacts::skipped(
             repository,
             requested_branch,
