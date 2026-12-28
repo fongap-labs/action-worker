@@ -362,7 +362,7 @@ export function verifySignedShadowReceipt(receipt: unknown): boolean {
 
 async function main() {
   const env = process.env;
-  if (env.CI_RECIPE_PRIVATE !== "false") return;
+  if (env.CI_RECIPE_PRIVATE !== "false" || env.CI_RECIPE_PUBLIC_VERIFIED !== "true") return;
   if (process.argv[2] === "prepare") {
     const root = env.GITHUB_WORKSPACE ?? "";
     // Avoid extra API work for the existing legacy/unknown projects. This only
