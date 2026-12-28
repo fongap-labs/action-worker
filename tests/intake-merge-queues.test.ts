@@ -183,7 +183,7 @@ test("merge queue intake leaves a queued commit with a merge gate verdict alone"
   assert.equal(result.already_processed, 1);
 });
 
-test("merge queue intake reuses verified PR CI for the same queued tree", async () => {
+test("merge queue intake requires queue CI even when a verified PR has the same tree", async () => {
   let dispatched = 0;
   let reserved = 0;
   const result = await scanMergeQueues(
@@ -197,9 +197,9 @@ test("merge queue intake reuses verified PR CI for the same queued tree", async 
       reserved += 1;
     }
   );
-  assert.equal(dispatched, 0);
-  assert.equal(reserved, 0);
-  assert.equal(result.in_flight, 1);
+  assert.equal(dispatched, 1);
+  assert.equal(reserved, 1);
+  assert.equal(result.dispatched, 1);
 });
 
 test("merge queue intake runs queue CI when the queued tree differs from verified PR CI", async () => {

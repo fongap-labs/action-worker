@@ -1,15 +1,7 @@
-import {
-  assertCurrentMergeCiScope,
-  assertReadyForAutomaticMerge,
-} from "./auto-merge-pr.ts";
 import { defaultControlRepository, type JsonReader } from "./ci-evidence.ts";
-import { readCurrentPrCiScope } from "./ci-scope-receipt.ts";
 import { getJsonString, GithubReader, isJsonRecord } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
-import {
-  verifyLiveQueuedMergeGroupEvidence,
-  verifyReusablePrCiForQueue,
-} from "./merge-group-evidence.ts";
+import { verifyLiveQueuedMergeGroupEvidence } from "./merge-group-evidence.ts";
 import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 import {
@@ -110,99 +102,38 @@ export async function publishMergeGroupGate(
       75
     );
   }
-  const scope = await readCurrentPrCiScope(
-    reader,
-    repository,
-    identity.prNumber,
-    prHeadSha,
-    options.targetBranch
-  );
   const contract = loadGateContract();
   const contexts = gateContextsForBranch(contract, repository, options.targetBranch);
-  let description = "";
-  let targetUrl = "";
-  // Fast reusable path: the queued tree is identical to the already-verified PR snapshot.
-  if (scope && scope.baseSha === options.baseSha) {
-    const reusable = await verifyReusablePrCiForQueue(reader, scope, controlRepository);
-    if (reusable && reusable.headSha === options.headSha) {
-      const statuses = await reader.get(`repos/${repository}/commits/${prHeadSha}/status`);
-      const governanceStatus = latestAttestedStatus(statuses, {
-        repository,
-        sha: prHeadSha,
-        context: contexts.pr_governance,
-      });
-      const governanceRunUrl = getJsonString(governanceStatus, "target_url");
-      const mergeGate = latestAttestedStatus(statuses, {
-        repository,
-        sha: prHeadSha,
-        context: contexts.merge_validation,
-      });
-      const reusableDescription = originalStatusDescription(mergeGate);
-      if (governanceRunUrl && mergeGate?.state === "success" && reusableDescription) {
-        try {
-          assertReadyForAutomaticMerge(
-            pull,
-            statuses,
-            repository,
-            identity.prNumber,
-            prHeadSha,
-            options.baseSha,
-            governanceRunUrl,
-            controlRepository,
-            options.targetBranch,
-            scope
-          );
-          await assertCurrentMergeCiScope(
-            reader,
-            statuses,
-            repository,
-            identity.prNumber,
-            prHeadSha,
-            options.baseSha,
-            options.targetBranch
-          );
-          description = reusableDescription;
-          targetUrl = governanceRunUrl;
-        } catch (error) {
-          // A stale PR snapshot falls through to the central queue evidence path below.
-          if (!(error instanceof CliError)) throw error;
-        }
-      }
-    }
+  // A signed PR result proves admission, not queue-specific test execution.
+  // Always publish from the live queue's own verified receipt.
+  const live = await verifyLiveQueuedMergeGroupEvidence(reader, {
+    repository,
+    targetBranch: options.targetBranch,
+    prNumber: identity.prNumber,
+    prHeadSha,
+    baseSha: options.baseSha,
+    headSha: options.headSha,
+    mergeGroupRef: options.mergeGroupRef,
+    controlRepository,
+    activeControlRunUrl: options.activeControlRunUrl,
+  });
+  if (!live) {
+    throw new CliError("Merge group evidence does not cover the queued commit.", 75);
   }
-  // Non-reusable path: central CI tested the live combined queue commit on the current base.
-  // GitHub's live queue ref and signed queue-scoped CI Evidence are the authority there; the
-  // PR's own snapshot may legitimately lag after the base branch advanced.
-  if (!description) {
-    const live = await verifyLiveQueuedMergeGroupEvidence(reader, {
-      repository,
-      targetBranch: options.targetBranch,
-      prNumber: identity.prNumber,
-      prHeadSha,
-      baseSha: options.baseSha,
-      headSha: options.headSha,
-      mergeGroupRef: options.mergeGroupRef,
-      controlRepository,
-      activeControlRunUrl: options.activeControlRunUrl,
-    });
-    if (!live) {
-      throw new CliError("Merge group evidence does not cover the queued commit.", 75);
-    }
-    const title = getJsonString(pull, "title");
-    if (!title) {
-      throw new CliError("Merge group pull request title is unavailable.", 75);
-    }
-    const fingerprint = prTitleFingerprint(title);
-    description = `title-sha256=${fingerprint} `;
-    targetUrl = live.targetUrl;
+  const title = getJsonString(pull, "title");
+  if (!title) {
+    throw new CliError("Merge group pull request title is unavailable.", 75);
   }
+  const description = `title-sha256=${prTitleFingerprint(title)} `;
+  const targetUrl = live.targetUrl;
   const groupStatuses = await reader.get(`repos/${repository}/commits/${options.headSha}/status`);
   const existing = latestAttestedStatus(groupStatuses, {
     repository,
     sha: options.headSha,
     context: contexts.merge_validation,
   });
-  if (existing?.state === "success" && originalStatusDescription(existing) === description) {
+  if (existing?.state === "success" && originalStatusDescription(existing) === description.trimEnd() &&
+    getJsonString(existing, "target_url") === targetUrl) {
     return "already-present";
   }
   const status: MergeGroupGateStatus = {
