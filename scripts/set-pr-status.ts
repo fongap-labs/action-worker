@@ -57,6 +57,42 @@ export function resolveStatusContext(
   throw new CliError("Invalid PR status role.", 65);
 }
 
+/**
+ * The previous bridge notification context is an advisory alias, not a gate.
+ * It is allowed only for a default branch that does not own that context as
+ * any authoritative role in this repository. Never map the alias through a
+ * role from another repository.
+ */
+export function notificationStatusContext(
+  contract: GateContract,
+  repository: string,
+  branch: string,
+  requested: string,
+): string | undefined {
+  if (!requested) return undefined;
+  const contexts = gateContextsForBranch(contract, repository, branch);
+  if (
+    !isDefaultBranch(repository, branch) ||
+    roleForContext(contract, requested) !== "pr_governance"
+  ) {
+    throw new CliError("Invalid PR notification alias.", 65);
+  }
+  if (requested === contexts.pr_governance) return undefined;
+  const owned = Object.values(
+    contract.branch_status_contexts[repository] ?? {},
+  ).some((record) =>
+    gateRoles.some(
+      (role) => record[role].toLowerCase() === requested.toLowerCase(),
+    ),
+  );
+  if (owned)
+    throw new CliError(
+      "PR notification alias overlaps an authoritative gate.",
+      65,
+    );
+  return requested;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length < 4 || args.length > 5) {
@@ -73,12 +109,14 @@ async function main(): Promise<void> {
   if (!isGovernedBranch(repository, branch)) {
     throw new CliError("Invalid PR target branch.", 65);
   }
+  const contract = loadGateContract();
+  const role = configuredRole();
   const context = resolveStatusContext(
-    loadGateContract(),
+    contract,
     repository,
     branch,
-    configuredRole(),
-    process.env.PR_STATUS_CONTEXT ?? ""
+    role,
+    process.env.PR_STATUS_CONTEXT ?? "",
   );
   if (!/^[0-9a-f]{40}$/.test(sha)) {
     throw new CliError("::error::Invalid commit SHA.", 64);
@@ -86,32 +124,53 @@ async function main(): Promise<void> {
   if (!["pending", "success", "failure", "error"].includes(state)) {
     throw new CliError(`::error::Invalid commit status state: ${state}.`, 64);
   }
-  const token = requireToken("status");
-  const signedDescription = signedStatusDescription({
+  const alias = notificationStatusContext(
+    contract,
     repository,
-    sha,
-    state: state as "pending" | "success" | "failure" | "error",
-    context,
-    description,
-    targetUrl,
-  });
-  const command = [
-    "api",
-    "--method",
-    "POST",
-    `repos/${repository}/statuses/${sha}`,
-    "-f",
-    `state=${state}`,
-    "-f",
-    `context=${context}`,
-    "-f",
-    `description=${signedDescription}`,
-  ];
-  if (targetUrl) {
-    command.push("-f", `target_url=${targetUrl}`);
+    branch,
+    process.env.PR_STATUS_NOTIFICATION_CONTEXT ?? "",
+  );
+  if (
+    alias &&
+    (role !== "pr_governance" ||
+      context !==
+        gateContextsForBranch(contract, repository, branch).pr_governance)
+  ) {
+    throw new CliError(
+      "Only the authoritative PR governance verdict can publish its notification alias.",
+      65,
+    );
   }
-  await retryTransientStatusWrite(() => runGithubCli(command, token));
-  console.log(`PR status updated: ${repository}@${sha} ${context}=${state}`);
+  const token = requireToken("status");
+  for (const statusContext of [context, ...(alias ? [alias] : [])]) {
+    const signedDescription = signedStatusDescription({
+      repository,
+      sha,
+      state: state as "pending" | "success" | "failure" | "error",
+      context: statusContext,
+      description,
+      targetUrl,
+    });
+    const command = [
+      "api",
+      "--method",
+      "POST",
+      `repos/${repository}/statuses/${sha}`,
+      "-f",
+      `state=${state}`,
+      "-f",
+      `context=${statusContext}`,
+      "-f",
+      `description=${signedDescription}`,
+    ];
+    if (targetUrl) {
+      command.push("-f", `target_url=${targetUrl}`);
+    }
+    await retryTransientStatusWrite(() => runGithubCli(command, token));
+    console.log(
+      `PR status updated: ${repository}@${sha} ${statusContext}=${state}`,
+    );
+  }
 }
 
 if (isMain(import.meta.url)) {

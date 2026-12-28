@@ -566,16 +566,28 @@ test("retired development merge path is absent and the merge gate publishes afte
   const finalGate = steps[finalGateIndex];
   assert.match(String(finalGate?.if), /always\(\)/);
   assert.doesNotMatch(String(finalGate?.env?.STATE), /dev_admission/);
-  const deltaStatus = steps.find(
-    (step) => step.name === "Finalize Delta notification governance status"
+  const status = steps.find((step) => step.name === "Update final gate");
+  assert.ok(status);
+  assert.match(
+    String(status?.if),
+    /steps\.ownership\.outputs\.current == 'true'/,
   );
-  assert.ok(deltaStatus);
-  assert.match(String(deltaStatus?.if), /steps\.ownership\.outputs\.current == 'true'/);
-  assert.match(String(deltaStatus?.if), /fongap-labs\/delta/);
-  assert.match(String(deltaStatus?.if), /target_branch == 'main'/);
-  assert.equal(deltaStatus?.env?.PR_STATUS_CONTEXT, "PR Governance");
-  assert.equal(deltaStatus?.env?.STATE, finalGate?.env?.STATE);
-  assert.match(deltaStatus?.run ?? "", /scripts\/set-pr-status\.ts/);
+  assert.match(
+    String(status?.env?.PR_STATUS_NOTIFICATION_CONTEXT),
+    /fongap-labs\/delta/,
+  );
+  assert.match(
+    String(status?.env?.PR_STATUS_NOTIFICATION_CONTEXT),
+    /target_is_default == 'true'/,
+  );
+  assert.equal(status?.env?.STATE, finalGate?.env?.STATE);
+  assert.match(status?.run ?? "", /title-sha256=/);
+  assert.equal(
+    steps.some(
+      (step) => step.name === "Finalize Delta notification governance status",
+    ),
+    false,
+  );
 });
 test("legacy next notifications route only to next governance", async () => {
   const dispatch = await workflow("handle-pr-dispatch.yml");
