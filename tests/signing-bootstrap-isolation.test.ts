@@ -29,9 +29,9 @@ test("signing bootstrap failure cannot prevent repository settings reconciliatio
     true
   );
   assert.deepEqual(bootstrap.environment, { name: "admin-ops", deployment: false });
-  assert.equal(bootstrap.needs, undefined);
-  assert.equal(control.needs, undefined);
-  assert.equal(matrix.needs, "resolve-managed");
+  assert.equal(bootstrap.needs, "scope-settings");
+  assert.equal(control.needs, "scope-settings");
+  assert.deepEqual(matrix.needs, ["scope-settings", "resolve-managed"]);
   const signing = bootstrap.steps.find((step) => step.name === "Bootstrap status signing keyring");
   assert.equal(signing?.env?.GH_TOKEN, "${{ secrets.AW_ADMIN_TOKEN }}");
   assert.equal(signing?.env?.AW_STATUS_KEYRING, "${{ secrets.AW_STATUS_KEYRING }}");
@@ -57,7 +57,7 @@ test("AI Review model sync keeps gateway credentials in ai-gateway-ops and reuse
   assert.ok(apply);
   assert.deepEqual(verify.environment, { name: "ai-gateway-ops", deployment: false });
   assert.deepEqual(apply.environment, { name: "admin-ops", deployment: false });
-  assert.equal(apply.needs, "verify-ai-gateway");
+  assert.deepEqual(apply.needs, ["scope-settings", "verify-ai-gateway"]);
   const validate = verify.steps.find((step) => step.name === "Validate Audit-Code endpoint access");
   assert.equal(validate?.env?.AI_ENDPOINT_TOKEN, "${{ secrets.AIG_ACCESS_KEY_AGENT }}");
   assert.equal(validate?.env?.AI_ENDPOINT_REQUIRED_MODEL, "Audit-Code");

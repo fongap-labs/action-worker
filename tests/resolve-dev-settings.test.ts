@@ -46,7 +46,9 @@ test("retired dev protection wake path stays absent from settings reconciliation
 
 test("the controller uses the same single settings writer as every managed repository", () => {
   const workflow = readFileSync(".github/workflows/apply-repository-settings.yml", "utf8");
-  assert.equal(workflow.match(/node scripts\/apply-repository-settings\.ts/g)?.length, 1);
+  assert.equal(workflow.match(/node scripts\/apply-repository-settings\.ts/g)?.length, 3);
+  assert.equal(workflow.match(/node scripts\/apply-repository-settings\.ts --apply-scoped/g)?.length, 1);
+  assert.equal(workflow.match(/node scripts\/apply-repository-settings\.ts --scope/g)?.length, 1);
   const settings = parse(workflow);
   const steps = settings.jobs["apply-managed"].steps;
   const writer = steps.find((step: { id?: string }) => step.id === "applied");

@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { formalTagProtection, readBetaReleasePolicy } from "./beta-release-authorization.ts";
 import {
   findDefaultBranch,
   governedBranch,
+  governedBranches,
   mergeQueueRule,
   repositoryBranches,
   type MergeQueueRule,
@@ -11,7 +13,7 @@ import {
   getJsonString,
   isJsonRecord,
 } from "./github-api.ts";
-import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { gateContextsForBranch, loadGateContract, parseGateContract, type GateContract } from "./governance-gate-contract.ts";
 import { readRepositoryPolicyText, validateRepositoryCapability } from "./repository-policy.ts";
 import {
   appendLines,
@@ -130,6 +132,14 @@ export function rulesetPayloads(value: unknown, repository: string): RulesetPayl
     }
     names.add(record.rulesetName);
     const base = rulesetRecord(template, record.rulesetTemplate);
+    if (record.ciOnly) {
+      const types = ["deletion", "non_fast_forward", "pull_request", "required_status_checks"];
+      base.rules = base.rules.filter((rule) => types.includes(getJsonString(rule, "type")));
+      if (base.rules.length !== types.length ||
+          types.some((type) => !base.rules.some((rule) => getJsonString(rule, "type") === type))) {
+        throw new CliError("CI-only branch requires all four existing protection rules.", 65);
+      }
+    }
     result.push({
       name: record.rulesetName,
       ...base,
@@ -163,9 +173,10 @@ function withBranchMergeGate(
   template: RulesetPayload,
   repository: string,
   branch: string,
-  integrationId?: number
+  integrationId?: number,
+  contract: GateContract = loadGateContract()
 ): RulesetPayload {
-  const context = gateContextsForBranch(loadGateContract(), repository, branch).merge_validation;
+  const context = gateContextsForBranch(contract, repository, branch).merge_validation;
   return {
     ...template,
     rules: template.rules.map((rule) => {
@@ -312,6 +323,202 @@ function rulesetSnapshot(value: unknown): RulesetPayload {
 function apiRulesetPayload(value: RulesetPayload): Omit<RulesetPayload, "branch"> {
   const { branch: _branch, ...payload } = value;
   return payload;
+}
+
+type ScopedTransition = {
+  repository: string;
+  branch: string;
+  id: number;
+  previousSnapshot: string;
+  expectedSnapshot: string;
+  desired: RulesetPayload;
+};
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (isJsonRecord(value)) {
+    return "{" + Object.keys(value).sort().map((key) =>
+      JSON.stringify(key) + ":" + canonicalJson(value[key])
+    ).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+export function rulesetFingerprint(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(rulesetSnapshot(value))).digest("hex");
+}
+
+function object(value: unknown, label = "scoped transition"): Record<string, unknown> {
+  if (!isJsonRecord(value)) throw new CliError("Invalid " + label + ".", 65);
+  return value;
+}
+
+function branchEntry(policy: unknown, repository: string, branch: string): Record<string, unknown> {
+  const repo = object(object(object(policy).repositories)[repository]);
+  return object(object(repo.governed_branches)[branch]);
+}
+
+function scopeKey(repository: string, branch: string): string {
+  return repository + ":" + branch;
+}
+
+/** CI-only protections are bound to an existing rule ID and exact expected fingerprint.
+ * They are never silently created, deleted, or reconciled by repository-wide writes. */
+export function scopedTransitions(policy: unknown, gates: unknown): ScopedTransition[] {
+  const contract = parseGateContract(gates, policy);
+  const entries = [];
+  for (const record of governedBranches(policy).filter((item) => item.ciOnly)) {
+    const transition = object(object(branchEntry(policy, record.repository, record.branch).ruleset).transition);
+    const id = transition.id;
+    const previous = transition.previous_snapshot_sha256;
+    const expected = transition.expected_snapshot_sha256;
+    if (Object.keys(transition).length !== 3 || typeof id !== "number" ||
+      !Number.isSafeInteger(id) || id <= 0 || typeof previous !== "string" ||
+      typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(previous) ||
+      !/^[a-f0-9]{64}$/.test(expected) || previous === expected) {
+      throw new CliError("CI-only branch requires an exact reviewed ruleset transition.", 65);
+    }
+    const template = rulesetPayloads(policy, record.repository).find((rule) => rule.branch === record.branch);
+    if (!template) throw new CliError("Missing CI-only branch ruleset.", 65);
+    const desired = withBranchMergeGate(template, record.repository, record.branch, undefined, contract);
+    if (desired.target !== "branch" || desired.enforcement !== "active" ||
+      desired.bypass_actors.length !== 0 || !isDeepStrictEqual(desired.conditions,
+        { ref_name: { exclude: [], include: ["refs/heads/" + record.branch] } }) ||
+      rulesetFingerprint(desired) !== expected) {
+      throw new CliError("CI-only expected protection does not match its reviewed fingerprint.", 65);
+    }
+    // The only supported transition is an existing no-bypass full update lock
+    // to PR+required CI protection; no creation, erasure, or temporary disable.
+    const old = { ...desired, rules: ["deletion", "non_fast_forward", "update"].map((type) => ({ type })) };
+    if (rulesetFingerprint(old) !== previous) {
+      throw new CliError("CI-only transition is not from an exact protected update lock.", 65);
+    }
+    entries.push({ repository: record.repository, branch: record.branch, id,
+      previousSnapshot: previous, expectedSnapshot: expected, desired });
+  }
+  return entries;
+}
+
+const scopedPaths = new Set([
+  ".github/workflows/apply-repository-settings.yml",
+  ".github/workflows/intake.yml",
+  "policies/rulesets.json",
+  "policies/gate-contract.json",
+  "scripts/apply-repository-settings.ts",
+  "tests/scoped-ruleset-transition.test.ts",
+  "tests/resolve-dev-settings.test.ts",
+  "tests/signing-bootstrap-isolation.test.ts",
+  "tests/audit-dependency-inventory.test.ts",
+  "tests/dsh-upstream-discovery.test.ts",
+  "rust-engine/src/lib.rs",
+  "rust-engine/src/merge-group.rs",
+  "rust-engine/src/ci-scope.rs",
+  "rust-engine/src/ci-event-normalizer.rs",
+  "scripts/branch-publication-policy.ts",
+  "scripts/merge-queue-execution.ts",
+  "scripts/intake-merge-queues.ts",
+  "scripts/ci-scope-receipt.ts",
+  "tests/branch-publication-policy.test.ts",
+  "tests/readme-languages-triggers.test.ts",
+]);
+
+export function classifyScopedTransition(
+  beforePolicy: unknown, afterPolicy: unknown,
+  beforeGates: unknown, afterGates: unknown, paths: readonly string[]
+): ScopedTransition | undefined {
+  const before = scopedTransitions(beforePolicy, beforeGates);
+  const after = scopedTransitions(afterPolicy, afterGates);
+  for (const old of before) {
+    const same = after.find((item) => scopeKey(item.repository, item.branch) === scopeKey(old.repository, old.branch));
+    if (!same || !isDeepStrictEqual(same, old) ||
+      !isDeepStrictEqual(branchEntry(beforePolicy, old.repository, old.branch),
+        branchEntry(afterPolicy, old.repository, old.branch))) {
+      throw new CliError("Existing CI-only scope changed; general settings reconciliation prohibited.", 65);
+    }
+  }
+  const added = after.filter((item) => !before.some((old) =>
+    scopeKey(old.repository, old.branch) === scopeKey(item.repository, item.branch)));
+  if (added.length === 0) return undefined;
+  if (added.length !== 1 || !paths.includes("policies/rulesets.json") ||
+    !paths.includes("policies/gate-contract.json") || paths.some((path) => !scopedPaths.has(path))) {
+    throw new CliError("CI-only enrollment must be one isolated reviewed change.", 65);
+  }
+  const plan = added[0]!;
+  const clean = structuredClone(afterPolicy);
+  const repo = object(object(object(clean).repositories)[plan.repository]);
+  delete object(repo.governed_branches)[plan.branch];
+  const cleanGates = structuredClone(afterGates);
+  delete object(object(object(cleanGates).branch_status_contexts)[plan.repository])[plan.branch];
+  if (!isDeepStrictEqual(beforePolicy, clean) || !isDeepStrictEqual(beforeGates, cleanGates)) {
+    throw new CliError("Unrelated settings or status-gate changes detected; scoped migration refused.", 65);
+  }
+  return plan;
+}
+
+async function scopedSnapshot(plan: ScopedTransition, token: string, request: typeof ghJson) {
+  const current = await request("GET", `repos/${plan.repository}/rulesets/${plan.id}?includes_parents=false`, token);
+  if (!isJsonRecord(current) || current.id !== plan.id || current.source !== plan.repository ||
+    current.source_type !== "Repository" || current.name !== plan.desired.name ||
+    !Array.isArray(current.bypass_actors) || !Array.isArray(current.rules) ||
+    !isJsonRecord(current.conditions)) {
+    throw new CliError("Scoped ruleset identity does not match.", 75);
+  }
+  return rulesetFingerprint(current);
+}
+
+/** Atomic in-place PUT, verified against full old and new snapshots. No POST,
+ * PATCH, DELETE, alternative repository, or bypass actor is used. */
+export async function applyScopedTransition(
+  plan: ScopedTransition, token: string, request: typeof ghJson = ghJson,
+  readOnly = false
+): Promise<"unchanged" | "updated"> {
+  const meta = await request("GET", `repos/${plan.repository}`, token);
+  if (!isJsonRecord(meta) || meta.full_name !== plan.repository || meta.private !== false ||
+      meta.archived !== false || meta.default_branch === plan.branch) {
+    throw new CliError("CI-only scope requires an active public repository and non-default branch.", 75);
+  }
+  const branch = await request("GET", `repos/${plan.repository}/branches/${encodeURIComponent(plan.branch)}`, token);
+  if (!isJsonRecord(branch) || branch.name !== plan.branch || branch.protected !== true ||
+    !/^[a-f0-9]{40}$/.test(getJsonString(branch.commit, "sha"))) {
+    throw new CliError("CI-only branch must exist and be protected before reconciliation.", 75);
+  }
+  const list = await request("GET", `repos/${plan.repository}/rulesets?includes_parents=false&per_page=100`, token);
+  if (!Array.isArray(list) || list.length >= 100 ||
+    list.filter((item) => isJsonRecord(item) && item.name === plan.desired.name).length !== 1 ||
+    !list.some((item) => isJsonRecord(item) && item.id === plan.id && item.name === plan.desired.name)) {
+    throw new CliError("Scoped ruleset is absent or ambiguous.", 75);
+  }
+  if (rulesetFingerprint(plan.desired) !== plan.expectedSnapshot) {
+    throw new CliError("Scoped desired ruleset fingerprint mismatch.", 65);
+  }
+  const fingerprint = await scopedSnapshot(plan, token, request);
+  if (fingerprint === plan.expectedSnapshot) return "unchanged";
+  if (readOnly || fingerprint !== plan.previousSnapshot) {
+    throw new CliError("Scoped ruleset fingerprint mismatch; no writes performed.", 75);
+  }
+  // Re-read immediately before mutation to reject a changed state.
+  if (await scopedSnapshot(plan, token, request) !== plan.previousSnapshot) {
+    throw new CliError("Scoped ruleset changed during preflight.", 75);
+  }
+  await request("PUT", `repos/${plan.repository}/rulesets/${plan.id}`, token, apiRulesetPayload(plan.desired));
+  if (await scopedSnapshot(plan, token, request) !== plan.expectedSnapshot) {
+    throw new CliError("Scoped ruleset readback failed; no further writes attempted.", 75);
+  }
+  return "updated";
+}
+
+async function readScopedPush(beforeSha: string, afterSha: string): Promise<ScopedTransition | undefined> {
+  if (![beforeSha, afterSha].every((sha) => /^[a-f0-9]{40}$/.test(sha)) ||
+    (await runText("git", ["rev-parse", "HEAD"])).trim() !== afterSha) {
+    throw new CliError("Settings scope requires exact push identities.", 65);
+  }
+  await runText("git", ["merge-base", "--is-ancestor", beforeSha, afterSha]);
+  const paths = (await runText("git", ["diff", "--name-only", beforeSha, afterSha])).trim().split("\n").filter(Boolean);
+  const at = async (sha: string, path: string) => JSON.parse(await runText("git", ["show", sha + ":" + path])) as unknown;
+  return classifyScopedTransition(
+    await at(beforeSha, "policies/rulesets.json"), await at(afterSha, "policies/rulesets.json"),
+    await at(beforeSha, "policies/gate-contract.json"), await at(afterSha, "policies/gate-contract.json"),
+    paths);
 }
 
 async function ghJson(
@@ -540,6 +747,21 @@ export async function applyRulesets(
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === "--scope" || process.argv[2] === "--apply-scoped") {
+    const plan = await readScopedPush(process.argv[3] ?? "", process.argv[4] ?? "");
+    if (process.argv[2] === "--scope") {
+      await appendLines(process.env.GITHUB_OUTPUT, ["mode=" + (plan ? "scoped" : "general")]);
+      return;
+    }
+    if (!plan) throw new CliError("Scoped settings job requires an isolated transition.", 65);
+    const token = process.env.GH_TOKEN ?? "";
+    if (!token) throw new CliError("Scoped settings credential is required.", 77);
+    const grants = JSON.parse(readRepositoryPolicyText()) as unknown;
+    validateRepositoryCapability(plan.repository, grants, "pr");
+    const result = await applyScopedTransition(plan, token);
+    console.log("Scoped ruleset " + plan.id + ": " + result);
+    return;
+  }
   const repository = process.argv[2] ?? "";
   const dryValue = process.argv[3] ?? "false";
   const policyPath = process.env.REPOSITORY_POLICY ?? "policies/repository.json";
@@ -616,6 +838,15 @@ async function main(): Promise<void> {
     ]);
     return;
   }
+  const scoped = scopedTransitions(rulesetPolicy, await readJson("policies/gate-contract.json"))
+    .filter((item) => item.repository === repository);
+  for (const plan of scoped) await applyScopedTransition(plan, token, ghJson, true);
+  rulesets = rulesets.filter((rule) => !scoped.some((plan) => rule.branch === plan.branch));
+  const obsolete = obsoleteRulesets(rulesetPolicy);
+  if (obsolete.some((entry) => scoped.some((plan) =>
+      entry.name === plan.desired.name || entry.ref === "refs/heads/" + plan.branch))) {
+    throw new CliError("Scoped ruleset cannot be removed by general reconciliation.", 65);
+  }
   const response = await ghJson("PATCH", `repos/${repository}`, token, payload);
   if (!isJsonRecord(response)) {
     throw new CliError("repository settings response is invalid");
@@ -651,7 +882,7 @@ async function main(): Promise<void> {
     response.private === true,
     rulesets,
     ghJson,
-    obsoleteRulesets(rulesetPolicy)
+    obsolete
   );
   await appendLines(process.env.GITHUB_OUTPUT, [
     `branch_protection_applied=${protectionApplied}`,

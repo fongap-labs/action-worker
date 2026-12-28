@@ -32,6 +32,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  scope-intake:
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    name: Resolve policy push scope
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - name: Check out exact control commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+      - name: Install production dependencies
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Classify exact policy change
+        id: scope
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: node scripts/apply-repository-settings.ts --scope "$BEFORE_SHA" "$AFTER_SHA"
+
   readme-languages:
     if: github.event_name == 'schedule' && github.event.schedule == '0 20 * * 6'
     permissions:
@@ -41,6 +73,7 @@ jobs:
     secrets: inherit
 
   pull-requests:
+    needs: scope-intake
     # Serialize reservations across scheduled and event-driven scans.
     concurrency:
       group: intake-pr-reservations
@@ -50,7 +83,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     # Control policy changes can unblock an unchanged business PR head.
     name: Pull requests
     runs-on: ubuntu-24.04
@@ -148,12 +181,13 @@ jobs:
         run: node scripts/intake-open-prs.ts
 
   main-ci:
+    needs: scope-intake
     environment:
       name: admin-ops
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     name: Main CI
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -250,12 +284,13 @@ jobs:
         run: node scripts/intake-main-ci.ts
 
   main-writes:
+    needs: scope-intake
     environment:
       name: admin-ops
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     name: Main write audit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -661,7 +696,8 @@ jobs:
         run: node scripts/dispatch-scheduled-deploys.ts
 
   skill-admissions:
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    needs: scope-intake
+    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     name: CI-gated Skill admission continuation
     environment:
       name: governance-policy
@@ -861,13 +897,14 @@ jobs:
         run: node scripts/intake-security-scans.ts
 
   state-recovery:
+    needs: scope-intake
     environment:
       name: governance-policy
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Recover persisted governance tasks
-    if: (github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1050,11 +1087,12 @@ jobs:
         run: node governance/readme-badges/reconcile.ts --apply --delta-mirror-only
 
   readme-badges:
+    needs: scope-intake
     environment:
       name: governance-policy
       deployment: false
     name: Refresh README badge state
-    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

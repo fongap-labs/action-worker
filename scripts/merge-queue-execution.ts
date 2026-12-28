@@ -5,7 +5,7 @@ import { sleep } from "./lib/promise-delay-runtime.ts";
 import { enqueueManagedPull, readManagedQueueEntry } from "./managed-pr-squash.ts";
 import { listPullQueueRefs } from "./merge-group-evidence.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
-import { isGovernedBranch } from "./branch-publication-policy.ts";
+import { isQueueBranch } from "./branch-publication-policy.ts";
 
 /** Starts central intake as soon as the queue ref exists; the schedule remains the fallback. */
 async function wakeQueueIntake(repository: string): Promise<void> {
@@ -73,7 +73,7 @@ export async function enqueueVerifiedQueue(
   requireCurrent: () => Promise<PrCiScope>
 ): Promise<string> {
   const branch = scope.targetBranch;
-  if (!isGovernedBranch(scope.repository, branch)) {
+  if (!isQueueBranch(scope.repository, branch)) {
     throw new CliError("Only governed branches are enrolled for queue execution.", 75);
   }
   const pull = await reader.get(`repos/${scope.repository}/pulls/${scope.prNumber}`);

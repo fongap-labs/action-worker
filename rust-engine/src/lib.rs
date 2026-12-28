@@ -203,6 +203,16 @@ pub fn is_governed_branch(repository: &str, branch: &str) -> bool {
     governed_branch(repository, branch).is_some()
 }
 
+/// CI-only lines are never admitted to the native merge queue.
+pub fn is_queue_branch(repository: &str, branch: &str) -> bool {
+    governed_branch(repository, branch).is_some_and(|record| !record.ci_only)
+}
+
+fn is_queue_branch_name(branch: &str) -> bool {
+    runtime_branch_policy().is_some_and(|policy|
+        policy.entries().iter().any(|record| record.branch == branch && !record.ci_only))
+}
+
 pub fn default_branch(repository: &str) -> Option<&'static str> {
     runtime_branch_policy()?.default_branch(repository)
 }
@@ -232,7 +242,7 @@ pub fn parse_queue_head(head_ref: &str) -> Option<QueueHead<'_>> {
     if parts.next().is_some() {
         return None;
     }
-    if !is_active_branch(target_branch) {
+    if !is_queue_branch_name(target_branch) {
         return None;
     }
 
@@ -352,7 +362,7 @@ pub fn parse_change_set(raw: &str) -> Vec<ChangeEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::{governed_branch_names, parse_queue_head};
+    use super::{governed_branch_names, is_queue_branch_name, parse_queue_head};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -362,6 +372,10 @@ mod tests {
         assert!(!names.is_empty());
         for target in names {
             let head_ref = format!("refs/heads/gh-readonly-queue/{target}/pr-7-{SHA}");
+            if !is_queue_branch_name(target) {
+                assert_eq!(parse_queue_head(&head_ref), None);
+                continue;
+            }
             let parsed = parse_queue_head(&head_ref).expect("governed branch queue ref");
             assert_eq!(parsed.target_branch, target);
             assert_eq!(parsed.pr_number, 7);

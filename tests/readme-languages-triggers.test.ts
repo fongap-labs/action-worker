@@ -861,15 +861,13 @@ test("T14 engine/dsh mirror branches never enter product language composition", 
 test("T15 dynamic CI badge refresh remains on its existing event and hourly fallback", async () => {
   const intake = await workflow("intake.yml");
   const badges = requireJob(intake, "readme-badges");
-  assert.equal(
-    badges.if,
-    "github.event_name != 'push' || github.ref_name == github.event.repository.default_branch",
-  );
+  assert.match(String(badges.if), /github.event_name != 'push'/);
+  assert.match(String(badges.if), /needs.scope-intake.outputs.mode == 'general'/);
   assert.equal(
     badges.steps?.some((step) => step.run === "node governance/readme-badges/refresh-state.mjs"),
     true,
   );
-  assert.equal(badges.needs, undefined);
+  assert.equal(badges.needs, "scope-intake");
   const schedule = intake.on?.schedule as Array<{ cron: string }> | undefined;
   assert.ok(Array.isArray(schedule));
   const crons = schedule.map((item) => item.cron);
@@ -926,7 +924,9 @@ test("T16 other central events and governance jobs keep working after the trigge
   const security = requireJob(intake, "security-scans");
   assert.equal(security.if, "github.event.schedule == '17 3 * * 1'");
   const recovery = requireJob(intake, "state-recovery");
-  assert.equal(recovery.if, "(github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)");
+  assert.match(String(recovery.if), /github.event_name == 'schedule' && github.event.schedule == '17 \* \* \* \*'/);
+  assert.match(String(recovery.if), /github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery'/);
+  assert.match(String(recovery.if), /github.event_name == 'push' && needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general'/);
 });
 
 test("T17 cached language analysis is reused without refetching Git objects", async (t) => {

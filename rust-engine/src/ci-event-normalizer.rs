@@ -126,7 +126,7 @@ fn event_facts(
             let head_ref = optional_text(group, "head_ref");
             let queue = parse_queue_head(&head_ref)
                 .ok_or("Untrusted CI event: merge group head ref is not managed.")?;
-            if !is_governed_branch(repository, queue.target_branch) {
+            if !crate::is_queue_branch(repository, queue.target_branch) {
                 return Err(
                     "Untrusted CI event: merge group target branch is not governed.".to_string(),
                 );

@@ -218,10 +218,9 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   const workflow = parseYaml(raw) as Record<string, unknown>;
   const jobs = workflow.jobs as Record<string, unknown>;
   const job = jobs["state-recovery"] as Record<string, unknown>;
-  assert.equal(
-    job.if,
-    "(github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)"
-  );
+  assert.match(String(job.if), /github.event_name == 'schedule' && github.event.schedule == '17 \* \* \* \*'/);
+  assert.match(String(job.if), /github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery'/);
+  assert.match(String(job.if), /github.event_name == 'push' && needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general'/);
   assert.deepEqual(job.permissions, { contents: "read" });
   const steps = job.steps as Array<Record<string, unknown>>;
   const discovery = steps.find((step) => step.run === "node scripts/dsh-upstream-discovery.ts");

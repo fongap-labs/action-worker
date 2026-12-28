@@ -6,6 +6,7 @@ import {
   assertDefaultPublicationBranch,
   isSafeBranchName,
   supportsNonDefaultPrCi,
+  isQueueBranch,
   assertOrdinaryTarget,
   assertReleaseTag,
   assertReleaseVersion,
@@ -267,6 +268,8 @@ test("CI-only lines admit scoped PRs but no publication, default, queue or relea
   assert.equal(parsed.ciOnly, true);
   assert.deepEqual(parsed.channels, []);
   assert.equal(supportsNonDefaultPrCi(repository, ciBranch, sample), true);
+  assert.equal(isQueueBranch(repository, ciBranch, sample), false);
+  assert.equal(isQueueBranch(repository, "trunk", sample), true);
   assert.equal(supportsNonDefaultPrCi("fongap-labs/other", ciBranch, sample), false);
   for (const [version, prerelease] of [["1.0.0", false], ["1.0.0-beta.1", true]] as const) {
     assert.throws(() => assertReleaseVersion(repository, ciBranch, version, prerelease, sample));

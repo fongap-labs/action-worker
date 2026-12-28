@@ -255,6 +255,14 @@ export function isGovernedBranchName(
   return governedBranchNames(policy).includes(branch);
 }
 
+/** CI-only branch records are explicitly excluded from native queue execution. */
+export function isQueueBranch(
+  repository: string, branch: string, policy: unknown = readBranchPolicy()
+): boolean {
+  const record = governedBranch(repository, branch, policy);
+  return record !== undefined && !record.ciOnly;
+}
+
 /** Non-default public PR CI uses the existing branch-scoped path, not publication grants. */
 export function supportsNonDefaultPrCi(
   repository: string,
