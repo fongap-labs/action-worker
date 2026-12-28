@@ -2,7 +2,7 @@
 import { assert, test } from '#kit/harness.mjs';
 import { targetPath } from '#kit/target.mjs';
 import { join } from 'node:path';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { renderModels } from '#target/src/dashboard/model-status-view.ts';
 import { THEME_CSS } from '#target/src/dashboard/theme.ts';
@@ -242,9 +242,19 @@ test('the transition ranks only the latest contiguous reconciled hours and resto
     return;
   }
   reset();
-  assert.ok(THEME_CSS.includes(THEME_CSS.includes('--code:var(--brand-soft);')
-    ? '--composition-input:#99BDD7;--composition-output:#D99A0D;'
-    : '--composition-input:#9AB8FF;--composition-output:#D99A0D;'));
+  if (existsSync(targetPath('src', 'dashboard', 'palette.ts'))) {
+    const { BRAND_COLOR } = await import('#target/src/dashboard/theme.ts');
+    const { createDashboardPalette } = await import('#target/src/dashboard/palette.ts');
+    const palette = createDashboardPalette(BRAND_COLOR);
+    for (const mode of ['light', 'dark']) {
+      const css = mode === 'light' ? THEME_CSS.split(':root[data-theme')[0] : THEME_CSS.split(':root[data-theme')[1].split('*{')[0];
+      assert.ok(css.includes(`--composition-input:${palette[mode].compositionInput};--composition-output:${palette[mode].compositionOutput};`));
+    }
+  } else {
+    assert.ok(THEME_CSS.includes(THEME_CSS.includes('--code:var(--brand-soft);')
+      ? '--composition-input:#99BDD7;--composition-output:#D99A0D;'
+      : '--composition-input:#9AB8FF;--composition-output:#D99A0D;'));
+  }
   assert.match(THEME_CSS, /\.composition-input,\.metric-dot\.input\{background:var\(--composition-input\)\}/);
   assert.match(THEME_CSS, /\.composition-output,\.metric-dot\.output\{background:var\(--composition-output\)\}/);
   assert.doesNotMatch(THEME_CSS, /\.composition-metric\.metric-left strong\{color:/);
