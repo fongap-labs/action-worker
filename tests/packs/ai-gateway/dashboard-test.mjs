@@ -1150,10 +1150,16 @@ try {
           assert.equal(createHash('sha256').update(readFileSync(join(brandDir, name))).digest('hex'), digest, name);
         }
       }
+      // Preserve the exact previous transparent-header rollout only for its pinned pack.
+      // The current owner direction is the rounded blue-background mark at both sizes.
+      const priorTransparentHeader = transparentBrand &&
+        JSON.parse(readFileSync(join(root, '.github', 'test-pack.json'), 'utf8')).ref === 'b1703d8d5457af55e9577c733d3677b2ba708eed';
       const approved = refreshedBrand ? {
         light: '--brand:#005A9C;--brand-hover:#004779;--brand-soft:#E6F1FA;',
         dark: '--brand:#70B4F2;--brand-hover:#A3D0FA;--brand-soft:#183A53;',
-        logo: transparentBrand ? transparentBrandFiles['ai-gateway-transparent-256.png'] : refreshedBrandFiles['ai-gateway-logo-256x256.png'],
+        logo: transparentBrand
+          ? transparentBrandFiles[priorTransparentHeader ? 'ai-gateway-transparent-256.png' : 'ai-gateway-logo-256x256.png']
+          : refreshedBrandFiles['ai-gateway-logo-256x256.png'],
         favicon: transparentBrand ? transparentBrandFiles['ai-gateway-logo-48x48.png'] : refreshedBrandFiles['ai-gateway-logo-48x48.png'],
       } : THEME_CSS.includes('--brand:#005A9C;') ? {
         light: '--brand:#005A9C;--brand-hover:#004779;--brand-soft:#E6F1FA;',
@@ -1171,7 +1177,7 @@ try {
       const favicon = html.match(/<link rel="icon" type="image\/png" sizes="48x48" href="(data:image\/png;base64,[^"]+)"/)?.[1];
       const header = html.match(/<a class="brand"[^>]*>\s*<img class="brand-logo" src="(data:image\/png;base64,[^"]+)" width="36" height="36" alt="" aria-hidden="true">/)?.[1];
       const assets = [
-        [header, 256, approved.logo, transparentBrand ? 'ai-gateway-transparent-256.png' : 'ai-gateway-logo-256x256.png'],
+        [header, 256, approved.logo, priorTransparentHeader ? 'ai-gateway-transparent-256.png' : 'ai-gateway-logo-256x256.png'],
         [favicon, 48, approved.favicon, 'ai-gateway-logo-48x48.png'],
       ];
       for (const [uri, size, digest, filename] of assets) {
