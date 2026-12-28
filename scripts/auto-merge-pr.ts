@@ -396,6 +396,92 @@ export async function waitForApprovedCompletedMerge(
   return false;
 }
 
+/**
+ * An independent operational callback can arrive after a non-default PR was
+ * already squashed by GitHub. This is a read-only no-op, not merge admission
+ * or a fresh CI verdict. Require the exact PR identity, actual squash tree,
+ * original base parent and reachability on its governed target branch.
+ */
+export async function resolveCompletedMergeNoop(
+  reader: JsonReader,
+  pull: unknown,
+  identity: {
+    repository: string;
+    prNumber: number;
+    headSha: string;
+    baseSha: string;
+    governanceRunUrl: string;
+    targetBranch: string;
+  }
+): Promise<"SKIPPED_ALREADY_MERGED" | undefined> {
+  const { repository, prNumber, headSha, baseSha, governanceRunUrl, targetBranch } = identity;
+  const target = governedBranch(repository, targetBranch);
+  if (
+    !target ||
+    target.isDefault ||
+    !REPOSITORY.test(repository) ||
+    !Number.isSafeInteger(prNumber) ||
+    prNumber < 1 ||
+    !SHA.test(headSha) ||
+    !SHA.test(baseSha) ||
+    !isTrustedControlRunUrl(governanceRunUrl, defaultControlRepository) ||
+    !isJsonRecord(pull) ||
+    pull.state !== "closed" ||
+    pull.merged !== true ||
+    pull.number !== prNumber ||
+    !Number.isFinite(Date.parse(getJsonString(pull, "merged_at"))) ||
+    !isJsonRecord(pull.head) ||
+    !isJsonRecord(pull.base) ||
+    getJsonString(pull.head, "sha") !== headSha ||
+    getJsonString(pull.head.repo, "full_name") !== repository ||
+    !getJsonString(pull.head, "ref") ||
+    isReservedMergeSourceRef(getJsonString(pull.head, "ref")) ||
+    getJsonString(pull.base, "sha") !== baseSha ||
+    getJsonString(pull.base, "ref") !== targetBranch ||
+    getJsonString(pull.base.repo, "full_name") !== repository
+  ) {
+    return undefined;
+  }
+  const mergeSha = getJsonString(pull, "merge_commit_sha");
+  if (!SHA.test(mergeSha) || [headSha, baseSha].includes(mergeSha)) return undefined;
+
+  const prefix = `repos/${repository}`;
+  const [merge, head, branch] = await Promise.all([
+    reader.get(`${prefix}/git/commits/${mergeSha}`),
+    reader.get(`${prefix}/git/commits/${headSha}`),
+    reader.get(`${prefix}/branches/${encodeURIComponent(targetBranch)}`),
+  ]);
+  if (
+    !isJsonRecord(merge) ||
+    !isJsonRecord(head) ||
+    !isJsonRecord(branch) ||
+    getJsonString(merge, "sha") !== mergeSha ||
+    getJsonString(head, "sha") !== headSha ||
+    getJsonString(branch, "name") !== targetBranch ||
+    !Array.isArray(merge.parents) ||
+    merge.parents.length !== 1 ||
+    getJsonString(merge.parents[0], "sha") !== baseSha ||
+    !SHA.test(getJsonString(merge.tree, "sha")) ||
+    getJsonString(merge.tree, "sha") !== getJsonString(head.tree, "sha")
+  ) {
+    return undefined;
+  }
+  const branchSha = getJsonString(branch.commit, "sha");
+  if (!SHA.test(branchSha)) return undefined;
+  if (branchSha !== mergeSha) {
+    const relation = await reader.get(`${prefix}/compare/${mergeSha}...${branchSha}`);
+    if (
+      !isJsonRecord(relation) ||
+      relation.status !== "ahead" ||
+      getJsonString(relation.base_commit, "sha") !== mergeSha ||
+      getJsonString(relation.merge_base_commit, "sha") !== mergeSha
+    ) {
+      return undefined;
+    }
+  }
+  return "SKIPPED_ALREADY_MERGED";
+}
+
 export function isOpenDraftPull(pull: unknown, prNumber: number): boolean {
   return (
     isJsonRecord(pull) &&
@@ -641,6 +727,19 @@ async function main(): Promise<void> {
     console.log(`Skipped automatic merge for Draft PR: ${repository}#${number}.`);
     return;
   }
+  const reader = { get: (path: string) => getGithubJson(path, readToken) };
+  const completedNoop = await resolveCompletedMergeNoop(reader, pull, {
+    repository,
+    prNumber: Number(number),
+    headSha,
+    baseSha,
+    governanceRunUrl,
+    targetBranch,
+  });
+  if (completedNoop) {
+    console.log(`${completedNoop}: ${repository}#${number}@${headSha}; operation already completed elsewhere, no merge write or new CI verdict.`);
+    return;
+  }
   const statuses = await getGithubJson(`repos/${repository}/commits/${headSha}/status`, readToken);
   // A competing GitHub auto-merge may have finished between the signed gate
   // publication and this job; the exact approved head still must be proven.
@@ -672,7 +771,6 @@ async function main(): Promise<void> {
   if (!target.isDefault && (!scope || scope.baseSha !== baseSha)) {
     throw new CliError("Next merge admission requires the exact current CI snapshot.", 75);
   }
-  const reader = { get: (path: string) => getGithubJson(path, readToken) };
   const targetApproval = await verifyAutomaticMergeTarget(
     repository,
     targetBranch,
