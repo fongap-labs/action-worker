@@ -121,12 +121,13 @@ export class GitHubApi {
  * @param {string} workflow
  * @param {string} ref
  * @param {Record<string, string>} statusSemantics
+ * @param {boolean} pushOnly
  * @returns {Promise<import('./generate.mjs').Semantic|null>}
  */
-export async function fetchSemantic(api, org, repo, workflow, ref, statusSemantics) {
+export async function fetchSemantic(api, org, repo, workflow, ref, statusSemantics, pushOnly = false) {
   try {
     const body = await api.get(
-      `/repos/${org}/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(ref)}&per_page=1`,
+      `/repos/${org}/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(ref)}&per_page=1${pushOnly ? '&event=push' : ''}`,
     );
     // A successful empty run list means unknown; a missing/malformed
     // response means the observation failed and must retain old state.
@@ -165,9 +166,10 @@ async function readStateHead(api, state) {
  * @param {GitHubApi} api
  * @param {import('./generate.mjs').Config['registry']['state']} state
  * @param {{sha: string, treeSha: string}} [head]
+ * @param {string} [onlyPath]
  * @returns {Promise<Map<string, {sha: string, text: string}>>}
  */
-export async function readCurrentState(api, state, head) {
+export async function readCurrentState(api, state, head, onlyPath) {
   const snapshot = head ?? await readStateHead(api, state);
   const tree = await api.get(`/repos/${state.repository}/git/trees/${snapshot.treeSha}?recursive=1`);
   if (!Array.isArray(tree?.tree) || tree.truncated !== false) {
@@ -175,7 +177,8 @@ export async function readCurrentState(api, state, head) {
   }
   const current = new Map();
   for (const entry of tree.tree) {
-    if (entry.type !== 'blob' || !entry.path.startsWith(`${state.base_path}/`)) continue;
+    if (entry.type !== 'blob' || !entry.path.startsWith(`${state.base_path}/`) ||
+        (onlyPath !== undefined && entry.path !== onlyPath)) continue;
     const blob = await api.get(`/repos/${state.repository}/git/blobs/${entry.sha}`);
     if (!blob || typeof blob.content !== 'string' || !['base64', 'utf8', 'utf-8'].includes(blob.encoding)) {
       throw new Error(`State document is missing or unreadable: ${entry.path}`);
@@ -192,16 +195,18 @@ export async function readCurrentState(api, state, head) {
  * @param {{
  *   config: import('./generate.mjs').Config,
  *   current: Map<string, {sha: string, text: string}>,
- *   semantics: Map<string, import('./generate.mjs').Semantic|null>
+ *   semantics: Map<string, import('./generate.mjs').Semantic|null>,
+ *   onlyPath?: string
  * }} input
  * @returns {{writes: Array<{path: string, text: string}>, deletes: string[]}}
  */
-export function planState({ config, current, semantics }) {
+export function planState({ config, current, semantics, onlyPath }) {
   const desired = new Map();
   for (const target of targetEntries(config.registry)) {
     for (const badge of target.badges) {
       if (badge.type !== 'ci' || !badge.workflow) continue;
       const file = statePath(config.registry, target.repo, target.ref, badge.workflow);
+      if (onlyPath !== undefined && file !== onlyPath) continue;
       let semantic = semantics.get(file);
       if (semantic === null || semantic === undefined) {
         const previous = current.get(file);
@@ -220,7 +225,7 @@ export function planState({ config, current, semantics }) {
   for (const [file, text] of desired) {
     if (current.get(file)?.text !== text) writes.push({ path: file, text });
   }
-  const deletes = [...current.keys()].filter((file) => !desired.has(file)).sort();
+  const deletes = onlyPath === undefined ? [...current.keys()].filter((file) => !desired.has(file)).sort() : [];
   return { writes, deletes };
 }
 
@@ -281,15 +286,26 @@ export async function applyPlan(api, state, buildPlan, { message = COMMIT_MESSAG
  *   actionsApi: GitHubApi,
  *   stateApi: GitHubApi,
  *   dryRun?: boolean,
+ *   controlCiRef?: string,
  *   log?: (line: string) => void,
  *   wait?: (ms: number) => Promise<void>
  * }} options
  */
-export async function refresh({ config = loadConfig(), actionsApi, stateApi, dryRun = false, log = console.log, wait = delay }) {
+export async function refresh({ config = loadConfig(), actionsApi, stateApi, dryRun = false, controlCiRef, log = console.log, wait = delay }) {
   const { org, state } = config.registry;
+  const controlRepo = state.repository.split('/')[1] ?? '';
+  if (!controlRepo) throw new Error('Control repository identity is missing.');
+  // A scoped wake is valid only for one existing registered control CI badge.
+  // Other documents and retired badges are not touched in this narrow run.
+  const matches = targetEntries(config.registry).filter((target) =>
+    target.repo === controlRepo && target.ref === controlCiRef &&
+    target.badges.some((badge) => badge.type === 'ci' && badge.workflow === 'validate-ci.yml'));
+  if (controlCiRef !== undefined && matches.length !== 1) throw new Error('Control CI badge scope is not registered.');
+  const onlyPath = controlCiRef === undefined ? undefined :
+    statePath(config.registry, controlRepo, controlCiRef, 'validate-ci.yml');
   /** @param {{sha: string, treeSha: string}} head */
   const buildPlan = async (head) => {
-    const current = await readCurrentState(stateApi, state, head);
+    const current = await readCurrentState(stateApi, state, head, onlyPath);
     const semantics = new Map();
     // Observe CI after reading the snapshot, on every CAS attempt. In
     // particular, do not overwrite a newer badge value using an earlier
@@ -298,6 +314,7 @@ export async function refresh({ config = loadConfig(), actionsApi, stateApi, dry
       for (const badge of target.badges) {
         if (badge.type !== 'ci' || !badge.workflow) continue;
         const file = statePath(config.registry, target.repo, target.ref, badge.workflow);
+        if (onlyPath !== undefined && file !== onlyPath) continue;
         const semantic = await fetchSemantic(
           actionsApi,
           org,
@@ -305,12 +322,13 @@ export async function refresh({ config = loadConfig(), actionsApi, stateApi, dry
           badge.workflow,
           target.ref,
           config.categories.statusSemantics,
+          target.repo === controlRepo && badge.workflow === 'validate-ci.yml',
         );
         semantics.set(file, semantic);
         log(`${target.repo}@${target.ref} ${badge.workflow}: ${semantic ?? 'unreadable (keep previous)'}`);
       }
     }
-    const plan = planState({ config, current, semantics });
+    const plan = planState({ config, current, semantics, onlyPath });
     log(`planned writes: ${plan.writes.length}, deletes: ${plan.deletes.length}`);
     return plan;
   };
@@ -325,7 +343,15 @@ export async function refresh({ config = loadConfig(), actionsApi, stateApi, dry
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const dryRun = process.argv.slice(2).includes('--dry-run');
+  const args = process.argv.slice(2);
+  const dryRun = args.includes('--dry-run');
+  const scoped = args.includes('--control-ci-only');
+  if (args.some((arg) => !['--dry-run', '--control-ci-only'].includes(arg))) throw new Error('Unsupported badge refresh argument.');
+  const config = loadConfig();
+  const controlCiRef = scoped ? process.env.AW_BADGE_REF : undefined;
+  if (scoped && (process.env.GITHUB_REPOSITORY !== config.registry.state.repository || !controlCiRef)) {
+    throw new Error('Scoped badge refresh requires the registered control repository and branch.');
+  }
   const actionsToken = process.env.AW_ACTIONS_READ_TOKEN;
   const stateToken = process.env.AW_STATE_WRITE_TOKEN;
   if (!actionsToken || (!stateToken && !dryRun)) {
@@ -333,9 +359,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   } else {
     const result = await refresh({
+      config,
       actionsApi: new GitHubApi(actionsToken),
       stateApi: new GitHubApi(stateToken ?? actionsToken),
       dryRun,
+      controlCiRef,
     });
     process.exitCode = result ? 0 : 1;
   }

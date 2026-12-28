@@ -1,0 +1,94 @@
+name: 自动 · README 徽标刷新
+
+on:
+  workflow_call:
+  workflow_run:
+    workflows: ["自动 · CI 门禁验证"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+# Intake and completions share the same state writer, CAS and lock. An older
+# completed event is merely a wake-up; it never supplies the badge conclusion.
+jobs:
+  refresh:
+    environment:
+      name: governance-policy
+      deployment: false
+    name: Refresh README badge state
+    # A privileged completion wake may read only the actual control repository's
+    # completed default-branch push; never check out the event's head SHA.
+    if: ${{ github.event_name != 'workflow_run' || (github.event.action == 'completed' && github.event.workflow_run.status == 'completed' && github.event.workflow_run.event == 'push' && github.event.workflow_run.path == '.github/workflows/validate-ci.yml' && github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == github.event.repository.default_branch) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    concurrency:
+      group: readme-badges-state
+      cancel-in-progress: false
+    steps:
+      - name: Checkout control plane
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.repository.default_branch || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve central runtime versions
+        id: runtime
+        run: node scripts/resolve-runtime-versions.mjs --github-output .
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+
+      - name: Resolve public badge repository scope
+        id: badge_scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CONTROL_REPO_NAME: ${{ github.event.repository.name }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            echo "repositories_csv=$CONTROL_REPO_NAME" >> "$GITHUB_OUTPUT"
+          else
+            node governance/readme-badges/generate.mjs --public-repositories-csv --github-output "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint badge source read token
+        id: source_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.badge_scope.outputs.repositories_csv }}
+          permission-actions: read
+
+      - name: Mint badge state write token
+        id: state_app
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Refresh badge state
+        env:
+          AW_ACTIONS_READ_TOKEN: ${{ steps.source_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          AW_BADGE_REF: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            node governance/readme-badges/refresh-state.mjs --control-ci-only
+          else
+            node governance/readme-badges/refresh-state.mjs
+          fi

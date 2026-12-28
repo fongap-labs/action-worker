@@ -418,3 +418,73 @@ test('a ref update without the expected SHA in its success response is not repor
   assert.equal(model.head, original);
   assert.equal(model.patches.length, 1);
 });
+
+/** Narrow completion wake uses only the current live push run, never the event conclusion. */
+test('control completion refresh writes only its current badge, not retired or other repository state', async () => {
+  const control = targetEntries(config.registry).find((target) => target.repo === stateSettings.repository.split('/')[1] &&
+    target.badges.some((badge) => badge.workflow === 'validate-ci.yml'));
+  assert.ok(control);
+  const file = statePath(config.registry, control.repo, control.ref, 'validate-ci.yml');
+  const stale = `${stateSettings.base_path}/retired/ci.json`;
+  const current = currentDocuments('waiting');
+  current.set(stale, { sha: 'stale', text: '{}\n' });
+  for (const observation of [
+    { status: 'completed', conclusion: 'success', expected: 'success' },
+    { status: 'completed', conclusion: 'failure', expected: 'failure' },
+    { status: 'in_progress', conclusion: null, expected: 'waiting' },
+  ]) {
+    const { api, model } = gitHubFixture({ current });
+    const calls = [];
+    const actionsApi = new GitHubApi('fixture-actions-token', {
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        calls.push(url);
+        assert.equal(url.pathname, `/repos/${stateSettings.repository}/actions/workflows/validate-ci.yml/runs`);
+        assert.equal(url.searchParams.get('branch'), control.ref);
+        assert.equal(url.searchParams.get('event'), 'push');
+        assert.equal(url.searchParams.get('per_page'), '1');
+        return new Response(JSON.stringify({ workflow_runs: [{ status: observation.status, conclusion: observation.conclusion }] }));
+      },
+    });
+    const result = await refresh({ config, stateApi: api, actionsApi, controlCiRef: control.ref, ...options });
+    assert.equal(calls.length, 1);
+    assert.equal(model.contents(file), serializeStateDocument(buildStateDocument(observation.expected, config)));
+    for (const other of ciPaths().filter((path) => path !== file)) {
+      assert.equal(model.contents(other), current.get(other)?.text);
+    }
+    assert.equal(model.contents(stale), '{}\n');
+    assert.equal(model.contents('ledger/core.json'), 'initial ledger');
+    assert.deepEqual(result.plan.deletes, []);
+    assert.equal(model.patches.length, observation.expected === 'waiting' ? 0 : 1);
+    const same = await refresh({ config, stateApi: api, actionsApi, controlCiRef: control.ref, ...options });
+    assert.equal(same.commit, null);
+    assert.equal(model.patches.length, observation.expected === 'waiting' ? 0 : 1);
+  }
+});
+
+test('older completion cannot overwrite newer running observation after state ref changes', async () => {
+  const control = targetEntries(config.registry).find((target) => target.repo === stateSettings.repository.split('/')[1] &&
+    target.badges.some((badge) => badge.workflow === 'validate-ci.yml'));
+  assert.ok(control);
+  const file = statePath(config.registry, control.repo, control.ref, 'validate-ci.yml');
+  let run = /** @type {{status: string, conclusion: string|null}} */ ({ status: 'completed', conclusion: 'success' });
+  const waiting = serializeStateDocument(buildStateDocument('waiting', config));
+  const { api, model } = gitHubFixture({
+    current: currentDocuments('failure'),
+    beforePatch: (state, attempt) => {
+      if (attempt === 1) {
+        run = { status: 'in_progress', conclusion: null };
+        state.compete({ [file]: waiting, 'ledger/core.json': 'new ledger' });
+      }
+    },
+  });
+  const actionsApi = new GitHubApi('fixture-actions-token', {
+    fetchImpl: async () => new Response(JSON.stringify({ workflow_runs: [run] })),
+  });
+  const result = await refresh({ config, stateApi: api, actionsApi, controlCiRef: control.ref, ...options });
+  assert.equal(result.commit, null);
+  assert.equal(model.contents(file), waiting);
+  assert.equal(model.contents('ledger/core.json'), 'new ledger');
+  assert.equal(model.patches.length, 1);
+  await assert.rejects(refresh({ config, stateApi: api, actionsApi, controlCiRef: 'unregistered', ...options }), /not registered/);
+});
