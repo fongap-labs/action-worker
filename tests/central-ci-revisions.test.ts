@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 
-type Step = { id?: string; run?: string; shell?: string };
+type Step = { id?: string; run?: string; shell?: string; env?: Record<string, string>; if?: string };
 function steps(file: string, job: string): Step[] {
   return parse(readFileSync(`.github/workflows/central-ci-${file}.yml`, "utf8")).jobs[job].steps;
 }
@@ -85,4 +85,28 @@ test("legacy dispatch, queue and candidate control retain separate verified revi
     () => execute(bind, { head_sha: head }, { ...facts, control_ref: "main" }),
     /Invalid resolved/
   );
+});
+
+test("public shadow planning consumes same-job verified revisions, never cross-job aliases", () => {
+  const verified = prepare.find((step) => step.id === "revisions")!;
+  const observation = prepare.find((step) => step.id === "recipe_prepare")!;
+  assert.ok(verified.env && observation.env);
+  for (const [name, field] of [
+    ["BASE", "base_sha"], ["DIFF_BASE", "diff_base_sha"],
+    ["HEAD", "head_sha"], ["CONTROL", "control_ref"],
+  ] as const) {
+    assert.equal(observation.env["CI_RECIPE_" + name], verified.env[field]);
+  }
+  // PR source is the verified synthetic merge; branch and queue use their
+  // verified head. The previous transport-alias expression returned literals
+  // such as "head_sha" and "merge_group_base_sha", not the real commit.
+  assert.equal(observation.env.CI_RECIPE_SOURCE,
+    "${{ steps.merge_ref.outputs.merge_sha || steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}");
+  assert.match(observation.if ?? "", /steps\.identity_mask\.outputs\.shadow_public_identity == 'true' && steps\.visibility\.outputs\.shadow_public_identity == 'true'/);
+  assert.match(observation.if ?? "", /steps\.visibility\.outputs\.is_private == 'false'/);
+  const outputs = parse(readFileSync(".github/workflows/central-ci-dispatch.yml", "utf8")).jobs.prepare.outputs;
+  for (const field of ["base_sha", "diff_base_sha", "head_sha", "merge_sha", "control_ref"]) {
+    assert.equal(outputs[field], "${{ steps.revisions.outputs." + field + " }}");
+  }
+  assert.equal(outputs.ci_recipe_plan, "${{ steps.recipe_prepare.outputs.plan }}");
 });

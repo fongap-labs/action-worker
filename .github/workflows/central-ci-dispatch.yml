@@ -638,11 +638,14 @@ jobs:
           CI_RECIPE_REPOSITORY: ${{ format('{0}/{1}', steps.api_scope.outputs.owner, steps.api_scope.outputs.repository_name) }}
           CI_RECIPE_BRANCH: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch }}
           CI_RECIPE_EVENT: ${{ github.event.action }}
-          CI_RECIPE_BASE: ${{ steps.revisions.outputs.base_sha }}
-          CI_RECIPE_DIFF_BASE: ${{ steps.revisions.outputs.diff_base_sha }}
-          CI_RECIPE_HEAD: ${{ steps.revisions.outputs.head_sha }}
-          CI_RECIPE_SOURCE: ${{ steps.revisions.outputs.merge_sha || steps.revisions.outputs.head_sha }}
-          CI_RECIPE_CONTROL: ${{ steps.revisions.outputs.control_ref }}
+          # This step runs in the same trusted Prepare job as revision verification.
+          # Job-output aliases are transport identifiers, not commit SHAs. Keep raw
+          # revisions in this job; only the bounded diagnostic plan leaves it.
+          CI_RECIPE_BASE: ${{ steps.merge_ref.outputs.base_sha || steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+          CI_RECIPE_DIFF_BASE: ${{ steps.facts.outputs.base_sha || steps.ref_facts.outputs.base_sha || steps.queue_facts.outputs.base_sha }}
+          CI_RECIPE_HEAD: ${{ steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
+          CI_RECIPE_SOURCE: ${{ steps.merge_ref.outputs.merge_sha || steps.facts.outputs.head_sha || steps.ref_facts.outputs.head_sha || steps.queue_facts.outputs.head_sha }}
+          CI_RECIPE_CONTROL: ${{ steps.merge_ref.outputs.control_ref || steps.ci_control.outputs.control_ref || steps.ref_facts.outputs.control_ref || steps.queue_facts.outputs.control_ref }}
           CI_RECIPE_LINUX_SHARDS: ${{ steps.capabilities.outputs.linux_shards }}
           CI_RECIPE_WINDOWS: ${{ steps.capabilities.outputs.has_windows }}
           CI_RECIPE_TARGET_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
