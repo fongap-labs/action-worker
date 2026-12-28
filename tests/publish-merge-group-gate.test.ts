@@ -170,6 +170,28 @@ test("non-reusable queue gate trusts the live rebuilt group and active signed qu
   assert.equal(writes[0]!.sha, queueHead);
   assert.equal(writes[0]!.description, `title-sha256=${prTitleFingerprint(pull.title)} `);
   assert.equal(writes[0]!.targetUrl, runUrl);
+  // A previously published PR-tree shortcut is not evidence that queue CI
+  // published this gate. Only the exact queue-run receipt is idempotent.
+  const gateStatus = {
+    context: "validate-merge", state: "success",
+    description: `title-sha256=${prTitleFingerprint(pull.title)}`,
+    target_url: runUrl, created_at: "2026-10-02T13:11:45Z",
+  };
+  responses.set(`${prefix}/commits/${queueHead}/status`, attestFixtureStatuses({
+    statuses: [...statuses.statuses, { ...gateStatus, target_url: `https://github.com/${controlRepository}/actions/runs/999` }],
+  }, repository, queueHead));
+  assert.equal(await publishMergeGroupGate(reader, options), "published");
+  assert.equal(writes.length, 2);
+  responses.set(`${prefix}/commits/${queueHead}/status`, attestFixtureStatuses({
+    statuses: [...statuses.statuses, gateStatus],
+  }, repository, queueHead));
+  assert.equal(await publishMergeGroupGate(reader, options), "already-present");
+  assert.equal(writes.length, 2);
+  responses.set(`${prefix}/commits/${queueHead}/status`, { statuses: [] });
+  await assert.rejects(() => publishMergeGroupGate(reader, options), /does not cover the queued commit/);
+  assert.equal(writes.length, 2);
+  responses.set(`${prefix}/commits/${queueHead}/status`, statuses);
+
   await assert.rejects(
     () =>
       publishMergeGroupGate(reader, {

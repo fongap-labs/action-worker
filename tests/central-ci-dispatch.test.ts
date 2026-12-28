@@ -444,7 +444,7 @@ test("branch policy resolves non-runnable pushes before branch-specific gate loo
   const dedupe = workflow.indexOf("id: central_dedupe");
   assert.ok(resolver >= 0 && resolver < dedupe);
   const step = workflow.slice(dedupe, workflow.indexOf("run: node scripts/central-ci-dedupe.ts"));
-  assert.match(step, /if: steps\.ref_facts\.outputs\.should_run != 'false' && \(/);
+  assert.match(step, /if: steps\.ref_facts\.outputs\.should_run != 'false' && steps\.queue_facts\.outputs\.should_run != 'false' && \(/);
   assert.match(step, /github\.event\.action == 'run-central-ci-merge-group'/);
   assert.match(step, /github\.event\.action == 'run-central-ci'/);
   assert.match(step, /github\.event\.action == 'run-central-ci-ref'/);
@@ -464,4 +464,13 @@ test("runtime governance stays current when a target pins an older project test 
   assert.match(linux, /"\$CENTRAL_CI_AW_ROOT\/tests\/run-pack\.mjs"/);
   assert.match(windows, /node aw-security\/scripts\/prepare-test-pack\.ts/);
   assert.match(windows, /aw-security\/scripts\/resolve-ci-capabilities\.ts/);
+});
+
+
+test("native and intake queue delivery use the same verified scope after live resolution", () => {
+  const dedupe = workflow.slice(workflow.indexOf("- name: Deduplicate central CI task"), workflow.indexOf("- name: Validate requested branch base revision"));
+  assert.match(dedupe, /QUEUE_REF:.*run-central-ci-merge-group.*head_ref/);
+  assert.match(dedupe, /steps\.queue_facts\.outputs\.should_run != 'false'/);
+  assert.ok(workflow.indexOf("- name: Resolve the queued combined commit for CI") < workflow.indexOf("- name: Deduplicate central CI task"));
+  assert.match(dedupe, /node scripts\/central-ci-dedupe\.ts/);
 });

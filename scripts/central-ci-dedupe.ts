@@ -2,6 +2,7 @@ import { getJsonArray, getJsonNumber, getJsonString, GithubReader, isJsonRecord 
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { hasValidStatusAttestation } from "./status-attestation.ts";
 import { trustedControlRunId } from "./ci-evidence.ts";
+import { hasCompletedQueueDelivery } from "./merge-group-evidence.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -89,6 +90,23 @@ async function main(): Promise<void> {
   const writeDecision = async (shouldRun: boolean): Promise<void> => {
     await appendLines(process.env.GITHUB_OUTPUT, [`should_run=${shouldRun}`]);
   };
+  // Merge-group ingress can come from the native bridge or scheduled intake
+  // with different request IDs. Their existing concurrency group serializes
+  // both. The signed scope (same queue SHA, base/ref and control revision),
+  // not the delivery ID, determines whether the completed verdict is reused.
+  if (process.env.QUEUE_REF) {
+    const scope = { repository, targetBranch, headRef: process.env.QUEUE_REF, baseSha, headSha };
+    const statuses = await reader.get(`repos/${repository}/commits/${headSha}/status`);
+    const completed = !force && await hasCompletedQueueDelivery(
+      reader, scope, controlRepository, process.env.GITHUB_SHA ?? "",
+      Number(process.env.GITHUB_RUN_ID), statuses
+    );
+    console.log(completed
+      ? "Central CI exact queue execution already completed; duplicate delivery suppressed."
+      : "Central CI has no completed verified queue delivery; execution is required.");
+    await writeDecision(!completed);
+    return;
+  }
   const [statusResponse, runsResponse] = await Promise.all([
     reader.get(`repos/${repository}/commits/${headSha}/status`),
     reader.get(
