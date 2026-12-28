@@ -1,12 +1,17 @@
 import {
   type GovernanceEvent,
+  closePrObservations,
+  completePrObservation,
+  readVerifiedPrObservation,
+  type ClosedPrObservation,
+  type PrObservationOutcome,
   recoverGovernanceLedger,
   reconcileGovernanceEvent,
   type ReconcileResult,
   type RecoverySummary,
 } from "./governance-reconcile.ts";
 import { isJsonRecord, GithubReader } from "./github-api.ts";
-import { CliError, handleError, isMain } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 import {
   createEmptyLedger,
   createGithubContentsTransport,
@@ -111,11 +116,11 @@ async function main(): Promise<void> {
   const valid =
     (command === "capacity" &&
       (args.length === 1 || (args.length === 2 && args[1] === "--history"))) ||
-    ((command === "recover-all" || command === "reconcile-event") && args.length === 1) ||
+    ((command === "recover-all" || command === "reconcile-event" || command === "complete-pr-observation" || command === "close-pr-observations") && args.length === 1) ||
     (singleShard && Boolean(shard) && args.length === 2);
   if (!valid) {
     throw new CliError(
-      "Usage: governance-ledger-cli.ts <reconcile|recover> <shard> | reconcile-event | recover-all | capacity [--history]",
+      "Usage: governance-ledger-cli.ts <reconcile|recover> <shard> | reconcile-event | recover-all | capacity [--history] | complete-pr-observation | close-pr-observations",
       64
     );
   }
@@ -127,6 +132,11 @@ async function main(): Promise<void> {
     );
     shard = stateShardForRepository(identity.repository_id);
     command = "reconcile";
+  }
+  if (command === "complete-pr-observation" || command === "close-pr-observations") {
+    const id = Number(process.env.AW_STATE_REPOSITORY_ID);
+    if (!Number.isSafeInteger(id) || id < 1) throw new CliError("PR observation repository identity is invalid.", 65);
+    shard = stateShardForRepository(id);
   }
   const namespace = process.env.AW_STATE_NAMESPACE || process.env.GITHUB_REPOSITORY || "";
   if (!REPOSITORY.test(namespace)) {
@@ -153,6 +163,79 @@ async function main(): Promise<void> {
     namespace,
     transport,
   });
+
+  if (command === "complete-pr-observation" || command === "close-pr-observations") {
+    // Do not materialize empty shards for events that had no observed task.
+    if (!(await store.read(shard))) {
+      console.log("PR observation not present; no ledger write.");
+      return;
+    }
+    const repositoryId = Number(process.env.AW_STATE_REPOSITORY_ID);
+    const prNumber = Number(process.env.AW_STATE_PR_NUMBER);
+    const branch = process.env.AW_STATE_TARGET_BRANCH ?? "";
+    const headSha = process.env.AW_STATE_HEAD_SHA ?? "";
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1 ||
+        !branch || !/^[0-9a-f]{40}$/.test(headSha)) throw new CliError("PR observation snapshot is invalid.", 65);
+    if (command === "close-pr-observations") {
+      const merged = process.env.AW_STATE_PR_MERGED;
+      if (merged !== "true" && merged !== "false") throw new CliError("Closed PR observation is invalid.", 65);
+      const closed: ClosedPrObservation = { repository_id: repositoryId, target_ref: `refs/heads/${branch}`, pr_number: prNumber, head_sha: headSha, merged: merged === "true" };
+      let count = 0;
+      const result = await store.update(shard, (current, now) => {
+        if (!current) throw new CliError("PR observation shard disappeared.", 75);
+        const next = closePrObservations(current, closed, now.getTime());
+        count = next.closed;
+        return next.document;
+      }, "Record observed PR closure");
+      console.log(JSON.stringify({ observed_closed: count, written: result.written }));
+      return;
+    }
+    const taskId = process.env.AW_STATE_TASK_ID ?? "";
+    const leaseId = process.env.AW_STATE_LEASE_ID ?? "";
+    const owner = process.env.AW_STATE_OWNER ?? "";
+    const kind = process.env.AW_STATE_RESULT_KIND;
+    if (!/^task-[0-9a-f]{64}$/.test(taskId) || !/^run-[1-9][0-9]*-[1-9][0-9]*$/.test(owner) ||
+        !["terminal", "awaiting-ci", "interrupted"].includes(kind ?? "")) {
+      throw new CliError("PR observation completion identity is invalid.", 65);
+    }
+    let outcome: PrObservationOutcome = { kind: kind === "awaiting-ci" ? "awaiting-ci" : "interrupted" };
+    if (kind === "terminal") {
+      const repository = process.env.AW_STATE_TARGET_REPOSITORY ?? "";
+      const token = process.env.AW_STATE_TARGET_READ_TOKEN ?? "";
+      const baseSha = process.env.AW_STATE_BASE_SHA ?? "";
+      const titleFingerprint = process.env.AW_STATE_TITLE_FINGERPRINT ?? "";
+      const runId = process.env.GITHUB_RUN_ID ?? "";
+      const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+      if (!REPOSITORY.test(repository) || !token || !/^[0-9a-f]{40}$/.test(baseSha) ||
+          !/^[0-9a-f]{64}$/.test(titleFingerprint) || !/^[1-9][0-9]*$/.test(runId) ||
+          !Number.isSafeInteger(runAttempt) || runAttempt < 1 || owner !== `run-${runId}-${runAttempt}`) {
+        throw new CliError("PR final observation scope is invalid.", 65);
+      }
+      const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
+      try {
+        outcome = await readVerifiedPrObservation(reader, { repository, repositoryId, prNumber, branch,
+          headSha, baseSha, titleFingerprint, runUrl: `https://github.com/${namespace}/actions/runs/${runId}`, runAttempt });
+      } catch {
+        // Unavailable read-back remains an unresolved observation, not a
+        // failed product or a successful gate. Avoid leaking private API paths.
+        console.warn("PR signed outcome could not be read back; observation remains unresolved.");
+      }
+    }
+    let recorded = false;
+    const result = await store.update(shard, (current, now) => {
+      if (!current) throw new CliError("PR observation shard disappeared.", 75);
+      const observed = current.tasks[taskId];
+      if (!observed || observed.identity.repository_id !== repositoryId ||
+          observed.identity.pr_number !== prNumber || observed.identity.target_ref !== `refs/heads/${branch}` ||
+          observed.identity.head_sha !== headSha) return current;
+      const next = completePrObservation(current, taskId, owner, leaseId, outcome, now.getTime());
+      recorded = next.recorded;
+      return next.document;
+    }, "Record observed PR governance result");
+    console.log(JSON.stringify({ observed: outcome.kind, ...(outcome.kind === "verified" ? { verdict: outcome.state, merged: outcome.merged } : {}),
+      recorded, written: result.written }));
+    return;
+  }
 
   if (command === "capacity") {
     const entries = await store.listEntries();
@@ -300,7 +383,9 @@ async function main(): Promise<void> {
         retries: updated.retries,
         expired_leases: result.expired_leases,
         requeued_tasks: result.requeued_tasks,
-        due_tasks: result.due_tasks.length,
+        due_tasks: result.due_tasks.filter((entry) => !result.document.tasks[entry.task_id]?.identity.execution_scope.startsWith("pr-governance")).length,
+        pending_pr_observations: result.due_tasks.filter((entry) => result.document.tasks[entry.task_id]?.identity.execution_scope.startsWith("pr-governance")).length,
+        dispatch_authority: "signed intake evidence; ledger recovery does not dispatch",
         awaiting_merge: result.awaiting_merge.length,
         revision: updated.document.revision,
         plaintext_bytes: sweep?.capacity.plaintext_bytes ?? null,
@@ -356,6 +441,10 @@ async function main(): Promise<void> {
     );
     if (!outcome) throw new CliError("State ledger reconciliation produced no outcome.", 65);
     const result = outcome as ReconcileResult;
+    await appendLines(process.env.GITHUB_OUTPUT, [
+      `task_id=${result.task_id}`,
+      `lease_id=${result.action === "dispatch" ? result.lease_id ?? "" : ""}`,
+    ]);
     console.log(
       JSON.stringify({
         action: result.action,

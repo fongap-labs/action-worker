@@ -260,8 +260,8 @@ jobs:
           AW_EXPECTED_PR_HEAD: ${{ steps.payload.outputs.head_sha }}
         run: node scripts/resolve-pr-facts.ts resolve
 
-      # Best effort: a failure here never blocks governance, it only leaves an older
-      # revision running to completion.
+      # Observe the task in the durable ledger. Signed GitHub gate status and
+      # the workflow concurrency/ownership checks remain execution authority.
       - name: Mint state ledger token
         id: state_app
         continue-on-error: true
@@ -274,6 +274,7 @@ jobs:
           permission-contents: write
 
       - name: Record governance event in durable state ledger
+        id: state_record
         continue-on-error: true
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
@@ -288,6 +289,8 @@ jobs:
           TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
+          PR_TITLE: ${{ steps.resolved.outputs.title }}
           WORKFLOW_VERSION: handle-pr-dispatch:${{ github.sha }}
         shell: bash
         run: |
@@ -296,11 +299,16 @@ jobs:
             echo "::notice::State ledger event skipped: token or keyring unavailable."
             exit 0
           fi
-          if [[ ! "$REPOSITORY_ID" =~ ^[1-9][0-9]*$ || ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ ! "$REPOSITORY_ID" =~ ^[1-9][0-9]*$ || ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ || ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::warning::State ledger event skipped: immutable PR identity is incomplete."
             exit 0
           fi
-          request_id="${REQUEST_ID:-pr-$REPOSITORY_ID-$PR_NUMBER-$HEAD_SHA}"
+          # A real workflow attempt is distinct from its delivery hint. In
+          # particular, CI completion must be able to resume a pending observation.
+          request_id="${REQUEST_ID:-pr-$REPOSITORY_ID-$PR_NUMBER-$HEAD_SHA}:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          title_digest="$(printf '%s' "$PR_TITLE" | sha256sum | cut -d ' ' -f 1)"
+          policy_digest="$(sha256sum policies/gate-contract.json policies/execution.json | sha256sum | cut -d ' ' -f 1)"
+          execution_scope="pr-governance:$BASE_SHA:$title_digest"
           observed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           AW_STATE_EVENT_JSON="$(jq -cn \
             --arg request_id "$request_id" \
@@ -309,8 +317,10 @@ jobs:
             --argjson pr_number "$PR_NUMBER" \
             --arg head_sha "$HEAD_SHA" \
             --arg workflow_version "$WORKFLOW_VERSION" \
+            --arg policy_digest "$policy_digest" \
+            --arg execution_scope "$execution_scope" \
             --arg observed_at "$observed_at" \
-            '{request_id:$request_id,kind:"pr-event",observed_at:$observed_at,identity:{repository_id:$repository_id,target_ref:$target_ref,pr_number:$pr_number,merge_group_id:null,head_sha:$head_sha,effective_merge_sha:$head_sha,workflow_version:$workflow_version,policy_digest:"gate-contract-v1",execution_scope:"pr-governance"}}')"
+            '{request_id:$request_id,kind:"pr-event",observed_at:$observed_at,identity:{repository_id:$repository_id,target_ref:$target_ref,pr_number:$pr_number,merge_group_id:null,head_sha:$head_sha,effective_merge_sha:$head_sha,workflow_version:$workflow_version,policy_digest:$policy_digest,execution_scope:$execution_scope}}')"
           export AW_STATE_EVENT_JSON
           node scripts/governance-ledger-cli.ts reconcile-event
 
@@ -676,6 +686,7 @@ jobs:
           permission-statuses: write
 
       - name: Update final gate
+        id: final_governance_status
         if: ${{ always() && steps.ownership.outputs.current == 'true' }}
         env:
           GH_TOKEN: ${{ steps.final_status_app.outputs.token }}
@@ -700,6 +711,7 @@ jobs:
 
       # This required status is the final verdict consumed by GitHub native Auto-merge.
       - name: Finalize central merge gate
+        id: final_merge_status
         if: ${{ always() && steps.ownership.outputs.current == 'true' }}
         env:
           GH_TOKEN: ${{ steps.final_status_app.outputs.token }}
@@ -721,6 +733,40 @@ jobs:
             DESCRIPTION="title-sha256=$TITLE_FINGERPRINT $DESCRIPTION"
           fi
           node scripts/set-pr-status.ts "$REPOSITORY" "$HEAD_SHA" "$STATE" "$DESCRIPTION" "$RUN_URL"
+
+      - name: Mint final state ledger token
+        id: final_state_app
+        if: ${{ always() && steps.state_record.outputs.task_id != '' }}
+        continue-on-error: true
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Record actual governance result
+        if: ${{ always() && steps.state_record.outputs.task_id != '' && steps.final_state_app.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.final_state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.final_state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_STATE_TASK_ID: ${{ steps.state_record.outputs.task_id }}
+          AW_STATE_LEASE_ID: ${{ steps.state_record.outputs.lease_id }}
+          AW_STATE_OWNER: run-${{ github.run_id }}-${{ github.run_attempt }}
+          AW_STATE_REPOSITORY_ID: ${{ steps.facts.outputs.repository_id }}
+          AW_STATE_TARGET_REPOSITORY: ${{ steps.payload.outputs.repository }}
+          AW_STATE_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
+          AW_STATE_PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
+          AW_STATE_HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+          AW_STATE_BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
+          AW_STATE_TITLE_FINGERPRINT: ${{ steps.title.outputs.fingerprint }}
+          AW_STATE_TARGET_READ_TOKEN: ${{ steps.final_read_app.outputs.token }}
+          AW_STATE_RESULT_KIND: ${{ steps.ci_dispatch.outputs.deferred == 'true' && 'awaiting-ci' || (steps.cancellation.outputs.cancelled != 'true' && steps.final_governance_status.outcome == 'success' && steps.final_merge_status.outcome == 'success') && 'terminal' || 'interrupted' }}
+        run: node scripts/governance-ledger-cli.ts complete-pr-observation
 
       # The security verdict is final at this point. Automatic merge execution
       # runs in an independent non-blocking job, never inside PR Governance.

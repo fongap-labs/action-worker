@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { attestFixtureStatuses } from "./attested-status-fixtures.ts";
+import { prTitleFingerprint } from "../scripts/pr-title-fingerprint.ts";
 import { test } from "node:test";
 import {
   recoverGovernanceLedger,
+  completePrObservation,
+  closePrObservations,
+  readVerifiedPrObservation,
   reconcileGovernanceEvent,
   type GovernanceEvent,
 } from "../scripts/governance-reconcile.ts";
@@ -566,4 +571,90 @@ test("P7: replayed events and hourly sweeps stay bounded instead of growing fore
   assert.equal(Object.keys(final.tasks).length, 10);
   assert.equal(Object.keys(final.terminal).length, 40);
   assert.ok(transport.writes < sequence.length, "optimized writes must stay below one per call");
+});
+
+test("observed CI hand-off releases its lease and a legitimate completion records the actual signed outcome", () => {
+  const subject = identity(1, { execution_scope: "pr-governance:base:title" });
+  const first = reconcileGovernanceEvent(baseDocument(), event({ identity: subject }), {
+    owner: "run-1-1", lease_ttl_ms: 60_000, now_ms: nowMs, new_lease_id: () => "lease-1",
+  });
+  const taskId = first.task_id;
+  const deferred = completePrObservation(first.document, taskId, "run-1-1", "lease-1", { kind: "awaiting-ci" }, nowMs + 1000);
+  assert.equal(deferred.recorded, true);
+  assert.equal(deferred.document.tasks[taskId]?.state, "Pending");
+  assert.equal(deferred.document.tasks[taskId]?.failure_class, null);
+  assert.equal(deferred.document.leases[taskId], undefined);
+  const second = reconcileGovernanceEvent(deferred.document, event({ identity: subject, request_id: "ci-completed-1", kind: "ci-completed" }), {
+    owner: "run-2-1", lease_ttl_ms: 60_000, now_ms: nowMs + 2000, new_lease_id: () => "lease-2",
+  });
+  assert.equal(second.action, "dispatch");
+  const stale = completePrObservation(second.document, taskId, "run-1-1", "lease-1", { kind: "interrupted" }, nowMs + 3000);
+  assert.deepEqual(stale.document, second.document);
+  const outcome = { kind: "verified", state: "success", merged: false, observedAt: new Date(nowMs + 3000).toISOString() } as const;
+  const done = completePrObservation(second.document, taskId, "run-2-1", "lease-2", outcome, nowMs + 4000);
+  assert.equal(done.document.tasks[taskId]?.state, "Passed");
+  assert.equal(done.document.leases[taskId], undefined);
+  assert.equal(completePrObservation(done.document, taskId, "run-2-1", "lease-2", outcome, nowMs + 5000).recorded, false);
+  const closed = closePrObservations(done.document, { repository_id: 1810, pr_number: 1, target_ref: "refs/heads/main", head_sha: headSha, merged: true }, nowMs + 6000);
+  assert.equal(closed.closed, 1);
+  assert.equal(closed.document.tasks[taskId]?.state, "Merged");
+  assert.equal(closePrObservations(closed.document, { repository_id: 1810, pr_number: 1, target_ref: "refs/heads/main", head_sha: headSha, merged: true }, nowMs + 7000).closed, 0);
+});
+
+test("a verified newer gate observation can close an expired/duplicate observer without granting permission", () => {
+  const subject = identity(1, { execution_scope: "pr-governance" });
+  const first = reconcileGovernanceEvent(baseDocument(), event({ identity: subject }), {
+    owner: "run-1-1", lease_ttl_ms: 60_000, now_ms: nowMs, new_lease_id: () => "lease-1",
+  });
+  const taskId = first.task_id;
+  const stale = completePrObservation(first.document, taskId, "run-2-1", "", { kind: "verified", state: "failure", merged: false, observedAt: new Date(nowMs - 1000).toISOString() }, nowMs+3000);
+  assert.equal(stale.recorded, false);
+  const done = completePrObservation(first.document, taskId, "run-2-1", "", { kind: "verified", state: "failure", merged: false, observedAt: new Date(nowMs + 2000).toISOString() }, nowMs+3000);
+  assert.equal(done.document.tasks[taskId]?.state, "Failed");
+  assert.match(done.document.tasks[taskId]?.last_error ?? "", /Signed PR gate rejected/);
+  assert.equal(done.document.leases[taskId], undefined);
+});
+
+test("PR closure does not turn missing proof, a different head, unmerged work or unrelated tasks into success", () => {
+  const subject = identity(1, { execution_scope: "pr-governance" });
+  const first = reconcileGovernanceEvent(baseDocument(), event({ identity: subject }), {
+    owner: "run-1-1", lease_ttl_ms: 60_000, now_ms: nowMs, new_lease_id: () => "lease-1",
+  });
+  const closed = { repository_id: 1810, pr_number: 1, target_ref: "refs/heads/main", head_sha: headSha, merged: true };
+  assert.equal(closePrObservations(first.document, closed, nowMs+1000).closed, 0, "keep an active matching observation");
+  const expired = closePrObservations(first.document, closed, nowMs+61_000);
+  assert.equal(expired.document.tasks[first.task_id]?.state, "Superseded");
+  assert.match(expired.document.tasks[first.task_id]?.last_error ?? "", /no matching observed signed pass/);
+  const late = completePrObservation(expired.document, first.task_id, "run-1-1", "lease-1", { kind: "verified", state: "success", merged: true, observedAt: new Date(nowMs+60_000).toISOString() }, nowMs+62_000);
+  assert.equal(late.document.tasks[first.task_id]?.state, "Merged");
+  const other = closePrObservations(first.document, { ...closed, pr_number: 2 }, nowMs+1000);
+  assert.equal(other.closed, 0);
+  const abandoned = closePrObservations(first.document, { ...closed, merged: false }, nowMs+1000);
+  assert.equal(abandoned.document.tasks[first.task_id]?.state, "Superseded");
+  assert.equal(abandoned.document.leases[first.task_id], undefined);
+});
+
+test("actual outcome requires both latest signed gates from the exact PR, head, branch, run and attempt", async () => {
+  const repository = "fongap-labs/ai-gateway";
+  const title = "fix: example";
+  const titleFingerprint = prTitleFingerprint(title);
+  const baseSha = "c".repeat(40);
+  const input = { repository, repositoryId: 1810, prNumber: 1, branch: "main", headSha, baseSha, titleFingerprint, runUrl: "https://github.com/fongap-labs/action-worker/actions/runs/123", runAttempt: 2 };
+  const pull = { number: 1, title, state: "open", merged: false, base: { ref: "main", sha: baseSha, repo: { id: 1810, full_name: repository } }, head: { sha: headSha } };
+  const statuses = ["PR Governance", "validate-merge"].map(context => ({ context, state: "success", description: `title-sha256=${titleFingerprint} fixture`, target_url: input.runUrl, created_at: nowIso }));
+  const read = (rows: unknown, live: unknown = pull) => readVerifiedPrObservation({ async get(path) {
+    return path.endsWith("/pulls/1") ? live : { statuses: rows };
+  } }, input);
+  const signed = attestFixtureStatuses(statuses, repository, headSha, 2);
+  assert.deepEqual(await read(signed), { kind: "verified", state: "success", observedAt: nowIso, merged: false });
+  assert.deepEqual(await read(signed, { ...pull, state: "closed", merged: true }), { kind: "verified", state: "success", observedAt: nowIso, merged: true });
+  assert.deepEqual(await read(statuses), { kind: "interrupted" });
+  assert.deepEqual(await read(signed.slice(0, 1)), { kind: "interrupted" });
+  assert.deepEqual(await read(attestFixtureStatuses(statuses, repository, headSha, 1)), { kind: "interrupted" });
+  assert.deepEqual(await read(signed, { ...pull, head: { sha: "b".repeat(40) } }), { kind: "interrupted" });
+  assert.deepEqual(await read(signed, { ...pull, title: "fix: changed" }), { kind: "interrupted" });
+  assert.deepEqual(await read(signed, { ...pull, base: { ...pull.base, sha: "b".repeat(40) } }), { kind: "interrupted" });
+  assert.deepEqual(await read(attestFixtureStatuses(statuses.map(s => ({ ...s, description: "wrong title" })), repository, headSha, 2)), { kind: "interrupted" });
+  assert.deepEqual(await read(attestFixtureStatuses([statuses[0], { ...statuses[1], state: "failure" }], repository, headSha, 2)), { kind: "interrupted" });
+  assert.deepEqual(await read(attestFixtureStatuses(statuses.map(s => ({ ...s, state: "failure" })), repository, headSha, 2)), { kind: "verified", state: "failure", observedAt: nowIso, merged: false });
 });

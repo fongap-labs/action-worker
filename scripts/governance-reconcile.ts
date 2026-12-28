@@ -1,4 +1,8 @@
 import { CliError } from "./runtime-command.ts";
+import { getJsonString, getJsonNumber, isJsonRecord } from "./github-api.ts";
+import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
+import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
+import { latestAttestedStatus, originalStatusDescription, statusRunAttempt } from "./status-attestation.ts";
 import {
   acquireDocumentLease,
   appendRecovery,
@@ -16,6 +20,7 @@ import {
   upsertTask,
   validateStateLedgerDocument,
   validateTaskIdentity,
+  validateTaskRecord,
   type ApiBudgetPool,
   type ApiPriority,
   type StateLedgerDocument,
@@ -418,4 +423,145 @@ export function recoverGovernanceLedger(
     awaiting_merge: awaitingMerge,
     events,
   };
+}
+
+
+// PR dispatch is already serialized by GitHub and authorized by signed gates.
+// These operations only project observed outcomes into the existing ledger;
+// they must never be consulted as a replacement merge or execution gate.
+export type PrObservationOutcome =
+  | { kind: "verified"; state: "success" | "failure"; observedAt: string; merged: boolean }
+  | { kind: "awaiting-ci" | "interrupted" };
+
+export async function readVerifiedPrObservation(
+  reader: { get(path: string): Promise<unknown> },
+  input: { repository: string; repositoryId: number; prNumber: number; branch: string;
+    headSha: string; baseSha: string; titleFingerprint: string; runUrl: string; runAttempt: number }
+): Promise<PrObservationOutcome> {
+  const pull = await reader.get(`repos/${input.repository}/pulls/${input.prNumber}`);
+  if (!isJsonRecord(pull) || getJsonNumber(pull, "number") !== input.prNumber ||
+      !isJsonRecord(pull.base) || !isJsonRecord(pull.base.repo) || !isJsonRecord(pull.head) ||
+      getJsonNumber(pull.base.repo, "id") !== input.repositoryId ||
+      getJsonString(pull.base.repo, "full_name") !== input.repository ||
+      pull.base.ref !== input.branch || pull.head.sha !== input.headSha ||
+      prTitleFingerprint(getJsonString(pull, "title").replace(/[\r\n]/g, " ")) !== input.titleFingerprint ||
+      (pull.state === "open" && pull.base.sha !== input.baseSha) ||
+      (pull.state !== "open" && !(pull.state === "closed" && pull.merged === true))) {
+    return { kind: "interrupted" };
+  }
+  const statuses = await reader.get(`repos/${input.repository}/commits/${input.headSha}/status`);
+  const contexts = gateContextsForBranch(loadGateContract(), input.repository, input.branch);
+  const get = (context: string) => latestAttestedStatus(statuses, {
+    repository: input.repository, sha: input.headSha, context,
+  });
+  const governance = get(contexts.pr_governance);
+  const merge = get(contexts.merge_validation);
+  if (!governance || !merge || governance.state !== merge.state ||
+      (governance.state !== "success" && governance.state !== "failure") ||
+      governance.target_url !== input.runUrl || merge.target_url !== input.runUrl ||
+      statusRunAttempt(governance) !== input.runAttempt || statusRunAttempt(merge) !== input.runAttempt) {
+    return { kind: "interrupted" };
+  }
+  const expectedTitle = `title-sha256=${input.titleFingerprint} `;
+  if ([governance, merge].some((status) => {
+    const description = originalStatusDescription(status);
+    return (status.state === "success" || description.startsWith("title-sha256=")) && !description.startsWith(expectedTitle);
+  })) return { kind: "interrupted" };
+  const time = Math.min(Date.parse(getJsonString(governance, "created_at")), Date.parse(getJsonString(merge, "created_at")));
+  if (!Number.isFinite(time)) return { kind: "interrupted" };
+  return { kind: "verified", state: governance.state, observedAt: shaTime(time), merged: pull.merged === true };
+}
+
+export function completePrObservation(
+  document: StateLedgerDocument,
+  taskId: string,
+  owner: string,
+  leaseId: string,
+  outcome: PrObservationOutcome,
+  nowMs: number
+): { document: StateLedgerDocument; recorded: boolean } {
+  let ledger = validateStateLedgerDocument(document);
+  const task = ledger.tasks[taskId];
+  if (!task || !task.identity.execution_scope.startsWith("pr-governance") || task.state === "Merged") {
+    return { document: ledger, recorded: false };
+  }
+  const lateMergedProof = task.state === "Superseded" &&
+    task.last_error === "PR closed; no matching observed signed pass" &&
+    outcome.kind === "verified" && outcome.state === "success" && outcome.merged;
+  if (task.state === "Superseded" && !lateMergedProof) return { document: ledger, recorded: false };
+  const lease = ledger.leases[taskId];
+  const owns = lease !== undefined && lease.owner === owner && lease.lease_id === leaseId;
+  const now = shaTime(nowMs);
+  if (outcome.kind !== "verified") {
+    // An ordinary CI hand-off is not a failed source test. Release only the
+    // originating observation; an expired or superseded run cannot release a
+    // newer observer's lease. A CI completion event can take a fresh lease.
+    if (!owns || !lease || task.state !== "Running") return { document: ledger, recorded: false };
+    ledger = releaseDocumentLease(ledger, taskId, lease.lease_id, lease.owner);
+    ledger = upsertTask(ledger, validateTaskRecord({
+      ...task, state: "Pending", failure_class: null, last_error: null,
+      resume_at: null, updated_at: now,
+    }));
+    return { document: appendRecovery(ledger, taskId, `pr-observed-${outcome.kind}`, now), recorded: true };
+  }
+  const observed = Date.parse(outcome.observedAt);
+  if (!Number.isFinite(observed) || observed > nowMs + 60_000) return { document: ledger, recorded: false };
+  // The verified signed result can be newer than the originally observed
+  // lease even when reconcile-event returned duplicate/in-flight. Never
+  // displace a newer observation or an outcome already finalized after it.
+  if (!owns && !lateMergedProof && (observed < Date.parse(task.updated_at) ||
+      (lease && observed < Date.parse(lease.acquired_at)))) return { document: ledger, recorded: false };
+  const state = outcome.state === "failure" ? "Failed" : outcome.merged ? "Merged" : "Passed";
+  if (!lease && task.state === state) return { document: ledger, recorded: false };
+  if (lease) ledger = releaseDocumentLease(ledger, taskId, lease.lease_id, lease.owner);
+  // "code" is the existing non-retryable failure category, not a diagnosis
+  // that product code was defective. The signed gate result is a rejection.
+  ledger = upsertTask(ledger, validateTaskRecord({
+    ...task, state, failure_class: state === "Failed" ? "code" : null,
+    last_error: state === "Failed" ? "Signed PR gate rejected; see authoritative gate evidence" : null,
+    resume_at: null, updated_at: now,
+  }));
+  return { document: appendRecovery(ledger, taskId, `pr-observed-${state.toLowerCase()}:${owner}`.slice(0, 128), now), recorded: true };
+}
+
+export type ClosedPrObservation = {
+  repository_id: number;
+  target_ref: string;
+  pr_number: number;
+  head_sha: string;
+  merged: boolean;
+};
+
+/** Closing a PR is an operational fact, not a gate verdict. Only a previously
+ * observed signed pass on that exact head can become Merged. */
+export function closePrObservations(
+  document: StateLedgerDocument,
+  closed: ClosedPrObservation,
+  nowMs: number
+): { document: StateLedgerDocument; closed: number } {
+  let ledger = validateStateLedgerDocument(document);
+  const now = shaTime(nowMs);
+  let count = 0;
+  for (const task of Object.values(ledger.tasks)) {
+    const i = task.identity;
+    if (!i.execution_scope.startsWith("pr-governance") || i.repository_id !== closed.repository_id ||
+        i.target_ref !== closed.target_ref || i.pr_number !== closed.pr_number ||
+        task.state === "Merged" || task.state === "Superseded") continue;
+    const lease = ledger.leases[task.task_id];
+    // On a merge, leave the exact in-flight gate to publish its own signed
+    // verdict first. A closed-unmerged PR cannot authorize a new attempt.
+    if (closed.merged && i.head_sha === closed.head_sha && task.state === "Running" &&
+        lease && leaseIsActive(lease, nowMs)) continue;
+    const merged = closed.merged && i.head_sha === closed.head_sha &&
+      (task.state === "Passed" || task.state === "Queued");
+    if (lease) ledger = releaseDocumentLease(ledger, task.task_id, lease.lease_id, lease.owner);
+    ledger = upsertTask(ledger, validateTaskRecord({
+      ...task, state: merged ? "Merged" : "Superseded", failure_class: null,
+      last_error: merged ? null : closed.merged ? "PR closed; no matching observed signed pass" : "PR closed without merge",
+      resume_at: null, updated_at: now,
+    }));
+    ledger = appendRecovery(ledger, task.task_id, merged ? "pr-observed-merged" : "pr-observed-closed", now);
+    count++;
+  }
+  return { document: ledger, closed: count };
 }
