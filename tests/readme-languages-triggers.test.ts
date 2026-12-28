@@ -863,10 +863,24 @@ test("T15 dynamic CI badge refresh remains on its existing event and hourly fall
   const badges = requireJob(intake, "readme-badges");
   assert.match(String(badges.if), /github.event_name != 'push'/);
   assert.match(String(badges.if), /needs.scope-intake.outputs.mode == 'general'/);
-  assert.equal(
-    badges.steps?.some((step) => step.run === "node governance/readme-badges/refresh-state.mjs"),
-    true,
-  );
+  assert.equal(badges.uses, "./.github/workflows/readme-badges.yml");
+  assert.equal(badges.steps, undefined);
+  const badgeWorkflow = await workflow("readme-badges.yml");
+  const refresh = requireJob(badgeWorkflow, "refresh");
+  assert.equal(refresh.steps?.some((step) => String(step.run).includes("governance/readme-badges/refresh-state.mjs")), true);
+  assert.deepEqual((badgeWorkflow.on?.workflow_run as { workflows: string[]; types: string[] }), {
+    workflows: ["自动 · CI 门禁验证"], types: ["completed"],
+  });
+  assert.ok(Object.hasOwn(badgeWorkflow.on ?? {}, "workflow_call"));
+  assert.match(String(refresh.if), /workflow_run.event == 'push'/);
+  assert.match(String(refresh.if), /workflow_run.head_repository.full_name == github.repository/);
+  assert.match(String(refresh.if), /workflow_run.head_branch == github.event.repository.default_branch/);
+  assert.match(String(refresh.if), /workflow_run.path == '.github\/workflows\/validate-ci.yml'/);
+  const checkout = refresh.steps?.find((step) => String(step.uses).startsWith("actions/checkout@"));
+  assert.equal(checkout?.with?.ref, "${{ github.event_name == 'workflow_run' && github.event.repository.default_branch || github.sha }}");
+  assert.equal(badgeWorkflow.on?.push, undefined);
+  assert.equal(intake.on?.workflow_run, undefined);
+  assert.equal(checkout?.with?.["persist-credentials"], false);
   assert.equal(badges.needs, "scope-intake");
   const schedule = intake.on?.schedule as Array<{ cron: string }> | undefined;
   assert.ok(Array.isArray(schedule));
