@@ -950,7 +950,8 @@ try {
       assert.match(html, /<h3 class="panel-title">模型使用 · 近 7 天<\/h3>/);
       assert.match(html, /Top 3/);
       assert.match(THEME_CSS, /--content:72rem/);
-      assert.match(THEME_CSS, /--heat-0:#EBEEF5/);
+      const visibleCalendar = THEME_CSS.includes('.heat-swatch[data-future="1"]');
+      if (!visibleCalendar) assert.match(THEME_CSS, /--heat-0:#EBEEF5/);
       // Historical palette remains valid for pinned consumers during the staged rollout.
       // The updated palette must match as one complete, exact pair: mixed color sets fail.
       const businessPalette = THEME_CSS.includes('--code:var(--brand-soft);');
@@ -986,6 +987,12 @@ try {
             assert.notEqual(reference[mode][field], alternative[mode][field], `${mode} ${token} follows a changed brand input`);
           }
           assert.ok(css.includes(`--future:${neutral.future};`));
+          assert.ok(css.includes(`--heat-0:${neutral.heat0};`));
+          if (visibleCalendar) {
+            assert.ok(contrast(neutral.heat0, neutral.surface) >= 3, 'zero cell has visible card contrast');
+            assert.ok(contrast(neutral.future, neutral.surface) >= 3, 'future cell has visible card contrast');
+            assert.ok(contrast(neutral.heat0, neutral.future) >= 1.2, 'zero and future have different luminance');
+          }
           assert.notEqual(neutral.future, neutral.heat0, 'future is not zero usage');
           for (const brand of [BRAND_COLOR, '#286F78', '#2458CC', '#D9B400', '#15171B', '#FFFFFF', '#000000']) {
             const p = createDashboardPalette(brand)[mode];
@@ -998,12 +1005,21 @@ try {
             for (const bg of [neutral.paper, neutral.surface, p.brandSoft]) {
               assert.ok(contrast(p.controlBorder, bg) >= 3, 'control boundary contrast');
             }
-            const heat = [neutral.heat0, p.heat1, p.heat2, p.heat3, p.heat4].map(luminance);
+            const heatColors = [neutral.heat0, p.heat1, p.heat2, p.heat3, p.heat4];
+            if (visibleCalendar) {
+              for (const cell of heatColors) assert.ok(contrast(cell, neutral.surface) >= 3, 'calendar cells contrast against the card');
+            }
+            const heat = heatColors.map(luminance);
             assert.ok(heat.slice(1).every((level, i) => mode === 'dark' ? level > heat[i] : level < heat[i]), 'ordered heatmap luminance');
           }
         }
         assert.match(THEME_CSS, /\.cell\[data-future="1"\]\{background:var\(--future\);border:0\}/);
         assert.doesNotMatch(THEME_CSS, /dashed/);
+        if (visibleCalendar) {
+          assert.match(THEME_CSS, /\.heat-swatch\[data-future="1"\]\{background:var\(--future\)\}/);
+          assert.match(html, /class="legend" aria-label="零用量到多用量，未来日期"/);
+          assert.match(html, /data-level="0"[^>]*><\/i>.*data-future="1"[^>]*><\/i> 未来/);
+        }
         assert.match(THEME_CSS, /\.github,\.theme-toggle,\.filter-tabs button,\.idle-toggle,\.copy,\.model-select select\{border:1px solid var\(--control-border\)/);
         assert.doesNotMatch(THEME_CSS.slice(THEME_CSS.indexOf('*{')), /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\(/i);
       } else if (businessPalette) {
