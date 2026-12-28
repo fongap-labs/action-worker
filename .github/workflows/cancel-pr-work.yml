@@ -91,12 +91,17 @@ jobs:
           merged="$(jq -r '.merged' <<< "$pull")"
           head_sha="$(jq -r '.head.sha' <<< "$pull")"
           target_branch="$(jq -r '.base.ref' <<< "$pull")"
+          repository_id="$(jq -r '.base.repo.id' <<< "$pull")"
+          [[ "$repository_id" =~ ^[1-9][0-9]*$ ]] || exit 65
+          [[ "$(jq -r '.base.repo.full_name' <<< "$pull")" == "$REPOSITORY" ]] || exit 65
+          [[ "$(jq -r '.number' <<< "$pull")" == "$PR_NUMBER" ]] || exit 65
           [[ "$merged" == true || "$merged" == false ]] || exit 65
           [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || exit 65
           {
             echo "merged=$merged"
             echo "head_sha=$head_sha"
             echo "target_branch=$target_branch"
+            echo "repository_id=$repository_id"
           } >> "$GITHUB_OUTPUT"
 
       - name: Resolve target branch record
@@ -108,6 +113,33 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-branch-policy \
             --repository "$TARGET_REPOSITORY" --branch "$TARGET_BRANCH" "$GITHUB_WORKSPACE/policies"
+
+      - name: Mint closure state ledger token
+        id: state_app
+        if: steps.branch_record.outputs.TARGET_BRANCH != ''
+        continue-on-error: true
+        uses: ./.github/actions/mint-app-token
+        with:
+          client-id: ${{ vars.AW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Record observed PR closure
+        if: steps.branch_record.outputs.TARGET_BRANCH != '' && steps.state_app.outcome == 'success'
+        continue-on-error: true
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_STATE_REPOSITORY_ID: ${{ steps.closed.outputs.repository_id }}
+          AW_STATE_TARGET_BRANCH: ${{ steps.closed.outputs.target_branch }}
+          AW_STATE_PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
+          AW_STATE_HEAD_SHA: ${{ steps.closed.outputs.head_sha }}
+          AW_STATE_PR_MERGED: ${{ steps.closed.outputs.merged }}
+        run: node scripts/governance-ledger-cli.ts close-pr-observations
 
   # A merged pull request keeps its governance run: the Main Write Guard proves the main write
   # from the PR Governance status on the merged head, so cancelling the run on merge left that
