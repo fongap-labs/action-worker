@@ -1,7 +1,7 @@
 import {
-  hasVerifiedCiEvidence,
   hasVerifiedControlStatus,
   trustedCiStatus,
+  trustedControlRunId,
   type JsonReader,
 } from "./ci-evidence.ts";
 import {
@@ -10,11 +10,11 @@ import {
   mergeGroupCiScopeDescription,
   parseManagedQueueHead,
   type PrCiScope,
-  verifyMergeGroupSnapshot,
 } from "./ci-scope-receipt.ts";
-import { getGithubJsonIfExists, getJsonString, isJsonRecord } from "./github-api.ts";
+import { getGithubJsonIfExists, getJsonNumber, getJsonString, isJsonRecord } from "./github-api.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
-import { originalStatusDescription } from "./status-attestation.ts";
+import { originalStatusDescription, statusRunAttempt } from "./status-attestation.ts";
+import { prTitleFingerprint } from "./pr-title-fingerprint.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const queueRefPattern =
@@ -202,40 +202,88 @@ export async function listPullQueueRefs(
 }
 
 /**
- * A merge queue combined commit has the exact same tree as the already-verified PR merge snapshot.
- * When the PR head carries a verified CI Evidence status for that snapshot, the queue candidate is
- * already tested and does not need a second full CI run.
+ * Native merge_group notifications and intake can request the same queue job.
+ * Reuse only its already completed, identical execution scope, not a PR verdict
+ * for a different commit or control checkout. Called after live queue validation
+ * and under the existing repository/base/head workflow concurrency group.
  */
-export async function verifyReusablePrCiForQueue(
+export async function hasCompletedQueueDelivery(
   reader: JsonReader,
-  approved: PrCiScope,
-  controlRepository: string
-): Promise<MergeGroupSnapshot | undefined> {
-  const groups = await listPullQueueRefs(reader, approved);
-  if (groups.length === 0) return undefined;
-  const headStatuses = await getGithubJsonIfExists(
-    `repos/${approved.repository}/commits/${approved.headSha}/status`,
+  scope: MergeGroupCiScope,
+  controlRepository: string,
+  controlSha: string,
+  currentRunId: number,
+  statusResponse: unknown,
+): Promise<boolean> {
+  const identity = queueRefPattern.exec(scope.headRef);
+  if (
+    !identity || identity[1] !== scope.targetBranch || !shaPattern.test(controlSha) ||
+    !Number.isSafeInteger(currentRunId) || currentRunId <= 0
+  ) return false;
+  const contexts = gateContextsForBranch(loadGateContract(), scope.repository, scope.targetBranch);
+  const evidence = trustedCiStatus(statusResponse, contexts.ci_evidence, controlRepository);
+  const gate = trustedCiStatus(statusResponse, contexts.merge_validation, controlRepository);
+  const runUrl = getJsonString(evidence, "target_url");
+  const runId = trustedControlRunId(runUrl, controlRepository);
+  if (
+    !runId || runId === currentRunId ||
+    evidence?.state !== "success" || gate?.state !== "success" ||
+    originalStatusDescription(evidence) !== mergeGroupCiScopeDescription(scope) ||
+    getJsonString(gate, "target_url") !== runUrl
+  ) return false;
+  const run = await getGithubJsonIfExists(
+    `repos/${controlRepository}/actions/runs/${runId}`,
     (path) => reader.get(path)
   );
-  if (headStatuses === undefined) return undefined;
-  const verified = await hasVerifiedCiEvidence(reader, headStatuses, {
+  if (
+    !isJsonRecord(run) || run.head_sha !== controlSha ||
+    run.path !== ".github/workflows/central-ci-dispatch.yml" ||
+    run.event !== "repository_dispatch" ||
+    run.status !== "completed" || run.conclusion !== "success" ||
+    statusRunAttempt(evidence) !== getJsonNumber(run, "run_attempt") ||
+    statusRunAttempt(gate) !== getJsonNumber(run, "run_attempt")
+  ) return false;
+  const pull = await getGithubJsonIfExists(
+    `repos/${scope.repository}/pulls/${identity[2]}`, (path) => reader.get(path)
+  );
+  if (
+    !isJsonRecord(pull) || getJsonNumber(pull, "number") !== Number(identity[2]) ||
+    pull.state !== "open" || pull.draft !== false || pull.merged === true ||
+    getJsonString(pull.base, "ref") !== scope.targetBranch
+  ) return false;
+  const title = getJsonString(pull, "title");
+  if (!title || originalStatusDescription(gate) !== `title-sha256=${prTitleFingerprint(title)}`) return false;
+  if (!(await hasVerifiedControlStatus(reader, statusResponse, contexts.merge_validation, {
     controlRepository,
-    targetRepository: approved.repository,
-    targetSha: approved.headSha,
-    expectedPrScope: approved,
+    targetRepository: scope.repository,
+    targetSha: scope.headSha,
+    workflowPaths: [".github/workflows/central-ci-dispatch.yml"],
     runAttempts: 1,
-    retryDelayMs: 0,
+    retryDelayMs: 0
+  }))) return false;
+  // Re-read the live ref, branch ancestry, commit parents, signed CI scope and
+  // successful publisher together. A queue rebuild invalidates this proof.
+  const live = await verifyLiveQueuedMergeGroupEvidence(reader, {
+    repository: scope.repository,
+    targetBranch: scope.targetBranch,
+    prNumber: Number(identity[2]),
+    prHeadSha: getJsonString(pull.head, "sha"),
+    baseSha: scope.baseSha,
+    headSha: scope.headSha,
+    mergeGroupRef: scope.headRef,
+    controlRepository,
   });
-  if (!verified) return undefined;
-  for (const group of groups) {
-    if (await verifyMergeGroupSnapshot(reader, approved, group, async () => approved)) {
-      return group;
-    }
-  }
-  return undefined;
+  if (live?.targetUrl !== runUrl) return false;
+  // A concurrent status update must not leave an obsolete result authoritative.
+  const latest = await reader.get(`repos/${scope.repository}/commits/${scope.headSha}/status`);
+  const latestRun = await getGithubJsonIfExists(
+    `repos/${controlRepository}/actions/runs/${runId}`, (path) => reader.get(path)
+  );
+  return (
+    isJsonRecord(latestRun) && latestRun.head_sha === controlSha &&
+    latestRun.status === "completed" && latestRun.conclusion === "success" &&
+    getJsonNumber(latestRun, "run_attempt") === getJsonNumber(run, "run_attempt") &&
+    JSON.stringify(trustedCiStatus(latest, contexts.ci_evidence, controlRepository)) === JSON.stringify(evidence) &&
+    JSON.stringify(trustedCiStatus(latest, contexts.merge_validation, controlRepository)) === JSON.stringify(gate)
+  );
 }
-
-/**
- * Central queue CI is accepted only for the combined commit GitHub still queues for this exact
- * approved PR snapshot, and only through CI Evidence bound to that queue scope.
- */
