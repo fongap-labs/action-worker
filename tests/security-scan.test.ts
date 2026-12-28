@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  applicableSecurityLanguages,
+  provenPythonAbsent,
   parseSecurityScanManifest,
   parseSecurityScanRequest,
   resolveSecurityScanFacts,
@@ -175,4 +177,26 @@ test("security scan facts carry repository visibility", async () => {
     request
   );
   assert.equal(facts.is_private, true);
+});
+
+test("Python scan is omitted only with a complete immutable other-language tree; ambiguity retains coverage", async () => {
+  const treeSha = "d".repeat(40);
+  const blob = (path: string, mode = "100644") => ({ path, mode, type: "blob", sha: "c".repeat(40) });
+  const tree = { sha: treeSha, truncated: false, tree: [blob("README.md"), blob("engine/tool.mjs"), blob(".github/CODEOWNERS")] };
+  assert.equal(provenPythonAbsent(tree, treeSha), true);
+  for (const entry of [blob("tool.py"), blob("tool.PYW"), blob("tool.pyi"), blob("script"), blob("script.js", "100755"), { ...blob("link", "120000") }]) {
+    assert.equal(provenPythonAbsent({ ...tree, tree: [...tree.tree, entry] }, treeSha), false);
+  }
+  assert.equal(provenPythonAbsent({ ...tree, truncated: true }, treeSha), false);
+  assert.equal(provenPythonAbsent(tree, "a".repeat(40)), false);
+  assert.equal(provenPythonAbsent({ ...tree, tree: [blob("a.js"), blob("a.js")] }, treeSha), false);
+  const manifest = parseSecurityScanManifest({schema_version: "1", engine: "codeql", runner_profile: "linux-standard", build_mode: "none", languages: ["javascript-typescript", "python"], pull_requests: true, default_branch: true});
+  const facts = { repository: "fongap/example", source_sha: sourceSha, config_ref: baseSha, pr_number: 1, ref: "refs/pull/1/head", default_branch: "main", is_private: false };
+  const reader = { async get(path: string) {
+    if (path.endsWith(`/git/commits/${sourceSha}`)) return { sha: sourceSha, tree: { sha: treeSha } };
+    if (path.endsWith(`/git/trees/${treeSha}?recursive=1`)) return tree;
+    throw new Error(`unexpected ${path}`);
+  } };
+  assert.deepEqual(await applicableSecurityLanguages(reader, facts, manifest), { languages: ["javascript-typescript"], skipped: ["python"], treeSha });
+  assert.deepEqual((await applicableSecurityLanguages(reader, facts, { ...manifest, languages: ["python"] })).languages, ["python"]);
 });

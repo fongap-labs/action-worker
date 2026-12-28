@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { isHistoricalCiRevalidation } from "../scripts/ci-evidence.ts";
 import { maxCiFailureAttempts } from "../scripts/ci-failure-fingerprint.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
-import { scanMainCi } from "../scripts/intake-main-ci.ts";
+import { hasFreshNativePrivateRefSuccess, scanMainCi } from "../scripts/intake-main-ci.ts";
 import { isPrivateDocsControlFailure } from "../scripts/main-ci-revalidation.ts";
 import { attestFixtureResponseForPath } from "./attested-status-fixtures.ts";
 
@@ -562,6 +562,9 @@ test("main CI retries a signed old failure only after trusted control revision c
       if (path === `repos/${controlRepository}/actions/runs/1234`) {
         return preFingerprintRun(olderControl);
       }
+      if (path === `repos/${controlRepository}/compare/${olderControl}...${newerControl}`) {
+        return { status: "ahead", files: [{ filename: "scripts/execute-linux-ci.ts" }] };
+      }
       throw new Error(`unexpected API path: ${path}`);
     },
   };
@@ -634,6 +637,9 @@ test("main CI retries a pre-fingerprint failure after a skipped rerun only on a 
       }
       if (path === `repos/${controlRepository}/actions/runs/1234/attempts/1`) {
         return preFingerprintRun(olderControl, { conclusion: attemptConclusion });
+      }
+      if (path === `repos/${controlRepository}/compare/${olderControl}...${newerControl}`) {
+        return { status: "ahead", files: [{ filename: "scripts/execute-linux-ci.ts" }] };
       }
       throw new Error(`unexpected API path: ${path}`);
     },
@@ -913,4 +919,46 @@ test("central revalidation requires the exact diagnostic and exit code", () => {
   assert.equal(isPrivateDocsControlFailure("echo " + log), false);
   assert.equal(isHistoricalCiRevalidation("Historical CI revalidated"), true);
   assert.equal(isHistoricalCiRevalidation("Central CI passed"), false);
+});
+
+test("private failed main evidence is blocked instead of revalidated on an unrelated central revision", async () => {
+  const repository = "fongap-labs/app-private";
+  const r = await scanMainCi({ [repository]: ["pr"] }, {
+    async get(path) {
+      if (path === `repos/${repository}`) return { full_name: repository, private: true, default_branch: "main" };
+      if (path.endsWith("/commits?per_page=1")) return [{ sha: shaA }];
+      if (path.endsWith("/status")) return attestFixtureResponseForPath(path, { statuses: [{
+        context: "CI Evidence", state: "failure", description: "Central CI failed",
+        target_url: `https://github.com/${controlRepository}/actions/runs/1234`,
+        updated_at: new Date().toISOString(),
+      }] });
+      throw new Error(`unexpected read ${path}`);
+    }
+  }, async () => { throw new Error("must not dispatch"); }, controlRepository,
+  async () => { throw new Error("must not reserve"); }, "", shaC,
+  async () => { throw new Error("must not revalidate"); });
+  assert.equal(r.blocked_ci_evidence, 1);
+  assert.equal(r.dispatched, 0);
+  assert.deepEqual(r.failed_repositories, []);
+});
+
+test("only a newer successful native ref run for an approved exact source wakes verification", async () => {
+  const repository = "fongap-labs/delta-suite";
+  const policy = { schema_version: 1, callers: [{ repository, path: ".github/workflows/private-ref-ci.yml", sha256: "a".repeat(64) }] };
+  const failed = "2026-01-01T10:00:00Z";
+  const run = { id: 10, run_attempt: 1, repository: { full_name: repository },
+    path: ".github/workflows/private-ref-ci.yml", event: "push", name: `private-ref-${shaA}`,
+    display_title: `private-ref-${shaA}`, head_sha: shaA, head_branch: "main",
+    status: "completed", conclusion: "success", updated_at: "2026-01-01T11:00:00Z" };
+  const check = (runs: unknown[], count = runs.length) => hasFreshNativePrivateRefSuccess({
+    async get() { return { total_count: count, workflow_runs: runs }; }
+  }, repository, "main", shaA, failed, policy);
+  assert.equal(await check([run]), true);
+  assert.equal(await check([{ ...run, updated_at: failed }]), false);
+  assert.equal(await check([{ ...run, head_sha: shaB }]), false);
+  assert.equal(await check([run, { ...run, id: 11, conclusion: "failure" }]), false);
+  assert.equal(await check([run], 2), false);
+  assert.equal(await hasFreshNativePrivateRefSuccess({
+    async get() { throw new Error("no reads for unregistered source"); }
+  }, "fongap-labs/app-private", "main", shaA, failed, policy), false);
 });

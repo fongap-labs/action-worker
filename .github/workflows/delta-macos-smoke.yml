@@ -23,7 +23,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  applicability:
+    name: Resolve Delta desktop smoke applicability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.inspect.outputs.source_sha }}
+      runnable: ${{ steps.inspect.outputs.runnable }}
+    steps:
+      - name: Checkout public Delta
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: fongap-labs/delta
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Inspect product entry points without executing source
+        id: inspect
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          tracked="$(git ls-files)"
+          if [[ ! -e package.json && ! -e pnpm-lock.yaml ]] &&
+             ! grep -E '^(apps/|packages/|src/|native/|crates/|Cargo\.toml$|Dockerfile$)' <<< "$tracked" >/dev/null; then
+            echo "runnable=false" >> "$GITHUB_OUTPUT"
+            echo "SKIPPED_NO_PRODUCT: Delta desktop source and its test entry points are absent; product acceptance remains BLOCKED." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ ! -f package.json || ! -f pnpm-lock.yaml ]] ||
+             ! jq -e '.scripts["build:lib:host"] | type == "string" and length > 0' package.json >/dev/null ||
+             ! jq -e '.scripts["build:desktop"] | type == "string" and length > 0' package.json >/dev/null; then
+            echo "::error::Delta product is present but required desktop smoke entry points are incomplete; update the smoke contract."
+            exit 65
+          fi
+          echo "runnable=true" >> "$GITHUB_OUTPUT"
+
   browser-smoke:
+    needs: applicability
+    if: needs.applicability.outputs.runnable == 'true'
+
     name: Delta Chromium / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -42,6 +80,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fongap-labs/delta
+          ref: ${{ needs.applicability.outputs.source_sha }}
           path: delta
           persist-credentials: false
           fetch-depth: 1
@@ -72,7 +111,8 @@ jobs:
           PNPM_VERSION: ${{ steps.runtime.outputs.pnpm }}
         run: |
           set -Eeuo pipefail
-          echo "Delta main revision: $(git rev-parse --short=12 HEAD)"
+          test "$(git rev-parse HEAD)" = "${{ needs.applicability.outputs.source_sha }}"
+          echo "Delta source revision: $(git rev-parse --short=12 HEAD)"
           test "$(pnpm --version)" = "$PNPM_VERSION"
           pnpm install --frozen-lockfile
 

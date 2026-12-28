@@ -10,6 +10,7 @@ import {
   readJson,
 } from "./runtime-command.ts";
 import {
+  applicableSecurityLanguages,
   decodeGithubContent,
   parseSecurityScanManifest,
   parseSecurityScanRequest,
@@ -64,8 +65,12 @@ async function main(): Promise<void> {
     );
   }
 
+  const applicability = await applicableSecurityLanguages(reader, facts, manifest);
+  if (applicability.skipped.length > 0) {
+    console.log(`Security scan applicability: SKIPPED_NO_SOURCE ${applicability.skipped.join(",")} on verified tree ${applicability.treeSha}.`);
+  }
   const matrix = {
-    include: manifest.languages.map((language) => ({
+    include: applicability.languages.map((language) => ({
       language,
       build_mode: manifest.build_mode,
       runner_profile: resolved.name,
