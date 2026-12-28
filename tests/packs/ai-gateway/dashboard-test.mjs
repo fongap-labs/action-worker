@@ -1126,22 +1126,35 @@ try {
         'ai-gateway-logo-master-transparent.svg': 'ff6e799ba9ebdf64124f58871798c145ec26cd29333d6d3dcf05e13044be2315',
         'ai-gateway-transparent-256.png': '09c392c21fcd28d2b2fa11f15ebf50dba1c9a6f980b54d025d0d859bf8bdb45f',
       };
+      const transparentBrandFiles = {
+        'ai-gateway-avatar-240.png': 'a294fdba99ebfed23a8e9dc431d304d5d4b1cb64255b4912bfaedef258789cdb',
+        'ai-gateway-logo-256x256.png': 'abd2c918fc465360f96ce55e7cc09af32e30ef1f76b7ab35bd5ff79231a12fa8',
+        'ai-gateway-logo-32x32.png': '2e587b8ff7514cd5c17851f7776dca6cc184889e41634fc7045e6717a5c9d12f',
+        'ai-gateway-logo-48x48.png': '26d567cfbd524f6b24e803c56b52577b0ca0864f9d64319f0864bbb8483aff16',
+        'ai-gateway-logo-512x512.png': '98e1d672df461fc4bd4daf4fe388a732682c5ef69abdcf5086bf8f3aaf925040',
+        'ai-gateway-logo-master-rounded.svg': 'f70c1d8dbb23fd8b6b1be24ebbe554f51a4283cd883bc9d6a235535ef32822a9',
+        'ai-gateway-logo-master-square.svg': '561f8e7d724f720a8d61e81043877dfb1603423c8abc00e8a41d454291016514',
+        'ai-gateway-logo-master-transparent.svg': '8086322b586f740cc2fd0c4a4d81a1b23c2c402a353c33e13485aaa49f0b8b0a',
+        'ai-gateway-transparent-256.png': 'e4d1f5bd5eece20e1dfe9f84ae17e5a65faf334c159616a62230a048f421ca6f',
+      };
       const currentLogo = createHash('sha256').update(readFileSync(join(brandDir, 'ai-gateway-logo-256x256.png'))).digest('hex');
-      const refreshedBrand = currentLogo === refreshedBrandFiles['ai-gateway-logo-256x256.png'] ||
+      const transparentBrand = currentLogo === transparentBrandFiles['ai-gateway-logo-256x256.png'];
+      const refreshedBrand = transparentBrand || currentLogo === refreshedBrandFiles['ai-gateway-logo-256x256.png'] ||
         Object.keys(refreshedBrandFiles).some((name) => name !== 'ai-gateway-logo-256x256.png' &&
           name !== 'ai-gateway-logo-48x48.png' && fs.existsSync(join(brandDir, name)));
       if (refreshedBrand) {
         // Full owner-approved asset set; do not allow partial or mixed-brand rollouts.
-        assert.deepEqual(fs.readdirSync(brandDir).sort(), Object.keys(refreshedBrandFiles).sort());
-        for (const [name, digest] of Object.entries(refreshedBrandFiles)) {
+        const approvedFiles = transparentBrand ? transparentBrandFiles : refreshedBrandFiles;
+        assert.deepEqual(fs.readdirSync(brandDir).sort(), Object.keys(approvedFiles).sort());
+        for (const [name, digest] of Object.entries(approvedFiles)) {
           assert.equal(createHash('sha256').update(readFileSync(join(brandDir, name))).digest('hex'), digest, name);
         }
       }
       const approved = refreshedBrand ? {
         light: '--brand:#005A9C;--brand-hover:#004779;--brand-soft:#E6F1FA;',
         dark: '--brand:#70B4F2;--brand-hover:#A3D0FA;--brand-soft:#183A53;',
-        logo: refreshedBrandFiles['ai-gateway-logo-256x256.png'],
-        favicon: refreshedBrandFiles['ai-gateway-logo-48x48.png'],
+        logo: transparentBrand ? transparentBrandFiles['ai-gateway-transparent-256.png'] : refreshedBrandFiles['ai-gateway-logo-256x256.png'],
+        favicon: transparentBrand ? transparentBrandFiles['ai-gateway-logo-48x48.png'] : refreshedBrandFiles['ai-gateway-logo-48x48.png'],
       } : THEME_CSS.includes('--brand:#005A9C;') ? {
         light: '--brand:#005A9C;--brand-hover:#004779;--brand-soft:#E6F1FA;',
         dark: '--brand:#70B4F2;--brand-hover:#A3D0FA;--brand-soft:#183A53;',
@@ -1158,13 +1171,13 @@ try {
       const favicon = html.match(/<link rel="icon" type="image\/png" sizes="48x48" href="(data:image\/png;base64,[^"]+)"/)?.[1];
       const header = html.match(/<a class="brand"[^>]*>\s*<img class="brand-logo" src="(data:image\/png;base64,[^"]+)" width="36" height="36" alt="" aria-hidden="true">/)?.[1];
       const assets = [
-        [header, 256, approved.logo],
-        [favicon, 48, approved.favicon],
+        [header, 256, approved.logo, transparentBrand ? 'ai-gateway-transparent-256.png' : 'ai-gateway-logo-256x256.png'],
+        [favicon, 48, approved.favicon, 'ai-gateway-logo-48x48.png'],
       ];
-      for (const [uri, size, digest] of assets) {
+      for (const [uri, size, digest, filename] of assets) {
         assert.ok(uri, 'the dashboard emits the approved inline PNG');
         const bytes = Buffer.from(uri.split(',')[1], 'base64');
-        const file = readFileSync(join(root, 'resources', 'brand', `ai-gateway-logo-${size}x${size}.png`));
+        const file = readFileSync(join(root, 'resources', 'brand', filename));
         assert.deepEqual(bytes, file, 'dashboard and repository must use the same asset');
         assert.equal(createHash('sha256').update(bytes).digest('hex'), digest, 'asset must match the approved logo');
         assert.equal(bytes.readUInt32BE(16), size);
