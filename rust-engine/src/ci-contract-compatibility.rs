@@ -46,7 +46,7 @@ fn decode_manifest(value: &Value) -> Result<Value, String> {
         .map_err(|_| "CI compatibility manifest is malformed.".to_string())
 }
 
-fn manifest_is_compatible(value: &Value) -> bool {
+fn manifest_is_compatible(value: &Value, public_repository: bool) -> bool {
     let root = match object(value) {
         Ok(value) => value,
         Err(_) => return false,
@@ -85,7 +85,15 @@ fn manifest_is_compatible(value: &Value) -> bool {
             has_linux = true;
         }
     }
-    !jobs.is_empty() && has_linux
+    // The public Central CI planner already supports exactly one Windows job
+    // and schedules the trusted unsharded Linux fallback. This inventory checks
+    // declaration compatibility only; it cannot certify product execution.
+    // Private CI's Linux entrypoint requirement remains unchanged.
+    let public_windows_only = public_repository
+        && jobs.len() == 1
+        && jobs[0].get("id").and_then(Value::as_str) == Some("windows")
+        && crate::execution::parse_execution_manifest(value).is_ok();
+    (!jobs.is_empty() && has_linux) || public_windows_only
 }
 
 pub fn scan(reader: &dyn ReadJson) -> Result<ScanResult, String> {
@@ -156,8 +164,9 @@ pub fn scan(reader: &dyn ReadJson) -> Result<ScanResult, String> {
             let response = reader.get(&encoded, true)?;
             let Some(response) = response else { continue };
             result.manifests += 1;
+            let public_repository = entry.get("private").and_then(Value::as_bool) == Some(false);
             match decode_manifest(&response) {
-                Ok(value) if manifest_is_compatible(&value) => {}
+                Ok(value) if manifest_is_compatible(&value, public_repository) => {}
                 _ => result.incompatible += 1,
             }
         }

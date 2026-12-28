@@ -167,3 +167,22 @@ fn truncated_or_inconsistent_pagination_never_reports_success() {
     let reader = ChangingInventory { page: Cell::new(0) };
     assert!(scan(&reader).unwrap_err().contains("changed"));
 }
+
+#[test]
+fn public_windows_only_manifest_uses_existing_linux_fallback_but_private_is_unchanged() {
+    let manifest = json!({
+        "schema_version": "1",
+        "operations": { "ci": { "jobs": [
+            { "id": "windows", "runner_profile": "windows-standard", "command": ["pwsh", "-NoProfile", "-File", "{central_root}/tests/packs/example/windows-ci.ps1", "-TargetRoot", "{target_root}"], "timeout_minutes": 90, "capability_requests": ["source.read"] }
+        ] } }
+    });
+    let mut manifests = HashMap::new();
+    manifests.insert("fongap-labs/public-app".to_string(), Some(encode(manifest.clone())));
+    assert_eq!(scan(&fixture(manifests.clone())).expect("scan").incompatible, 0);
+    manifests.insert("fongap-labs/private-app".to_string(), Some(encode(manifest.clone())));
+    assert_eq!(scan(&fixture(manifests.clone())).expect("scan").incompatible, 1);
+    let mut invalid = manifest.clone();
+    invalid["operations"]["ci"]["jobs"][0]["command"] = json!([]);
+    manifests.insert("fongap-labs/public-app".to_string(), Some(encode(invalid)));
+    assert_eq!(scan(&fixture(manifests)).expect("scan").incompatible, 2);
+}
