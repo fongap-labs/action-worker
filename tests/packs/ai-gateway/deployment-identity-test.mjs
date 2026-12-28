@@ -102,8 +102,14 @@ test('online verification polls public readiness until the new build is ready', 
 
 test('deployment validation remains project-owned while orchestration is central', () => {
   const pkg = JSON.parse(readFileSync(targetPath('package.json')));
-  assert.match(pkg.scripts['validate:deploy'], /npm run typecheck/);
-  assert.match(pkg.scripts['validate:deploy'], /npm run check:links/);
+  const canonical = pkg.scripts['validate:source'];
+  if (canonical !== undefined) {
+    assert.equal(pkg.scripts['validate:merge'], 'npm run validate:source');
+    assert.equal(pkg.scripts['validate:deploy'], 'npm run validate:source');
+  }
+  const validate = canonical ?? pkg.scripts['validate:deploy'];
+  assert.match(validate, /npm run typecheck/);
+  assert.match(validate, /npm run check:links/);
   assert.match(pkg.scripts['check:deploy'], /cloudflare-wrangler\.(?:mjs|ts) deploy --dry-run/);
 });
 
