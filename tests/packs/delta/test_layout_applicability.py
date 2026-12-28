@@ -29,7 +29,7 @@ _POLICY = {
 
 def _git(root: Path, *args: str) -> str:
     return subprocess.check_output(
-        ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+        ["git", "-c", "user.name=CI", "-c", "user.email=ci-fixture", *args],
         cwd=root, text=True, stderr=subprocess.STDOUT,
     ).strip()
 
