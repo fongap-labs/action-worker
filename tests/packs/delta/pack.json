@@ -3,5 +3,5 @@
   "pack": "delta",
   "runtime": "python",
   "command": ["uv", "run", "--locked", "--extra", "dev", "pytest"],
-  "env": ["UV_PROJECT_ENVIRONMENT", "UV_PYTHON", "UV_CACHE_DIR", "CENTRAL_CI_TARGET_BRANCH"]
+  "env": ["UV_PROJECT_ENVIRONMENT", "UV_PYTHON", "UV_CACHE_DIR", "CENTRAL_CI_TARGET_BRANCH", "CENTRAL_CI_BASE_SHA", "CENTRAL_CI_HEAD_SHA", "CENTRAL_CI_PR_NUMBER", "TARGET_REPOSITORY"]
 }
