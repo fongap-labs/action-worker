@@ -35,7 +35,7 @@ jobs:
       repository_name: ${{ steps.api_scope.outputs.repository_name }}
       pr_number: ${{ steps.payload.outputs.pr_number || steps.ref_facts.outputs.pr_number || steps.queue_facts.outputs.pr_number }}
       target_branch: ${{ steps.payload.outputs.target_branch || steps.ref_facts.outputs.target_branch || steps.queue_facts.outputs.target_branch }}
-      branch_role: ${{ steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || (contains(steps.payload.outputs.target_channels, 'stable') && 'stable') || (contains(steps.payload.outputs.target_channels, 'beta') && 'beta') || 'unmanaged' }}
+      branch_role: ${{ steps.ref_facts.outputs.branch_role || steps.queue_facts.outputs.branch_role || (contains(steps.payload.outputs.target_channels, 'stable') && 'stable') || (contains(steps.payload.outputs.target_channels, 'beta') && 'beta') || (steps.payload.outputs.target_ci_only == 'true' && 'ci-only') || 'unmanaged' }}
       managed_branches: ${{ steps.branch_policy.outputs.MANAGED_BRANCHES }}
       pr_title: ${{ steps.facts.outputs.title }}
       base_sha: ${{ steps.revisions.outputs.base_sha }}

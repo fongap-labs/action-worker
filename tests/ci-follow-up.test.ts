@@ -182,3 +182,31 @@ test("next follow-up requires its own signed evidence and public same-repo PR", 
     false
   );
 });
+
+test("CI-only branch resumes PR governance, never push follow-ups or publication", async () => {
+  const repo = "fongap-labs/delta";
+  const branch = repositoryBranches(repo).find((record) => record.ciOnly)!.branch;
+  const scoped = { ...request, repository: repo, target_branch: branch };
+  const pull = {
+    state: "open",
+    base: { ref: branch, repo: { full_name: repo, private: false } },
+    head: { sha, ref: "fix/ci-only", repo: { full_name: repo } },
+  };
+  assert.deepEqual(parseFollowUpRequest(scoped), scoped);
+  assert.equal(isCurrentFollowUpTarget(scoped, pull), true);
+  assert.equal(isCurrentFollowUpTarget(scoped, { ...pull, base: { ...pull.base, repo: { full_name: repo, private: true } } }), false);
+  assert.equal(isCurrentFollowUpTarget(scoped, { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } }), false);
+  const push = { ...scoped, pr_number: 0 };
+  assert.throws(() => parseFollowUpRequest(push));
+  assert.equal(isCurrentFollowUpTarget(push, { sha }), false);
+  const workflow = parse(await readFile(".github/workflows/central-ci-dispatch.yml", "utf8")) as {
+    jobs: Record<string, { outputs?: Record<string, string>; steps?: Array<{ name?: string; if?: string }> }>;
+  };
+  assert.match(workflow.jobs.prepare!.outputs!.branch_role!, /steps\.payload\.outputs\.target_ci_only == 'true' && 'ci-only'/);
+  assert.match(workflow.jobs.prepare!.outputs!.branch_role!, /\|\| 'unmanaged'/);
+  for (const name of ["Dispatch asynchronous CI follow-ups", "Send CI follow-up event"]) {
+    const step = workflow.jobs.finalize!.steps!.find((item) => item.name === name)!;
+    assert.match(step.if!, /branch_role != 'unmanaged' && needs\.prepare\.outputs\.pr_number != '0'/);
+    assert.match(step.if!, /steps\.ci_publish\.outputs\.state == 'success'/);
+  }
+});

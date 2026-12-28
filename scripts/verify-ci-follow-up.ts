@@ -39,9 +39,7 @@ export function parseFollowUpRequest(value: unknown): FollowUpRequest {
     ].includes(Object.keys(value).sort().join(",")) ||
     (value.target_branch !== undefined && typeof value.target_branch !== "string") ||
     !isGovernedBranch(repository, targetBranch) ||
-    (!supportsChannel(repository, targetBranch, "stable") &&
-      supportsChannel(repository, targetBranch, "beta") &&
-      value.pr_number === 0) ||
+    (!supportsChannel(repository, targetBranch, "stable") && value.pr_number === 0) ||
     typeof value.repository !== "string" ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repository) ||
     typeof value.head_sha !== "string" ||
@@ -98,6 +96,7 @@ export function isCurrentFollowUpTarget(
   if (request.pr_number === 0) {
     return (
       isGovernedBranch(request.repository, targetBranch) &&
+      supportsChannel(request.repository, targetBranch, "stable") &&
       getJsonString(target, "sha") === request.head_sha
     );
   }

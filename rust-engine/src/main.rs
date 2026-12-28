@@ -4884,6 +4884,10 @@ fn validate_pr_payload_command(args: &[String]) -> PolicyResult<()> {
             "target_is_default={}",
             target.is_some_and(aw_engine::policy::GovernedBranch::is_default)
         ));
+        lines.push(format!(
+            "target_ci_only={}",
+            target.is_some_and(|record| record.ci_only)
+        ));
     }
     append_github_output(&lines).map_err(|error| PolicyError::new(error, 65))?;
     println!("PR dispatch payload validated.");

@@ -161,3 +161,35 @@ fn retired_task_modes_are_enforced_by_the_rust_gate() {
     assert!(assert_task_execution_allowed(&modes, "fongap-labs/internal-vault", "MarketBrief").is_ok());
     assert!(assert_task_execution_allowed(&modes, "fongap-labs/other", "FongapCDN").is_ok());
 }
+
+#[test]
+fn pr_dispatch_cli_exports_ci_only_role_from_central_policy() {
+    let repo = "fongap-labs/delta";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repository root");
+    let policy: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("policies/rulesets.json")).expect("policy"),
+    ).expect("policy JSON");
+    let parsed = aw_engine::policy::parse_branch_policy(&policy).expect("valid policy");
+    let branches = parsed.repository_branches(repo);
+    let branch = branches.iter().find(|record| record.ci_only).expect("CI-only branch");
+    let stable = branches.iter().find(|record| record.is_default()).expect("default branch");
+    let output_path = std::env::temp_dir().join(format!("aw-ci-only-pr-{}-{}", std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    for (record, flag) in [(branch, "true"), (stable, "false")] {
+        fs::write(&output_path, "").expect("output file");
+        let payload = json!({"schema_version":"1", "request_id":"ci-role-fixture", "repository":repo,
+            "pr_number":1, "head_sha":"a".repeat(40), "target_branch":record.branch});
+        let result = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
+            .args(["validate-pr-payload", &payload.to_string(), "--central-ci"])
+            .current_dir(root)
+            .env("GITHUB_OUTPUT", &output_path)
+            .env("AW_REPOSITORY_POLICY", json!({"fongap-labs/delta": ["pr"]}).to_string())
+            .output().expect("engine command");
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let outputs = fs::read_to_string(&output_path).expect("outputs");
+        assert!(outputs.lines().any(|line| line == format!("target_ci_only={flag}")));
+    }
+    fs::remove_file(output_path).expect("cleanup");
+}
