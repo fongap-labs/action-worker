@@ -40,6 +40,7 @@ test("intake bounds dispatch bursts without reserving deferred heads", async () 
   assert.deepEqual(dispatched, [1, 2, 3, 4]);
   assert.deepEqual(reserved, heads.slice(0, 4));
   assert.equal(result.dispatched, 4);
+  assert.equal(result.deferred_dispatches, 2);
 });
 
 test("intake counts existing governance before reserving new heads", async () => {

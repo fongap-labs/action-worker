@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { privatePollerObservation, reportScheduleHistory } from "./intake-observability.ts";
 import {
   decodeGithubContent,
   getJsonArray,
@@ -15,7 +16,7 @@ import { hasVerifiedControlStatus, trustedControlRunId } from "./ci-evidence.ts"
 import { readCurrentPrCiScope, type PrCiScope } from "./ci-scope-receipt.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
-import { CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
+import { appendLines, CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -736,7 +737,8 @@ async function candidateForInput(
 
 export async function readDefaultCandidates(
   targetReader: { get(path: string): Promise<unknown> },
-  repositories: readonly string[]
+  repositories: readonly string[],
+  onSkippedBranch?: () => void,
 ): Promise<PollerCandidate[]> {
   const candidates: PollerCandidate[] = [];
   for (const repository of repositories) {
@@ -755,6 +757,7 @@ export async function readDefaultCandidates(
     } catch {
       // A broken source-owned branch workflow must not block centrally-run PR CI
       // for this repository or other private repositories in the scan.
+      onSkippedBranch?.();
       console.log("Private branch CI candidate was skipped after validation failed.");
     }
     for (const pull of await readOpenPullRequests(targetReader, repository)) {
@@ -860,15 +863,17 @@ async function main(): Promise<void> {
     input.repository
   );
   const manual = Boolean(input.repository);
+  let skipped = 0;
   const candidates = manual
     ? await candidateForInput(targetReader, input)
-    : await readDefaultCandidates(targetReader, repositories);
+    : await readDefaultCandidates(targetReader, repositories, () => { skipped += 1; });
   const rotation = Number(process.env.GITHUB_RUN_NUMBER ?? "0");
   const selected = selectCandidates(candidates, maxTasks, Number.isSafeInteger(rotation) ? rotation : 0);
   const source: PollerSource = manual ? "manual" : "poller";
   const runUrl = `${(process.env.GITHUB_SERVER_URL ?? "https://github.com").replace(/\/+$/, "")}/${controlRepository}/actions/runs/${process.env.GITHUB_RUN_ID ?? "0"}`;
   let dispatched = 0;
   let failed = 0;
+  const states: Record<PollerTaskState, number> = { pending: 0, running: 0, passed: 0, failed: 0, stale: 0 };
   for (const candidate of selected) {
     try {
       const observation = await observePollerCandidate(
@@ -879,6 +884,8 @@ async function main(): Promise<void> {
         controlRepository
       );
       const decision = decidePollerTask(observation, input.force);
+      const observedState = decidePollerTask(observation).state;
+      states[observedState] += 1;
       const taskId = requestIdForTask(candidate);
       console.log(
         `Private CI poller task id=${taskId} state=${decision.state} checks=${observation.checkCount} central_checks=${observation.centralCheckCount}`
@@ -902,7 +909,18 @@ async function main(): Promise<void> {
       }
     }
   }
-  console.log(`Private CI poller completed selected=${selected.length} dispatched=${dispatched} failed=${failed}.`);
+  const observation = privatePollerObservation(candidates.length, selected.length, states, dispatched, failed, skipped);
+  console.log(JSON.stringify({ private_ci_poller: observation }));
+  try {
+    await appendLines(process.env.GITHUB_STEP_SUMMARY, [
+    "### Private CI polling (read-back observations, not new acceptance)",
+    `Poll execution health: ${observation.execution_health}; operation errors: ${observation.operation_errors}; coverage: ${observation.coverage}.`,
+    `Selected: ${observation.selected}; unselected: ${observation.unselected}; unknown selected: ${observation.unobserved_selected}; source candidates skipped: ${observation.source_candidates_skipped}.`,
+    `Observed CI states: passed ${states.passed}; failed ${states.failed}; running ${states.running}; pending ${states.pending}; stale ${states.stale}. Requests dispatched: ${dispatched}.`,
+    "A successful poll or delivered request does not establish product CI success.",
+    ]);
+  } catch { console.warn("::notice::Private poller summary unavailable; existing task verdicts unchanged."); }
+  await reportScheduleHistory("private-ci-poller.yml", controlRepository, apiUrl, controlToken);
   if (failed > 0) throw new PollerError(`Private CI poller failed for ${failed} task(s).`, 75);
 }
 
