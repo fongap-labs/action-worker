@@ -36,12 +36,13 @@ import {
   repositoriesForCapability,
 } from "./repository-policy.ts";
 import { isGovernedBranch } from "./branch-publication-policy.ts";
-import { appendLines, CliError, handleError, isMain, parseJson } from "./runtime-command.ts";
+import { appendLines, CliError, isMain, parseJson } from "./runtime-command.ts";
 import {
   hasValidStatusAttestation,
   originalStatusDescription,
   signedStatusDescription,
 } from "./status-attestation.ts";
+import { handlePublicControlError, isVerifiedPublicRepository, publicControlFailure } from "./public-control-log.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
 
 export type AuditResult = {
@@ -50,6 +51,24 @@ export type AuditResult = {
   state: "success" | "failure" | "pending";
   detail: string;
 };
+
+/** Only explicitly verified public repositories get a row. Free-form details may
+ * contain cross-repository identifiers or externally supplied strings. */
+export function publicAuditSummary(results: readonly AuditResult[], publicRepositories: ReadonlySet<string>): string[] {
+  const visible = results.filter((item) => publicRepositories.has(item.repository));
+  const hidden = countAuditResults(results.filter((item) => !publicRepositories.has(item.repository)));
+  return [
+    "## Main Write Audit",
+    "",
+    "| Repository | Main SHA | Result |",
+    "|---|---|---|",
+    ...visible.map((item) =>
+      `| ${item.repository} | ${shaPattern.test(item.main_sha) ? item.main_sha : "unknown"} | ${item.state} |`
+    ),
+    "",
+    `Non-public or unverified visibility: ${hidden.verified} verified, ${hidden.rejected} rejected, ${hidden.pending} pending. Per-repository evidence stays in the source repository.`,
+  ];
+}
 
 export function countAuditResults(results: readonly AuditResult[]): {
   verified: number;
@@ -274,7 +293,8 @@ async function main(): Promise<void> {
   }
   const reader = prefetched.reader;
   const results: AuditResult[] = [];
-  const statusPublicationErrors: string[] = [];
+  let statusPublicationErrors = 0;
+  const publicRepositories = new Set<string>();
   const requestedBranch = (process.env.MAIN_WRITE_AUDIT_BRANCH ?? "").trim();
   if (requestedBranch && repositories.length > 1) {
     throw new CliError(
@@ -289,8 +309,9 @@ async function main(): Promise<void> {
     let stableBranch = "";
     try {
       const repositoryValue = await reader.get(`repos/${repository}`);
+      if (isVerifiedPublicRepository(repositoryValue, repository)) publicRepositories.add(repository);
       if (isArchivedRepository(repositoryValue)) {
-        console.log(`::notice::${repository} is archived; main write audit skipped (read-only).`);
+        console.log("::notice::An archived repository was skipped (read-only).");
         continue;
       }
       const liveDefaultBranch = isJsonRecord(repositoryValue)
@@ -337,7 +358,7 @@ async function main(): Promise<void> {
           const restored = await reconcileHistoricalMainGuards(
             reader, repository, mainSha, controlRepository, statusToken, runUrl, historicalCases
           );
-          if (restored.length) console.log(`Reconciled ${repository}: ${restored.join(", ")}`);
+          if (restored.length) console.log(`Reconciled historical guard statuses: ${restored.length}.`);
         }
         results.push({
           repository,
@@ -385,7 +406,7 @@ async function main(): Promise<void> {
       );
       if (historical.length > 0) {
         console.log(
-          `Maintainer-reviewed historical Main Write Guard reconciliation: ${repository}: ${historical.join(", ")}`
+          `Maintainer-reviewed historical Main Write Guard reconciliation: ${historical.length}.`
         );
       }
       // An audited ancestry rewrite is not an ordinary squash merge. Do not
@@ -403,7 +424,7 @@ async function main(): Promise<void> {
         );
         if (restored.length > 0) {
           console.log(
-            `Reconciled invalid reverse PR statuses on ${repository}@${mainSha}: ${restored.join(", ")}`
+            `Reconciled invalid reverse PR statuses: ${restored.length}.`
           );
         }
         try {
@@ -418,12 +439,12 @@ async function main(): Promise<void> {
           );
           if (previous.length > 0) {
             console.log(
-              `Reconciled previous main status for ${repository}: ${previous.join(", ")}`
+              `Reconciled previous main statuses: ${previous.length}.`
             );
           }
         } catch (error) {
           console.warn(
-            `::warning::Historical main status reconciliation could not complete for ${repository}: ${error instanceof Error ? error.message : String(error)}`
+            `::warning::Historical main status reconciliation could not complete (${publicControlFailure(error)}).`
           );
         }
       }
@@ -444,7 +465,7 @@ async function main(): Promise<void> {
       const transientReadFailure = isTransientAuditReadFailure(error);
       if (hasVerifiedProvenance) {
         // A failed status POST is an operational failure, not evidence of an untrusted write.
-        statusPublicationErrors.push(`${repository}: ${detail}`);
+        statusPublicationErrors += 1;
         results.push({
           repository,
           main_sha: mainSha,
@@ -480,7 +501,7 @@ async function main(): Promise<void> {
           }
         } catch (reportError) {
           console.error(
-            `::error::Could not record main write incident in ${repository}: ${reportError instanceof Error ? reportError.message : String(reportError)}. Check AW_ISSUE_API_TOKEN Issues: Write permission for this repository.`
+            `::error::Could not record main write incident (${publicControlFailure(reportError)}). Check AW_ISSUE_API_TOKEN Issues: Write permission.`
           );
         }
       }
@@ -508,8 +529,8 @@ async function main(): Promise<void> {
             );
           }
         } catch (statusError) {
-          const cause = statusError instanceof Error ? statusError.message : String(statusError);
-          statusPublicationErrors.push(`${repository}: ${cause}`);
+          statusPublicationErrors += 1;
+          console.warn(`::warning::Could not publish a guard status (${publicControlFailure(statusError)}).`);
         }
       }
       results.push({
@@ -521,36 +542,23 @@ async function main(): Promise<void> {
     }
   }
 
-  await appendLines(process.env.GITHUB_STEP_SUMMARY, [
-    "## Main Write Audit",
-    "",
-    "| Repository | Main SHA | Result | Detail |",
-    "|---|---|---|---|",
-    ...results.map(
-      (item) =>
-        `| ${item.repository} | ${item.main_sha} | ${item.state} | ${item.detail.replace(/\|/g, "\\|")} |`
-    ),
-  ]);
+  await appendLines(process.env.GITHUB_STEP_SUMMARY, publicAuditSummary(results, publicRepositories));
 
   const totals = countAuditResults(results);
-  for (const result of results) {
-    if (result.state !== "success") {
-      console.warn(
-        `::warning::Main Write Guard ${result.state} for ${result.repository}@${result.main_sha}: ${result.detail}`
-      );
-    }
+  if (totals.rejected || totals.pending) {
+    console.warn(`::warning::Main Write Guard: ${totals.rejected} rejected, ${totals.pending} pending. Check the source repository's guard status.`);
   }
   console.log(
     `Main Write Audit completed: ${totals.verified} verified, ${totals.rejected} rejected, ${totals.pending} pending. Each repository is enforced by its own Main Write Guard status; repository violations do not fail the central intake.`
   );
-  if (statusPublicationErrors.length > 0) {
-    throw new CliError(
-      `::error::Main Write Audit could not publish ${statusPublicationErrors.length} repository guard status(es): ${statusPublicationErrors.join("; ")}. Inspect the GitHub API validation details; check Commit statuses: Write permission for HTTP 401/403.`,
-      77
+  if (statusPublicationErrors > 0) {
+    console.error(
+      `::error::Main Write Audit could not publish ${statusPublicationErrors} repository guard status(es). Check Commit statuses: Write permission.`,
     );
+    throw new CliError("Guard status publication failed.", 77);
   }
 }
 
 if (isMain(import.meta.url)) {
-  main().catch(handleError);
+  main().catch((error: unknown) => handlePublicControlError(error, "Main Write Audit"));
 }

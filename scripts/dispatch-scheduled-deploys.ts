@@ -39,13 +39,13 @@ import {
   statusAwareReader,
 } from "./github-api.ts";
 import { prefetchDeployRepositories } from "./graphql-prefetch.ts";
+import { handlePublicControlError } from "./public-control-log.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { type ContentReader, discoverProducts } from "./product-discovery.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import {
   appendLines,
   CliError,
-  handleError,
   isMain,
   parseJson,
   readJson,
@@ -66,16 +66,6 @@ export type ScheduledDeployTarget = {
   source_branch?: string;
   // The cron expressions of the environment's schedule.
   schedule: readonly string[];
-};
-
-type DeployResult = {
-  repository: string;
-  product: string;
-  environment: string;
-  slot_utc: string;
-  slot_beijing: string;
-  commit: string;
-  result: string;
 };
 
 export type ScheduledDeploy = ScheduledDeployTarget & {
@@ -430,6 +420,18 @@ async function dispatchDeploy(
   );
 }
 
+export function publicScheduledDeployReport(now: Date, lookbackMinutes: number, deploys: readonly ScheduledDeploy[], dispatched: number, deduplicated: number, blockedSource: number, pushCount: number) {
+  return {
+    now: minuteFloor(now).toISOString(),
+    lookback_minutes: lookbackMinutes,
+    due: deploys.length,
+    dispatched,
+    deduplicated,
+    blocked_source: blockedSource,
+    beta_push_dispatched: pushCount,
+  };
+}
+
 async function main(): Promise<void> {
   const policyRaw = readRepositoryPolicyText() ?? "";
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
@@ -493,19 +495,12 @@ async function main(): Promise<void> {
     resolveDeployManifestsWithTrustedEngine,
     runnerPolicy
   );
-  const results: DeployResult[] = [];
   let dispatched = 0;
+  let deduplicated = 0;
+  let blockedSource = 0;
   for (const deploy of deploys) {
-    const label = {
-      repository: deploy.repository,
-      product: deploy.product || "(root)",
-      environment: deploy.environment,
-      slot_utc: utcText(deploy.slot_time),
-      slot_beijing: beijingText(deploy.slot_time),
-      commit: deploy.head_sha,
-    };
     if (await wasScheduledDeployDispatched(deploy, (path) => reader.get(path))) {
-      results.push({ ...label, result: "skipped (already dispatched)" });
+      deduplicated += 1;
       continue;
     }
     let verdict: { passed: boolean; reason: string };
@@ -528,10 +523,7 @@ async function main(): Promise<void> {
       verdict = await mainCiVerdict(reader, deploy.repository, deploy.head_sha, controlRepository);
     }
     if (!verdict.passed) {
-      results.push({
-        ...label,
-        result: `skipped (${verdict.reason}; the slot is retried while it is in the lookback)`,
-      });
+      blockedSource += 1;
       continue;
     }
     if (isBetaSource(deploy)) {
@@ -563,7 +555,6 @@ async function main(): Promise<void> {
       () => markDispatched(deploy, statusToken)
     );
     dispatched += 1;
-    results.push({ ...label, result: "dispatched" });
   }
 
   const pushCount = await dispatchBetaPushDeploys({
@@ -585,23 +576,11 @@ async function main(): Promise<void> {
     `- Lookback: ${lookbackMinutes} minutes`,
     `- Due: ${deploys.length}; dispatched: ${dispatched}`,
     `- Beta push requests dispatched: ${pushCount}`,
-    ...results.map(
-      (item) =>
-        `- ${item.repository} ${item.product} ${item.environment}: slot ${item.slot_utc} / ${item.slot_beijing} at ${item.commit.slice(0, 12)} — ${item.result}`
-    ),
+    `- Deduplicated: ${deduplicated}; blocked by source evidence: ${blockedSource}`,
   ]);
-  console.log(
-    JSON.stringify({
-      now: minuteFloor(now).toISOString(),
-      lookback_minutes: lookbackMinutes,
-      due: deploys.length,
-      dispatched,
-      beta_push_dispatched: pushCount,
-      results,
-    })
-  );
+  console.log(JSON.stringify(publicScheduledDeployReport(now, lookbackMinutes, deploys, dispatched, deduplicated, blockedSource, pushCount)));
 }
 
 if (isMain(import.meta.url)) {
-  main().catch(handleError);
+  main().catch((error: unknown) => handlePublicControlError(error, "Scheduled deploy delivery"));
 }

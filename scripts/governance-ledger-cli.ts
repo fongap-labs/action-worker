@@ -10,6 +10,7 @@ import {
   type ReconcileResult,
   type RecoverySummary,
 } from "./governance-reconcile.ts";
+import { oldestObservedAge } from "./intake-observability.ts";
 import { isJsonRecord, GithubReader } from "./github-api.ts";
 import { appendLines, CliError, handleError, isMain } from "./runtime-command.ts";
 import {
@@ -351,6 +352,9 @@ async function main(): Promise<void> {
   if (command === "recover-all") {
     const shards = await store.listShards();
     const results: unknown[] = [];
+    const dueUpdates: string[] = [];
+    const observationUpdates: string[] = [];
+    let failedShards = 0;
     for (const shardName of shards) {
       let summary: RecoverySummary | null = null;
       let maintenance: { summary: StateMaintenanceSummary | null; warning: string | null } = {
@@ -373,6 +377,7 @@ async function main(): Promise<void> {
         );
       } catch (error) {
         // One exhausted shard must not stop recovery of the others.
+        failedShards += 1;
         results.push({
           shard: shardName,
           written: false,
@@ -386,6 +391,11 @@ async function main(): Promise<void> {
       if (!summary) throw new CliError("State ledger recovery produced no summary.", 65);
       const result = summary as RecoverySummary;
       const sweep = maintenance.summary;
+      for (const entry of result.due_tasks) {
+        const task = result.document.tasks[entry.task_id];
+        if (!task) continue;
+        (task.identity.execution_scope.startsWith("pr-governance") ? observationUpdates : dueUpdates).push(task.updated_at);
+      }
       results.push({
         shard: shardName,
         written: updated.written,
@@ -409,7 +419,24 @@ async function main(): Promise<void> {
         );
       }
     }
-    console.log(JSON.stringify({ shards: shards.length, results }));
+    const now = Date.now();
+    const observation = {
+      recovery_execution: failedShards ? "PARTIAL" : "OK",
+      failed_shards: failedShards,
+      task_due: dueUpdates.length,
+      oldest_due_last_update: oldestObservedAge(dueUpdates, now),
+      pending_pr_observations: observationUpdates.length,
+      oldest_pr_observation_last_update: oldestObservedAge(observationUpdates, now),
+    };
+    console.log(JSON.stringify({ shards: shards.length, results, recovery_observation: observation }));
+    try {
+      await appendLines(process.env.GITHUB_STEP_SUMMARY, [
+      "### Persisted recovery observation (not dispatch authority)",
+      `Recovery: ${observation.recovery_execution}; failed shards: ${failedShards}; observed due tasks: ${observation.task_due}; pending PR observations: ${observation.pending_pr_observations}.`,
+      `Oldest observed due task last-update age: ${observation.oldest_due_last_update.oldest_age_ms ?? "UNKNOWN"} ms; oldest PR observation last-update age: ${observation.oldest_pr_observation_last_update.oldest_age_ms ?? "UNKNOWN"} ms.`,
+      "Age is measured from the stored last update, not task creation time. PR observations are not dispatchable tasks. Failed shards leave coverage incomplete.",
+      ]);
+    } catch { console.warn("::notice::Recovery summary unavailable; existing task records unchanged."); }
     return;
   }
 
