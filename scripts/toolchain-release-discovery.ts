@@ -68,6 +68,10 @@ const biomeLatest = "https://registry.npmjs.org/@biomejs%2fbiome/latest";
 const tauriCliLatest = "https://registry.npmjs.org/@tauri-apps%2fcli/latest";
 const viteReactPluginLatest = "https://registry.npmjs.org/@vitejs%2fplugin-react/latest";
 const githubAdvisories = "https://api.github.com/advisories";
+// PSF publishes CPython advisories as GIT ranges (not PyPI packages).
+// OSV's documented GIT tag query indexes that upstream database.
+const pythonAdvisories = "https://api.osv.dev/v1/query";
+const pythonRepository = "https://github.com/python/cpython";
 
 const securityPackages: Array<{ tool: string; ecosystem: string; packageName: string }> = [
   { tool: "tool:pnpm", ecosystem: "npm", packageName: "pnpm" },
@@ -79,9 +83,13 @@ const securityPackages: Array<{ tool: string; ecosystem: string; packageName: st
   { tool: "npm:@tauri-apps/cli", ecosystem: "npm", packageName: "@tauri-apps/cli" },
   { tool: "npm:@vitejs/plugin-react", ecosystem: "npm", packageName: "@vitejs/plugin-react" },
   { tool: "npm:@types/node", ecosystem: "npm", packageName: "@types/node" },
+  { tool: "npm:linguist-js", ecosystem: "npm", packageName: "linguist-js" },
+  { tool: "npm:ajv", ecosystem: "npm", packageName: "ajv" },
+  { tool: "npm:ajv-formats", ecosystem: "npm", packageName: "ajv-formats" },
+  { tool: "npm:vite", ecosystem: "npm", packageName: "vite" },
 ];
 
-const securityUncoveredTools = ["tool:python", "tool:python-linux", "tool:rust"];
+const securityUncoveredTools = ["tool:rust"];
 
 type JsonRecord = Record<string, unknown>;
 type ExactVersion = { major: number; minor: number; patch: number; text: string };
@@ -98,15 +106,17 @@ class DiscoveryError extends Error {
   }
 }
 
-async function fetchText(url: string, fetcher: FetchLike): Promise<string> {
+async function fetchText(url: string, fetcher: FetchLike, payload?: JsonRecord): Promise<string> {
   let response: Response;
   try {
     response = await fetcher(url, {
       headers: {
         Accept: url.includes("api.github.com") ? "application/vnd.github+json" : "application/json, text/html, text/plain",
         "User-Agent": "action-worker-toolchain-release-discovery",
-        "X-GitHub-Api-Version": "2022-11-28",
+        ...(url.includes("api.github.com") ? { "X-GitHub-Api-Version": "2022-11-28" } : {}),
+        ...(payload ? { "Content-Type": "application/json" } : {}),
       },
+      ...(payload ? { method: "POST", body: JSON.stringify(payload) } : {}),
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
@@ -345,6 +355,58 @@ function parseGithubAdvisories(
   };
 }
 
+// A tag query can return no matches for an unknown/unindexed version. Never
+// interpret that as proof of coverage. Positive findings must identify both the
+// PSF record and the exact affected release of CPython.
+async function discoverPythonAdvisories(version: string, fetcher: FetchLike): Promise<string[]> {
+  const tag = `v${version}`;
+  const ids = new Set<string>();
+  const pageTokens = new Set<string>();
+  let pageToken: string | undefined;
+  do {
+    const result = parseJson(await fetchText(pythonAdvisories, fetcher, {
+      package: { name: pythonRepository, ecosystem: "GIT" },
+      version: tag,
+      ...(pageToken ? { page_token: pageToken } : {}),
+    }));
+    if (
+      !isRecord(result) ||
+      Object.keys(result).some((key) => key !== "vulns" && key !== "next_page_token") ||
+      (result.vulns !== undefined && !Array.isArray(result.vulns)) ||
+      (result.next_page_token !== undefined &&
+        (typeof result.next_page_token !== "string" || !result.next_page_token))
+    ) throw new DiscoveryError("invalid_advisory_data");
+    for (const item of (result.vulns ?? []) as unknown[]) {
+      if (!isRecord(item) || typeof item.id !== "string") {
+        throw new DiscoveryError("invalid_advisory_data");
+      }
+      // The PSF CNA is the official Python source; don't confuse another
+      // ecosystem's package named "python" with the runtime.
+      if (!/^PSF-\d{4}-\d+$/.test(item.id)) continue;
+      if (item.withdrawn !== undefined && typeof item.withdrawn !== "string") {
+        throw new DiscoveryError("invalid_advisory_data");
+      }
+      if (item.withdrawn) continue;
+      if (!Array.isArray(item.affected) || !item.affected.some((affected) =>
+        isRecord(affected) &&
+        Array.isArray(affected.versions) && affected.versions.includes(tag) &&
+        Array.isArray(affected.ranges) && affected.ranges.some((range) =>
+          isRecord(range) && range.type === "GIT" && range.repo === pythonRepository
+        )
+      )) throw new DiscoveryError("advisory_version_unverified");
+      ids.add(item.id);
+    }
+    pageToken = result.next_page_token as string | undefined;
+    if (pageToken) {
+      if (pageTokens.has(pageToken) || pageTokens.size >= 8) {
+        throw new DiscoveryError("advisory_pagination_incomplete");
+      }
+      pageTokens.add(pageToken);
+    }
+  } while (pageToken);
+  return [...ids].sort();
+}
+
 async function discoverSecurityChecks(
   policy: DependencyPolicy,
   policyHash: string,
@@ -440,6 +502,41 @@ async function discoverSecurityChecks(
       }
     }),
   );
+  const pythonQueries = new Map<string, Promise<string[]>>();
+  const python = await Promise.all(["tool:python", "tool:python-linux"].map(async (tool): Promise<ToolchainSecurityCheck> => {
+    const version = policy.catalog.get(tool)?.version ?? null;
+    const common = {
+      tool,
+      current_version: version,
+      source: pythonAdvisories,
+      advisory_ids: [],
+      severity_by_id: {},
+      patched_versions: [],
+    };
+    try {
+      if (!version || !parseVersion(version)) throw new DiscoveryError("central_version_missing");
+      let query = pythonQueries.get(version);
+      if (!query) {
+        query = discoverPythonAdvisories(version, fetcher);
+        pythonQueries.set(version, query);
+      }
+      const ids = await query;
+      return {
+        ...common,
+        status: ids.length ? "advisories_found" : "uncovered",
+        advisory_ids: ids,
+        // PSF records can omit severity; GIT fixed commits are not release versions.
+        severity_by_id: Object.fromEntries(ids.map((id) => [id, "unknown"])),
+        reason: ids.length
+          ? "PSF advisories match the exact upstream CPython tag; platform/backport applicability and fixed release versions require separate verification."
+          : "No exact PSF match returned; independent coverage of this tag in the upstream index is not established.",
+      };
+    } catch (error) {
+      const failure = asDiscoveryError(error);
+      recordFailure(failures, policyHash, tool, pythonAdvisories, failure);
+      return { ...common, status: "unavailable", reason: failure.code };
+    }
+  }));
   const uncovered = securityUncoveredTools.map((tool): ToolchainSecurityCheck => ({
     tool,
     current_version: policy.catalog.get(tool)?.version ?? null,
@@ -450,7 +547,7 @@ async function discoverSecurityChecks(
     patched_versions: [],
     reason: "The current runtime/compiler distribution has no configured version-aware advisory feed.",
   }));
-  return [await nodeSecurityCheck, ...mapped, ...uncovered].sort((a, b) =>
+  return [await nodeSecurityCheck, ...mapped, ...python, ...uncovered].sort((a, b) =>
     a.tool.localeCompare(b.tool),
   );
 }

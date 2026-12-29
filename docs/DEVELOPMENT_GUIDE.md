@@ -100,7 +100,10 @@ Action Worker 自身的 Node engine、npm lockfile engine 与 Rust toolchain cha
 选择仍有六个月以上支持期的上一代 LTS，Python 只检查中央指定 minor 的补丁版本；pnpm、Rust、
 Wrangler、TypeScript、Biome 和 Actionlint 仅报告上游版本供后续策略判断。GitHub Advisory Database
 按精确中央版本检查 pnpm、Wrangler、Actionlint、TypeScript、Biome、Playwright MCP 和 Node 类型定义；Node 发行索引中的 `security`
-标记用于识别同主线较新的安全发行。Python 和 Rust 的版本化安全公告源尚未配置，报告会标为
+标记用于识别同主线较新的安全发行；AJV、AJV Formats、LinguistJS 和 Vite 同样按精确版本查询公告。
+Python 使用 PSF 官方公告经 OSV 提供的 CPython GIT 标签查询（非 PyPI）；仅确认精确版本匹配的 PSF 公告，
+Git 修复提交不推定为已发行的修补版本，空响应不能证明版本索引覆盖，仍标为 `uncovered`。
+平台、发行包回移补丁和实际影响另行核实。Rust 编译器的版本化公告源尚未确认，仍标为
 `uncovered`，整体结果保持 partial。Node 发行索引只给出安全发行信号，不提供 CVE 详情。Actionlint 当前来自中央锁定的
 fork，报告会将其来源标为 `central_fork`。发现任务不改目录、不生成 PR，也不激活版本；候选工具、当前版、
 候选版、策略摘要及身份，连同来源失败指纹写入现有加密 `aw-state` 去重记录，分别保留 180 天和 30 天，重复运行不延长期限或产生
