@@ -208,6 +208,18 @@ export function changes(dir: string, sha: string, svg: string | null): Plan {
   if (svg !== old && (svg || !referenced(dir, sha, text))) result[asset] = svg;
   return result;
 }
+/** Both generated README paths use the central maintenance change type.
+ * Fail before creating a tree/ref/PR if the authoritative policy no longer permits it. */
+export function readmeMaintenanceTitle(engineStatus: boolean, releasePolicy: unknown): string {
+  if (!releasePolicy || typeof releasePolicy !== "object" ||
+      !("change_types" in releasePolicy) || !Array.isArray(releasePolicy.change_types) ||
+      !releasePolicy.change_types.includes("chore")) {
+    throw Error("README maintenance change type is not allowed by central release policy");
+  }
+  return engineStatus
+    ? "chore(readme): refresh Delta engine status"
+    : "chore(readme): reconcile product language composition";
+}
 function publish(repo: string, branch: Branch, plan: Plan) {
   if (
     Object.keys(plan).some((path) => path !== asset && path !== "README.md" && !(repo === "fongap-labs/delta" && branch.name === "main" && path === engineAsset)) ||
@@ -224,6 +236,10 @@ function publish(repo: string, branch: Branch, plan: Plan) {
     )
   )
     return "pending PR";
+  const message = readmeMaintenanceTitle(
+    repo === "fongap-labs/delta" && branch.name === "main" && Boolean(plan[engineAsset] || plan["README.md"]?.includes(engineStart)),
+    JSON.parse(readFileSync(new URL("../../policies/release.json", import.meta.url), "utf8")),
+  );
   const head = prefix + hash([branch.sha, plan]).slice(0, 16);
   const base_tree = api(`${root}/git/commits/${branch.sha}`).tree.sha;
   const tree = Object.entries(plan).map(([path, content]) => ({
@@ -234,9 +250,6 @@ function publish(repo: string, branch: Branch, plan: Plan) {
   }));
   const next = api(`${root}/git/trees`, { base_tree, tree });
   if (next.sha === base_tree) return "unchanged";
-  const message = repo === "fongap-labs/delta" && branch.name === "main" && (plan[engineAsset] || plan["README.md"]?.includes(engineStart))
-    ? "docs(readme): refresh Delta engine status"
-    : "docs(readme): reconcile product language composition";
   const ref = `refs/heads/${head}`;
   const existing = api(`${root}/git/matching-refs/heads/${head}`).find(
     (item: { ref: string; object: { sha: string } }) => item.ref === ref,

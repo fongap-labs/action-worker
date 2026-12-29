@@ -19,6 +19,7 @@ import { asset, chart, rewrite } from "../governance/readme-badges/composition.t
 import { countLanguages, git } from "../governance/readme-badges/languages.ts";
 import {
   changes,
+  readmeMaintenanceTitle,
   targetRepositoryMetadataError,
   targetRepositoryPolicyError,
 } from "../governance/readme-badges/reconcile.ts";
@@ -568,9 +569,14 @@ test("T07 changed language composition creates pull requests and reuses the exis
     pullPosts.map((call) => (call.body as { base: string }).base).sort(),
     ["custom", "main"],
   );
+  const releasePolicy = JSON.parse(readFileSync("policies/release.json", "utf8"));
   for (const call of pullPosts) {
     assert.match((call.body as { head: string }).head, /^aw-readme\/[a-f0-9]{12}-[a-f0-9]{16}$/);
+    assert.equal((call.body as { title: string }).title, readmeMaintenanceTitle(false, releasePolicy));
   }
+  const commitPosts = created.calls.filter(call => call.type === "gh" && call.method === "POST" && call.path === "repos/fongap-labs/delta/git/commits");
+  assert.equal(commitPosts.length,2);
+  for (const call of commitPosts) assert.equal((call.body as {message: string}).message,readmeMaintenanceTitle(false,releasePolicy));
   assert.equal(
     created.calls.filter(
       (call) => call.type === "gh" && call.method === "POST" && call.path === "repos/fongap-labs/delta/git/refs",
@@ -1045,4 +1051,14 @@ test("T19 language reconciliation eligibility stays aligned with versioned pr gr
     .map(([name]) => name)
     .sort();
   assert.deepEqual(managed, granted);
+});
+
+test("engine status and language composition titles satisfy the authoritative release types", () => {
+  const policy = JSON.parse(readFileSync("policies/release.json","utf8"));
+  assert.equal(readmeMaintenanceTitle(true,policy),"chore(readme): refresh Delta engine status");
+  assert.equal(readmeMaintenanceTitle(false,policy),"chore(readme): reconcile product language composition");
+  for (const bad of [null,{}, {change_types:"chore"}, {change_types:["feat","fix"]}]) {
+    assert.throws(() => readmeMaintenanceTitle(true,bad),/not allowed by central release policy/);
+    assert.throws(() => readmeMaintenanceTitle(false,bad),/not allowed by central release policy/);
+  }
 });
