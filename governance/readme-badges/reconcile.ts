@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { repositoryBranches } from "../../scripts/branch-publication-policy.ts";
 import { discoverOrganizationRepositoryMetadata } from "../../scripts/organization-repository-discovery.ts";
 import type { OrganizationRepositoryMetadata as Meta } from "../../scripts/organization-repository-discovery.ts";
 import {
@@ -48,12 +49,13 @@ type Report = Meta & {
 };
 type Plan = Record<string, string | null>;
 
-const policy = JSON.parse(
+const branchPolicy = JSON.parse(
   readFileSync(
     new URL("../../policies/rulesets.json", import.meta.url),
     "utf8",
   ),
-).repositories;
+);
+const policy = branchPolicy.repositories;
 const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const cache = process.env.AW_LANGUAGE_CACHE;
@@ -292,9 +294,14 @@ async function review(
   const inventory = branches(repo);
   const base = inventory.find((r) => r.name === meta.defaultBranch);
   if (!base) throw Error("Default branch unavailable");
+  const ciOnlyBranches = new Set(
+    repositoryBranches(repo, branchPolicy)
+      .filter((branch) => branch.ciOnly)
+      .map((branch) => branch.branch),
+  );
   const refs: Branch[] = inventory.map((r) => ({
     ...r,
-    decision: preliminary(r.name, base.name),
+    decision: preliminary(r.name, base.name, ciOnlyBranches),
   }));
   report.branches = refs;
   const eligible = policy[repo] && !meta.isArchived && meta.isFork === false;
