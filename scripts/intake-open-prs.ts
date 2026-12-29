@@ -89,6 +89,7 @@ export type IntakeResult = {
   blocked_unauthorized: number;
   blocked_status_capacity?: number;
   blocked_ci_evidence?: number;
+  deferred_dispatches?: number;
 };
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -1051,6 +1052,7 @@ export async function scanOpenPullRequests(
   }
 
   if (deferredDispatches > 0) {
+    result.deferred_dispatches = deferredDispatches;
     console.log(`Deferred ${deferredDispatches} PR dispatches until the next intake scan.`);
   }
   return result;
@@ -1309,6 +1311,7 @@ async function main(): Promise<void> {
   console.log(JSON.stringify(result));
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "### PR intake (not final PR verdicts)",
+    `Scan execution completed; merge queue errors: ${queues.errors}; blocked unauthorized: ${result.blocked_unauthorized}; repair blocked: ${result.repair_blocked}; blocked status capacity: ${result.blocked_status_capacity ?? 0}; deferred dispatch attempts: ${result.deferred_dispatches ?? 0}.`,
     `Dispatched: ${result.dispatched}; in flight: ${result.in_flight}; already processed: ${result.already_processed}; blocked by failed CI evidence: ${result.blocked_ci_evidence ?? 0}.`,
     "Dispatched means a request was delivered, not that its CI or governance passed. Inspect each signed target verdict."
   ]);
