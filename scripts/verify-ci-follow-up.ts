@@ -4,6 +4,7 @@ import { requireStatusToken } from "./control-token.ts";
 import { getJsonString, isJsonRecord, statusAwareReader } from "./github-api.ts";
 import {
   findDefaultBranch,
+  governedBranch,
   isDefaultBranch,
   isGovernedBranch,
   supportsChannel,
@@ -23,6 +24,12 @@ export type FollowUpRequest = {
   target_branch?: string;
 };
 
+/** CI-only lines may publish security findings, never deployment evidence. */
+export function supportsPushSecurityFollowUp(repository: string, targetBranch: string): boolean {
+  return supportsChannel(repository, targetBranch, "stable") ||
+    governedBranch(repository, targetBranch)?.ciOnly === true;
+}
+
 export function parseFollowUpRequest(value: unknown): FollowUpRequest {
   if (!isJsonRecord(value)) {
     throw new CliError("Invalid asynchronous CI follow-up request.", 65);
@@ -39,7 +46,7 @@ export function parseFollowUpRequest(value: unknown): FollowUpRequest {
     ].includes(Object.keys(value).sort().join(",")) ||
     (value.target_branch !== undefined && typeof value.target_branch !== "string") ||
     !isGovernedBranch(repository, targetBranch) ||
-    (!supportsChannel(repository, targetBranch, "stable") && value.pr_number === 0) ||
+    (!supportsPushSecurityFollowUp(repository, targetBranch) && value.pr_number === 0) ||
     typeof value.repository !== "string" ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repository) ||
     typeof value.head_sha !== "string" ||
@@ -96,7 +103,7 @@ export function isCurrentFollowUpTarget(
   if (request.pr_number === 0) {
     return (
       isGovernedBranch(request.repository, targetBranch) &&
-      supportsChannel(request.repository, targetBranch, "stable") &&
+      supportsPushSecurityFollowUp(request.repository, targetBranch) &&
       getJsonString(target, "sha") === request.head_sha
     );
   }
@@ -144,6 +151,13 @@ async function main(): Promise<void> {
     statusToken
   );
   const targetBranch = request.target_branch ?? findDefaultBranch(request.repository) ?? "";
+  const ciOnly = governedBranch(request.repository, targetBranch)?.ciOnly === true;
+  if (ciOnly && request.pr_number === 0) {
+    const repository = await reader.get(`repos/${request.repository}`);
+    if (!isJsonRecord(repository) || repository.private !== false) {
+      throw new CliError("CI-only push security follow-up requires a public repository.", 65);
+    }
+  }
   let expectedPrScope: PrCiScope | undefined;
   if (request.pr_number > 0) {
     const pull = await reader.get(`repos/${request.repository}/pulls/${request.pr_number}`);
@@ -224,6 +238,7 @@ async function main(): Promise<void> {
     "current=true",
     `target_branch=${targetBranch}`,
     `target_is_default=${isDefaultBranch(request.repository, targetBranch)}`,
+    `target_ci_only=${ciOnly}`,
     `target_now_governed=${isGovernedBranch(request.repository, targetBranch)}`,
   ]);
   console.log(

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { repositoryBranches } from "./branch-publication-policy.ts";
 import { GithubReader, getGithubJsonIfExists, githubEnvironment } from "./github-api.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
 import { CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
@@ -7,7 +9,7 @@ type GithubGet = {
   get(path: string): Promise<unknown>;
 };
 
-type Dispatch = (repository: string, sourceSha: string) => Promise<void>;
+type Dispatch = (repository: string, sourceSha: string, targetBranch?: string) => Promise<void>;
 
 export type SecurityScanIntakeResult = {
   repositories: number;
@@ -58,28 +60,35 @@ export async function scanDefaultBranchSecurity(
     if (repositoryRecord.private !== false) {
       throw new CliError(`Repository visibility is unavailable: ${repository}.`, 65);
     }
-    const commit = await reader.get(`repos/${repository}/commits/${defaultBranch}`);
-    const sourceSha = stringField(commit, "sha");
-    const path = `repos/${repository}/contents/.github/security-scan.json?ref=${sourceSha}`;
-    const manifestValue = await getGithubJsonIfExists(path, reader.get.bind(reader));
-    if (manifestValue === undefined) {
-      result.skipped += 1;
-      continue;
+    // CI-only branches have no publication channel but still need branch-ref
+    // scans so fixed findings and newly disclosed vulnerabilities are tracked.
+    const branches = [defaultBranch, ...repositoryBranches(repository)
+      .filter((entry) => entry.ciOnly && entry.branch !== defaultBranch)
+      .map((entry) => entry.branch)];
+    for (const branch of branches) {
+      const commit = await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`);
+      const sourceSha = stringField(commit, "sha");
+      const path = `repos/${repository}/contents/.github/security-scan.json?ref=${sourceSha}`;
+      const manifestValue = await getGithubJsonIfExists(path, reader.get.bind(reader));
+      if (manifestValue === undefined) {
+        result.skipped += 1;
+        continue;
+      }
+      result.manifests += 1;
+      const manifest = parseSecurityScanManifest(
+        parseJson(
+          decodeGithubContent(manifestValue),
+          "Security scan manifest must be valid JSON.",
+          65
+        )
+      );
+      if (!manifest.default_branch) {
+        result.skipped += 1;
+        continue;
+      }
+      await dispatch(repository, sourceSha, branch === defaultBranch ? undefined : branch);
+      result.dispatched += 1;
     }
-    result.manifests += 1;
-    const manifest = parseSecurityScanManifest(
-      parseJson(
-        decodeGithubContent(manifestValue),
-        "Security scan manifest must be valid JSON.",
-        65
-      )
-    );
-    if (!manifest.default_branch) {
-      result.skipped += 1;
-      continue;
-    }
-    await dispatch(repository, sourceSha);
-    result.dispatched += 1;
   }
 
   return result;
@@ -108,15 +117,16 @@ async function main(): Promise<void> {
   const result = await scanDefaultBranchSecurity(
     policy,
     reader,
-    async (repository, sourceSha) => {
+    async (repository, sourceSha, targetBranch) => {
       const body = {
         event_type: "run-security-scan",
         client_payload: {
           schema_version: "1",
-          request_id: `security-scan-scheduled:${repository.replace(/[^A-Za-z0-9_.-]/g, "-")}:${sourceSha.slice(0, 12)}`,
+          request_id: `security-scan-scheduled:${repository.replace(/[^A-Za-z0-9_.-]/g, "-")}:${sourceSha.slice(0, 12)}${targetBranch ? ":" + createHash("sha256").update(targetBranch).digest("hex").slice(0, 12) : ""}`,
           repository,
           source_sha: sourceSha,
           pr_number: 0,
+          ...(targetBranch ? { target_branch: targetBranch } : {}),
         },
       };
       await runCommand(

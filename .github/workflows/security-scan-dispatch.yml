@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-scan-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.source_sha }}
+  group: security-scan-${{ github.event.client_payload.repository }}-${{ github.event.client_payload.source_sha }}-${{ github.event.client_payload.pr_number }}-${{ github.event.client_payload.target_branch || 'default' }}
   cancel-in-progress: true
 
 jobs:

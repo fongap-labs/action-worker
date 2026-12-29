@@ -183,7 +183,7 @@ test("next follow-up requires its own signed evidence and public same-repo PR", 
   );
 });
 
-test("CI-only branch resumes PR governance, never push follow-ups or publication", async () => {
+test("CI-only branch resumes PR governance and current push security scans, never publication", async () => {
   const repo = "fongap-labs/delta";
   const branch = repositoryBranches(repo).find((record) => record.ciOnly)!.branch;
   const scoped = { ...request, repository: repo, target_branch: branch };
@@ -197,8 +197,17 @@ test("CI-only branch resumes PR governance, never push follow-ups or publication
   assert.equal(isCurrentFollowUpTarget(scoped, { ...pull, base: { ...pull.base, repo: { full_name: repo, private: true } } }), false);
   assert.equal(isCurrentFollowUpTarget(scoped, { ...pull, head: { ...pull.head, repo: { full_name: "other/fork" } } }), false);
   const push = { ...scoped, pr_number: 0 };
-  assert.throws(() => parseFollowUpRequest(push));
-  assert.equal(isCurrentFollowUpTarget(push, { sha }), false);
+  assert.deepEqual(parseFollowUpRequest(push), push);
+  assert.equal(isCurrentFollowUpTarget(push, { sha }), true);
+  assert.equal(isCurrentFollowUpTarget(push, { sha: "b".repeat(40) }), false);
+  const followup = parse(await readFile(".github/workflows/ci-follow-up.yml", "utf8")) as {
+    jobs: Record<string, { steps: Array<{ name?: string; if?: string }> }>;
+  };
+  const steps = followup.jobs["follow-up"]!.steps;
+  assert.doesNotMatch(steps.find((step) => step.name === "Dispatch central security scan")!.if!, /target_ci_only/);
+  for (const name of ["Mint deploy source status token", "Mint deploy source issue token", "Attest deploy source main write", "Dispatch automatic deploy"]) {
+    assert.match(steps.find((step) => step.name === name)!.if!, /target_ci_only == 'false'/);
+  }
   const workflow = parse(await readFile(".github/workflows/central-ci-dispatch.yml", "utf8")) as {
     jobs: Record<string, { outputs?: Record<string, string>; steps?: Array<{ name?: string; if?: string }> }>;
   };
@@ -207,6 +216,7 @@ test("CI-only branch resumes PR governance, never push follow-ups or publication
   for (const name of ["Dispatch asynchronous CI follow-ups", "Send CI follow-up event"]) {
     const step = workflow.jobs.finalize!.steps!.find((item) => item.name === name)!;
     assert.match(step.if!, /branch_role != 'unmanaged' && needs\.prepare\.outputs\.pr_number != '0'/);
+    assert.match(step.if!, /branch_role == 'ci-only'/);
     assert.match(step.if!, /steps\.ci_publish\.outputs\.state == 'success'/);
   }
 });
