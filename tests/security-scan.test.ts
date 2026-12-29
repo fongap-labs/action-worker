@@ -182,9 +182,15 @@ test("security scan facts carry repository visibility", async () => {
 test("Python scan is omitted only with a complete immutable other-language tree; ambiguity retains coverage", async () => {
   const treeSha = "d".repeat(40);
   const blob = (path: string, mode = "100644") => ({ path, mode, type: "blob", sha: "c".repeat(40) });
-  const tree = { sha: treeSha, truncated: false, tree: [blob("README.md"), blob("engine/tool.mjs"), blob(".github/CODEOWNERS")] };
+  const tree = { sha: treeSha, truncated: false, tree: [
+    blob("README.md"), blob("engine/tool.mjs"), blob(".github/CODEOWNERS"),
+    blob(".gitattributes"), blob(".gitignore"), blob(".node-version"),
+    blob("packages/core/src/contract.mts"), blob("apps/desktop/preload.cts"),
+    blob("apps/desktop/host/Launcher.cs"), blob("apps/desktop/workspace.css"),
+    blob("apps/desktop/scripts/build.ps1"),
+  ] };
   assert.equal(provenPythonAbsent(tree, treeSha), true);
-  for (const entry of [blob("tool.py"), blob("tool.PYW"), blob("tool.pyi"), blob("script"), blob("script.js", "100755"), { ...blob("link", "120000") }]) {
+  for (const entry of [blob("tool.py"), blob("tool.PYW"), blob("tool.pyi"), blob("script"), blob("nested/.gitignore"), blob("unknown.dat"), blob("script.js", "100755"), { ...blob("link", "120000") }]) {
     assert.equal(provenPythonAbsent({ ...tree, tree: [...tree.tree, entry] }, treeSha), false);
   }
   assert.equal(provenPythonAbsent({ ...tree, truncated: true }, treeSha), false);

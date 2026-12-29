@@ -221,9 +221,10 @@ export function provenPythonAbsent(tree: unknown, expectedTreeSha: string): bool
     if (item.type !== "blob" || item.mode !== "100644") return false;
     blobs++;
     const path = item.path;
-    if (/^(?:LICENSE|(?:\.github\/)?CODEOWNERS)$/.test(path)) continue;
-    // Do not infer absence for extensionless or unfamiliar files.
-    if (!/\.(?:md|json|jsonl|mjs|cjs|js|jsx|ts|tsx|yml|yaml|png|svg|ico|patch)$/i.test(path)) return false;
+    if (/^(?:LICENSE|(?:\.github\/)?CODEOWNERS|\.gitattributes|\.gitignore|\.node-version)$/.test(path)) continue;
+    // Source-only CodeQL scans recognize these as non-Python formats. Unknown
+    // paths, executables, symlinks and incomplete trees still retain coverage.
+    if (!/\.(?:md|json|jsonl|mjs|cjs|js|jsx|mts|cts|ts|tsx|cs|css|ps1|yml|yaml|png|svg|ico|patch)$/i.test(path)) return false;
   }
   return blobs > 0;
 }
