@@ -360,3 +360,13 @@ Action Worker 的 `.github/workflows/audit-config-scope.yml` 在中央策略变�
 在受控本地环境复现同一份发行包后，可使用现有扫描器的 `--diagnostics --local-report <扫描目录之外的私有报告路径>` 选项将定位编号映射到完整归档相对路径。报告不包含命中值，路径本身仍可能敏感；不得上传或提交该报告，且必须选择仅当前用户可访问的目录。报告路径必须不存在，禁止覆盖，中央 CI 禁止生成该路径映射。合法版权及测试内容须逐项核实，不得以路径通配豁免替代审查。
 
 CI 使用 `--candidate-report <扫描目录之外的路径>` 输出候选用诊断。该报告移除归档定位和路径，只保留规则、来源类别、上下文指纹及命中文件 SHA256；可随失败 run 短期保存供候选工作流读取。它不包含命中内容或文件名。
+
+## Delta DSH 内核候选与产品发行分离
+
+镜像跟随官方上游，产品锁仅在可信候选验收通过后晋级；内核晋级不是产品发行授权。复用中央 intake、候选草稿 PR、Delta 的 `dsh-upstream-validation.yml` 和既有状态账本，不增加定时任务、权限或发布入口。
+
+- 纯净历史基线的锁文件候选维持原有 L1–L3 验证。具有 `engine/runtime-inputs.json` 的产品基线必须先备齐候选专属输入；缺可信 `engine/validation/dsh-candidate-prepare.mjs` 或 PREPARE 入口时记录 BLOCKED，不能直接验证不完整的候选。
+- PREPARE 在目标 PR 的可信 base SHA 上工作，无写权限。沿用同一工作流的输入、run-name、artifact 命名规则（tier 为 PREPARE），上传 `report.json`。报告的 `schema_version: 1`、`status: "PASS"`、`base_sha`、`head_sha`、`version`、`commit_sha`、`run_id`（字符串）、`run_attempt`（整数）必须精确匹配；`files` 是路径到原始 UTF-8 JSON 文本的映射。失败或缺失的报告不写候选。
+- 自动准备只允许追加当前版本依赖锁、当前版本补丁及对应 manifest，追加当前 tarball 的 runtime-inputs 摘要，并推进已有 decisions 的 upstreamTag。历史摘要、裁剪决定、权限、产品代码、验证器和工作流不得改变。补丁无法重新精确匹配、依赖不可验证、新能力需审核时保留旧产品版本。
+- 中央核对已完成的可信工作流、自身生成的候选分支以及当前 base/head，再通过非强制 fast-forward 写入准备结果。准备报告不是验收凭证。随后 L1、L2、L3 必须绑定新 head；中央现有合并门禁必须核对完整真实报告、官方 tag 及完整候选树。正式产品发行仍单独执行原有发行门禁。
+- 准备或验证失败保留草稿供人工处理。如果出现严格更新的上游版本，旧失败草稿仍保留，但可释放自动候选名额；正在验证、已验收或上游标签移动的候选不得据此自动晋级。

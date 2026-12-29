@@ -130,6 +130,23 @@ export function selectDshCandidateForPr(
     })[0] ?? null;
 }
 
+/** A failed draft remains visible for human review but must not block a later release forever.
+ * Never supersede a running or validated candidate, or a review caused by a moved tag. */
+export function newerCandidateAfterReview(document: StateLedgerDocument): { review: DshCandidateRecord; newer: DshCandidateRecord } | null {
+  const active = Object.values(document.dsh_upstream.candidates).filter(dshCandidateHasPendingValidation);
+  if (active.length !== 1) return null;
+  const review = active[0]!;
+  if (review.status !== "REVIEW_REQUIRED" || !review.reason || review.reason === "UPSTREAM_TAG_MOVED" ||
+      review.promotion_receipt || review.pr_number === null) return null;
+  const newer = Object.values(document.dsh_upstream.candidates)
+    .filter(item => item.status === "DISCOVERED" && item.reason === null &&
+      item.target_repository === review.target_repository && item.target_branch === review.target_branch &&
+      item.upstream_repository === review.upstream_repository &&
+      compareDshVersions(item.version, review.version) > 0)
+    .sort((left,right)=>compareDshVersions(right.version,left.version))[0];
+  return newer ? {review,newer} : null;
+}
+
 function objectSha(value: unknown, description: string): string {
   if (!isJsonRecord(value) || !isJsonRecord(value.object)) {
     throw new CliError(`GitHub ${description} response is invalid.`, 65);
@@ -147,12 +164,12 @@ function readPullNumber(value: unknown): number {
   return number;
 }
 
-async function writeGithubApi(path: string, payload: Record<string, unknown>): Promise<unknown> {
+export async function writeGithubApi(path: string, payload: Record<string, unknown>, method: "POST" | "PATCH" = "POST"): Promise<unknown> {
   const token = process.env.AW_DSH_TARGET_WRITE_TOKEN ?? "";
   if (!token) throw new CliError("DSH candidate PR creation requires its scoped target token.", 77);
   const output = await runText(
     "gh",
-    ["api", path, "--method", "POST", "--input", "-"],
+    ["api", path, "--method", method, "--input", "-"],
     {
       env: { ...process.env, GH_TOKEN: token },
       input: JSON.stringify(payload),
@@ -174,6 +191,7 @@ async function dispatchCandidateValidation(input: {
   prNumber: number;
   baseSha: string;
   headSha: string;
+  tier: "PREPARE" | "L1";
 }): Promise<void> {
   const token = process.env.AW_DSH_TARGET_ACTIONS_TOKEN ?? "";
   if (!token) {
@@ -200,7 +218,7 @@ async function dispatchCandidateValidation(input: {
           candidate_tag: input.candidate.tag,
           candidate_version: input.candidate.version,
           candidate_sha: input.candidate.commit_sha,
-          tier: "L1",
+          tier: input.tier,
           target_branch: input.branch,
           target_pr_number: String(input.prNumber),
           target_base_sha: input.baseSha,
@@ -335,7 +353,7 @@ function pullRequestBody(candidate: CandidatePullIdentity, baseline: EngineLock)
     `- 上游版本：${candidate.version}`,
     `- 上游 commit：${candidate.commit_sha}`,
     `- 当前稳定基线：${baseline.engine.version} (${baseline.engine.commit})`,
-    "- 只修改权威运行时锁 engine/lock.json；未通过可信验证及中央门禁前不得合并。",
+    "- 初始草稿仅修改权威运行时锁 engine/lock.json；产品基线具备准备能力时，由可信基线生成版本专属依赖锁、运行时摘要与补丁。不得改变既有裁剪、安全策略或产品源码。",
     "- 只有完整 L1-L3 受信验收通过后才自动进入普通安全、CI 与合并队列；未通过仍保留人工审核。",
   ].join("\n");
 }
@@ -478,6 +496,21 @@ async function main(): Promise<void> {
     console.log("DSH candidate PR creation skipped: no durable discovery state exists.");
     return;
   }
+  const replacement = newerCandidateAfterReview(current.document);
+  if (replacement) {
+    const pull = await reader.get(`repos/${policy.target_repository}/pulls/${replacement.review.pr_number}`);
+    // Preserve the previous draft and require an actual open draft before retiring its automated slot.
+    if (isJsonRecord(pull) && pull.state === "open" && pull.draft === true) {
+      await store.update("dsh-upstream", (document, now) => {
+        if (!document) throw new CliError("DSH durable candidate state disappeared.",65);
+        const live = newerCandidateAfterReview(document);
+        if (live?.review.candidate_key !== replacement.review.candidate_key || live.newer.candidate_key !== replacement.newer.candidate_key) return document;
+        return supersedeDshCandidate(document,live.review.candidate_key,`NEWER_RELEASE_AVAILABLE: ${live.newer.version}; failed draft retained for review`,now.toISOString());
+      }, "Retire failed candidate automation slot");
+      console.log(`DSH failed draft #${replacement.review.pr_number} retained; newer candidate will be prepared on the next cycle.`);
+      return;
+    }
+  }
   const active = Object.values(current.document.dsh_upstream.candidates).find(
     dshCandidateHasPendingValidation,
   );
@@ -608,6 +641,17 @@ async function main(): Promise<void> {
     }
     prHeadSha = createdHeadSha;
   }
+  await recordPullRequest(store, candidate.candidate_key, prNumber);
+  let tier: "PREPARE" | "L1" = "L1";
+  try {
+    await reader.get(`repos/${policy.target_repository}/contents/engine/runtime-inputs.json?ref=${baseSha}`);
+    tier = "PREPARE";
+  } catch (error) { if (!isGithubMissing(error)) throw error; }
+  if (tier === "PREPARE") {
+    // The consumer checks trusted base capability before dispatch and recovers from failures.
+    console.log(`DSH candidate PR #${prNumber} recorded; awaiting version-specific input preparation.`);
+    return;
+  }
   await dispatchCandidateValidation({
     repository: policy.target_repository,
     branch: policy.target_branch,
@@ -615,8 +659,8 @@ async function main(): Promise<void> {
     prNumber,
     baseSha,
     headSha: prHeadSha,
+    tier,
   });
-  await recordPullRequest(store, candidate.candidate_key, prNumber);
   console.log(`DSH candidate PR #${prNumber} recorded and L1 validation dispatched for ${candidate.tag}@${candidate.commit_sha}; merge remains gated.`);
 }
 
