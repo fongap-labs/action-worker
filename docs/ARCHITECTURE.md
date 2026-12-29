@@ -147,13 +147,14 @@ main 与 next 的 PR 控制引用均固定为本次合并快照的 base SHA，�
 每个 PR 首先生成一份 Change Record：
 
 ```text
-change_type = feat / fix / docs / style / refactor / perf /
-              test / build / ci / chore / revert
+change_type = feat / fix / chore
 
 attributes  = breaking / security / migration
 ```
 
-Rust 治理引擎的 `validate-change-record` 命令根据 PR 标题与发布说明策略分类变更。`feat`、`fix` 仍需更新 CHANGELOG；`chore`、`refactor`、`ci`、`test`、`build`、`docs`、`style` 不需要发布说明。
+Rust 治理引擎的 `validate-change-record` 命令以 [发布策略](../policies/release.json) 为唯一机器规则来源，PR 标题仅接受其中的三类变更类型。文档、重构、CI、测试、构建等维护性工作使用 `chore`，无需引入其他标题类别。
+
+[贡献规范](../CONTRIBUTING.md) 要求用户可见的功能新增和缺陷修复记录 CHANGELOG，这是面向贡献者的编辑要求。机器门禁不按 `feat` 或 `fix` 类型单独强制 CHANGELOG（当前 `changelog_required_types` 为空）；带破坏性变更标记的标题仍按现有规则校验 CHANGELOG，已有例外、内容校验及发布 PR 规则均不变。
 
 `aw-engine central-ci-plan` 基于以下证据构建技术上下文：
 
