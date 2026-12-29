@@ -21,10 +21,9 @@ type Decision = {
   reason: string;
 };
 
-type BranchPruneManifest = {
-  schema_version: "1";
-  superseded_branches: string[];
-};
+type BranchPruneManifest =
+  | { schema_version: "1"; superseded_branches: string[] }
+  | { schema_version: "2"; superseded_branches: Array<{ branch: string; head_sha: string }> };
 
 const branchPattern = /^[A-Za-z0-9._/-]+$/;
 
@@ -35,36 +34,45 @@ export function parseBranchPruneManifest(raw: string, defaultBranch: string): Br
   } catch {
     throw new CliError("Branch prune manifest must be valid JSON.", 65);
   }
-  if (
-    !isJsonRecord(value) ||
-    value.schema_version !== "1" ||
-    !Array.isArray(value.superseded_branches) ||
-    Object.keys(value).sort().join(",") !== "schema_version,superseded_branches"
-  ) {
+  if (!isJsonRecord(value) ||
+      !["1","2"].includes(String(value.schema_version)) ||
+      !Array.isArray(value.superseded_branches) ||
+      Object.keys(value).sort().join(",") !== "schema_version,superseded_branches") {
     throw new CliError("Branch prune manifest is invalid.", 65);
   }
+  const validBranch = (branch: unknown): branch is string =>
+    typeof branch === "string" && branchPattern.test(branch) && !isProtectedBranch(branch, defaultBranch);
   const branches = value.superseded_branches;
-  if (
-    branches.length === 0 ||
-    !branches.every(
-      (item) =>
-        typeof item === "string" &&
-        branchPattern.test(item) &&
-        !isProtectedBranch(item, defaultBranch)
-    ) ||
-    new Set(branches).size !== branches.length
-  ) {
-    throw new CliError("Branch prune manifest contains invalid superseded branches.", 65);
+  if (branches.length === 0) throw new CliError("Branch prune manifest contains no superseded branches.",65);
+  if (value.schema_version === "1" && branches.every(validBranch) && new Set(branches).size===branches.length) {
+    return { schema_version:"1", superseded_branches:branches };
   }
-  return {
-    schema_version: "1",
-    superseded_branches: branches as string[],
-  };
+  if (value.schema_version === "2") {
+    const exact: Array<{branch:string;head_sha:string}>=[];
+    const seen=new Set<string>();
+    for (const entry of branches) {
+      if (!isJsonRecord(entry) || Object.keys(entry).sort().join(",")!=="branch,head_sha" ||
+          !validBranch(entry.branch) || typeof entry.head_sha!=="string" || !/^[0-9a-f]{40}$/.test(entry.head_sha) ||
+          seen.has(entry.branch)) throw new CliError("Branch prune manifest contains invalid exact head approvals.",65);
+      seen.add(entry.branch);
+      exact.push({branch:entry.branch,head_sha:entry.head_sha});
+    }
+    return {schema_version:"2",superseded_branches:exact};
+  }
+  throw new CliError("Branch prune manifest contains invalid superseded branches.",65);
+}
+
+/** A v2 approval covers the reviewed branch head only, never later work. */
+export function explicitlySupersededHead(manifest: BranchPruneManifest | null, branch: string, head: string): "approved" | "changed" | "absent" {
+  if (!manifest) return "absent";
+  if (manifest.schema_version==="1") return manifest.superseded_branches.includes(branch)?"approved":"absent";
+  const entry=manifest.superseded_branches.find(item=>item.branch===branch);
+  return !entry?"absent":entry.head_sha===head?"approved":"changed";
 }
 
 export function isProtectedBranch(branch: string, defaultBranch: string): boolean {
   return (
-    isReservedMergeSourceRef(branch) || branch === defaultBranch || branch.startsWith("legacy/")
+    isReservedMergeSourceRef(branch) || branch === defaultBranch || branch === "aw-state" || branch.startsWith("engine/") || branch.startsWith("legacy/")
   );
 }
 
@@ -200,20 +208,20 @@ async function mergedTreeIsDefault(
 async function sourceOwnedSupersededBranches(
   mirrorPath: string,
   defaultBranch: string
-): Promise<Set<string>> {
+): Promise<BranchPruneManifest | null> {
   try {
     const raw = await runText(
       "git",
       ["-C", mirrorPath, "show", `refs/heads/${defaultBranch}:.github/branch-prune.json`],
       { timeoutMs: 10_000, maxBuffer: 1024 * 1024 }
     );
-    return new Set(parseBranchPruneManifest(raw, defaultBranch).superseded_branches);
+    return parseBranchPruneManifest(raw, defaultBranch);
   } catch (error) {
     if (
       error instanceof CliError &&
       /does not exist|exists on disk|Path .* does not exist/i.test(error.message)
     ) {
-      return new Set();
+      return null;
     }
     throw error;
   }
@@ -270,13 +278,18 @@ async function main(): Promise<void> {
       const explicitlySuperseded = await sourceOwnedSupersededBranches(mirrorPath, defaultBranch);
 
       for (const branch of candidates) {
-        const isExplicitlySuperseded = explicitlySuperseded.has(branch);
-        const isSubsumed = isExplicitlySuperseded
-          ? false
-          : await mergedTreeIsDefault(mirrorPath, defaultBranch, branch);
         const headSha = (
           await runText("git", ["-C", mirrorPath, "rev-parse", `refs/heads/${branch}`])
         ).trim();
+        const explicit=explicitlySupersededHead(explicitlySuperseded,branch,headSha);
+        if (explicit==="changed") {
+          decisions.push({repository,branch,result:"kept",reason:"approved head changed; requires review"});
+          continue;
+        }
+        const isExplicitlySuperseded=explicit==="approved";
+        const isSubsumed = isExplicitlySuperseded
+          ? false
+          : await mergedTreeIsDefault(mirrorPath, defaultBranch, branch);
         const hasManagedReceipt =
           !isExplicitlySuperseded &&
           !isSubsumed &&

@@ -1,0 +1,13 @@
+{
+  "schema_version": "2",
+  "superseded_branches": [
+    {
+      "branch": "fix/delta-dsh-privacy-allowlist-20261229",
+      "head_sha": "57f5ffaa4ab75467d9311d619de1a0d61e20b192"
+    },
+    {
+      "branch": "fix/release-archive-file-budget",
+      "head_sha": "d8db24f09b06a47faedbf86a0a98d1e57840fb8c"
+    }
+  ]
+}

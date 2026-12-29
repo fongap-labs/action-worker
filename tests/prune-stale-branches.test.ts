@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isProtectedBranch,
+  explicitlySupersededHead,
   mergedManagedReceipt,
   parseBranchPruneManifest,
 } from "../scripts/prune-stale-branches.ts";
@@ -96,4 +97,19 @@ test("source pruning requires a merged PR for the exact repository and branch he
     ),
     undefined
   );
+});
+
+
+test("exact superseded branch approvals preserve new heads and protect runtime state",()=>{
+  const branch="fix/obsolete";
+  const head="a".repeat(40);
+  const manifest=parseBranchPruneManifest(JSON.stringify({schema_version:"2",superseded_branches:[{branch,head_sha:head}]}),"main");
+  assert.equal(explicitlySupersededHead(manifest,branch,head),"approved");
+  assert.equal(explicitlySupersededHead(manifest,branch,"b".repeat(40)),"changed");
+  assert.equal(explicitlySupersededHead(manifest,"fix/other",head),"absent");
+  for(const forbidden of ["main","aw-state","engine/dsh","legacy/v0.1.0"]){
+    assert.throws(()=>parseBranchPruneManifest(JSON.stringify({schema_version:"2",superseded_branches:[{branch:forbidden,head_sha:head}]}),"main"));
+  }
+  assert.throws(()=>parseBranchPruneManifest(JSON.stringify({schema_version:"2",superseded_branches:[{branch,head_sha:"bad"}]}),"main"));
+  assert.throws(()=>parseBranchPruneManifest(JSON.stringify({schema_version:"2",superseded_branches:[{branch,head_sha:head},{branch,head_sha:head}]}),"main"));
 });
