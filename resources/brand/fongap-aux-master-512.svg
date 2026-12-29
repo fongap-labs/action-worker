@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <style>
+    .fg { fill: #2B3037; }
+    @media (prefers-color-scheme: dark) {
+      .fg { fill: #E6EAF0; }
+    }
+  </style>
+  <polygon class="fg" points="108.0,108.0 194.0,108.0 194.0,146.0 146.0,146.0 146.0,194.0 108.0,194.0"/>
+  <polygon class="fg" points="404.0,404.0 318.0,404.0 318.0,366.0 366.0,366.0 366.0,318.0 404.0,318.0"/>
+  <polygon class="fg" points="256.0,192.0 320.0,256.0 256.0,320.0 192.0,256.0"/>
+</svg>
