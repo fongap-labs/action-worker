@@ -4333,6 +4333,12 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
         &repository_policy,
         "release-target",
     )?;
+    // A public maintenance-only tree may have a valid manifest and trusted
+    // static CI evidence but no product scripts. Reject this before the build
+    // matrix is allocated. Private release paths are unchanged.
+    if private == Some(false) {
+        aw_engine::release::verify_release_script_entries(&client, &request, &product)?;
+    }
     let runner_path = args
         .first()
         .map(String::as_str)
