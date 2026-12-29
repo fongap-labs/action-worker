@@ -6,6 +6,7 @@ import {
   candidatePullIsConsumable,
   expectedDigests,
   expectedRunName,
+  preparedCandidateFiles,
   trustedRunMatches,
   validationStages,
 } from "../scripts/dsh-upstream-report-consumer.ts";
@@ -145,4 +146,43 @@ test("policy, verifier, and environment digests match the trusted report formula
     digest(JSON.stringify({ platform: "linux", arch: "x64", node: "v26.13.1" })),
   );
   assert.throws(() => expectedDigests({ ...inputs, nodeVersion: "unknown" }), /Node version/u);
+});
+
+test("trusted preparation appends only version-bound inputs and never changes policy", () => {
+  const oldVersion = "0.3.0-rc.3";
+  const oldCommit = "a".repeat(40);
+  const oldDigest = "sha256:" + "a".repeat(64);
+  const newDigest = "sha256:" + "b".repeat(64);
+  const baseLock = JSON.stringify({engine:{version:oldVersion,ref:`dsh-v${oldVersion}`,commit:oldCommit,repository:"upstream"},source:{mode:"fixed-commit",tarball_integrity:oldDigest},excluded:["privacy"]});
+  const next = JSON.parse(baseLock);
+  next.engine.version = candidate.version; next.engine.ref = candidate.tag;
+  next.engine.commit = candidate.commit_sha; next.source.tarball_integrity = newDigest;
+  const candidateLock = JSON.stringify(next);
+  const input = {package_manifest_sha256:oldDigest,install_tree_sha256:newDigest};
+  const baseInputs = JSON.stringify({[oldDigest]:input});
+  const baseDecisions = JSON.stringify({upstreamTag:`dsh-v${oldVersion}`,decisions:{private:{decision:"REJECT",reason:"privacy"}}});
+  const prefix = `engine/dsh-patches/${candidate.version}/`;
+  const patch = JSON.stringify({version:candidate.version,patch_id:"one",target:"@deepseek-ai/dsh-base",order:1});
+  const files = {
+    "engine/runtime-inputs.json": JSON.stringify({[oldDigest]:input,[newDigest]:input}),
+    "engine/upstream-decisions.json": JSON.stringify({...JSON.parse(baseDecisions),upstreamTag:candidate.tag}),
+    [`engine/dsh-dependencies/${candidate.version}/package-lock.json`]:JSON.stringify({name:"@deepseek-ai/dsh",version:candidate.version,lockfileVersion:3,packages:{"":{version:candidate.version}}}),
+    [prefix+"manifest.json"]:JSON.stringify({schema_version:1,version:candidate.version,engine:candidate.tag,rebased_from:oldVersion,patches:[{file:"one.json",sha256:createHash("sha256").update(patch).digest("hex"),target_version:candidate.version,patch_id:"one",target:"@deepseek-ai/dsh-base",order:1}]}),
+    [prefix+"one.json"]:patch,
+  };
+  const identity = {base:baseSha,head:headSha,version:candidate.version,commit:candidate.commit_sha,runId:11,attempt:1};
+  const report = {schema_version:1,status:"PASS",base_sha:baseSha,head_sha:headSha,version:candidate.version,commit_sha:candidate.commit_sha,run_id:"11",run_attempt:1,files};
+  const validate = (overrides: Record<string,unknown> = {}, lock = candidateLock) =>
+    preparedCandidateFiles({...report,...overrides},identity,baseLock,lock,baseInputs,baseDecisions);
+  assert.deepEqual(validate(), files);
+  assert.throws(()=>validate({head_sha:"e".repeat(40)}),/identity/);
+  assert.throws(()=>validate({run_attempt:2}),/identity/);
+  assert.throws(()=>validate({status:"FAIL"}),/identity/);
+  assert.throws(()=>validate({files:{...files,"scripts/delta-verify.mjs":"forged"}}),/scope/);
+  assert.throws(()=>validate({files:{...files,"engine/lock.json":candidateLock}}),/prepared data/);
+  assert.throws(()=>validate({files:{...files,[prefix+"one.json"]:patch+" "}}),/digest/);
+  assert.throws(()=>validate({files:{...files,[prefix+"unlisted.json"]:patch}}),/unlisted/);
+  assert.throws(()=>validate({files:{...files,"engine/runtime-inputs.json":JSON.stringify({[newDigest]:input})}}),/historical/);
+  assert.throws(()=>validate({files:{...files,"engine/upstream-decisions.json":JSON.stringify({upstreamTag:candidate.tag,decisions:{private:{decision:"KEEP"}}})}}),/capability/);
+  assert.throws(()=>validate({},JSON.stringify({...next,excluded:[]})),/policy/);
 });

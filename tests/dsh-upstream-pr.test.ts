@@ -5,6 +5,7 @@ import {
   buildDshCandidatePullRequest,
   dshCandidateBranchName,
   mergedCandidateRequiresValidation,
+  newerCandidateAfterReview,
   prepareDshCandidateEngineLock,
   resolveDshNpmArtifact,
   selectDshCandidateForPr,
@@ -159,4 +160,25 @@ test("candidate artifact is freshly verified and baseline hash cannot be reused"
   await assert.rejects(resolveDshNpmArtifact(candidate.version,wrong),/integrity mismatch/);
   assert.throws(() => prepareDshCandidateEngineLock(JSON.stringify({...baseline,source:{...baseline.source,tarball_integrity:artifactDigest}}),
     candidate,"deepseek-ai/deepseek-harness","dsh-v","2026-12-23",artifactDigest));
+});
+
+test("only a failed unpromoted review draft yields its automation slot to a newer release", () => {
+  const doc = createEmptyLedger("dsh-upstream","2026-12-29T00:00:00Z");
+  const review: DshCandidateRecord = {
+    candidate_key: "dsh-"+"a".repeat(64),
+    target_repository:"fongap-labs/delta",target_branch:"product",upstream_repository:"deepseek-ai/deepseek-harness",
+    version:"0.4.0-rc.1",tag:"dsh-v0.4.0-rc.1",commit_sha:"a".repeat(40),status:"REVIEW_REQUIRED",pr_number:12,
+    reason:"FAIL: PATCH_REBASE_REQUIRED",first_seen_at:doc.updated_at,updated_at:doc.updated_at,rejected_at:null,
+  };
+  const newer: DshCandidateRecord = {...review,candidate_key:"dsh-"+"b".repeat(64),version:"0.4.0-rc.2",tag:"dsh-v0.4.0-rc.2",commit_sha:"b".repeat(40),status:"DISCOVERED",pr_number:null,reason:null};
+  doc.dsh_upstream.candidates[review.candidate_key] = review;
+  doc.dsh_upstream.candidates[newer.candidate_key] = newer;
+  assert.deepEqual(newerCandidateAfterReview(doc),{review,newer});
+  for (const override of [{status:"VALIDATING"},{status:"VALIDATED"},{reason:"UPSTREAM_TAG_MOVED"},{pr_number:null}] as const) {
+    doc.dsh_upstream.candidates[review.candidate_key] = {...review,...override};
+    assert.equal(newerCandidateAfterReview(doc),null);
+  }
+  doc.dsh_upstream.candidates[review.candidate_key] = review;
+  doc.dsh_upstream.candidates[newer.candidate_key] = {...newer,version:"0.3.9"};
+  assert.equal(newerCandidateAfterReview(doc),null);
 });

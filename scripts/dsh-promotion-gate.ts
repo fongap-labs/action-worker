@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { isJsonRecord } from "./github-api.ts";
+import { assertDshCandidateScope, assertDshRuntimeInputData } from "./dsh-candidate-scope.ts";
 import { resolveDshNpmArtifact } from "./dsh-npm-artifact.ts";
 import { createGithubContentsTransport, deriveStateLedgerKeyFromStatusKeyring,
   StateLedgerStore, STATE_LEDGER_BRANCH, type StateLedgerDocument, type DshPromotionReceipt } from "./state-ledger.ts";
@@ -130,11 +131,30 @@ async function main(): Promise<void> {
   if (!targetRoot || !sha.test(base) || !sha.test(head) || !/^(0|[1-9][0-9]*)$/.test(prRaw)) throw new CliError("DSH gate input invalid.", 65);
   const git = (args: string[]) => runText("git", args, { cwd: targetRoot, timeoutMs: 30_000, maxBuffer: 1024 * 1024 });
   if (!(await git(["diff", "--no-renames", "--name-only", base, head, "--", "engine/lock.json"]))) return;
-  const changed = await git(["diff", "--no-renames", "--name-only", base, head, "--"]);
-  if (changed.trim() !== "engine/lock.json") throw new CliError("DSH upgrade PR must change only the authoritative lock.", 65);
+  const changed = await git(["diff", "--no-renames", "--name-status", base, head, "--"]);
+  const changes = changed.trim().split("\n").map(line => { const [status = "", path = ""] = line.split("\t"); return { status, path }; });
   const rawAt = async (ref: string) => (await runCommand("git", ["show", `${ref}:engine/lock.json`], { cwd: targetRoot, timeoutMs: 30_000, maxBuffer: 1024 * 1024 })).toString("utf8");
   const baseLock = await rawAt(base);
   const candidateLock = await rawAt(head);
+  const correction = parseDshArtifactCorrection(baseLock, candidateLock);
+  if (correction !== null) {
+    if (changes.length !== 1 || changes[0]?.status !== "M" || changes[0]?.path !== "engine/lock.json") throw new CliError("DSH artifact correction must change only the lock.", 65);
+  } else {
+    const baseHasRuntimeInputs = (await git(["ls-tree", base, "--", "engine/runtime-inputs.json"])).trim().length > 0;
+    assertDshCandidateScope(baseLock, candidateLock, changes, baseHasRuntimeInputs);
+    if (changes.length > 1) {
+      const fileAt = async (ref: string, path: string) => {
+        const entry = await git(["ls-tree", ref, "--", path]);
+        if (!/^100644 blob [0-9a-f]{40}\t/u.test(entry)) throw new CliError("DSH candidate inputs must be regular data blobs.", 65);
+        return (await runCommand("git", ["show", `${ref}:${path}`], { cwd: targetRoot, timeoutMs: 30_000, maxBuffer: 4 * 1024 * 1024 })).toString("utf8");
+      };
+      const files = Object.fromEntries(await Promise.all(changes.map(async change => [change.path, await fileAt(head, change.path)] as const)));
+      await fileAt(base, "engine/lock.json");
+      assertDshRuntimeInputData(baseLock, candidateLock,
+        await fileAt(base, "engine/runtime-inputs.json"), files["engine/runtime-inputs.json"]!,
+        await fileAt(base, "engine/upstream-decisions.json"), files["engine/upstream-decisions.json"]!, files);
+    }
+  }
   const token = process.env.AW_STATE_READ_TOKEN ?? "";
   const keyring = process.env.AW_STATUS_KEYRING ?? "";
   const namespace = process.env.AW_STATE_NAMESPACE ?? "";
@@ -143,7 +163,6 @@ async function main(): Promise<void> {
     transport: createGithubContentsTransport({ repository: namespace, branch: STATE_LEDGER_BRANCH, readToken: token, writeToken: token, apiUrl: process.env.GITHUB_API_URL }) });
   const state = await store.read("dsh-upstream");
   if (!state) throw new CliError("DSH promotion receipt ledger does not exist.", 65);
-  const correction = parseDshArtifactCorrection(baseLock, candidateLock);
   let receipt: DshPromotionReceipt | null = null;
   if (correction !== null) {
     await verifyDshArtifactCorrection(correction);
@@ -153,7 +172,7 @@ async function main(): Promise<void> {
   const liveTree = await git(["rev-parse", `${head}^{tree}`]);
   if (!["pr", "queue", "branch"].includes(mode)) throw new CliError("DSH gate mode is invalid.", 65);
   if (receipt !== null &&
-      ((mode === "pr" && head !== receipt.head_sha) || (head !== receipt.head_sha && receipt.head_tree !== liveTree))) {
+      ((mode === "pr" && head !== receipt.head_sha) || receipt.head_tree !== liveTree)) {
     throw new CliError("DSH queue tree differs from the validated candidate.", 65);
   }
   const lock = JSON.parse(candidateLock);

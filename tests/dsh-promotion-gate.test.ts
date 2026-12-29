@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { assertDshCandidateScope } from "../scripts/dsh-candidate-scope.ts";
 import { test } from "node:test";
 import { createEmptyLedger, validateDshPromotionReceipt, type DshCandidateRecord } from "../scripts/state-ledger.ts";
 import {
@@ -180,4 +181,24 @@ test("promotion receipt requires three distinct successful run identities", () =
 
 test("invalid upstream tag does not perform a network read", async () => {
   await assert.rejects(assertCurrentDshTag("../invalid", commit), /Invalid DSH/);
+});
+
+test("version-specific cohort cannot edit historical patches, product code or security policy", () => {
+  const changes = [
+    { path:"engine/lock.json",status:"M" },
+    { path:"engine/runtime-inputs.json",status:"M" },
+    { path:"engine/upstream-decisions.json",status:"M" },
+    { path:"engine/dsh-dependencies/0.4.0-rc.1/package-lock.json",status:"A" },
+    { path:"engine/dsh-patches/0.4.0-rc.1/manifest.json",status:"A" },
+    { path:"engine/dsh-patches/0.4.0-rc.1/01-privacy.json",status:"A" },
+  ];
+  assert.doesNotThrow(()=>assertDshCandidateScope(baseLock,candidateLock,changes,true));
+  assert.doesNotThrow(()=>assertDshCandidateScope(baseLock,candidateLock,changes.slice(0,1),false));
+  assert.throws(()=>assertDshCandidateScope(baseLock,candidateLock,changes.slice(0,1),true),/incomplete/);
+  for (const extra of [
+    { path:".github/workflows/dsh-upstream-validation.yml",status:"M" },
+    { path:"engine/dsh-patches/0.3.0-rc.5/01-privacy.json",status:"M" },
+    { path:"engine/dsh-patches/0.4.0-rc.1/evil.mjs",status:"A" },
+  ]) assert.throws(()=>assertDshCandidateScope(baseLock,candidateLock,[...changes,extra],true),/unexpected/);
+  assert.throws(()=>assertDshCandidateScope(baseLock,candidateLock,changes.map(x=>x.path.endsWith("01-privacy.json")?{...x,status:"M"}:x),true),/unexpected/);
 });

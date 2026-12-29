@@ -14,6 +14,7 @@ import {
   getJsonString,
   GithubReader,
   isJsonRecord,
+  isGithubMissing,
 } from "./github-api.ts";
 import { createDshStateStore } from "./dsh-upstream-discovery.ts";
 import {
@@ -28,6 +29,8 @@ import {
   recordDshValidationDecision,
 } from "./dsh-upstream-state.ts";
 import { assertCurrentDshTag, promotionPolicyDigest } from "./dsh-promotion-gate.ts";
+import { assertDshCandidateScope, assertDshRuntimeInputData } from "./dsh-candidate-scope.ts";
+import { dshCandidateBranchName, writeGithubApi } from "./dsh-upstream-pr.ts";
 import type { DshCandidateRecord, DshPromotionReceipt } from "./state-ledger.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
@@ -138,7 +141,7 @@ export type DshValidationStage = {
 
 export function expectedRunName(
   candidate: DshCandidateRecord,
-  tier: DshValidationTier,
+  tier: DshValidationTier | "PREPARE",
   prNumber: number,
   baseSha: string,
   headSha: string,
@@ -146,7 +149,7 @@ export function expectedRunName(
   return `DSH ${candidate.version} ${tier} PR #${prNumber} base-${baseSha} head-${headSha}`;
 }
 
-export function artifactName(prNumber: number, headSha: string, tier: DshValidationTier): string {
+export function artifactName(prNumber: number, headSha: string, tier: DshValidationTier | "PREPARE"): string {
   return `dsh-validation-${prNumber}-${headSha}-${tier}`;
 }
 
@@ -200,7 +203,7 @@ async function dispatchStage(
   repository: string,
   branch: string,
   candidate: DshCandidateRecord,
-  tier: DshValidationTier,
+  tier: DshValidationTier | "PREPARE",
   prNumber: number,
   baseSha: string,
   headSha: string,
@@ -356,6 +359,127 @@ async function recordDecision(
   );
 }
 
+/** The candidate preparation workflow is read-only. Only the central writer can append the
+ * version-specific data, and its write is a fast-forward from the exact draft head. */
+export function preparedCandidateFiles(
+  report: unknown,
+  identity: { base: string; head: string; version: string; commit: string; runId: number; attempt: number },
+  baseLock: string, candidateLock: string, baseInputs: string, baseDecisions: string,
+): Record<string, string> {
+  if (!isJsonRecord(report) || report.schema_version !== 1 || report.status !== "PASS" ||
+      report.base_sha !== identity.base || report.head_sha !== identity.head ||
+      report.version !== identity.version || report.commit_sha !== identity.commit ||
+      report.run_id !== String(identity.runId) || report.run_attempt !== identity.attempt ||
+      !isJsonRecord(report.files)) throw new CliError("Untrusted DSH preparation artifact identity.", 65);
+  const files: Record<string, string> = {};
+  let bytes = 0;
+  for (const [path, value] of Object.entries(report.files)) {
+    if (typeof value !== "string" || path === "engine/lock.json") throw new CliError("Invalid DSH prepared data.", 65);
+    bytes += Buffer.byteLength(value);
+    if (bytes > 8 * 1024 * 1024 || Buffer.byteLength(value) > 4 * 1024 * 1024 || Object.keys(files).length >= 64) {
+      throw new CliError("DSH prepared data exceeds bound.", 65);
+    }
+    Object.defineProperty(files, path, {value, enumerable: true});
+  }
+  const changes = [{path:"engine/lock.json",status:"M"}, ...Object.keys(files).map(path => ({
+    path, status: ["engine/runtime-inputs.json", "engine/upstream-decisions.json"].includes(path) ? "M" : "A",
+  }))];
+  assertDshCandidateScope(baseLock, candidateLock, changes, true);
+  assertDshRuntimeInputData(baseLock, candidateLock, baseInputs, files["engine/runtime-inputs.json"]!,
+    baseDecisions, files["engine/upstream-decisions.json"]!, files);
+  return files;
+}
+
+async function prepareProductCandidate(input: {
+  reader: GithubReader; repository: string; branch: string; candidate: DshCandidateRecord;
+  pr: number; base: string; head: string; runs: unknown[];
+}): Promise<boolean> {
+  const {reader, repository, branch, candidate, pr, base, head, runs} = input;
+  let baseInputs: string;
+  try {
+    baseInputs = await readTargetFile(reader, repository, "engine/runtime-inputs.json", base);
+  } catch (error) { if (isGithubMissing(error)) return true; throw error; }
+  const comparison = await reader.get(`repos/${repository}/compare/${base}...${head}`);
+  const changed = getJsonArray(comparison, "files").map(file => ({
+    path: getJsonString(file, "filename"),
+    status: ({modified:"M",added:"A"} as Record<string,string>)[getJsonString(file,"status")] ?? "INVALID",
+  }));
+  const [baseLock,candidateLock] = await Promise.all([
+    readTargetFile(reader, repository, "engine/lock.json", base),
+    readTargetFile(reader, repository, "engine/lock.json", head),
+  ]);
+  if (changed.length !== 1 || changed[0]?.path !== "engine/lock.json" || changed[0]?.status !== "M") {
+    try {
+      assertDshCandidateScope(baseLock,candidateLock,changed,true);
+      const files = Object.fromEntries(await Promise.all(changed.map(async change => [
+        change.path, await readTargetFile(reader,repository,change.path,head),
+      ] as const)));
+      assertDshRuntimeInputData(baseLock,candidateLock,baseInputs,files["engine/runtime-inputs.json"]!,
+        await readTargetFile(reader,repository,"engine/upstream-decisions.json",base),files["engine/upstream-decisions.json"]!,files);
+      return true;
+    } catch {
+      await recordDecision(candidate,pr,"L1","REVIEW_REQUIRED",["CANDIDATE_INPUT_SCOPE_INVALID"]);
+      return false;
+    }
+  }
+  try {
+    await readTargetFile(reader, repository, "engine/validation/dsh-candidate-prepare.mjs", base);
+    const workflow = await readTargetFile(reader,repository,workflowPath,base);
+    if (!workflow.includes("PREPARE")) throw new CliError("Trusted base preparation workflow lacks PREPARE.",65);
+  } catch (error) {
+    if (!isGithubMissing(error) && !(error instanceof CliError && error.message.includes("lacks PREPARE"))) throw error;
+    await recordDecision(candidate,pr,"L1","BLOCKED",["TRUSTED_PRODUCT_PREPARER_UNAVAILABLE"]);
+    return false;
+  }
+  const expected = expectedRunName(candidate,"PREPARE",pr,base,head);
+  const run = runs.filter(item => trustedRunMatches(item,expected,repository,branch))
+    .sort((a,b)=>getJsonNumber(b,"run_number")-getJsonNumber(a,"run_number"))[0];
+  if (!run) {
+    await dispatchStage(repository,branch,candidate,"PREPARE",pr,base,head);
+    console.log(`DSH preparation dispatched for PR #${pr} at ${head}.`);
+    return false;
+  }
+  if (getJsonString(run,"status") !== "completed") return false;
+  const id = getJsonNumber(run,"id");
+  const attempt = getJsonNumber(run,"run_attempt");
+  if (getJsonString(run,"head_sha") !== base || getJsonString(run,"conclusion") !== "success") {
+    await recordDecision(candidate,pr,"L1","REVIEW_REQUIRED",["PREPARATION_FAILED_OR_BASE_CHANGED"]);
+    return false;
+  }
+  const report = await readRunReport(reader,repository,id,artifactName(pr,head,"PREPARE"));
+  let files: Record<string,string>;
+  try {
+    files = preparedCandidateFiles(report,{base,head,version:candidate.version,commit:candidate.commit_sha,runId:id,attempt},
+      baseLock,candidateLock,baseInputs,await readTargetFile(reader,repository,"engine/upstream-decisions.json",base));
+  } catch {
+    await recordDecision(candidate,pr,"L1","REVIEW_REQUIRED",["PREPARATION_ARTIFACT_INVALID"]);
+    return false;
+  }
+  const live = await reader.get(`repos/${repository}/pulls/${pr}`);
+  const candidateBranch = dshCandidateBranchName(candidate.version,candidate.commit_sha);
+  if (!candidatePullIsConsumable(live,pr,repository,branch) || live.state !== "open" || live.draft !== true ||
+      getJsonString(live.base,"sha") !== base || getJsonString(live.head,"sha") !== head ||
+      getJsonString(live.head,"ref") !== candidateBranch) return false;
+  const liveBase = await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`);
+  if (getJsonString(liveBase,"sha") !== base) return false;
+  await assertCurrentDshTag(candidate.tag,candidate.commit_sha);
+  const headCommit = await reader.get(`repos/${repository}/git/commits/${head}`);
+  const headTree = getJsonString(isJsonRecord(headCommit) ? headCommit.tree : null,"sha");
+  if (!shaPattern.test(headTree)) throw new CliError("Preparation head tree unavailable.",65);
+  const tree = await writeGithubApi(`repos/${repository}/git/trees`,{base_tree:headTree,
+    tree:Object.entries(files).map(([path,content])=>({path,content,mode:"100644",type:"blob"}))});
+  const treeSha = getJsonString(tree,"sha");
+  if (!shaPattern.test(treeSha)) throw new CliError("Prepared tree unavailable.",65);
+  const commit = await writeGithubApi(`repos/${repository}/git/commits`,{tree:treeSha,parents:[head],
+    message:`chore(deps): prepare DSH ${candidate.version} runtime inputs\n\n由可信基线生成版本专属依赖锁、运行时摘要和补丁；完整 L1-L3 验收前保持草稿。`});
+  const commitSha = getJsonString(commit,"sha");
+  if (!shaPattern.test(commitSha)) throw new CliError("Prepared commit unavailable.",65);
+  const updated = await writeGithubApi(`repos/${repository}/git/refs/heads/${candidateBranch}`,{sha:commitSha,force:false},"PATCH");
+  if (getJsonString(isJsonRecord(updated)?updated.object:null,"sha") !== commitSha) throw new CliError("Prepared candidate update not verified.",65);
+  console.log(`DSH candidate PR #${pr} prepared; validation will use the exact new head.`);
+  return false;
+}
+
 async function main(): Promise<void> {
   const policy = readDshValidationPolicy();
   const store = createDshStateStore();
@@ -391,6 +515,7 @@ async function main(): Promise<void> {
     `repos/${repository}/actions/workflows/dsh-upstream-validation.yml/runs?event=workflow_dispatch&branch=${encodeURIComponent(branch)}&per_page=100`,
   );
   const workflowRuns = getJsonArray(runs, "workflow_runs");
+  if (pull.state === "open" && !await prepareProductCandidate({reader,repository,branch,candidate,pr:candidate.pr_number,base:baseSha,head:headSha,runs:workflowRuns})) return;
   const workflowRef = `${repository}/${workflowPath}@refs/heads/${branch}`;
   const passedRuns: number[] = [];
   for (const stage of stages) {
