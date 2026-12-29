@@ -25,6 +25,7 @@ import {
 } from "./github-api.ts";
 import { prefetchRepositorySnapshots } from "./graphql-prefetch.ts";
 import { hasRelevantControlChange, trustedIntakeTarget } from "./intake-event-scope.ts";
+import { reportScheduleHistory } from "./intake-observability.ts";
 import { requireIntakeStatusToken, reserveIntakeCommitStatus } from "./intake-status-token.ts";
 import { canRevalidateMainCi } from "./main-ci-revalidation.ts";
 import { previousMainCommitSha } from "./main-status-reconcile.ts";
@@ -563,8 +564,10 @@ async function main(): Promise<void> {
   );
 
   console.log(JSON.stringify(result));
+  await reportScheduleHistory("intake.yml", controlRepository, apiUrl, process.env.AW_NATIVE_TOKEN ?? "");
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "### Default-branch CI reconciliation (not product acceptance)",
+    `Scan execution health: ${result.failed_repositories.length ? "ERROR" : "OK"}; repository read/operation errors: ${result.failed_repositories.length}.`,
     `Dispatched: ${result.dispatched}; in flight: ${result.in_flight}; already processed: ${result.already_processed}; blocked by failed CI evidence: ${result.blocked_ci_evidence ?? 0}.`,
     "An existing verdict or a delivered request does not prove product tests ran."
   ]);
