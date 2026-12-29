@@ -1376,7 +1376,7 @@ jobs:
           if-no-files-found: error
 
       - name: Dispatch asynchronous CI follow-ups
-        if: success() && github.event.action != 'run-central-ci-merge-group' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && github.event.action != 'run-central-ci-merge-group' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || needs.prepare.outputs.branch_role == 'ci-only' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
         uses: ./.github/actions/mint-app-token
         id: followup_dispatch_app
         with:
@@ -1387,7 +1387,7 @@ jobs:
           permission-contents: write
 
       - name: Send CI follow-up event
-        if: success() && github.event.action != 'run-central-ci-merge-group' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
+        if: success() && github.event.action != 'run-central-ci-merge-group' && steps.ci_publish.outputs.published == 'true' && steps.ci_publish.outputs.state == 'success' && needs.prepare.outputs.revalidation != 'true' && (needs.prepare.outputs.branch_role == 'stable' || needs.prepare.outputs.branch_role == 'ci-only' || (needs.prepare.outputs.branch_role != 'unmanaged' && needs.prepare.outputs.pr_number != '0'))
         env:
           GH_TOKEN: ${{ steps.followup_dispatch_app.outputs.token }}
           TARGET_REPOSITORY: ${{ format('{0}/{1}', needs.prepare.outputs.owner, needs.prepare.outputs.repository_name) }}

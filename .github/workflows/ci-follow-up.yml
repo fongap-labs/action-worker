@@ -139,7 +139,7 @@ jobs:
             "$TARGET_BRANCH"
 
       - name: Mint deploy source status token
-        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && github.event.client_payload.pr_number == 0 }}
+        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && steps.verified.outputs.target_ci_only == 'false' && github.event.client_payload.pr_number == 0 }}
         id: attest_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -150,7 +150,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint deploy source issue token
-        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && github.event.client_payload.pr_number == 0 }}
+        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && steps.verified.outputs.target_ci_only == 'false' && github.event.client_payload.pr_number == 0 }}
         id: attest_issue_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -162,7 +162,7 @@ jobs:
 
       - name: Attest deploy source main write
         id: attest
-        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && github.event.client_payload.pr_number == 0 }}
+        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && steps.verified.outputs.target_ci_only == 'false' && github.event.client_payload.pr_number == 0 }}
         env:
           AW_CONTROL_TOKEN: ${{ steps.control_read_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.attest_status_app.outputs.token }}
@@ -174,7 +174,7 @@ jobs:
         run: node scripts/audit-main-writes.ts
 
       - name: Dispatch automatic deploy
-        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && steps.verified.outputs.target_is_default == 'true' && steps.attest.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.verified.outputs.current == 'true' && steps.verified.outputs.target_ci_only == 'false' && steps.verified.outputs.target_is_default == 'true' && steps.attest.outcome == 'success' }}
         env:
           AW_DISPATCH_API_TOKEN: ${{ steps.dispatch_app.outputs.token }}
           AW_CONTROL_TOKEN: ${{ steps.control_read_app.outputs.token }}

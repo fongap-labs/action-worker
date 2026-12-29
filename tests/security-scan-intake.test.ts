@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { repositoryBranches } from "../scripts/branch-publication-policy.ts";
 import { GithubHttpError } from "../scripts/github-api.ts";
 import { scanDefaultBranchSecurity } from "../scripts/intake-security-scans.ts";
 
@@ -79,4 +80,31 @@ test("security scan intake dispatches only repositories with enabled trusted man
     paths.some((path) => path.includes("fongap-labs/control")),
     false
   );
+});
+
+test("weekly intake scans CI-only public governed branches, not beta or mirrors", async () => {
+  const repository = "fongap-labs/delta";
+  const branches = repositoryBranches(repository);
+  const defaultBranch = branches.find((entry) => entry.isDefault)!.branch;
+  const ciOnly = branches.find((entry) => entry.ciOnly)!.branch;
+  const branchSha = "b".repeat(40);
+  const dispatched: Array<[string, string, string | undefined]> = [];
+  const calls: string[] = [];
+  const manifest = encoded({
+    schema_version: "1", engine: "codeql", runner_profile: "linux-standard",
+    build_mode: "none", languages: ["rust"], pull_requests: true, default_branch: true,
+  });
+  const result = await scanDefaultBranchSecurity({ [repository]: ["pr"] }, {
+    async get(path) {
+      calls.push(path);
+      if (path === `repos/${repository}`) return { default_branch: defaultBranch, private: false };
+      if (path.endsWith(`/commits/${encodeURIComponent(defaultBranch)}`)) return { sha };
+      if (path.endsWith(`/commits/${encodeURIComponent(ciOnly)}`)) return { sha: branchSha };
+      if (path.includes("/contents/.github/security-scan.json?ref=")) return manifest;
+      throw new Error(`unexpected path: ${path}`);
+    },
+  }, async (repo, commit, branch) => { dispatched.push([repo, commit, branch]); }, "fongap-labs/control");
+  assert.deepEqual(dispatched, [[repository, sha, undefined], [repository, branchSha, ciOnly]]);
+  assert.deepEqual(result, { repositories: 1, manifests: 2, dispatched: 2, skipped: 0 });
+  assert.equal(calls.filter((path) => path.includes("/commits/")).length, 2);
 });
