@@ -8,6 +8,7 @@ import {
   isJsonRecord,
 } from "./github-api.ts";
 import { CliError, runCommand } from "./runtime-command.ts";
+import { maintenanceLockEndpoint, stateMaintenanceIsFree } from "./state-maintenance-contract.ts";
 import { parseStatusSigningKeys } from "./status-signing-keys.ts";
 import { openBytes, sealBytes, type SealKind } from "./task-state.ts";
 
@@ -1990,6 +1991,12 @@ export function createGithubContentsTransport(
         branch,
         ...(expectedVersion === null ? {} : { sha: expectedVersion }),
       });
+      // Do not start a mutation while the shared maintenance ref is held.
+      // A missing/malformed inventory is not a proof that the lock is free.
+      const locks = await reader.get(maintenanceLockEndpoint(options.repository));
+      if (!stateMaintenanceIsFree(locks)) {
+        throw new CliError("State ledger maintenance lock is held or unreadable; retry later.", 75);
+      }
       let raw: string;
       try {
         raw = (

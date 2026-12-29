@@ -117,7 +117,7 @@ node scripts/governance-ledger-cli.ts capacity --history # 另加 aw-state 相�
 node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与整理预演
 ```
 
-`.github/workflows/prune-stale-state.yml` 每周一 04:23 UTC 运行一次只读容量与历史审计
+`.github/workflows/prune-stale-state.yml` 每日 04:23 UTC 默认运行只读容量与历史审计
 （复用现有维护工作流，不产生新的状态历史）。达到预警线时优先在常规维护中安全清理；
 无法安全清理时输出明确告警，不截断有效状态，也不会因此停止所有治理任务。
 单分片达到上限时，`sealStateLedger` 按现有安全失败策略拒绝写入。
@@ -125,41 +125,34 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 
 ## 6. Git 历史安全整理（P5，受控自动化）
 
-`aw-state` 是运行状态分支。`scripts/state-history-audit.ts` 只读地测量提交、无变化提交、
-每路径版本、独占对象字节和当前快照，并生成整理预演：
+`aw-state` 是运行状态分支，不是永久审计记录。历史审计仅测量，不写入任何 ref；
+历史占用独立于整库 300/500 MiB 容量警戒线，近 7 天增量按可达对象集合差估算，
+服务器实际垃圾回收不保证立即发生。状态快照、加密机制和产品分支历史均保持原样。
 
-- 新历史的树必须与审计时的树对象完全一致（内容寻址，可直接比较）。
-- 需要先保存恢复引用与 bundle。
-- 切换必须使用“旧 HEAD 校验”的条件更新；HEAD 变化就放弃。
-- 不得强推、不得覆盖并发写入、不得保留大量备份分支、不得把明文写入日志或公开分支。
+唯一维护入口仍是 `scripts/state-history-compact.ts` 与现有 `prune-stale-state.yml`：
 
-`scripts/state-history-compact.ts` 把整理做成受控自动化，默认**只预演**：
+- 状态历史 ≥ 32 MiB 且距上次成功整理 ≥ 7 天；整库大小仅用于观测，不是整理条件。
+- 每日执行，未达到条件不重写。默认只预演，`off` 禁用写入但保留容量审计；
+  完成隔离验收并取得组织对生产历史整理的明确授权后，才设置现有
+  `AW_STATE_HISTORY_COMPACTION=apply-v2`。旧值 `apply` 不自动继承新规则的授权。
+- 固定维护 ref `refs/tags/aw-state-maintenance-lock` 使用原子创建；已有维护 ref
+  （含旧格式）不抢占、不自动删除。账本 Contents API 写入和 Badge ref 更新都通过同一维护
+  ref 检查，失败拒绝写入。整理前后检查所有非终态中央工作流（仅排除本次维护运行），
+  无法确认、列表截断或存在其他任务就退出。条件切换仍是最后一道独立保护。
+- 仅操作状态分支，先核对审计 HEAD、解密校验每个状态分片和 Badge 文档、建立
+  `aw-state-recovery-pending-<epoch>` 恢复点，再构造完全相同的树的无父提交。
+  更新采用精确旧 HEAD 的 `--force-with-lease`；租约拒绝且确认旧历史仍可达时延期，
+  网络结果不确定时保留恢复点和锁，绝不自动回退覆盖新写入。禁止无条件强推。
+- 重新获取远端分支，验证 HEAD、树、加密分片与 Badge 均一致后，将恢复点转为
+  `aw-state-recovery-verified-<epoch>`；此后释放锁。未确认的恢复点必须人工核查。
+- 已验证恢复点保留 7 天，清理与历史容量、冷却期解耦；在获授权的维护模式下独立检查。
+  旧版或 pending 恢复点不得按年龄自动删除。持锁状态未知时，先确认维护运行结束、远端
+  HEAD 与恢复点一致，并由负责人决定解除；不自动抢锁。
+- 隔离 Git 仓库测试验证替换树、并发拒绝及后续状态更新。生产执行后的业务验收须核对
+  真实账本读写、任务去重/恢复和 Badge 刷新，不以树相同冒充实际运行验证。
 
-- 触发条件：aw-state 历史 ≥ 64 MiB 且整个仓库 ≥ 300 MiB，距上次整理 ≥ 30 天。
-- 整理前要求：没有正在运行的状态写入工作流（`intake.yml`、`handle-pr-dispatch.yml`）；
-  无法确认活动运行时拒绝执行。
-- 维护锁：`refs/tags/aw-state-maintenance-<epoch>`，1 小时 TTL，陈旧锁自动清理。
-- 恢复点：`refs/tags/aw-state-recovery-<epoch>` 指向旧 HEAD，保留 7 天后自动删除。
-- 切换：`git push --force-with-lease=refs/heads/aw-state:<旧 HEAD>`，有任何并发写入即拒绝，不丢状态。
-- 切换后验证远端 HEAD 与树对象，失败保留恢复点并告警。
-- 模式：默认自动；`AW_STATE_HISTORY_COMPACTION` 可设 `rehearse`（只预演）或 `off`（关闭），留空即自动。
-  需要覆盖时优先设在 `governance-policy` 环境变量（本任务已使用该环境），环境级优先于仓库级；
-  默认无需任何手动设置。
-- 切换后验证远端 HEAD 与树对象，失败保留恢复点并告警。
-
-自动整理仍受条件切换保护：状态账本使用 Contents API CAS，Badge 刷新使用非强推 ref 更新，
-DSH 写入也走同一账本。`--force-with-lease` 保证并发写入时拒绝切换，恢复点保证可回退；
-GitHub 是否回收旧对象不作承诺。
-
-人工流程（需要组织授权与维护窗口）仍可用：
-
-1. 获取并持有维护锁，确认没有正在运行的状态写入者。
-2. 记录 `aw-state` HEAD 与 tree；在本地创建恢复引用与 bundle。
-3. 在隔离克隆中构造只含当前快照的替换提交，验证 tree 与快照清单摘要一致。
-4. 使用带旧 HEAD 校验的条件更新切换分支；HEAD 已变化则放弃。
-5. 验证账本读取/写入/去重/恢复与 Badge 刷新。
-6. 解除维护锁，在安全窗口结束后清理临时恢复引用。
-7. GitHub 不会保证立即回收旧对象；容量回收需观察后续 gc。
+实际整理与启用自动写模式必须走独立授权与安全维护窗口；本规则的文档和代码合并
+不会自动重写现有远端历史。
 
 ## 7. 测试与验收映射
 
@@ -173,7 +166,7 @@ GitHub 是否回收旧对象不作承诺。
 | T10 | `tests/kit/readme-badges.test.mjs`：Badge 语义不变时不产生写入 |
 | T11 | 容量测量与 80% 预警线测试 |
 | T12/T14 | `tests/state-history-audit.test.ts`：只读审计、版本统计、整理预演不改变 ref |
-| T13/T14 | `tests/state-history-compact.test.ts`：维护锁、恢复点过期清理、等价替换提交不移动原 ref |
+| T13/T14 | `tests/state-history-compact.test.ts`：固定维护锁、恢复点过期清理、安全条件切换、等价替换提交不移动原 ref |
 | T15 | v1/v2 加密文档向 v3 兼容迁移；跨仓库/分片/密钥拒绝测试 |
 | T16 | 私有仓库轮询补偿工作流未改动 |
 | T17 | 迁移测试保证整理后可正常打开与更新 |
@@ -186,7 +179,7 @@ GitHub 是否回收旧对象不作承诺。
 | 生产 `aw-state` 实际明文构成统计 | BLOCKED | 生产密钥只存在于仓库 Secret，本地无法解密；不输出密钥或私有数据 |
 | 无实质变化提交比例的精确历史值 | BLOCKED | 同上；改动前没有明文可比，只能给出结构性分析 |
 | API 请求与并发冲突的精确计数 | BLOCKED | 历史上没有聚合指标；本次改动只在 `reconcile` 输出中新增 `retries`/`written` |
-| 生产历史重建 | 默认自动，可降级 | 条件切换、维护锁与恢复点已实现；变量 `AW_STATE_HISTORY_COMPACTION=rehearse` 只预演、`off` 关闭 |
+| 生产历史重建 | 默认只预演 | 经单独授权及验收才启用 `AW_STATE_HISTORY_COMPACTION=apply-v2`；`off` 关闭写入 |
 | `aw-state` 分支保护 | 未修改 | 需要组织管理员权限；本次不改组织设置 |
 
 ## 9. V4 压缩与分片迁移（P1/P2/P5）
