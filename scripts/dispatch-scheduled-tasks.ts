@@ -17,10 +17,11 @@ import {
   statusAwareReader,
 } from "./github-api.ts";
 import { prefetchTaskSourceRepositories } from "./graphql-prefetch.ts";
+import { handlePublicControlError } from "./public-control-log.ts";
 import { trustedIntakeTarget } from "./intake-event-scope.ts";
 import { assertExactKeys as exactKeys } from "./lib/manifest-input-validation.ts";
 import { readRepositoryPolicyText, repositoriesForCapability } from "./repository-policy.ts";
-import { appendLines, CliError, handleError, isMain, parseJson, runCommand } from "./runtime-command.ts";
+import { appendLines, CliError, isMain, parseJson, runCommand } from "./runtime-command.ts";
 import {
   blockedSourceEvidence,
   dispatchWithReservation,
@@ -335,6 +336,18 @@ async function dispatchTask(
   console.log(`Scheduled task delivery correlation: ${correlation} (accepted; inspect matching receiver jobs for execution outcome).`);
 }
 
+export function publicScheduledTaskReport(now: Date, lookbackMinutes: number, tasks: readonly ScheduledTask[], dispatched: number, deduplicated: number, blockedSource: number) {
+  return {
+    now: minuteFloor(now).toISOString(),
+    lookback_minutes: lookbackMinutes,
+    due: tasks.length,
+    dispatched,
+    deduplicated,
+    blocked_source: blockedSource,
+    dispatch_receipt: "delivery only; execution result is independent",
+  };
+}
+
 async function main(): Promise<void> {
   const policyRaw = readRepositoryPolicyText() ?? "";
   const controlToken = process.env.AW_CONTROL_TOKEN ?? "";
@@ -421,20 +434,9 @@ async function main(): Promise<void> {
     `Due: ${tasks.length}; delivered: ${dispatched}; deduplicated: ${deduplicated}; blocked by source evidence: ${blockedSource}.`,
     "Delivered and deduplicated are dispatch receipts only. The task runner owns the final result."
   ]);
-  console.log(
-    JSON.stringify({
-      now: minuteFloor(now).toISOString(),
-      lookback_minutes: lookbackMinutes,
-      due: tasks.length,
-      dispatched,
-      deduplicated,
-      blocked_source: blockedSource,
-      dispatch_receipt: "delivery only; execution result is independent",
-      tasks,
-    })
-  );
+  console.log(JSON.stringify(publicScheduledTaskReport(now, lookbackMinutes, tasks, dispatched, deduplicated, blockedSource)));
 }
 
 if (isMain(import.meta.url)) {
-  main().catch(handleError);
+  main().catch((error: unknown) => handlePublicControlError(error, "Scheduled task delivery"));
 }

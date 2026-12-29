@@ -176,13 +176,12 @@ async function requireCentralPrEvidence(
   const status = await commitStatusHistory(reader, repository, prHeadSha);
   const controlRepository = getControlRepository();
   const runReader = completedPrRunReader(reader, controlRepository);
-  const label = `${repository}@${prHeadSha.slice(0, 12)}`;
   const gateContexts = gateContextsForBranch(
     loadGateContract(),
     repository,
     targetBranch
   );
-  const governance = verificationRecorder(`PR Governance ${label}`);
+  const governance = verificationRecorder("PR Governance");
   if (
     !(await hasVerifiedControlStatus(runReader, status, gateContexts.pr_governance, {
       controlRepository,
@@ -194,7 +193,7 @@ async function requireCentralPrEvidence(
   ) {
     throw mainWriteEvidenceError("PR Governance", governance.lastFailure());
   }
-  const evidence = verificationRecorder(`CI Evidence ${label}`);
+  const evidence = verificationRecorder("CI Evidence");
   if (
     !(await hasVerifiedCiEvidence(runReader, status, {
       controlRepository,
@@ -206,7 +205,7 @@ async function requireCentralPrEvidence(
   ) {
     throw mainWriteEvidenceError("CI Evidence", evidence.lastFailure());
   }
-  const mergeGate = verificationRecorder(`validate-merge ${label}`);
+  const mergeGate = verificationRecorder("validate-merge");
   if (
     !(await hasVerifiedControlStatus(runReader, status, gateContexts.merge_validation, {
       controlRepository,
@@ -459,7 +458,7 @@ export async function assertTrustedMainWrite(
     targetBranch
   );
   await assertNoOpenMainWriteIncidents(reader, repository, undefined, targetBranch);
-  const label = `Main Write Guard ${repository}@${mainSha.slice(0, 12)}`;
+  const label = "Main Write Guard";
   const guard = verificationRecorder(label);
   let observed: JsonRecord[] = [];
   for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -487,15 +486,7 @@ export async function assertTrustedMainWrite(
       await new Promise((resolve) => setTimeout(resolve, 5_000));
     }
   }
-  console.log(
-    `verification ${label} observed ${JSON.stringify(
-      observed.map((item) => ({
-        state: getJsonString(item, "state"),
-        target_url: getJsonString(item, "target_url"),
-        created_at: getJsonString(item, "created_at"),
-      }))
-    )}`
-  );
+  console.log(`verification ${label} observed ${observed.length} statuses`);
   throw new CliError(
     `::error::Source SHA has no successful Main Write Guard status: ${repository}@${mainSha.slice(0, 12)} has not been attested yet. Intake attests every managed main automatically within minutes; start this workflow again in a few minutes. If it repeats, the Main write audit job of the latest Intake run says why. Last check: ${guard.lastFailure()}.`,
     65

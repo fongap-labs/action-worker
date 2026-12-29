@@ -145,8 +145,9 @@ export function verificationRecorder(label: string): {
 } {
   let failure = "no verification step ran";
   return {
-    trace(step, detail) {
-      console.log(`verification ${label} ${step} ${JSON.stringify(detail)}`);
+    trace(step) {
+      // Detailed evidence may contain private repository identities, SHAs and run URLs.
+      console.log(`verification ${label} ${step}`);
       if (step !== "verified") failure = step;
     },
     lastFailure: () => failure,
