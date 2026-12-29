@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
   findDefaultBranch,
-  governedBranches,
   isDefaultWorkflowRef,
 } from "./branch-publication-policy.ts";
 import { GithubReader, isGithubMissing, isJsonRecord } from "./github-api.ts";
+import { gateContextsForBranch, loadGateContract, type GateContract } from "./governance-gate-contract.ts";
 import { readRepositoryPolicyContext } from "./repository-policy.ts";
 import { CliError, isMain } from "./runtime-command.ts";
 
@@ -115,6 +116,103 @@ export function summarizeCoverage(
   return summary;
 }
 
+// Presence is not evidence that a bridge uses the current notification contract.
+// This is a read-only consistency observation, separate from enforcement and
+// from availability of a polling fallback. A nonmatching blob is a review
+// candidate, not proof that the bridge is malicious or broken.
+export type BridgeContractObservation = "exact" | "different" | "absent" | "unknown";
+
+// Git object identifier, not a cryptographic authorization or signature.
+export function bridgeBlobSha(bytes: Uint8Array): string {
+  return createHash("sha1")
+    .update(`blob ${bytes.byteLength}\0`)
+    .update(bytes)
+    .digest("hex");
+}
+
+export function observeBridgeContract(
+  value: unknown,
+  expectedSha: string
+): BridgeContractObservation {
+  if (
+    !/^[a-f0-9]{40}$/.test(expectedSha) ||
+    !isJsonRecord(value) ||
+    value.type !== "file" ||
+    typeof value.sha !== "string" ||
+    !/^[a-f0-9]{40}$/.test(value.sha)
+  ) {
+    return "unknown";
+  }
+  return value.sha === expectedSha ? "exact" : "different";
+}
+
+export function summarizeContractConsistency(
+  inventory: readonly InventoryRepo[],
+  policy: AccessPolicy,
+  observations: ReadonlyMap<string, BridgeContractObservation>,
+  controllerRepository: string,
+  branchPolicy: unknown
+) {
+  const summary = {
+    status: "MATCHED" as "MATCHED" | "REVIEW_REQUIRED" | "UNVERIFIED",
+    managed_missing_from_inventory: Object.keys(policy.grants).filter(
+      (name) => policy.grants[name]?.includes("pr") &&
+        !policy.excluded_repositories.includes(name) &&
+        !inventory.some((item) => item.full_name === name)
+    ).length,
+    default_branch_matched: 0,
+    default_branch_drift: 0,
+    default_branch_unverified: 0,
+    bridge_exact: 0,
+    bridge_public_drift: 0,
+    bridge_private_drift: 0,
+    bridge_absent: 0,
+    bridge_unverified: 0,
+    runtime_delivery_verified: false,
+  };
+  for (const item of inventory) {
+    if (
+      item.archived ||
+      item.disabled ||
+      policy.excluded_repositories.includes(item.full_name) ||
+      !policy.grants[item.full_name]?.includes("pr")
+    ) {
+      continue;
+    }
+    const expected = findDefaultBranch(item.full_name, branchPolicy);
+    if (!expected || !item.default_branch) summary.default_branch_unverified++;
+    else if (expected === item.default_branch) summary.default_branch_matched++;
+    else summary.default_branch_drift++;
+
+    if (item.full_name === controllerRepository) continue;
+    switch (observations.get(item.full_name)) {
+      case "exact":
+        summary.bridge_exact++;
+        break;
+      case "different":
+        if (item.private) summary.bridge_private_drift++;
+        else summary.bridge_public_drift++;
+        break;
+      case "absent":
+        summary.bridge_absent++;
+        break;
+      default:
+        summary.bridge_unverified++;
+    }
+  }
+  if (
+    summary.default_branch_drift ||
+    summary.bridge_public_drift ||
+    summary.bridge_private_drift ||
+    summary.bridge_absent
+  ) {
+    summary.status = "REVIEW_REQUIRED";
+  } else if (summary.managed_missing_from_inventory || summary.default_branch_unverified || summary.bridge_unverified) {
+    summary.status = "UNVERIFIED";
+  }
+  return summary;
+}
+
 type InventoryResponse = { total_count?: unknown; repositories?: unknown };
 
 export async function readInstallationInventory(
@@ -170,7 +268,8 @@ export async function readInstallationInventory(
 export function hasProtectedStableGate(
   value: unknown,
   context: string,
-  repository = ""
+  repository: string,
+  integrationId: number
 ): boolean {
   const stableBranch = findDefaultBranch(repository) ?? "";
   if (!stableBranch) return false;
@@ -180,7 +279,9 @@ export function hasProtectedStableGate(
   if (!Array.isArray(value.bypass_actors) || value.bypass_actors.length > 0) return false;
   if (!isJsonRecord(value.conditions) || !isJsonRecord(value.conditions.ref_name)) return false;
   const include = value.conditions.ref_name.include;
-  if (!Array.isArray(include) || !include.includes(`refs/heads/${stableBranch}`)) return false;
+  const exclude = value.conditions.ref_name.exclude;
+  if (!Array.isArray(include) || !include.includes(`refs/heads/${stableBranch}`) ||
+      !Array.isArray(exclude) || exclude.length !== 0) return false;
   if (!Array.isArray(value.rules)) return false;
   const hasQueue = value.rules.some(
     (rule) => isJsonRecord(rule) && rule.type === "merge_queue"
@@ -192,12 +293,12 @@ export function hasProtectedStableGate(
     const checks = rule.parameters.required_status_checks;
     return (
       Array.isArray(checks) &&
-      checks.some((check) => isJsonRecord(check) && check.context === context)
+      checks.some((check) => isJsonRecord(check) && check.context === context && check.integration_id === integrationId)
     );
   });
 }
 
-function requiredCheckContext(repository: string, value: Record<string, unknown>): string {
+function requiredCheckIntegration(repository: string, value: Record<string, unknown>): number {
   const branch = findDefaultBranch(repository, value) ?? "";
   const repositories = isJsonRecord(value.repositories) ? value.repositories : undefined;
   const repositoryPolicy = repositories ? repositories[repository] : undefined;
@@ -220,33 +321,38 @@ function requiredCheckContext(repository: string, value: Record<string, unknown>
     throw new CliError("Stable status rule is unavailable.", 65);
   }
   const checks = status.parameters.required_status_checks;
-  const context = Array.isArray(checks) && isJsonRecord(checks[0]) ? checks[0].context : null;
-  if (typeof context !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(context)) {
-    throw new CliError("Stable branch check context is invalid.", 65);
+  const integration = Array.isArray(checks) && checks.length === 1 && isJsonRecord(checks[0])
+    ? checks[0].integration_id : null;
+  if (typeof integration !== "number" || !Number.isSafeInteger(integration) || integration <= 0) {
+    throw new CliError("Stable branch check integration is invalid.", 65);
   }
-  return context;
+  return integration;
 }
 
-export function requiredStableCheck(value: unknown, repository = ""): string {
+export function requiredStableCheck(
+  value: unknown,
+  repository: string,
+  contract: GateContract = loadGateContract(value)
+): { context: string; integrationId: number } {
   if (!isJsonRecord(value)) {
     throw new CliError("Security coverage ruleset policy is malformed.", 65);
   }
-  if (repository) return requiredCheckContext(repository, value);
-  const repositories = [...new Set(governedBranches(value).map((record) => record.repository))];
-  if (repositories.length === 0) {
-    throw new CliError("Stable branch ruleset policy is unavailable.", 65);
+  const branch = findDefaultBranch(repository, value);
+  if (!branch) {
+    throw new CliError("Stable branch gate is unavailable.", 65);
   }
-  const contexts = new Set(repositories.map((name) => requiredCheckContext(name, value)));
-  if (contexts.size !== 1) {
-    throw new CliError("Stable branch check context is ambiguous.", 65);
-  }
-  return [...contexts][0]!;
+  // Polling applies to downstream repositories only; the controller is already
+  // self-checked and uses the native GitHub Actions integration.
+  return {
+    context: gateContextsForBranch(contract, repository, branch).merge_validation,
+    integrationId: requiredCheckIntegration(repository, value),
+  };
 }
 
 export async function readProtectedPolling(
   reader: Pick<GithubReader, "get">,
   repository: string,
-  context: string
+  check: { context: string; integrationId: number }
 ): Promise<"protected-polling" | "absent" | "unknown"> {
   try {
     const list = await reader.get(
@@ -256,9 +362,9 @@ export async function readProtectedPolling(
     for (const entry of list) {
       if (!isJsonRecord(entry) || !Number.isSafeInteger(entry.id)) return "unknown";
       const detail = await reader.get(`repos/${repository}/rulesets/${entry.id}`);
-      if (hasProtectedStableGate(detail, context, repository)) return "protected-polling";
+      if (hasProtectedStableGate(detail, check.context, repository, check.integrationId)) return "protected-polling";
     }
-    return "absent";
+    return list.length === 100 ? "unknown" : "absent";
   } catch {
     return "unknown";
   }
@@ -285,11 +391,11 @@ async function main(): Promise<void> {
   };
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", token);
   const inventory = await readInstallationInventory(reader);
-  const expectedContext = requiredStableCheck(
-    JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown,
-    currentRepository
-  );
+  const branchPolicy = JSON.parse(await readFile("policies/rulesets.json", "utf8")) as unknown;
+  const gateContract = loadGateContract(branchPolicy);
+  const templateSha = bridgeBlobSha(await readFile("templates/bridge/notify-action-worker.yml"));
   const bridges = new Map<string, "present" | "absent" | "protected-polling" | "unknown">();
+  const observations = new Map<string, BridgeContractObservation>();
   for (const item of inventory) {
     if (
       item.archived ||
@@ -301,15 +407,27 @@ async function main(): Promise<void> {
       continue;
     }
     try {
-      await reader.get(
-        `repos/${item.full_name}/contents/.github/workflows/notify-action-worker.yml`
+      const bridge = await reader.get(
+        `repos/${item.full_name}/contents/.github/workflows/notify-action-worker.yml` +
+          (item.default_branch ? `?ref=${encodeURIComponent(item.default_branch)}` : "")
       );
       bridges.set(item.full_name, "present");
+      observations.set(item.full_name, observeBridgeContract(bridge, templateSha));
     } catch (error) {
       if (isGithubMissing(error)) {
+        observations.set(item.full_name, "absent");
+        // Resolve the required status from this repository's declared branch,
+        // never from the controller's branch policy.
+        const expected = findDefaultBranch(item.full_name, branchPolicy);
         bridges.set(
           item.full_name,
-          await readProtectedPolling(reader, item.full_name, expectedContext)
+          expected && item.default_branch === expected
+            ? await readProtectedPolling(
+                reader,
+                item.full_name,
+                requiredStableCheck(branchPolicy, item.full_name, gateContract)
+              )
+            : "unknown"
         );
       } else {
         bridges.set(item.full_name, "unknown");
@@ -319,7 +437,19 @@ async function main(): Promise<void> {
   const result = summarizeCoverage(inventory, policy, bridges, currentRepository);
   // Only aggregate counters leave the control process. Do not print private names,
   // paths, file contents, secret names, error bodies or authorization metadata.
-  console.log(JSON.stringify(result));
+  const contractConsistency = summarizeContractConsistency(
+    inventory,
+    policy,
+    observations,
+    currentRepository,
+    branchPolicy
+  );
+  console.log(JSON.stringify({ ...result, contract_consistency: contractConsistency }));
+  if (contractConsistency.status !== "MATCHED") {
+    console.warn(
+      "::warning::Notification contract or default-branch consistency needs review; no repository was modified."
+    );
+  }
   if (result.excluded_count > 0 || result.protected_polling_count > 0) {
     console.warn(
       "::warning::Some repositories are excluded or depend on polling; real-time coverage is incomplete."
