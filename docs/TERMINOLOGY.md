@@ -44,7 +44,7 @@
 | 英文键 | 中文解释 |
 |--------|----------|
 | `contract` | 机器合同（输入输出 Schema、版本化、可验证） |
-| `change type` | 主变更类别（`feat/fix/docs/style/refactor/perf/test/build/ci/chore/revert`） |
+| `change type` | 主变更类别（`feat/fix/chore`，以 [发布策略](../policies/release.json) 为准） |
 | `change area` | 技术变更区域（scope，可选） |
 | `triage` | 快速语义路由（将发现分类为阻断/警告/信息） |
 | `review` | 代码审查 |

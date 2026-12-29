@@ -858,6 +858,32 @@ test("T14 engine/dsh mirror branches never enter product language composition", 
   );
 });
 
+test("T14a CI-only DAH and DSH mirror are classified independently and never written", async (t) => {
+  const { repo, mockRepo } = await multiProductFixture(t, false);
+  repo.orphan("engine/dah", {
+    "README.md": "# DAH\n",
+    "Cargo.toml": "[package]\nname='dah'\n",
+    "src/main.rs": "fn main() {}\n",
+  });
+  mockRepo.branches.push({ name: "engine/dah", sha: repo.branchSha("engine/dah") });
+  const mock = createMock(t, "t14a", [mockRepo]);
+  const result = runReconcile({
+    statePath: mock.statePath,
+    logPath: mock.runLog("engines"),
+    fixtures: { "fongap-labs/delta": repo.dir },
+    scope: "delta",
+    target: "fongap-labs/delta",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const report = result.reports[0];
+  const dsh = report?.branches?.find(branch => branch.name === "engine/dsh");
+  const dah = report?.branches?.find(branch => branch.name === "engine/dah");
+  assert.equal(dsh?.decision[0], "MIRROR");
+  assert.equal(dah?.decision[0], "CI_ONLY");
+  assert.equal(report?.skip, "engine status migration not yet accepted");
+  assert.deepEqual(mutations(result.calls), []);
+});
+
 test("T15 dynamic CI badge refresh remains on its existing event and hourly fallback", async () => {
   const intake = await workflow("intake.yml");
   const badges = requireJob(intake, "readme-badges");

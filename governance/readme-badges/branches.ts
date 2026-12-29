@@ -5,6 +5,7 @@ export type Decision = [
   | "TASK"
   | "STATE"
   | "ARCHIVED"
+  | "CI_ONLY"
   | "MIRROR"
   | "PRODUCT"
   | "UNKNOWN",
@@ -20,9 +21,15 @@ export type Pull = {
   base: { ref: string };
 };
 
-export const rulesVersion = "products-v3";
-export function preliminary(name: string, base: string): Decision | null {
+export const rulesVersion = "products-v4";
+export function preliminary(
+  name: string,
+  base: string,
+  ciOnlyBranches: ReadonlySet<string> = new Set(),
+): Decision | null {
   if (name === base) return ["DEFAULT", "GitHub default_branch"];
+  if (ciOnlyBranches.has(name))
+    return ["CI_ONLY", "central governed branch policy: ci_only"];
   if (
     /^(aw-state|gh-pages|cache|artifacts?|deployments?|dist|automation-state)(\/|$)/i.test(
       name,
