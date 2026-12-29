@@ -43,7 +43,7 @@ test("deployment backlog is automatically retried on a low-frequency schedule wi
   assert.deepEqual(workflow.on.schedule, [
     { cron: "31 5 * * *" },
     { cron: "17 */6 * * *" },
-    // Daily default read-only aw-state capacity and history audit.
+    // Daily guarded aw-state capacity and history maintenance.
     { cron: "23 4 * * *" },
   ]);
   assert.match(
@@ -56,14 +56,14 @@ test("deployment backlog is automatically retried on a low-frequency schedule wi
   }
 });
 
-test("state compaction defaults to rehearsal and explicit v2 apply only", () => {
+test("approved state compaction defaults to guarded apply and explicit overrides remain read-only", () => {
   const workflow = parse(readFileSync(".github/workflows/prune-stale-state.yml", "utf8")) as {
     jobs: Record<string, { steps?: Array<{ name?: string; if?: string }> }>;
   };
   const steps = workflow.jobs["state-capacity"]?.steps ?? [];
   const maintenance = steps.find((step) => step.name === "Maintain aw-state history when due");
   const rehearsal = steps.find((step) => step.name === "Rehearse aw-state history compaction");
-  assert.equal(maintenance?.if, "vars.AW_STATE_HISTORY_COMPACTION == 'apply-v2'");
+  assert.equal(maintenance?.if, "vars.AW_STATE_HISTORY_COMPACTION == '' || vars.AW_STATE_HISTORY_COMPACTION == 'apply-v2'");
   assert.match(rehearsal?.if ?? "", /!= 'apply-v2'/);
-  assert.equal(rehearsal?.if, "vars.AW_STATE_HISTORY_COMPACTION != 'apply-v2'");
+  assert.equal(rehearsal?.if, "vars.AW_STATE_HISTORY_COMPACTION != '' && vars.AW_STATE_HISTORY_COMPACTION != 'apply-v2'");
 });

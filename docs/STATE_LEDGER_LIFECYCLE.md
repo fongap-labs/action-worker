@@ -117,7 +117,7 @@ node scripts/governance-ledger-cli.ts capacity --history # 另加 aw-state 相�
 node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与整理预演
 ```
 
-`.github/workflows/prune-stale-state.yml` 每日 04:23 UTC 默认运行只读容量与历史审计
+`.github/workflows/prune-stale-state.yml` 每日 04:23 UTC 执行容量与受控历史维护
 （复用现有维护工作流，不产生新的状态历史）。达到预警线时优先在常规维护中安全清理；
 无法安全清理时输出明确告警，不截断有效状态，也不会因此停止所有治理任务。
 单分片达到上限时，`sealStateLedger` 按现有安全失败策略拒绝写入。
@@ -132,9 +132,9 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 唯一维护入口仍是 `scripts/state-history-compact.ts` 与现有 `prune-stale-state.yml`：
 
 - 状态历史 ≥ 32 MiB 且距上次成功整理 ≥ 7 天；整库大小仅用于观测，不是整理条件。
-- 每日执行，未达到条件不重写。默认只预演，`off` 禁用写入但保留容量审计；
-  完成隔离验收并取得组织对生产历史整理的明确授权后，才设置现有
-  `AW_STATE_HISTORY_COMPACTION=apply-v2`。旧值 `apply` 不自动继承新规则的授权。
+- 每日执行，未达到条件不重写。负责人于 2026-12-29 正式批准生产整理及后续自动维护；
+  现有 `AW_STATE_HISTORY_COMPACTION` 未设置或为 `apply-v2` 时允许受控整理。
+  `off`、`rehearse` 及未知值只运行容量审计，不执行写入；安全门禁不变。
 - 固定维护 ref `refs/tags/aw-state-maintenance-lock` 使用原子创建；已有维护 ref
   （含旧格式）不抢占、不自动删除。账本 Contents API 写入和 Badge ref 更新都通过同一维护
   ref 检查，失败拒绝写入。整理前后检查所有非终态中央工作流（仅排除本次维护运行），
@@ -151,8 +151,8 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 - 隔离 Git 仓库测试验证替换树、并发拒绝及后续状态更新。生产执行后的业务验收须核对
   真实账本读写、任务去重/恢复和 Badge 刷新，不以树相同冒充实际运行验证。
 
-实际整理与启用自动写模式必须走独立授权与安全维护窗口；本规则的文档和代码合并
-不会自动重写现有远端历史。
+本次生产整理及后续自动维护已获负责人独立授权；仅在现有定时维护运行或维护代码变更触发的同一入口中通过全部安全门禁才执行。
+代码合并本身不等于生产历史已完成整理。
 
 ## 7. 测试与验收映射
 
@@ -179,7 +179,7 @@ node scripts/state-history-audit.ts "$PWD"               # 只读历史审计与
 | 生产 `aw-state` 实际明文构成统计 | BLOCKED | 生产密钥只存在于仓库 Secret，本地无法解密；不输出密钥或私有数据 |
 | 无实质变化提交比例的精确历史值 | BLOCKED | 同上；改动前没有明文可比，只能给出结构性分析 |
 | API 请求与并发冲突的精确计数 | BLOCKED | 历史上没有聚合指标；本次改动只在 `reconcile` 输出中新增 `retries`/`written` |
-| 生产历史重建 | 默认只预演 | 经单独授权及验收才启用 `AW_STATE_HISTORY_COMPACTION=apply-v2`；`off` 关闭写入 |
+| 生产历史重建 | 已授权受控自动维护 | 未设置或 `apply-v2` 启用；`off`、`rehearse` 和未知值保持只读；实际整理另验 |
 | `aw-state` 分支保护 | 未修改 | 需要组织管理员权限；本次不改组织设置 |
 
 ## 9. V4 压缩与分片迁移（P1/P2/P5）

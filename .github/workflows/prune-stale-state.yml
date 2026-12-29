@@ -15,7 +15,7 @@ on:
     - cron: "31 5 * * *"
     # Run Deployment history pruning independently of daily maintenance.
     - cron: "17 */6 * * *"
-    # Daily aw-state capacity and Git history check; default read-only.
+    # Daily aw-state capacity and guarded history maintenance.
     - cron: "23 4 * * *"
 
 permissions:
@@ -145,7 +145,9 @@ jobs:
     environment:
       name: governance-policy
       deployment: false
-    if: github.event_name == 'schedule' && github.event.schedule == '23 4 * * *'
+    # A maintenance-code push may attempt the same guarded run immediately;
+    # active writers or an unavailable inventory still defer the operation.
+    if: (github.event_name == 'schedule' && github.event.schedule == '23 4 * * *') || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -187,10 +189,10 @@ jobs:
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
         run: node scripts/governance-ledger-cli.ts capacity --history
 
-      # Default read-only until the operator explicitly enables apply-v2 in
-      # governance-policy. off still permits read-only capacity audit.
+      # The owner approved guarded maintenance on 2026-12-29. Unset uses
+      # the approved default; explicit off/rehearse and unknown values remain read-only.
       - name: Rehearse aw-state history compaction
-        if: vars.AW_STATE_HISTORY_COMPACTION != 'apply-v2'
+        if: vars.AW_STATE_HISTORY_COMPACTION != '' && vars.AW_STATE_HISTORY_COMPACTION != 'apply-v2'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -199,7 +201,7 @@ jobs:
         run: node scripts/state-history-compact.ts
 
       - name: Mint state maintenance token
-        if: vars.AW_STATE_HISTORY_COMPACTION == 'apply-v2'
+        if: vars.AW_STATE_HISTORY_COMPACTION == '' || vars.AW_STATE_HISTORY_COMPACTION == 'apply-v2'
         id: maintenance_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -211,7 +213,7 @@ jobs:
           permission-actions: read
 
       - name: Maintain aw-state history when due
-        if: vars.AW_STATE_HISTORY_COMPACTION == 'apply-v2'
+        if: vars.AW_STATE_HISTORY_COMPACTION == '' || vars.AW_STATE_HISTORY_COMPACTION == 'apply-v2'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.maintenance_app.outputs.token }}
