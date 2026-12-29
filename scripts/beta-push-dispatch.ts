@@ -188,7 +188,7 @@ export async function dispatchBetaPushDeploys(options: BetaPushOptions): Promise
       );
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
-      console.log(`Beta push source proof not ready: ${repository}@${sha}`);
+      console.log("Beta push source proof not ready.");
       continue;
     }
     await assertExistingCredentialEnvironment(
