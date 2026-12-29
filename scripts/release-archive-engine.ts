@@ -22,7 +22,7 @@ export async function createReleaseArchive(
     await runCommand(
       engineBinaryPath(),
       ["create-packaging-archive", "zip", output, cwd, ...members],
-      { timeoutMs: 300_000, maxBuffer: 1024 * 1024 }
+      { timeoutMs: process.platform === "win32" ? 900_000 : 300_000, maxBuffer: 1024 * 1024 }
     );
   } else {
     await runCommand(tarTool, ["-czf", output, "--", ...members], { cwd });

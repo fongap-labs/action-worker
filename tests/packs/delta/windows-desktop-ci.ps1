@@ -48,7 +48,8 @@ function Invoke-Checked {
       'product-policy' { 120 }
       'portable-source-preflight' { 120 }
       'release-build' { 3600 }
-      'release-assembly' { 300 }
+      # Allow time to stage, archive, and clean up the Windows release tree.
+      'release-assembly' { 1200 }
       'package-closure-regression' { 300 }
       'release-acceptance' { 900 }
       'release-privacy' { 900 }
