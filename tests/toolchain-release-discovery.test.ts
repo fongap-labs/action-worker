@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   compareExactVersions,
   discoverToolchainReleases,
+  discoverToolchainSecurity,
   selectNodeSecurityPatches,
   selectPreviousSupportedNodeLts,
   selectPythonPatch,
@@ -323,4 +324,72 @@ test("durable candidate fact reads fail closed on an incomplete candidate record
     () => listToolchainDiscoveryCandidateFacts(legacy, now),
     /Durable toolchain candidate facts are invalid/,
   );
+});
+
+function pythonFinding(id: string, tag = "v3.14.11") {
+  return {
+    id,
+    affected: [{
+      versions: [tag],
+      ranges: [{ type: "GIT", repo: "https://github.com/python/cpython", events: [{ introduced: "0" }] }],
+    }],
+  };
+}
+
+test("CPython PSF security evidence is exact, deduped across platform pins, and paginated", async () => {
+  const policy = withVersions({ "tool:python": "3.14.11", "tool:python-linux": "3.14.11" });
+  const calls: unknown[] = [];
+  const fetcher: FetchLike = async (input, init) => {
+    if (input !== "https://api.osv.dev/v1/query") return response("[]");
+    assert.equal(init?.method, "POST");
+    const payload = JSON.parse(String(init?.body));
+    calls.push(payload);
+    return response(JSON.stringify(payload.page_token
+      ? { vulns: [pythonFinding("PSF-2026-56"), pythonFinding("PSF-2026-54")] }
+      : { vulns: [pythonFinding("PSF-2026-54")], next_page_token: "second" }));
+  };
+  const report = await discoverToolchainSecurity(policy, policyHash, today, fetcher);
+  assert.deepEqual(calls, [
+    { package: { name: "https://github.com/python/cpython", ecosystem: "GIT" }, version: "v3.14.11" },
+    { package: { name: "https://github.com/python/cpython", ecosystem: "GIT" }, version: "v3.14.11", page_token: "second" },
+  ]);
+  for (const tool of ["tool:python", "tool:python-linux"]) {
+    const check = report.security_checks.find((item) => item.tool === tool);
+    assert.equal(check?.status, "advisories_found");
+    assert.deepEqual(check?.advisory_ids, ["PSF-2026-54", "PSF-2026-56"]);
+    assert.deepEqual(check?.patched_versions, []);
+    assert.deepEqual(check?.severity_by_id, { "PSF-2026-54": "unknown", "PSF-2026-56": "unknown" });
+  }
+  assert.equal(report.security_checks.find((item) => item.tool === "tool:rust")?.status, "uncovered");
+});
+
+test("CPython no match, incompatible tag, failed or incomplete source never yields false clear", async () => {
+  const policy = withVersions({ "tool:python": "3.14.11", "tool:python-linux": "3.14.11" });
+  const scenarios = [
+    { body: {}, status: "uncovered" },
+    { body: { vulns: [pythonFinding("PSF-2026-54", "v3.14.10")] }, status: "unavailable" },
+    { body: { vulns: [pythonFinding("PSF-2026-54")], next_page_token: "repeat" }, status: "unavailable" },
+    { body: { unexpected: true }, status: "unavailable" },
+  ];
+  for (const { body, status } of scenarios) {
+    const fetcher: FetchLike = async (input) => response(input === "https://api.osv.dev/v1/query" ? JSON.stringify(body) : "[]");
+    const report = await discoverToolchainSecurity(policy, policyHash, today, fetcher);
+    assert.equal(report.security_checks.find((item) => item.tool === "tool:python")?.status, status);
+    assert.equal(report.status, "partial");
+  }
+});
+
+test("pinned npm engineering dependencies missing from the old scan are checked", async () => {
+  const names = new Set<string>();
+  const fetcher: FetchLike = async (input) => {
+    if (input.startsWith("https://api.github.com/advisories?")) {
+      const affects = new URL(input).searchParams.get("affects");
+      if (affects) names.add(affects);
+    }
+    return response(input === "https://api.osv.dev/v1/query" ? "{}" : "[]");
+  };
+  await discoverToolchainSecurity(basePolicy, policyHash, today, fetcher);
+  for (const pkg of ["ajv", "ajv-formats", "linguist-js", "vite"]) {
+    assert.ok(names.has(`${pkg}@${basePolicy.catalog.get(`npm:${pkg}`)?.version}`));
+  }
 });
