@@ -1212,14 +1212,27 @@ try {
         'ai-gateway-logo-master-transparent.svg': '8086322b586f740cc2fd0c4a4d81a1b23c2c402a353c33e13485aaa49f0b8b0a',
         'ai-gateway-transparent-256.png': 'e4d1f5bd5eece20e1dfe9f84ae17e5a65faf334c159616a62230a048f421ca6f',
       };
+      // Owner-approved 2026-12-30 refined mark; keep complete snapshots, never mixed assets.
+      const refinedBrandFiles = {
+        'ai-gateway-avatar-240.png': '7f73e0ed3d4083826b85f64dbdc164f9215d6f0740045e5d34f6598a23dbdc5d',
+        'ai-gateway-logo-256x256.png': '72def91c34dc4bde9cbe97e3c9f6263d2d268ecd7dce1c605ce3998b1b520f14',
+        'ai-gateway-logo-32x32.png': 'ad672d9979d762e5fe0b655d076edfbcfb9d76436c5171e8b42ff37c0de47a41',
+        'ai-gateway-logo-48x48.png': 'db508eccd4f0bc50e4e94dff01587fb00afa36299758cbd15530ff75360c494c',
+        'ai-gateway-logo-512x512.png': 'aeeb2cebe431f4f4faff9540c4603e1c749170757ec3f17fecd55f9f75a10f28',
+        'ai-gateway-logo-master-rounded.svg': '87b15ef43bc74ef0c9844d9e5995990a017f1174948482fa48ea402e5d5315f9',
+        'ai-gateway-logo-master-square.svg': 'fe58fb8d87082f2cab77e7915d62442684b1d270d608895b06a1d4f505e97d24',
+        'ai-gateway-logo-master-transparent.svg': 'f5c69f17cd92554860e0e07dadd8d8e44d1c34bb14e106783895fb1c783a2486',
+        'ai-gateway-transparent-256.png': '6bcfeb77007847bcaf4019191f299d352cb111409f030896d2015f5661b94a23',
+      };
       const currentLogo = createHash('sha256').update(readFileSync(join(brandDir, 'ai-gateway-logo-256x256.png'))).digest('hex');
       const transparentBrand = currentLogo === transparentBrandFiles['ai-gateway-logo-256x256.png'];
-      const refreshedBrand = transparentBrand || currentLogo === refreshedBrandFiles['ai-gateway-logo-256x256.png'] ||
+      const refinedBrand = currentLogo === refinedBrandFiles['ai-gateway-logo-256x256.png'];
+      const refreshedBrand = refinedBrand || transparentBrand || currentLogo === refreshedBrandFiles['ai-gateway-logo-256x256.png'] ||
         Object.keys(refreshedBrandFiles).some((name) => name !== 'ai-gateway-logo-256x256.png' &&
           name !== 'ai-gateway-logo-48x48.png' && fs.existsSync(join(brandDir, name)));
       if (refreshedBrand) {
         // Full owner-approved asset set; do not allow partial or mixed-brand rollouts.
-        const approvedFiles = transparentBrand ? transparentBrandFiles : refreshedBrandFiles;
+        const approvedFiles = refinedBrand ? refinedBrandFiles : transparentBrand ? transparentBrandFiles : refreshedBrandFiles;
         assert.deepEqual(fs.readdirSync(brandDir).sort(), Object.keys(approvedFiles).sort());
         for (const [name, digest] of Object.entries(approvedFiles)) {
           assert.equal(createHash('sha256').update(readFileSync(join(brandDir, name))).digest('hex'), digest, name);
@@ -1234,8 +1247,8 @@ try {
         dark: '--brand:#70B4F2;--brand-hover:#A3D0FA;--brand-soft:#183A53;',
         logo: transparentBrand
           ? transparentBrandFiles[priorTransparentHeader ? 'ai-gateway-transparent-256.png' : 'ai-gateway-logo-256x256.png']
-          : refreshedBrandFiles['ai-gateway-logo-256x256.png'],
-        favicon: transparentBrand ? transparentBrandFiles['ai-gateway-logo-48x48.png'] : refreshedBrandFiles['ai-gateway-logo-48x48.png'],
+          : (refinedBrand ? refinedBrandFiles : refreshedBrandFiles)['ai-gateway-logo-256x256.png'],
+        favicon: (refinedBrand ? refinedBrandFiles : transparentBrand ? transparentBrandFiles : refreshedBrandFiles)['ai-gateway-logo-48x48.png'],
       } : THEME_CSS.includes('--brand:#005A9C;') ? {
         light: '--brand:#005A9C;--brand-hover:#004779;--brand-soft:#E6F1FA;',
         dark: '--brand:#70B4F2;--brand-hover:#A3D0FA;--brand-soft:#183A53;',
