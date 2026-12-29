@@ -992,6 +992,65 @@ pub fn resolve_release_build_product(
     })
 }
 
+/// Check the entries that the existing build matrix will execute, before allocating
+/// platform runners. Select each path from the already parsed product manifest
+/// and immutable source commit rather than listing every file (large trees may
+/// be truncated). This proves presence only; product CI and acceptance still
+/// have to execute the scripts.
+pub fn verify_release_script_entries(
+    reader: &dyn crate::github::GithubRead,
+    request: &ReleaseBuildRequest,
+    product: &ReleaseBuildProduct,
+) -> PolicyResult<()> {
+    if !crate::is_full_sha(&request.source_sha) {
+        return Err(PolicyError::new("Release script check requires an immutable source SHA.", 65));
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    for build in &product.manifest.builds {
+        for script in std::iter::once(build.script.as_str())
+            .chain(build.acceptance_script.as_deref())
+        {
+            // The manifest parser allows leading "./" and repeated separators.
+            // Normalize the same repository-relative path the runner resolves.
+            if !is_relative_path(script) || script.is_empty() {
+                return Err(PolicyError::new("Invalid release script path.", 65));
+            }
+            let path = format!("{}/{}", product.product_root, script)
+                .split('/')
+                .filter(|part| !part.is_empty() && *part != ".")
+                .collect::<Vec<_>>()
+                .join("/");
+            if !is_relative_path(&path) || path.is_empty() {
+                return Err(PolicyError::new("Invalid release script path.", 65));
+            }
+            paths.insert(path);
+        }
+    }
+    for path in paths {
+        // All path characters admitted by the manifest are URI-safe.
+        let entry = reader.get(&format!(
+            "repos/{}/contents/{path}?ref={}",
+            request.source_repository, request.source_sha
+        )).map_err(|error| {
+            let message = if error.is_missing() {
+                format!("Declared release script is missing at the selected source SHA: {path}.")
+            } else {
+                format!("Cannot verify declared release script {path}: {}", error.message)
+            };
+            PolicyError::new(message, 65)
+        })?;
+        if entry.get("type").and_then(Value::as_str) != Some("file")
+            || entry.get("submodule_git_url").is_some()
+        {
+            return Err(PolicyError::new(
+                format!("Declared release script is not a file at the selected source SHA: {path}."),
+                65,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A follower may only release when each pin in its source commit holds a
 /// value that a published release of its upstream produced.
 pub fn verify_follow_pins(
@@ -1502,6 +1561,111 @@ mod tests {
                 .code,
             65
         );
+    }
+
+    #[test]
+    fn release_preflight_checks_only_declared_script_files_at_the_immutable_source() {
+        use crate::github::GithubError;
+        use std::cell::RefCell;
+        use std::collections::BTreeMap;
+        struct Reader {
+            replies: BTreeMap<String, Result<Value, GithubError>>,
+            calls: RefCell<Vec<String>>,
+        }
+        impl crate::github::GithubRead for Reader {
+            fn get(&self, path: &str) -> Result<Value, GithubError> {
+                self.calls.borrow_mut().push(path.to_string());
+                self.replies.get(path).cloned().unwrap_or_else(|| Err(GithubError {
+                    status: Some(404),
+                    message: "not found".to_string(),
+                }))
+            }
+        }
+        let repository = "fongap-labs/source";
+        let sha = "a".repeat(40);
+        let request = ReleaseBuildRequest {
+            request_id: "release:1".to_string(),
+            source_repository: repository.to_string(),
+            source_sha: sha.clone(),
+            requested_version: "1.2.3".to_string(),
+            source_branch: None,
+            branch: "main".to_string(),
+            product: None,
+            release_notes: None,
+        };
+        let mut manifest = json!({
+            "schema_version": 1,
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "Notes",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": "",
+            "sbom_asset": "",
+            "builds": [
+                {"id": "linux", "runner_profile": "linux-standard", "target": "x", "script": "./build//build.mjs", "assets": ["a.tar.gz"], "attest_asset": ""},
+                {"id": "linux-two", "runner_profile": "linux-standard", "target": "y", "script": "build/build.mjs", "assets": ["b.tar.gz"], "attest_asset": ""},
+                {"id": "windows", "runner_profile": "windows-build", "target": "z", "script": "build/build.ps1", "acceptance_script": "tests/accept.mjs", "assets": ["a.zip"], "attest_asset": ""}
+            ]
+        });
+        for root in ["", "projects/alpha"] {
+            if root.is_empty() {
+                manifest.as_object_mut().unwrap().remove("root");
+            } else {
+                manifest["root"] = json!(root);
+            }
+            let product = ReleaseBuildProduct {
+                product: "alpha".to_string(),
+                manifest_path: ".github/release.manifest.json".to_string(),
+                product_root: root.to_string(),
+                manifest: parse_release_build_manifest(&manifest, &json!({})).unwrap(),
+                follows_text: None,
+            };
+            let key = |script: &str| {
+                format!("repos/{repository}/contents/{}?ref={sha}", if root.is_empty() {
+                    script.to_string()
+                } else {
+                    format!("{root}/{script}")
+                })
+            };
+            let mut replies = BTreeMap::new();
+            for script in ["build/build.mjs", "build/build.ps1", "tests/accept.mjs"] {
+                replies.insert(key(script), Ok(json!({"type": "file", "size": 30})));
+            }
+            let valid = Reader { replies: replies.clone(), calls: RefCell::new(Vec::new()) };
+            verify_release_script_entries(&valid, &request, &product).unwrap();
+            assert_eq!(*valid.calls.borrow(), vec![
+                key("build/build.mjs"), key("build/build.ps1"), key("tests/accept.mjs"),
+            ]);
+            let missing = key("tests/accept.mjs");
+            for reply in [
+                None, // 404
+                Some(Ok(json!([{"type":"file"}]))), // directory
+                Some(Ok(json!({"type":"symlink", "target": "absent-file"}))), // unresolved link
+                Some(Ok(json!({"type":"file", "submodule_git_url": "https://example.invalid"}))),
+                Some(Err(GithubError { status: Some(403), message: "forbidden".to_string() })),
+                Some(Err(GithubError { status: Some(503), message: "temporarily unavailable".to_string() })),
+            ] {
+                let mut bad = replies.clone();
+                match reply {
+                    Some(value) => { bad.insert(missing.clone(), value); },
+                    None => { bad.remove(&missing); },
+                }
+                let invalid = Reader { replies: bad, calls: RefCell::new(Vec::new()) };
+                let error = verify_release_script_entries(&invalid, &request, &product).unwrap_err();
+                assert_eq!(error.code, 65);
+                assert!(error.message.contains("tests/accept.mjs"));
+            }
+            let invalid = Reader { replies: BTreeMap::new(), calls: RefCell::new(Vec::new()) };
+            assert!(verify_release_script_entries(&invalid, &request, &product).unwrap_err()
+                .message.contains("build/build.mjs"));
+            let mut unpinned = request.clone();
+            unpinned.source_sha = "main".to_string();
+            assert!(verify_release_script_entries(&valid, &unpinned, &product).is_err());
+            assert_eq!(valid.calls.borrow().len(), 3);
+        }
     }
 
     #[test]
