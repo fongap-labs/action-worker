@@ -1944,6 +1944,16 @@
         "208f074dcb66931c37cdf78df9e4efffa7332f278fff70b100f6f6f66e20fd37",
         "affe2e1f2925d61f9bf31dc0dd5470f0bd40c15abf86158316b9f9e46ff6afcb"
       ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "4b6532654685229c61f54d843ed80f6c1736bce053aed4761a8bd10b2e2c6ef3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "a067dbd13c4ba0d365ebb6917bfcd9515a58c521a13d82c54c0a950a8f48287c"
+      ]
     }
   ]
 }
