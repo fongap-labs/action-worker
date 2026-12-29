@@ -8,6 +8,7 @@ import {
   newerCandidateAfterReview,
   prepareDshCandidateEngineLock,
   resolveDshNpmArtifact,
+  retireMergedMissingReportReview,
   selectDshCandidateForPr,
 } from "../scripts/dsh-upstream-pr.ts";
 import { createEmptyLedger, type DshCandidateRecord } from "../scripts/state-ledger.ts";
@@ -181,4 +182,48 @@ test("only a failed unpromoted review draft yields its automation slot to a newe
   doc.dsh_upstream.candidates[review.candidate_key] = review;
   doc.dsh_upstream.candidates[newer.candidate_key] = {...newer,version:"0.3.9"};
   assert.equal(newerCandidateAfterReview(doc),null);
+});
+
+test("a historical merged review with missing report releases only its automation slot", () => {
+  const now = "2026-12-29T19:00:00Z";
+  const doc = createEmptyLedger("dsh-upstream", now);
+  const review: DshCandidateRecord = {
+    candidate_key: "dsh-"+"a".repeat(64),
+    target_repository:"fongap-labs/delta",target_branch:"product",upstream_repository:"deepseek-ai/deepseek-harness",
+    version:"0.4.0-rc.1",tag:"dsh-v0.4.0-rc.1",commit_sha:"a".repeat(40),status:"REVIEW_REQUIRED",
+    pr_number:545,reason:"REVIEW_REQUIRED: REPORT_ARTIFACT_MISSING",first_seen_at:now,updated_at:now,rejected_at:null,
+  };
+  const newer: DshCandidateRecord = {...review,candidate_key:"dsh-"+"b".repeat(64),version:"0.4.0-rc.2",tag:"dsh-v0.4.0-rc.2",commit_sha:"b".repeat(40),status:"DISCOVERED",pr_number:null,reason:null};
+  doc.dsh_upstream.candidates[review.candidate_key] = review;
+  doc.dsh_upstream.candidates[newer.candidate_key] = newer;
+  const pull = {number:545,state:"closed",merged:true,base:{ref:"product",repo:{full_name:"fongap-labs/delta"}}};
+  const lock = {...baseline,engine:{...baseline.engine,ref:review.tag,commit:review.commit_sha,version:review.version}};
+  const expected = {review,newer};
+  assert.equal(selectDshCandidateForPr(doc),null);
+  const retired = retireMergedMissingReportReview(doc,expected,pull,lock,now);
+  const historical = retired.dsh_upstream.candidates[review.candidate_key]!;
+  assert.equal(historical.status,"SUPERSEDED");
+  assert.match(historical.reason!,/REPORT_ARTIFACT_MISSING/);
+  assert.equal(historical.pr_number,545);
+  assert.equal(historical.promotion_receipt,undefined);
+  assert.deepEqual(selectDshCandidateForPr(retired),newer);
+  assert.equal(retireMergedMissingReportReview(retired,expected,pull,lock,now),retired);
+
+  for (const changedPull of [
+    {...pull,merged:false},{...pull,state:"open"},{...pull,number:546},
+    {...pull,base:{...pull.base,ref:"wrong"}},{...pull,base:{...pull.base,repo:{full_name:"other/repo"}}}
+  ]) assert.equal(retireMergedMissingReportReview(doc,expected,changedPull,lock,now),doc);
+  for (const engine of [
+    {...lock.engine,version:newer.version},{...lock.engine,commit:newer.commit_sha},
+    {...lock.engine,ref:newer.tag},{...lock.engine,repository:"https://github.com/other/repo"}
+  ]) assert.equal(retireMergedMissingReportReview(doc,expected,pull,{...lock,engine},now),doc);
+  for (const override of [{status:"VALIDATING"},{status:"VALIDATED"},{reason:"FAIL: SECURITY"},{reason:"UPSTREAM_TAG_MOVED"},{pr_number:546}] as const) {
+    doc.dsh_upstream.candidates[review.candidate_key] = {...review,...override};
+    assert.equal(retireMergedMissingReportReview(doc,expected,pull,lock,now),doc);
+  }
+  doc.dsh_upstream.candidates[review.candidate_key] = review;
+  doc.dsh_upstream.observed_tags.old = {tag_key:"old",target_repository:review.target_repository,
+    target_branch:review.target_branch,upstream_repository:review.upstream_repository,tag:review.tag,
+    original_commit_sha:review.commit_sha,current_commit_sha:newer.commit_sha,first_seen_at:now,moved_at:now,moved_to_sha:newer.commit_sha};
+  assert.equal(retireMergedMissingReportReview(doc,expected,pull,lock,now),doc);
 });

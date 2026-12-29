@@ -147,6 +147,43 @@ export function newerCandidateAfterReview(document: StateLedgerDocument): { revi
   return newer ? {review,newer} : null;
 }
 
+/** Release the automation slot of an already-adopted historical candidate whose
+ * report is missing. This is not validation or promotion of the old candidate.
+ * The newer release still needs its own complete L1-L3 evidence. */
+export function retireMergedMissingReportReview(
+  document: StateLedgerDocument,
+  expected: { review: DshCandidateRecord; newer: DshCandidateRecord },
+  pull: unknown,
+  baseline: EngineLock,
+  now: string,
+): StateLedgerDocument {
+  const live = newerCandidateAfterReview(document);
+  if (!live || live.review.candidate_key !== expected.review.candidate_key ||
+      live.newer.candidate_key !== expected.newer.candidate_key ||
+      live.review.reason !== "REVIEW_REQUIRED: REPORT_ARTIFACT_MISSING" ||
+      live.review.pr_number !== expected.review.pr_number ||
+      !isJsonRecord(pull) || pull.state !== "closed" || pull.merged !== true ||
+      pull.number !== live.review.pr_number || !isJsonRecord(pull.base) ||
+      pull.base.ref !== live.review.target_branch || !isJsonRecord(pull.base.repo) ||
+      pull.base.repo.full_name !== live.review.target_repository ||
+      baseline.engine.repository !== `https://github.com/${live.review.upstream_repository}` ||
+      baseline.engine.version !== live.review.version ||
+      baseline.engine.commit !== live.review.commit_sha ||
+      baseline.engine.ref !== live.review.tag) return document;
+  // A moved tag must never be silently superseded, even if the currently pinned
+  // commit is still the old one. Preserve the historical failure in the reason.
+  if (Object.values(document.dsh_upstream.observed_tags).some(tag =>
+    tag.target_repository === live.review.target_repository &&
+    tag.target_branch === live.review.target_branch &&
+    tag.upstream_repository === live.review.upstream_repository &&
+    tag.tag === live.review.tag && (tag.moved_at !== null ||
+      tag.current_commit_sha !== live.review.commit_sha ||
+      tag.original_commit_sha !== live.review.commit_sha))) return document;
+  return supersedeDshCandidate(document, live.review.candidate_key,
+    `HISTORICAL_MERGED_REVIEW: ${live.review.reason}; newer release ${live.newer.version} requires independent validation`,
+    now);
+}
+
 function objectSha(value: unknown, description: string): string {
   if (!isJsonRecord(value) || !isJsonRecord(value.object)) {
     throw new CliError(`GitHub ${description} response is invalid.`, 65);
@@ -499,6 +536,25 @@ async function main(): Promise<void> {
   const replacement = newerCandidateAfterReview(current.document);
   if (replacement) {
     const pull = await reader.get(`repos/${policy.target_repository}/pulls/${replacement.review.pr_number}`);
+    // An old merged PR with a lost report cannot monopolize the slot forever.
+    // Read the exact currently adopted engine lock; never synthesize its receipt.
+    if (replacement.review.reason === "REVIEW_REQUIRED: REPORT_ARTIFACT_MISSING" &&
+        isJsonRecord(pull) && pull.state === "closed" && pull.merged === true) {
+      const commit = await reader.get(
+        `repos/${policy.target_repository}/commits/${encodeURIComponent(policy.target_branch)}`,
+      );
+      const sha = getJsonString(commit, "sha");
+      if (!shaPattern.test(sha)) throw new CliError("Target branch head SHA is invalid.", 65);
+      const baseline = parseEngineLock(await targetLockAt(reader, policy.target_repository, sha), policy.upstream_repository);
+      if (retireMergedMissingReportReview(current.document, replacement, pull, baseline, new Date().toISOString()) !== current.document) {
+        await store.update("dsh-upstream", (document, now) => {
+          if (!document) throw new CliError("DSH durable candidate state disappeared.", 65);
+          return retireMergedMissingReportReview(document, replacement, pull, baseline, now.toISOString());
+        }, "Retire historical merged DSH review with missing report");
+        console.log(`DSH historical merged PR #${replacement.review.pr_number} has no report; failure retained, newer candidate may be prepared next cycle.`);
+        return;
+      }
+    }
     // Preserve the previous draft and require an actual open draft before retiring its automated slot.
     if (isJsonRecord(pull) && pull.state === "open" && pull.draft === true) {
       await store.update("dsh-upstream", (document, now) => {
