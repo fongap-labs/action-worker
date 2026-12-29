@@ -714,6 +714,1236 @@
         "1d848e23fcf24a3bc02d2f18b5b7809c5c2d99a5d02fb30a5bf2b2293721a924",
         "c54bc02e66e588397c4cc9a602a010ad478a5b040a9660ccb5b67cac833e8676"
       ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "000a200ee2596d8681c5053955ab67becf99114a45ce005986eaafcdc0fb2e86",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "5d592d80a5f11340c50a73750b120de8b64a4de1ec6c212714fce46dec66b001"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "01ad164273e8e095abc9dbd1c21e194594a671af7d528cb43ee7b4c903ba7da3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "967708a1501d3c0eb9190be406465c79f893042f182dda520ef1385a0a196f85",
+        "b0c047384fe88540181e89903b261ea505bb81b801a160387f61e021c248695c"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "ff0f652033dce30fdb1f90b01ac557903424cbc1b100734a6f9d785d4af89f49"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "08ff132ba18de1678e18a9f68bcad39cc970c94f7d219850468b2a7510cff0ce",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "a324d9beaa690177eb7c2529a5cba249a44798f6e27099f22170fdeeceb600e2"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "09767e86a596171ef17e8ec4977eb11f530654740fa3105dbbd7cd545753421e",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "79c6082788678e74613d1eedb66213fe12ba6ec953923ca9d28498cb8ae973a2"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "11d017c3b9f1ee3f44caf7203035f0461d5b57e0db8ce1bc03a9af34fa7d3f6b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "8078a2d666b269e762581ef8785ae64d94cd080ad4a07428fdda1312f1358472",
+        "973d816d125603490a611d1ff41c6f6c3dd458dbae5f9b120fe01c29a1ac35db"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "22bcbbbacd739b026a8dc484f62a31484ce4c4e31f3408b60b29b4e41d62b290",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "3e9565269dba52fa7d6f32f229d91082727e3c9ce055320f3660f4c6409de72c"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "23d466b1b134b415b66fa50c6526b4cf3e7b9258554da88d3abb371721e7ce68",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "5df9f66f347fbc4a1d9eab4d9e98a3b25bb262a1700fee6ca18f40daf1c5a52a",
+        "d99f1e27e622e7632c5894f0c528ad4ae7373ecef9cb5e0263a168ad1f2b4ace"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "2550466c9a0425fa583a70e25bb93e190fe09b61f7de4861ea8ec54b7b899db0",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "96622b03f647cd142c4572e357face9c63dabe76193e1fab65de4368f7c04905"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "25dff303c876cfdb531e2d9590ecbbb4928c8e60453c484faad66b2a3abd1556",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "6b42d22b9468fc37dc902252702dc1b14f6ebc5369519d8c331991eb09864855"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "27ac9e56fd964b62793c80b7972ea1dbc033b1f6621bec190388f27aa474277b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "3e53a980b828595ad28bb1401c4120219fd7ba30a95b098363b526c397496d77",
+        "95567ccebf5225b58a900f2900c55fc263832ef42fd24a3d16e9c54ae736c179",
+        "acc3b886977b616129bc74fd4634fb7323809ea90d0d41b9e9af0cf190e799b6"
+      ]
+    },
+    {
+      "rule": "privacy-local-file-uri",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "27ac9e56fd964b62793c80b7972ea1dbc033b1f6621bec190388f27aa474277b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public documentation example URI from upstream code, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "b4339c08f32dde2b52056e02350dd5597ef77023b2f7a8fc6cb02227c182aaa2"
+      ]
+    },
+    {
+      "rule": "privacy-unix-home-path",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "27ac9e56fd964b62793c80b7972ea1dbc033b1f6621bec190388f27aa474277b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public example path or diagnostic literal from upstream code or binaries, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "0129cc7d3216f4af9e7eb90fd6d46acae9106df7d6a15be1be38cc0f4786b4d0",
+        "8af5e44376f0cb1d21e433803bac1a8256db4ad918edf2e73bfabe1b199c4cc7",
+        "f58a69b080139ee3bc87b335a961d7b8bf1b8f00bcb27aa3463c06b2e0e5739d"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "f72bda976d145b63d4df68815bae61cd41acef4c667d8776fa141079996187a0"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "2d3df7ecb57811cf6fc43be180d9801c7c70928e5388391a6f258d889449ef4e",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "a45d91469269fc864620f6a9080a856a2b17e29245ce0440f52918b5c955cd27"
+      ]
+    },
+    {
+      "rule": "privacy-unix-home-path",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "301398a745bafd73cae5137f0b580c6dfe484f281da67ebc3845a1c89ebc589e",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public example path or diagnostic literal from upstream code or binaries, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "62ab169f3b6257f9ee4a6bda565a60cd666bb0b5fac19d537bff05d23455569e"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "306fa513e39b23a6e8747520de761809d206b99800ef41907b530226574c59ae",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e6fe5d0203cccdadbe58aa2bede4f75954a412ad8b37609013cc0b7b8381e213"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "307aff68cb7caa41cd5359c7748ce645ea62533188acb94935d4e083510ef181",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "3e53a980b828595ad28bb1401c4120219fd7ba30a95b098363b526c397496d77",
+        "95567ccebf5225b58a900f2900c55fc263832ef42fd24a3d16e9c54ae736c179",
+        "acc3b886977b616129bc74fd4634fb7323809ea90d0d41b9e9af0cf190e799b6"
+      ]
+    },
+    {
+      "rule": "privacy-local-file-uri",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "307aff68cb7caa41cd5359c7748ce645ea62533188acb94935d4e083510ef181",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public documentation example URI from upstream code, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "b4339c08f32dde2b52056e02350dd5597ef77023b2f7a8fc6cb02227c182aaa2"
+      ]
+    },
+    {
+      "rule": "privacy-unix-home-path",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "307aff68cb7caa41cd5359c7748ce645ea62533188acb94935d4e083510ef181",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public example path or diagnostic literal from upstream code or binaries, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "0129cc7d3216f4af9e7eb90fd6d46acae9106df7d6a15be1be38cc0f4786b4d0",
+        "8af5e44376f0cb1d21e433803bac1a8256db4ad918edf2e73bfabe1b199c4cc7",
+        "f58a69b080139ee3bc87b335a961d7b8bf1b8f00bcb27aa3463c06b2e0e5739d"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "36687b00db338fae421c162821c77495e85c87f759bc29de4988c252a1e6583b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "9efd7d7b0cba18e69e8505659331ddf7e1c8350b7ad819797ceab1de211878a2"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "08987f45279dc4d5cfc5ed5c8863a18c63ea153f8ed66dac9ec29560edaee977"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "3f2b291e2129181c2984e6508b51efa5be30775afbdbafe6c0f4ed076d80d9d1",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "d06ea3158d77e880481c723e37214866791a7c3167247505720c14e08f26a0bb"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "3fb0857ef0133928cf72c88dfc464e931486e88778961eedec25585e2321507f",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "b652f98104e18e1b06d27c978c7427e8337c8cfef74dd38db4e5926258e88869"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "Delta 0.0.0-beta.1 Windows x64 portable release payload at reviewed source commit",
+      "distribution_sha256": "cbed7c8e8284978022d4732a79bcd5372021e43d97681df6edbdaf772c72541f",
+      "content_sha256": "438eec3367c72097014af514ec0b7ddb3c8cc0830f7f699ab396931ed96ee888",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "000973c5ff4fcaf1e4ec8d466b5908c16702ddae8b2095b4f716a00059f32254",
+        "006068bcfb362797a2feb2e0d2436759f28aa6b8448ed853bfa6ebfabd5e6289",
+        "01531d8e5ce4c17dd9fc6d1dccaae0163574bca6e0c7cfd984cffcd4be240dbf",
+        "02aba9aa79e639dc924555a4e4a94f5a908d49a1f2a48c70424dd763ea12dd7a",
+        "0388fde757669255d970e2e5010adcb1393f10bbfdab22e21af53df84f19c92b",
+        "057339f32e33949597a98d5dcb6f026a38e687e1dd71d403cb74ae535aa57713",
+        "057e25e99379a43042b3a3a868d90ef664dd4351580cb9e4e4b66a3c15fdb426",
+        "0734bc1e9df10367eaee8a6901a81db6ac8dd73b3bcc5ebafb57d9699150e9db",
+        "0da97a94c6fb3a348693f69fcbe7892c833c33ec2e35f2dc75f555e224113f10",
+        "0ff4533e433d576b298de33ee4377416fa23b1890c1cf4ef645d9ba6c8ff92a7",
+        "1093f773239ea4554436ac11254aaf72e3fc52c85403fb2614cdb653af03f0c2",
+        "10b4a3530f0bd23edf413e135c4515bf046ce3a9036232bdbd0f32b19892af4f",
+        "126e46a3ae74d917267a4d3fd133242540510924a2c919fc2263246fcd629d9c",
+        "126ec6f41d21911f05b1a7671e509e87147215ba050531ebde52de6641f32f66",
+        "13ddf9d06ba12aedd302937e3642dd0f7327a8f38aafbaae71d23a8f2068f334",
+        "18b52eb2d86d474904fb8ea70382a97981e26ea733ac42bdb6c0562aa4a166d3",
+        "1b6b298019c146290f4ec1a78568b4fc5788e39450f97622cdb133164fd34a41",
+        "25e58b548996d2eb9966d92bcea5691cb8b11e239a124d6c29f48f298f2f4ea9",
+        "263fecafa92314151af687caaa095f243249de77d6133f1567df346294252b0c",
+        "2d817d235ed532496a17e963cb4a436926d86e546768a15ee8f7d282aa7aed98",
+        "342dfeeae91ceaa37f0492aa123f48180f77993c72659845d020eee5a958c05b",
+        "3961e58fee8734527c05a4460925e4035af095a628347465eb7e7c867fdbda16",
+        "3c48380d3065ef3df50d6f4152f6c800095da40f35da10d20781034c6d5ffdef",
+        "3d509f7522fade44977d9450a0b32bc8fc54515af8b3cbc4a7d1a0baf97ed754",
+        "3ea8dbc86b93e7e9dd074017d06ed8f4bf99ad24742120f2340184599b5d9fac",
+        "402a2c6b4983274ae90848bf9018a81d2cfa5def015f792670ea3028d73ff422",
+        "416bdf6b84f60c16d5e3eb2d057d63a7325cbc6d11984f34e087078d2f179752",
+        "42aa3ae3bb7b2aea5d1941afed9aa0290c6cf09ab8769bbf16896e014b1472a4",
+        "433e39760adf92c8983c763f768dfe6bb70ec9a03e08aae93f45f85f8ba292c8",
+        "4641d1754e68f719c1973b7294a5bd7d33dbbe0457a2a2655ed1ff40fca010f0",
+        "47b20f2acb435314080a3e5c12fa0edf5c259a98613ee63e26e36d795f200143",
+        "47e260d41f121966d0d782e8082bad050fb83348da0e71b8afed98a9cfe4a7d5",
+        "49849eab506ea36eb9db6ec12768f9158ac9f1af023e2713e3446d81de5f1a43",
+        "4e3955d97b4fa7d4fd5e727d908f87ac6315845a8f521f4b6b00a81e3d010943",
+        "4ed83c63e64092dae4937f3b1366ed577c73b93f41e132dd72e6cbfc774b8a29",
+        "51802849cadfed5397219b15d46109ca1dc9ce034ef2f5727084af9d2f921344",
+        "57e49d52040d0a335a7d9bd56b0f5ed9270a2bc8af69a474fcbc718d5a1f3456",
+        "596e19d9cc06fbc82df8f05eabf9e9d68378ad06f0310d4b32488cff0d3d662b",
+        "5c090e74478ddcb84be5cb56347126eff7d982fd5f1162a342caf7c6bb56e8d2",
+        "5e918fe35add4298ad25318775123ea4f1819f35ddfa55cc2023de5f356b52e5",
+        "5ed90975b45215d8b1f0411eb3e4ca2fdae4f051ad3ccbe50c8740560644c274",
+        "5fd17e579f72bd84aa2d1212e744c5a6d18c0416e1d36d38148fda60670ea468",
+        "635f3f692866607c293aac6bb769b9c3db6edb599202635672e1b2027ec19c34",
+        "6745fc0dc8d7a929e662a3464c3afbe4ae8dd0f4935cc3c54ee90aa256fa0ff9",
+        "68b8c20dedf77b590d62131c2190df343da1b0e826a99e2cb5210f80e2b67285",
+        "69e573aad1358bd4627d3722c45804fb58da64754cc41b1d90859759c4dcd032",
+        "6a81db04019db8930902e517365180da62ec2c626f8b471b15aae4558378e5bd",
+        "6b110da9155fcb8ebf244676ba20f450ac72df7cd511738615ed4767421049d3",
+        "72fea70e463beac261f0de53ab73f18e0330923aa74d76c1b8e8ce63938fa27c",
+        "745231aa67beb9a54ede381a3358587223054fa96808c92e87b46a1c8e9075f2",
+        "79918fac02b3f2f5f3b9f8ef7ab9c51d5e45b371d668c3af3a3f750ee6db5508",
+        "79d6ab8c8d21f8c031da759644cff2c0a6cef78d823e2f12590d094d7b346102",
+        "7c8978a2d281ad104f270cee544cf5f905b7c38cb9ff7bf2afc6a76382f66ac6",
+        "7e06d72cc1e4924bd3e30ca4e36eac3a210bfb612f28b258e879511fad78ace7",
+        "81749106ba04d00ad2471721c226ca12f1b734bfb7f326a1c286ae7249cf8b64",
+        "8399d972ee7824fed347c2a49b8b57594df63fa7a134743cf2b0f58a4199d870",
+        "8baa67e489af189af39508f7e42668bcd91acfa76cb20ced172670e4f58fc43e",
+        "8e5470f4abd310d234c1ebaf2a32785ad852e8a4d87fb9bacd946861b854e803",
+        "8e757df5bcbef82c9a9843eafdac509bb2df5ccfcfa257b1531939c9c5f819bb",
+        "8e7885165021fd64b0d045371b0aadb958dabdf446fb22f23bc8ba4d12cabc76",
+        "8f97166c67621ebf6c92382f41786d1383743b0d0e967a0948e7457152ffbc70",
+        "93e77083b8bf7962eae603984d7f45a7c3d032492a934cf56fd10cc0bf56f2c4",
+        "945319b2681fc4c426999f317a1d163be82eb4bb8d02286dc9e3f7008ad70c50",
+        "947bb6a95ec22ce1a45e5f85da67c0058e650aa12883496bcf61cf422139e67f",
+        "9592f46fce42085b38402ab1e079c89078dc246905f2f033dabed8509a56271a",
+        "9c0df7df11f6ece9bc3d5366f0694c7580ec75023a66a1000a13cc32ac060b3e",
+        "a1ca6b3b1476b08597cf0af7eb215f31e317fb7fb3128e05fb742068f6011de8",
+        "a369c82fca1739d609bd5a3c6693cd7dbbbaa98886324e2ae5f96e801bc814ad",
+        "a3756617d1fdf0f967a50ffaa3fc07ba73105eafdec38935fe54967767e444c9",
+        "a5147dbf44d8196f43aa699068bd65f873302679f4a126331cc91ced15e9b791",
+        "a7cee558e85f67488e9c85a812abf1077e4188c929e625bef49843e4d77067e6",
+        "a816e8b819e11351be6d3de625e3e81818bf0be23bb2b2c5d7841779164fce53",
+        "a85339ee2b83596c28d6dfcd1453d45fef90af4921de45fd9b23405fcece9a76",
+        "a8964c46c1ecae24d864eac04351601ebe5b90063b71d364f20e7dfd0ebe03ce",
+        "aacf884b8b0c8342768f3c2bd29c8b8871ed08a9f789df462ebc5c0c19c5b1d9",
+        "acc3f0ea3dd942ff87fe3c1899a112226e0daa5eab9716ba78a9689e3f3a3cf8",
+        "ad363c5c9377dba50de7c961b9242de047669f0854b9f93d2173d69c3db52c77",
+        "b2283fed98ce8fc434984bc0e6424bb72171f9eb20fb96d2c4e5ac6a3ffd06be",
+        "b24626026e52a821e37cf85341f297b1144eaa9047c53d86bc05bc5a3e30c42b",
+        "b5dfa3783e74c5b96ef9a85c7e6f807aab15ef225a168617a92c139f36d1888b",
+        "bd6e77e1854bfd7efae90f43a2e8bb61a7ac4c53b162123d8028f4c73cc36e60",
+        "befae5afef297537835afb1a3a6b176308b37e92193282af2d7261043d3af85a",
+        "c011d447d7b6d3e5bdf0c309eefd3a5d5cf4a94b9d00e759ad10e7838382c277",
+        "c02aadc0e0d9be18b8c113477d972e3fdc2d213930c26044ed8b2cbe09b0a253",
+        "c84adb70ffa9e6eb3d36e7bfc7c62672b09c7ac1fd03d175e8035ea95ce9d575",
+        "c92a682c15286dbe87df3999d16a06ae1be5259adaf34127db06e113859aa0de",
+        "cab0b25ce1f7c449b9e55ad9160772973c279b58420e3675926964e11484328d",
+        "cadde8b837104d5f7f8019565ff7e38a7351de4aa1028c0bfdf53b5cfea3bffe",
+        "cc847c3d2b311fa5b688c726afe0a2443ddeaa63fa35bf53b7c8ccf2bd695384",
+        "cd3a685221fdb4749a8b9117125c08ae6946e330446b6378119387b87db348a4",
+        "ce1c228b2501d2cddfb3e49a6c36bd0644a3e68b31c33744c6fb309ebe24cb69",
+        "d03eaeac900cab3e7610b6e9b8e84601849c12ed2ee0f812966bdcc4750d6cb8",
+        "d13566f306cda4b1cf8ffd2c46b52ba3e16398f5f879443563e0964097f1348a",
+        "d3cddce96c136ad01fda7293e044851562d74cc524af4e1d0699d6493d2203c1",
+        "d61a6c46f48a65954475b77ddd48bfa462856f5c71c3949921e0f928523aa5c4",
+        "d9085c0990bab3d94e1f84a24a2a46d3be8be103d89d09f1aac5ac0cb92ad0f9",
+        "de49e51d860819afc5f89ebac051fd5332e899e7eaf1a5d3ff8922a81cac58bc",
+        "e186d1b446a5e854fc247b052c2c41e1c2e7f680e96513c76a04b53c18fd2c50",
+        "e36cffb0d8ecd32c269140c497f78efbe3322f96537f5e4e4768431b65dd9cca",
+        "e3e0110df0d3da82259c2da5ed7b1a6fe4baecbca8faf5d10d0322deb31e94af",
+        "e67e340b9228925fa572f362ef7148b3d782e870cd35b562f559a2ed47d2e3fe",
+        "e69c85f8dcf2f18751b0ba76983e54cb307bd3e41483a666144da350e4758ade",
+        "e85f8101cb4af60074cc61db62ba6670b5fac903b82dad13762c52280d080716",
+        "ea1afbadc3f6944e0d5916dd4b83eb8bddec9178f7d70e96050380463cc32e8a",
+        "eac015d9ec8f76ad96d2662de2d307ce8eccf51faf9ee6905f2ac7e30a0cfc11",
+        "eb0a62171c49e2944b8ef86dc3be34ca0f11d20a851494ed48c1548e29236816",
+        "eb4827df194b0ff546d3195d0589965fff17e2cec602f67bd5c141afbc96b20e",
+        "eb800e49f2a8dcdb3de05a3cc6a00dfaacdd6101eebcf9f8aaa11fb5b4caf94d",
+        "ec08564d4aafab80b75dfe7d91dab65a670b6d09db6a75d9f2f1e48db0e8ff74",
+        "ec86085dac0640b4b2356bb6e0ea08b3b6985882a77ece8f220391857bc91683",
+        "ed336ab23c1468d25735c62003e2fd3b1113b434c9d0c3df5d1896fdf8b59071",
+        "f01b201785f8069cca0f6d5a97b602290ecfc99567c083e2691a6e88b8982aa0",
+        "f46d0811bb14caefb4998a83eb428b601eab86a2247919d75502ff46fb89c18a",
+        "f47ec4243a785b4fe02b1a5bae71ae52b3c2545ac52aadb7d6c31f6bb2f0d581",
+        "f8e73c51e9cc125584adf5324d19bb8c0aba61796824d4c147773e9c168640c0",
+        "f9c820c85939454d5cdf0ae07a65f1e4f8b7b742f60125f7535920181ddc5470",
+        "fbdcef5ad61ec87a570ef6011a2a27a644569eb2a7d4143f3ed35d9f38240a06",
+        "fca26ac82c5df6a6a44bc2e5775f0f5cd3d77e307ef4823c7928d38b82aab076",
+        "fd8f01e6334624691e0931f11cc2636d2e6503b876f31919495f0a219442732e"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "476d669a2d8bcc169bce832bdb0e5a531b3c5bac127e94422a56bbff65f6d2b0",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "a324d9beaa690177eb7c2529a5cba249a44798f6e27099f22170fdeeceb600e2"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "Node.js v24.24.0 official Windows x64 ZIP runtime (verified archive digest)",
+      "distribution_sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+      "content_sha256": "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "043e66e46b43a22fd934490fe369fcc6ac39b4928153d32da075e7f99986b817",
+        "3f6ef474f2412814cc6868537517e9fd1161efd4e3bc3121dd00860c0f3d32c3",
+        "c03f8965f520639fd25af0e1c9c3ca713cffea59822ba1b72cfe15019204ce15"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "382f10b6076092564bb94e3e7ee7ba05ca751e5a9bec4334f66548abe9d81f1a"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "4b6532654685229c61f54d843ed80f6c1736bce053aed4761a8bd10b2e2c6ef3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "32e8d1e8b74240f40321288905ad701615d1cf6e19dc606c120b76cf5e4b30ff",
+        "f2d2d6042f4d63a16ad116abbb9fe53e74b792a412179c1fccedb7bcbd262b31"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "512cfa4d5e7a7569c7ae4dd95241cb6ae2aaf648ef9ebd080c01bd24868d26e9",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "5903b0fc25a9ac1abdd72d97413da2270104525ddfa0a6982d7c3cc193304f1c",
+        "59c2583b5eddaca88c15a1151676575b06e9e24c622c5f4592ec2716521ff888"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "54f8915068e7efc348e38772fb03323cff976719f8eee4fa8e6dbb121597d937",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2056970ecaa90f16d0a87ffa1aa688a7cf100cca792f30e3061ca83185ed4230",
+        "43508bbf35cf36c22443bf3a82152dc3508668cbca71a959f63c073785c613f6",
+        "8e5d8426286261b85b52440a9fe3dc151ed69fe9e805d7d30f61caba0db6f6dc",
+        "9c646c41cf300f1d5caf4d23d62091b499ecb82af70e5cf23603a3f67c40a935",
+        "c881ba34eca497de2840f010d038836807f265378912df113b3fdcabb2119abd",
+        "d60dcb5f24b86082aa19eafe0cbbbf5991e2f387283c3a42d191c6b4c7d80b5e",
+        "e1ca6f11dab728821205ce789d1543eb6cef31aeccac7ecb9d71c6879c44de32"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "55623c4726f30176527a1e4ac05a9f79428c49e943eb8db872a3c3b2e028938f",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2d1efc7efd33105fa43e265eae392d25dea426ef60488e34fc488b4711224818",
+        "e68135c89d596e460c912a0373077a1e25eaafdccede28e474224231987a630a"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "5bba27375d93e9119f76c1015f7672cf9ad5f70952296e0842fb2243d6376869",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e069fbb9bfd63c92c55e0a023e7a714f78fca216dcc61ef6915ad88ff1dd8635"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "a64099e1b1c17cc053d0d7f5bc04b1efad8bd07e6158917c6a3f4845bd922694"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "62568a2d1337b77171ecca9db10579163446de1ba6151678e81f06cdc199971b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "4bef166b4b9bcdbee85dd157e7df5c0b0b75ffb3960380d2e806143124e518da"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "Node.js v24.24.0 official Windows x64 ZIP runtime (verified archive digest)",
+      "distribution_sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+      "content_sha256": "64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "01b8e499c0157b58515d7b055c61f33c816b08ad61a986a598a19f902d77f1cb",
+        "487b641e23d918a4eeaaa92b7d4634b10229852bfd1cbea801397672991e54c3",
+        "5c090e74478ddcb84be5cb56347126eff7d982fd5f1162a342caf7c6bb56e8d2",
+        "ad53aa699c1584cc271a8df420d4a77aab9f805c2543a7e30b0652526a4c4ec5",
+        "e5312ec466abd0beb4a0e10df8d746236c57f0b4b3e5ea766060b1879ffbf902"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "653c3065b3fa57aa510852ea943f4a359ebdfb3d962340f648a37f744f237204",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2d1efc7efd33105fa43e265eae392d25dea426ef60488e34fc488b4711224818",
+        "e68135c89d596e460c912a0373077a1e25eaafdccede28e474224231987a630a"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "662a1b0115251cfb29c6aed0f221f8847bc49c6365d1c53a62c9f4bccc2489c3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "d9cfa5b379de1517fc087ce3b8bbd4bf279e2632c42ec3661dbad7cba400056c"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "69a42c9cef22dc6e51a525d5b5241b6d4a45e38584ea165349a691862baac93a",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "9efd7d7b0cba18e69e8505659331ddf7e1c8350b7ad819797ceab1de211878a2"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "69dee148a2cc470554dfa7142e830662062394d0fe67cddd379aba90dc60d6b3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "3737e455a68fda981a2cb75b1824a4ce09670bdc60e9536dc00e11adbc701088"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "6c04522ca900f89405328f664e859b55dcd1ef477ee6206c67561ae03919a32e",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e6c3ad8ce914b0ed380ce8a996994b04363bf2642496055f608b990443ad47e3"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "6c12f89b62fce4d9a75629a68086f1bcf0192a2ce678d2caadd9f86aa1a0fa58",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "1e6553f8db38dbf9dff2701e10cb8e0c239d149d984a2dbe9345b713d4c2d973",
+        "d234c320b7d5ebd657094cc1430fb6288375063db42e9a97afdfbab19ae5d4fb",
+        "f4b13db0fcf476a772ba73814ad41c09ffed1c82351fb60c064ae888a382bdf4"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "Electron 45.8.2 official Windows x64 distribution bundled by Delta 0.0.0-beta.1",
+      "distribution_sha256": "995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3",
+      "content_sha256": "6c5e608d5ad6aabc47d95d1ff1769187f511c8d25a3c825ea8c06f47a2063391",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "019bdded3aad81bf1a3f4af9720d0785441ef7ca810d1719f60310cfa2ca7fa8",
+        "03567f8a578bc4c3f052adc313a0e6bcf1186ce50a2ed3f1199fe7d0280c6218",
+        "5040258b5dbc9b172c9b99ed90b741d16241d9a1f479edd11f904c78fceb1016",
+        "66712ded636e13bbc1f70eac1329ca98615412036be36452770a5d98cdbc0cea",
+        "756600e96448b1750f262aa7ab35b4990b4b9300d1f4d1dc422b770bfc3bb346",
+        "9079285a35ffab29d2d708b2d89b8dee10a5a36fc991e60e8b9975169e813032",
+        "9dca197de0d5ed7dde7f31f8700418ee51f6c2e3b9c9d04ea9b20dc90175feb0",
+        "a75e3660b36fee290f2142697faca1fe236f292e32985525ac3a83def8e57754",
+        "b0a3c4eb7090b2d9c44b3ee345cd97afc79efbbdf631088421ee842d469762f9",
+        "cb962172a375b5fb61100e3712b86a829aab1fa22d666789afaf290088560584",
+        "d236bca8c313769c7a188d22d9dd0400aacc1d2fb13afd56743b97280769f3d5"
+      ]
+    },
+    {
+      "rule": "privacy-unix-home-path",
+      "source": "Electron 45.8.2 official Windows x64 distribution bundled by Delta 0.0.0-beta.1",
+      "distribution_sha256": "995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3",
+      "content_sha256": "6c5e608d5ad6aabc47d95d1ff1769187f511c8d25a3c825ea8c06f47a2063391",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public example path or diagnostic literal from upstream code or binaries, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "b955c37b1703672ec7e6d7bf0bd59c47e5e87f203f8d70606866b3a32fa1898c"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "6ee0feb1f6ef996ff5a68600f8cf98909cf412d39ef3cdceaefd87d636fa1b7f",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e07f905ed2877a6db5eef64f9936358673bd195f3b69ba95816dc8738d7f66a6"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "6ef5eb44a3b8127960c27cb9c038fe89c221e139431ef33057c70811d91026ea",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2af5938021525e0989466f26eceea6af2889b5fb43db74809a3ddf822bf39ebc",
+        "456267919db1e8531b1d27271b19c64d9e08d780badce491b5fb9d90a4d18b03",
+        "93efbbe619521edfb3fb96be27e0304d6d6c429a84c4997fece2153bed16fba8"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "71368fd0f5b4129191e9afcd1e1ef2dc89a9090d3e4d80bbab92dafd032b3bef",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e30a5e85c1d82f89323d1f9fe41636ce26384e8088353bd745588083c84ca607"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "71f83c4c0621102a56d9853812777b85751bce7e9726f686f5b056c1f8a4b0e6",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "1fd39eb3d1a22461fa92a3f9de7df67b56e9901f99346a837794419854ec786f",
+        "64e005de0559e2dd6617998f5d009044fb4ed0da40f68a7dd85f0cf5dee1d056"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "7500e989c98cdfafa56867b27a9c6d78b0517fac30e866ed9fbb5da864016777",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "6caacfdbf428fd55e4ad342055ca582d2e0dd8175bf40356418ed15093dec5b0"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "7d759d54f0d4ce1beeb34ee62c587985b5042374e8de237b0dcb8cd47aa698cf",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "07857184d0133e8c57d086872006c6db23d751e63ee83cdd2f733436fdeabf4c",
+        "6bc280265fd1613ebc275aaa6f458c55948f94592b3164302b0af4ef25161546",
+        "85d4f42e5716cd86af7b5ace3e9d7c33cdcfc04d65ce64a0774223b41bd19bae",
+        "9a192fb410b286e928c5fdfe81bbb2e26808e96c87f5af88ca1c0621def8f69a"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "8089bcc08845ec143e5761f4a101a65b8c792a0dedbfeeb90a15560c0b77f768",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "0a51ee34d3f8ffc3c3d42749965b748bc9f805bd8d5e4fd2003d99f0de737fad",
+        "48d185db63dff7beaf3a60ed89d015dc76cef7a51de94ed1bfa73b15df3264ff"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "82895e2a78b911b297e7497d9d6033ab87a0afe64f4904615dacfa318d83adfa",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "8461838de18c2127098251b9f470afc6eb8bfd94af24717d817b64e549ecebc5"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "831d8aca9eb6d603718180947f6b03d6c852261a0189e85947867b91587585e6",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "93e8796ddfda193be8e3f3f72c8ff47fe6a9c623bf418f9c2e1ce9a8003180f4"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "835eb611a23301b27115ca1be9f754c876e643ceb7fe63049c6b50609a1cafeb",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "94cd65fdcfdad47deb9792b3c971c8461ce98bf4e750ad3785b6e7ef5dd5850d"
+      ]
+    },
+    {
+      "rule": "privacy-unix-home-path",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "840eecfb308c5f6884b806c124cf1e3c73b6e8a47c8b8e7a5b738c1f0614093e",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public example path or diagnostic literal from upstream code or binaries, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e69b869e2bb5fc5733dc1365d080f563ded8503de7ce58b79a26f5421153a58f",
+        "fe1fc1a7449236388eb8287e580cb958985f21b7e7005aeba4aa08dde96f88ab"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "883d40c52b86f43619074911d81830d80f29cb605a4e01a128b196e2ab666d63",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "c7ad4463d46a36a0d7a91dd72705e0374ca0cf65d382185bce3e0b8431235f06"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "88efd3a2e8ae9ab56cea22813bf1ff9c7c013a78b8863f656162dd05c74350a3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "ae64c10f09827270f2e4102542f7476ac8bd850d73724a22d107f69dc827a632",
+        "b3e474d07f82da8ac5f0ed78de0c49c443b28b6c7f66d36386b7c4fc7d99cec7"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "8bb16db1b047019e4395965f2cf3611b06c34bf86dc2d0210b3c3f91b53c21fe",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "3ee0d6fc85d04e52b6843484dba14beb30f0544b119b59a8511e8603889ab232"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "8d8c55319c7729d57be811c747452636688d54f19701ee0752b6b15ad3771d9a",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e30a5e85c1d82f89323d1f9fe41636ce26384e8088353bd745588083c84ca607"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "94c188930bb58b1be76ff99e9e83e396a257e55d5186a1cb78737b3709499941",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "ee2cf1ec0a8716f11f96e8fecdbae39dfe0d9e20b4accb8624b99f2131c475cf"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "Delta 0.0.0-beta.1 Windows x64 portable release payload at reviewed source commit",
+      "distribution_sha256": "cbed7c8e8284978022d4732a79bcd5372021e43d97681df6edbdaf772c72541f",
+      "content_sha256": "956b2ab8fbbaf629489aeee303237e31ccf01f6a3bd951341d624b27ebc8e5b9",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2c57e564312ba89c77e23087694a92456bfdaec4d8b5ed70ef5855226453b08d",
+        "e7889377b09edbb9029057a24ed3a442181340cf77d4a908b7ccf3b36df465c4"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "965ef284f7f4c176842ec2e87fa13e79feed777d56d7a21a5a3b38f1bb6dc288",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "250a8d824c02c3a87120e10fb97325e2cc100f6c1579f5c1aa55bc646a1d9deb"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "98c970de440dcfc77471610aec2377c9d9b0db2b3be6d1add524a586e1d7f422",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "909fd1d78c8887180d15cf581730363643174f64ff23c5dd85944777841a3d27"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "9a7e34fbf3903507665e3ec7ca8b3d0c11f73bf2d5a0d754a079ab9f505bafef",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "751bc7de8e22c00839a20fc849b2e628e8d82277c2277595139bbcac2500f08a",
+        "fa1f09dc9d340d8533438fdd89e381332ab25d14d4e2ed1adc609c4315f56ab3",
+        "fcdabed93fe4a27bdb6e57f5a8a3d10bb2751dd7498a47442394b201a289db05"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "9aa33a4b589874a810a4757502255112b54a8dab4af41c04b4ded035e642f7ee",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "5d592d80a5f11340c50a73750b120de8b64a4de1ec6c212714fce46dec66b001"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "9c2fefa369416a22fbd30858d1ad7a3c0eb499d235a164b8a8ebae3321864084",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "ae64c10f09827270f2e4102542f7476ac8bd850d73724a22d107f69dc827a632",
+        "b3e474d07f82da8ac5f0ed78de0c49c443b28b6c7f66d36386b7c4fc7d99cec7"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "a0ec0dab16b3666f24950f86d257930ac2ad475557b4bfe245620e0817d8a45d",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "00c4f2e5f4c22dc1118edbb7aaceb178ef3e59932852c086b4fd15fbb3030c3f",
+        "98638b707603c12f441cd66fc1d6e9d3f2f22b66e9b3d0f004719c2b40aed9e5"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "a368f64e3edd0af447556fc119ea6e8171795e3dd50ff50dc03e824be363e837",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "a4fb2f8b057ed7ed09bca91450a995d01a5d0e24bfe35c73eb1af9f0ce964e09",
+        "cf4412539723f2bf7fa89167d6d721da3c0757ccfc2a8c996f011f21a1342091"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "a7e28e4115ab2d44ae2fb86dc1f461ae248facbf92d5ce5fd97e79deb7947c9e",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2e8af2fe8b84bf7a6af679efd5454d83152902fea5b66990f51572f977ca979c"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "a832d679750e49ab433626ab196350b89964b60eb0d3edd3341887c7d5f4c128",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "0f52faa78ba4bb19c0b1f57458b4d5bab521cc963d66bb81c824dc12d01a2a68"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "a9035acb41cdb8cb0849f053a26c55e1ab38d592e6a3cc5ff0007eedae8d14ff",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2ca1f2a7ecd17c0f82d06bfaa2425aecfa8fcf3f6963b80599b0db432634ac72"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2c81ee966a4d0a58d0e4e1a618a2df1c26680ddc9d8a5d067dfa90d3665a0976"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "b6be1b6c4e8c0441448a70fc6517c8d1ad62ad6a614b1fd049f74aa86c8b9820",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "6d1cad67c89d3f297c6f21baad3e30b1d414ea7a1386f3590dd358c9da04cedd",
+        "73c9635e63f8acc2b53b57b8605188fb3f70c622e94c4008d9cd60360354d169",
+        "7abfce6955f7a14ab6336685d0e9b5aea05d5ba6c72f0fa74f6a050faa47ec0a"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "bd9d79dae9d686824db3488bc8f1c7dd387cf43a2888efb83a33620cd25c32a4",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "06b5352fdf90eec23aea879b611f0648f9982614a914c2501b677d03f1763137",
+        "4d61388d985c9488fe3eb6570b16f71c7453172b9358a5730f7445bbebba8c21",
+        "5bb30b6a8169cddba30820d3ef659d582ebfac442dd74ff298c118c90ca5a8c6",
+        "8b18355166989cd57d4badc25f62e9679dfeebcb95c31c48f107d119e7c3f2e9",
+        "bed9c8180ee34694177107b5f761844665108908cd916c5db21075d1a5ca55f5",
+        "c39a31e5d0040a355537c7dbe7b9330edffd5ef83077bba85c7863255fc7ab36",
+        "f7e8523fae19b0b33a4d41d32c2e769143315855ae4d90262801cfb2686a389b",
+        "fa27853370d43be823224b8ec9b1cfdc0f57f691f6d3e658922668212e71ca00",
+        "fb541ec6e1d636dad4dcbb86ba328df0397516d275886c581f681fb954c56ce6"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "bea8cd6ac440d6fcf5b3617c7ba49fb2917beedfc8522c0af7c95ce9a6214354",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "5d592d80a5f11340c50a73750b120de8b64a4de1ec6c212714fce46dec66b001"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "bfe768262931e1e416f56b4bde057201ae0e3a08eb5748b10d167610de56ee55",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "5d592d80a5f11340c50a73750b120de8b64a4de1ec6c212714fce46dec66b001"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "c18575656793a0d1d474d1b6834bd36e50f9b4e7ba95fc3e437610cb8de47dbb",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "20ac94448f95333963567fc7c93ebc2e94ace7e8f2af7cec68feaa50ceb37e92"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "c28289addecd9d4b48d55dab25bcc68f733f12f0ecd258ab9bebbd717cae59c9",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "7ac72357f3ef63c3e784dc944a3267a59e64322612581ce5f5227a3fc0128be2"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "cc1dfd4dafa27271e8212cd3b274eeb3f262e40a6fdab36ddc3f9696f706f58b",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "8018faccfbfa96cffb28badaabdd3a631dbddd734e5f64fcea5e89a8b70e684e",
+        "b2eb741f9d52f8b938bd00cb4b5cae648e54c981c7990932b037b6421ea1095c"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "d0547e34c211e4c01914418b514bba0f141359324fe1369734660bd75f7ffafc",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "b27794dd4fe893c74e7310dcbd397007f779496b2e5a36126471247b82a46093",
+        "c53b296616363cf3966822ea645f39d2b57f027c7c04199b6dcc9077525006b0"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "d58a5e8bb0da2dcbc51cc0b668213357a12cfd5cb03e700883c488460ce9f015",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "90a455300e24c12635a4603a1386a20f27ee8a193cf8543a57e1b956065fa2bf"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "dbd57741631ec8a3d5ac378a10260515731cb918d03fd96fb8667ff9815e3af7",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "4b32de9c4b1011c9af98a4c6712ca7f0e804146cd06f6ba3279bfeda7582414b",
+        "f010a53363098c55cc7eb0a5d8ddd586962f2bfcb333c8c8c5988efa1d2b175f"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "dcb94ff9b1e037a847bc20589dc81a1066d041fd4c16deb18b0fa968c66cf395",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "4ce4fd5f396e7024091c0bd2a254ab8e1370dc4279015f416a0b2bac1167ed48",
+        "a795fa057eae1f44bd62674a7d00315170d404319841016f2340621c5cd835bc"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "e0b03615c314c01f6b76b52a21d456cd6e55dae5639671c1a63f8fb204ae224d",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "f207ec35c967835b4d07df4cfbeae7bfe498d274dafaad9bcd2492adcaddc58b"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "e2aa0e376bd86febdcb400695d3e82c7d3a6755608705c182784e6d800ddef90",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "c5e81779abb9f4b5dd6fec0e7c81151b3855b3799bab8a132fbb534ef18d118b"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "e2eaa4603c14cb26f301e88648c12a853fa3f0f5da6d4b0972958c666e7f2ab8",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "5224e531b4a2541f866ce272b8b68683c1611248cc668f4a50df9c2a33794052",
+        "82df2bdb58310e303c4459c5056c00174d6057114c03f0fbabf4b9bb6f783310",
+        "a51ebfd786e40914eb01bd5a70771c544091fe75ebcd4f9b1b446101bf142831"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "e3b44af066615de2ea48d18d852d0762f18c0b2efcea714fa48a6f729d405b85",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "343908475e18000452a13e4b1dfaa7c3c32e6421b3891c22dbb77f85c8e7bd8a",
+        "e53ccc86c4ba87cdcb8ff832c02bb31abf64c9ef3a6ee69957a7de8462a695be"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "e5218a55fd45512966c4ee672a2b1f95cb6a66fc323d7dc89048e427b56d7c34",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "2ca1f2a7ecd17c0f82d06bfaa2425aecfa8fcf3f6963b80599b0db432634ac72"
+      ]
+    },
+    {
+      "rule": "privacy-unix-home-path",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "e5b1f69a74b76d6e7a7c89a11e52fc4200106262a94d8e0b18e5e57b36b34522",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is a public example path or diagnostic literal from upstream code or binaries, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "0de6f2503e88a06d6d13064c993648fcf07c48f5dedb6134f8959d6af1f3bbb9"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "ead805af2012a8434b58f1dab07b452370a7dcd3e9665ff64fc1d61dd2e38e9a",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "4c73ca5d88daab5f2ec77a7f9860b2ca37a45699e3440a141990918bf31705ab"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "eda81a415869e67809f6a9f3fd6056062cb83a462118e07eec5e92b2e0c40ce9",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "ff9a635fa3e7b7b6d5e8a5718681a46c33e5d004de944a4642df1b965d90e3d8"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "f1082f6d5c3a35ee95614bfb8a7f79c2782c4964652b75e46719586b308dcba9",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "3f24e43f1f317cbbf34a368ba86e3fd903f3f6fe3f52614ef0e0384a98c7b583"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "f46330e27d6009ecc3b001237e735cf58293772d2a465436a61de6f536b59a81",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "4c73ca5d88daab5f2ec77a7f9860b2ca37a45699e3440a141990918bf31705ab"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "f4ff0f211345d2496a6e9dc56d6f13f4ee52c0223ab718bfe7ebc77945af3942",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "3a62938217c976ccc5fd1f22f0d6e93e3dcdb9b5fdce6fb2393f8fdb0ac845b3"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "f655e6291356ec0de7a8f0e69f294961a2cea86678ec94588be1e6a492e278ab",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "02d0b7778c831903bf45346607752590f7229c1d32f2e9ac2d22bd98c8d042c1",
+        "f41f5a42f6ded0ee48be409208913b3da85f4b6e20eba918e1f0dc627458a414"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "Delta 0.0.0-beta.1 Windows x64 portable release payload at reviewed source commit",
+      "distribution_sha256": "cbed7c8e8284978022d4732a79bcd5372021e43d97681df6edbdaf772c72541f",
+      "content_sha256": "f68d2e434781acdaabb93b35a1ab61f138ef329ec6726915e594d563375329d3",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "12c2ab9d302f0a2157bb75c7c28359437b5557df08303f8ca0d43b69e3db56ef",
+        "23db3f91741e39ce5baa0bbc6b4e77b2a1d7a8c89720c2b3170b786d33ccbeb8",
+        "3416ab58d21947d6919187cf58ec1f5ffd2a827eb070546bd36c0234e3075720",
+        "567ad0263fd1495e3f07463c831bee06e241cc03b33855b0da4cbb05c5280bb5",
+        "5b2ab19a4558b60b96585b0398b36c49b7e70ee20948bbc0ec1250f6ddea99d3",
+        "7b1be5067994c3c22ebd7812650576fc031421fba6d15b47a30cc3d826f72d87",
+        "7b5f14cf353ae0873ce1ccd24e338dc3b700f21ffc2a9a23417dc35069b0d366",
+        "912dc531bd266fd4d6c9bad13dad0973d1f713bac3d84c76f174454f46392aaf",
+        "94ff559219a90008f70ec19b4025d9b0665a14af071fc1da70e2f4a891e59deb",
+        "a6383ec539f4ecf577c14254956a7ef677400581bf83ce393cf6bb641e7df72f",
+        "a738c0c5c4b2196ed93ff0ccf51978df2ce3c3910b3e65abfa3cb37409a4c066",
+        "b916e8a609efc2b0c34c9d8c5df6d62f5207eb9c692fee6f373b92472e257be9",
+        "bf74d67e6e70307d90042b21353955d6cb4044276108072594af70808ec73d7a",
+        "cabb064e63cc41afbc33a24d7b9fa54a6d3b273681c13af041ef2dbc5aa8a5e9",
+        "cc65b24240e213de448c1ab448ead2550855986a46bdc3c824fe048db89c3dcd",
+        "cdc100ae408fc9ea33dca931592faf4f773d952700b54b179120e091f8b29e95",
+        "d701bd99bb9778e04c775f0e6e3941089cae49250745b11223a6737a795f4902",
+        "f5210e28dd1fb297612d5b395707675e8f5a0523e000ad3e4bb0fb1bd2d5e3d0",
+        "f883cdff020f697b1f57b233ece4d2b07b161f5dfc3bc4982690d295a8c031ba",
+        "fa8371d02d42f81c6f95805c3831a0f5105c731c6efe4e8970d0828efd780895"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "f8c0805a13487310192db6ae04452c4315f5538ae87d7bc20de2904902c34027",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "e6881f7ed26c7ceab0fa9cca76d53dab527276ae2260bff546c7659787800c7b"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "fae89c9b72bd69e89fd7a3cd66adefe6ee9e7b065db274e8781207ca7a88d0ea",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "7ac72357f3ef63c3e784dc944a3267a59e64322612581ce5f5227a3fc0128be2"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "fc07ae4df2d2ea180d9504896ad017b9669164933ac90cf8dc0b26aa770573ff",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "65f45036cd018815df879d0c6163a57ad2dd8d6c314dce1912e4e883e1e62f38"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "fde2d569e9285ef352882ee87f10cbefd58b04621ee7ba1743304242b522d2ff",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "431b183573b7ab41540ced3ddc0b71055b1163fe61ecd7c782a88ba432b4ab8a"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "fe26b06965dd6802a99d8e027fc95928b11639b895c54e31cd0d6565f4aaa40c",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "4c73ca5d88daab5f2ec77a7f9860b2ca37a45699e3440a141990918bf31705ab"
+      ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "DSH 0.4.0-rc.1 official npm tarball pinned runtime dependency closure",
+      "distribution_sha256": "eaf28241648509bf3ad284941bfa80487603cc80f654664f317a8c3d11ead6ce",
+      "content_sha256": "ffe370c8785b0b688d954977ce8dc52e19e5f17962cc5f80009c85eba4925d56",
+      "reason": "Exact scanned-file digest of a pinned upstream package file shipped in the Delta portable runtime; the match is public upstream metadata, license text, or a code literal, not Delta or user data. Only this exact content digest and context are approved.",
+      "context_sha256": [
+        "208f074dcb66931c37cdf78df9e4efffa7332f278fff70b100f6f6f66e20fd37",
+        "affe2e1f2925d61f9bf31dc0dd5470f0bd40c15abf86158316b9f9e46ff6afcb"
+      ]
     }
   ]
 }
