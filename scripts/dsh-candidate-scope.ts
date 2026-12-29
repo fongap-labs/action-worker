@@ -28,10 +28,46 @@ function outsidePin(lock: Record<string, unknown>): unknown {
   return { ...lock, engine, source };
 }
 
+/** Read prospective reviewed patch data only from the immutable, protected base.
+ * The candidate or preparation artifact cannot declare its own approval.
+ */
+export async function readReviewedDshPatchSet(
+  baseLock: string, candidateLock: string, readBase: (path: string) => Promise<string | null>,
+): Promise<Record<string, string> | null> {
+  const prior=record(baseLock,"baseline lock"), next=record(candidateLock,"candidate lock");
+  if (!isJsonRecord(prior.engine) || !isJsonRecord(next.engine) || !isJsonRecord(next.source)) fail("invalid lock identity");
+  const version=String(next.engine.version);
+  if (!versionPattern.test(version)) fail("invalid version");
+  const prefix=`engine/dsh-patches/${version}/`, path=prefix+"manifest.json";
+  const raw=await readBase(path);
+  if (raw===null) return null;
+  const manifest=record(raw,"reviewed patch manifest");
+  const reviewed=manifest.reviewed_source;
+  if (manifest.schema_version!==1 || manifest.version!==version || manifest.engine!==next.engine.ref ||
+      manifest.rebased_from!==prior.engine.version || !isJsonRecord(reviewed) ||
+      reviewed.baseline_commit!==prior.engine.commit || reviewed.candidate_commit!==next.engine.commit ||
+      reviewed.artifact_digest!==next.source.tarball_integrity || !sha256.test(String(reviewed.source_diff_sha256)) ||
+      !Array.isArray(manifest.patches) || manifest.patches.length===0 || manifest.patches.length>50) fail("trusted patch review identity mismatch");
+  const files: Record<string,string>={[path]:raw};
+  for (const entry of manifest.patches) {
+    if (!isJsonRecord(entry) || typeof entry.file!=="string" || !filenamePattern.test(entry.file) ||
+        entry.target_version!==version) fail("invalid reviewed patch entry");
+    const file=prefix+entry.file;
+    if (Object.hasOwn(files,file)) fail("duplicate reviewed patch file");
+    const content=await readBase(file);
+    if (content===null || createHash("sha256").update(content).digest("hex")!==entry.sha256) fail("trusted patch digest mismatch");
+    const patch=record(content,"reviewed patch");
+    if (patch.patch_id!==entry.patch_id || patch.version!==version || patch.target!==entry.target || patch.order!==entry.order)
+      fail("trusted patch identity mismatch");
+    files[file]=content;
+  }
+  return files;
+}
+
 /** Only the pin may change; new reviewed input files are data, never a verifier or product-code edit. */
 export function assertDshCandidateScope(
   baseLock: string, candidateLock: string, changes: readonly DshFileChange[],
-  baseHasRuntimeInputs: boolean,
+  baseHasRuntimeInputs: boolean, trustedPatches: boolean = false,
 ): void {
   const prior = record(baseLock, "baseline lock");
   const next = record(candidateLock, "candidate lock");
@@ -47,12 +83,12 @@ export function assertDshCandidateScope(
   const dependency = `engine/dsh-dependencies/${version}/package-lock.json`;
   const patchPrefix = `engine/dsh-patches/${version}/`;
   if (paths.get(inputsPath) !== "M" || paths.get(decisionsPath) !== "M" ||
-      paths.get(dependency) !== "A" || paths.get(`${patchPrefix}manifest.json`) !== "A") {
+      paths.get(dependency) !== "A" || (!trustedPatches && paths.get(`${patchPrefix}manifest.json`) !== "A")) {
     fail("incomplete version-scoped runtime input cohort");
   }
   for (const [path, status] of paths) {
     if ([lockPath, inputsPath, decisionsPath, dependency].includes(path)) continue;
-    if (status !== "A" || !path.startsWith(patchPrefix) ||
+    if (trustedPatches || status !== "A" || !path.startsWith(patchPrefix) ||
         !filenamePattern.test(path.slice(patchPrefix.length))) fail(`unexpected path or status: ${path}`);
   }
 }

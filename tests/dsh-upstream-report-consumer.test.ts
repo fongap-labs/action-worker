@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readReviewedDshPatchSet } from "../scripts/dsh-candidate-scope.ts";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import {
@@ -148,7 +149,7 @@ test("policy, verifier, and environment digests match the trusted report formula
   assert.throws(() => expectedDigests({ ...inputs, nodeVersion: "unknown" }), /Node version/u);
 });
 
-test("trusted preparation appends only version-bound inputs and never changes policy", () => {
+test("trusted preparation appends only version-bound inputs and never changes policy", async () => {
   const oldVersion = "0.3.0-rc.3";
   const oldCommit = "a".repeat(40);
   const oldDigest = "sha256:" + "a".repeat(64);
@@ -185,4 +186,20 @@ test("trusted preparation appends only version-bound inputs and never changes po
   assert.throws(()=>validate({files:{...files,"engine/runtime-inputs.json":JSON.stringify({[newDigest]:input})}}),/historical/);
   assert.throws(()=>validate({files:{...files,"engine/upstream-decisions.json":JSON.stringify({upstreamTag:candidate.tag,decisions:{private:{decision:"KEEP"}}})}}),/capability/);
   assert.throws(()=>validate({},JSON.stringify({...next,excluded:[]})),/policy/);
+  const manifest=JSON.parse(files[prefix+"manifest.json"]!);
+  manifest.reviewed_source={baseline_commit:oldCommit,candidate_commit:candidate.commit_sha,
+    artifact_digest:newDigest,source_diff_sha256:"sha256:"+"c".repeat(64)};
+  const reviewedFiles:Record<string,string>={[prefix+"manifest.json"]:JSON.stringify(manifest),[prefix+"one.json"]:patch};
+  const trusted=await readReviewedDshPatchSet(baseLock,candidateLock,async path=>reviewedFiles[path]??null);
+  assert.deepEqual(trusted,reviewedFiles);
+  const reviewedReport={...report,files:{...files,...reviewedFiles}};
+  const changes=preparedCandidateFiles(reviewedReport,identity,baseLock,candidateLock,baseInputs,baseDecisions,trusted);
+  assert.equal(Object.keys(changes).length,3);
+  assert.ok(!Object.keys(changes).some(path=>path.startsWith(prefix)));
+  assert.throws(()=>preparedCandidateFiles({...reviewedReport,files:{...reviewedReport.files,[prefix+"one.json"]:patch+" "}},identity,baseLock,candidateLock,baseInputs,baseDecisions,trusted),/changed a reviewed/);
+  assert.throws(()=>preparedCandidateFiles({...reviewedReport,files:{...reviewedReport.files,[prefix+"unlisted.json"]:patch}},identity,baseLock,candidateLock,baseInputs,baseDecisions,trusted),/unexpected/);
+  await assert.rejects(readReviewedDshPatchSet(baseLock,candidateLock,async path=>path===prefix+"one.json"?patch+" ":reviewedFiles[path]??null),/digest mismatch/);
+  await assert.rejects(readReviewedDshPatchSet(baseLock,JSON.stringify({...next,engine:{...next.engine,commit:"e".repeat(40)}}),async path=>reviewedFiles[path]??null),/identity mismatch/);
+  assert.equal(await readReviewedDshPatchSet(baseLock,candidateLock,async()=>null),null);
+
 });

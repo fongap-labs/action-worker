@@ -29,7 +29,7 @@ import {
   recordDshValidationDecision,
 } from "./dsh-upstream-state.ts";
 import { assertCurrentDshTag, promotionPolicyDigest } from "./dsh-promotion-gate.ts";
-import { assertDshCandidateScope, assertDshRuntimeInputData } from "./dsh-candidate-scope.ts";
+import { assertDshCandidateScope, assertDshRuntimeInputData, readReviewedDshPatchSet } from "./dsh-candidate-scope.ts";
 import { dshCandidateBranchName, writeGithubApi } from "./dsh-upstream-pr.ts";
 import type { DshCandidateRecord, DshPromotionReceipt } from "./state-ledger.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
@@ -365,6 +365,7 @@ export function preparedCandidateFiles(
   report: unknown,
   identity: { base: string; head: string; version: string; commit: string; runId: number; attempt: number },
   baseLock: string, candidateLock: string, baseInputs: string, baseDecisions: string,
+  trusted: Readonly<Record<string,string>> | null = null,
 ): Record<string, string> {
   if (!isJsonRecord(report) || report.schema_version !== 1 || report.status !== "PASS" ||
       report.base_sha !== identity.base || report.head_sha !== identity.head ||
@@ -381,13 +382,16 @@ export function preparedCandidateFiles(
     }
     Object.defineProperty(files, path, {value, enumerable: true});
   }
-  const changes = [{path:"engine/lock.json",status:"M"}, ...Object.keys(files).map(path => ({
+  if(trusted) for(const [path,raw] of Object.entries(trusted)) {
+    if(files[path]!==raw) throw new CliError("Prepared artifact changed a reviewed base patch.",65);
+  }
+  const changes = [{path:"engine/lock.json",status:"M"}, ...Object.keys(files).filter(path=>!trusted||!Object.hasOwn(trusted,path)).map(path => ({
     path, status: ["engine/runtime-inputs.json", "engine/upstream-decisions.json"].includes(path) ? "M" : "A",
   }))];
-  assertDshCandidateScope(baseLock, candidateLock, changes, true);
+  assertDshCandidateScope(baseLock, candidateLock, changes, true,trusted!==null);
   assertDshRuntimeInputData(baseLock, candidateLock, baseInputs, files["engine/runtime-inputs.json"]!,
     baseDecisions, files["engine/upstream-decisions.json"]!, files);
-  return files;
+  return Object.fromEntries(Object.entries(files).filter(([path])=>!trusted||!Object.hasOwn(trusted,path)));
 }
 
 async function prepareProductCandidate(input: {
@@ -408,12 +412,23 @@ async function prepareProductCandidate(input: {
     readTargetFile(reader, repository, "engine/lock.json", base),
     readTargetFile(reader, repository, "engine/lock.json", head),
   ]);
+  let trusted: Record<string,string> | null;
+  try {
+    trusted=await readReviewedDshPatchSet(baseLock,candidateLock,async path=>{
+      try {return await readTargetFile(reader,repository,path,base);}
+      catch(error){if(isGithubMissing(error)) return null;throw error;}
+    });
+  } catch {
+    await recordDecision(candidate,pr,"L1","REVIEW_REQUIRED",["TRUSTED_PATCH_REVIEW_INVALID"]);
+    return false;
+  }
   if (changed.length !== 1 || changed[0]?.path !== "engine/lock.json" || changed[0]?.status !== "M") {
     try {
-      assertDshCandidateScope(baseLock,candidateLock,changed,true);
-      const files = Object.fromEntries(await Promise.all(changed.map(async change => [
+      assertDshCandidateScope(baseLock,candidateLock,changed,true,trusted!==null);
+      const files = {...(trusted??{}),...Object.fromEntries(await Promise.all(changed.map(async change => [
         change.path, await readTargetFile(reader,repository,change.path,head),
-      ] as const)));
+      ] as const)))};
+      if(trusted) for(const [path,raw] of Object.entries(trusted)) if(await readTargetFile(reader,repository,path,head)!==raw) throw new CliError("Reviewed patch changed.",65);
       assertDshRuntimeInputData(baseLock,candidateLock,baseInputs,files["engine/runtime-inputs.json"]!,
         await readTargetFile(reader,repository,"engine/upstream-decisions.json",base),files["engine/upstream-decisions.json"]!,files);
       return true;
@@ -450,7 +465,7 @@ async function prepareProductCandidate(input: {
   let files: Record<string,string>;
   try {
     files = preparedCandidateFiles(report,{base,head,version:candidate.version,commit:candidate.commit_sha,runId:id,attempt},
-      baseLock,candidateLock,baseInputs,await readTargetFile(reader,repository,"engine/upstream-decisions.json",base));
+      baseLock,candidateLock,baseInputs,await readTargetFile(reader,repository,"engine/upstream-decisions.json",base),trusted);
   } catch {
     await recordDecision(candidate,pr,"L1","REVIEW_REQUIRED",["PREPARATION_ARTIFACT_INVALID"]);
     return false;

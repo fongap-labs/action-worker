@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { isJsonRecord } from "./github-api.ts";
-import { assertDshCandidateScope, assertDshRuntimeInputData } from "./dsh-candidate-scope.ts";
+import { assertDshCandidateScope, assertDshRuntimeInputData, readReviewedDshPatchSet } from "./dsh-candidate-scope.ts";
 import { resolveDshNpmArtifact } from "./dsh-npm-artifact.ts";
 import { createGithubContentsTransport, deriveStateLedgerKeyFromStatusKeyring,
   StateLedgerStore, STATE_LEDGER_BRANCH, type StateLedgerDocument, type DshPromotionReceipt } from "./state-ledger.ts";
@@ -141,14 +141,20 @@ async function main(): Promise<void> {
     if (changes.length !== 1 || changes[0]?.status !== "M" || changes[0]?.path !== "engine/lock.json") throw new CliError("DSH artifact correction must change only the lock.", 65);
   } else {
     const baseHasRuntimeInputs = (await git(["ls-tree", base, "--", "engine/runtime-inputs.json"])).trim().length > 0;
-    assertDshCandidateScope(baseLock, candidateLock, changes, baseHasRuntimeInputs);
-    if (changes.length > 1) {
-      const fileAt = async (ref: string, path: string) => {
+    const fileAt = async (ref: string, path: string) => {
         const entry = await git(["ls-tree", ref, "--", path]);
         if (!/^100644 blob [0-9a-f]{40}\t/u.test(entry)) throw new CliError("DSH candidate inputs must be regular data blobs.", 65);
         return (await runCommand("git", ["show", `${ref}:${path}`], { cwd: targetRoot, timeoutMs: 30_000, maxBuffer: 4 * 1024 * 1024 })).toString("utf8");
       };
-      const files = Object.fromEntries(await Promise.all(changes.map(async change => [change.path, await fileAt(head, change.path)] as const)));
+    const trusted=baseHasRuntimeInputs?await readReviewedDshPatchSet(baseLock,candidateLock,async path=>{
+      const entry=await git(["ls-tree",base,"--",path]);
+      if(!entry.trim()) return null;
+      return fileAt(base,path);
+    }):null;
+    assertDshCandidateScope(baseLock,candidateLock,changes,baseHasRuntimeInputs,trusted!==null);
+    if (changes.length > 1) {
+      const files = {...(trusted??{}),...Object.fromEntries(await Promise.all(changes.map(async change => [change.path, await fileAt(head, change.path)] as const)))};
+      if(trusted) for(const [path,raw] of Object.entries(trusted)) if(await fileAt(head,path)!==raw) throw new CliError("Reviewed patch was changed.",65);
       await fileAt(base, "engine/lock.json");
       assertDshRuntimeInputData(baseLock, candidateLock,
         await fileAt(base, "engine/runtime-inputs.json"), files["engine/runtime-inputs.json"]!,
