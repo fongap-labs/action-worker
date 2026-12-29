@@ -10,10 +10,21 @@ import {
   engineChart,
   previousStatus,
   discoverDahRelease,
+  dahPublicationRoute,
   engineStart,
   engineEnd,
   engineAsset,
 } from "../governance/readme-badges/engine-status.ts";
+test("current central CI-only DAH branch is not a publication route", () => {
+  const route = dahPublicationRoute();
+  assert.equal(route?.ciOnly, true);
+  assert.equal(route?.releaseId, "");
+  assert.deepEqual(route?.channels, []);
+  assert.equal(discoverDahRelease([], "a".repeat(40), () => {
+    assert.fail("CI-only must not fetch publication provenance");
+  }, route), null);
+});
+
 const source = "a".repeat(40);
 const repo = "deepseek-ai/deepseek-harness";
 const legacy =

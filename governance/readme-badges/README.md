@@ -6,9 +6,9 @@
 
 `readme-languages.yml` 仅由 Action Worker 的 intake 调度器在每周日北京时间 04:00（周六 20:00 UTC）定期扫描，并支持在受信任默认分支手动触发（指定仓库，或留空扫描全组织）；它不响应普通代码变更、push、PR 合并、下游中央事件或语言统计 PR 自身合并。组织发现只决定扫描范围；版本化仓库策略仍是唯一 GitHub App 授权来源。仅当统计结果变化时更新 README，无变化不创建分支、提交或 PR；已有同仓库、同目标分支、同目的的 PR 沿用现有机制，不重复创建。动态 CI 徽标仍由 intake 按原事件与每小时兜底刷新，不受此触发收口影响。
 
-`languages.ts` 从每个分支的 Git blob 按字节独立分类，应用 Git 解析的 `.gitattributes` 和 LinguistJS 3.0.5 的 Linguist 元数据。结果采用 `products-v3` 分类规则与统计器版本缓存。单产品仓库保留 GitHub 原生语言条，已有中央生成区在可信完整分类后通过 PR 清理；多产品仓库在各产品分支的 README 末尾通过 `aw-readme/*` PR 更新静态 SVG；生成区无独立章节标题。失败或 UNKNOWN 分类不会清理内容。
+`languages.ts` 从每个分支的 Git blob 按字节独立分类，应用 Git 解析的 `.gitattributes` 和 LinguistJS 3.0.5 的 Linguist 元数据。结果采用 `products-v4` 分类规则与统计器版本缓存。单产品仓库保留 GitHub 原生语言条，已有中央生成区在可信完整分类后通过 PR 清理；多产品仓库在各产品分支的 README 末尾通过 `aw-readme/*` PR 更新静态 SVG；生成区无独立章节标题。失败或 UNKNOWN 分类不会清理内容。
 
-分类遵循 `DEFAULT > STATE > TASK > ARCHIVED > MIRROR > PRODUCT > UNKNOWN`。`engine/**` 上游只读镜像分支记为 MIRROR，不参与产品语言构成。孤立历史加独立项目清单和源码足以成为 PRODUCT；共享历史线路还要求新增产品清单、发行入口、产品源码及多个已合并的跨线路 PR。每个分支保留分类依据，UNKNOWN 停止可能有破坏性的清理。
+分类遵循 `DEFAULT > CI_ONLY > STATE > TASK > ARCHIVED > MIRROR > PRODUCT > UNKNOWN`。中央 [分支策略](../../policies/rulesets.json) 中明确登记的仅验收分支（如 Delta 自研内核）记为 CI_ONLY；其余 `engine/**` 保留只读镜像分类 MIRROR（如 DSH）。两类均不作为通用产品语言构成的写入目标。孤立历史加独立项目清单和源码足以成为 PRODUCT；共享历史线路还要求新增产品清单、发行入口、产品源码及多个已合并的跨线路 PR。每个分支保留分类依据，UNKNOWN 停止可能有破坏性的清理。
 
 统计器使用固定的 LinguistJS Linguist 数据，因此与 GitHub Linguist 的在线滚动规则可能存在版本差异；仓库 `.gitattributes`、生成/文档/第三方规则及二进制过滤单独应用。Other 合并低于 0.1% 的语言；圆环不显示分段标签，中心只显示占比最大的语言及其百分比。
 
@@ -106,6 +106,6 @@ https://img.shields.io/endpoint?url=<aw-state 上的状态 JSON>
 
 ### Delta 双内核状态（集中于 main）
 
-Delta 的 `engine/dsh`、`engine/dah` 只用于只读采集，均不作为语言对账写入目标。首次迁移以审核后的 PR 建立 `DELTA_ENGINE_STATUS_START/END` 唯一区域与 `docs/assets/engine-status.svg`；后续复用 `reconcile.ts` 的唯一发布入口。区域内保留版本化采集数据供连续更新比较，区域外不重新格式化。DSH 镜像提交的 Snapshot-Format、上游 tag、commit、tree 必须与官方对象相符；产品锁定值单独读取 `engine/lock.json`。DAH 首次以真实分支 HEAD 固定研发基线，显示未发布；此后不因普通开发提交或周扫更新。仅中央发布策略已登记的 DAH 路线，其已发布 Stable Release、独立 tag、来源证据、分支祖先关系全部一致时推进版本。当前中央未登记 engine/dah，不新增发布权限或发布流程；此时保持未发布基线。首次没有上次 DSH 展示基线时变更显示暂无数据。
+Delta 的 `engine/dsh`、`engine/dah` 只用于只读采集，均不作为语言对账写入目标。首次迁移以审核后的 PR 建立 `DELTA_ENGINE_STATUS_START/END` 唯一区域与 `docs/assets/engine-status.svg`；后续复用 `reconcile.ts` 的唯一发布入口。区域内保留版本化采集数据供连续更新比较，区域外不重新格式化。DSH 镜像提交的 Snapshot-Format、上游 tag、commit、tree 必须与官方对象相符；产品锁定值单独读取 `engine/lock.json`。DAH 首次以真实分支 HEAD 固定研发基线，显示未发布；此后不因普通开发提交或周扫更新。仅中央发布策略已登记的 DAH 路线，其已发布 Stable Release、独立 tag、来源证据、分支祖先关系全部一致时推进版本。当前中央已将 `engine/dah` 登记为仅验收（`ci_only`），没有发布标识及发布渠道，因此保持未发布基线，不新增发布权限或发布流程。首次没有上次 DSH 展示基线时变更显示暂无数据。
 
 每周及手动对账扫描两分支；既有 intake 的 DSH state-recovery 步骤复用已有令牌，仅在镜像 SHA、产品锁或经过验证的 DAH 正式发布变化后更新，不新增 cron、工作流或 DAH 周期。未发现变化不获取源码、不提交。同步成功后下一轮现有调度观察已验证的镜像树，不依赖修改镜像源码或添加推送事件。采集异常、标记异常或镜像不一致时停止本次更新、保留上一完整有效区域；扫描器升级等待完整扫描。生成图复用中央语言分组、色彩和字节统计，品牌色仅用于内核标题及标识。自动更新只通过普通文档 PR，不触发产品发布。

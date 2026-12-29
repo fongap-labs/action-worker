@@ -12,6 +12,7 @@ import {
 } from "../governance/readme-badges/composition.ts";
 import { countLanguages, git } from "../governance/readme-badges/languages.ts";
 import { changes, isDeferredReview } from "../governance/readme-badges/reconcile.ts";
+import { repositoryBranches } from "../scripts/branch-publication-policy.ts";
 
 function fixture(t: import("node:test").TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "languages-"));
@@ -54,6 +55,15 @@ test("default overrides patterns and a neutral name alone proves nothing", () =>
   ] as const)
     assert.equal(preliminary(name, "trunk")?.[0], type);
   assert.equal(preliminary("other", "trunk"), null);
+});
+test("CI-only classification uses the governed branch policy rather than engine naming", () => {
+  const ciOnly = new Set(
+    repositoryBranches("fongap-labs/delta").filter(branch => branch.ciOnly).map(branch => branch.branch),
+  );
+  assert.deepEqual(preliminary("engine/dah", "main", ciOnly), ["CI_ONLY", "central governed branch policy: ci_only"]);
+  assert.equal(preliminary("engine/dsh", "main", ciOnly)?.[0], "MIRROR");
+  assert.equal(preliminary("engine/dah", "main", new Set())?.[0], "MIRROR");
+  assert.equal(preliminary("research", "trunk", new Set(["research"]))?.[0], "CI_ONLY");
 });
 test("real Git history distinguishes orphan projects, related projects, missing objects and cross-line PRs", (t) => {
   const { dir, write, commit } = fixture(t);
