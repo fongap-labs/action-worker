@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   COMPACTION_MESSAGE_PREFIX,
+  countActiveStateWriters,
   createReplacementCommit,
+  MAINTENANCE_LOCK_REF,
   evaluateHistoryCompaction,
   lastCompactionFromRoot,
   planMaintenanceLock,
@@ -28,7 +30,7 @@ function git(directory: string, args: string[]): string {
 const nowIso = "2026-12-23T00:00:00.000Z";
 const nowMs = Date.parse(nowIso);
 
-test("compaction requires both size triggers, cooldown, and a known quiet window", () => {
+test("compaction uses state history independently of whole repository size, cooldown, and quiet window", () => {
   const base = {
     mode: "dry-run" as const,
     now_ms: nowMs,
@@ -43,8 +45,7 @@ test("compaction requires both size triggers, cooldown, and a known quiet window
   assert.equal(evaluateHistoryCompaction({ ...base, mode: "apply" }).apply, true);
 
   const small = evaluateHistoryCompaction({ ...base, repository_bytes: 1024 });
-  assert.equal(small.eligible, false);
-  assert.match(small.reasons.join(" "), /repository/);
+  assert.equal(small.eligible, true);
 
   const thinHistory = evaluateHistoryCompaction({ ...base, history_bytes: 1024 });
   assert.equal(thinHistory.eligible, false);
@@ -67,7 +68,7 @@ test("compaction requires both size triggers, cooldown, and a known quiet window
 });
 
 test("managed tag refs parse seconds or milliseconds and expire deterministically", () => {
-  const prefix = "refs/tags/aw-state-recovery-";
+  const prefix = "refs/tags/aw-state-recovery-verified-";
   assert.equal(tagRefEpoch(`${prefix}1766400000`, prefix), 1_766_400_000_000);
   assert.equal(tagRefEpoch(`${prefix}1766400000000`, prefix), 1_766_400_000_000);
   assert.equal(tagRefEpoch(`${prefix}not-a-time`, prefix), null);
@@ -85,6 +86,7 @@ test("managed tag refs parse seconds or milliseconds and expire deterministicall
 
 test("the maintenance lock is free, held, or stale by its encoded age", () => {
   const prefix = "refs/tags/aw-state-maintenance-";
+  assert.equal(planMaintenanceLock([MAINTENANCE_LOCK_REF], nowMs).state, "held");
   assert.deepEqual(planMaintenanceLock([], nowMs), { state: "free", active: null, stale: [] });
   const held = planMaintenanceLock([`${prefix}${nowMs - 1000}`], nowMs, 60_000);
   assert.equal(held.state, "held");
@@ -180,4 +182,67 @@ test("snapshot verification opens every encrypted shard and badge", (t) => {
     rmSync(directory, { recursive: true, force: true });
   }
   t.diagnostic("snapshot verification is read-only and rejects a wrong key");
+});
+
+test("writer inventory includes every workflow and fails closed on unknown/truncated data", async () => {
+  const seen: string[] = [];
+  const read = async (status: string) => {
+    seen.push(status);
+    const runs = status === "in_progress" ? [{ id: 42 }, { id: 7 }] :
+      status === "queued" ? [{ id: 8 }, { id: 7 }] : [];
+    return { total_count: runs.length, workflow_runs: runs };
+  };
+  assert.equal(await countActiveStateWriters(read, 42), 2);
+  assert.equal(seen.length, 5);
+  assert.equal(await countActiveStateWriters(read, NaN), null);
+  assert.equal(await countActiveStateWriters(async () => ({ total_count: 101, workflow_runs: [] }), 42), null);
+  assert.equal(await countActiveStateWriters(async () => ({ total_count: 1, workflow_runs: [{ id: "bad" }] }), 42), null);
+});
+
+test("recovery retention never deletes pending or legacy recovery refs", () => {
+  const expired = nowMs - 8 * 24 * 60 * 60 * 1000;
+  const verified = `refs/tags/aw-state-recovery-verified-${expired}`;
+  const pending = `refs/tags/aw-state-recovery-pending-${expired}`;
+  const legacy = `refs/tags/aw-state-recovery-${expired}`;
+  assert.deepEqual(planTagCleanup([verified, pending, legacy], "refs/tags/aw-state-recovery-verified-", nowMs, 7 * 24 * 60 * 60 * 1000).remove, [verified]);
+});
+
+test("isolated Git remote refuses stale lease and permits post-compaction updates", () => {
+  const directory = mkdtempSync(join(tmpdir(), "aw-lease-rehearsal-"));
+  try {
+    const work = join(directory, "work");
+    const remote = join(directory, "remote");
+    mkdirSync(work);
+    mkdirSync(remote);
+    git(remote, ["init", "--bare", "-q"]);
+    git(work, ["init", "-q", "-b", "aw-state"]);
+    git(work, ["config", "user.name", "State test"]);
+    git(work, ["config", "user.email", "state-test"]);
+    writeFileSync(join(work, "state.json"), "initial");
+    git(work, ["add", "."]);
+    git(work, ["commit", "-qm", "state"]);
+    git(work, ["push", remote, "aw-state"]);
+    const run = createGitRunner(work);
+    const old = git(work, ["rev-parse", "HEAD"]).trim();
+    const staleReplacement = createReplacementCommit(run, old, nowIso);
+    writeFileSync(join(work, "state.json"), "concurrent update");
+    git(work, ["commit", "-qam", "new state"]);
+    git(work, ["push", remote, "aw-state"]);
+    const current = git(work, ["rev-parse", "HEAD"]).trim();
+    assert.throws(() => git(work, ["push", `--force-with-lease=refs/heads/aw-state:${old}`, remote, `${staleReplacement.commit}:refs/heads/aw-state`]));
+    assert.equal(git(remote, ["rev-parse", "aw-state"]).trim(), current);
+    const candidate = createReplacementCommit(run, current, nowIso);
+    git(work, ["push", remote, `${current}:refs/tags/recovery-test`]);
+    git(work, ["push", `--force-with-lease=refs/heads/aw-state:${current}`, remote, `${candidate.commit}:refs/heads/aw-state`]);
+    assert.equal(git(remote, ["rev-parse", "aw-state^{tree}"]).trim(), candidate.tree);
+    assert.equal(git(remote, ["show", "aw-state:state.json"]), "concurrent update");
+    assert.equal(git(remote, ["rev-parse", "refs/tags/recovery-test"]).trim(), current);
+    git(work, ["checkout", "-q", "--detach", candidate.commit]);
+    writeFileSync(join(work, "state.json"), "after maintenance");
+    git(work, ["commit", "-qam", "post-maintenance state"]);
+    git(work, ["push", remote, "HEAD:refs/heads/aw-state"]);
+    assert.equal(git(remote, ["show", "aw-state:state.json"]), "after maintenance");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

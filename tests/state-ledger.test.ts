@@ -892,3 +892,19 @@ test("compressed ledger envelopes reject corrupt or oversized decompression", ()
     { message: "State ledger compressed document is invalid or oversized." }
   );
 });
+
+test("GitHub state publication refuses held or unreadable maintenance refs before any write", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    const transport = createGithubContentsTransport({ repository: "fongap-labs/action-worker", readToken: "read-token", writeToken: "write-token" });
+    for (const refs of [[{ ref: "refs/tags/aw-state-maintenance-lock" }], null, {}]) {
+      globalThis.fetch = async (url) => {
+        assert.match(String(url), /matching-refs\/tags\/aw-state-maintenance-/);
+        return Response.json(refs);
+      };
+      await assert.rejects(transport.write("state/v1/repo-a.json", "encrypted", null, "test"), /maintenance lock is held or unreadable/);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

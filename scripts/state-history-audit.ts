@@ -118,8 +118,8 @@ export function buildCompactionPlan(
   // production rewrites are an explicit, documented manual operation.
   const allowed = false;
   const reason = options.shared_maintenance_lock
-    ? "Rehearsal only: this tool never pushes. Follow docs/STATE_LEDGER_LIFECYCLE.md for the manual conditional update."
-    : "No shared maintenance lock currently covers every aw-state writer (state ledger CAS, badge ref update, DSH discovery), so automatic history rebuild stays disabled.";
+    ? "Rehearsal only: this tool never pushes. Follow docs/STATE_LEDGER_LIFECYCLE.md for the guarded conditional update."
+    : "Rehearsal only: this read-only audit never authorizes a production rewrite; the maintenance lock and quiet window must be verified by the separate guarded command.";
   return {
     production_rewrite_allowed: allowed,
     reason,
@@ -253,18 +253,17 @@ export function auditStateHistory(
   }
   const exclusiveBytes = sizes.reduce((sum, size) => sum + nonNegativeInteger(size, "object size"), 0);
 
-  const recentCommits = run(["log", "--format=%H", "--since=7 days ago", stateBranch])
-    .split(/\r?\n/)
-    .filter(Boolean);
+  // Reachability difference, not all ancestors of the newest commits.
+  // Use the supplied clock so the measurement is reproducible.
+  const cutoff = nowSeconds - 7 * 24 * 60 * 60;
+  const oldObjects = parsed.filter((entry) => entry.at < cutoff).map((entry) => entry.commit);
+  const hasRecentCommit = parsed.some((entry) => entry.at >= cutoff && entry.at <= nowSeconds);
   let bytes7d = 0;
-  if (recentCommits.length > 0) {
+  if (hasRecentCommit) {
     const recentObjects = run(
-      ["rev-list", "--objects", "--stdin", "--not", mainBranch],
-      `${recentCommits.join("\n")}\n`
-    )
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => line.split(" ")[0] as string);
+      ["rev-list", "--objects", "--stdin"],
+      [stateBranch, `^${mainBranch}`, ...oldObjects.map((commit) => `^${commit}`)].join("\n") + "\n"
+    ).split(/\r?\n/).filter(Boolean).map((line) => line.split(" ")[0] as string);
     if (recentObjects.length > MAX_AUDITED_OBJECTS) {
       throw new CliError("Recent history audit object count exceeds its bound.", 65);
     }
@@ -272,9 +271,7 @@ export function auditStateHistory(
       const recentSizes = run(
         ["cat-file", "--batch-check=%(objectsize:disk)"],
         `${recentObjects.join("\n")}\n`
-      )
-        .split(/\r?\n/)
-        .filter(Boolean);
+      ).split(/\r?\n/).filter(Boolean);
       if (recentSizes.length !== recentObjects.length) {
         throw new CliError("Recent history audit object size listing is incomplete.", 65);
       }
@@ -345,7 +342,7 @@ export function auditStateHistory(
     },
     repository: {
       local_object_bytes: localObjectBytes,
-      note: "Local object store covers every fetched ref; aw-state's share is the exclusive figure above.",
+      note: "Local object store covers every fetched ref; the history figure is relative to the product branch, not a guaranteed reclaimable byte count.",
     },
     capacity: {
       snapshot_level: snapshotLevel(snapshotBytes),
@@ -382,7 +379,7 @@ async function main(): Promise<void> {
   }
   if (process.argv.includes("--apply")) {
     throw new CliError(
-      "History rewrite is refused: no shared maintenance lock proof covers every aw-state writer. Use the documented manual procedure.",
+      "History audit is read-only. Use the independently authorized guarded maintenance procedure.",
       65
     );
   }

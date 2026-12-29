@@ -170,6 +170,7 @@ function gitHubFixture({ current = currentDocuments('success'), beforePatch, pat
       const method = init?.method ?? 'GET';
       const data = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
       calls.push([method, path, data]);
+      if (method === 'GET' && path.endsWith('/git/matching-refs/tags/aw-state-maintenance-')) return body([]);
       if (method === 'GET' && path.includes(statePathPrefix)) {
         assert.ok(path.endsWith(statePathPrefix + stateSettings.branch));
         return body({ object: { sha: model.head } });
@@ -487,4 +488,13 @@ test('older completion cannot overwrite newer running observation after state re
   assert.equal(model.contents('ledger/core.json'), 'new ledger');
   assert.equal(model.patches.length, 1);
   await assert.rejects(refresh({ config, stateApi: api, actionsApi, controlCiRef: 'unregistered', ...options }), /not registered/);
+});
+
+test('badge publication fails closed on the shared maintenance lock', async () => {
+  const { api, model } = gitHubFixture();
+  const get = api.get.bind(api);
+  api.get = async (endpoint) => endpoint.includes('/git/matching-refs/tags/aw-state-maintenance-')
+    ? [{ ref: 'refs/tags/aw-state-maintenance-lock' }] : get(endpoint);
+  await assert.rejects(applyPlan(api, stateSettings, async () => ({ writes: [{ path: ciPaths()[0] ?? '', text: '{}' }], deletes: [] }), options), /maintenance lock is held/);
+  assert.equal(model.patches.length, 0);
 });

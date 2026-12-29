@@ -9,6 +9,7 @@
 //   AW_STATE_WRITE_TOKEN   App token with Contents: write on the state repository
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { maintenanceLockEndpoint, stateMaintenanceIsFree } from '../../scripts/state-maintenance-contract.ts';
 
 import {
   buildStateDocument,
@@ -261,6 +262,12 @@ export async function applyPlan(api, state, buildPlan, { message = COMMIT_MESSAG
       tree: tree.sha,
       parents: [head.sha],
     });
+    // Same maintenance fence as encrypted state writes; the conditional
+    // fast-forward remains the final commit-point guard.
+    const locks = await api.get(`/${maintenanceLockEndpoint(state.repository)}`);
+    if (!stateMaintenanceIsFree(locks)) {
+      throw new Error('State maintenance lock is held or unreadable; retry later.');
+    }
     try {
       const updated = await api.request('PATCH', `/repos/${state.repository}/git/refs/heads/${state.branch}`, {
         sha: commit.sha,
