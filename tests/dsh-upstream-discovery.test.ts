@@ -8,6 +8,7 @@ import {
   compareDshVersions,
   discoverDshUpstreamCandidates,
   parseDshTagRefs,
+  upstreamGitCommitReader,
   type DshReleaseTag,
 } from "../scripts/dsh-upstream-discovery.ts";
 import { readDshValidationPolicy } from "../scripts/dsh-upstream-validation.ts";
@@ -264,4 +265,16 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
     (workflow.on as Record<string, unknown>).schedule,
     [{ cron: "17 * * * *" }, { cron: "17 3 * * 1" }, { cron: "0 20 * * 6" }]
   );
+});
+
+test("production discovery and mirror share the same public immutable Git proof, without anonymous REST", async () => {
+  const discovery = readFileSync("scripts/dsh-upstream-discovery.ts", "utf8");
+  const mirror = readFileSync("scripts/dsh-mirror-reconcile.ts", "utf8");
+  assert.match(discovery, /const upstreamReader = upstreamGitCommitReader\(\);/u);
+  assert.match(mirror, /import \{ compareDshVersions, upstreamGitCommitReader \} from "\.\/dsh-upstream-discovery\.ts";/u);
+  assert.match(mirror, /const upstreamReader = upstreamGitCommitReader\(\);/u);
+  assert.doesNotMatch(discovery, /const upstreamReader = new GithubReader/u);
+  const reader = upstreamGitCommitReader();
+  await assert.rejects(reader.get(`repos/other/repository/commits/${sha("a")}`), /Unsupported DSH upstream commit proof/u);
+  await assert.rejects(reader.get("repos/deepseek-ai/deepseek-harness/commits/main"), /Unsupported DSH upstream commit proof/u);
 });

@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   GithubHttpError,
   GithubReader,
@@ -433,6 +436,41 @@ async function readUpstreamTags(policy: DshValidationPolicy): Promise<DshRelease
   return parseDshTagRefs(output, policy.release_tag_prefix);
 }
 
+/** Public Git transport for immutable commit/tree proofs. Discovery already
+ * observes official tags through Git. Fetch commit metadata only, never check
+ * out or execute upstream code, and avoid shared anonymous REST rate limits. */
+export function upstreamGitCommitReader(): Pick<GithubReader, "get"> {
+  const cache = new Map<string, Promise<unknown>>();
+  return {
+    async get(path) {
+      const match = /^repos\/deepseek-ai\/deepseek-harness\/commits\/([0-9a-f]{40})$/u.exec(path);
+      const sha = match?.[1];
+      if (!sha) throw new CliError("Unsupported DSH upstream commit proof.", 65);
+      let proof = cache.get(sha);
+      if (!proof) {
+        proof = (async () => {
+          const dir = await mkdtemp(join(tmpdir(), "aw-dsh-proof-"));
+          try {
+            await runText("git", ["init", "--bare", "-q", dir]);
+            await runText("git", [`--git-dir=${dir}`, "-c", "credential.helper=", "-c", "protocol.file.allow=never",
+              "fetch", "--depth=1", "--filter=tree:0", "--no-tags", "--no-recurse-submodules",
+              `https://github.com/deepseek-ai/deepseek-harness.git`, sha], { timeoutMs: 60_000, maxBuffer: 64 * 1024 });
+            const fetched = (await runText("git", [`--git-dir=${dir}`, "rev-parse", "FETCH_HEAD^{commit}"])).trim();
+            const content = await runText("git", [`--git-dir=${dir}`, "cat-file", "-p", sha]);
+            const tree = /^tree ([0-9a-f]{40})\n/u.exec(content)?.[1];
+            if (fetched !== sha || !tree) throw new CliError("DSH official Git commit proof is invalid.", 65);
+            return { sha, commit: { tree: { sha: tree } } };
+          } finally {
+            await rm(dir, { recursive: true, force: true });
+          }
+        })();
+        cache.set(sha, proof);
+      }
+      return await proof;
+    },
+  };
+}
+
 export async function discoverDshUpstreamCandidates(
   policy: DshValidationPolicy,
   reader: Pick<GithubReader, "get">,
@@ -537,7 +575,7 @@ async function main(): Promise<void> {
   validateRepositoryCapability(policy.target_repository, accessPolicy, "pr");
   const targetToken = process.env.AW_DSH_TARGET_READ_TOKEN ?? process.env.AW_CONTROL_TOKEN ?? "";
   const targetReader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", targetToken);
-  const upstreamReader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", "");
+  const upstreamReader = upstreamGitCommitReader();
   const store = createDshStateStore();
   const shard = "dsh-upstream";
   const initialState = await store?.read(shard);
