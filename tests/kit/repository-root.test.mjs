@@ -9,11 +9,18 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("../../scripts/check-repository-root.mjs", import.meta.url));
 const valid = { "AGENTS.md": "# Rules", "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md)." };
 
+/**
+ * @param {Record<string, string>} files
+ * @param {number} expected
+ * @param {RegExp} [message]
+ */
 function check(files, expected, message) {
   const root = mkdtempSync(join(tmpdir(), "root-rules-"));
   try {
     for (const [name, content] of Object.entries(files)) {
-      if (name.includes("/")) mkdirSync(join(root, name.slice(0, name.lastIndexOf("/"))), { recursive: true });
+      if (name.includes("/")) {
+        mkdirSync(join(root, name.slice(0, name.lastIndexOf("/"))), { recursive: true });
+      }
       writeFileSync(join(root, name), content);
     }
     const result = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
@@ -30,6 +37,8 @@ test("npm lockfile alone passes", () => check({ ...valid, "package-lock.json": "
 test("pnpm lockfile alone passes", () => check({ ...valid, "pnpm-lock.yaml": "" }, 0));
 test("Claude include points to AGENTS.md", () =>
   check({ ...valid, "CLAUDE.md": "@AGENTS.md\r\n" }, 0));
+test("approved plain-text Claude redirect passes", () =>
+  check({ ...valid, "CLAUDE.md": "本仓库所有开发与协作规则统一以 AGENTS.md 为准，修改任何代码或文档前请先完整阅读 AGENTS.md。" }, 0));
 test("root AGENT_CONTEXT.md is rejected", () =>
   check({ ...valid, "AGENT_CONTEXT.md": "Old rules" }, 1, /merge its rules into AGENTS.md/));
 test("missing AGENTS.md is rejected", () =>
