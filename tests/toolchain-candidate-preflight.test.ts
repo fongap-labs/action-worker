@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -98,4 +100,23 @@ test("stale policy and altered candidate identities cannot proceed", () => {
   );
   assert.equal(altered.status, "blocked");
   assert.equal(altered.candidates[0]?.reason, "candidate_identity_mismatch");
+});
+
+test("toolchain candidate help needs no ledger credentials and unknown flags are not report paths", () => {
+  const script = fileURLToPath(new URL("../scripts/toolchain-candidate-preflight.ts", import.meta.url));
+  const invoke = (...args: string[]) => spawnSync(process.execPath, [script, ...args], {
+    encoding: "utf8",
+    timeout: 5000,
+    env: { PATH: "", SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR },
+  });
+  const help = invoke("--help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /report-path/);
+  assert.match(help.stdout, /read-only/i);
+  for (const args of [["--dry-run"], ["--bogus"], ["report.json", "--bad"]]) {
+    const error = invoke(...args);
+    assert.equal(error.status, 64, error.stderr);
+    assert.equal(error.stdout, "");
+    assert.match(error.stderr, /Usage:/);
+  }
 });

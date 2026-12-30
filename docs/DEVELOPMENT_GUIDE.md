@@ -73,6 +73,7 @@ Action Worker 负责：
 
 - `npm run preflight`：快速执行 TypeScript 类型检查、Biome 和关键环境/发布契约测试。
 - `npm run preflight -- full`：执行完整本地单测、格式检查与 Python 源码命名回归。
+- `npm --silent run preflight -- full --dry-run`：仅输出将执行的 JSON 命令清单，不运行检查、不代表验收通过；未知或重复参数退出 64。
 
 这是零新增依赖的本地检查入口，不强制安装 Git Hook、Docker 或 act，也不运行需要 GitHub App、远程权限、签名密钥、受保护 Runner 或真实生产环境的检查。`validate-merge`、Security Gate、CI Evidence 和 Main Write Guard 始终以 GitHub 执行结果为准。
 

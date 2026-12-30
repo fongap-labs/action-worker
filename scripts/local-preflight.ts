@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { isMain } from "./runtime-command.ts";
+import { CliError, handleError, isMain } from "./runtime-command.ts";
 
 export type PreflightMode = "quick" | "full";
 export type PreflightStep = { command: string; args: string[] };
@@ -41,24 +41,46 @@ function runStep(step: PreflightStep): void {
   }
 }
 
+const usage = "Usage: npm run preflight [-- [quick|full] [--dry-run]]";
+
 function main(): void {
-  const mode = process.argv[2] ?? "quick";
-  if (mode === "--help" || mode === "-h") {
+  const args = process.argv.slice(2);
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
     console.log(
-      "Usage: npm run preflight [-- quick|full]\n" +
+      usage + "\n" +
         "quick: typecheck, lint and focused environment/release contracts\n" +
         "full:  all local typecheck/lint/tests\n" +
+        "--dry-run: print the JSON command plan without running checks\n" +
+        "Example: npm --silent run preflight -- full --dry-run\n" +
         "Neither mode replaces remote security, GitHub permission, runner isolation or merge checks."
     );
     return;
   }
-  if (mode !== "quick" && mode !== "full") {
-    throw new Error(`Unknown preflight mode: ${mode}. Use quick or full.`);
+  let mode: PreflightMode | undefined;
+  let dryRun = false;
+  for (const arg of args) {
+    if ((arg === "quick" || arg === "full") && mode === undefined) {
+      mode = arg;
+    } else if (arg === "--dry-run" && !dryRun) {
+      dryRun = true;
+    } else {
+      throw new CliError(`Invalid or repeated preflight argument. ${usage}`, 64);
+    }
   }
-  for (const step of preflightSteps(mode)) runStep(step);
+  mode ??= "quick";
+  const steps = preflightSteps(mode);
+  if (dryRun) {
+    console.log(JSON.stringify({ schema_version: 1, mode, dry_run: true, steps }));
+    return;
+  }
+  for (const step of steps) runStep(step);
   console.log("[preflight] Local checks passed; GitHub validate-merge remains authoritative.");
 }
 
 if (isMain(import.meta.url)) {
-  main();
+  try {
+    main();
+  } catch (error) {
+    handleError(error);
+  }
 }
