@@ -62,6 +62,13 @@ function parseEngineLock(raw: string, repository: string): EngineLock {
   return value as EngineLock;
 }
 
+const DSH_CANDIDATE_BRANCH_PREFIX = "automation/dsh-upgrade-";
+
+export function isDshCandidateBranchName(ref: string): boolean {
+  return ref.startsWith(DSH_CANDIDATE_BRANCH_PREFIX) &&
+    /^[A-Za-z0-9._-]{1,128}-[0-9a-f]{12}$/u.test(ref.slice(DSH_CANDIDATE_BRANCH_PREFIX.length));
+}
+
 export function dshCandidateBranchName(version: string, commitSha: string): string {
   if (
     !version ||
@@ -72,7 +79,7 @@ export function dshCandidateBranchName(version: string, commitSha: string): stri
     throw new CliError("DSH candidate branch identity is invalid.", 65);
   }
   const safeVersion = version.replace(/[^A-Za-z0-9._-]/gu, "-");
-  return `automation/dsh-upgrade-${safeVersion}-${commitSha.slice(0, 12)}`;
+  return `${DSH_CANDIDATE_BRANCH_PREFIX}${safeVersion}-${commitSha.slice(0, 12)}`;
 }
 
 export function prepareDshCandidateEngineLock(

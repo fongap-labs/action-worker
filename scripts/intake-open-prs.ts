@@ -34,6 +34,8 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
+import { isDshCandidateBranchName } from "./dsh-upstream-pr.ts";
+import { readDshValidationPolicy } from "./dsh-upstream-validation.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { prefetchOpenPullRequests } from "./graphql-prefetch.ts";
 import { hasRelevantControlChange, trustedIntakeTarget } from "./intake-event-scope.ts";
@@ -90,6 +92,7 @@ export type IntakeResult = {
   blocked_status_capacity?: number;
   blocked_ci_evidence?: number;
   deferred_dispatches?: number;
+  waiting_dsh_native_validation?: number;
 };
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -718,6 +721,26 @@ export async function scanOpenPullRequests(
       const baseRef = getJsonString(pull.pull.base, "ref");
       const baseRepo = isJsonRecord(pull.pull.base) ? pull.pull.base.repo : undefined;
       const headRepo = isJsonRecord(pull.pull.head) ? pull.pull.head.repo : undefined;
+      // The native DSH candidate consumer owns validation and readiness.
+      // Do not reserve ordinary PR governance for an unready, App-authored
+      // candidate: its promotion receipt cannot exist until native validation.
+      // Ready candidates still use every ordinary gate, and no status is
+      // written here. Existing pending runs are counted above.
+      if (
+        pull.pull.draft === true &&
+        isDshCandidateBranchName(headRef) &&
+        isJsonRecord(baseRepo) &&
+        baseRepo.private === false &&
+        baseRepo.full_name === repository &&
+        getJsonString(headRepo, "full_name") === repository &&
+        evaluatePrTrust(pull.pull, [], pull.headSha).basis === "managed-app"
+      ) {
+        const dshPolicy = readDshValidationPolicy();
+        if (repository === dshPolicy.target_repository && baseRef === dshPolicy.target_branch) {
+          result.waiting_dsh_native_validation = (result.waiting_dsh_native_validation ?? 0) + 1;
+          continue;
+        }
+      }
       if (
         supportsNonDefaultPrCi(repository, baseRef) &&
         repository !== controlRepository &&
@@ -1311,7 +1334,7 @@ async function main(): Promise<void> {
   console.log(JSON.stringify(result));
   await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "### PR intake (not final PR verdicts)",
-    `Scan execution completed; merge queue errors: ${queues.errors}; blocked unauthorized: ${result.blocked_unauthorized}; repair blocked: ${result.repair_blocked}; blocked status capacity: ${result.blocked_status_capacity ?? 0}; deferred dispatch attempts: ${result.deferred_dispatches ?? 0}.`,
+    `Scan execution completed; merge queue errors: ${queues.errors}; blocked unauthorized: ${result.blocked_unauthorized}; repair blocked: ${result.repair_blocked}; blocked status capacity: ${result.blocked_status_capacity ?? 0}; deferred dispatch attempts: ${result.deferred_dispatches ?? 0}; DSH drafts waiting for native validation: ${result.waiting_dsh_native_validation ?? 0}.`,
     `Dispatched: ${result.dispatched}; in flight: ${result.in_flight}; already processed: ${result.already_processed}; blocked by failed CI evidence: ${result.blocked_ci_evidence ?? 0}.`,
     "Dispatched means a request was delivered, not that its CI or governance passed. Inspect each signed target verdict."
   ]);
