@@ -177,7 +177,7 @@ Intake 的 PR 对账对于相同的 `repository + PR + head SHA` 必须幂等。
 
 中央 main 分支 CI 对不可变的 `repository + head SHA` 同样必须幂等。Intake 的 main CI 对账（以及 Release、Deploy、Task 入口为源仓库申请 CI 时使用的同一脚本）在发送 `run-central-ci-ref` 之前，先发布一个 `CI Evidence=pending` 的预留并带有短租约；只要租约仍有效或对应的中央运行仍在进行，不得再次分发。针对同一 main SHA 的重复请求，不得互相取消；如果后来的请求发现该 SHA 已有成功的 `CI Evidence`，则复用该证据并跳过重型 CI。PR CI 仍允许新 head 取消旧 head，因为旧 head 是源身份已经改变的过期工作。
 
-中央 CI 唯一的规范提交状态上下文是 `CI Evidence`。不得在它旁边发布 `ci-evidence` 或 `ci_evidence` 之类的别名；每一次读取、等待、Release/Deploy 门禁与审计，都引用同一个标准名称。
+每个受管仓库和分支的 CI 证据状态名以 [门禁合同](../policies/gate-contract.json)的 `ci_evidence` 字段为准。发布、读取、等待、发布部署门禁和审计均按该仓库及分支解析状态名。流程说明中的 `CI Evidence` 表示这类证据，例如 Delta 的 `main CI Evidence` 和 `engine/dah CI Evidence`。
 
 公开仓库的 GitHub ruleset 直接要求 Action Worker 发布的中央 `validate-merge` 状态；业务仓库不再为同名检查启动本地 Runner。对于 Free 套餐的私有仓库，Main Write Guard 事后将同一中央状态作为来源证明执行。
 
