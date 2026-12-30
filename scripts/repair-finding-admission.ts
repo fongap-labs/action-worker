@@ -24,7 +24,7 @@ export interface RepairFinding {
 }
 
 export type RepairAdmission = {
-  readonly outcome: "created" | "existing";
+  readonly outcome: "created" | "existing" | "review_required";
   readonly task_id: string;
   readonly issue_number: number;
   readonly stage: RepairStage;
@@ -115,12 +115,21 @@ export async function admitRepairFinding(
   const admission = (
     record: RepairLedgerDocument,
     outcome: "created" | "existing"
-  ): RepairAdmission => ({
-    outcome,
-    task_id: record.entry.task_id,
-    issue_number: record.issue_number,
-    stage: record.entry.stage,
-  });
+  ): RepairAdmission => {
+    // A completed task proves only its recorded failure origin. A different
+    // verified run with the same tentative fingerprint may be a recurrence
+    // or a collision; do not silently treat it as repaired or mutate history.
+    const distinctCompletedFailure =
+      record.entry.stage === "completed" &&
+      (record.entry.failure_run_id !== finding.failure_run_id ||
+        record.entry.failure_head_sha !== finding.failure_head_sha);
+    return {
+      outcome: distinctCompletedFailure ? "review_required" : outcome,
+      task_id: record.entry.task_id,
+      issue_number: record.issue_number,
+      stage: record.entry.stage,
+    };
+  };
   if (current !== null) return admission(current.document, "existing");
   const record: RepairLedgerDocument = {
     schema_version: "1",
