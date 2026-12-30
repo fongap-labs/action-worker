@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const script = fileURLToPath(new URL("../../scripts/check-repository-root.mjs", import.meta.url));
+const valid = { "AGENTS.md": "# Rules", "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md)." };
+
+/**
+ * @param {Record<string, string>} files
+ * @param {number} expected
+ * @param {RegExp} [message]
+ */
+function check(files, expected, message) {
+  const root = mkdtempSync(join(tmpdir(), "root-rules-"));
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      if (name.includes("/")) {
+        mkdirSync(join(root, name.slice(0, name.lastIndexOf("/"))), { recursive: true });
+      }
+      writeFileSync(join(root, name), content);
+    }
+    const result = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, expected, result.stderr);
+    if (message) assert.match(result.stderr, message);
+    else assert.match(result.stdout, /Repository root rules passed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("root without a package manager passes", () => check(valid, 0));
+test("npm lockfile alone passes", () => check({ ...valid, "package-lock.json": "{}" }, 0));
+test("pnpm lockfile alone passes", () => check({ ...valid, "pnpm-lock.yaml": "" }, 0));
+test("Claude include points to AGENTS.md", () =>
+  check({ ...valid, "CLAUDE.md": "@AGENTS.md\r\n" }, 0));
+test("approved plain-text Claude redirect passes", () =>
+  check({ ...valid, "CLAUDE.md": "本仓库所有开发与协作规则统一以 AGENTS.md 为准，修改任何代码或文档前请先完整阅读 AGENTS.md。" }, 0));
+test("root AGENT_CONTEXT.md is rejected", () =>
+  check({ ...valid, "AGENT_CONTEXT.md": "Old rules" }, 1, /merge its rules into AGENTS.md/));
+test("missing AGENTS.md is rejected", () =>
+  check({ "CLAUDE.md": valid["CLAUDE.md"] }, 1, /Missing regular root file: AGENTS.md/));
+test("missing CLAUDE.md is rejected", () =>
+  check({ "AGENTS.md": valid["AGENTS.md"] }, 1, /Missing regular root file: CLAUDE.md/));
+test("wrong Claude link is rejected", () =>
+  check({ ...valid, "CLAUDE.md": "[AGENTS.md](https://example.invalid/AGENTS.md)" }, 1, /must point to root AGENTS.md/));
+test("mixed root lockfiles are rejected", () =>
+  check({ ...valid, "pnpm-lock.yaml": "", "package-lock.json": "{}" }, 1, /Mixed npm and pnpm lockfiles/));
+test("nested files do not trigger root rules", () =>
+  check({ ...valid, "pnpm-lock.yaml": "", "tools/package-lock.json": "{}", "docs/AGENT_CONTEXT.md": "Local" }, 0));

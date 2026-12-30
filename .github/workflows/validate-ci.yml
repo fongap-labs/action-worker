@@ -39,6 +39,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check repository root rules
+        run: node scripts/check-repository-root.mjs
+
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
