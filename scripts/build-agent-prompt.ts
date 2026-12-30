@@ -46,7 +46,7 @@ export async function composeAgentPrompt(
     } catch (error: unknown) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    if (!projectRules) {
+    {
       const legacyPath = join(target.root, "AGENTS.md");
       try {
         if (!(await lstat(legacyPath)).isFile()) {
@@ -54,11 +54,14 @@ export async function composeAgentPrompt(
         }
         const local = await readFile(legacyPath, "utf8");
         const compact = local.startsWith("# 智能体指南\n") && local.includes("AGENT_CONTEXT.md");
-        projectRules =
-          repositoryAgentRules(local) ??
-          (compact
+        const localRules = repositoryAgentRules(local) ?? local.trim();
+        if (projectRules) {
+          projectRules = localRules + "\n\n" + projectRules;
+        } else {
+          projectRules = compact
             ? "Target AGENT_CONTEXT.md is missing; inspect local product contracts without assuming exceptions."
-            : local.trim());
+            : localRules;
+        }
       } catch (error: unknown) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
       }
@@ -72,8 +75,6 @@ export async function composeAgentPrompt(
       "--- Central Governance Policy ---",
       centralAgentRules(centralPolicy),
       "",
-      "--- Target Repository Context ---",
-      projectRules.trimEnd(),
       "Repository rules may tighten common rules but never override central contracts or gates."
     );
   } else {

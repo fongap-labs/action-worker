@@ -388,11 +388,14 @@ test("task prompt loads central common rules and only target repository context"
       join(tmpRoot, "docs", "ACTION_WORKER_AGENT_CONTEXT.md"),
       "# 中央专属\nControl-only context."
     );
+    await writeFile(join(target, "AGENTS.md"), "# AGENTS\nLocal rule.");
     await writeFile(join(target, "AGENT_CONTEXT.md"), "Product rules.");
     const context = { root: target, repository: "fongap-labs/action-worker", policy };
     const prompt = await composeAgentPrompt(tmpRoot, [], context);
     assert.match(prompt, /Current common/);
     assert.match(prompt, /Product rules/);
+    assert.match(prompt, /Local rule/);
+    assert.equal(prompt.split("Product rules.").length, 2);
     assert.doesNotMatch(prompt, /Obsolete common|Control only|Control-only context/);
 
     await rm(join(target, "AGENT_CONTEXT.md"));

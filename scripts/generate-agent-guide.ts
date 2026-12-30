@@ -53,8 +53,8 @@ export function renderAgentGuide(
     throw new CliError("Repository identity and project rules are required.", 65);
   }
   commonAgentRules(centralGuide);
-  const stable = defaultBranch(repository);
-  return `# 智能体指南\n请先阅读中央规范：https://github.com/fongap-labs/action-worker/blob/${stable}/docs/AGENT_POLICY.md\n再阅读本仓库 AGENT_CONTEXT.md；冲突以中央规范为准。保护分支走 PR；验证后如实报告，禁止泄露凭据。\n`;
+  const stable = defaultBranch("fongap-labs/action-worker");
+  return `# 智能体指南\n请先阅读中央规范：https://github.com/fongap-labs/action-worker/blob/${stable}/docs/AGENT_POLICY.md\n冲突以中央规范为准。保护分支走 PR；验证后如实报告，禁止泄露凭据。\n\n${projectRules.trim()}\n`;
 }
 
 async function main(): Promise<void> {
