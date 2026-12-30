@@ -119,6 +119,15 @@ export function candidatePullIsConsumable(
   return state === "open" || (state === "closed" && pull.merged === true);
 }
 
+/** GitHub may report the old merge-base snapshot on an open draft even after
+ * the protected target ref advances. Use the separately read ref for a draft,
+ * never replace a merged or ready PR's recorded acceptance identity. */
+export function candidateVerifierBase(pull: Record<string, unknown>, targetRef: unknown): string {
+  const sha=getJsonString(pull.state==="open"&&pull.draft===true?targetRef:pull.base,"sha");
+  if(!shaPattern.test(sha)) throw new CliError("Current DSH candidate PR has an invalid base SHA.",65);
+  return sha;
+}
+
 async function readTargetFile(
   reader: GithubReader,
   repository: string,
@@ -457,7 +466,7 @@ async function prepareProductCandidate(input: {
     const candidateBranch=dshCandidateBranchName(candidate.version,candidate.commit_sha);
     const live=await reader.get(`repos/${repository}/pulls/${pr}`);
     if(!candidatePullIsConsumable(live,pr,repository,branch)||live.state!=="open"||live.draft!==true||
-        getJsonString(live.base,"sha")!==base||getJsonString(live.head,"sha")!==head||
+        ![oldBase,base].includes(getJsonString(live.base,"sha"))||getJsonString(live.head,"sha")!==head||
         getJsonString(live.head,"ref")!==candidateBranch) return false;
     const liveBase=await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`);
     if(getJsonString(liveBase,"sha")!==base) return false;
@@ -593,8 +602,10 @@ async function main(): Promise<void> {
     return;
   }
   const headSha = getJsonString(pull.head, "sha");
-  const baseSha = getJsonString(pull.base, "sha");
-  if (!shaPattern.test(headSha) || !shaPattern.test(baseSha)) {
+  const targetRef = pull.state==="open"&&pull.draft===true
+    ? await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`) : null;
+  const baseSha = candidateVerifierBase(pull,targetRef);
+  if (!shaPattern.test(headSha)) {
     throw new CliError("Current DSH candidate PR has an invalid base or head SHA.", 65);
   }
   const stages = validationStages(candidate, candidate.pr_number, baseSha, headSha, policy);

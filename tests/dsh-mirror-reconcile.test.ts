@@ -75,7 +75,10 @@ test("trusted DSH control repair resumes candidate and mirror recovery without b
   const steps = workflow.jobs["state-recovery"].steps as Array<{ name: string; id?: string; if?: string; run?: string }>;
   const gate = steps.find((step) => step.id === "recovery_trigger")!;
   assert.ok(gate.run);
-  assert.match(steps.find((step) => step.name === "Recover orphaned and due governance tasks")?.if ?? "", /github\.event_name != 'push'/);
+  const broadRecovery = steps.find((step) => step.name === "Recover orphaned and due governance tasks")?.if ?? "";
+  assert.match(broadRecovery, /github\.event_name != 'push'/);
+  assert.match(broadRecovery, /github\.event.action != 'run-intake'/);
+  assert.match(workflow.jobs["state-recovery"].if, /github.event.action == 'run-intake'/);
   for (const name of ["Open one governed DSH candidate pull request", "Consume identity-bound DSH validation reports"]) {
     assert.equal(steps.find((step) => step.name === name)?.if, "steps.recovery_trigger.outputs.run == 'true'");
   }
@@ -86,6 +89,7 @@ test("trusted DSH control repair resumes candidate and mirror recovery without b
   mkdirSync(join(dir, "scripts")); mkdirSync(join(dir, "policies"));
   writeFileSync(join(dir, "scripts/dsh-mirror-reconcile.ts"), "baseline");
   writeFileSync(join(dir, "policies/repository-access.json"), "baseline");
+  writeFileSync(join(dir, "policies/dsh-upstream-validation.json"), JSON.stringify({target_repository:"test-org/product"}));
   git("add", "."); git("commit", "-qm", "baseline");
   const base = git("rev-parse", "HEAD");
   writeFileSync(join(dir, "policies/repository-access.json"), "unrelated");
@@ -97,10 +101,10 @@ test("trusted DSH control repair resumes candidate and mirror recovery without b
   writeFileSync(join(dir, "scripts/dsh-upstream-pr.ts"), "candidate repair");
   git("add", "."); git("commit", "-qm", "candidate repair");
   const candidateHead = git("rev-parse", "HEAD");
-  const run = (event: string, before: string, control: string) => {
+  const run = (event: string, before: string, control: string, action="", repository="") => {
     const out = join(dir, "github-output");
     writeFileSync(out, "");
-    const r = spawnSync("bash", ["-c", gate.run!], { cwd: dir, env: { ...process.env, RECOVERY_EVENT: event, BEFORE_SHA: before, CONTROL_SHA: control, GITHUB_OUTPUT: out }, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", gate.run!], { cwd: dir, env: { ...process.env, RECOVERY_EVENT: event, RECOVERY_ACTION: action, NOTIFIED_REPOSITORY: repository, BEFORE_SHA: before, CONTROL_SHA: control, GITHUB_OUTPUT: out }, encoding: "utf8" });
     return { status: r.status, output: readFileSync(out, "utf8").trim() };
   };
   assert.deepEqual(run("push", head, candidateHead), { status: 0, output: "run=true" });
@@ -110,7 +114,11 @@ test("trusted DSH control repair resumes candidate and mirror recovery without b
   assert.deepEqual(run("push", base, unrelated), { status: 0, output: "run=false" });
   assert.deepEqual(run("push", "invalid", unrelated), { status: 65, output: "" });
   assert.deepEqual(run("schedule", "", unrelated), { status: 0, output: "run=true" });
-  assert.deepEqual(run("repository_dispatch", "", unrelated), { status: 0, output: "run=true" });
+  assert.deepEqual(run("repository_dispatch", "", unrelated, "run-state-recovery"), { status: 0, output: "run=true" });
+  assert.deepEqual(run("repository_dispatch", "", unrelated, "run-intake", "test-org/product"), { status: 0, output: "run=true" });
+  assert.deepEqual(run("repository_dispatch", "", unrelated, "run-intake", "test-org/other"), { status: 0, output: "run=false" });
+  assert.deepEqual(run("repository_dispatch", "", unrelated, "run-intake", ""), { status: 0, output: "run=false" });
+  assert.deepEqual(run("repository_dispatch", "", unrelated, "run-intake", "test-org/product; env"), { status: 0, output: "run=false" });
 });
 
 test("post-dispatch observation waits for a verified actual mirror without dispatching twice", async () => {

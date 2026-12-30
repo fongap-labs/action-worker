@@ -906,7 +906,7 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Recover persisted governance tasks
-    if: ${{ !cancelled() && ((github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'push' && needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-intake' && github.event.client_payload.repository != '') || (github.event_name == 'push' && needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -922,16 +922,28 @@ jobs:
           persist-credentials: false
 
       # Scheduled recovery remains the fallback. A reviewed DSH control-plane
-      # repair resumes the same serialized DSH lane immediately, not a second cron.
+      # repair or a product baseline notification resumes the same serialized DSH lane.
+      # Notifications are wake signals only: use the trusted policy, never a payload target.
       - name: Resolve DSH recovery trigger
         id: recovery_trigger
         shell: bash
         env:
           RECOVERY_EVENT: ${{ github.event_name }}
+          RECOVERY_ACTION: ${{ github.event.action }}
+          NOTIFIED_REPOSITORY: ${{ github.event.client_payload.repository }}
           BEFORE_SHA: ${{ github.event.before }}
           CONTROL_SHA: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
+          if [[ "$RECOVERY_EVENT" == 'repository_dispatch' && "${RECOVERY_ACTION:-}" == 'run-intake' ]]; then
+            target="$(jq -er '.target_repository | select(type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))' policies/dsh-upstream-validation.json)"
+            if [[ "${NOTIFIED_REPOSITORY:-}" == "$target" ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
           if [[ "$RECOVERY_EVENT" != 'push' ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -983,7 +995,7 @@ jobs:
           permission-contents: write
 
       - name: Recover orphaned and due governance tasks
-        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'
+        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push' && github.event.action != 'run-intake'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
