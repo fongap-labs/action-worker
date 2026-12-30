@@ -255,25 +255,47 @@ export function expectedDigests(input: {
   candidateLock: string;
   reviewedSurface: string;
   capabilityDecisions: string;
+  dshPatchRules: string;
   verifier: string;
   upstreamSurfaceAudit: string;
   capabilityDecisionAudit: string;
+  dshRuleEvaluator: string;
+  dshPatchPlanner: string;
+  dshPatchApplier: string;
+  candidatePreparation: string;
+  dshRuleTests: string;
   nodeVersion: string;
 }): {
   policy: string;
   tests: string;
   environment: string;
 } {
+  // Match the reviewed verifier's complete digest cohort. In particular,
+  // patch rules and their execution/test code are part of the evidence, not
+  // optional inputs. Never accept an old or partially populated formula.
+  if ([input.baselineLock, input.candidateLock, input.reviewedSurface,
+    input.capabilityDecisions, input.dshPatchRules, input.verifier,
+    input.upstreamSurfaceAudit, input.capabilityDecisionAudit,
+    input.dshRuleEvaluator, input.dshPatchPlanner, input.dshPatchApplier,
+    input.candidatePreparation, input.dshRuleTests].some((value) => typeof value !== "string" || value.length === 0)) {
+    throw new CliError("Trusted DSH digest inputs are incomplete.", 65);
+  }
   const policy = sha256(JSON.stringify({
     baselineLock: input.baselineLock,
     candidateLock: input.candidateLock,
     reviewedSurface: input.reviewedSurface,
     capabilityDecisions: input.capabilityDecisions,
+    dshPatchRules: input.dshPatchRules,
   }));
   const tests = sha256(JSON.stringify({
     verifier: input.verifier,
     upstreamSurfaceAudit: input.upstreamSurfaceAudit,
     capabilityDecisionAudit: input.capabilityDecisionAudit,
+    dshRuleEvaluator: input.dshRuleEvaluator,
+    dshPatchPlanner: input.dshPatchPlanner,
+    dshPatchApplier: input.dshPatchApplier,
+    candidatePreparation: input.candidatePreparation,
+    dshRuleTests: input.dshRuleTests,
   }));
   const rawNodeVersion = input.nodeVersion.trim();
   const node = rawNodeVersion.startsWith("v") ? rawNodeVersion : `v${rawNodeVersion}`;
@@ -653,7 +675,8 @@ async function main(): Promise<void> {
       return;
     }
 
-    const [baselineLock, candidateLock, reviewedSurface, capabilityDecisions, verifier, surfaceAudit, decisionAudit] =
+    const [baselineLock, candidateLock, reviewedSurface, capabilityDecisions, verifier, surfaceAudit, decisionAudit,
+      dshPatchRules, dshRuleEvaluator, dshPatchPlanner, dshPatchApplier, candidatePreparation, dshRuleTests] =
       await Promise.all([
         readTargetFile(reader, repository, "engine/lock.json", baseSha),
         readTargetFile(reader, repository, "engine/lock.json", headSha),
@@ -662,6 +685,12 @@ async function main(): Promise<void> {
         readTargetFile(reader, repository, "engine/validation/dsh-candidate-report.mjs", verifierSha),
         readTargetFile(reader, repository, "engine/validation/dsh-candidate-report.spec.mjs", verifierSha),
         readTargetFile(reader, repository, ".github/workflows/dsh-upstream-validation.yml", verifierSha),
+        readTargetFile(reader, repository, "engine/dsh-patches/rules.json", verifierSha),
+        readTargetFile(reader, repository, "scripts/dsh-patch-rules.mjs", verifierSha),
+        readTargetFile(reader, repository, "scripts/check-dsh-patch-upgrade.mjs", verifierSha),
+        readTargetFile(reader, repository, "scripts/apply-dsh-patches.mjs", verifierSha),
+        readTargetFile(reader, repository, "engine/validation/dsh-candidate-prepare.mjs", verifierSha),
+        readTargetFile(reader, repository, "scripts/dsh-patch-rules.test.mjs", verifierSha),
       ]);
     const baseline = parseEngineLock(baselineLock, candidate.upstream_repository);
     const candidateLockValue = parseCandidateLock(candidateLock, candidate);
@@ -675,6 +704,12 @@ async function main(): Promise<void> {
       verifier,
       upstreamSurfaceAudit: surfaceAudit,
       capabilityDecisionAudit: decisionAudit,
+      dshPatchRules,
+      dshRuleEvaluator,
+      dshPatchPlanner,
+      dshPatchApplier,
+      candidatePreparation,
+      dshRuleTests,
       nodeVersion,
     });
     const evaluation = evaluateDshValidationReport(
