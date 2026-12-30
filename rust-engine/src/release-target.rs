@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::policy::{
-    assert_default_publication_branch, assert_release_tag, parse_branch_policy,
+    assert_default_publication_branch, assert_release_tag, parse_branch_policy, release_tag,
     resolve_github_api_scope, validate_repository_capability, PolicyError, PolicyResult,
 };
 use crate::release::{validate_release, validate_release_provenance};
@@ -44,6 +44,8 @@ pub fn release_target_from_artifact(
         .filter(|value| !value.is_empty() && parsed.is_governed(source_repository, value))
         .map(str::to_string)
         .ok_or_else(|| PolicyError::new("Release source branch is not governed.", 65))?;
+    // Resolve the same authoritative namespace as the actual publisher.
+    let tag = release_tag(branch_policy, source_repository, &branch, version)?;
     assert_release_tag(
         branch_policy,
         source_repository,
@@ -51,7 +53,7 @@ pub fn release_target_from_artifact(
         release_key,
         version,
         manifest.get("prerelease").and_then(Value::as_bool) == Some(true),
-        &format!("v{version}"),
+        &tag,
     )?;
     let scope = resolve_github_api_scope(target, control_repository, policy, "release-target")?;
     Ok(ReleaseTarget {
@@ -289,6 +291,41 @@ mod tests {
             &branch_policy()
         )
         .is_err());
+    }
+
+    #[test]
+    fn release_target_uses_the_governed_delta_tag_namespace() {
+        // Exercise the real central branch policy, not a fixture with an empty release_id.
+        let branches: Value = serde_json::from_str(include_str!("../../policies/rulesets.json")).unwrap();
+        let repository = "fongap-labs/delta";
+        let policy = json!({repository: ["release-source", "release-target"]});
+        let mut request = request();
+        request["source_repository"] = json!(repository);
+        request["requested_version"] = json!("0.1.0-beta.1");
+        request["artifact_name"] = json!("main-beta-delta-release");
+        let mut manifest = manifest();
+        manifest["target_repository"] = json!(repository);
+        manifest["release_key"] = json!("delta");
+        manifest["version"] = request["requested_version"].clone();
+        manifest["prerelease"] = json!(true);
+        let mut provenance = provenance();
+        provenance["source_repository"] = json!(repository);
+        let result = release_target_from_artifact(
+            &request, &manifest, &provenance, &policy, "fongap-labs/action-worker", &branches,
+        ).unwrap();
+        assert_eq!(result.target_repository, repository);
+
+        // The fix must not authorize a CI-only source branch or a mismatched artifact.
+        let mut ci_only = request.clone();
+        ci_only["source_branch"] = json!("engine/dah");
+        assert!(release_target_from_artifact(
+            &ci_only, &manifest, &provenance, &policy, "fongap-labs/action-worker", &branches,
+        ).is_err());
+        let mut wrong_manifest = manifest.clone();
+        wrong_manifest["version"] = json!("0.1.0-beta.2");
+        assert!(release_target_from_artifact(
+            &request, &wrong_manifest, &provenance, &policy, "fongap-labs/action-worker", &branches,
+        ).is_err());
     }
 
     #[test]
