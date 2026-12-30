@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   artifactName,
   candidatePullIsConsumable,
+  candidateVerifierBase,
   canRefreshFailedPreparation,
   expectedDigests,
   expectedRunName,
@@ -222,4 +223,13 @@ test("only a real failed lock-only preparation can resume on an advanced base", 
   assert.equal(check(candidate,compare,[{...run,head_sha:baseSha}]),null);
   assert.equal(check(candidate,compare,[{...run,conclusion:"success"}]),null);
   assert.equal(check(candidate,compare,[run,{...run,run_number:5,status:"in_progress",conclusion:null}]),null);
+});
+
+test("an open draft reads the live protected base despite cached PR base metadata", () => {
+  const stale="1".repeat(40), fresh="2".repeat(40);
+  const draft={state:"open",draft:true,base:{sha:stale}};
+  assert.equal(candidateVerifierBase(draft,{sha:fresh}),fresh);
+  assert.equal(candidateVerifierBase({...draft,draft:false},{sha:fresh}),stale);
+  assert.equal(candidateVerifierBase({...draft,state:"closed"},{sha:fresh}),stale);
+  assert.throws(()=>candidateVerifierBase(draft,{sha:"invalid"}),/invalid base SHA/);
 });
