@@ -114,6 +114,7 @@ test("trusted DSH control repair resumes candidate and mirror recovery without b
   assert.deepEqual(run("push", base, unrelated), { status: 0, output: "run=false" });
   assert.deepEqual(run("push", "invalid", unrelated), { status: 65, output: "" });
   assert.deepEqual(run("schedule", "", unrelated), { status: 0, output: "run=true" });
+  assert.deepEqual(run("workflow_dispatch", "", unrelated), { status: 0, output: "run=true" });
   assert.deepEqual(run("repository_dispatch", "", unrelated, "run-state-recovery"), { status: 0, output: "run=true" });
   assert.deepEqual(run("repository_dispatch", "", unrelated, "run-intake", "test-org/product"), { status: 0, output: "run=true" });
   assert.deepEqual(run("repository_dispatch", "", unrelated, "run-intake", "test-org/other"), { status: 0, output: "run=false" });
@@ -147,4 +148,18 @@ test("mirror observation times out without inventing a sync, and rejects a wrong
   const wrong = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : snapshot(candidate, oldTree) };
   await assert.rejects(waitForDshMirror(candidate, wrong, upstreamReader, async () => {}, 1), /tree does not match/);
   await assert.rejects(waitForDshMirror(candidate, waiting, upstreamReader, async () => {}, 10), /bound is invalid/);
+});
+
+test("manual DSH recovery reuses the serialized lane, never broad governance or deployment", () => {
+  const workflow = parseYaml(readFileSync(".github/workflows/intake.yml", "utf8"));
+  assert.deepEqual(workflow.on.workflow_dispatch, {});
+  const jobs = workflow.jobs;
+  const recovery = jobs["state-recovery"];
+  assert.match(recovery.if, /github.event_name == 'workflow_dispatch' && github.repository == 'fongap-labs\/action-worker' && github.ref == format\('refs\/heads\/\{0\}', github.event.repository.default_branch\)/);
+  assert.equal(recovery.concurrency.group, "state-ledger-recovery");
+  const steps = recovery.steps as Array<{ name: string; if?: string }>;
+  assert.match(steps.find((step) => step.name === "Recover orphaned and due governance tasks")?.if ?? "", /github.event_name != 'workflow_dispatch'/);
+  for (const name of ["pull-requests", "main-ci", "main-writes", "task-sources", "task-schedules", "deploy-schedules", "skill-admissions", "readme-badges"]) {
+    assert.match(jobs[name].if, /github.event_name != 'workflow_dispatch'/, name);
+  }
 });
