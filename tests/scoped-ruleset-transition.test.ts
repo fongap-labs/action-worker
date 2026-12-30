@@ -161,9 +161,10 @@ test("scoped policy push suppresses only broad intake, preserving every routine 
     assert.match(job.if, /!cancelled\(\)/, name);
     assert.match(job.if, /needs.scope-intake.outputs.mode == 'general'/, name);
     assert.match(job.if, name === "state-recovery" ? /'schedule'.*'repository_dispatch'/ : /github.event_name != 'push'/, name);
+    if (name !== "state-recovery") assert.match(job.if, /github.event_name != 'workflow_dispatch'/, name);
   }
   for (const name of ["task-sources", "task-schedules", "deploy-schedules"]) {
-    assert.equal(workflow.jobs[name].if, "github.event_name != 'push'", name);
+    assert.equal(workflow.jobs[name].if, "github.event_name != 'push' && github.event_name != 'workflow_dispatch'", name);
     assert.equal(workflow.jobs[name].needs, undefined, name);
   }
   assert.deepEqual(workflow.on.repository_dispatch.types, ["run-intake", "run-state-recovery"]);

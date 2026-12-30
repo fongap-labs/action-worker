@@ -4,7 +4,7 @@ name: 自动 · 总控调度
 # acts only on what has no verdict yet, so running often is safe and cheap. GitHub starts the
 # schedule of this repository is a best-effort fallback, so push and run-intake events
 # (sent by the repository bridges and by Action Worker itself) are the heartbeat, and the schedule
-# is the fallback. Nobody starts this workflow by hand.
+# is the fallback. A manual run is restricted to the existing DSH recovery lane.
 on:
   push:
     branches: [main]
@@ -22,6 +22,7 @@ on:
       - "scripts/resolve-dsh-target-scope.ts"
   repository_dispatch:
     types: [run-intake, run-state-recovery]
+  workflow_dispatch: {}
   schedule:
     - cron: "17 * * * *"
     - cron: "17 3 * * 1"
@@ -85,7 +86,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     # Control policy changes can unblock an unchanged business PR head.
     name: Pull requests
     runs-on: ubuntu-24.04
@@ -189,7 +190,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     name: Main CI
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -292,7 +293,7 @@ jobs:
       deployment: false
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
-    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     name: Main write audit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -386,7 +387,7 @@ jobs:
 
   task-sources:
     # Task-source changes arrive through repository_dispatch or periodic reconciliation.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event_name != 'workflow_dispatch'
     name: Changed task projects
     environment:
       name: governance-policy
@@ -488,7 +489,7 @@ jobs:
         run: node scripts/intake-task-sources.ts
 
   task-schedules:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event_name != 'workflow_dispatch'
     name: Scheduled task projects
     environment:
       name: governance-policy
@@ -593,7 +594,7 @@ jobs:
         run: node scripts/dispatch-scheduled-tasks.ts
 
   deploy-schedules:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event_name != 'workflow_dispatch'
     name: Scheduled deploys
     environment:
       name: governance-policy
@@ -699,7 +700,7 @@ jobs:
 
   skill-admissions:
     needs: scope-intake
-    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     name: CI-gated Skill admission continuation
     environment:
       name: governance-policy
@@ -906,7 +907,7 @@ jobs:
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
     name: Recover persisted governance tasks
-    if: ${{ !cancelled() && ((github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-intake' && github.event.client_payload.repository != '') || (github.event_name == 'push' && needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && github.repository == 'fongap-labs/action-worker' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-state-recovery') || (github.event_name == 'repository_dispatch' && github.event.action == 'run-intake' && github.event.client_payload.repository != '') || (github.event_name == 'push' && needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -995,7 +996,7 @@ jobs:
           permission-contents: write
 
       - name: Recover orphaned and due governance tasks
-        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push' && github.event.action != 'run-intake'
+        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push' && github.event_name != 'workflow_dispatch' && github.event.action != 'run-intake'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -1104,7 +1105,7 @@ jobs:
 
   readme-badges:
     needs: scope-intake
-    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'push' || (needs.scope-intake.result == 'success' && needs.scope-intake.outputs.mode == 'general' && github.ref_name == github.event.repository.default_branch)) }}
     permissions:
       contents: read
     uses: ./.github/workflows/readme-badges.yml
