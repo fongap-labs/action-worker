@@ -310,34 +310,31 @@ test("active compatibility exceptions still suppress alignment proposals", () =>
   }
 });
 
-test("agent guide migration keeps project rules in the repository context", () => {
-  const central =
-    "# 智能体指南\n\n## 通用规则\n\nCurrent rules.\n\n## 分支规则\n\n- Central branch rules.\n\n## 仓库规则\n\nControl.";
-  const rules = "- Product boundary.";
-  const previous = central.replace("Current rules.", "Old rules.").replace("Control.", rules);
-  const files = new Map([
-    ["AGENTS.md", previous],
-    ["CHANGELOG.md", record],
-  ]);
-  const changes = buildAgentGuideProposal(central, repo, files);
+test("guide synchronization keeps project rules in AGENTS.md and is idempotent", () => {
+  const central = readFileSync("docs/AGENT_POLICY.md", "utf8");
+  const agents = readFileSync("AGENTS.md", "utf8");
+  const claude = readFileSync("CLAUDE.md", "utf8");
+  const files = new Map([["AGENTS.md", "# AGENTS\n- Product boundary."]]);
+  const changes = buildAgentGuideProposal(central, repo, files, agents, claude);
   assert.ok(changes);
-  assert.deepEqual(
-    changes.map((change) => change.path).sort(),
-    ["AGENT_CONTEXT.md", "AGENTS.md"].sort()
-  );
-  const context = changes.find((change) => change.path === "AGENT_CONTEXT.md")?.content ?? "";
-  assert.equal(context, rules);
+  assert.deepEqual(changes.map((change) => change.path), ["AGENTS.md", "CLAUDE.md"]);
+  assert.match(changes[0]!.content, /Product boundary/);
+  assert.match(changes[0]!.content, /按任务要求做到位即可/);
+  assert.doesNotMatch(changes[0]!.content, /AGENT_CONTEXT\.md/);
+  assert.equal(changes[1]!.content, claude);
   for (const change of changes) files.set(change.path, change.content);
-  assert.deepEqual(buildAgentGuideProposal(central, repo, files), []);
+  assert.deepEqual(buildAgentGuideProposal(central, repo, files, agents, claude), []);
+});
 
-  const legacy = new Map([
-    ["AGENTS.md", "# AGENTS\nLegacy rules."],
-    ["CHANGELOG.md", record],
-  ]);
-  const legacyChanges = buildAgentGuideProposal(central, repo, legacy);
-  assert.ok(legacyChanges);
-  assert.equal(
-    legacyChanges.find((change) => change.path === "AGENT_CONTEXT.md")?.content,
-    "# AGENTS\nLegacy rules."
-  );
+test("guide synchronization defers legacy context and custom Claude files for explicit migration", () => {
+  const central = readFileSync("docs/AGENT_POLICY.md", "utf8");
+  const agents = readFileSync("AGENTS.md", "utf8");
+  const claude = readFileSync("CLAUDE.md", "utf8");
+  for (const input of [
+    new Map([["AGENTS.md", "Existing rules."], ["AGENT_CONTEXT.md", "Legacy constraints."]]),
+    new Map([["AGENTS.md", "See AGENT_CONTEXT.md."]]),
+    new Map([["AGENTS.md", "Existing rules."], ["CLAUDE.md", "Custom constraints."]]),
+  ]) {
+    assert.equal(buildAgentGuideProposal(central, repo, input, agents, claude), undefined);
+  }
 });

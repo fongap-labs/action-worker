@@ -50,7 +50,8 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
 const title = "chore(dependencies): align central dependency baseline";
 const prefix = "chore/dependency-baseline-";
-const guideFileNames = new Set(["AGENTS.md", "AGENT_CONTEXT.md"]);
+const guideFileNames = new Set(["AGENTS.md", "CLAUDE.md"]);
+const guideReadFileNames = new Set([...guideFileNames, "AGENT_CONTEXT.md"]);
 const fileNames = new Set([
   "package.json",
   "package-lock.json",
@@ -172,37 +173,42 @@ export function buildNodeProposal(
 export function buildAgentGuideProposal(
   centralGuide: string,
   repository: string,
-  files: Files
+  files: Files,
+  centralAgents: string,
+  canonicalClaude: string
 ): Change[] | undefined {
   const current = files.get("AGENTS.md");
-  const existingContext = files.get("AGENT_CONTEXT.md");
-  const parsedRules = current === undefined ? undefined : repositoryAgentRules(current);
-  const isCompactGuide =
-    current !== undefined &&
-    current.startsWith("# 智能体指南\n") &&
-    current.includes("AGENT_CONTEXT.md");
-  const projectRules =
-    existingContext ??
-    parsedRules ??
-    (current !== undefined && !isCompactGuide ? current : undefined);
-  if (projectRules === undefined || !projectRules.trim()) return undefined;
+  const claude = files.get("CLAUDE.md");
+  // Legacy split rules and custom Claude instructions need explicit review before
+  // deleting or replacing any content. The generator must never recreate the split.
+  if (!current?.trim() || files.has("AGENT_CONTEXT.md") || current.includes("AGENT_CONTEXT.md")) {
+    return undefined;
+  }
+  if (claude !== undefined && claude.trim() !== canonicalClaude.trim()) return undefined;
 
-  const guide = renderAgentGuide(centralGuide, repository, projectRules);
+  const collaboration = centralAgents.split("## 协作规则\n")[1]?.trim();
+  if (!collaboration || !canonicalClaude.trim()) {
+    throw new CliError("Canonical agent collaboration rules or Claude redirect are missing.", 65);
+  }
+  const parsedRules = repositoryAgentRules(current);
+  let guide = parsedRules || !current.includes("/docs/AGENT_POLICY.md")
+    ? renderAgentGuide(centralGuide, repository, parsedRules ?? current)
+    : current;
+  const missing = collaboration.split("\n").filter((line) => line.trim() && !guide.includes(line));
+  if (missing.length) {
+    const heading = "## 协作规则\n";
+    guide = guide.includes(heading)
+      ? guide.replace(heading, heading + "\n" + missing.join("\n") + "\n")
+      : guide.trimEnd() + "\n\n" + heading + "\n" + missing.join("\n") + "\n";
+  }
   const changes: Change[] = [];
   if (guide !== current) {
     changes.push({ path: "AGENTS.md", mode: "100644", type: "blob", content: guide });
   }
-  if (projectRules !== existingContext) {
-    changes.push({
-      path: "AGENT_CONTEXT.md",
-      mode: "100644",
-      type: "blob",
-      content: projectRules,
-    });
+  if (claude !== canonicalClaude) {
+    changes.push({ path: "CLAUDE.md", mode: "100644", type: "blob", content: canonicalClaude });
   }
-  if (changes.length === 0) return [];
-
-  return changes.sort((a, b) => a.path.localeCompare(b.path));
+  return changes;
 }
 
 async function assertScope(reader: Reader, repository: string, isPrivate: boolean): Promise<void> {
@@ -905,7 +911,9 @@ async function main(): Promise<void> {
       ...(await getScopes(reader, inventory, grants, exclusions, true)),
     ];
     if (scopes.length > 128) throw new CliError("Agent guide batch exceeds scope limit.", 65);
-    const guide = await readFile("AGENTS.md", "utf8");
+    const guide = await readFile("docs/AGENT_POLICY.md", "utf8");
+    const centralAgents = await readFile("AGENTS.md", "utf8");
+    const canonicalClaude = await readFile("CLAUDE.md", "utf8");
     const counts = {
       current: 0,
       planned: 0,
@@ -921,9 +929,9 @@ async function main(): Promise<void> {
           scope.repository,
           scope.branch,
           scope.isPrivate,
-          guideFileNames
+          guideReadFileNames
         );
-        const changes = buildAgentGuideProposal(guide, scope.repository, snapshot.files);
+        const changes = buildAgentGuideProposal(guide, scope.repository, snapshot.files, centralAgents, canonicalClaude);
         if (changes === undefined) {
           counts.manualReview++;
           continue;
