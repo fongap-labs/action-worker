@@ -91,14 +91,25 @@ try {
   const pkg = JSON.parse(readFileSync(targetPath('package.json'), 'utf8'));
   if (pkg.scripts['validate:source'] !== undefined) {
     const source = pkg.scripts['validate:source'];
+    const checks = pkg.scripts['validate:source:checks'];
     assert.equal(pkg.scripts['validate:merge'], 'npm run validate:source');
     assert.equal(pkg.scripts['validate:deploy'], 'npm run validate:source');
-    assert.equal((central.match(/^run_phase validate-source npm run validate:source$/gm) ?? []).length, 1);
     assert.doesNotMatch(central, /CENTRAL_CI_(?:PR_NUMBER|EVENT_ACTION|QUEUE_REF)/);
-    assert.deepEqual(source.split(' && '), ['check', 'check:deployment-config', 'check:access-key-sync',
-      'migrations:check', 'security:scan', 'check:docs', 'lint', 'typecheck', 'check:stream', 'check:links',
-      'validate:shared-contracts'].map((command) => 'npm run ' + command));
-    for (const phase of ['source', 'merge', 'deploy']) {
+    const beforeTooling = ['check', 'check:deployment-config', 'check:access-key-sync',
+      'migrations:check', 'security:scan', 'check:docs'];
+    const afterTooling = ['check:stream', 'check:links', 'validate:shared-contracts'];
+    const commands = (names) => names.map((name) => 'npm run ' + name).join(' && ');
+    if (checks === undefined) {
+      assert.match(central, /^run_phase validate-source npm run validate:source$/m);
+      assert.equal(source, commands([...beforeTooling, 'lint', 'typecheck', ...afterTooling]));
+    } else {
+      assert.match(central, /^run_phase validate-source npm run validate:source:checks$/m);
+      assert.match(central, /^run_phase biome npx --no-install biome check --max-diagnostics=200 \.$/m);
+      assert.match(central, /^run_phase typecheck npx --no-install tsc --noEmit$/m);
+      assert.equal(source, commands(['lint', 'typecheck', 'validate:source:checks']));
+      assert.equal(checks, commands([...beforeTooling, ...afterTooling]));
+    }
+    for (const phase of ['source', 'source:checks', 'merge', 'deploy']) {
       assert.equal(Object.hasOwn(pkg.scripts, 'prevalidate:' + phase), false);
       assert.equal(Object.hasOwn(pkg.scripts, 'postvalidate:' + phase), false);
     }
