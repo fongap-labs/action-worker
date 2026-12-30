@@ -34,6 +34,20 @@ test("retired packaging combinations fail closed", () => {
   }
 });
 
+test("the central archive name preserves the portable package layout", () => {
+  const target = {
+    type: "portable", platform: "windows", arch: "x64", format: "zip", product: "Delta",
+  };
+  const archive_name = "Delta-desktop-0.1.0-beta.1-win64.zip";
+  const bound = { ...target, versioned_archive: true, archive_name };
+  assert.deepEqual(resolvePackagingNames(bound), {
+    ...resolvePackagingNames(target),
+    archive: archive_name,
+  });
+  assert.throws(() => parsePackagingTarget({ ...target, archive_name }));
+  assert.throws(() => parsePackagingTarget({ ...bound, archive_name: `../${archive_name}` }));
+});
+
 test("every declared packaging combination is accepted by the runtime", () => {
   for (const { properties } of releaseBuild.properties.builds.items.properties.packaging.oneOf) {
     for (const arch of properties.arch.enum) {

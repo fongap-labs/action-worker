@@ -21,6 +21,8 @@ export type PackagingTarget = {
   format: string;
   product?: string;
   signature_required?: boolean;
+  versioned_archive?: boolean;
+  archive_name?: string;
 };
 
 export function parsePackagingTarget(value: unknown): PackagingTarget {
@@ -28,15 +30,26 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
     throw new CliError("The packaging target is invalid.", 65);
   }
   const entry = value as Record<string, unknown>;
-  const { type, platform, arch, format, product, signature_required } = entry;
+  const {
+    type, platform, arch, format, product, signature_required, versioned_archive, archive_name,
+  } = entry;
   if (
     Object.keys(entry).some(
       (key) =>
-        !["type", "platform", "arch", "format", "product", "signature_required"].includes(key)
+        ![
+          "type", "platform", "arch", "format", "product", "signature_required",
+          "versioned_archive", "archive_name",
+        ].includes(key)
     ) ||
     (product !== undefined &&
       (typeof product !== "string" || !/^[A-Za-z][A-Za-z0-9-]*$/.test(product))) ||
     (signature_required !== undefined && typeof signature_required !== "boolean") ||
+    (versioned_archive !== undefined && typeof versioned_archive !== "boolean") ||
+    (versioned_archive === true && type !== "portable") ||
+    (archive_name !== undefined &&
+      (versioned_archive !== true ||
+        typeof archive_name !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(archive_name))) ||
     typeof type !== "string" ||
     typeof platform !== "string" ||
     typeof arch !== "string" ||
@@ -71,6 +84,8 @@ export function parsePackagingTarget(value: unknown): PackagingTarget {
     format,
     ...(typeof product === "string" ? { product } : {}),
     ...(typeof signature_required === "boolean" ? { signature_required } : {}),
+    ...(typeof versioned_archive === "boolean" ? { versioned_archive } : {}),
+    ...(typeof archive_name === "string" ? { archive_name } : {}),
   };
 }
 
@@ -125,7 +140,7 @@ export function nativeToolArchitectureValues(platform: string, arch: string): re
 }
 
 export function resolvePackagingNames(target: unknown) {
-  const { product, platform, arch, format, type } = parsePackagingTarget(target);
+  const { product, platform, arch, format, type, archive_name } = parsePackagingTarget(target);
   if (!product) {
     throw new CliError("A product name is required to derive packaging names.", 65);
   }
@@ -142,6 +157,6 @@ export function resolvePackagingNames(target: unknown) {
     launcher,
     command,
     cli: platform === "windows" ? `${command}.cmd` : command,
-    archive: `${stem}.${format}`,
+    archive: archive_name ?? `${stem}.${format}`,
   };
 }

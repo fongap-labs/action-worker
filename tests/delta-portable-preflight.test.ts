@@ -9,7 +9,7 @@ import {
 } from "../scripts/delta-portable-preflight.mjs";
 
 const policy = {
-  releaseVersion: "0.0.0-beta.1",
+  testVersion: "0.0.0-beta.1",
   importHistoryBaseline: "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
 };
 const importHistoryBaseline = policy.importHistoryBaseline;
@@ -25,9 +25,7 @@ function fixture({
   mkdirSync(join(root, "apps/desktop/scripts"), { recursive: true });
   writeFileSync(
     join(root, "apps/desktop/package.json"),
-    JSON.stringify({
-      deltaReleaseVersion: "0.0.0-beta.1",
-    })
+    JSON.stringify({ name: "delta", private: true })
   );
   writeFileSync(
     join(root, "upstream.lock.json"),
@@ -79,7 +77,7 @@ function fixture({
   return root;
 }
 
-test("Delta portable source preflight separates the import history baseline from the runtime lock", (t) => {
+test("Delta portable source preflight takes the CI version from central policy when the product has no version", (t) => {
   const root = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.deepEqual(validatePortableSource(root, policy), {
@@ -136,7 +134,7 @@ test("Delta portable source preflight loads a strictly validated central policy"
   const path = join(root, "policy.json");
   const centralPolicy = {
     schema_version: 1,
-    release_version: policy.releaseVersion,
+    test_version: policy.testVersion,
     harness_source: policy.importHistoryBaseline,
     harness_source_role: "immutable-import-history-baseline",
   };

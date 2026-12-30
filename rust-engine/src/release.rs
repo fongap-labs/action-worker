@@ -493,7 +493,7 @@ fn is_relative_path(value: &str) -> bool {
             && !value.split('/').any(|part| part == ".."))
 }
 
-fn is_asset_name(value: &str, empty_allowed: bool) -> bool {
+pub(crate) fn is_asset_name(value: &str, empty_allowed: bool) -> bool {
     (empty_allowed && value.is_empty())
         || {
             let bytes = value.as_bytes();
@@ -729,6 +729,9 @@ pub fn parse_release_build_manifest(
             ));
         }
         if let Some(packaging_value) = &packaging {
+            if packaging_value.get("archive_name").is_some() {
+                return Err(PolicyError::new("Release archive names are resolved centrally.", 65));
+            }
             let parsed = crate::packaging::parse_packaging_target(packaging_value, contract)?;
             let suffix = format!(".{}", parsed.format.to_lowercase());
             let matching: Vec<&String> = assets_list
@@ -891,6 +894,49 @@ pub fn is_pin_value_of(kind: &str, value: &Value) -> bool {
     )
     .expect("semver")
     .is_match(text)
+}
+
+pub fn bind_release_archive_names(
+    manifest: &mut ReleaseBuildManifest,
+    version: &str,
+    contract: &Value,
+) -> PolicyResult<()> {
+    let version = normalize_release_version(version)?;
+    let mut names = std::collections::BTreeSet::new();
+    for build in &mut manifest.builds {
+        if let Some(packaging) = &mut build.packaging {
+            if packaging.get("versioned_archive").and_then(Value::as_bool) == Some(true) {
+                let parsed = crate::packaging::parse_packaging_target(packaging, contract)?;
+                let product = parsed.product.as_deref().unwrap_or_default();
+                let platform = match (parsed.platform.as_str(), parsed.arch.as_str()) {
+                    ("windows", "x64") => "win64".to_string(),
+                    ("windows", arch) => format!("win-{arch}"),
+                    (platform, arch) => format!("{platform}-{arch}"),
+                };
+                let archive = format!("{product}-desktop-{version}-{platform}.{}", parsed.format);
+                let suffix = format!(".{}", parsed.format);
+                let asset = build
+                    .assets
+                    .iter_mut()
+                    .find(|name| name.ends_with(&suffix))
+                    .ok_or_else(|| PolicyError::new("Missing declared packaging archive.", 65))?;
+                if build.attest_asset == *asset {
+                    build.attest_asset.clone_from(&archive);
+                }
+                asset.clone_from(&archive);
+                packaging["archive_name"] = Value::String(archive);
+            }
+        }
+        for asset in &build.assets {
+            if !is_asset_name(asset, false)
+                || asset == &manifest.sbom_asset
+                || !names.insert(asset.clone())
+            {
+                return Err(PolicyError::new("Resolved release assets are invalid or duplicated.", 65));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn resolve_release_build_matrix(
@@ -1418,6 +1464,54 @@ mod tests {
             assert!(!is_pin_value_of("version", &json!(invalid)), "{invalid}");
         }
         assert!(!is_pin_value_of("version", &json!(1)));
+    }
+
+    #[test]
+    fn optional_portable_archive_version_is_bound_from_the_release_request() {
+        let contract: Value = serde_json::from_str(include_str!("../../contracts/release-build.json")).unwrap();
+        let mut source = json!({
+            "schema_version": 1,
+            "artifact_name": "release",
+            "target_repository": "fongap-labs/target",
+            "release_key": "example",
+            "release_name": "Example",
+            "release_notes": "",
+            "license_expression": "MIT",
+            "node_version_file": ".node-version",
+            "python_version_file": "",
+            "sbom_asset": "",
+            "builds": [{
+                "id": "windows-x64",
+                "runner_profile": "windows-build",
+                "target": "x86_64-pc-windows-msvc",
+                "script": "build.ps1",
+                "assets": ["Example-win-x64.zip"],
+                "attest_asset": "Example-win-x64.zip",
+                "packaging": {
+                    "type": "portable", "platform": "windows", "arch": "x64", "format": "zip",
+                    "product": "Example", "versioned_archive": true
+                }
+            }]
+        });
+        let manifest = parse_release_build_manifest(&source, &contract).unwrap();
+        for (input, expected) in [
+            ("v1.2.3", "Example-desktop-1.2.3-win64.zip"),
+            ("1.2.3-beta.9", "Example-desktop-1.2.3-beta.9-win64.zip"),
+        ] {
+            let mut manifest = manifest.clone();
+            bind_release_archive_names(&mut manifest, input, &contract).unwrap();
+            let build = &manifest.builds[0];
+            assert_eq!(build.assets, [expected]);
+            assert_eq!(build.attest_asset, expected);
+            assert_eq!(build.packaging.as_ref().unwrap()["archive_name"], expected);
+        }
+        source["builds"][0]["packaging"]["archive_name"] = json!("Example-override.zip");
+        assert!(parse_release_build_manifest(&source, &contract).is_err());
+        source["builds"][0]["packaging"].as_object_mut().unwrap().remove("archive_name");
+        source["builds"][0]["packaging"].as_object_mut().unwrap().remove("versioned_archive");
+        let mut legacy = parse_release_build_manifest(&source, &contract).unwrap();
+        bind_release_archive_names(&mut legacy, "1.2.3", &contract).unwrap();
+        assert_eq!(legacy.builds[0].assets, ["Example-win-x64.zip"]);
     }
 
     #[test]

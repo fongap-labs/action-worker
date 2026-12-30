@@ -1,4 +1,4 @@
-//! Release build ingress: resolves the request of one manual or dispatched release.
+//! Release build ingress for the central manual workflow.
 
 use serde_json::{json, Value};
 
@@ -117,36 +117,6 @@ pub fn resolve_ingress(
     contract: &Value,
 ) -> PolicyResult<IngressResult> {
     let event_name = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
-    if event_name == "repository_dispatch" {
-        let payload: Value = serde_json::from_str(
-            &std::env::var("RELEASE_DISPATCH_JSON").unwrap_or_default(),
-        )
-        .map_err(|_| {
-            PolicyError::new("Release build dispatch payload must be valid JSON.", 64)
-        })?;
-        let request = parse_release_build_request(&payload, branch_policy)?;
-        let source_repository = request.source_repository.clone();
-        let repository = reader
-            .get(&format!("repos/{source_repository}"))
-            .map_err(|error| PolicyError::new(error.message, 65))?;
-        let default_branch = repository
-            .get("default_branch")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        assert_default_publication_branch(branch_policy, &source_repository, default_branch)?;
-        assert_release_version(
-            branch_policy,
-            &source_repository,
-            &request.branch,
-            &request.requested_version,
-            request.requested_version.contains("-beta."),
-        )?;
-        return Ok(IngressResult {
-            request,
-            request_json: payload,
-            is_private: source_repository_visibility(&repository)?,
-        });
-    }
     if event_name == "workflow_dispatch" {
         let repository = std::env::var("RELEASE_SOURCE_REPOSITORY").unwrap_or_default();
         // An omitted source branch means the live repository default branch,
