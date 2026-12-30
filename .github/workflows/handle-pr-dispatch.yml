@@ -142,7 +142,7 @@ jobs:
       target_channels: ${{ steps.payload.outputs.target_channels }}
       target_is_default: ${{ steps.payload.outputs.target_is_default }}
       superseded_heads: ${{ steps.superseded.outputs.heads || '[]' }}
-      approved: ${{ steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
+      approved: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
     env:
       AW_REPOSITORY_POLICY: ${{ vars.AW_REPOSITORY_POLICY }}
       AW_AI_AGENT_CONFIG: ${{ vars.AW_AI_AGENT_CONFIG }}
@@ -234,9 +234,15 @@ jobs:
           REPOSITORY: ${{ steps.payload.outputs.repository }}
           PR_NUMBER: ${{ steps.payload.outputs.pr_number }}
           AW_CI_TARGET_BRANCH: ${{ steps.payload.outputs.target_branch }}
+          AW_EXPECTED_PR_HEAD: ${{ steps.payload.outputs.head_sha }}
         run: node scripts/resolve-pr-facts.ts fetch
 
+      - name: Record DSH draft waiting for native acceptance
+        if: steps.facts.outputs.waiting_dsh_native_validation == 'true'
+        run: echo "DSH candidate is still a draft; ordinary governance awaits native acceptance. No gate verdict is written."
+
       - name: Checkout target PR
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.payload.outputs.repository }}
@@ -247,6 +253,7 @@ jobs:
           persist-credentials: false
 
       - name: Resolve checked-out PR facts
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: resolved
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
@@ -263,6 +270,7 @@ jobs:
       # Observe the task in the durable ledger. Signed GitHub gate status and
       # the workflow concurrency/ownership checks remain execution authority.
       - name: Mint state ledger token
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: state_app
         continue-on-error: true
         uses: ./.github/actions/mint-app-token
@@ -274,6 +282,7 @@ jobs:
           permission-contents: write
 
       - name: Record governance event in durable state ledger
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: state_record
         continue-on-error: true
         env:
@@ -325,6 +334,7 @@ jobs:
           node scripts/governance-ledger-cli.ts reconcile-event
 
       - name: Discover superseded PR heads
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: superseded
         continue-on-error: true
         env:
@@ -338,6 +348,7 @@ jobs:
         run: node scripts/superseded-pr-heads.ts
 
       - name: Fingerprint checked PR title
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: title
         env:
           PR_TITLE: ${{ steps.resolved.outputs.title }}
@@ -346,7 +357,7 @@ jobs:
 
       - name: Check deploy configuration gaps
         id: deploy_gap
-        if: ${{ always() && steps.payload.outputs.target_is_default == 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.payload.outputs.target_is_default == 'true') }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
@@ -357,6 +368,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" check-deploy-gap "$CONTROL_REPOSITORY" "$TARGET_REPOSITORY" "$PR_NUMBER" "$GH_TOKEN"
 
       - name: Mint pending status token
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: status_pending_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -367,6 +379,7 @@ jobs:
           permission-statuses: write
 
       - name: Mark governance in progress
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: mark_governance
         env:
           GH_TOKEN: ${{ steps.status_pending_app.outputs.token }}
@@ -379,6 +392,7 @@ jobs:
         run: node scripts/set-pr-status.ts "$REPOSITORY" "$HEAD_SHA" pending "Action Worker PR governance in progress" "$RUN_URL"
 
       - name: Mark central merge gate in progress
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         env:
           GH_TOKEN: ${{ steps.status_pending_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.status_pending_app.outputs.token }}
@@ -393,6 +407,7 @@ jobs:
       # Fail fast on conflicts. Only same-repository behind branches may be
       # refreshed automatically, and their changed HEAD requires fresh CI.
       - name: Check PR mergeability before expensive CI
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: merge_preflight
         env:
           GH_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.app_read.outputs.token }}
@@ -426,7 +441,7 @@ jobs:
           fi
 
       - name: Mint PR branch refresh token
-        if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true') }}
         id: refresh_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -441,7 +456,7 @@ jobs:
           permission-workflows: write
 
       - name: Refresh behind branch before expensive CI
-        if: steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.payload.outputs.target_is_default == 'true' && steps.merge_preflight.outputs.needs_refresh == 'true') }}
         env:
           GH_TOKEN: ${{ steps.refresh_app.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -455,6 +470,7 @@ jobs:
           exit 75
 
       - name: Prepare shared change set
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         env:
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
@@ -462,6 +478,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" prepare-change-set "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" /tmp/shared-change-set.json
 
       - name: Validate change record
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: change
         env:
           AW_SHARED_CHANGE_SET: /tmp/shared-change-set.json
@@ -473,6 +490,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
 
       - name: Detect project and change
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: context
         env:
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
@@ -482,6 +500,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" central-ci-plan "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies" false false
 
       - name: Resolve base plan
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: base_plan
         # The preceding detection step wrote the complete context to a job-local
         # file. Passing 20k+ file paths through env/argv exceeds Linux ARG_MAX.
@@ -490,13 +509,14 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-pr-plan @pr-context-file off inherit auto auto "$GITHUB_WORKSPACE/policies"
 
       - name: Enforce main write CI contract
-        if: steps.base_plan.outputs.ci_required != 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.base_plan.outputs.ci_required != 'true') }}
         shell: bash
         run: |
           echo "::error::A managed PR must run verified central CI before merge. The CI plan cannot emit a no-CI success in the Main Write Guard trust chain." >&2
           exit 1
 
       - name: Validate security gate
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         env:
           BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
@@ -505,7 +525,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-security "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies/security.json"
 
       - name: Verify DSH promotion receipt
-        if: steps.payload.outputs.repository == 'fongap-labs/delta' && steps.payload.outputs.target_branch == 'main'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.payload.outputs.repository == 'fongap-labs/delta' && steps.payload.outputs.target_branch == 'main') }}
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -520,6 +540,7 @@ jobs:
       # approves the current head commit. Until then the run reports "awaiting approval" and stops
       # before CI; central intake picks the pull request up again once the approval exists.
       - name: Enforce PR trust
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: trust
         env:
           PR_TRUST_UNTRUSTED: report
@@ -530,7 +551,7 @@ jobs:
         run: node scripts/pr-trust.ts "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA"
 
       - name: Dispatch centralized CI
-        if: steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true') }}
         uses: ./.github/actions/mint-app-token
         id: ci_dispatch_status_app
         with:
@@ -541,7 +562,7 @@ jobs:
           permission-statuses: write
 
       - name: Mint centralized CI dispatch token
-        if: steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true') }}
         id: ci_dispatch_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -553,7 +574,7 @@ jobs:
 
       - name: Dispatch centralized CI
         id: ci_dispatch
-        if: steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true') }}
         env:
           GH_TOKEN: ${{ steps.ci_dispatch_status_app.outputs.token }}
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
@@ -581,7 +602,7 @@ jobs:
       # reopen a fresh gate after verified completion instead of polling for
       # the full Windows CI duration. Only terminal evidence may finish a gate.
       - name: Collect CI evidence
-        if: steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true' && steps.ci_dispatch.outputs.deferred != 'true') }}
         env:
           # This step reads both PR metadata and commit statuses through separate scoped credentials.
           # Use the separately configured control read credential; no token fallback.
@@ -598,7 +619,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" wait-ci-evidence "$REPOSITORY" "$HEAD_SHA" "$GITHUB_WORKSPACE/policies/execution.json" "$PR_NUMBER" "$TARGET_BRANCH"
 
       - name: Validate CI evidence
-        if: steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.trust.outputs.trusted == 'true' && steps.base_plan.outputs.ci_required == 'true' && steps.ci_dispatch.outputs.deferred != 'true') }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -606,7 +627,7 @@ jobs:
 
 
       - name: Enforce central dependency version drift gate
-        if: steps.trust.outputs.trusted == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.trust.outputs.trusted == 'true' && steps.ci_dispatch.outputs.deferred != 'true') }}
         env:
           AW_DEPENDENCY_GATE_READ_TOKEN: ${{ steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -618,7 +639,7 @@ jobs:
 
       - name: Mark deterministic gate passed
         id: gate
-        if: steps.trust.outputs.trusted == 'true' && steps.ci_dispatch.outputs.deferred != 'true'
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (steps.trust.outputs.trusted == 'true' && steps.ci_dispatch.outputs.deferred != 'true') }}
         env:
           GH_TOKEN: ${{ steps.app_read.outputs.token }}
           REPOSITORY: ${{ steps.payload.outputs.repository }}
@@ -634,7 +655,7 @@ jobs:
       # and advisory publication reads rather than reusing the early governance token.
       - name: Mint final governance read token
         id: final_read_app
-        if: ${{ always() && steps.api_scope.outputs.repository_name != '' && steps.resolved.outputs.head_sha != '' && steps.ci_dispatch.outputs.deferred != 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.api_scope.outputs.repository_name != '' && steps.resolved.outputs.head_sha != '' && steps.ci_dispatch.outputs.deferred != 'true') }}
         uses: ./.github/actions/mint-app-token
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
@@ -648,7 +669,7 @@ jobs:
 
       - name: Resolve governance ownership
         id: ownership
-        if: ${{ always() && steps.resolved.outputs.head_sha != '' && steps.ci_dispatch.outputs.deferred != 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.resolved.outputs.head_sha != '' && steps.ci_dispatch.outputs.deferred != 'true') }}
         env:
           GH_TOKEN: ${{ steps.final_read_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.api_scope.outputs.is_control_repository == 'true' && github.token || steps.final_read_app.outputs.token }}
@@ -668,14 +689,14 @@ jobs:
       # gates below read this output instead of calling cancelled() themselves.
       - name: Note cancellation
         id: cancellation
-        if: ${{ cancelled() }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (cancelled()) }}
         run: echo "cancelled=true" >> "$GITHUB_OUTPUT"
 
       # Runs even when this run is cancelled or times out. Skipping it on cancellation left the
       # status this run published pending for ever, so the Main Write Audit could never trust a merge
       # of that head. A cancelled run is failed explicitly; it never reports success.
       - name: Mint final status token
-        if: ${{ always() && steps.ownership.outputs.current == 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.ownership.outputs.current == 'true') }}
         id: final_status_app
         uses: ./.github/actions/mint-app-token
         with:
@@ -687,7 +708,7 @@ jobs:
 
       - name: Update final gate
         id: final_governance_status
-        if: ${{ always() && steps.ownership.outputs.current == 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.ownership.outputs.current == 'true') }}
         env:
           GH_TOKEN: ${{ steps.final_status_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.final_status_app.outputs.token }}
@@ -712,7 +733,7 @@ jobs:
       # This required status is the final verdict consumed by GitHub native Auto-merge.
       - name: Finalize central merge gate
         id: final_merge_status
-        if: ${{ always() && steps.ownership.outputs.current == 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.ownership.outputs.current == 'true') }}
         env:
           GH_TOKEN: ${{ steps.final_status_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.final_status_app.outputs.token }}
@@ -736,7 +757,7 @@ jobs:
 
       - name: Mint final state ledger token
         id: final_state_app
-        if: ${{ always() && steps.state_record.outputs.task_id != '' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.state_record.outputs.task_id != '') }}
         continue-on-error: true
         uses: ./.github/actions/mint-app-token
         with:
@@ -747,7 +768,7 @@ jobs:
           permission-contents: write
 
       - name: Record actual governance result
-        if: ${{ always() && steps.state_record.outputs.task_id != '' && steps.final_state_app.outcome == 'success' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && steps.state_record.outputs.task_id != '' && steps.final_state_app.outcome == 'success') }}
         continue-on-error: true
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
@@ -772,7 +793,7 @@ jobs:
       # runs in an independent non-blocking job, never inside PR Governance.
 
       - name: Publish PR review
-        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_is_default == 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_is_default == 'true') }}
         id: issue_app
         continue-on-error: true
         uses: ./.github/actions/mint-app-token
@@ -785,7 +806,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Publish PR review
-        if: ${{ always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_is_default == 'true' }}
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && (always() && !cancelled() && steps.ownership.outputs.current == 'true' && steps.payload.outputs.target_is_default == 'true') }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.issue_app.outputs.token }}

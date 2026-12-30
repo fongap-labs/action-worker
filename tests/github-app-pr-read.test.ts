@@ -114,3 +114,20 @@ test("PR API reads use GITHUB_TOKEN locally and a scoped App token across manage
     "governance must not use the personal control token"
   );
 });
+
+test("managed DSH draft direct route performs no ordinary gate, ledger, or write step", async () => {
+  const workflow = parse(await readFile(".github/workflows/handle-pr-dispatch.yml", "utf8")) as {
+    jobs: { govern: { steps: Step[]; outputs: Record<string,string> }; "auto-merge": { if: string } };
+  };
+  const steps = workflow.jobs.govern.steps;
+  const factsIndex = steps.findIndex(step => step.name === "Fetch PR facts");
+  assert.ok(factsIndex > 0);
+  assert.equal(steps[factsIndex]!.env?.AW_EXPECTED_PR_HEAD, "${{ steps.payload.outputs.head_sha }}");
+  assert.match(steps[factsIndex + 1]!.if ?? "", /waiting_dsh_native_validation == 'true'/);
+  for (const step of steps.slice(factsIndex + 2)) {
+    assert.match(step.if ?? "", /waiting_dsh_native_validation != 'true'/, step.name);
+  }
+  assert.match(workflow.jobs.govern.outputs.approved ?? "", /waiting_dsh_native_validation != 'true'/);
+  assert.match(workflow.jobs["auto-merge"].if, /needs.govern.outputs.approved == 'true'/);
+  assert.match(steps.find(step => step.name === "Verify DSH promotion receipt")?.run ?? "", /dsh-promotion-gate\.ts/);
+});

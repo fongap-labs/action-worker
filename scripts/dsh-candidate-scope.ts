@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { isJsonRecord } from "./github-api.ts";
+import { readFileSync } from "node:fs";
+import { getJsonString, isJsonRecord } from "./github-api.ts";
+import { evaluatePrTrust } from "./pr-trust.ts";
 import { CliError } from "./runtime-command.ts";
 
 const sha256 = /^sha256:[0-9a-f]{64}$/u;
@@ -159,4 +161,44 @@ export function assertDshRuntimeInputData(
     expected.add(path);
   }
   if (Object.keys(files).filter(path => path.startsWith(prefix)).some(path => !expected.has(path))) fail("unlisted patch file");
+}
+
+const DSH_CANDIDATE_BRANCH_PREFIX = "automation/dsh-upgrade-";
+
+export function isDshCandidateBranchName(ref: string): boolean {
+  return ref.startsWith(DSH_CANDIDATE_BRANCH_PREFIX) &&
+    /^[A-Za-z0-9._-]{1,128}-[0-9a-f]{12}$/u.test(ref.slice(DSH_CANDIDATE_BRANCH_PREFIX.length));
+}
+
+export function dshCandidateBranchName(version: string, commitSha: string): string {
+  if (
+    !version ||
+    version.length > 128 ||
+    /[\r\n\0]/u.test(version) ||
+    !/^[0-9a-f]{40}$/u.test(commitSha)
+  ) {
+    throw new CliError("DSH candidate branch identity is invalid.", 65);
+  }
+  const safeVersion = version.replace(/[^A-Za-z0-9._-]/gu, "-");
+  return `${DSH_CANDIDATE_BRANCH_PREFIX}${safeVersion}-${commitSha.slice(0, 12)}`;
+}
+
+/** This predicate only delays ordinary governance; it never authorizes a PR.
+ * Both the direct event and scheduled intake use the same live facts and
+ * authoritative DSH policy. No dependency on the full report validator is
+ * needed in the credential-only PR routing job.
+ */
+export function isManagedDshDraft(pull: unknown, repository: string, targetBranch: string, expectedHead: string): boolean {
+  if (!isJsonRecord(pull) || pull.state !== "open" || pull.draft !== true ||
+      !isJsonRecord(pull.base) || !isJsonRecord(pull.head) ||
+      !isJsonRecord(pull.base.repo) || pull.base.repo.private !== false ||
+      pull.base.repo.full_name !== repository ||
+      getJsonString(pull.head.repo, "full_name") !== repository ||
+      getJsonString(pull.base, "ref") !== targetBranch ||
+      !/^[0-9a-f]{40}$/u.test(expectedHead) || getJsonString(pull.head, "sha") !== expectedHead ||
+      !isDshCandidateBranchName(getJsonString(pull.head, "ref")) ||
+      evaluatePrTrust(pull, [], expectedHead).basis !== "managed-app") return false;
+  const policy: unknown = JSON.parse(readFileSync(new URL("../policies/dsh-upstream-validation.json", import.meta.url), "utf8"));
+  return isJsonRecord(policy) && policy.schema_version === 1 &&
+    policy.target_repository === repository && policy.target_branch === targetBranch;
 }

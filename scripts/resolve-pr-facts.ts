@@ -10,6 +10,7 @@ import {
   isGovernedBranchName,
   readBranchPolicy,
 } from "./branch-publication-policy.ts";
+import { isManagedDshDraft } from "./dsh-candidate-scope.ts";
 import { getGithubJson, getJsonString, isJsonRecord } from "./github-api.ts";
 import { isApprovedPrivateCiCallerBootstrapPull } from "./private-ci-evidence.ts";
 import { appendLines, CliError, handleError, isMain, runText } from "./runtime-command.ts";
@@ -20,6 +21,7 @@ type PullFacts = {
   title: string;
   body: string;
   repositoryId?: number;
+  waitingDshNativeValidation?: boolean;
 };
 
 /** Stable numeric repository identity used by the durable governance ledger. */
@@ -132,14 +134,16 @@ export async function fetchPullFacts(
   prNumber: string,
   token: string,
   isMergedAllowed = false,
-  targetBranch = defaultBranch(repository)
+  targetBranch = defaultBranch(repository),
+  expectedHead = "",
+  read: (path: string) => Promise<unknown> = (path) => getGithubJson(path, token)
 ): Promise<PullFacts> {
   const policy = readBranchPolicy();
   const record = governedBranch(repository, targetBranch, policy);
   if (!record) {
     throw new CliError("PR governance target branch is invalid.", 65);
   }
-  const pull = await getGithubJson(`repos/${repository}/pulls/${prNumber}`, token);
+  const pull = await read(`repos/${repository}/pulls/${prNumber}`);
   if (!isJsonRecord(pull) || !pullAllowsFacts(pull, isMergedAllowed)) {
     throw new CliError("::error::Target PR is not open.", 65);
   }
@@ -174,13 +178,13 @@ export async function fetchPullFacts(
     const callerBootstrap =
       record.isDefault &&
       (await isApprovedPrivateCiCallerBootstrapPull(
-        { get: (path) => getGithubJson(path, token) },
+        { get: read },
         repository,
         Number(prNumber)
       ));
     if (!callerBootstrap) {
       await assertOrdinaryTarget(
-        (path) => getGithubJson(path, token),
+        read,
         repository,
         targetBranch,
         readBranchPolicy()
@@ -197,6 +201,7 @@ export async function fetchPullFacts(
     headSha,
     title: getJsonString(pull, "title").replace(/[\r\n]/g, " "),
     body: getJsonString(pull, "body"),
+    waitingDshNativeValidation: isManagedDshDraft(pull, repository, targetBranch, expectedHead),
     ...(repositoryId === undefined ? {} : { repositoryId }),
   };
 }
@@ -213,6 +218,7 @@ async function writeFacts(facts: PullFacts): Promise<void> {
     "head_sha=" + facts.headSha,
     "title=" + facts.title,
     "body_path=" + bodyPath,
+    "waiting_dsh_native_validation=" + String(facts.waitingDshNativeValidation === true),
     "repository_id=" + (facts.repositoryId === undefined ? "" : String(facts.repositoryId)),
   ]);
 }
@@ -264,7 +270,8 @@ async function main(): Promise<void> {
         prNumber,
         token,
         process.env.ALLOW_MERGED_PR === "true",
-        process.env.AW_CI_TARGET_BRANCH ?? defaultBranch(repository)
+        process.env.AW_CI_TARGET_BRANCH ?? defaultBranch(repository),
+        process.env.AW_EXPECTED_PR_HEAD ?? ""
       )
     );
     return;

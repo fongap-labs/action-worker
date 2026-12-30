@@ -13,6 +13,7 @@ const betaBranch = repositoryBranches(repository).find((record) =>
   supportsChannel(repository, record.branch, "beta")
 )!.branch;
 import {
+  fetchPullFacts,
   hasManagedPullHead,
   isGovernedPullDirection,
   isStagedTransferDirection,
@@ -176,4 +177,32 @@ test("the complete staging namespace is reserved and cannot enter ordinary PR go
     ),
     false
   );
+});
+
+test("direct PR facts defer only an exact live public managed DSH draft", async () => {
+  const repository = "fongap-labs/delta";
+  const branch = defaultBranch(repository);
+  const headSha = "a".repeat(40);
+  const baseSha = "b".repeat(40);
+  const repo = { full_name: repository, private: false };
+  const pull = {
+    number: 577, state: "open", draft: true, title: "chore(deps): update DSH",
+    user: { login: "fongap-ops[bot]", type: "Bot" }, author_association: "CONTRIBUTOR",
+    base: { ref: branch, sha: baseSha, repo },
+    head: { ref: "automation/dsh-upgrade-0.4.0-rc.2-29eacede0b60", sha: headSha, repo },
+  };
+  async function facts(candidate: typeof pull, expected = headSha) {
+    return await fetchPullFacts(repository, "577", "fixture", false, branch, expected, async path => {
+      if (path === `repos/${repository}/pulls/577`) return candidate;
+      if (path.startsWith(`repos/${repository}/contents/`)) return {};
+      throw Error(`unexpected read: ${path}`);
+    });
+  }
+  assert.equal((await facts(pull)).waitingDshNativeValidation, true);
+  assert.equal((await facts(pull, "c".repeat(40))).waitingDshNativeValidation, false);
+  assert.equal((await facts({...pull, draft: false})).waitingDshNativeValidation, false);
+  assert.equal((await facts({...pull, head: {...pull.head, ref: "fix/ordinary"}})).waitingDshNativeValidation, false);
+  assert.equal((await facts({...pull, user: {...pull.user, login: "other[bot]"}})).waitingDshNativeValidation, false);
+  assert.equal((await facts({...pull, base: {...pull.base, repo: {...repo, private: true}}})).waitingDshNativeValidation, false);
+  assert.equal((await facts({...pull, head: {...pull.head, repo: {...repo, full_name: "external/fork"}}})).waitingDshNativeValidation, false);
 });

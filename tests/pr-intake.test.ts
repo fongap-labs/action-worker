@@ -1071,7 +1071,7 @@ test("managed DSH draft waits for native validation without ordinary dispatch or
   const reserved: string[] = [];
   const branch = "automation/dsh-upgrade-0.4.0-rc.2-29eacede0b60";
   const makePull = (number: number, draft: boolean, ref: string, login = "fongap-ops[bot]", headRepo = repository) => ({
-    number, draft, title: "fix(deps): update runtime", author_association: "CONTRIBUTOR",
+    number, draft, state: "open", title: "fix(deps): update runtime", author_association: "CONTRIBUTOR",
     user: { login, type: "Bot" },
     head: { sha: String(number).repeat(40), ref, repo: { full_name: headRepo } },
     base: { ref: "main", sha: shaA, repo: { full_name: repository, private: false } },
