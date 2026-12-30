@@ -8,6 +8,7 @@ import {
   handleError,
   isMain,
   parseJson,
+  readJsonArgument,
   runCommand,
 } from "./runtime-command.ts";
 
@@ -82,12 +83,12 @@ async function main(): Promise<void> {
   const [targetText, asset, destination, githubEnv] = process.argv.slice(2);
   if (!targetText || !asset || !destination) {
     throw new CliError(
-      "Usage: extract-packaging-asset.ts <target-json> <asset> <destination> [github-env-file]",
+      "Usage: extract-packaging-asset.ts <target-json|@file> <asset> <destination> [github-env-file]",
       64
     );
   }
   const result = await extractPackagingAsset(
-    parseJson(targetText, "Packaging target must be valid JSON.", 65),
+    await readJsonArgument(targetText, "Packaging target must be valid JSON."),
     asset,
     destination
   );

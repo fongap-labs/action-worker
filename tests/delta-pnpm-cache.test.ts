@@ -90,3 +90,11 @@ test("public Linux pnpm cache is isolated and only the verified stable source ma
   const save = linux.indexOf("- name: Save verified public pnpm store");
   assert.ok(restore >= 0 && restore < run && run < verify && verify < save);
 });
+
+test("Delta CI derives the versioned archive via the release manifest and forwards it without native JSON quoting", () => {
+  assert.match(suite, /'resolve-release-packaging' \$releaseManifestPath[\s\S]*?\$testVersion/);
+  assert.match(suite, /\$packagingTargetArgument = '@' \+ \$packagingTargetFile/);
+  assert.match(suite, /'scripts\/assemble-release-output\.ts'\),\s*\$releaseOutput, \$packagingTargetArgument/);
+  assert.match(suite, /'scripts\/extract-packaging-asset\.ts'\),\s*\$packagingTargetArgument, \$archive/);
+  assert.doesNotMatch(suite, /'export-packaging-names' \$packagingTargetJson/);
+});

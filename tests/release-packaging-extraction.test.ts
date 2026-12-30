@@ -168,3 +168,18 @@ test("extraction CLI records the central contract in GITHUB_ENV", (t) => {
     `${EXTRACTED_DIRECTORY_ENV}=${resolve(destination)}\n`
   );
 });
+
+test("extraction CLI accepts the same JSON file handoff", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "aw release extract-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const archive = join(root, "worker.tar.gz");
+  writeFileSync(archive, makeTarGz([{ name: "payload.txt", type: "file", data: Buffer.from("payload") }]));
+  const target = join(root, "target file.json");
+  writeFileSync(target, JSON.stringify(workerTarget));
+  const destination = join(root, "extracted");
+  const result = spawnSync(process.execPath, [resolve("scripts/extract-packaging-asset.ts"), "@" + target, archive, destination], {
+    cwd: root, encoding: "utf8", windowsHide: true, timeout: 5000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(destination, "payload.txt"), "utf8"), "payload");
+});
