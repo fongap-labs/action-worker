@@ -1,3 +1,4 @@
+import { dshCandidateBranchName } from "./dsh-candidate-scope.ts";
 import { resolveDshNpmArtifact } from "./dsh-npm-artifact.ts";
 import {
   decodeGithubContent,
@@ -62,25 +63,7 @@ function parseEngineLock(raw: string, repository: string): EngineLock {
   return value as EngineLock;
 }
 
-const DSH_CANDIDATE_BRANCH_PREFIX = "automation/dsh-upgrade-";
-
-export function isDshCandidateBranchName(ref: string): boolean {
-  return ref.startsWith(DSH_CANDIDATE_BRANCH_PREFIX) &&
-    /^[A-Za-z0-9._-]{1,128}-[0-9a-f]{12}$/u.test(ref.slice(DSH_CANDIDATE_BRANCH_PREFIX.length));
-}
-
-export function dshCandidateBranchName(version: string, commitSha: string): string {
-  if (
-    !version ||
-    version.length > 128 ||
-    /[\r\n\0]/u.test(version) ||
-    !shaPattern.test(commitSha)
-  ) {
-    throw new CliError("DSH candidate branch identity is invalid.", 65);
-  }
-  const safeVersion = version.replace(/[^A-Za-z0-9._-]/gu, "-");
-  return `${DSH_CANDIDATE_BRANCH_PREFIX}${safeVersion}-${commitSha.slice(0, 12)}`;
-}
+export { dshCandidateBranchName } from "./dsh-candidate-scope.ts";
 
 export function prepareDshCandidateEngineLock(
   raw: string,

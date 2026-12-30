@@ -34,8 +34,7 @@ import {
   isJsonRecord,
   statusAwareReader,
 } from "./github-api.ts";
-import { isDshCandidateBranchName } from "./dsh-upstream-pr.ts";
-import { readDshValidationPolicy } from "./dsh-upstream-validation.ts";
+import { isManagedDshDraft } from "./dsh-candidate-scope.ts";
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { prefetchOpenPullRequests } from "./graphql-prefetch.ts";
 import { hasRelevantControlChange, trustedIntakeTarget } from "./intake-event-scope.ts";
@@ -726,20 +725,9 @@ export async function scanOpenPullRequests(
       // candidate: its promotion receipt cannot exist until native validation.
       // Ready candidates still use every ordinary gate, and no status is
       // written here. Existing pending runs are counted above.
-      if (
-        pull.pull.draft === true &&
-        isDshCandidateBranchName(headRef) &&
-        isJsonRecord(baseRepo) &&
-        baseRepo.private === false &&
-        baseRepo.full_name === repository &&
-        getJsonString(headRepo, "full_name") === repository &&
-        evaluatePrTrust(pull.pull, [], pull.headSha).basis === "managed-app"
-      ) {
-        const dshPolicy = readDshValidationPolicy();
-        if (repository === dshPolicy.target_repository && baseRef === dshPolicy.target_branch) {
-          result.waiting_dsh_native_validation = (result.waiting_dsh_native_validation ?? 0) + 1;
-          continue;
-        }
+      if (isManagedDshDraft(pull.pull, repository, baseRef, pull.headSha)) {
+        result.waiting_dsh_native_validation = (result.waiting_dsh_native_validation ?? 0) + 1;
+        continue;
       }
       if (
         supportsNonDefaultPrCi(repository, baseRef) &&
