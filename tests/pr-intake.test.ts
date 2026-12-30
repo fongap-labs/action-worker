@@ -1063,3 +1063,41 @@ test("historical intake reuses state transport and performs exact read-only PR c
   assert.deepEqual(result, { checked: 1, retired: 1, unverified: 0 });
   assert.equal(ledger.tasks[old.task_id]?.state, "Superseded");
 });
+
+test("managed DSH draft waits for native validation without ordinary dispatch or reservation", async () => {
+  const repository = "fongap-labs/delta";
+  const control = "fongap-labs/action-worker";
+  const dispatched: number[] = [];
+  const reserved: string[] = [];
+  const branch = "automation/dsh-upgrade-0.4.0-rc.2-29eacede0b60";
+  const makePull = (number: number, draft: boolean, ref: string, login = "fongap-ops[bot]", headRepo = repository) => ({
+    number, draft, title: "fix(deps): update runtime", author_association: "CONTRIBUTOR",
+    user: { login, type: "Bot" },
+    head: { sha: String(number).repeat(40), ref, repo: { full_name: headRepo } },
+    base: { ref: "main", sha: shaA, repo: { full_name: repository, private: false } },
+  });
+  const pulls = [
+    makePull(1, true, branch),
+    makePull(2, false, branch),
+    makePull(3, true, "feature/ordinary-draft"),
+    makePull(4, true, branch, "another[bot]"),
+    makePull(5, true, branch, "fongap-ops[bot]", "external/delta"),
+  ];
+  const result = await scanOpenPullRequests(
+    { [repository]: ["pr"] },
+    {
+      async get(path: string): Promise<unknown> {
+        if (path.includes("/pulls?")) return pulls;
+        if (path.endsWith("/status")) return { statuses: [] };
+        throw new Error(`unexpected API path: ${path}`);
+      },
+    },
+    async (_repo, number) => { dispatched.push(number); },
+    control,
+    undefined,
+    async (_repo, sha) => { reserved.push(sha); }
+  );
+  assert.deepEqual(dispatched, [2, 3, 4, 5]);
+  assert.deepEqual(reserved, [2, 3, 4, 5].map(n => String(n).repeat(40)));
+  assert.equal(result.waiting_dsh_native_validation, 1);
+});
