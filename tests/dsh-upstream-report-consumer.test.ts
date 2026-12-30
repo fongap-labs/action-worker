@@ -120,9 +120,15 @@ test("policy, verifier, and environment digests match the trusted report formula
     candidateLock: "candidate lock\n",
     reviewedSurface: "surface\n",
     capabilityDecisions: "decisions\n",
+    dshPatchRules: "patch rules\n",
     verifier: "verifier\n",
     upstreamSurfaceAudit: "surface audit\n",
     capabilityDecisionAudit: "decision audit\n",
+    dshRuleEvaluator: "rule evaluator\n",
+    dshPatchPlanner: "patch planner\n",
+    dshPatchApplier: "patch applier\n",
+    candidatePreparation: "candidate preparation\n",
+    dshRuleTests: "rule tests\n",
     nodeVersion: "26.13.1\n",
   };
   const digest = (value: string) => `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`;
@@ -134,6 +140,7 @@ test("policy, verifier, and environment digests match the trusted report formula
       candidateLock: inputs.candidateLock,
       reviewedSurface: inputs.reviewedSurface,
       capabilityDecisions: inputs.capabilityDecisions,
+      dshPatchRules: inputs.dshPatchRules,
     })),
   );
   assert.equal(
@@ -142,6 +149,11 @@ test("policy, verifier, and environment digests match the trusted report formula
       verifier: inputs.verifier,
       upstreamSurfaceAudit: inputs.upstreamSurfaceAudit,
       capabilityDecisionAudit: inputs.capabilityDecisionAudit,
+      dshRuleEvaluator: inputs.dshRuleEvaluator,
+      dshPatchPlanner: inputs.dshPatchPlanner,
+      dshPatchApplier: inputs.dshPatchApplier,
+      candidatePreparation: inputs.candidatePreparation,
+      dshRuleTests: inputs.dshRuleTests,
     })),
   );
   assert.equal(
@@ -149,6 +161,13 @@ test("policy, verifier, and environment digests match the trusted report formula
     digest(JSON.stringify({ platform: "linux", arch: "x64", node: "v26.13.1" })),
   );
   assert.throws(() => expectedDigests({ ...inputs, nodeVersion: "unknown" }), /Node version/u);
+  assert.notEqual(expectedDigests({ ...inputs, dshPatchRules: "changed" }).policy, result.policy);
+  for (const key of ["dshRuleEvaluator", "dshPatchPlanner", "dshPatchApplier", "candidatePreparation", "dshRuleTests"] as const) {
+    const changed = expectedDigests({ ...inputs, [key]: inputs[key] + "changed" });
+    assert.notEqual(changed.tests, result.tests, key);
+    assert.equal(changed.policy, result.policy);
+  }
+  assert.throws(() => expectedDigests({ ...inputs, dshPatchRules: "" }), /digest inputs/i);
 });
 
 test("trusted preparation appends only version-bound inputs and never changes policy", async () => {
