@@ -295,7 +295,7 @@ test("the release workflow names the product in its group and builds from the pr
   );
   assert.ok(
     workflow.includes(
-      "group: release-build-${{ github.event.client_payload.source_repository || inputs.source_repository }}${{ (github.event.client_payload.product || inputs.product) && format('-{0}', github.event.client_payload.product || inputs.product) || '' }}-${{ github.event.client_payload.source_sha || github.run_id }}"
+      "group: release-build-${{ inputs.source_repository }}${{ inputs.product && format('-{0}', inputs.product) || '' }}-${{ github.run_id }}"
     ),
     "concurrency group includes the product"
   );
@@ -306,13 +306,14 @@ test("the release workflow names the product in its group and builds from the pr
 
 // GitHub renders the group expression above. This helper mirrors that rendering so the uniqueness
 // rule is checked here; the workflow test above pins the expression text itself.
-function renderReleaseBuildGroup(source: string, product: string, sourceSha: string): string {
-  return `release-build-${source}${product === "" ? "" : `-${product}`}-${sourceSha}`;
+function renderReleaseBuildGroup(source: string, product: string, runId: number): string {
+  return `release-build-${source}${product === "" ? "" : `-${product}`}-${runId}`;
 }
 
 test("concurrency groups differ between products and keep the single-product format", () => {
-  const web = renderReleaseBuildGroup(repository, "web", sha);
-  const api = renderReleaseBuildGroup(repository, "api", sha);
+  const runId = 123;
+  const web = renderReleaseBuildGroup(repository, "web", runId);
+  const api = renderReleaseBuildGroup(repository, "api", runId);
   assert.notEqual(web, api);
-  assert.equal(renderReleaseBuildGroup(repository, "", sha), `release-build-${repository}-${sha}`);
+  assert.equal(renderReleaseBuildGroup(repository, "", runId), `release-build-${repository}-${runId}`);
 });
