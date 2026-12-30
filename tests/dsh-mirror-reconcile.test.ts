@@ -70,13 +70,14 @@ test("hourly recovery uses freshly persisted observations and existing actions s
   assert.doesNotMatch(step, /AW_DSH_TARGET_WRITE_TOKEN|secrets\./);
 });
 
-test("trusted control repair push triggers only immediate mirror recovery", (t) => {
+test("trusted DSH control repair resumes candidate and mirror recovery without broad recovery", (t) => {
   const workflow = parseYaml(readFileSync(".github/workflows/intake.yml", "utf8"));
   const steps = workflow.jobs["state-recovery"].steps as Array<{ name: string; id?: string; if?: string; run?: string }>;
   const gate = steps.find((step) => step.id === "recovery_trigger")!;
   assert.ok(gate.run);
-  for (const name of ["Recover orphaned and due governance tasks", "Open one governed DSH candidate pull request", "Consume identity-bound DSH validation reports"]) {
-    assert.match(steps.find((step) => step.name === name)?.if ?? "", /github\.event_name != 'push'/);
+  assert.match(steps.find((step) => step.name === "Recover orphaned and due governance tasks")?.if ?? "", /github\.event_name != 'push'/);
+  for (const name of ["Open one governed DSH candidate pull request", "Consume identity-bound DSH validation reports"]) {
+    assert.equal(steps.find((step) => step.name === name)?.if, "steps.recovery_trigger.outputs.run == 'true'");
   }
   const dir = mkdtempSync(join(tmpdir(), "dsh-recovery-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -93,12 +94,17 @@ test("trusted control repair push triggers only immediate mirror recovery", (t) 
   writeFileSync(join(dir, "scripts/dsh-mirror-reconcile.ts"), "repair");
   git("add", "."); git("commit", "-qm", "mirror repair");
   const head = git("rev-parse", "HEAD");
+  writeFileSync(join(dir, "scripts/dsh-upstream-pr.ts"), "candidate repair");
+  git("add", "."); git("commit", "-qm", "candidate repair");
+  const candidateHead = git("rev-parse", "HEAD");
   const run = (event: string, before: string, control: string) => {
     const out = join(dir, "github-output");
     writeFileSync(out, "");
     const r = spawnSync("bash", ["-c", gate.run!], { cwd: dir, env: { ...process.env, RECOVERY_EVENT: event, BEFORE_SHA: before, CONTROL_SHA: control, GITHUB_OUTPUT: out }, encoding: "utf8" });
     return { status: r.status, output: readFileSync(out, "utf8").trim() };
   };
+  assert.deepEqual(run("push", head, candidateHead), { status: 0, output: "run=true" });
+  git("checkout", "--quiet", "--detach", head);
   assert.deepEqual(run("push", unrelated, head), { status: 0, output: "run=true" });
   git("checkout", "--quiet", "--detach", unrelated);
   assert.deepEqual(run("push", base, unrelated), { status: 0, output: "run=false" });

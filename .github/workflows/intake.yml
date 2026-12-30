@@ -17,6 +17,8 @@ on:
       - ".github/workflows/intake.yml"
       - "scripts/dsh-mirror-reconcile.ts"
       - "scripts/dsh-upstream-discovery.ts"
+      - "scripts/dsh-upstream-pr.ts"
+      - "scripts/dsh-upstream-report-consumer.ts"
       - "scripts/resolve-dsh-target-scope.ts"
   repository_dispatch:
     types: [run-intake, run-state-recovery]
@@ -919,8 +921,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Scheduled recovery remains authoritative. A reviewed control-plane
-      # repair also gets one immediate mirror-only recovery, not a second cron.
+      # Scheduled recovery remains the fallback. A reviewed DSH control-plane
+      # repair resumes the same serialized DSH lane immediately, not a second cron.
       - name: Resolve DSH recovery trigger
         id: recovery_trigger
         shell: bash
@@ -943,6 +945,8 @@ jobs:
               .github/workflows/intake.yml \
               scripts/dsh-mirror-reconcile.ts \
               scripts/dsh-upstream-discovery.ts \
+              scripts/dsh-upstream-pr.ts \
+              scripts/dsh-upstream-report-consumer.ts \
               scripts/resolve-dsh-target-scope.ts \
               policies/dsh-upstream-validation.json; then
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -1043,7 +1047,7 @@ jobs:
           permission-actions: write
 
       - name: Open one governed DSH candidate pull request
-        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'
+        if: steps.recovery_trigger.outputs.run == 'true'
         env:
           AW_STATE_NAMESPACE: ${{ github.repository }}
           AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
@@ -1055,7 +1059,7 @@ jobs:
         run: node scripts/dsh-upstream-pr.ts
 
       - name: Consume identity-bound DSH validation reports
-        if: steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'
+        if: steps.recovery_trigger.outputs.run == 'true'
         env:
           AW_DSH_TARGET_WRITE_TOKEN: ${{ steps.dsh_write_app.outputs.token }}
           AW_STATE_NAMESPACE: ${{ github.repository }}

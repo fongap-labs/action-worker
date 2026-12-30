@@ -207,6 +207,13 @@ test("a historical merged review with missing report releases only its automatio
   assert.equal(historical.pr_number,545);
   assert.equal(historical.promotion_receipt,undefined);
   assert.deepEqual(selectDshCandidateForPr(retired),newer);
+  // The same recovery re-reads durable state before selecting; another writer
+  // reserving the newer candidate (or moving its tag) must still stop creation.
+  retired.dsh_upstream.candidates[newer.candidate_key] = {...newer,status:"PR_OPEN",pr_number:546};
+  assert.equal(selectDshCandidateForPr(retired),null);
+  retired.dsh_upstream.candidates[newer.candidate_key] = {...newer,status:"REVIEW_REQUIRED",reason:"UPSTREAM_TAG_MOVED"};
+  assert.equal(selectDshCandidateForPr(retired),null);
+  retired.dsh_upstream.candidates[newer.candidate_key] = newer;
   assert.equal(retireMergedMissingReportReview(retired,expected,pull,lock,now),retired);
 
   for (const changedPull of [
