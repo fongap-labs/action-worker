@@ -139,7 +139,7 @@ if product == ...
 
 ## 7. 持续集成 与 合并请求 治理
 
-项目测试是产品规格的一部分。能够从仓库外部运行的测试，保存在 Action Worker 的测试包中（[TEST_PACKS.md](TEST_PACKS.md)）；其余测试保留在业务仓库中。所有测试都在 Action Worker 的沙箱中运行：
+产品功能验收由产品仓库维护。Action Worker 维护共享契约检查和跨仓兼容测试，编排两类验收并汇总证据。中央沙箱的常规验证流程如下。测试归属及运行方法见 [中央测试包](TEST_PACKS.md)。
 
 ```text
 PR / push
@@ -163,8 +163,8 @@ merge
 
 源仓库自有的 CI 控制只能通过 PR 治理更新；为修复 CI 而直接写入 `main` 是禁止的。
 
-- 普通 PR 始终运行默认分支上的可信 CI 控制。
-- 只有同时满足以下条件的维护者 PR，才可以使用自己不可变的 head SHA 作为候选 CI 控制进行自验证：来自同一仓库；GitHub `author_association` 为 `OWNER`、`MEMBER` 或 `COLLABORATOR`；修改了 `.github/execution-manifest.json`、`.github/scripts/central-ci.sh` 或 `.github/scripts/central-ci.ps1`。
+- 普通 PR 使用目标受管分支上固定 base SHA 的可信 CI 控制。
+- 同仓维护者 PR 修改受管控制文件时，可以用自己的不可变 head SHA 自验证。GitHub `author_association` 必须是 `OWNER`、`MEMBER` 或 `COLLABORATOR`。受管路径由 [控制解析器的 `CONTROL_PATHS`](../rust-engine/src/pr-preflight.rs) 定义。
 - 来自 fork 或不可信作者、且修改了 CI 控制的 PR，失败即关闭。
 
 候选 CI 控制仍在沙箱中运行：它不接收生产密钥、中央管理令牌或特权 Runner。候选控制只有在通过 Security Gate、Central CI 与 `validate-merge` 之后，才会进入默认分支。

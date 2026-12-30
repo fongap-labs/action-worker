@@ -126,7 +126,7 @@ capability_requests
 {matrix.<key>}
 ```
 
-`control_root` 是可信执行声明与脚本的检出目录；`target_root` 是待验证 SHA 的源码目录。对于 PR，清单与项目脚本从可信的 base / 默认分支读取；PR head 带来的新清单永远不会被直接执行。
+`control_root` 是执行声明与脚本的可信检出目录。`target_root` 是待验证 SHA 的源码目录。PR 默认用目标分支的固定 base SHA 作为控制版本。符合[架构治理规定](ARCHITECTURE_GOVERNANCE.md)的同仓维护者 PR 修改受管控制文件时，可以在沙箱中用该 PR 的不可变 head SHA 自验证。来自 fork 或不可信作者的控制文件变更会被拒绝。候选控制仍须通过安全、CI 和合并门禁。
 
 清单可以描述：
 
