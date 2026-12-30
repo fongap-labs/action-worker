@@ -7,6 +7,8 @@ import {
   candidatePullIsConsumable,
   candidateVerifierBase,
   canRefreshFailedPreparation,
+  failedRuntimeRefreshEvidence,
+  missingWindowsRuntimeReport,
   expectedDigests,
   expectedRunName,
   preparedCandidateFiles,
@@ -251,4 +253,38 @@ test("an open draft reads the live protected base despite cached PR base metadat
   assert.equal(candidateVerifierBase({...draft,draft:false},{sha:fresh}),stale);
   assert.equal(candidateVerifierBase({...draft,state:"closed"},{sha:fresh}),stale);
   assert.throws(()=>candidateVerifierBase(draft,{sha:"invalid"}),/invalid base SHA/);
+});
+
+test("a failed prepared L2 candidate may refresh only its exact immutable prior scope", () => {
+  const oldBase="1".repeat(40);
+  const comparison={status:"diverged",merge_base_commit:{sha:oldBase},files:[
+    {filename:"engine/lock.json",status:"modified"},
+    {filename:"engine/runtime-inputs.json",status:"modified"},
+  ]};
+  const name=expectedRunName(candidate,"L2",27,oldBase,headSha);
+  const run={repository:{full_name:candidate.target_repository},workflow_id:11,event:"workflow_dispatch",
+    head_branch:candidate.target_branch,head_sha:oldBase,path:".github/workflows/dsh-upstream-validation.yml",
+    name,display_title:name,id:991,run_attempt:1,run_number:4,status:"completed",conclusion:"failure",
+    created_at:"2026-12-23T12:00:00Z"};
+  const now=Date.parse("2026-12-23T14:00:00Z");
+  const check=(c=candidate,comp=comparison,runs:unknown[]=[run])=>failedRuntimeRefreshEvidence(c,comp,runs,candidate.target_repository,candidate.target_branch,27,baseSha,headSha,now);
+  assert.deepEqual(check(),{oldBase,runId:991});
+  assert.deepEqual(check({...candidate,status:"REVIEW_REQUIRED",reason:"REVIEW_REQUIRED: REPORT_ARTIFACT_MISSING"}),{oldBase,runId:991});
+  assert.equal(check({...candidate,status:"REVIEW_REQUIRED",reason:"UPSTREAM_TAG_MOVED"}),null);
+  assert.equal(check({...candidate,status:"VALIDATED"}),null);
+  assert.equal(check(candidate,{...comparison,status:"ahead"}),null);
+  assert.equal(check(candidate,comparison,[{...run,head_sha:baseSha}]),null);
+  assert.equal(check(candidate,comparison,[{...run,conclusion:"success"}]),null);
+  assert.equal(check(candidate,comparison,[run,{...run,run_number:5,status:"in_progress",conclusion:null}]),null);
+  assert.equal(check(candidate,comparison,[{...run,created_at:"2026-12-01T00:00:00Z"}]),null);
+  const job=(name:string,conclusion:string,steps:unknown[]=[])=>({name,run_id:991,status:"completed",conclusion,steps});
+  const linux=job("Validate DSH 0.3.0-rc.4 L2","success");
+  const windows=job("Real native Windows acceptance","failure",[
+    {name:"Run real product acceptance",conclusion:"failure"},
+    {name:"Preserve Windows acceptance report",conclusion:"failure"},
+  ]);
+  assert.equal(missingWindowsRuntimeReport({jobs:[linux,windows]},991,candidate.version),true);
+  assert.equal(missingWindowsRuntimeReport({jobs:[{...linux,conclusion:"failure"},windows]},991,candidate.version),false);
+  assert.equal(missingWindowsRuntimeReport({jobs:[linux,{...windows,run_id:992}]},991,candidate.version),false);
+  assert.equal(missingWindowsRuntimeReport({jobs:[linux,{...windows,steps:[{name:"Preserve Windows acceptance report",conclusion:"success"}]}]},991,candidate.version),false);
 });
