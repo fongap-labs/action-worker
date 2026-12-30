@@ -236,7 +236,7 @@ test("status POST surfaces GitHub HTTP 422 validation details without retrying",
     calls += 1;
     return new Response(
       JSON.stringify({
-        message: "Validation Failed",
+        message: "Validation Failed: upstream service unavailable",
         errors: [{ resource: "Status", field: "context", code: "custom" }],
       }),
       { status: 422, headers: { "x-github-request-id": "TEST-422" } }
@@ -245,7 +245,7 @@ test("status POST surfaces GitHub HTTP 422 validation details without retrying",
   try {
     await assert.rejects(
       postGithubCommitStatus(sampleStatus),
-      /HTTP 422; GitHub: Validation Failed; Status.context: custom; request ID TEST-422/
+      /HTTP 422; GitHub: Validation Failed: upstream service unavailable; Status.context: custom; request ID TEST-422/
     );
     assert.equal(calls, 1);
   } finally {
