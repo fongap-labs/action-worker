@@ -139,7 +139,18 @@ export function buildToolchainCandidatePreflight(
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  if (args.length > 1) throw new Error("Usage: toolchain-candidate-preflight.ts [report-path]");
+  const usage = "Usage: toolchain-candidate-preflight.ts [report-path]";
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+    console.log(
+      usage + "\n" +
+        "Read-only aw-state inspection; does not approve or activate candidates.\n" +
+        "An optional report-path writes the JSON report locally. Requires configured read-only access."
+    );
+    return;
+  }
+  if (args.length > 1 || args.some((arg) => !arg || arg.startsWith("-"))) {
+    throw new CliError(`Invalid candidate preflight arguments. ${usage}`, 64);
+  }
   const policyBytes = await readFile(new URL("../policies/dependency-versions.json", import.meta.url));
   const policy = parseDependencyPolicy(JSON.parse(policyBytes.toString("utf8")) as unknown, "fongap-labs");
   const policyHash = sha256(policyBytes.toString("utf8"));
