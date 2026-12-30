@@ -6,6 +6,8 @@ import {
   artifactName,
   candidatePullIsConsumable,
   candidateVerifierBase,
+  candidateComparisonIsCurrent,
+  candidateDispatchIsCurrent,
   canRefreshFailedPreparation,
   failedRuntimeRefreshEvidence,
   missingWindowsRuntimeReport,
@@ -246,6 +248,37 @@ test("only a real failed lock-only preparation can resume on an advanced base", 
   assert.equal(check(candidate,compare,[run,{...run,run_number:5,status:"in_progress",conclusion:null}]),null);
 });
 
+test("prepared candidates with identical data scope still require the exact protected ancestor", () => {
+  const oldBase="96c7c156f28c212ead2d6834d2fe8f4551dcea7b";
+  const liveBase="559a063929f17d8981c5c8f88a678efc748a083a";
+  const candidateFiles=[
+    {filename:"engine/dsh-dependencies/0.4.0-rc.2/package-lock.json",status:"added"},
+    {filename:"engine/lock.json",status:"modified"},
+    {filename:"engine/runtime-inputs.json",status:"modified"},
+    {filename:"engine/upstream-decisions.json",status:"modified"},
+  ];
+  const stale={status:"diverged",ahead_by:5,behind_by:1,merge_base_commit:{sha:oldBase},files:candidateFiles};
+  const current={status:"ahead",ahead_by:6,behind_by:0,merge_base_commit:{sha:liveBase},files:candidateFiles};
+  assert.equal(candidateComparisonIsCurrent(stale,liveBase),false);
+  assert.equal(candidateComparisonIsCurrent(current,liveBase),true);
+  assert.equal(candidateComparisonIsCurrent({...current,merge_base_commit:{sha:oldBase}},liveBase),false);
+  assert.equal(candidateComparisonIsCurrent({...current,behind_by:1},liveBase),false);
+  assert.equal(candidateComparisonIsCurrent({...current,ahead_by:0},liveBase),false);
+  assert.equal(candidateComparisonIsCurrent({},liveBase),false);
+});
+test("dispatch checks live PR and protected ref after planning, including a ready candidate", () => {
+  const branch="automation/dsh-upgrade-0.3.0-rc.4-bbbbbbbbbbbb";
+  const repo={full_name:candidate.target_repository};
+  const pull={number:27,state:"open",draft:false,base:{ref:candidate.target_branch,sha:baseSha,repo},head:{ref:branch,sha:headSha,repo}};
+  const check=(p:unknown=pull,ref:unknown={sha:baseSha})=>candidateDispatchIsCurrent(p,ref,candidate,27,baseSha,headSha);
+  assert.equal(check(),true);
+  assert.equal(check({...pull,draft:true}),true);
+  assert.equal(check({...pull,state:"closed",merged:true}),false);
+  assert.equal(check({...pull,head:{...pull.head,sha:verifierSha}}),false);
+  assert.equal(check({...pull,head:{...pull.head,ref:"unrelated"}}),false);
+  assert.equal(check(pull,{sha:verifierSha}),false);
+  assert.equal(check({...pull,base:{...pull.base,ref:"wrong"}}),false);
+});
 test("an open draft reads the live protected base despite cached PR base metadata", () => {
   const stale="1".repeat(40), fresh="2".repeat(40);
   const draft={state:"open",draft:true,base:{sha:stale}};

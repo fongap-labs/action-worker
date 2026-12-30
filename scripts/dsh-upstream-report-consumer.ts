@@ -128,6 +128,24 @@ export function candidateVerifierBase(pull: Record<string, unknown>, targetRef: 
   return sha;
 }
 
+/** GitHub compare files are relative to the merge base, not necessarily the
+ * requested protected base. Matching candidate data alone never proves ancestry. */
+export function candidateComparisonIsCurrent(comparison:unknown,base:string):boolean {
+  return isJsonRecord(comparison)&&shaPattern.test(base)&&comparison.status==="ahead"&&
+    getJsonString(comparison.merge_base_commit,"sha")===base&&
+    Number.isSafeInteger(comparison.ahead_by)&&getJsonNumber(comparison,"ahead_by")>0&&
+    comparison.behind_by===0;
+}
+
+export function candidateDispatchIsCurrent(
+  pull:unknown,targetRef:unknown,candidate:DshCandidateRecord,pr:number,base:string,head:string,
+):boolean {
+  return candidatePullIsConsumable(pull,pr,candidate.target_repository,candidate.target_branch)&&
+    pull.state==="open"&&getJsonString(pull.head,"ref")===dshCandidateBranchName(candidate.version,candidate.commit_sha)&&
+    getJsonString(pull.head,"sha")===head&&getJsonString(targetRef,"sha")===base&&
+    shaPattern.test(head)&&shaPattern.test(base);
+}
+
 async function readTargetFile(
   reader: GithubReader,
   repository: string,
@@ -209,6 +227,7 @@ export function trustedRunMatches(
 }
 
 async function dispatchStage(
+  reader:GithubReader,
   repository: string,
   branch: string,
   candidate: DshCandidateRecord,
@@ -216,7 +235,19 @@ async function dispatchStage(
   prNumber: number,
   baseSha: string,
   headSha: string,
-): Promise<void> {
+): Promise<boolean> {
+  // A protected base or candidate head may change while planning the next tier.
+  // Never dispatch a live workflow for an obsolete immutable acceptance tuple.
+  const [pull,targetRef,comparison]=await Promise.all([
+    reader.get(`repos/${repository}/pulls/${prNumber}`),
+    reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`),
+    reader.get(`repos/${repository}/compare/${baseSha}...${headSha}`),
+  ]);
+  if(!candidateDispatchIsCurrent(pull,targetRef,candidate,prNumber,baseSha,headSha)||
+     !candidateComparisonIsCurrent(comparison,baseSha)){
+    console.log(`DSH ${tier} dispatch deferred for PR #${prNumber}: candidate or protected base changed.`);
+    return false;
+  }
   const token = process.env.AW_DSH_TARGET_ACTIONS_TOKEN ?? "";
   if (!token) throw new CliError("DSH validation dispatch requires its scoped Actions token.", 77);
   await runText(
@@ -248,6 +279,7 @@ async function dispatchStage(
       timeoutMs: 30_000,
     },
   );
+  return true;
 }
 
 export function expectedDigests(input: {
@@ -515,8 +547,10 @@ async function refreshCandidateBaseline(input:{
   if(!shaPattern.test(commitSha)) throw new CliError("Refreshed preparation commit unavailable.",65);
   const updated=await writeGithubApi(`repos/${repository}/git/refs/heads/${candidateBranch}`,{sha:commitSha,force:false},"PATCH");
   if(getJsonString(isJsonRecord(updated)?updated.object:null,"sha")!==commitSha) throw new CliError("Refreshed preparation head not verified.",65);
-  await dispatchStage(repository,branch,candidate,"PREPARE",pr,base,commitSha);
-  console.log(`DSH candidate PR #${pr} resumed preparation against reviewed base ${base}.`);
+  if(await dispatchStage(reader,repository,branch,candidate,"PREPARE",pr,base,commitSha))
+    console.log(`DSH candidate PR #${pr} resumed preparation against reviewed base ${base}.`);
+  else
+    console.log(`DSH candidate PR #${pr} refreshed to reviewed base ${base}; preparation awaits current identity visibility.`);
   return false;
 }
 
@@ -596,9 +630,8 @@ async function prepareProductCandidate(input: {
       await readTargetFile(reader,repository,"engine/upstream-decisions.json",oldBase),files["engine/upstream-decisions.json"]!,files);
     return refreshCandidateBaseline({reader,repository,branch,candidate,pr,base,head,oldBase,candidateLock});
   }
-  if (isJsonRecord(comparison) && comparison.status === "diverged" &&
-      changed.length===1 && changed[0]?.path==="engine/lock.json") {
-    console.log(`DSH candidate PR #${pr} has a divergent base without a verified failed preparation repair; no stale dispatch.`);
+  if (!candidateComparisonIsCurrent(comparison,base)) {
+    console.log(`DSH candidate PR #${pr} does not descend from the protected base; no stale dispatch.`);
     return false;
   }
   let trusted: Record<string,string> | null;
@@ -639,8 +672,8 @@ async function prepareProductCandidate(input: {
   const run = runs.filter(item => trustedRunMatches(item,expected,repository,branch))
     .sort((a,b)=>getJsonNumber(b,"run_number")-getJsonNumber(a,"run_number"))[0];
   if (!run) {
-    await dispatchStage(repository,branch,candidate,"PREPARE",pr,base,head);
-    console.log(`DSH preparation dispatched for PR #${pr} at ${head}.`);
+    if(await dispatchStage(reader,repository,branch,candidate,"PREPARE",pr,base,head))
+      console.log(`DSH preparation dispatched for PR #${pr} at ${head}.`);
     return false;
   }
   if (getJsonString(run,"status") !== "completed") return false;
@@ -737,8 +770,8 @@ async function main(): Promise<void> {
           return;
         }
       }
-      await dispatchStage(repository, branch, candidate, stage.tier, candidate.pr_number, baseSha, headSha);
-      console.log(`DSH ${stage.tier} validation was dispatched for PR #${candidate.pr_number} at ${headSha}.`);
+      if(await dispatchStage(reader, repository, branch, candidate, stage.tier, candidate.pr_number, baseSha, headSha))
+        console.log(`DSH ${stage.tier} validation was dispatched for PR #${candidate.pr_number} at ${headSha}.`);
       return;
     }
     if (getJsonString(latest, "status") !== "completed") {
