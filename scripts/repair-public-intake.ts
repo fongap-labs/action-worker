@@ -105,9 +105,14 @@ async function main(): Promise<void> {
       schema_version: "1",
       outcome: admitted.outcome,
       task_id: admitted.task_id,
-      stage: admitted.stage,
+      ...(admitted.outcome === "review_required"
+        ? { previous_stage: admitted.stage, reason: "COMPLETED_FINGERPRINT_CONFLICT" }
+        : { stage: admitted.stage }),
     })
   );
+  // The previous record remains immutable. A new origin requires operator
+  // diagnosis, not an automatic second repair or a successful admission.
+  if (admitted.outcome === "review_required") process.exitCode = 75;
 }
 
 if (isMain(import.meta.url)) {

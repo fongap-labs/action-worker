@@ -27,6 +27,7 @@ function finding(issueNumber = 17): RepairFinding {
 function gh(
   options: {
     isPrivate?: boolean;
+    runId?: number;
     runConclusion?: string;
     runStatus?: string;
     runHead?: string;
@@ -46,9 +47,9 @@ function gh(
           private: options.isPrivate ?? false,
         };
       }
-      if (path === `repos/${repository}/actions/runs/42`) {
+      if (path === `repos/${repository}/actions/runs/${options.runId ?? 42}`) {
         return {
-          id: 42,
+          id: options.runId ?? 42,
           status: options.runStatus ?? "completed",
           conclusion: options.runConclusion ?? "failure",
           path: ".github/workflows/ci.yml",
@@ -235,4 +236,36 @@ test("auto-resolved Issue link must still match the run at the final admission r
     );
     assert.equal(freshStore.writes, 0);
   }
+});
+
+test("a completed fingerprint cannot certify a distinct verified failed run as completed", async () => {
+  const store = new FakeStore();
+  await admitRepairFinding(store, gh(), finding(), null);
+  const record = store.documents.get(root);
+  assert.ok(record);
+  const events = [
+    { kind: "root-cause-verified", evidenceSha256: "c".repeat(64) },
+    { kind: "repair-created", headSha: "d".repeat(40), baseSha: head, prNumber: 100 },
+    { kind: "ci-started", headSha: "d".repeat(40), baseSha: head, runId: 99 },
+    { kind: "ci-verified", headSha: "d".repeat(40), baseSha: head, runId: 99, evidenceSha256: "e".repeat(64) },
+  ] as const;
+  let entry = record.entry;
+  for (const event of events) entry = applyRepairLedgerEvent(entry, entry.revision, event, timestamp);
+  assert.equal(entry.stage, "completed");
+  const completed = { ...record, entry };
+  store.documents.set(root, completed);
+  const replay = await admitRepairFinding(store, gh(), finding(23), null);
+  assert.equal(replay.outcome, "existing");
+  assert.equal(replay.stage, "completed");
+  const newFailure = { ...finding(29), failure_run_id: 43, failure_head_sha: "f".repeat(40) };
+  const result = await admitRepairFinding(store, gh({ runId: 43, runHead: newFailure.failure_head_sha }), newFailure, null);
+  assert.equal(result.outcome, "review_required");
+  assert.equal(store.writes, 1);
+  assert.equal(store.documents.get(root), completed);
+  const legacy = { ...completed, entry: { ...entry, failure_run_id: null, failure_head_sha: null } };
+  store.documents.set(root, legacy);
+  const ambiguous = await admitRepairFinding(store, gh(), finding(), null);
+  assert.equal(ambiguous.outcome, "review_required");
+  assert.equal(store.documents.get(root), legacy);
+  assert.equal(store.writes, 1);
 });
