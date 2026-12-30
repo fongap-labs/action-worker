@@ -14,7 +14,7 @@
 
 | 目的 | 工作流 | 手动输入 | 自动触发 |
 |------|--------|----------|----------|
-| 发布由源仓库构建的应用 | `手动 · 应用发布` (`release-app.yml`) | `source_repository`（仓库名）、`requested_version` (必填完整版本)、`product` (多产品时必填) | `run-release-build` 分发事件 |
+| 发布由源仓库构建的应用 | `手动 · 应用发布` (`release-app.yml`) | `source_repository`（仓库名）、`requested_version`（人工填写完整版本）、`product`（多产品时必填） | 无 |
 | 补发已发布 Release 中的 npm 包 | `手动 · 补发 npm 包` (`release-npm.yml`) | `repository` (owner/name)、`tag` | `run-npm-republish` 分发事件 |
 | 发布上游镜像的第三方工具 | `手动 · 工具发布` (`release-tool.yml`) | 工具标识、完整稳定版本 | 无 |
 | 部署某个源提交 | `手动 · 源码部署` (`deploy-source-script.yml`) | `source_repository`（仓库名）、`source_sha` (可选，留空=当前 HEAD) | 中央 CI 通过且部署清单声明 push 触发 |
@@ -154,6 +154,7 @@ tag: dsh-ui-delta-v0.1.0-beta.2
 
 - `runner_profile` 必须引用中央 `policies/runner.json` 中已启用的 **sandbox** 类型；业务仓库不得直接指定 Runner 标签、凭据或管理权限。
 - 每项 `assets` 是完整的预期文件清单，中央打包阶段拒绝缺失、重复和额外文件；并非声明某平台就保证该平台能够成功构建。
+- 应用发布版本只由维护者在 Action Worker 中填写 `requested_version`。业务源码及发布清单不得声明应用发布版本。构建、验收和生成产物使用中央传入的规范化版本。便携构建可设置 `packaging.versioned_archive: true`，由中央生成附件名（如 `Delta-desktop-0.1.0-beta.1-win64.zip`），并通过 `AW_PACKAGE_ARCHIVE` 提供该名称。清单的 `assets` 和 `attest_asset` 使用原有打包名称声明对应资产。
 - 当 `attest_asset` 非空时，独立可信 Job 对此构建产生的**全部上传文件**生成来源证明；打包阶段逐一执行 `gh attestation verify`，验证主体文件摘要、中央 Workflow 身份和控制仓库源提交 SHA。正式版要求每个构建声明证明对象；旧 beta 继续允许空值跳过，避免破坏旧版试用流程。没有正确 Attestation 的正式版不发布。
 - 多平台只按产品需求添加；不要求 AI Gateway、MCP Hub 这样的云服务产品生成桌面安装包。
 - 每项 `builds[]` 可选择提供 `acceptance_script`（相对产品根目录的 `.mjs` 或 `.ps1`）。Action Worker 在该构建项对应的 Runner 上、上传产物前执行，用相同参数 `--target/--version/--output-dir`（PowerShell 则为 `-Target/-Version/-OutputDir`）；非零退出直接阻断该构建与发布。

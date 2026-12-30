@@ -23,7 +23,7 @@ pub fn release_target_from_artifact(
     control_repository: &str,
     branch_policy: &Value,
 ) -> PolicyResult<ReleaseTarget> {
-    validate_release(request, None, policy, branch_policy)?;
+    validate_release(request, Some(manifest), policy, branch_policy)?;
     validate_release_provenance(request, provenance, branch_policy)?;
     let target = manifest
         .get("target_repository")
@@ -68,7 +68,7 @@ pub fn wait_for_successful_artifact_run(
     artifact_repository: &str,
     max_attempts: u32,
     wait: &mut dyn FnMut(u64),
-) -> PolicyResult<()> {
+) -> PolicyResult<Value> {
     if max_attempts < 1 {
         return Err(PolicyError::new(
             "::error::Release artifact run poll budget is invalid.",
@@ -97,7 +97,7 @@ pub fn wait_for_successful_artifact_run(
                         75,
                     ));
                 }
-                return Ok(());
+                return Ok(run);
             }
             "queued" | "requested" | "waiting" | "pending" | "in_progress" => {}
             _ => {
@@ -117,19 +117,49 @@ pub fn wait_for_successful_artifact_run(
     ))
 }
 
-/// The artifact repository must be the release source or the control plane.
+/// Release versions and artifacts come from the central release workflows.
 pub fn assert_artifact_repository(
     artifact_repository: &str,
-    source_repository: &str,
     control_repository: &str,
 ) -> PolicyResult<()> {
-    if artifact_repository != source_repository && artifact_repository != control_repository {
+    if control_repository.is_empty() || artifact_repository != control_repository {
         return Err(PolicyError::new(
             "::error::Release artifact repository is not an approved source.",
             77,
         ));
     }
     Ok(())
+}
+
+pub fn assert_manual_artifact_producer(
+    request: &Value,
+    run: &Value,
+    control_default_branch: &str,
+) -> PolicyResult<()> {
+    let request_kind = match run.get("path").and_then(Value::as_str) {
+        Some(".github/workflows/release-app.yml") => "release-build",
+        Some(".github/workflows/release-tool.yml") => "tool-sync",
+        _ => "",
+    };
+    let run_id = run.get("id").and_then(Value::as_u64).filter(|id| *id > 0);
+    let attempt = run.get("run_attempt").and_then(Value::as_u64).filter(|attempt| *attempt > 0);
+    if let (Some(id), Some(attempt)) = (run_id, attempt) {
+        if !request_kind.is_empty()
+            && !control_default_branch.is_empty()
+            && run.get("head_branch").and_then(Value::as_str) == Some(control_default_branch)
+            && run.get("event").and_then(Value::as_str) == Some("workflow_dispatch")
+            && run.pointer("/actor/type").and_then(Value::as_str) == Some("User")
+            && request.get("artifact_run_id").and_then(Value::as_u64) == Some(id)
+            && request.get("request_id").and_then(Value::as_str)
+                == Some(format!("{request_kind}-{id}-{attempt}").as_str())
+        {
+            return Ok(());
+        }
+    }
+    Err(PolicyError::new(
+        "Release publication requires a central release workflow manually dispatched by a user.",
+        77,
+    ))
 }
 
 pub fn assert_stable_publication(
@@ -303,11 +333,36 @@ mod tests {
 
     #[test]
     fn artifact_identity_and_npm_scope_are_checked() {
-        assert!(assert_artifact_repository("fongap-labs/source", "fongap-labs/source", "fongap-labs/action-worker").is_ok());
-        assert!(assert_artifact_repository("fongap-labs/action-worker", "fongap-labs/source", "fongap-labs/action-worker").is_ok());
-        assert!(assert_artifact_repository("fongap-labs/other", "fongap-labs/source", "fongap-labs/action-worker").is_err());
+        assert!(assert_artifact_repository("fongap-labs/action-worker", "fongap-labs/action-worker").is_ok());
+        assert!(assert_artifact_repository("fongap-labs/source", "fongap-labs/action-worker").is_err());
         assert!(npm_required("fongap-labs/plugins", "fongap-labs/plugins", "1.2.3", false));
         assert!(!npm_required("fongap-labs/plugins", "fongap-labs/plugins", "1.2.3-beta.1", true));
         assert!(!npm_required("fongap-labs/other", "fongap-labs/plugins", "1.2.3", false));
+    }
+
+    #[test]
+    fn publication_requires_the_matching_manually_dispatched_run() {
+        let mut request = request();
+        request["request_id"] = json!("release-build-123-1");
+        let mut run = json!({
+            "id": 123, "run_attempt": 1, "path": ".github/workflows/release-app.yml",
+            "event": "workflow_dispatch", "head_branch": "main", "actor": {"type": "User"}
+        });
+        assert!(assert_manual_artifact_producer(&request, &run, "main").is_ok());
+        for (key, value) in [
+            ("path", json!(".github/workflows/business.yml")),
+            ("event", json!("repository_dispatch")),
+            ("head_branch", json!("topic")),
+            ("actor", json!({"type": "Bot"})),
+            ("id", json!(124)),
+            ("run_attempt", json!(2)),
+        ] {
+            let mut invalid = run.clone();
+            invalid[key] = value;
+            assert!(assert_manual_artifact_producer(&request, &invalid, "main").is_err());
+        }
+        run["path"] = json!(".github/workflows/release-tool.yml");
+        request["request_id"] = json!("tool-sync-123-1");
+        assert!(assert_manual_artifact_producer(&request, &run, "main").is_ok());
     }
 }

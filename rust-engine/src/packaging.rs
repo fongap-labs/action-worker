@@ -9,13 +9,15 @@ use serde_json::Value;
 
 use crate::policy::{PolicyError, PolicyResult};
 
-const ALLOWED: [&str; 6] = [
+const ALLOWED: [&str; 8] = [
     "type",
     "platform",
     "arch",
     "format",
     "product",
     "signature_required",
+    "versioned_archive",
+    "archive_name",
 ];
 
 fn invalid() -> PolicyError {
@@ -66,6 +68,15 @@ pub fn parse_packaging_target(target: &Value, contract: &Value) -> PolicyResult<
         || entry
             .get("signature_required")
             .is_some_and(|signature| !signature.is_boolean())
+        || entry
+            .get("versioned_archive")
+            .is_some_and(|value| !value.is_boolean())
+        || entry.get("archive_name").is_some_and(|value| {
+            entry.get("versioned_archive").and_then(Value::as_bool) != Some(true)
+                || !value
+                    .as_str()
+                    .is_some_and(|name| crate::release::is_asset_name(name, false))
+        })
     {
         return Err(invalid());
     }
@@ -92,6 +103,9 @@ pub fn parse_packaging_target(target: &Value, contract: &Value) -> PolicyResult<
     let product = entry.get("product").and_then(Value::as_str);
     if kind == "portable" && product.is_none() {
         return Err(PolicyError::new("Portable packaging requires a product name.", 65));
+    }
+    if entry.get("versioned_archive").and_then(Value::as_bool) == Some(true) && kind != "portable" {
+        return Err(invalid());
     }
     let supports_signature = ["exe", "dmg", "apk", "aab", "ipa"].contains(&format)
         || (kind == "portable" && ["windows", "macos"].contains(&platform));
@@ -157,7 +171,14 @@ pub fn resolve_packaging_names(
         ("launcher".to_string(), launcher),
         ("command".to_string(), command),
         ("cli".to_string(), cli),
-        ("archive".to_string(), format!("{stem}.{format}")),
+        (
+            "archive".to_string(),
+            target
+                .get("archive_name")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{stem}.{format}")),
+        ),
     ])
 }
 

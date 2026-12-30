@@ -3924,12 +3924,11 @@ fn resolve_release_target_command() -> PolicyResult<()> {
     let artifact_name = request.get("artifact_name").and_then(Value::as_str).unwrap_or("");
     aw_engine::release_target::assert_artifact_repository(
         artifact_repository,
-        source,
         &control_repository,
     )?;
     let control = GithubClient::from_env(&read_token);
     let run_path = format!("repos/{artifact_repository}/actions/runs/{run_id}");
-    aw_engine::release_target::wait_for_successful_artifact_run(
+    let producer_run = aw_engine::release_target::wait_for_successful_artifact_run(
         &|| {
             control
                 .get(&run_path)
@@ -3938,6 +3937,12 @@ fn resolve_release_target_command() -> PolicyResult<()> {
         artifact_repository,
         30,
         &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
+    )?;
+    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
+    aw_engine::release_target::assert_manual_artifact_producer(
+        &request,
+        &producer_run,
+        parsed_branches.default_branch(&control_repository).unwrap_or(""),
     )?;
     let artifacts = control
         .get(&format!(
@@ -3990,7 +3995,6 @@ fn resolve_release_target_command() -> PolicyResult<()> {
             &metadata,
         )?;
     }
-    let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
     let source_branch = request
         .get("source_branch")
         .and_then(Value::as_str)
@@ -4014,10 +4018,7 @@ fn resolve_release_target_command() -> PolicyResult<()> {
         ));
     }
     if release_channel == "beta" {
-        let run = control
-            .get(&run_path)
-            .map_err(|error| PolicyError::new(error.message, 75))?;
-        aw_engine::beta::assert_beta_producer(&request, &run, &control_repository, &branch_policy)?;
+        aw_engine::beta::assert_beta_producer(&request, &producer_run, &control_repository, &branch_policy)?;
         let status_token = std::env::var("AW_STATUS_API_TOKEN").unwrap_or_default();
         if status_token.is_empty() {
             return Err(PolicyError::new("Beta release status read token required.", 77));
@@ -4323,7 +4324,7 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
         "contracts/release-build.json",
         "Release build contract is unavailable.",
     )?;
-    let product = aw_engine::release::resolve_release_build_product(
+    let mut product = aw_engine::release::resolve_release_build_product(
         &client,
         &request,
         &release_contract,
@@ -4346,6 +4347,11 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
     let runner_value = read_policy_file(runner_path, "Runner policy is unavailable.")?;
     let runner_policy = aw_engine::runner_policy_gate::parse_runner_policy(&runner_value)
         .map_err(|error| PolicyError::new(error, 65))?;
+    aw_engine::release::bind_release_archive_names(
+        &mut product.manifest,
+        &request.requested_version,
+        &release_contract,
+    )?;
     let matrix = aw_engine::release::resolve_release_build_matrix(
         &product.manifest,
         &runner_policy,

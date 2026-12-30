@@ -817,24 +817,34 @@ test("superseded PR heads are cancelled through their own Central CI group", asy
 
 test("manual previews only read existing evidence and cannot publish or deploy", async () => {
   for (const name of ["release-app.yml", "deploy-source-script.yml"]) {
-    const jobs = (await workflow(name)).jobs;
+    const parsed = await workflow(name);
+    const jobs = parsed.jobs;
+    const isRelease = name === "release-app.yml";
     const steps = jobs.prepare?.steps ?? [];
     const source = steps.find((step) => step.id === "manual_source");
-    assert.equal(source?.if, "github.event_name == 'workflow_dispatch'");
+    assert.equal(source?.if, isRelease ? undefined : "github.event_name == 'workflow_dispatch'");
     assert.equal(source?.env?.SOURCE_INPUT, "${{ inputs.source_repository }}");
     const scope = steps.find((step) => step.env?.TARGET_REPOSITORY);
-    assert.equal(scope?.env?.TARGET_REPOSITORY, "${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}");
+    assert.equal(scope?.env?.TARGET_REPOSITORY, isRelease
+      ? "${{ steps.manual_source.outputs.repository }}"
+      : "${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}");
     const validator = steps.find((step) => step.id === (jobs.build ? "request" : "source"));
     assert.equal(validator?.if, undefined);
-    assert.equal(validator?.env?.AW_VALIDATION_ONLY, "${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}");
+    assert.equal(validator?.env?.AW_VALIDATION_ONLY, isRelease
+      ? "${{ inputs.validation_only }}"
+      : "${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}");
     for (const step of steps) {
       if (Object.values(step.with ?? {}).includes("write") ||
           /scripts\/(intake-main-ci|audit-main-writes)\.ts/.test(step.run ?? "")) {
-        assert.ok(step.if?.endsWith("&& !(github.event_name == 'workflow_dispatch' && inputs.validation_only)"), step.name);
+        assert.ok(step.if?.endsWith(isRelease
+          ? "&& !inputs.validation_only"
+          : "&& !(github.event_name == 'workflow_dispatch' && inputs.validation_only)"), step.name);
       }
     }
-    if (name === "release-app.yml") {
-      assert.equal(jobs.build?.if, "github.event_name != 'workflow_dispatch' || !inputs.validation_only");
+    if (isRelease) {
+      assert.deepEqual(Object.keys(parsed.on ?? {}), ["workflow_dispatch"]);
+      assert.match(jobs.prepare?.if ?? "", /github\.event\.sender\.type == 'User'/);
+      assert.equal(jobs.build?.if, "${{ !inputs.validation_only }}");
       for (const id of ["verify", "attest", "package"]) {
         assert.ok(jobs[id]?.needs?.includes("build"));
         assert.equal(jobs[id]?.if, undefined);

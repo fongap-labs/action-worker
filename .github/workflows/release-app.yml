@@ -1,8 +1,6 @@
 name: 手动 · 应用发布
 
 on:
-  repository_dispatch:
-    types: [run-release-build]
   workflow_dispatch:
     inputs:
       source_repository:
@@ -10,7 +8,7 @@ on:
         required: true
         type: string
       requested_version:
-        description: 完整发布版本，例如 v1.2.3 或 v1.2.3-beta.1
+        description: 人工指定完整发布版本，例如 v1.2.3 或 v1.2.3-beta.1
         required: true
         type: string
       source_branch:
@@ -32,11 +30,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-build-${{ github.event.client_payload.source_repository || inputs.source_repository }}${{ (github.event.client_payload.product || inputs.product) && format('-{0}', github.event.client_payload.product || inputs.product) || '' }}-${{ github.event.client_payload.source_sha || github.run_id }}
+  group: release-build-${{ inputs.source_repository }}${{ inputs.product && format('-{0}', inputs.product) || '' }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   prepare:
+    if: github.event.sender.type == 'User' && github.ref_name == github.event.repository.default_branch
     environment:
       name: governance-policy
       deployment: false
@@ -107,7 +106,6 @@ jobs:
           use_cache: "false"
 
       - name: Resolve manual repository name
-        if: github.event_name == 'workflow_dispatch'
         id: manual_source
         env:
           SOURCE_INPUT: ${{ inputs.source_repository }}
@@ -116,7 +114,7 @@ jobs:
       - name: Resolve ingress source read scope
         id: ingress_scope
         env:
-          TARGET_REPOSITORY: ${{ github.event.client_payload.source_repository || steps.manual_source.outputs.repository }}
+          TARGET_REPOSITORY: ${{ steps.manual_source.outputs.repository }}
         run: '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope release-source'
 
       - name: Mint release source read token
@@ -137,7 +135,6 @@ jobs:
         id: ingress
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
-          RELEASE_DISPATCH_JSON: ${{ toJSON(github.event.client_payload) }}
           RELEASE_SOURCE_REPOSITORY: ${{ steps.manual_source.outputs.repository }}
           RELEASE_REQUESTED_VERSION: ${{ inputs.requested_version }}
           RELEASE_PRODUCT: ${{ inputs.product }}
@@ -146,7 +143,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-build-ingress
 
       - name: Resolve release source status scope
-        if: &write_evidence steps.ingress.outputs.release_channel == 'stable' && !(github.event_name == 'workflow_dispatch' && inputs.validation_only)
+        if: &write_evidence steps.ingress.outputs.release_channel == 'stable' && !inputs.validation_only
         id: api_scope
         env:
           TARGET_REPOSITORY: ${{ steps.ingress.outputs.source_repository }}
@@ -235,13 +232,13 @@ jobs:
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
-          AW_VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
+          AW_VALIDATION_ONLY: ${{ inputs.validation_only }}
           RELEASE_BUILD_REQUEST_JSON: ${{ steps.ingress.outputs.request_json }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-release-build-request policies/runner.json
 
       - name: Explain preflight failure
-        if: failure() && github.event_name == 'workflow_dispatch'
+        if: failure()
         env:
           REQUEST_RESULT: ${{ steps.ingress.outcome }}
         shell: bash
@@ -256,14 +253,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report release validation
-        if: success() && github.event_name == 'workflow_dispatch' && inputs.validation_only
+        if: success() && inputs.validation_only
         run: |
           echo '## 发布预检通过，未构建或发布' >> "$GITHUB_STEP_SUMMARY"
           echo '正式发布会重新校验提交和权限。确认版本号后，重新运行并取消勾选「只检查发布条件」。' >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: Build release / ${{ matrix.id }}
-    if: github.event_name != 'workflow_dispatch' || !inputs.validation_only
+    if: ${{ !inputs.validation_only }}
     needs: prepare
     strategy:
       fail-fast: false
@@ -389,8 +386,8 @@ jobs:
         with:
           python-version: ${{ needs.prepare.outputs.python_version }}
 
-      - name: Install pinned pnpm for Brave source build
-        if: ${{ matrix.runner_profile == 'windows-chromium-build' }}
+      - name: Install pinned pnpm for release build
+        if: ${{ matrix.runner_profile == 'windows-chromium-build' || contains(fromJSON(matrix.build_tools_json), 'pnpm') }}
         shell: pwsh
         env:
           AW_PNPM_VERSION: ${{ needs.prepare.outputs.pnpm_version }}

@@ -141,7 +141,8 @@ pub fn verify_release_attestations(
         .map_err(|e| PolicyError::new(e.to_string(), 1))?;
     let manifest_value: Value =
         serde_json::from_str(&manifest_text).map_err(|e| PolicyError::new(e.to_string(), 1))?;
-    let manifest = parse_release_build_manifest(&manifest_value, contract)?;
+    let mut manifest = parse_release_build_manifest(&manifest_value, contract)?;
+    crate::release::bind_release_archive_names(&mut manifest, version, contract)?;
     let needs = required_attestations(&manifest, version)?;
     let verify_subject = |file: &str, subject: &str, label: &str| -> PolicyResult<()> {
         let digest = sha256_file(file).map_err(|_| {

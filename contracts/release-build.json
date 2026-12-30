@@ -65,6 +65,7 @@
             "maxLength": 512,
             "pattern": "^(?:(?!.*\\.\\.)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)?[A-Za-z0-9._-]+\\.(?:ps1|mjs)$"
           },
+          "acceptance_script": { "$ref": "#/properties/builds/items/properties/script" },
           "packaging": {
             "type": "object",
             "unevaluatedProperties": false,
@@ -100,7 +101,8 @@
             "required": ["type", "platform", "arch", "format"],
             "properties": {
               "product": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9-]*$" },
-              "signature_required": { "type": "boolean" }
+              "signature_required": { "type": "boolean" },
+              "versioned_archive": { "type": "boolean" }
             },
             "allOf": [
               {
@@ -109,6 +111,13 @@
                   "required": ["type"]
                 },
                 "then": { "required": ["product"] }
+              },
+              {
+                "if": {
+                  "properties": { "versioned_archive": { "const": true } },
+                  "required": ["versioned_archive"]
+                },
+                "then": { "properties": { "type": { "const": "portable" } } }
               }
             ],
             "oneOf": [

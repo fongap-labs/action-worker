@@ -205,7 +205,8 @@ pub fn run_package_release_build(
         .map_err(|error| PolicyError::new(error.to_string(), 1))?;
     let manifest_value: Value = serde_json::from_str(&manifest_text)
         .map_err(|error| PolicyError::new(error.to_string(), 1))?;
-    let manifest = parse_release_build_manifest(&manifest_value, contract)?;
+    let mut manifest = parse_release_build_manifest(&manifest_value, contract)?;
+    crate::release::bind_release_archive_names(&mut manifest, &arguments.version, contract)?;
     let mut expected: Vec<String> = manifest
         .builds
         .iter()
