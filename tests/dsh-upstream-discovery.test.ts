@@ -255,8 +255,8 @@ test("hourly state recovery runs DSH discovery with state and exact-target scope
   const reportConsumer = steps.find((step) => step.run === "node scripts/dsh-upstream-report-consumer.ts");
   assert.ok(reportConsumer);
   assert.equal(discovery.if, "steps.recovery_trigger.outputs.run == 'true'");
-  assert.equal(candidatePr.if, "steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'");
-  assert.equal(reportConsumer.if, "steps.recovery_trigger.outputs.run == 'true' && github.event_name != 'push'");
+  assert.equal(candidatePr.if, "steps.recovery_trigger.outputs.run == 'true'");
+  assert.equal(reportConsumer.if, "steps.recovery_trigger.outputs.run == 'true'");
   const reportConsumerEnv = reportConsumer.env as Record<string, unknown>;
   assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_READ_TOKEN, "${{ steps.dsh_target_app.outputs.token }}");
   assert.deepEqual(reportConsumerEnv.AW_DSH_TARGET_ACTIONS_TOKEN, "${{ steps.dsh_actions_app.outputs.token }}");

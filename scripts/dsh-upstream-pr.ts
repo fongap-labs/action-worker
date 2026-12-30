@@ -528,7 +528,7 @@ async function main(): Promise<void> {
   const reader = new GithubReader(process.env.GITHUB_API_URL ?? "https://api.github.com", readToken);
   const store = createDshStateStore();
   if (!store) throw new CliError("DSH candidate PR creation requires durable discovery state.", 77);
-  const current = await store.read("dsh-upstream");
+  let current = await store.read("dsh-upstream");
   if (!current) {
     console.log("DSH candidate PR creation skipped: no durable discovery state exists.");
     return;
@@ -551,8 +551,9 @@ async function main(): Promise<void> {
           if (!document) throw new CliError("DSH durable candidate state disappeared.", 65);
           return retireMergedMissingReportReview(document, replacement, pull, baseline, now.toISOString());
         }, "Retire historical merged DSH review with missing report");
-        console.log(`DSH historical merged PR #${replacement.review.pr_number} has no report; failure retained, newer candidate may be prepared next cycle.`);
-        return;
+        console.log(`DSH historical merged PR #${replacement.review.pr_number} has no report; failure retained, rechecking eligibility in this recovery.`);
+        current = await store.read("dsh-upstream");
+        if (!current) throw new CliError("DSH durable candidate state disappeared.", 65);
       }
     }
     // Preserve the previous draft and require an actual open draft before retiring its automated slot.
@@ -563,8 +564,9 @@ async function main(): Promise<void> {
         if (live?.review.candidate_key !== replacement.review.candidate_key || live.newer.candidate_key !== replacement.newer.candidate_key) return document;
         return supersedeDshCandidate(document,live.review.candidate_key,`NEWER_RELEASE_AVAILABLE: ${live.newer.version}; failed draft retained for review`,now.toISOString());
       }, "Retire failed candidate automation slot");
-      console.log(`DSH failed draft #${replacement.review.pr_number} retained; newer candidate will be prepared on the next cycle.`);
-      return;
+      console.log(`DSH failed draft #${replacement.review.pr_number} retained; rechecking eligibility in this recovery.`);
+      current = await store.read("dsh-upstream");
+      if (!current) throw new CliError("DSH durable candidate state disappeared.", 65);
     }
   }
   const active = Object.values(current.document.dsh_upstream.candidates).find(
