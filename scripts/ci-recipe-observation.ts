@@ -21,6 +21,7 @@ import { parseTestPackConfig } from "./resolve-test-pack.ts";
 const shaPattern = /^[a-f0-9]{40}$/;
 const repoPattern = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 const canonicalAlias = "npm run validate:source";
+const splitSourceAlias = "npm run lint && npm run typecheck && npm run validate:source:checks";
 const canonicalPhase = "run_phase validate-source npm run validate:source";
 const observationContext = "CI Recipe Shadow Observation";
 export const maxRecipePlanBytes = 16 * 1024;
@@ -46,13 +47,27 @@ export function canonicalSourceScript(value: unknown): string | undefined {
     ["prevalidate:source", "postvalidate:source", "prevalidate:merge", "postvalidate:merge",
       "prevalidate:deploy", "postvalidate:deploy"].some((key) => Object.hasOwn(scripts, key))
   ) return undefined;
+  if (source === splitSourceAlias) {
+    const checks = getJsonString(scripts, "validate:source:checks");
+    if (!checks || checks.length > 4096 ||
+      ["prevalidate:source:checks", "postvalidate:source:checks"].some((key) => Object.hasOwn(scripts, key))
+    ) return undefined;
+  }
   return source;
 }
 
 /** This is an observed declaration, not a proof of arbitrary shell semantics. */
-export function declaredCanonicalControl(script: string): boolean {
-  return script.split(/\r?\n/).filter((line) => line.trim() === canonicalPhase).length === 1 &&
-    !/CENTRAL_CI_(?:PR_NUMBER|EVENT_ACTION|QUEUE_REF)/.test(script);
+export function declaredCanonicalControl(script: string, sourceScript?: string): boolean {
+  if (/CENTRAL_CI_(?:PR_NUMBER|EVENT_ACTION|QUEUE_REF)/.test(script)) return false;
+  const lines = script.split(/\r?\n/).map((line) => line.trim());
+  const split = sourceScript === splitSourceAlias;
+  const expected = split ? [
+    "run_phase biome npx --no-install biome check --max-diagnostics=200 .",
+    "run_phase typecheck npx --no-install tsc --noEmit",
+    canonicalPhase + ":checks",
+  ] : [canonicalPhase];
+  return lines.filter((line) => line.startsWith("run_phase validate-source ")).length === 1 &&
+    expected.every((phase) => lines.filter((line) => line === phase).length === 1);
 }
 
 type Inputs = {
@@ -150,7 +165,7 @@ export async function collectShadowPlan(reader: JsonReader, input: Inputs) {
     has_windows: input.hasWindows,
     full_source_validation_required: true as const,
   };
-  const canonical = Boolean(lock && controlScript && declaredCanonicalControl(controlScript.contents));
+  const canonical = Boolean(lock && controlScript && declaredCanonicalControl(controlScript.contents, sourceScript));
   return {
     schema_version: 1 as const,
     mode: "shadow" as const,

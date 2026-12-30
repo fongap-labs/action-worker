@@ -61,6 +61,26 @@ test("canonical alias declaration is opt-in and refuses lifecycle or legacy alia
   assert.equal(declaredCanonicalControl(control + 'if [ "$CENTRAL_CI_PR_NUMBER" != 0 ]; then exit 0; fi'), false);
 });
 
+test("the split source recipe still observes both fixed tooling phases without authorizing reuse", async () => {
+  const source = "npm run lint && npm run typecheck && npm run validate:source:checks";
+  const pkg = { scripts: { ...packageValue.scripts, "validate:source": source,
+    "validate:source:checks": "npm run check && npm run check:links" } };
+  const splitControl = "run_phase biome npx --no-install biome check --max-diagnostics=200 .\n" +
+    "run_phase typecheck npx --no-install tsc --noEmit\n" +
+    control.replace("npm run validate:source\n", "npm run validate:source:checks\n");
+  const controlFile = {
+    type: "file", sha: commit("d"), encoding: "base64", content: Buffer.from(splitControl).toString("base64")
+  };
+  const plan = await collectShadowPlan(fixture({
+    [`repos/${input.repository}/contents/.github/scripts/central-ci.sh?ref=${input.controlRef}`]: controlFile,
+  }, pkg).reader, input);
+  assert.ok(plan?.shared_recipe_candidate_digest);
+  assert.equal(plan.authorizes_reuse, false);
+  assert.equal(declaredCanonicalControl(splitControl.replace(/run_phase biome.*\n/, ""), source), false);
+  assert.equal(declaredCanonicalControl(splitControl + control, source), false);
+  assert.equal(canonicalSourceScript({ scripts: { ...pkg.scripts, "prevalidate:source:checks": "exit 0" } }), undefined);
+});
+
 test("observed common recipe candidate agrees on same tree/base/material, not execution context", async () => {
   const legacy = fixture({}, { scripts: { test: "npm test" } });
   assert.equal(await collectShadowPlan(legacy.reader, input), undefined);
