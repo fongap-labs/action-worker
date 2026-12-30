@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $script:phasePackagingValues = @()
 $script:phasePackagingRequired = $false
+$packagingTargetFile = $null
 
 # Measure each required trusted phase without printing commands or target paths.
 function Resolve-ReleasePrivacyMember {
@@ -190,19 +191,27 @@ try {
   $executableName = 'Delta.exe'
   $cliName = 'delta.cmd'
   if ($usesCentralAssembly) {
-    $packagingTargetJson = ConvertTo-Json -InputObject $packagingDeclaration -Depth 8 -Compress
     $centralEngine = Join-Path $env:CENTRAL_CI_AW_ROOT 'rust-engine/target/debug/aw-engine.exe'
     if (-not (Test-Path -LiteralPath $centralEngine -PathType Leaf)) {
       $stage = 'engine-build'
       Write-Host "Delta Windows CI start stage=$stage"
       Invoke-Checked 'cargo.exe' @('build', '--manifest-path', (Join-Path $env:CENTRAL_CI_AW_ROOT 'rust-engine/Cargo.toml'))
     }
-    $nameLines = @(& $centralEngine 'export-packaging-names' $packagingTargetJson (Join-Path $env:CENTRAL_CI_AW_ROOT 'contracts/release-build.json'))
+    # Use the real release manifest and central CI fixture version, not a
+    # source-owned archive override or JSON quoted on a native command line.
+    $resolvedLines = @(& $centralEngine 'resolve-release-packaging' $releaseManifestPath ([string]$windowsBuilds[0]['id']) $testVersion (Join-Path $env:CENTRAL_CI_AW_ROOT 'contracts/release-build.json'))
     if ($LASTEXITCODE -ne 0) {
       throw 'Central packaging name derivation failed.'
     }
+    $resolvedPackage = ($resolvedLines -join "`n") | ConvertFrom-Json -AsHashtable
+    if ($null -eq $resolvedPackage['packaging'] -or $null -eq $resolvedPackage['environment']) {
+      throw 'Central packaging resolution is incomplete.'
+    }
+    $packagingTargetFile = Join-Path $env:RUNNER_TEMP ("delta-packaging-target-" + [guid]::NewGuid().ToString('N') + ".json")
+    ConvertTo-Json -InputObject $resolvedPackage['packaging'] -Depth 8 -Compress | Set-Content -LiteralPath $packagingTargetFile -Encoding utf8NoBOM
+    $packagingTargetArgument = '@' + $packagingTargetFile
     $centralNames = @{}
-    foreach ($line in $nameLines) {
+    foreach ($line in @($resolvedPackage['environment'])) {
       if ($line -cnotmatch '^AW_PACKAGE_(ARCHIVE|LAUNCHER|EXECUTABLE|CLI|COMMAND|PRODUCTROOT)=([A-Za-z0-9][A-Za-z0-9._-]*)$') {
         throw 'Invalid central packaging name output.'
       }
@@ -251,7 +260,7 @@ try {
     $stage = 'release-assembly'
     Write-Host "Delta Windows CI start stage=$stage"
     Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/assemble-release-output.ts'),
-      $releaseOutput, $packagingTargetJson)
+      $releaseOutput, $packagingTargetArgument)
   }
   # Optional bounded numeric diagnostics, never a substitute for acceptance.
   try {
@@ -272,7 +281,7 @@ try {
     }
     $acceptanceExtractionRoot = Join-Path $runnerTemp ("delta-release-extracted-" + [guid]::NewGuid().ToString('N'))
     Invoke-Checked 'node.exe' @((Join-Path $env:CENTRAL_CI_AW_ROOT 'scripts/extract-packaging-asset.ts'),
-      $packagingTargetJson, $archive, $acceptanceExtractionRoot)
+      $packagingTargetArgument, $archive, $acceptanceExtractionRoot)
     $productRoot = $centralNames['PRODUCTROOT']
     $portableOutput = Join-Path $acceptanceExtractionRoot $productRoot
     if (-not (Test-Path -LiteralPath $portableOutput -PathType Container) -or
@@ -457,6 +466,9 @@ catch {
 }
 finally {
   Pop-Location
+  if ($null -ne $packagingTargetFile -and (Test-Path -LiteralPath $packagingTargetFile)) {
+    Remove-Item -LiteralPath $packagingTargetFile -Force -ErrorAction SilentlyContinue
+  }
   if ((Get-Variable isolated -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $isolated)) {
     Remove-Item -LiteralPath $isolated -Recurse -Force -ErrorAction SilentlyContinue
   }

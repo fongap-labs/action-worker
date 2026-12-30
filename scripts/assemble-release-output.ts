@@ -2,7 +2,7 @@ import { lstat, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { archivePortable } from "./archive-portable-package.ts";
 import { parsePackagingTarget, resolvePackagingNames } from "./release-packaging-target.ts";
-import { CliError, handleError, isMain, readJson } from "./runtime-command.ts";
+import { CliError, handleError, isMain, readJson, readJsonArgument } from "./runtime-command.ts";
 import { packageDistribution } from "./stage-package-distribution.ts";
 
 function member(root: string, value: unknown): string {
@@ -64,9 +64,9 @@ export async function assembleReleaseOutput(directory: string, target: unknown):
 async function main(): Promise<void> {
   const [directory, target] = process.argv.slice(2);
   if (!directory || !target) {
-    throw new CliError("Usage: assemble-release-output.ts <directory> <target-json>", 64);
+    throw new CliError("Usage: assemble-release-output.ts <directory> <target-json|@file>", 64);
   }
-  await assembleReleaseOutput(resolve(directory), JSON.parse(target));
+  await assembleReleaseOutput(resolve(directory), await readJsonArgument(target, "Packaging target must be valid JSON."));
 }
 
 if (isMain(import.meta.url)) {

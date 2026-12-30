@@ -189,6 +189,17 @@ export function parseJson(value: string, message: string, exitCode = 65): unknow
   }
 }
 
+/** Accept a JSON literal or an explicit @file handoff without shell quoting. */
+export async function readJsonArgument(value: string, message: string): Promise<unknown> {
+  if (!value.startsWith("@")) return parseJson(value, message, 65);
+  try {
+    if (value.length === 1) throw new Error("Missing JSON file path.");
+    return await readJson(value.slice(1));
+  } catch {
+    throw new CliError(message, 65);
+  }
+}
+
 export async function appendLines(
   path: string | undefined,
   lines: readonly string[]
