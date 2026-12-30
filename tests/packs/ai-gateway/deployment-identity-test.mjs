@@ -108,8 +108,10 @@ test('deployment validation remains project-owned while orchestration is central
     assert.equal(pkg.scripts['validate:deploy'], 'npm run validate:source');
   }
   const validate = canonical ?? pkg.scripts['validate:deploy'];
+  const checks = pkg.scripts['validate:source:checks'];
   assert.match(validate, /npm run typecheck/);
-  assert.match(validate, /npm run check:links/);
+  if (checks !== undefined) assert.match(validate, /npm run validate:source:checks/);
+  assert.match(checks ?? validate, /npm run check:links/);
   assert.match(pkg.scripts['check:deploy'], /cloudflare-wrangler\.(?:mjs|ts) deploy --dry-run/);
 });
 
