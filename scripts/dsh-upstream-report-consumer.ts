@@ -449,6 +449,77 @@ export function canRefreshFailedPreparation(
     getJsonString(previous,"conclusion") === "failure" ? oldBase : null;
 }
 
+/** Recover a prepared candidate only when its own recent L2 run actually failed.
+ * A new protected base alone must not authorize retrying a rejected candidate. */
+export function failedRuntimeRefreshEvidence(
+  candidate: DshCandidateRecord, comparison: unknown, runs: readonly unknown[],
+  repository: string, branch: string, pr: number, base: string, head: string, now=Date.now(),
+): {oldBase:string; runId:number} | null {
+  if (!isJsonRecord(comparison) || comparison.status !== "diverged" ||
+      candidate.pr_number !== pr || candidate.target_repository !== repository ||
+      candidate.target_branch !== branch || candidate.promotion_receipt ||
+      !((candidate.status === "PR_OPEN" || candidate.status === "VALIDATING") && candidate.reason === null ||
+        candidate.status === "REVIEW_REQUIRED" && [
+          "REVIEW_REQUIRED: REPORT_ARTIFACT_MISSING",
+          "BLOCKED: POLICY_DIGEST_MISMATCH; TEST_DIGEST_MISMATCH",
+        ].includes(candidate.reason ?? ""))) return null;
+  const files=getJsonArray(comparison,"files");
+  if(files.length<2 || !files.some(file=>getJsonString(file,"filename")==="engine/lock.json"&&getJsonString(file,"status")==="modified")) return null;
+  const oldBase=getJsonString(comparison.merge_base_commit,"sha");
+  if(!shaPattern.test(oldBase)||oldBase===base||oldBase===head) return null;
+  const previous=runs.filter(run=>trustedRunMatches(run,expectedRunName(candidate,"L2",pr,oldBase,head),repository,branch))
+    .sort((a,b)=>getJsonNumber(b,"run_number")-getJsonNumber(a,"run_number"))[0];
+  const created=Date.parse(getJsonString(previous,"created_at"));
+  if(getJsonString(previous,"head_sha")!==oldBase||getJsonString(previous,"status")!=="completed"||
+     !["failure","timed_out"].includes(getJsonString(previous,"conclusion"))||
+     !Number.isFinite(created)||created>now||now-created>7*24*60*60*1000) return null;
+  return {oldBase,runId:getJsonNumber(previous,"id")};
+}
+
+export function missingWindowsRuntimeReport(value:unknown,runId:number,version:string):boolean {
+  const jobs=getJsonArray(value,"jobs");
+  const find=(name:string) => jobs.filter(job=>getJsonString(job,"name")===name&&
+    getJsonNumber(job,"run_id")===runId&&getJsonString(job,"status")==="completed");
+  const linux=find(`Validate DSH ${version} L2`),windows=find("Real native Windows acceptance");
+  if(linux.length!==1||windows.length!==1||getJsonString(linux[0],"conclusion")!=="success"||
+     getJsonString(windows[0],"conclusion")!=="failure") return false;
+  return ["Run real product acceptance","Preserve Windows acceptance report"].every(name=>
+    getJsonArray(windows[0],"steps").some(step=>getJsonString(step,"name")===name&&getJsonString(step,"conclusion")==="failure"));
+}
+
+/** Rebuild a lock-only draft from the actual protected base. Keep old commits as
+ * parents, retain failure records, and always re-run preparation and L1-L3. */
+async function refreshCandidateBaseline(input:{
+  reader:GithubReader;repository:string;branch:string;candidate:DshCandidateRecord;
+  pr:number;base:string;head:string;oldBase:string;candidateLock:string;
+}):Promise<boolean>{
+  const {reader,repository,branch,candidate,pr,base,head,oldBase,candidateLock}=input;
+  const candidateBranch=dshCandidateBranchName(candidate.version,candidate.commit_sha);
+  const live=await reader.get(`repos/${repository}/pulls/${pr}`);
+  if(!candidatePullIsConsumable(live,pr,repository,branch)||live.state!=="open"||live.draft!==true||
+     ![oldBase,base].includes(getJsonString(live.base,"sha"))||getJsonString(live.head,"sha")!==head||
+     getJsonString(live.head,"ref")!==candidateBranch) return false;
+  const liveBase=await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`);
+  if(getJsonString(liveBase,"sha")!==base) return false;
+  await assertCurrentDshTag(candidate.tag,candidate.commit_sha);
+  const baseCommit=await reader.get(`repos/${repository}/git/commits/${base}`);
+  const baseTree=getJsonString(isJsonRecord(baseCommit)?baseCommit.tree:null,"sha");
+  if(!shaPattern.test(baseTree)) throw new CliError("Refreshed preparation base tree unavailable.",65);
+  const tree=await writeGithubApi(`repos/${repository}/git/trees`,{base_tree:baseTree,
+    tree:[{path:"engine/lock.json",content:candidateLock,mode:"100644",type:"blob"}]});
+  const treeSha=getJsonString(tree,"sha");
+  if(!shaPattern.test(treeSha)) throw new CliError("Refreshed preparation tree unavailable.",65);
+  const commit=await writeGithubApi(`repos/${repository}/git/commits`,{tree:treeSha,parents:[head,base],
+    message:`chore(deps): refresh DSH ${candidate.version} preparation baseline\n\n保留原候选锁与失败记录，接入已验收的基线修复；使用新提交重新验证。`});
+  const commitSha=getJsonString(commit,"sha");
+  if(!shaPattern.test(commitSha)) throw new CliError("Refreshed preparation commit unavailable.",65);
+  const updated=await writeGithubApi(`repos/${repository}/git/refs/heads/${candidateBranch}`,{sha:commitSha,force:false},"PATCH");
+  if(getJsonString(isJsonRecord(updated)?updated.object:null,"sha")!==commitSha) throw new CliError("Refreshed preparation head not verified.",65);
+  await dispatchStage(repository,branch,candidate,"PREPARE",pr,base,commitSha);
+  console.log(`DSH candidate PR #${pr} resumed preparation against reviewed base ${base}.`);
+  return false;
+}
+
 async function prepareProductCandidate(input: {
   reader: GithubReader; repository: string; branch: string; candidate: DshCandidateRecord;
   pr: number; base: string; head: string; runs: unknown[];
@@ -485,30 +556,45 @@ async function prepareProductCandidate(input: {
     }
     parseCandidateLock(candidateLock,candidate);
     assertDshCandidateScope(baseLock,candidateLock,changed,false);
-    const candidateBranch=dshCandidateBranchName(candidate.version,candidate.commit_sha);
-    const live=await reader.get(`repos/${repository}/pulls/${pr}`);
-    if(!candidatePullIsConsumable(live,pr,repository,branch)||live.state!=="open"||live.draft!==true||
-        ![oldBase,base].includes(getJsonString(live.base,"sha"))||getJsonString(live.head,"sha")!==head||
-        getJsonString(live.head,"ref")!==candidateBranch) return false;
-    const liveBase=await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`);
-    if(getJsonString(liveBase,"sha")!==base) return false;
-    await assertCurrentDshTag(candidate.tag,candidate.commit_sha);
-    const baseCommit=await reader.get(`repos/${repository}/git/commits/${base}`);
-    const baseTree=getJsonString(isJsonRecord(baseCommit)?baseCommit.tree:null,"sha");
-    if(!shaPattern.test(baseTree)) throw new CliError("Refreshed preparation base tree unavailable.",65);
-    const tree=await writeGithubApi(`repos/${repository}/git/trees`,{base_tree:baseTree,
-      tree:[{path:"engine/lock.json",content:candidateLock,mode:"100644",type:"blob"}]});
-    const treeSha=getJsonString(tree,"sha");
-    if(!shaPattern.test(treeSha)) throw new CliError("Refreshed preparation tree unavailable.",65);
-    const commit=await writeGithubApi(`repos/${repository}/git/commits`,{tree:treeSha,parents:[head,base],
-      message:`chore(deps): refresh DSH ${candidate.version} preparation baseline\n\n保留原候选锁与失败记录，接入已验收的基线修复；使用新提交重新验证。`});
-    const commitSha=getJsonString(commit,"sha");
-    if(!shaPattern.test(commitSha)) throw new CliError("Refreshed preparation commit unavailable.",65);
-    const updated=await writeGithubApi(`repos/${repository}/git/refs/heads/${candidateBranch}`,{sha:commitSha,force:false},"PATCH");
-    if(getJsonString(isJsonRecord(updated)?updated.object:null,"sha")!==commitSha) throw new CliError("Refreshed preparation head not verified.",65);
-    await dispatchStage(repository,branch,candidate,"PREPARE",pr,base,commitSha);
-    console.log(`DSH candidate PR #${pr} resumed preparation against reviewed base ${base}.`);
-    return false;
+    return refreshCandidateBaseline({reader,repository,branch,candidate,pr,base,head,oldBase,candidateLock});
+
+  }
+  const runtimeFailure=failedRuntimeRefreshEvidence(candidate,comparison,runs,repository,branch,pr,base,head);
+  if(runtimeFailure){
+    const {oldBase,runId}=runtimeFailure;
+    const oldLock=await readTargetFile(reader,repository,"engine/lock.json",oldBase);
+    if(oldLock!==baseLock) {
+      console.log(`DSH candidate PR #${pr} requires review: stable product lock changed.`);
+      return false;
+    }
+    const verifierPaths=["engine/validation/dsh-candidate-runtime.mjs","scripts/prepare-dsh-runtime.mjs"];
+    const changedVerifiers=await Promise.all(verifierPaths.map(async path=>
+      await readTargetFile(reader,repository,path,oldBase)!==await readTargetFile(reader,repository,path,base)));
+    if(!changedVerifiers.every(Boolean)){
+      console.log(`DSH candidate PR #${pr} awaits a reviewed runtime and installer repair.`);
+      return false;
+    }
+    const jobs=await reader.get(`repos/${repository}/actions/runs/${runId}/jobs?per_page=100`);
+    if(!missingWindowsRuntimeReport(jobs,runId,candidate.version)||
+        await readRunReport(reader,repository,runId,artifactName(pr,head,"L2"))!==null){
+      console.log(`DSH candidate PR #${pr} has a product verdict or no matching infrastructure failure; manual review required.`);
+      return false;
+    }
+    // Verify the old prepared cohort before discarding it. No changes besides
+    // the actual candidate lock are carried into the new trusted base.
+    parseCandidateLock(candidateLock,candidate);
+    const trusted=await readReviewedDshPatchSet(oldLock,candidateLock,async path=>{
+      try{return await readTargetFile(reader,repository,path,oldBase);}
+      catch(error){if(isGithubMissing(error))return null;throw error;}
+    });
+    assertDshCandidateScope(oldLock,candidateLock,changed,true,trusted!==null);
+    const files={...(trusted??{}),...Object.fromEntries(await Promise.all(changed.map(async change=>[
+      change.path,await readTargetFile(reader,repository,change.path,head),
+    ] as const)))};
+    if(trusted)for(const [path,raw] of Object.entries(trusted))if(await readTargetFile(reader,repository,path,head)!==raw)throw new CliError("Reviewed patch changed.",65);
+    assertDshRuntimeInputData(oldLock,candidateLock,await readTargetFile(reader,repository,"engine/runtime-inputs.json",oldBase),files["engine/runtime-inputs.json"]!,
+      await readTargetFile(reader,repository,"engine/upstream-decisions.json",oldBase),files["engine/upstream-decisions.json"]!,files);
+    return refreshCandidateBaseline({reader,repository,branch,candidate,pr,base,head,oldBase,candidateLock});
   }
   if (isJsonRecord(comparison) && comparison.status === "diverged" &&
       changed.length===1 && changed[0]?.path==="engine/lock.json") {
