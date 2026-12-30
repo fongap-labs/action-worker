@@ -151,16 +151,16 @@ try {
   # Verify product policy without the CI-only pnpm child process path.
   # Frozen install and all builds are executed explicitly below via pnpm.cmd.
   Invoke-Checked 'node.exe' @('scripts/delta-verify.mjs')
-  # Load centrally reviewed release pins before the expensive Electron build.
+  # Load the central CI version fixture before the expensive Electron build.
   # harness_source is the immutable first-import history baseline; the current
   # Runtime commit comes solely from the product's engine/lock.json.
   $stage = 'portable-source-preflight'
   Write-Host "Delta Windows CI start stage=$stage"
   $portablePolicyPath = Join-Path $env:CENTRAL_CI_AW_ROOT 'policies/delta-portable-release.json'
   $portablePolicy = Get-Content -Raw -LiteralPath $portablePolicyPath | ConvertFrom-Json
-  $releaseVersion = [string]$portablePolicy.release_version
+  $testVersion = [string]$portablePolicy.test_version
   if ($portablePolicy.schema_version -ne 1 -or
-      $releaseVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$' -or
+      $testVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$' -or
       [string]$portablePolicy.harness_source -cnotmatch '^[a-f0-9]{40}$' -or
       [string]$portablePolicy.harness_source_role -cne 'immutable-import-history-baseline') {
     throw 'Invalid central Delta portable release policy.'
@@ -246,7 +246,7 @@ try {
     New-Item -ItemType Directory -Force -Path $portableOutput | Out-Null
   }
   Invoke-Checked 'pwsh.exe' @('-NoProfile', '-File', (Join-Path $root 'apps/desktop/scripts/build-delta-release.ps1'),
-    '-Target', 'x86_64-pc-windows-msvc', '-Version', $releaseVersion, '-OutputDir', $releaseOutput)
+    '-Target', 'x86_64-pc-windows-msvc', '-Version', $testVersion, '-OutputDir', $releaseOutput)
   if ($usesCentralAssembly) {
     $stage = 'release-assembly'
     Write-Host "Delta Windows CI start stage=$stage"
@@ -289,7 +289,7 @@ try {
   $stage = 'release-acceptance'
   Write-Host "Delta Windows CI start stage=$stage"
   Invoke-Checked 'node.exe' @((Join-Path $root 'apps/desktop/scripts/verify-delta-release.mjs'),
-    '--target', 'x86_64-pc-windows-msvc', '--version', $releaseVersion, '--output-dir', $releaseOutput)
+    '--target', 'x86_64-pc-windows-msvc', '--version', $testVersion, '--output-dir', $releaseOutput)
   $stage = 'release-privacy'
   Write-Host "Delta Windows CI start stage=$stage"
   $privacyEngine = Join-Path $env:CENTRAL_CI_AW_ROOT 'rust-engine/target/debug/aw-engine.exe'
@@ -333,7 +333,7 @@ try {
     if (-not (Test-Path -LiteralPath $path)) { throw 'DELTA_PORTABLE_REQUIRED_PATH_MISSING' }
   }
   $versionRecord = Get-Content -Raw -LiteralPath (Join-Path $portableOutput 'Other/VERSION.json') | ConvertFrom-Json
-  if ($versionRecord.product -cne 'Delta' -or $versionRecord.version -cne $releaseVersion -or $versionRecord.platform -cne 'win32-x64' -or
+  if ($versionRecord.product -cne 'Delta' -or $versionRecord.version -cne $testVersion -or $versionRecord.platform -cne 'win32-x64' -or
       $null -ne $versionRecord.PSObject.Properties['harnessSource']) {
     throw 'DELTA_PORTABLE_VERSION_RECORD_MISMATCH'
   }

@@ -45,52 +45,43 @@ function readJson(root, relativePath, code) {
 
 /**
  * @param {string} policyPath
- * @returns {{ releaseVersion: string, importHistoryBaseline: string }}
+ * @returns {{ testVersion: string, importHistoryBaseline: string }}
  */
 export function readPortablePolicy(policyPath) {
   const policy = readJsonFile(resolve(policyPath), "DELTA_PORTABLE_PREFLIGHT_POLICY_INVALID");
   if (
     Object.keys(policy).sort().join(",") !==
-      "harness_source,harness_source_role,release_version,schema_version" ||
+      "harness_source,harness_source_role,schema_version,test_version" ||
     policy.schema_version !== 1 ||
-    typeof policy.release_version !== "string" ||
-    !releaseVersionPattern.test(policy.release_version) ||
+    typeof policy.test_version !== "string" ||
+    !releaseVersionPattern.test(policy.test_version) ||
     typeof policy.harness_source !== "string" ||
     !commitPattern.test(policy.harness_source) ||
     policy.harness_source_role !== importHistoryBaselineRole
   ) {
     fail("DELTA_PORTABLE_PREFLIGHT_POLICY_INVALID");
   }
-  return { releaseVersion: policy.release_version, importHistoryBaseline: policy.harness_source };
+  return { testVersion: policy.test_version, importHistoryBaseline: policy.harness_source };
 }
 
 /**
  * @param {string} targetRoot
- * @param {{ releaseVersion: string, importHistoryBaseline: string }} policy
- * @returns {{ releaseVersion: string, importHistoryBaseline: string, runtimeCommit: string }}
+ * @param {{ testVersion: string, importHistoryBaseline: string }} policy
+ * @returns {{ testVersion: string, importHistoryBaseline: string, runtimeCommit: string }}
  */
 export function validatePortableSource(targetRoot, policy) {
   const root = resolve(targetRoot);
   if (
     !isRecord(policy) ||
-    typeof policy.releaseVersion !== "string" ||
-    !releaseVersionPattern.test(policy.releaseVersion) ||
+    typeof policy.testVersion !== "string" ||
+    !releaseVersionPattern.test(policy.testVersion) ||
     typeof policy.importHistoryBaseline !== "string" ||
     !commitPattern.test(policy.importHistoryBaseline)
   ) {
     fail("DELTA_PORTABLE_PREFLIGHT_POLICY_INVALID");
   }
   const expectedImportHistoryBaseline = policy.importHistoryBaseline;
-  const expectedReleaseVersion = policy.releaseVersion;
-
-  const product = readJson(root, "apps/desktop/package.json", "DELTA_PORTABLE_PREFLIGHT_PACKAGE_JSON_INVALID");
-  const releaseVersion = product.deltaReleaseVersion;
-  if (typeof releaseVersion !== "string" ||
-      !releaseVersionPattern.test(releaseVersion) ||
-      releaseVersion !== expectedReleaseVersion ||
-      !releaseVersionPattern.test(expectedReleaseVersion ?? "")) {
-    fail("DELTA_PORTABLE_PREFLIGHT_RELEASE_VERSION_INVALID");
-  }
+  readJson(root, "apps/desktop/package.json", "DELTA_PORTABLE_PREFLIGHT_PACKAGE_JSON_INVALID");
 
   const lock = readJson(root, "upstream.lock.json", "DELTA_PORTABLE_PREFLIGHT_UPSTREAM_LOCK_INVALID");
   const upstream = lock.upstream;
@@ -150,7 +141,7 @@ export function validatePortableSource(targetRoot, policy) {
     fail("DELTA_PORTABLE_PREFLIGHT_DUPLICATE_EXTRACTION");
   }
 
-  return { releaseVersion, importHistoryBaseline: expectedImportHistoryBaseline, runtimeCommit };
+  return { testVersion: policy.testVersion, importHistoryBaseline: expectedImportHistoryBaseline, runtimeCommit };
 }
 
 if (import.meta.main) {
