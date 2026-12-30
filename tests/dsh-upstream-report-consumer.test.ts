@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   artifactName,
   candidatePullIsConsumable,
+  canRefreshFailedPreparation,
   expectedDigests,
   expectedRunName,
   preparedCandidateFiles,
@@ -202,4 +203,23 @@ test("trusted preparation appends only version-bound inputs and never changes po
   await assert.rejects(readReviewedDshPatchSet(baseLock,JSON.stringify({...next,engine:{...next.engine,commit:"e".repeat(40)}}),async path=>reviewedFiles[path]??null),/identity mismatch/);
   assert.equal(await readReviewedDshPatchSet(baseLock,candidateLock,async()=>null),null);
 
+});
+
+test("only a real failed lock-only preparation can resume on an advanced base", () => {
+  const oldBase="1".repeat(40);
+  const compare={status:"diverged",merge_base_commit:{sha:oldBase},files:[{filename:"engine/lock.json",status:"modified"}]};
+  const name=expectedRunName(candidate,"PREPARE",27,oldBase,headSha);
+  const run={repository:{full_name:candidate.target_repository},workflow_id:11,event:"workflow_dispatch",
+    head_branch:candidate.target_branch,head_sha:oldBase,path:".github/workflows/dsh-upstream-validation.yml",
+    name,display_title:name,id:991,run_attempt:1,run_number:4,status:"completed",conclusion:"failure"};
+  const check=(c=candidate,comp=compare,runs:unknown[]=[run])=>canRefreshFailedPreparation(c,comp,runs,candidate.target_repository,candidate.target_branch,27,baseSha,headSha);
+  assert.equal(check(),oldBase);
+  assert.equal(check({...candidate,status:"REVIEW_REQUIRED",reason:"REVIEW_REQUIRED: PREPARATION_FAILED_OR_BASE_CHANGED"}),oldBase);
+  assert.equal(check({...candidate,status:"REVIEW_REQUIRED",reason:"UPSTREAM_TAG_MOVED"}),null);
+  assert.equal(check({...candidate,status:"VALIDATING"}),null);
+  assert.equal(check(candidate,{...compare,files:[...compare.files,{filename:"engine/validation/dsh-candidate-prepare.mjs",status:"modified"}]}),null);
+  assert.equal(check(candidate,{...compare,status:"ahead"}),null);
+  assert.equal(check(candidate,compare,[{...run,head_sha:baseSha}]),null);
+  assert.equal(check(candidate,compare,[{...run,conclusion:"success"}]),null);
+  assert.equal(check(candidate,compare,[run,{...run,run_number:5,status:"in_progress",conclusion:null}]),null);
 });
