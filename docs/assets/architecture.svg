@@ -71,8 +71,8 @@
   <text class="muted small" x="186.5" y="619">中央隔离 Runner</text>
   <text class="muted tiny" x="186.5" y="639">测试 · 构建 · 安全校验</text>
   <rect class="panel" x="349" y="568" width="289" height="83" rx="8"/>
-  <text class="main label" x="493.5" y="595">私有仓库源码 CI</text>
-  <text class="muted small" x="493.5" y="619">来源仓受控执行</text>
+  <text class="main label" x="493.5" y="595">私有 PR 验证</text>
+  <text class="muted small" x="493.5" y="619">默认中央沙箱 · 源仓试点</text>
   <text class="muted tiny" x="493.5" y="639">签名证据 · 授权范围</text>
 
   <path class="edge" marker-end="url(#arrow)" d="M340 672 V690"/>
