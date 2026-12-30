@@ -1,17 +1,25 @@
+const transientHttpStatuses = new Set([408, 429, 500, 502, 503, 504]);
+const rateLimitFailure = /rate limit exceeded/i;
 const transientWriteFailure =
-  /(?:HTTP\s+)(?:408|429|500|502|503|504)\b|server error|bad gateway|service unavailable|gateway timeout|ECONNRESET|ETIMEDOUT|EAI_AGAIN|rate limit exceeded/i;
+  /server error|bad gateway|service unavailable|gateway timeout|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i;
 const maximumRetryDelayMs = 60_000;
 
-type RetryDelayError = Error & { retryAfterMs?: number };
+type StatusWriteError = Error & { httpStatus?: number; retryAfterMs?: number };
 
 export function isRetryableStatusWriteError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return transientWriteFailure.test(message);
+  const httpStatus =
+    (error instanceof Error ? (error as StatusWriteError).httpStatus : undefined) ??
+    Number(/\bHTTP\s+([1-5]\d{2})\b/i.exec(message)?.[1]);
+  if (Number.isInteger(httpStatus)) {
+    return transientHttpStatuses.has(httpStatus) || (httpStatus === 403 && rateLimitFailure.test(message));
+  }
+  return transientWriteFailure.test(message) || rateLimitFailure.test(message);
 }
 
 function serverRetryDelayMs(error: unknown, now = Date.now()): number | undefined {
   if (!(error instanceof Error)) return undefined;
-  const attached = (error as RetryDelayError).retryAfterMs;
+  const attached = (error as StatusWriteError).retryAfterMs;
   if (typeof attached === "number" && Number.isFinite(attached) && attached >= 0) return attached;
 
   const message = error.message;
@@ -160,7 +168,8 @@ export async function postGithubCommitStatus(request: {
       const trace = requestId ? `; request ID ${requestId}` : "";
       const error = new Error(
         `GitHub commit status POST for ${request.repository} failed: HTTP ${response.status}${permissionHint}${details}${trace}.`
-      ) as RetryDelayError;
+      ) as StatusWriteError;
+      error.httpStatus = response.status;
       error.retryAfterMs = responseRetryDelayMs(response.headers);
       throw error;
     } catch (error) {
