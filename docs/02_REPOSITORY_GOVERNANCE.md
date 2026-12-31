@@ -84,7 +84,7 @@ node scripts/apply-repository-settings.ts <owner/name> true
 
 ### 仓库根目录防呆
 
-根目录以 `AGENTS.md` 为智能体规则唯一入口，`CLAUDE.md` 统一使用英文指路句 `Read and follow [AGENTS.md](AGENTS.md) as the single source of agent rules; read it in full before modifying any code or document.`；不得另建 `AGENT_CONTEXT.md`、`AGENT_POLICY.md` 或其他规则文档。通用规则只维护在 Action Worker 根 `AGENTS.md`，其他仓库仅引用该文件，其 `AGENTS.md` 只写仓库专属规则，不复制通用条款。机器阅读的文档（`AGENTS.md`、`CLAUDE.md`、`SKILL.md`、契约、策略、JSON、YAML、脚本与 CI 配置）必须用英文；人读文档（`README.md`、`docs/`、维护说明）用简体中文；提交正文用中文，PR 标题、代码、接口与日志用英文。npm 和 pnpm 根锁文件不得同时存在；非 Node.js 仓库不要求锁文件，子目录独立锁文件不在此规则范围。
+根目录以 `AGENTS.md` 为智能体规则唯一入口，`CLAUDE.md` 统一使用英文指路句 `Read and follow [AGENTS.md](AGENTS.md) as the single source of agent rules; read it in full before modifying any code or document.`；不得另建 `AGENT_CONTEXT.md`、`AGENT_POLICY.md` 或其他规则文档。所有受管仓库的根 `AGENTS.md` 必须与 Action Worker 根 `AGENTS.md` **内容逐字一致**，不得各自增删规则或改成仅放链接；中央更新后由 `scripts/propose-dependency-update.ts` 通过既有 `audit-config-scope.yml` 自动下发小 PR，中央门禁逐字校验一致性。仓库专属规则统一写在各自 `docs/PROJECT_RULES.md`（简体中文，人读文档），仓库事实、边界与验收证据写在 `README.md` 与其他 `docs/` 文档中。机器阅读的文档（`AGENTS.md`、`CLAUDE.md`、`SKILL.md`、契约、策略、JSON、YAML、脚本与 CI 配置）必须用英文；人读文档用简体中文；提交正文用中文，PR 标题、代码、接口与日志用英文。npm 和 pnpm 根锁文件不得同时存在；非 Node.js 仓库不要求锁文件，子目录独立锁文件不在此规则范围。
 
 中央实现：`node scripts/check-repository-root.mjs [repository-root]`（无需安装依赖）。Action Worker 自身的全部普通 PR、合并队列和主线 CI 都在现有 Change governance 步骤执行。受管公开下游仓库在现有中央 CI 的 Security 步骤复用同一脚本，以可信控制端检查目标提交；快速及完整 CI 均适用。不修改 DSH 纯净镜像、冻结历史或未授权私有仓库。
 

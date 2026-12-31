@@ -7,13 +7,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../scripts/check-repository-root.mjs", import.meta.url));
+const centralText = "# Agent Guide\nTarget stack is Rust + TypeScript.\n";
 const valid = {
-  "AGENTS.md": "# Agent Guide\nCentral rules: https://github.com/fongap-labs/action-worker/blob/main/AGENTS.md\nRepository-specific rule.",
+  "AGENTS.md": centralText,
   "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md).",
 };
 const central = {
   ...valid,
-  "AGENTS.md": "# Agent Guide\nTarget stack is Rust + TypeScript.",
   "policies/gate-contract.json": "{}",
 };
 
@@ -32,7 +32,9 @@ function check(files, expected, message, changedLines) {
       }
       writeFileSync(join(root, name), content);
     }
-    const args = [script];
+    const centralFile = join(root, ".central-agents.md");
+    writeFileSync(centralFile, centralText);
+    const args = [script, "--central-agents", centralFile];
     if (changedLines) {
       const changesFile = join(root, ".changed-files");
       writeFileSync(changesFile, changedLines.join("\n") + "\n");
@@ -70,10 +72,10 @@ test("central AGENTS.md without the Rust + TypeScript boundary is rejected", () 
   check({ ...central, "AGENTS.md": "# Agent Guide\nRules." }, 1, /Central AGENTS\.md must declare the Rust \+ TypeScript architecture boundary/));
 test("retired AGENT_POLICY.md is rejected", () =>
   check({ ...valid, "docs/AGENT_POLICY.md": "# Retired" }, 1, /AGENT_POLICY\.md is retired/));
-test("downstream AGENTS.md without central reference is rejected", () =>
-  check({ ...valid, "AGENTS.md": "# Agent Guide\nLocal rule." }, 1, /must reference the central Action Worker AGENTS\.md/));
-test("downstream AGENTS.md duplicating central rules is rejected", () =>
-  check({ ...valid, "AGENTS.md": valid["AGENTS.md"] + "\n## Collaboration Rules\n- Duplicate." }, 1, /must not duplicate central general rules/));
+test("downstream AGENTS.md differing from central content is rejected", () =>
+  check({ ...valid, "AGENTS.md": "# Agent Guide\nLocal rule." }, 1, /must match central Action Worker AGENTS\.md exactly/));
+test("downstream AGENTS.md differing only in line endings passes", () =>
+  check({ ...valid, "AGENTS.md": centralText.replace(/\n/g, "\r\n") }, 0));
 test("packageManager mismatch is rejected", () =>
   check({ ...valid, "package.json": '{"packageManager":"pnpm@10.0.0"}', "package-lock.json": "{}" }, 1, /pnpm repository must not contain package-lock\.json/));
 test("SKILL.md with disable-model-invocation requires OpenAI policy", () =>
@@ -108,7 +110,9 @@ function checkRawChanges(raw, expected, message, files = valid) {
     }
     const changes = join(root, "changes.txt");
     writeFileSync(changes, raw);
-    const result = spawnSync(process.execPath, [script, "--changes", changes], { cwd: root, encoding: "utf8" });
+    const centralFile = join(root, ".central-agents.md");
+    writeFileSync(centralFile, centralText);
+    const result = spawnSync(process.execPath, [script, "--central-agents", centralFile, "--changes", changes], { cwd: root, encoding: "utf8" });
     assert.equal(result.status, expected, result.stderr);
     if (message) assert.match(result.stderr, message);
   } finally {

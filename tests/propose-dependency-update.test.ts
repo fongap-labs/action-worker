@@ -310,19 +310,18 @@ test("active compatibility exceptions still suppress alignment proposals", () =>
   }
 });
 
-test("guide synchronization keeps project rules in AGENTS.md and is idempotent", () => {
+test("guide synchronization distributes the exact central AGENTS.md and is idempotent", () => {
   const agents = readFileSync("AGENTS.md", "utf8");
   const claude = readFileSync("CLAUDE.md", "utf8");
-  const files = new Map([["AGENTS.md", "# Agent Guide\n- Product boundary."]]);
-  const changes = buildAgentGuideProposal(agents, repo, files, agents, claude);
+  const files = new Map([["AGENTS.md", "# Agent Guide\n- Local divergent rule."]]);
+  const changes = buildAgentGuideProposal(agents, files, claude);
   assert.ok(changes);
   assert.deepEqual(changes.map((change) => change.path), ["AGENTS.md", "CLAUDE.md"]);
-  assert.match(changes[0]!.content, /Product boundary/);
-  assert.match(changes[0]!.content, /Work to the task's requirements/);
-  assert.doesNotMatch(changes[0]!.content, /AGENT_CONTEXT\.md/);
+  assert.equal(changes[0]!.content, agents);
+  assert.doesNotMatch(changes[0]!.content, /Local divergent rule/);
   assert.equal(changes[1]!.content, claude);
   for (const change of changes) files.set(change.path, change.content);
-  assert.deepEqual(buildAgentGuideProposal(agents, repo, files, agents, claude), []);
+  assert.deepEqual(buildAgentGuideProposal(agents, files, claude), []);
 });
 
 test("guide synchronization defers legacy context and custom Claude files for explicit migration", () => {
@@ -333,6 +332,6 @@ test("guide synchronization defers legacy context and custom Claude files for ex
     new Map([["AGENTS.md", "See AGENT_CONTEXT.md."]]),
     new Map([["AGENTS.md", "Existing rules."], ["CLAUDE.md", "Custom constraints."]]),
   ]) {
-    assert.equal(buildAgentGuideProposal(agents, repo, input, agents, claude), undefined);
+    assert.equal(buildAgentGuideProposal(agents, input, claude), undefined);
   }
 });
