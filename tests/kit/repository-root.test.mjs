@@ -8,9 +8,11 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../scripts/check-repository-root.mjs", import.meta.url));
 const centralText = "# Agent Guide\nTarget stack is Rust + TypeScript.\n";
+const conflictNotice = '> **<span style="color:red">CONFLICT: No rule here may conflict with root AGENTS.md; any conflict requires manual confirmation and must be annotated here in bold red before resolution.</span>**\n';
 const valid = {
   "AGENTS.md": centralText,
   "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md).",
+  "docs/PROJECT_POLICY.md": `# Project Policy\n${conflictNotice}\nRepository-specific rules.\n`,
 };
 const central = {
   ...valid,
@@ -139,3 +141,15 @@ test("non-English AGENTS.md or CLAUDE.md is rejected", () => {
 test("changed non-English SKILL.md is rejected", () =>
   check({ ...valid, "skills/demo/SKILL.md": "---\nname: demo\n---\n中文说明" }, 1,
     /machine-read SKILL\.md must be English-only/, ["M\tskills/demo/SKILL.md"]));
+test("missing docs/PROJECT_POLICY.md is rejected", () => {
+  /** @type {Record<string, string>} */
+  const files = { ...valid };
+  delete files["docs/PROJECT_POLICY.md"];
+  check(files, 1, /Missing regular file: docs\/PROJECT_POLICY\.md/);
+});
+test("non-English docs/PROJECT_POLICY.md is rejected", () =>
+  check({ ...valid, "docs/PROJECT_POLICY.md": "# 项目规则\n专属约束" }, 1,
+    /docs\/PROJECT_POLICY\.md must be English-only/));
+test("docs/PROJECT_POLICY.md without bold red conflict notice is rejected", () =>
+  check({ ...valid, "docs/PROJECT_POLICY.md": "# Project Policy\nLocal rules only.\n" }, 1,
+    /bold red conflict\/manual-confirmation notice/));
