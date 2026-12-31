@@ -8,8 +8,13 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../scripts/check-repository-root.mjs", import.meta.url));
 const valid = {
-  "AGENTS.md": "# Agent Guide\nTarget stack is Rust + TypeScript.",
+  "AGENTS.md": "# Agent Guide\nCentral rules: https://github.com/fongap-labs/action-worker/blob/main/AGENTS.md\nRepository-specific rule.",
   "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md).",
+};
+const central = {
+  ...valid,
+  "AGENTS.md": "# Agent Guide\nTarget stack is Rust + TypeScript.",
+  "policies/gate-contract.json": "{}",
 };
 
 /**
@@ -61,8 +66,14 @@ test("mixed root lockfiles are rejected", () =>
   check({ ...valid, "pnpm-lock.yaml": "", "package-lock.json": "{}" }, 1, /Mixed npm and pnpm lockfiles/));
 test("nested files do not trigger root rules", () =>
   check({ ...valid, "pnpm-lock.yaml": "", "tools/package-lock.json": "{}", "docs/AGENT_CONTEXT.md": "Local" }, 0));
-test("AGENTS.md without the Rust + TypeScript boundary is rejected", () =>
-  check({ ...valid, "AGENTS.md": "# Rules" }, 1, /Rust \+ TypeScript architecture boundary/));
+test("central AGENTS.md without the Rust + TypeScript boundary is rejected", () =>
+  check({ ...central, "AGENTS.md": "# Agent Guide\nRules." }, 1, /Central AGENTS\.md must declare the Rust \+ TypeScript architecture boundary/));
+test("retired AGENT_POLICY.md is rejected", () =>
+  check({ ...valid, "docs/AGENT_POLICY.md": "# Retired" }, 1, /AGENT_POLICY\.md is retired/));
+test("downstream AGENTS.md without central reference is rejected", () =>
+  check({ ...valid, "AGENTS.md": "# Agent Guide\nLocal rule." }, 1, /must reference the central Action Worker AGENTS\.md/));
+test("downstream AGENTS.md duplicating central rules is rejected", () =>
+  check({ ...valid, "AGENTS.md": valid["AGENTS.md"] + "\n## Collaboration Rules\n- Duplicate." }, 1, /must not duplicate central general rules/));
 test("packageManager mismatch is rejected", () =>
   check({ ...valid, "package.json": '{"packageManager":"pnpm@10.0.0"}', "package-lock.json": "{}" }, 1, /pnpm repository must not contain package-lock\.json/));
 test("SKILL.md with disable-model-invocation requires OpenAI policy", () =>
@@ -121,3 +132,6 @@ test("non-English AGENTS.md or CLAUDE.md is rejected", () => {
   check({ ...valid, "AGENTS.md": "# 智能体指南\nRust + TypeScript" }, 1, /AGENTS\.md must be English-only/);
   check({ ...valid, "CLAUDE.md": "请阅读 [AGENTS.md](AGENTS.md)" }, 1, /CLAUDE\.md must be English-only/);
 });
+test("changed non-English SKILL.md is rejected", () =>
+  check({ ...valid, "skills/demo/SKILL.md": "---\nname: demo\n---\n中文说明" }, 1,
+    /machine-read SKILL\.md must be English-only/, ["M\tskills/demo/SKILL.md"]));
