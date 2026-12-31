@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { loadRiskPolicy, validateAcceptanceUnit } from "../scripts/check-acceptance-unit.ts";
 
@@ -86,4 +89,23 @@ test("malformed evidence type, extra fields and invalid policy are rejected", ()
     validateAcceptanceUnit(valid, { ...policy, forbidden_sole_evidence: [] }).join("\n"),
     /risk policy forbidden_sole_evidence is invalid/
   );
+});
+
+// A valid plan is not evidence that its assertions ran or its artifact exists.
+test("CLI labels structural success without claiming runtime acceptance", () => {
+  const dir = mkdtempSync(join(tmpdir(), "acceptance-plan-"));
+  try {
+    const file = join(dir, "unit.json");
+    writeFileSync(file, JSON.stringify({
+      ...valid,
+      assertions: [{ name: "history", expected: "2 messages", actual: "0 messages" }],
+      evidence: [{ type: "structured_report", ref: "artifact://missing" }],
+    }));
+    const result = spawnSync(process.execPath, ["scripts/check-acceptance-unit.ts", file], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /structure checked/);
+    assert.match(result.stdout, /Runtime results were not verified/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
