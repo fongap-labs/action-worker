@@ -39,9 +39,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check repository root rules
-        run: node scripts/check-repository-root.mjs
-
       - name: Fetch trusted engine
         id: trusted_engine
         uses: ./.github/actions/fetch-engine
@@ -72,6 +69,20 @@ jobs:
         run: |
           set -Eeuo pipefail
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-ci-range "$GITHUB_WORKSPACE"
+
+      - name: Check repository root and added-file language rules
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+        run: |
+          set -Eeuo pipefail
+          if [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
+            git diff --name-status --diff-filter=A "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/added-files.txt"
+          else
+            : > "$RUNNER_TEMP/added-files.txt"
+          fi
+          node scripts/check-repository-root.mjs . --changes "$RUNNER_TEMP/added-files.txt"
 
       - name: Detect candidate engine changes
         id: engine_changes

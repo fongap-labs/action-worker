@@ -1,8 +1,16 @@
 # 智能体指南
-完整规范见 [docs/AGENT_POLICY.md](docs/AGENT_POLICY.md)，仓库专属规则见 [docs/ACTION_WORKER_AGENT_CONTEXT.md](docs/ACTION_WORKER_AGENT_CONTEXT.md)。保护分支走 PR；验证后如实报告，禁止泄露凭据。
+完整规范见 [docs/AGENT_POLICY.md](docs/AGENT_POLICY.md)。保护分支走 PR；验证后如实报告，禁止泄露凭据。
+
+## 架构与语言
+
+- 组织目标技术栈为 **Rust + TypeScript**（strict）：TypeScript / Node.js 负责 UI、业务编排、API/网关、MCP、插件、跨平台脚本与 CI 门禁；Rust 负责性能敏感路径、底层系统能力、安全核心与零运行时依赖的跨平台单文件工具。
+- 新增严控、存量渐进、零破坏、性能不降、少专用、跨平台复用；禁止无明确收益引入第三门语言或把简单胶水逻辑强行改成 Rust，公共脚本优先使用 Node 内置与 Web 标准 API，OS 专用实现收口到薄适配层。
+- Action Worker 只实现可复用工程治理能力，不承载产品专属业务；仓库发现与授权分离，未完成静态授权清单迁移前不得把自动发现当作授权或扩大清单权限。
 
 ## 协作规则
 
 - 按任务要求做到位即可，不要自行增加额外流程或检查门禁。
 - 解释“当初为什么这么设计”时，必须查 git commit / PR 历史记录；查不到就直说不知道，不要瞎猜。
 - 提交 PR 描述保持简短（不超过 40 行），只写：为什么改、改了什么、影响范围、怎么验证的；日志和长表格放链接，不要直接粘贴。
+- 按变更范围运行适用预检与回归；现有命令为 `npm run preflight -- full` 和 `npm run check`。未运行的检查如实说明。
+- 只在任务需要时读取 `skills/agent-execution/SKILL.md` 和相关的 `skills/*/SKILL.md` 详细流程。

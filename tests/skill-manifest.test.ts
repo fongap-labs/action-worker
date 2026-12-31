@@ -384,23 +384,15 @@ test("task prompt loads central common rules and only target repository context"
     await mkdir(join(tmpRoot, "docs"));
     await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
     await writeFile(join(tmpRoot, "docs", "AGENT_POLICY.md"), central);
-    await writeFile(
-      join(tmpRoot, "docs", "ACTION_WORKER_AGENT_CONTEXT.md"),
-      "# 中央专属\nControl-only context."
-    );
-    await writeFile(join(target, "AGENTS.md"), "# AGENTS\nLocal rule.");
-    await writeFile(join(target, "AGENT_CONTEXT.md"), "Product rules.");
+    await writeFile(join(target, "AGENTS.md"), "# 智能体指南\n## 仓库规则\nProduct rules.");
     const context = { root: target, repository: "fongap-labs/action-worker", policy };
     const prompt = await composeAgentPrompt(tmpRoot, [], context);
     assert.match(prompt, /Current common/);
-    assert.match(prompt, /Product rules/);
-    assert.match(prompt, /Local rule/);
     assert.equal(prompt.split("Product rules.").length, 2);
-    assert.doesNotMatch(prompt, /Obsolete common|Control only|Control-only context/);
+    assert.doesNotMatch(prompt, /Obsolete common|Control only/);
 
-    await rm(join(target, "AGENT_CONTEXT.md"));
-    await writeFile(join(target, "AGENTS.md"), "# AGENTS\nLegacy product constraints.");
-    assert.match(await composeAgentPrompt(tmpRoot, [], context), /Legacy product constraints/);
+    await writeFile(join(target, "AGENTS.md"), "# AGENTS\nUpdated product constraints.");
+    assert.match(await composeAgentPrompt(tmpRoot, [], context), /Updated product constraints/);
   } finally {
     await rm(tmpRoot, { recursive: true, force: true });
   }

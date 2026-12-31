@@ -27,9 +27,6 @@ export async function composeAgentPrompt(
   const parts: string[] = [];
   const agents = await readIfExists(join(controlRoot, "AGENTS.md"));
   const centralPolicy = await readIfExists(join(controlRoot, "docs", "AGENT_POLICY.md"));
-  const actionWorkerContext = await readIfExists(
-    join(controlRoot, "docs", "ACTION_WORKER_AGENT_CONTEXT.md")
-  );
 
   if (target) {
     if (!agents || !centralPolicy) {
@@ -84,9 +81,6 @@ export async function composeAgentPrompt(
     if (agents) parts.push("--- Governance Entry (AGENTS.md) ---", agents.trimEnd());
     if (centralPolicy) {
       parts.push("--- Central Governance Policy ---", centralAgentRules(centralPolicy));
-    }
-    if (actionWorkerContext) {
-      parts.push("--- Central Repository Context ---", actionWorkerContext.trimEnd());
     }
   }
 
