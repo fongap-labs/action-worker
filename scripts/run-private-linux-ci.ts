@@ -27,7 +27,10 @@ function sandboxPath(path: string, workspace: string): string {
   return value ? `${SANDBOX_ROOT}/${value}` : SANDBOX_ROOT;
 }
 
-export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions): string[] {
+export function privateLinuxSandboxArguments(
+  options: PrivateLinuxSandboxOptions,
+  resolverPath?: string
+): string[] {
   if (options.environment.TARGET_PRIVATE !== "true") {
     throw new CliError("Private Linux sandbox requires a verified private target.", 77);
   }
@@ -92,6 +95,11 @@ export function privateLinuxSandboxArguments(options: PrivateLinuxSandboxOptions
     "/root",
     "--tmpfs",
     "/run",
+    // Ubuntu uses a systemd-resolved symlink here. Expose only the resolver file, never /run itself.
+    ...(resolverPath === "/run/systemd/resolve/stub-resolv.conf" ||
+    resolverPath === "/run/systemd/resolve/resolv.conf"
+      ? ["--ro-bind", resolverPath, resolverPath]
+      : []),
     "--tmpfs",
     "/var/tmp",
     "--dir",
@@ -183,7 +191,11 @@ export async function runPrivateLinuxCi(options: PrivateLinuxSandboxOptions): Pr
   const sandboxWrapper = resolve(outputDirectory, "ci-wrapper.sh");
   await copyFile(wrapper, sandboxWrapper);
   await chmod(sandboxWrapper, 0o500);
-  const args = privateLinuxSandboxArguments({ ...options, workspace, runnerTemp, home, wrapper });
+  const resolverPath = await realpath("/etc/resolv.conf");
+  const args = privateLinuxSandboxArguments(
+    { ...options, workspace, runnerTemp, home, wrapper },
+    resolverPath
+  );
   const result = spawnSync("bwrap", args, {
     env: { PATH: options.environment.PATH ?? "/usr/bin:/bin" },
     stdio: "inherit",
