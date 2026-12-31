@@ -58,3 +58,30 @@ pub fn assert_english_title(title: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn validate_change_title(title: &str, allowed_types: &[String]) -> Result<(), String> {
+    let parsed = parse_title(title)?;
+    assert_english_title(title)?;
+    if !allowed_types.contains(&parsed.change_type) {
+        return Err(format!(
+            "::error::Change title type must be one of: {}.",
+            allowed_types.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+pub fn assert_chinese_body(body: &str, label: &str) -> Result<(), String> {
+    let has_han = body.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F
+        )
+    });
+    if body.trim().is_empty() || !has_han {
+        return Err(format!(
+            "::error::{label} must contain concise Chinese text."
+        ));
+    }
+    Ok(())
+}

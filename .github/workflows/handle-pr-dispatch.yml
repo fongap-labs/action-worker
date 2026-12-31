@@ -489,6 +489,16 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
 
+      - name: Validate PR and commit writing
+        if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
+        env:
+          PR_TITLE: ${{ steps.resolved.outputs.title }}
+          PR_BODY_PATH: ${{ steps.resolved.outputs.body_path }}
+          BASE_SHA: ${{ steps.resolved.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.resolved.outputs.head_sha }}
+        run: |
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-writing "$PR_TITLE" "$PR_BODY_PATH" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/policies"
+
       - name: Detect project and change
         if: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' }}
         id: context

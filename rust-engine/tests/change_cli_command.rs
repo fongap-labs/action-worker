@@ -62,6 +62,43 @@ fn change_record_command_emits_the_record_json() {
     assert!(stdout.contains("\"changelog_required\":false"), "stdout: {stdout}");
     assert!(stdout.contains("\"changelog_changed\":true"), "stdout: {stdout}");
 
+    let body_path = root.join("pr-body.md");
+    fs::write(&body_path, "新增原生运行时支持，并验证相关测试通过。").expect("PR body");
+    let writing = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
+        .args([
+            "validate-pr-writing",
+            "feat(engine): add native runtime",
+            body_path.to_str().expect("UTF-8 body path"),
+            &base,
+            &head,
+            root.to_str().expect("UTF-8 root"),
+            policies.to_str().expect("UTF-8 policies"),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("engine binary must run");
+    assert!(
+        writing.status.success(),
+        "{}",
+        String::from_utf8_lossy(&writing.stderr)
+    );
+
+    fs::write(&body_path, "Adds native runtime support.").expect("English PR body");
+    let invalid_body = Command::new(env!("CARGO_BIN_EXE_aw-engine"))
+        .args([
+            "validate-pr-writing",
+            "feat(engine): add native runtime",
+            body_path.to_str().expect("UTF-8 body path"),
+            &base,
+            &head,
+            root.to_str().expect("UTF-8 root"),
+            policies.to_str().expect("UTF-8 policies"),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("engine binary must run");
+    assert!(!invalid_body.status.success());
+
     let _ = fs::remove_dir_all(&root);
 }
 

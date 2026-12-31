@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aw_engine::{
     artifact_manifest::artifact_manifest,
     change_record_gate::{
-        change_record_json, validate_change,
+        change_record_json, validate_change, validate_pr_writing,
     },
     ci_diagnostics_gate::{
         markdown_failure_summary, summarize_failures, WorkflowJobFact,
@@ -487,6 +487,24 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
     }
     println!("{output}");
     Ok(())
+}
+
+fn pr_writing_command(args: &[String]) -> Result<(), String> {
+    if args.len() != 6 {
+        return Err(
+            "Usage: aw-engine validate-pr-writing <title> <body-file> <base> <head> <root> <policy-dir>"
+                .to_string(),
+        );
+    }
+    let body = read_to_string(&args[1]).map_err(|_| "PR body snapshot is unavailable.".to_string())?;
+    validate_pr_writing(
+        &args[0],
+        &body,
+        &args[2],
+        &args[3],
+        std::path::Path::new(&args[4]),
+        std::path::Path::new(&args[5]),
+    )
 }
 
 fn github_json(path: &str) -> Result<Value, String> {
@@ -5016,6 +5034,15 @@ fn run() -> ExitCode {
         }
         [command, rest @ ..] if command == "validate-change-record" => {
             match change_record_command(rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        [command, rest @ ..] if command == "validate-pr-writing" => {
+            match pr_writing_command(rest) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");
