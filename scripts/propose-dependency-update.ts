@@ -18,7 +18,6 @@ import {
   evaluateDeclaration,
   parseDependencyPolicy,
 } from "./dependency-version-policy.ts";
-import { renderAgentGuide, repositoryAgentRules } from "./generate-agent-guide.ts";
 import {
   decodeGithubContent,
   GithubHttpError,
@@ -171,10 +170,8 @@ export function buildNodeProposal(
 }
 
 export function buildAgentGuideProposal(
-  centralGuide: string,
-  repository: string,
-  files: Files,
   centralAgents: string,
+  files: Files,
   canonicalClaude: string
 ): Change[] | undefined {
   const current = files.get("AGENTS.md");
@@ -185,26 +182,12 @@ export function buildAgentGuideProposal(
     return undefined;
   }
   if (claude !== undefined && claude.trim() !== canonicalClaude.trim()) return undefined;
-
-  const collaboration = centralAgents.split("## Collaboration Rules\n")[1]?.trim();
-  if (!collaboration || !canonicalClaude.trim()) {
-    throw new CliError("Canonical agent collaboration rules or Claude redirect are missing.", 65);
-  }
-  const parsedRules = repositoryAgentRules(current);
-  const alreadyRendered = current.includes("Central rules: https://github.com/fongap-labs/action-worker/blob/");
-  let guide = alreadyRendered
-    ? current
-    : renderAgentGuide(centralGuide, repository, parsedRules ?? current);
-  const missing = collaboration.split("\n").filter((line) => line.trim() && !guide.includes(line));
-  if (missing.length) {
-    const heading = "## Collaboration Rules\n";
-    guide = guide.includes(heading)
-      ? guide.replace(heading, heading + "\n" + missing.join("\n") + "\n")
-      : guide.trimEnd() + "\n\n" + heading + "\n" + missing.join("\n") + "\n";
+  if (!/Rust\s*\+\s*TypeScript/i.test(centralAgents) || !canonicalClaude.trim()) {
+    throw new CliError("Canonical agent guide or Claude redirect is missing.", 65);
   }
   const changes: Change[] = [];
-  if (guide !== current) {
-    changes.push({ path: "AGENTS.md", mode: "100644", type: "blob", content: guide });
+  if (current.replace(/\r\n/g, "\n").trim() !== centralAgents.replace(/\r\n/g, "\n").trim()) {
+    changes.push({ path: "AGENTS.md", mode: "100644", type: "blob", content: centralAgents });
   }
   if (claude !== canonicalClaude) {
     changes.push({ path: "CLAUDE.md", mode: "100644", type: "blob", content: canonicalClaude });
@@ -931,7 +914,7 @@ async function main(): Promise<void> {
           scope.isPrivate,
           guideReadFileNames
         );
-        const changes = buildAgentGuideProposal(centralAgents, scope.repository, snapshot.files, centralAgents, canonicalClaude);
+        const changes = buildAgentGuideProposal(centralAgents, snapshot.files, canonicalClaude);
         if (changes === undefined) {
           counts.manualReview++;
           continue;

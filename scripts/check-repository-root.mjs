@@ -9,6 +9,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const skipDirs = new Set([
   ".git",
@@ -25,9 +26,11 @@ const typedExtensions = new Set([".ts", ".mts", ".cts", ".rs"]);
 
 let root = process.cwd();
 let changesFile;
+let centralAgentsFile = join(dirname(dirname(fileURLToPath(import.meta.url))), "AGENTS.md");
 for (let index = 2; index < process.argv.length; index += 1) {
   const arg = process.argv[index];
   if (arg === "--changes") changesFile = process.argv[++index];
+  else if (arg === "--central-agents") centralAgentsFile = process.argv[++index];
   else if (!arg.startsWith("--")) root = arg;
 }
 root = resolve(root);
@@ -74,32 +77,23 @@ for (const name of ["AGENTS.md", "CLAUDE.md"]) {
   if (!entries.get(name)?.isFile()) errors.push(`Missing regular root file: ${name}.`);
 }
 
-const centralHeadings = [
-  "## General Rules",
-  "## Branch Rules",
-  "## Document Language",
-  "## Architecture and Languages",
-  "## Security and Compatibility",
-  "## Collaboration Rules",
-  "## Controlled Learning Loop",
-];
 const isCentral = entries.get("policies")?.isDirectory() && existsSync(join(root, "policies", "gate-contract.json"));
 const agentsPath = safeFile("AGENTS.md");
 if (agentsPath) {
-  const agents = readText(agentsPath);
+  const agents = readText(agentsPath).replace(/\r\n/g, "\n").trim();
   if (/[^\x00-\x7F]/.test(agents)) errors.push("AGENTS.md must be English-only.");
+  let centralAgents;
+  try {
+    centralAgents = readFileSync(centralAgentsFile, "utf8").replace(/\r\n/g, "\n").trim();
+  } catch (error) {
+    errors.push(`GATE_CENTRAL_AGENTS_READ_ERROR: ${error.code ?? "UNKNOWN"}`);
+  }
   if (isCentral) {
     if (!/Rust\s*\+\s*TypeScript/i.test(agents)) {
       errors.push("Central AGENTS.md must declare the Rust + TypeScript architecture boundary.");
     }
-  } else {
-    if (!/github\.com\/fongap-labs\/action-worker\/blob\/[A-Za-z0-9_.-]+\/AGENTS\.md/.test(agents)) {
-      errors.push("AGENTS.md must reference the central Action Worker AGENTS.md.");
-    }
-    const duplicated = centralHeadings.filter((heading) => agents.includes(heading));
-    if (duplicated.length) {
-      errors.push(`AGENTS.md must not duplicate central general rules: ${duplicated.join(", ")}.`);
-    }
+  } else if (centralAgents !== undefined && agents !== centralAgents) {
+    errors.push("AGENTS.md must match central Action Worker AGENTS.md exactly.");
   }
 }
 
