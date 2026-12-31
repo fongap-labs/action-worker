@@ -109,6 +109,17 @@ if (claudePath) {
   }
 }
 
+const projectPolicyPath = safeFile("docs/PROJECT_POLICY.md");
+if (!projectPolicyPath) {
+  errors.push("Missing regular file: docs/PROJECT_POLICY.md.");
+} else {
+  const policy = readText(projectPolicyPath);
+  if (/[^\x00-\x7F]/.test(policy)) errors.push("docs/PROJECT_POLICY.md must be English-only.");
+  if (!/\*\*<span style="color:red">[\s\S]*?CONFLICT[\s\S]*?<\/span>\*\*/.test(policy)) {
+    errors.push("docs/PROJECT_POLICY.md must include the bold red conflict/manual-confirmation notice.");
+  }
+}
+
 const hasNpmLock = entries.has("package-lock.json");
 const hasPnpmLock = entries.has("pnpm-lock.yaml");
 if (hasNpmLock && hasPnpmLock) {
