@@ -240,6 +240,7 @@ function publish(repo: string, branch: Branch, plan: Plan) {
     repo === "fongap-labs/delta" && branch.name === "main" && Boolean(plan[engineAsset] || plan["README.md"]?.includes(engineStart)),
     JSON.parse(readFileSync(new URL("../../policies/release.json", import.meta.url), "utf8")),
   );
+  const body = `根据已核对的分支提交更新 README 自动生成内容，仅修改生成区域及对应图表。按现有中央流程验收。\n来源：${branch.sha}；生成器：Action Worker ${rulesVersion} / ${version}。`;
   const head = prefix + hash([branch.sha, plan]).slice(0, 16);
   const base_tree = api(`${root}/git/commits/${branch.sha}`).tree.sha;
   const tree = Object.entries(plan).map(([path, content]) => ({
@@ -255,7 +256,7 @@ function publish(repo: string, branch: Branch, plan: Plan) {
     (item: { ref: string; object: { sha: string } }) => item.ref === ref,
   );
   const commit = api(`${root}/git/commits`, {
-    message,
+    message: `${message}\n\n${body}`,
     tree: next.sha,
     parents: [existing?.object.sha ?? branch.sha],
   });
@@ -271,7 +272,7 @@ function publish(repo: string, branch: Branch, plan: Plan) {
     head,
     base: branch.name,
     title: message,
-    body: `Action Worker ${rulesVersion} / ${version} · ${branch.sha}`,
+    body,
   }).html_url;
 }
 export function targetRepositoryPolicyError(
