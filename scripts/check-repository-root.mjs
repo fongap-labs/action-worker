@@ -37,7 +37,7 @@ const errors = [];
 const warnings = [];
 const entries = new Map(readdirSync(root, { withFileTypes: true }).map((entry) => [entry.name, entry]));
 const claudeRedirect =
-  "本仓库所有开发与协作规则统一以 AGENTS.md 为准，修改任何代码或文档前请先完整阅读 AGENTS.md。";
+  "Read and follow [AGENTS.md](AGENTS.md) as the single source of agent rules; read it in full before modifying any code or document.";
 
 function safeFile(rel) {
   if (isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return undefined;
@@ -72,18 +72,23 @@ for (const name of ["AGENTS.md", "CLAUDE.md"]) {
 }
 
 const agentsPath = safeFile("AGENTS.md");
-if (agentsPath && !/Rust\s*\+\s*TypeScript/i.test(readText(agentsPath))) {
-  errors.push("AGENTS.md must declare the Rust + TypeScript architecture boundary.");
+if (agentsPath) {
+  const agents = readText(agentsPath);
+  if (/[^\x00-\x7F]/.test(agents)) errors.push("AGENTS.md must be English-only.");
+  if (!/Rust\s*\+\s*TypeScript/i.test(agents)) {
+    errors.push("AGENTS.md must declare the Rust + TypeScript architecture boundary.");
+  }
 }
 
 const claudePath = safeFile("CLAUDE.md");
 if (claudePath) {
   const claude = readText(claudePath);
+  if (/[^\x00-\x7F]/.test(claude)) errors.push("CLAUDE.md must be English-only.");
   if (
     claude.trim() !== claudeRedirect &&
     !/\]\((?:\.\/)?AGENTS\.md\)|^\s*@(?:\.\/)?AGENTS\.md\s*$/m.test(claude)
   ) {
-    errors.push("CLAUDE.md must point to root AGENTS.md using the approved plain-text redirect, a local Markdown link, or @AGENTS.md.");
+    errors.push("CLAUDE.md must point to root AGENTS.md using the approved English redirect, a local Markdown link, or @AGENTS.md.");
   }
 }
 

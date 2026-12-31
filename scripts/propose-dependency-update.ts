@@ -186,17 +186,18 @@ export function buildAgentGuideProposal(
   }
   if (claude !== undefined && claude.trim() !== canonicalClaude.trim()) return undefined;
 
-  const collaboration = centralAgents.split("## 协作规则\n")[1]?.trim();
+  const collaboration = centralAgents.split("## Collaboration Rules\n")[1]?.trim();
   if (!collaboration || !canonicalClaude.trim()) {
     throw new CliError("Canonical agent collaboration rules or Claude redirect are missing.", 65);
   }
   const parsedRules = repositoryAgentRules(current);
-  let guide = parsedRules || !current.includes("/docs/AGENT_POLICY.md")
-    ? renderAgentGuide(centralGuide, repository, parsedRules ?? current)
-    : current;
+  const alreadyRendered = current.includes("Central rules: https://github.com/fongap-labs/action-worker/blob/");
+  let guide = alreadyRendered
+    ? current
+    : renderAgentGuide(centralGuide, repository, parsedRules ?? current);
   const missing = collaboration.split("\n").filter((line) => line.trim() && !guide.includes(line));
   if (missing.length) {
-    const heading = "## 协作规则\n";
+    const heading = "## Collaboration Rules\n";
     guide = guide.includes(heading)
       ? guide.replace(heading, heading + "\n" + missing.join("\n") + "\n")
       : guide.trimEnd() + "\n\n" + heading + "\n" + missing.join("\n") + "\n";
@@ -911,7 +912,6 @@ async function main(): Promise<void> {
       ...(await getScopes(reader, inventory, grants, exclusions, true)),
     ];
     if (scopes.length > 128) throw new CliError("Agent guide batch exceeds scope limit.", 65);
-    const guide = await readFile("docs/AGENT_POLICY.md", "utf8");
     const centralAgents = await readFile("AGENTS.md", "utf8");
     const canonicalClaude = await readFile("CLAUDE.md", "utf8");
     const counts = {
@@ -931,7 +931,7 @@ async function main(): Promise<void> {
           scope.isPrivate,
           guideReadFileNames
         );
-        const changes = buildAgentGuideProposal(guide, scope.repository, snapshot.files, centralAgents, canonicalClaude);
+        const changes = buildAgentGuideProposal(centralAgents, scope.repository, snapshot.files, centralAgents, canonicalClaude);
         if (changes === undefined) {
           counts.manualReview++;
           continue;

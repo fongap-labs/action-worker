@@ -26,11 +26,10 @@ export async function composeAgentPrompt(
 ): Promise<string> {
   const parts: string[] = [];
   const agents = await readIfExists(join(controlRoot, "AGENTS.md"));
-  const centralPolicy = await readIfExists(join(controlRoot, "docs", "AGENT_POLICY.md"));
 
   if (target) {
-    if (!agents || !centralPolicy) {
-      throw new CliError("Trusted central AGENTS.md and policy are required.", 65);
+    if (!agents) {
+      throw new CliError("Trusted central AGENTS.md is required.", 65);
     }
     let projectRules: string | undefined;
     const contextPath = join(target.root, "AGENT_CONTEXT.md");
@@ -50,7 +49,7 @@ export async function composeAgentPrompt(
           throw new CliError("Target AGENTS.md must be a regular file.", 65);
         }
         const local = await readFile(legacyPath, "utf8");
-        const compact = local.startsWith("# 智能体指南\n") && local.includes("AGENT_CONTEXT.md");
+        const compact = local.startsWith("# Agent Guide\n") && local.includes("AGENT_CONTEXT.md");
         const localRules = repositoryAgentRules(local) ?? local.trim();
         if (projectRules) {
           projectRules = localRules + "\n\n" + projectRules;
@@ -67,21 +66,15 @@ export async function composeAgentPrompt(
       "No target AGENT_CONTEXT.md or legacy AGENTS.md found. Inspect local product contracts without assuming exceptions.";
     parts.push(
       "--- Governance Entry (AGENTS.md) ---",
-      renderAgentGuide(centralPolicy, target.repository, projectRules).trimEnd(),
+      renderAgentGuide(agents, target.repository, projectRules).trimEnd(),
       "",
       "--- Central Governance Policy ---",
-      centralAgentRules(centralPolicy),
+      centralAgentRules(agents),
       "",
       "Repository rules may tighten common rules but never override central contracts or gates."
     );
-  } else {
-    if (agents && !centralPolicy) {
-      throw new CliError("Trusted central policy is required when AGENTS.md is present.", 65);
-    }
-    if (agents) parts.push("--- Governance Entry (AGENTS.md) ---", agents.trimEnd());
-    if (centralPolicy) {
-      parts.push("--- Central Governance Policy ---", centralAgentRules(centralPolicy));
-    }
+  } else if (agents) {
+    parts.push("--- Governance Entry (AGENTS.md) ---", agents.trimEnd());
   }
 
   for (const skillPath of skillPaths) {

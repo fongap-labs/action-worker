@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import { defaultBranch } from "./branch-publication-policy.ts";
 import { CliError, handleError, isMain } from "./runtime-command.ts";
 
-const commonHeading = "## 通用规则\n";
-const branchHeading = "## 分支规则\n";
-const repositoryHeading = "## 仓库规则\n";
+const commonHeading = "## General Rules\n";
+const branchHeading = "## Branch Rules\n";
+const repositoryHeading = "## Repository Rules\n";
 const repositoryPattern = /^fongap-labs\/[A-Za-z0-9_.-]+$/;
 
 export function commonAgentRules(guide: string): string {
@@ -29,7 +29,7 @@ export function centralAgentRules(guide: string): string {
   }
   const rules = normalized.slice(branch + branchHeading.length, repository).trim();
   if (!rules) throw new CliError("Central branch rules are empty.", 65);
-  return ["# 中央智能体规范", "## 通用规则", commonAgentRules(guide), "## 分支规则", rules, ""].join(
+  return ["# Central Agent Rules", "## General Rules", commonAgentRules(guide), "## Branch Rules", rules, ""].join(
     "\n\n"
   );
 }
@@ -38,7 +38,7 @@ export function repositoryAgentRules(guide: string): string | undefined {
   const normalized = guide.replace(/\r\n/g, "\n");
   const branch = normalized.indexOf(branchHeading);
   const repository = normalized.indexOf(repositoryHeading);
-  if (!normalized.startsWith("# 智能体指南\n") || branch < 0 || repository <= branch) {
+  if (!normalized.startsWith("# Agent Guide\n") || branch < 0 || repository <= branch) {
     return undefined;
   }
   return normalized.slice(repository + repositoryHeading.length).trim() || undefined;
@@ -54,7 +54,7 @@ export function renderAgentGuide(
   }
   commonAgentRules(centralGuide);
   const stable = defaultBranch("fongap-labs/action-worker");
-  return `# 智能体指南\n请先阅读中央规范：https://github.com/fongap-labs/action-worker/blob/${stable}/docs/AGENT_POLICY.md\n冲突以中央规范为准。保护分支走 PR；验证后如实报告，禁止泄露凭据。\n\n${projectRules.trim()}\n`;
+  return `# Agent Guide\nCentral rules: https://github.com/fongap-labs/action-worker/blob/${stable}/AGENTS.md\nCentral rules win on conflict. Protected branches require PRs; report verification honestly and never leak credentials.\n\n${projectRules.trim()}\n`;
 }
 
 async function main(): Promise<void> {
@@ -62,7 +62,7 @@ async function main(): Promise<void> {
   if (mode !== "render" || !repository || !file) {
     throw new CliError("Usage: generate-agent-guide.ts render OWNER/REPO PROJECT_RULES_FILE", 64);
   }
-  const guide = await readFile(new URL("../docs/AGENT_POLICY.md", import.meta.url), "utf8");
+  const guide = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");
   const source = await readFile(file, "utf8");
   const rules = repositoryAgentRules(source) ?? source;
   process.stdout.write(renderAgentGuide(guide, repository, rules));
