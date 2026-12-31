@@ -33,8 +33,6 @@ import {
 import { sha256File } from "./lib/stream-file-hash.ts";
 import { assertTrustedMainWrite } from "./main-write-guard.ts";
 import { takeProtectionReadToken, withProtectionReads } from "./protection-read-scope.ts";
-import { dispatchAndWaitForNpm } from "./release-npm-dispatch.ts";
-import { selectPreTagNpmAsset, verifyPublishedNpmBeforeTag } from "./release-npm-gate.ts";
 import { assertMatchingPublishedRelease } from "./release-published-replay.ts";
 import { readRepositoryPolicyText } from "./repository-policy.ts";
 import {
@@ -451,9 +449,6 @@ async function main(): Promise<void> {
   const releaseWriteToken = process.env.AW_RELEASE_WRITE_API_TOKEN ?? "";
   if (!releaseWriteToken)
     throw new CliError("Scoped release writer is required; no PAT fallback.", 77);
-  if (isBeta && process.env.AW_NPM_DISPATCH_TOKEN) {
-    throw new CliError("Beta release cannot receive formal-only publication capabilities.", 77);
-  }
   const sourceSha = request.source_sha;
   const artifactRepository = request.artifact_repository;
   const artifactRunId = request.artifact_run_id;
@@ -707,14 +702,6 @@ async function main(): Promise<void> {
       controlToken
     );
     const targetSha = getJsonString(targetCommit, "sha");
-    const preTagNpmAsset = selectPreTagNpmAsset(
-      sourceRepository,
-      targetRepository,
-      manifest.release_key,
-      manifest.version,
-      isPrerelease,
-      manifest.assets
-    );
     const existingTag = await getGithubJsonIfExists(
       `repos/${targetRepository}/git/ref/tags/${tag}`,
       (path) => getGithubJson(path, controlToken)
@@ -737,14 +724,6 @@ async function main(): Promise<void> {
         sourceBranch,
         assets: manifest.assets,
       });
-      if (preTagNpmAsset) {
-        await verifyPublishedNpmBeforeTag({
-          tarballPath: join(artifactDir, preTagNpmAsset.name),
-          workDir,
-          releaseKey: manifest.release_key,
-          version: manifest.version,
-        });
-      }
       const releaseUrl = getJsonString(existingRelease, "html_url");
       await appendLines(process.env.GITHUB_OUTPUT, [
         `tag=${tag}`,
@@ -753,7 +732,6 @@ async function main(): Promise<void> {
         `release_key=${manifest.release_key}`,
         `version=${manifest.version}`,
         `is_prerelease=${isPrerelease ? "true" : "false"}`,
-        `npm_asset=${manifest.assets.some((asset) => asset.name.endsWith(".tgz")) ? "true" : "false"}`,
       ]);
       await appendLines(process.env.GITHUB_STEP_SUMMARY, [
         "## Release Governance",
@@ -767,13 +745,6 @@ async function main(): Promise<void> {
       return;
     }
     await assertPublishedVersionOrder(targetRepository, sourceBranch, manifest.version, controlToken);
-    if (preTagNpmAsset && !process.env.AW_NPM_DISPATCH_TOKEN?.trim()) {
-      throw new CliError(
-        "::error::Scoped automatic npm workflow dispatch token is required before the Release tag.",
-        77
-      );
-    }
-
     if (isBeta && targetRepository === sourceRepository && targetSha !== sourceSha) {
       throw new CliError(
         "Beta publication must preserve its exact source revision.",
@@ -908,29 +879,6 @@ async function main(): Promise<void> {
           66
         );
       }
-    }
-
-    // A separate, visible npm workflow must publish and registry-verify the stable
-    // plugins package before the Draft Release can become a formal tag.
-    // If it fails or times out, the Draft is rolled back and no Tag is created.
-    if (preTagNpmAsset) {
-      await dispatchAndWaitForNpm({
-        releaseId,
-        releaseKey: manifest.release_key,
-        version: manifest.version,
-        tag,
-        assetName: preTagNpmAsset.name,
-        sha256: preTagNpmAsset.sha256,
-        token: process.env.AW_NPM_DISPATCH_TOKEN ?? "",
-        runId: process.env.GITHUB_RUN_ID ?? "",
-        attempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
-      });
-      await verifyPublishedNpmBeforeTag({
-        tarballPath: join(verifyDir, preTagNpmAsset.name),
-        workDir,
-        releaseKey: manifest.release_key,
-        version: manifest.version,
-      });
     }
 
     // From here on, an absent HTTP response cannot prove the publish failed.

@@ -959,7 +959,6 @@ test("T16 other central events and governance jobs keep working after the trigge
     "task-sources",
     "task-schedules",
     "deploy-schedules",
-    "skill-admissions",
     "security-scans",
     "state-recovery",
     "readme-badges",

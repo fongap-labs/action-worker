@@ -27,17 +27,17 @@ const sha = "0123456789abcdef0123456789abcdef01234567";
 
 test("PR task and repository policy remain fail closed", () => {
   const policy = {
-    "fongap-labs/plugins": ["pr", "task"],
+    "fongap-labs/mcp-hub": ["pr", "task"],
     "other/repository": ["pr"],
   };
-  validateRepositoryCapability("fongap-labs/plugins", policy, "pr");
-  validateRepositoryCapability("fongap-labs/plugins", policy, "task");
+  validateRepositoryCapability("fongap-labs/mcp-hub", policy, "pr");
+  validateRepositoryCapability("fongap-labs/mcp-hub", policy, "task");
   assert.throws(() => validateRepositoryCapability("fongap/blocked", policy, "pr"));
   assert.throws(() => validateRepositoryCapability("other/repository", policy, "task"));
   assert.throws(() =>
-    validateRepositoryCapability("fongap-labs/plugins", { "fongap-labs/plugins": ["pr", "pr"] }, "pr")
+    validateRepositoryCapability("fongap-labs/mcp-hub", { "fongap-labs/mcp-hub": ["pr", "pr"] }, "pr")
   );
-  assert.deepEqual(repositoriesForCapability(policy, "task"), ["fongap-labs/plugins"]);
+  assert.deepEqual(repositoriesForCapability(policy, "task"), ["fongap-labs/mcp-hub"]);
   // Invalid input and denied capabilities never list managed repository names.
   assert.throws(
     () => validateRepositoryCapability("example", policy, "task"),
@@ -51,8 +51,8 @@ test("PR task and repository policy remain fail closed", () => {
     () => validateRepositoryCapability("other/repository", policy, "task"),
     /Repository is not allowed for task\./
   );
-  assert.equal(hasRepositoryCapability("fongap-labs/plugins", policy, "task"), true);
-  assert.equal(hasRepositoryCapability("fongap-labs/plugins", policy, "deploy"), false);
+  assert.equal(hasRepositoryCapability("fongap-labs/mcp-hub", policy, "task"), true);
+  assert.equal(hasRepositoryCapability("fongap-labs/mcp-hub", policy, "deploy"), false);
   assert.equal(hasRepositoryCapability("fongap/unknown", policy, "pr"), false);
 });
 

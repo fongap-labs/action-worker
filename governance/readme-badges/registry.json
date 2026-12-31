@@ -48,19 +48,6 @@
       ]
     },
     {
-      "repo": "plugins",
-      "visibility": "public",
-      "targets": [
-        {
-          "ref": "main",
-          "badges": [
-            { "type": "ci", "workflow": "ci.yml" },
-            { "type": "license", "value": "MIT", "link": "LICENSE" }
-          ]
-        }
-      ]
-    },
-    {
       "repo": "mcp-hub",
       "visibility": "public",
       "targets": [

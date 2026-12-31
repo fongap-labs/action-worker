@@ -144,7 +144,6 @@ test("all intake scan and preflight steps publish opt-in per-process GitHub API 
     "pull-requests": "intake-open-prs.ts",
     "main-ci": "intake-main-ci.ts",
     "main-writes": "audit-main-writes.ts",
-    "skill-admissions": "skill-proposal-reconcile.ts",
     "task-sources": "intake-task-sources.ts",
     "task-schedules": "dispatch-scheduled-tasks.ts",
     "deploy-schedules": "dispatch-scheduled-deploys.ts",
@@ -158,12 +157,6 @@ test("all intake scan and preflight steps publish opt-in per-process GitHub API 
     const step = workflow.jobs[job]?.steps.find(
       (item) => item.run === "node scripts/check-github-api-budget.ts"
     );
-    assert.equal(step?.env?.AW_GITHUB_API_METRICS, "1", job);
-  }
-  for (const [job, script] of [
-    ["skill-admissions", "skill-proposal-advance.ts"],
-  ] as const) {
-    const step = workflow.jobs[job]?.steps.find((item) => item.run === `node scripts/${script}`);
     assert.equal(step?.env?.AW_GITHUB_API_METRICS, "1", job);
   }
   const raw = await readFile(".github/workflows/intake.yml", "utf8");

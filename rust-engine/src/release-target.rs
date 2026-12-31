@@ -176,17 +176,6 @@ pub fn assert_stable_publication(
     assert_default_publication_branch(branch_policy, repository, default_branch)
 }
 
-pub fn npm_required(
-    source_repository: &str,
-    target_repository: &str,
-    version: &str,
-    is_prerelease: bool,
-) -> bool {
-    source_repository == crate::release::NPM_RELEASE_REPOSITORY
-        && target_repository == crate::release::NPM_RELEASE_REPOSITORY
-        && crate::release::is_stable_npm_release(version, is_prerelease)
-}
-
 #[allow(dead_code)]
 fn _capability(policy: &Value, repository: &str) -> PolicyResult<()> {
     validate_repository_capability(repository, policy, "release-target")
@@ -369,12 +358,9 @@ mod tests {
     }
 
     #[test]
-    fn artifact_identity_and_npm_scope_are_checked() {
+    fn artifact_identity_is_checked() {
         assert!(assert_artifact_repository("fongap-labs/action-worker", "fongap-labs/action-worker").is_ok());
         assert!(assert_artifact_repository("fongap-labs/source", "fongap-labs/action-worker").is_err());
-        assert!(npm_required("fongap-labs/plugins", "fongap-labs/plugins", "1.2.3", false));
-        assert!(!npm_required("fongap-labs/plugins", "fongap-labs/plugins", "1.2.3-beta.1", true));
-        assert!(!npm_required("fongap-labs/other", "fongap-labs/plugins", "1.2.3", false));
     }
 
     #[test]

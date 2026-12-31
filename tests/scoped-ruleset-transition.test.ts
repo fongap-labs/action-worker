@@ -155,7 +155,7 @@ test("scoped policy push suppresses only broad intake, preserving every routine 
   assert.equal(workflow.jobs["scope-intake"].if, "github.event_name == 'push' && github.ref_name == github.event.repository.default_branch");
   assert.equal(workflow.jobs["scope-intake"].environment, undefined);
   assert.match(JSON.stringify(workflow.jobs["scope-intake"]), /apply-repository-settings.ts --scope/);
-  for (const name of ["pull-requests", "main-ci", "main-writes", "skill-admissions", "readme-badges", "state-recovery"]) {
+  for (const name of ["pull-requests", "main-ci", "main-writes", "readme-badges", "state-recovery"]) {
     const job = workflow.jobs[name];
     assert.equal(job.needs, "scope-intake", name);
     assert.match(job.if, /!cancelled\(\)/, name);
