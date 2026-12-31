@@ -7,14 +7,18 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../scripts/check-repository-root.mjs", import.meta.url));
-const valid = { "AGENTS.md": "# Rules", "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md)." };
+const valid = {
+  "AGENTS.md": "# Rules\n目标双栈为 Rust + TypeScript。",
+  "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md).",
+};
 
 /**
  * @param {Record<string, string>} files
  * @param {number} expected
  * @param {RegExp} [message]
+ * @param {string[]} [changedLines]
  */
-function check(files, expected, message) {
+function check(files, expected, message, changedLines) {
   const root = mkdtempSync(join(tmpdir(), "root-rules-"));
   try {
     for (const [name, content] of Object.entries(files)) {
@@ -23,7 +27,13 @@ function check(files, expected, message) {
       }
       writeFileSync(join(root, name), content);
     }
-    const result = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
+    const args = [script];
+    if (changedLines) {
+      const changesFile = join(root, ".changed-files");
+      writeFileSync(changesFile, changedLines.join("\n") + "\n");
+      args.push("--changes", changesFile);
+    }
+    const result = spawnSync(process.execPath, args, { cwd: root, encoding: "utf8" });
     assert.equal(result.status, expected, result.stderr);
     if (message) assert.match(result.stderr, message);
     else assert.match(result.stdout, /Repository root rules passed/);
@@ -51,3 +61,23 @@ test("mixed root lockfiles are rejected", () =>
   check({ ...valid, "pnpm-lock.yaml": "", "package-lock.json": "{}" }, 1, /Mixed npm and pnpm lockfiles/));
 test("nested files do not trigger root rules", () =>
   check({ ...valid, "pnpm-lock.yaml": "", "tools/package-lock.json": "{}", "docs/AGENT_CONTEXT.md": "Local" }, 0));
+test("AGENTS.md without the Rust + TypeScript boundary is rejected", () =>
+  check({ ...valid, "AGENTS.md": "# Rules" }, 1, /Rust \+ TypeScript architecture boundary/));
+test("packageManager mismatch is rejected", () =>
+  check({ ...valid, "package.json": '{"packageManager":"pnpm@10.0.0"}', "package-lock.json": "{}" }, 1, /pnpm repository must not contain package-lock\.json/));
+test("SKILL.md with disable-model-invocation requires OpenAI policy", () =>
+  check({ ...valid, "skills/demo/SKILL.md": "---\nname: demo\ndisable-model-invocation: true\n---\n" }, 1, /policy\.allow_implicit_invocation: false/));
+test("SKILL.md with matching OpenAI policy passes", () =>
+  check({
+    ...valid,
+    "skills/demo/SKILL.md": "---\nname: demo\ndisable-model-invocation: true\n---\n",
+    "skills/demo/agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n",
+  }, 0));
+test("new untyped JS in core source is rejected", () =>
+  check(valid, 1, /new untyped JS business file/, ["A\tscripts/new-tool.mjs"]));
+test("new third-language script without a declared reason is rejected", () =>
+  check(valid, 1, /declared reason header/, ["A\tscripts/new-tool.sh"]));
+test("new third-language script with a declared reason passes", () =>
+  check({ ...valid, "scripts/adapter.sh": "# reason: Windows native signing adapter\n" }, 0, undefined, ["A\tscripts/adapter.sh"]));
+test("whitelisted config and mirror changes are not rejected", () =>
+  check(valid, 0, undefined, ["A\tscripts/eslint.config.mjs", "A\tengine/dsh/tool.mjs"]));
