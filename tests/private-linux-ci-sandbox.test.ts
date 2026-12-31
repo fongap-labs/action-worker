@@ -14,7 +14,7 @@ test("private Linux CI gets isolated process namespaces and only scoped mounts",
   const runnerTemp = join(tmpdir(), "aw-private-ci-runner-temp");
   const home = join(tmpdir(), "aw-private-ci-home");
   const wrapper = join(runnerTemp, "central-ci-wrapper.sh");
-  const args = privateLinuxSandboxArguments({
+  const options = {
     workspace,
     runnerTemp,
     home,
@@ -29,7 +29,9 @@ test("private Linux CI gets isolated process namespaces and only scoped mounts",
       TARGET_PRIVATE: "true",
       AW_PRIVATE_CI_READ_TOKEN: `ghs_${"c".repeat(32)}`,
     },
-  });
+  };
+  const resolver = "/run/systemd/resolve/stub-resolv.conf";
+  const args = privateLinuxSandboxArguments(options, resolver);
   assert.ok(args.includes("--unshare-user"));
   assert.ok(args.includes("--unshare-pid"));
   assert.ok(args.includes("--unshare-ipc"));
@@ -50,6 +52,16 @@ test("private Linux CI gets isolated process namespaces and only scoped mounts",
   assert.ok(args.includes("/tmp/aw-private-ci/target"));
   assert.ok(!args.join(" ").includes(`ghs_${"c".repeat(32)}`));
   assert.ok(!args.includes("--unshare-net"), "CI dependencies still require outbound network access");
+  const mask = args.indexOf("/run");
+  assert.deepEqual(args.slice(mask - 1, mask + 4), [
+    "--tmpfs", "/run", "--ro-bind", resolver, resolver,
+  ]);
+  const alternate = "/run/systemd/resolve/resolv.conf";
+  const alternateArgs = privateLinuxSandboxArguments(options, alternate);
+  assert.deepEqual(alternateArgs.slice(mask + 1, mask + 4), ["--ro-bind", alternate, alternate]);
+  for (const unexpected of ["/etc/resolv.conf", "/run/secrets/token", "/run/systemd/private"]) {
+    assert.ok(!privateLinuxSandboxArguments(options, unexpected).includes(unexpected));
+  }
 });
 
 test("private Linux sandbox rejects a non-private target and a wrapper inside the source mount", () => {
@@ -130,9 +142,12 @@ test(
           'if [[ -n "${AW_PRIVATE_CI_READ_TOKEN:-}" ]]; then printf \'runner-token-visible\\n\' >> "$trace"; exit 92; fi',
           "if touch /tmp/aw-private-ci/ci-control/should-not-write 2>/dev/null; then printf 'control-mount-writable\\n' >> \"$trace\"; exit 93; fi",
           "printf 'runner-files-hidden-and-control-read-only\\n' >> \"$trace\"",
-          "if [[ ! -r /etc/resolv.conf ]]; then printf 'resolver-unreadable\\n' >> \"$trace\"; fi",
+          "if [[ ! -r /etc/resolv.conf ]]; then printf 'resolver-unreadable\\n' >> \"$trace\"; exit 94; fi",
+          "if [[ -e /run/systemd/private || -e /run/dbus/system_bus_socket ]]; then printf 'runner-socket-visible\\n' >> \"$trace\"; exit 95; fi",
+          "if [[ -w /etc/resolv.conf ]]; then printf 'resolver-writable\\n' >> \"$trace\"; exit 96; fi",
           "if ! timeout 10 getent ahosts github.com >/dev/null; then printf 'sandbox-dns-failed\\n' >> \"$trace\"; exit 94; fi",
           "printf 'sandbox-dns-passed\\n' >> \"$trace\"",
+          "curl --fail --silent --show-error --head --max-time 20 https://github.com/ >/dev/null",
           "printf 'bubblewrap-integration-passed' > /tmp/aw-private-ci/target/result.txt",
         ].join("\n"),
         { mode: 0o500 }
