@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -111,6 +112,13 @@ test(
         "#!/usr/bin/env bash\nset -Eeuo pipefail\nscript=\"$1\"\nshift\nsource \"$script\" \"$@\"\n",
         { mode: 0o700 }
       );
+      const hostResolver = await realpath("/etc/resolv.conf");
+      const hostLookup = spawnSync("getent", ["ahosts", "github.com"], {
+        timeout: 10_000,
+        stdio: "ignore",
+      });
+      assert.equal(hostLookup.status, 0, "Host DNS lookup must work before testing the sandbox");
+      console.log(`Host resolver path: ${hostResolver}`);
       await writeFile(
         command,
         [
@@ -122,6 +130,9 @@ test(
           'if [[ -n "${AW_PRIVATE_CI_READ_TOKEN:-}" ]]; then printf \'runner-token-visible\\n\' >> "$trace"; exit 92; fi',
           "if touch /tmp/aw-private-ci/ci-control/should-not-write 2>/dev/null; then printf 'control-mount-writable\\n' >> \"$trace\"; exit 93; fi",
           "printf 'runner-files-hidden-and-control-read-only\\n' >> \"$trace\"",
+          "if [[ ! -r /etc/resolv.conf ]]; then printf 'resolver-unreadable\\n' >> \"$trace\"; fi",
+          "if ! timeout 10 getent ahosts github.com >/dev/null; then printf 'sandbox-dns-failed\\n' >> \"$trace\"; exit 94; fi",
+          "printf 'sandbox-dns-passed\\n' >> \"$trace\"",
           "printf 'bubblewrap-integration-passed' > /tmp/aw-private-ci/target/result.txt",
         ].join("\n"),
         { mode: 0o500 }
