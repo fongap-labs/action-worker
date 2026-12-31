@@ -232,6 +232,7 @@ jobs:
         env:
           AW_CONTROL_TOKEN: ${{ steps.app_read.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_PROTECTION_READ_TOKEN: ${{ steps.ingress.outputs.release_channel == 'beta' && secrets.AW_ADMIN_TOKEN || '' }}
           AW_VALIDATION_ONLY: ${{ inputs.validation_only }}
           RELEASE_BUILD_REQUEST_JSON: ${{ steps.ingress.outputs.request_json }}
         run: |
