@@ -181,6 +181,37 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          # Fresh draft releases and uploaded assets can transiently 404 while GitHub
+          # replicates them; retry only those transient API errors and fail closed otherwise.
+          gh_api_retry() {
+            local output status attempt
+            for attempt in 1 2 3; do
+              if output="$(gh api "$@" 2>&1)"; then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              status=$?
+              if [[ "$output" != *"Not Found (HTTP 404)"* && "$output" != *"HTTP 50"* ]] || (( attempt == 3 )); then
+                printf '%s\n' "$output" >&2
+                return "$status"
+              fi
+              sleep 2
+            done
+          }
+          gh_api_retry_download() {
+            local target="$1"; shift
+            local err status attempt
+            for attempt in 1 2 3; do
+              if gh api "$@" > "$target" 2>"$RUNNER_TEMP/gh-retry.err"; then return 0; fi
+              status=$?
+              err="$(cat "$RUNNER_TEMP/gh-retry.err")"
+              if [[ "$err" != *"Not Found (HTTP 404)"* && "$err" != *"HTTP 50"* ]] || (( attempt == 3 )); then
+                printf '%s\n' "$err" >&2
+                return "$status"
+              fi
+              sleep 2
+            done
+          }
           tag="engine-$FINGERPRINT"
           # Draft releases are invisible to the by-tag endpoint and the release list
           # can lag behind a fresh write, so stale drafts are reconciled through the
@@ -204,7 +235,7 @@ jobs:
               gh api --method DELETE "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null
             fi
           fi
-          release="$(gh api --method POST "repos/$REPOSITORY/releases" \
+          release="$(gh_api_retry --method POST "repos/$REPOSITORY/releases" \
             -f tag_name="$tag" \
             -f target_commitish="$BUILD_COMMIT" \
             -f name="Engine $FINGERPRINT" \
@@ -219,7 +250,7 @@ jobs:
           jq -e --arg tag "$tag" '.tag_name == $tag and .draft == true and .prerelease == true' \
             <<< "$release" >/dev/null
           for asset in publish/*; do
-            gh api --method POST \
+            gh_api_retry --method POST \
               --header "Content-Type: application/octet-stream" \
               "https://uploads.github.com/repos/$REPOSITORY/releases/$release_id/assets?name=$(basename "$asset")" \
               --input "$asset" >/dev/null
@@ -227,7 +258,7 @@ jobs:
           # Verify every uploaded asset against the locally generated manifests.
           # GitHub computes asset digests asynchronously, so a fresh upload is
           # verified by downloading the exact uploaded bytes and hashing them.
-          release_json="$(gh api "repos/$REPOSITORY/releases/$release_id")"
+          release_json="$(gh_api_retry "repos/$REPOSITORY/releases/$release_id")"
           for manifest in publish/manifest-*.json; do
             target="$(jq -r '.target' "$manifest")"
             binary="$(jq -r '.binary' "$manifest")"
@@ -239,8 +270,8 @@ jobs:
               echo "::error::Uploaded engine asset does not match its manifest: $target" >&2
               exit 65
             }
-            gh api "repos/$REPOSITORY/releases/assets/$asset_id" \
-              -H "Accept: application/octet-stream" > "$RUNNER_TEMP/engine-check-$target"
+            gh_api_retry_download "$RUNNER_TEMP/engine-check-$target" \
+              "repos/$REPOSITORY/releases/assets/$asset_id" -H "Accept: application/octet-stream"
             actual="$(sha256sum "$RUNNER_TEMP/engine-check-$target" | cut -d' ' -f1)"
             rm -f "$RUNNER_TEMP/engine-check-$target"
             [[ "$actual" == "$sha" ]] || {
@@ -252,8 +283,8 @@ jobs:
               echo "::error::Uploaded engine manifest is missing: $target" >&2
               exit 65
             }
-            gh api "repos/$REPOSITORY/releases/assets/$manifest_id" \
-              -H "Accept: application/octet-stream" > "$RUNNER_TEMP/engine-manifest-$target.json"
+            gh_api_retry_download "$RUNNER_TEMP/engine-manifest-$target.json" \
+              "repos/$REPOSITORY/releases/assets/$manifest_id" -H "Accept: application/octet-stream"
             manifest_actual="$(sha256sum "$RUNNER_TEMP/engine-manifest-$target.json" | cut -d' ' -f1)"
             manifest_expected="$(sha256sum "$manifest" | cut -d' ' -f1)"
             rm -f "$RUNNER_TEMP/engine-manifest-$target.json"
@@ -262,7 +293,7 @@ jobs:
               exit 65
             }
           done
-          release="$(gh api --method PATCH "repos/$REPOSITORY/releases/$release_id" -F draft=false)"
+          release="$(gh_api_retry --method PATCH "repos/$REPOSITORY/releases/$release_id" -F draft=false)"
           jq -e '.prerelease == true and .draft == false' <<< "$release" >/dev/null
           # Publishing creates the tag ref asynchronously; wait for it to appear
           # before comparing it with the build commit.

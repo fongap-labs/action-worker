@@ -13,7 +13,7 @@ test("engine distribution is fingerprint-addressed, never version- or latest-add
   // Draft releases are not addressable by tag and the release list can lag
   // behind a fresh write, so assets are uploaded, verified and published by
   // the ID returned from the release creation response.
-  assert.match(workflow, /gh api --method POST "repos\/\$REPOSITORY\/releases"/);
+  assert.match(workflow, /gh_api_retry --method POST "repos\/\$REPOSITORY\/releases"/);
   assert.match(workflow, /-F draft=true/);
   assert.match(workflow, /-F prerelease=true/);
   assert.match(workflow, /release_id="\$\(jq -r '\.id' <<< "\$release"\)"/);
