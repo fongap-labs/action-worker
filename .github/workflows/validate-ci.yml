@@ -78,7 +78,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           if [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
-            git diff --name-status --diff-filter=A "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/added-files.txt"
+            git diff --name-status --no-renames -z --diff-filter=A "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/added-files.txt"
           else
             : > "$RUNNER_TEMP/added-files.txt"
           fi

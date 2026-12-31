@@ -398,6 +398,28 @@ test("task prompt loads central common rules and only target repository context"
   }
 });
 
+test("task prompt still loads legacy target AGENT_CONTEXT.md without leaking central context", async () => {
+  const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-legacy-"));
+  const target = join(tmpRoot, "target");
+  const central =
+    "# 智能体规范\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
+  try {
+    await mkdir(target);
+    await mkdir(join(tmpRoot, "docs"));
+    await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
+    await writeFile(join(tmpRoot, "docs", "AGENT_POLICY.md"), central);
+    await writeFile(join(target, "AGENTS.md"), "# AGENTS\nLocal rule.");
+    await writeFile(join(target, "AGENT_CONTEXT.md"), "Product rules.");
+    const context = { root: target, repository: "fongap-labs/action-worker", policy: {} };
+    const prompt = await composeAgentPrompt(tmpRoot, [], context);
+    assert.match(prompt, /Current common/);
+    assert.equal(prompt.split("Product rules.").length, 2);
+    assert.doesNotMatch(prompt, /Obsolete common|Control only/);
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
 test("composeAgentPrompt works without AGENTS.md", async () => {
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-no-agents-"));
   try {
