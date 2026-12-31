@@ -31,6 +31,12 @@ test("Release Build uses GitHub App for preflight and a dedicated read-only chec
     prepare.find((step) => step.name === "Resolve source audit API scope")?.run,
     '"$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-github-api-scope pr'
   );
+  const protectionReads = prepare.filter((step) => step.env?.AW_PROTECTION_READ_TOKEN);
+  assert.deepEqual(protectionReads.map((step) => step.name), ["Validate release build request"]);
+  assert.equal(
+    protectionReads[0]?.env?.AW_PROTECTION_READ_TOKEN,
+    "${{ steps.ingress.outputs.release_channel == 'beta' && secrets.AW_ADMIN_TOKEN || '' }}"
+  );
   const read = prepare.find((step) => step.name === "Mint release source read token");
   assert.equal(read?.id, "app_read");
   assert.equal(read?.with?.["permission-contents"], "read");

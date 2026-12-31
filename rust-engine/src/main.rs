@@ -4291,6 +4291,7 @@ fn business_preflight_command(args: &[String]) -> PolicyResult<()> {
 }
 
 fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
+    let protection_token = aw_engine::protection::take_protection_read_token();
     let branch_policy = read_policy_file(
         "policies/rulesets.json",
         "Managed branch role policy is unavailable.",
@@ -4489,6 +4490,18 @@ fn validate_release_build_request_command(args: &[String]) -> PolicyResult<()> {
             &control,
             &product.manifest.target_repository,
         )?;
+    if beta_authorized {
+        let target = &product.manifest.target_repository;
+        let admin = GithubClient::from_env(&protection_token);
+        let protection = aw_engine::protection::ProtectionReads::new(
+            &client,
+            &admin,
+            &protection_token,
+            std::slice::from_ref(target),
+            false,
+        );
+        aw_engine::beta::assert_formal_tag_protection(&protection, target, &parsed_branches)?;
+    }
     if is_beta && private == Some(true) && !beta_authorized {
         return Err(PolicyError::new(
             "Private Beta build requires an authorized release target.",

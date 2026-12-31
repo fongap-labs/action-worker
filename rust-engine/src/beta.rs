@@ -1,7 +1,7 @@
 //! Shared immutable Beta source proof. Channel-specific authorization remains
 //! with each caller.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::ci_evidence::GateContract;
 use crate::github::GithubRead;
@@ -166,7 +166,36 @@ pub fn verify_current_beta_source(
 
 /// GitHub App contents permissions are repository-wide. Non-Beta tags require
 /// live protection.
-pub fn protects_formal_tags(value: &Value) -> bool {
+/// Match formalTagPatterns in scripts/beta-release-authorization.ts, including
+/// unprefixed CI-only records. The parser enforces unique nonempty release IDs.
+fn protects_formal_tags(
+    value: &Value,
+    repository: &str,
+    policy: &crate::policy::BranchPolicy,
+) -> bool {
+    let branches = policy.repository_branches(repository);
+    if branches.is_empty() {
+        return false;
+    }
+    let mut expected_include = Vec::new();
+    let mut expected_exclude = Vec::new();
+    let mut unprefixed = false;
+    for record in branches {
+        let id = &record.release_id;
+        if id.is_empty() {
+            unprefixed = true;
+        } else {
+            expected_include.push(format!("refs/tags/{id}-v*"));
+            expected_exclude.push(format!("refs/tags/{id}-v*-beta.*"));
+        }
+    }
+    if unprefixed {
+        expected_include = vec!["refs/tags/**".to_owned()];
+        expected_exclude.extend([
+            "refs/tags/v*-beta.*".to_owned(),
+            "refs/tags/*-v*-beta.*".to_owned(),
+        ]);
+    }
     let conditions = value.get("conditions").unwrap_or(&Value::Null);
     let ref_name = conditions.get("ref_name").unwrap_or(&Value::Null);
     let include = ref_name.get("include").cloned().unwrap_or(Value::Null);
@@ -177,8 +206,8 @@ pub fn protects_formal_tags(value: &Value) -> bool {
         || value.get("enforcement").and_then(Value::as_str) != Some("active")
         || !conditions.is_object()
         || !ref_name.is_object()
-        || include != json!(["refs/tags/**"])
-        || exclude != json!(["refs/tags/v*-beta.*", "refs/tags/*-v*-beta.*"])
+        || include != Value::from(expected_include)
+        || exclude != Value::from(expected_exclude)
         || !value.get("rules").is_some_and(Value::is_array)
         || bypass.map(Vec::len) != Some(1)
     {
@@ -265,7 +294,11 @@ pub fn assert_beta_producer(
 }
 
 /// Read the same live rule for preparation diagnostics and actual publication.
-pub fn assert_formal_tag_protection(reader: &dyn GithubRead, repository: &str) -> PolicyResult<()> {
+pub fn assert_formal_tag_protection(
+    reader: &dyn GithubRead,
+    repository: &str,
+    policy: &crate::policy::BranchPolicy,
+) -> PolicyResult<()> {
     let listing = reader
         .get(&format!(
             "repos/{repository}/rulesets?includes_parents=false&per_page=100"
@@ -286,7 +319,7 @@ pub fn assert_formal_tag_protection(reader: &dyn GithubRead, repository: &str) -
         .and_then(Value::as_u64);
     if rules.len() != 1 || id.is_none() || !rules[0].is_object() {
         return Err(PolicyError::new(
-            "Beta publication requires live formal tag protection.",
+            "Beta publication requires exactly one Protect Formal Tags ruleset with an ID.",
             75,
         ));
     }
@@ -296,9 +329,9 @@ pub fn assert_formal_tag_protection(reader: &dyn GithubRead, repository: &str) -
             id.unwrap_or(0)
         ))
         .map_err(|error| PolicyError::new(error.message, 75))?;
-    if !protects_formal_tags(&detail) {
+    if !protects_formal_tags(&detail, repository, policy) {
         return Err(PolicyError::new(
-            "Beta publication requires live formal tag protection.",
+            "Live formal tag protection does not match the target namespaces, enforcement, rules or App bypass policy.",
             75,
         ));
     }
@@ -331,7 +364,8 @@ pub fn verify_beta_release_source(
             75,
         ));
     }
-    let check_channel = || assert_formal_tag_protection(reader, target_repository);
+    let parsed = parse_branch_policy(branch_policy)?;
+    let check_channel = || assert_formal_tag_protection(reader, target_repository, &parsed);
     verify_current_beta_source(
         reader,
         repository,
@@ -351,6 +385,57 @@ mod tests {
     use super::*;
     use crate::status::{Migration, StatusAuthority};
     use serde_json::json;
+
+    #[test]
+    fn formal_tags_follow_target_namespaces_without_relaxing_protection() {
+        let repo = "fongap-labs/example";
+        let mut config = json!({"schema_version":2,"repositories":{(repo):{
+            "default_branch":"main", "release_key":"example",
+            "governed_branches":{
+                "main":{"line_id":"main","release_id":"example","channels":["stable","beta"],
+                        "ruleset":{"name":"Protect main","template":"protected"}},
+                "tools":{"line_id":"tools","release_id":"","ci_only":true,"channels":[],
+                         "ruleset":{"name":"Protect tools","template":"protected"}}
+            }
+        }}});
+        let policy = parse_branch_policy(&config).unwrap();
+        let mut rule = json!({
+            "target":"tag","enforcement":"active",
+            "conditions":{"ref_name":{"include":["refs/tags/**"],
+                "exclude":["refs/tags/example-v*-beta.*","refs/tags/v*-beta.*","refs/tags/*-v*-beta.*"]}},
+            "bypass_actors":[{"actor_type":"Integration","actor_id":5609149,"bypass_mode":"always"}],
+            "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"}]
+        });
+        assert!(protects_formal_tags(&rule, repo, &policy));
+        assert!(!protects_formal_tags(&rule, "fongap-labs/unknown", &policy));
+        for path in [
+            "/enforcement",
+            "/rules/1/type",
+            "/bypass_actors/0/actor_id",
+            "/conditions/ref_name/exclude/0",
+            "/conditions/ref_name/include/0",
+        ] {
+            let mut invalid = rule.clone();
+            *invalid.pointer_mut(path).unwrap() = json!("unexpected");
+            assert!(!protects_formal_tags(&invalid, repo, &policy));
+        }
+        let records = &mut config["repositories"][repo]["governed_branches"];
+        records.as_object_mut().unwrap().remove("tools");
+        let prefixed = parse_branch_policy(&config).unwrap();
+        assert!(!protects_formal_tags(&rule, repo, &prefixed));
+        rule["conditions"]["ref_name"] = json!({"include":["refs/tags/example-v*"],
+                                               "exclude":["refs/tags/example-v*-beta.*"]});
+        assert!(protects_formal_tags(&rule, repo, &prefixed));
+        config["repositories"][repo]["governed_branches"]["main"]["release_id"] = json!("");
+        rule["conditions"]["ref_name"] = json!({"include":["refs/tags/**"],
+            "exclude":["refs/tags/v*-beta.*","refs/tags/*-v*-beta.*"]});
+        assert!(protects_formal_tags(
+            &rule,
+            repo,
+            &parse_branch_policy(&config).unwrap()
+        ));
+        assert!(!protects_formal_tags(&rule, repo, &policy));
+    }
 
     struct Reader;
     impl GithubRead for Reader {
