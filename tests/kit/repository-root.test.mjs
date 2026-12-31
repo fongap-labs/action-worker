@@ -81,3 +81,39 @@ test("new third-language script with a declared reason passes", () =>
   check({ ...valid, "scripts/adapter.sh": "# reason: Windows native signing adapter\n" }, 0, undefined, ["A\tscripts/adapter.sh"]));
 test("whitelisted config and mirror changes are not rejected", () =>
   check(valid, 0, undefined, ["A\tscripts/eslint.config.mjs", "A\tengine/dsh/tool.mjs"]));
+
+/**
+ * @param {string} raw
+ * @param {number} expected
+ * @param {RegExp} [message]
+ * @param {Record<string, string>} [files]
+ */
+function checkRawChanges(raw, expected, message, files = valid) {
+  const root = mkdtempSync(join(tmpdir(), "root-changes-"));
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      if (name.includes("/")) mkdirSync(join(root, name.slice(0, name.lastIndexOf("/"))), { recursive: true });
+      writeFileSync(join(root, name), content);
+    }
+    const changes = join(root, "changes.txt");
+    writeFileSync(changes, raw);
+    const result = spawnSync(process.execPath, [script, "--changes", changes], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, expected, result.stderr);
+    if (message) assert.match(result.stderr, message);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("NUL-delimited git diff -z records are parsed", () =>
+  checkRawChanges("A\0scripts/新增工具.mjs\0", 1, /new untyped JS business file/));
+test("parent-directory traversal is rejected", () =>
+  checkRawChanges("A\0../outside.mjs\0", 1, /GATE_PATH_OUT_OF_BOUNDS/));
+test("commented policy does not satisfy disable-model-invocation", () =>
+  check({ ...valid, "skills/demo/SKILL.md": "---\nname: demo\ndisable-model-invocation: true\n---\n",
+    "skills/demo/agents/openai.yaml": "# policy:\n#   allow_implicit_invocation: false\n" },
+  1, /policy\.allow_implicit_invocation: false/));
+test("allow_implicit_invocation outside policy block is rejected", () =>
+  check({ ...valid, "skills/demo/SKILL.md": "---\nname: demo\ndisable-model-invocation: true\n---\n",
+    "skills/demo/agents/openai.yaml": "allow_implicit_invocation: false\npolicy:\n  other: true\n" },
+  1, /policy\.allow_implicit_invocation: false/));
