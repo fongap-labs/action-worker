@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Acceptance Unit",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "unit_id",
+    "repository",
+    "risk_tier",
+    "scope",
+    "entrypoint",
+    "preconditions",
+    "steps",
+    "paths",
+    "assertions",
+    "evidence",
+    "timeout_ms",
+    "cleanup"
+  ],
+  "properties": {
+    "schema_version": { "const": "1" },
+    "unit_id": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "repository": { "type": "string", "pattern": "^fongap-labs/[A-Za-z0-9_.-]+$" },
+    "risk_tier": { "enum": ["L0", "L1", "L2", "L3"] },
+    "scope": { "type": "string", "minLength": 1 },
+    "entrypoint": { "type": "string", "minLength": 1 },
+    "visual_acceptance": { "type": "boolean" },
+    "preconditions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "steps": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["normal", "cancel", "failure", "exception", "persistence"],
+      "properties": {
+        "normal": { "type": "string", "minLength": 1 },
+        "cancel": { "type": "string", "minLength": 1 },
+        "failure": { "type": "string", "minLength": 1 },
+        "exception": { "type": "string", "minLength": 1 },
+        "persistence": { "type": "string", "minLength": 1 }
+      }
+    },
+    "assertions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "expected"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "expected": { "type": "string", "minLength": 1 },
+          "actual": { "type": "string" }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "ref"],
+        "properties": {
+          "type": {
+            "enum": [
+              "command_output",
+              "structured_report",
+              "http_response",
+              "artifact_digest",
+              "trace",
+              "screenshot",
+              "compile",
+              "process_start",
+              "agent_self_report"
+            ]
+          },
+          "ref": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "timeout_ms": { "type": "integer", "minimum": 1 },
+    "cleanup": { "type": "string", "minLength": 1 }
+  }
+}
