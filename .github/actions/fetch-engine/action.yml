@@ -38,14 +38,15 @@ runs:
         SOURCE_SHA: ${{ inputs.source_sha }}
       run: |
         set -Eeuo pipefail
-        case "$(uname -s):$(uname -m)" in
+        platform="$(uname -s):$(uname -m)"
+        case "$platform" in
           Linux:x86_64) target="x86_64-unknown-linux-gnu" ;;
           Linux:aarch64|Linux:arm64) target="aarch64-unknown-linux-gnu" ;;
           Darwin:arm64) target="aarch64-apple-darwin" ;;
           Darwin:x86_64) target="x86_64-apple-darwin" ;;
           MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) target="x86_64-pc-windows-msvc" ;;
           *)
-            echo "::error::Unsupported runner platform for the trusted engine." >&2
+            echo "::error::Unsupported runner platform for the trusted engine: ${platform} (uname=$(command -v uname || echo missing))." >&2
             exit 65
             ;;
         esac
