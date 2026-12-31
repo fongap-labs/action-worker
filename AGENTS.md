@@ -1,6 +1,6 @@
 # Agent Guide
 
-This file is the single authoritative agent instruction file for the organization. Downstream repositories point here and must not duplicate these rules.
+This file is the single authoritative source of general agent rules for the organization. Downstream repositories must point here; their `AGENTS.md` may add only repository-specific rules and must not duplicate general rules or create another rule document.
 
 ## General Rules
 
@@ -10,6 +10,11 @@ This file is the single authoritative agent instruction file for the organizatio
 - Maintenance, CI, test, refactor and documentation changes do not require `CHANGELOG.md` updates; release notes cover user-visible features and bug fixes only.
 - Use PRs for protected branches. Never fabricate verification results, authorship or credentials; isolate inaccessible external dependencies honestly.
 - Run checks directly related to the change and report actual results. Never bypass required security or runtime checks to produce a green gate.
+
+## Document Language
+
+- Machine-read documents (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, contracts, policies, JSON, YAML, scripts and CI configuration) must be English-only.
+- Human-read documents (`README.md`, `docs/`, maintenance notes) use Simplified Chinese. Commit bodies use Chinese; PR titles, code, interfaces and logs use English.
 
 ## Branch Rules
 
@@ -30,7 +35,6 @@ Branch names come solely from `repositories` in `policies/rulesets.json`: each r
 - Write tokens follow least repository and permission scope; audit and status evidence bind to a specific repository and commit.
 - Changes must not break public interfaces, artifact formats, data safety or downstream workflow compatibility.
 - Machine-executable policy wins on conflict; documents stay short and match actual implementation.
-- Machine-read files (JSON, YAML, scripts, contracts, policies) must be English-only; no other languages in these files.
 
 ## Collaboration Rules
 

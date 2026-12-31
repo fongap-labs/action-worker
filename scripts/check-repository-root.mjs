@@ -66,17 +66,40 @@ function extensionOf(name) {
 if (entries.has("AGENT_CONTEXT.md")) {
   errors.push("AGENT_CONTEXT.md is forbidden at the repository root; merge its rules into AGENTS.md.");
 }
+if (entries.has("AGENT_POLICY.md") || (entries.get("docs")?.isDirectory() && existsSync(join(root, "docs", "AGENT_POLICY.md")))) {
+  errors.push("AGENT_POLICY.md is retired; general rules belong only in root AGENTS.md of action-worker.");
+}
 
 for (const name of ["AGENTS.md", "CLAUDE.md"]) {
   if (!entries.get(name)?.isFile()) errors.push(`Missing regular root file: ${name}.`);
 }
 
+const centralHeadings = [
+  "## General Rules",
+  "## Branch Rules",
+  "## Document Language",
+  "## Architecture and Languages",
+  "## Security and Compatibility",
+  "## Collaboration Rules",
+  "## Controlled Learning Loop",
+];
+const isCentral = entries.get("policies")?.isDirectory() && existsSync(join(root, "policies", "gate-contract.json"));
 const agentsPath = safeFile("AGENTS.md");
 if (agentsPath) {
   const agents = readText(agentsPath);
   if (/[^\x00-\x7F]/.test(agents)) errors.push("AGENTS.md must be English-only.");
-  if (!/Rust\s*\+\s*TypeScript/i.test(agents)) {
-    errors.push("AGENTS.md must declare the Rust + TypeScript architecture boundary.");
+  if (isCentral) {
+    if (!/Rust\s*\+\s*TypeScript/i.test(agents)) {
+      errors.push("Central AGENTS.md must declare the Rust + TypeScript architecture boundary.");
+    }
+  } else {
+    if (!/github\.com\/fongap-labs\/action-worker\/blob\/[A-Za-z0-9_.-]+\/AGENTS\.md/.test(agents)) {
+      errors.push("AGENTS.md must reference the central Action Worker AGENTS.md.");
+    }
+    const duplicated = centralHeadings.filter((heading) => agents.includes(heading));
+    if (duplicated.length) {
+      errors.push(`AGENTS.md must not duplicate central general rules: ${duplicated.join(", ")}.`);
+    }
   }
 }
 
@@ -162,8 +185,12 @@ function checkSkillSpec(rel, path) {
 
 const inventory = new Map();
 const thirdLanguageFiles = [];
+const legacySkills = [];
 walk(root, (rel, path) => {
-  if (rel.endsWith("/SKILL.md") || rel === "SKILL.md") checkSkillSpec(rel, path);
+  if (rel.endsWith("/SKILL.md") || rel === "SKILL.md") {
+    checkSkillSpec(rel, path);
+    if (/[^\x00-\x7F]/.test(readText(path))) legacySkills.push(rel);
+  }
   const ext = extensionOf(rel);
   if (untypedExtensions.has(ext) || typedExtensions.has(ext)) {
     const top = rel.includes("/") ? rel.slice(0, rel.indexOf("/")) : "(root)";
@@ -182,6 +209,9 @@ for (const [dir, counts] of inventory) {
 }
 if (thirdLanguageFiles.length > 0) {
   warnings.push(`WARN: ${thirdLanguageFiles.length} legacy OS-specific scripts remain; consolidate into cross-platform Node/TS or a thin OS adapter.`);
+}
+if (legacySkills.length > 0) {
+  warnings.push(`WARN: ${legacySkills.length} legacy non-English SKILL.md files remain; migrate to English incrementally.`);
 }
 
 function isCoreSource(rel) {
@@ -208,20 +238,22 @@ function hasDeclaredReason(rel, path) {
   return new RegExp(`^\\s*${marker}\\s*(reason|why):\\s*\\S+`, "im").test(header);
 }
 
-function addedPaths(text) {
-  const paths = [];
+function changedEntries(text) {
+  const entries = [];
   if (text.includes("\0")) {
     const tokens = text.split("\0");
     for (let index = 0; index + 1 < tokens.length; index += 2) {
-      if (tokens[index] === "A") paths.push(tokens[index + 1]);
+      if (tokens[index] === "A" || tokens[index] === "M") {
+        entries.push({ status: tokens[index], path: tokens[index + 1] });
+      }
     }
   } else {
     for (const line of text.split(/\r?\n/)) {
-      const match = /^A(?:\s+|\t)(.+)$/.exec(line);
-      if (match) paths.push(match[1]);
+      const match = /^([AM])(?:\s+|\t)(.+)$/.exec(line);
+      if (match) entries.push({ status: match[1], path: match[2] });
     }
   }
-  return paths;
+  return entries;
 }
 
 if (changesFile) {
@@ -232,7 +264,7 @@ if (changesFile) {
     errors.push(`GATE_CHANGES_READ_ERROR: ${error.code ?? "UNKNOWN"}`);
     content = "";
   }
-  for (const raw of addedPaths(content)) {
+  for (const { status, path: raw } of changedEntries(content)) {
     const rel = raw.replace(/\\/g, "/").replace(/^\.\//, "");
     if (isAbsolute(rel) || rel.split("/").includes("..")) {
       errors.push(`GATE_PATH_OUT_OF_BOUNDS: ${rel}`);
@@ -244,11 +276,14 @@ if (changesFile) {
       continue;
     }
     const ext = extensionOf(rel);
-    if (untypedExtensions.has(ext) && isCoreSource(rel)) {
+    if (status === "A" && untypedExtensions.has(ext) && isCoreSource(rel)) {
       errors.push(`${rel}: new untyped JS business file in a core source directory; use TypeScript.`);
     }
-    if (thirdLanguageExtensions.has(ext) && !(abs && hasDeclaredReason(rel, abs))) {
+    if (status === "A" && thirdLanguageExtensions.has(ext) && !(abs && hasDeclaredReason(rel, abs))) {
       errors.push(`${rel}: new third-language script requires a declared reason header (# reason: ...).`);
+    }
+    if ((rel === "SKILL.md" || rel.endsWith("/SKILL.md")) && abs && /[^\x00-\x7F]/.test(readText(abs))) {
+      errors.push(`${rel}: machine-read SKILL.md must be English-only.`);
     }
   }
 }
