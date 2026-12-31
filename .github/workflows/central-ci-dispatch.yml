@@ -953,6 +953,10 @@ jobs:
           git worktree add --detach --quiet ../ci-control "$CONTROL_SHA"
           [[ "$(git -C ../ci-control rev-parse HEAD)" == "$CONTROL_SHA" ]]
 
+      - name: Check public repository root rules
+        if: needs.prepare.outputs.is_private == 'false'
+        run: node scripts/check-repository-root.mjs "$GITHUB_WORKSPACE/target"
+
       - name: Fast source syntax screen
         env:
           TARGET_PRIVATE: ${{ needs.prepare.outputs.is_private }}
