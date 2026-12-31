@@ -69,3 +69,21 @@ test("screenshot requires visual acceptance", () => {
   );
   assert.match(errors.join("\n"), /visual_acceptance/);
 });
+
+test("malformed evidence type, extra fields and invalid policy are rejected", () => {
+  assert.match(
+    validateAcceptanceUnit(
+      { ...valid, evidence: [{ type: ["command_output"], ref: "artifact://log" }] },
+      policy
+    ).join("\n"),
+    /evidence must declare/
+  );
+  assert.match(
+    validateAcceptanceUnit({ ...valid, extra: true }, policy).join("\n"),
+    /Unexpected field: extra/
+  );
+  assert.match(
+    validateAcceptanceUnit(valid, { ...policy, forbidden_sole_evidence: [] }).join("\n"),
+    /risk policy forbidden_sole_evidence is invalid/
+  );
+});
