@@ -542,15 +542,18 @@ jobs:
       - name: Install Bubblewrap for Linux sandbox integration test
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap
-          # Test only the Ubuntu-distributed restrictive bwrap profile, never
-          # switch off the system-wide user namespace restriction.
+          sudo apt-get install -y bubblewrap apparmor-profiles apparmor-utils
+          # Ubuntu Noble supplies this restrictive profile as an extra profile.
           test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
-          profile=/etc/apparmor.d/bwrap-userns-restrict
-          test -f "$profile"
-          dpkg-query -S "$profile" | grep -Eq '^apparmor: '
-          sudo apparmor_parser --replace "$profile"
+          profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          dpkg-query -S "$profile" | grep -E '^apparmor-profiles: '
+          sudo install -m 0644 "$profile" /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser --replace /etc/apparmor.d/bwrap-userns-restrict
           test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          if unshare --user --map-root-user /bin/true; then
+            echo "::error::Unrestricted user namespaces must remain denied."
+            exit 1
+          fi
 
       - name: Run TypeScript unit tests
         run: AW_REPOSITORY_POLICY="$(jq -ce '.grants' policies/repository-access.json)" npm test
