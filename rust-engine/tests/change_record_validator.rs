@@ -1,4 +1,6 @@
-use aw_engine::change_record_validator::{assert_english_title, parse_title};
+use aw_engine::change_record_validator::{
+    assert_chinese_body, assert_english_title, parse_title, validate_change_title,
+};
 
 #[test]
 fn title_parser_extracts_release_classification_without_editorial_checks() {
@@ -24,4 +26,22 @@ fn new_titles_reject_han_characters_while_history_stays_parseable() {
     }
     // Historical release classification keeps parsing existing Chinese titles.
     assert!(parse_title("fix: 修复 CI").is_ok());
+}
+
+#[test]
+fn change_titles_use_only_the_shared_types_and_bodies_contain_chinese() {
+    let allowed = vec!["feat".to_string(), "fix".to_string(), "chore".to_string()];
+    for title in [
+        "feat(ui): add export",
+        "fix: handle empty input",
+        "chore(ci): update checks",
+    ] {
+        assert!(validate_change_title(title, &allowed).is_ok(), "{title}");
+    }
+    for title in ["docs: update guide", "test: add coverage", "feat: 新增功能"] {
+        assert!(validate_change_title(title, &allowed).is_err(), "{title}");
+    }
+    assert!(assert_chinese_body("修复路径处理，并验证相关测试通过。", "PR body").is_ok());
+    assert!(assert_chinese_body("Fix path handling.", "PR body").is_err());
+    assert!(assert_chinese_body(" ", "Commit body").is_err());
 }

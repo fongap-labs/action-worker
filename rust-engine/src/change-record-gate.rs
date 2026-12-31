@@ -9,7 +9,9 @@ use std::process::Command;
 
 use serde_json::{json, Map, Value};
 
-use crate::change_record_validator::{assert_english_title, parse_title};
+use crate::change_record_validator::{
+    assert_chinese_body, assert_english_title, parse_title, validate_change_title,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangelogEntry {
@@ -654,6 +656,37 @@ pub fn validate_change(
         changelog_required,
         changelog_changed: !entries.is_empty(),
     })
+}
+
+pub fn validate_pr_writing(
+    title: &str,
+    body: &str,
+    base: &str,
+    head: &str,
+    root: &Path,
+    policy_dir: &Path,
+) -> Result<(), String> {
+    let release = load_release_policy(&policy_dir.join("release.json"))?;
+    validate_change_title(title, &release.change_types)?;
+    assert_chinese_body(body, "PR body")?;
+
+    let range = format!("{base}..{head}");
+    let commits = git(
+        root,
+        &["log", "--no-merges", "--format=%H%x00%s%x00%b%x1e", &range],
+    )?;
+    for record in commits
+        .split('\u{1e}')
+        .filter(|record| !record.trim().is_empty())
+    {
+        let fields: Vec<&str> = record.trim_matches('\n').split('\0').collect();
+        if fields.len() != 3 {
+            return Err("::error::Unable to parse a PR commit message.".to_string());
+        }
+        validate_change_title(fields[1], &release.change_types)?;
+        assert_chinese_body(fields[2], "Commit body")?;
+    }
+    Ok(())
 }
 
 pub fn change_record_json(record: &ChangeRecord) -> String {

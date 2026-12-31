@@ -186,9 +186,19 @@ test("static CI verifies central pnpm and actionlint pins", async () => {
 test("PR governance keeps advisory AI review outside the deterministic gate path", async () => {
   const governance = await readFile(`${workflowDirectory}/handle-pr-dispatch.yml`, "utf8");
   const advisory = await readFile(`${workflowDirectory}/handle-pr-review.yml`, "utf8");
+  const dispatch = await workflow("handle-pr-dispatch.yml");
+  const writing = dispatch.jobs.govern?.steps?.find((step) => step.name === "Validate PR and commit writing");
+  const validate = await workflow("validate-ci.yml");
+  const selfWriting = validate.jobs["change-governance"]?.steps?.find(
+    (step) => step.name === "Validate PR change record"
+  );
   assert.match(governance, /aw-engine" resolve-pr-plan @pr-context-file/);
   assert.match(governance, /aw-engine" validate-security/);
   assert.match(governance, /aw-engine" validate-change-record/);
+  assert.match(writing?.run ?? "", /validate-pr-writing/);
+  assert.equal(writing?.env?.PR_BODY_PATH, "${{ steps.resolved.outputs.body_path }}");
+  assert.match(selfWriting?.run ?? "", /validate-pr-writing/);
+  assert.equal(selfWriting?.env?.PR_BODY, "${{ github.event.pull_request.body }}");
   assert.equal(governance.includes("dispatch-pr-review.ts"), false);
   assert.equal(governance.includes("run-pr-review"), false);
   assert.ok(governance.includes('AI_REVIEW_STATE: ""'));
