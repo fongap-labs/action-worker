@@ -573,10 +573,21 @@ test("T07 changed language composition creates pull requests and reuses the exis
   for (const call of pullPosts) {
     assert.match((call.body as { head: string }).head, /^aw-readme\/[a-f0-9]{12}-[a-f0-9]{16}$/);
     assert.equal((call.body as { title: string }).title, readmeMaintenanceTitle(false, releasePolicy));
+    const payload = call.body as { base: string; body: string };
+    assert.match(payload.body, /\p{Script=Han}/u);
+    assert.ok(payload.body.includes(repo.branchSha(payload.base)));
   }
   const commitPosts = created.calls.filter(call => call.type === "gh" && call.method === "POST" && call.path === "repos/fongap-labs/delta/git/commits");
   assert.equal(commitPosts.length,2);
-  for (const call of commitPosts) assert.equal((call.body as {message: string}).message,readmeMaintenanceTitle(false,releasePolicy));
+  for (const call of commitPosts) {
+    const payload = call.body as { message: string; parents: string[] };
+    const [title, body] = payload.message.split("\n\n");
+    assert.equal(title, readmeMaintenanceTitle(false, releasePolicy));
+    assert.match(body ?? "", /\p{Script=Han}/u);
+    const corresponding = pullPosts.find(pr => repo.branchSha((pr.body as { base: string }).base) === payload.parents[0]);
+    assert.ok(corresponding);
+    assert.equal(body, (corresponding.body as { body: string }).body);
+  }
   assert.equal(
     created.calls.filter(
       (call) => call.type === "gh" && call.method === "POST" && call.path === "repos/fongap-labs/delta/git/refs",
