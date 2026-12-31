@@ -264,9 +264,16 @@ test("Linux contract tests install Bubblewrap before running the sandbox integra
   const tests = steps.findIndex((step) => step.name === "Run TypeScript unit tests");
   assert.equal(contract?.["runs-on"], "ubuntu-24.04");
   assert.ok(install >= 0 && tests > install);
-  const setup = steps[install]?.run ?? "";
-  assert.match(setup, /sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/);
-  assert.match(setup, /apt-get install -y bubblewrap/);
+  assert.equal(steps[install]?.run?.trim(), "bash scripts/setup-private-linux-sandbox.sh");
+  const setup = await readFile("scripts/setup-private-linux-sandbox.sh", "utf8");
+  assert.match(setup, /sudo apt-get update -qq/);
+  assert.match(setup, /sudo apt-get install -y bubblewrap apparmor-profiles apparmor-utils/);
+  assert.match(setup, /profile=\/usr\/share\/apparmor\/extra-profiles\/bwrap-userns-restrict/);
+  assert.match(setup, /dpkg-query -S "\$profile"/);
+  assert.match(setup, /sudo apparmor_parser --replace \/etc\/apparmor\.d\/bwrap-userns-restrict/);
+  assert.equal((setup.match(/sysctl -n kernel\.apparmor_restrict_unprivileged_userns/g) ?? []).length, 2);
+  assert.match(setup, /if unshare --user --map-root-user \/bin\/true; then[\s\S]*exit 1/);
+  assert.doesNotMatch(setup, /sysctl -w|apparmor_restrict_unprivileged_userns=0|setcap|chmod|curl|wget|--allow-unauthenticated/);
 });
 
 test("private Windows CI builds and invokes the AppContainer engine", async () => {
@@ -340,9 +347,9 @@ test("private Linux target CI runs through the Bubblewrap namespace wrapper", as
     install?.if,
     "inputs.is_private == 'true' || (inputs.is_private == 'false' && inputs.repository == 'fongap-labs/delta')"
   );
-  assert.match(install?.run ?? "", /sudo apt-get update -qq/);
-  assert.match(install?.run ?? "", /sudo apt-get install -y bubblewrap/);
-  assert.match(install?.run ?? "", /dpkg-query[\s\S]*bubblewrap/);
+  assert.equal(install?.env?.TARGET_PRIVATE, "${{ inputs.is_private }}");
+  assert.match(install?.run ?? "", /if \[\[ "\$TARGET_PRIVATE" == "true" \]\]; then\n\s+bash "\$GITHUB_WORKSPACE\/aw-runtime\/scripts\/setup-private-linux-sandbox\.sh"\nelse/);
+  assert.match(install?.run ?? "", /else\n\s+sudo apt-get update -qq\n\s+sudo apt-get install -y bubblewrap\n\s+dpkg-query --show bubblewrap\nfi/);
   assert.doesNotMatch(install?.run ?? "", /sysctl|apparmor|setcap|chmod|curl|wget|--allow-unauthenticated/);
   const steps = sandbox.jobs.linux?.steps ?? [];
   assert.ok(install && linuxRun);
