@@ -82,7 +82,6 @@ jobs:
       release_key: ${{ steps.release.outputs.release_key }}
       version: ${{ steps.release.outputs.version }}
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
-      npm_asset: ${{ steps.release.outputs.npm_asset }}
 
     steps:
       - name: Mask release/deploy source identities before checkout or token use
@@ -175,18 +174,6 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" resolve-release-target
 
-      - name: Mint automatic npm workflow dispatch token
-        id: npm_dispatch_app
-        if: steps.release_target.outputs.npm_required == 'true'
-        uses: ./.github/actions/mint-app-token
-        with:
-          client-id: ${{ vars.AW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: action-worker
-          permission-contents: write
-          permission-actions: read
-
       - name: Mint target-only release publication token
         if: steps.release_target.outputs.release_channel == 'stable'
         id: release_write_app
@@ -204,8 +191,6 @@ jobs:
           AW_CONTROL_TOKEN: ${{ steps.release_read_app.outputs.token }}
           AW_RELEASE_WRITE_API_TOKEN: ${{ steps.release_write_app.outputs.token }}
           AW_RELEASE_TARGET_REPOSITORY: ${{ steps.release_target.outputs.target_repository }}
-          # Only validated stable shared-plugin releases can dispatch the separate npm workflow.
-          AW_NPM_DISPATCH_TOKEN: ${{ steps.npm_dispatch_app.outputs.token }}
           AW_STATUS_API_TOKEN: ${{ steps.status_app.outputs.token }}
           AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
           RELEASE_REQUEST_JSON: ${{ toJSON(github.event.client_payload) }}
@@ -228,7 +213,6 @@ jobs:
       release_key: ${{ steps.release.outputs.release_key }}
       version: ${{ steps.release.outputs.version }}
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
-      npm_asset: ${{ steps.release.outputs.npm_asset }}
 
     steps:
       - name: Mask release/deploy source identities before checkout or token use

@@ -4090,12 +4090,6 @@ fn resolve_release_target_command() -> PolicyResult<()> {
             &authority,
         )?;
     }
-    let npm_required = aw_engine::release_target::npm_required(
-        source,
-        &target.target_repository,
-        manifest.get("version").and_then(Value::as_str).unwrap_or(""),
-        manifest.get("prerelease").and_then(Value::as_bool) == Some(true),
-    );
     append_github_output(&[
         format!("source_branch={source_branch}"),
         format!("release_channel={release_channel}"),
@@ -4104,7 +4098,6 @@ fn resolve_release_target_command() -> PolicyResult<()> {
         format!("owner={}", target.owner),
         format!("repository_name={}", target.repository_name),
         format!("target_repository={}", target.target_repository),
-        format!("npm_required={npm_required}"),
     ])
     .map_err(|error| PolicyError::new(error, 65))?;
     println!("Verified release target scope from the approved artifact and repository policy.");
