@@ -243,7 +243,6 @@ test("policy-reading jobs use scoped environments without admin-ops access", asy
     "task-sources",
     "task-schedules",
     "deploy-schedules",
-    "skill-admissions",
     "security-scans",
   ]) {
     assert.deepEqual(intake.jobs[name]?.environment, {

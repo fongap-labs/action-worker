@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parse } from "yaml";
@@ -419,13 +420,9 @@ test("the security scan keeps SARIF publish credentials away from the CodeQL job
   );
 });
 
-test("automatic npm workflow is separate and blocks the formal tag until verified", async () => {
+test("deleted plugins npm release chain is absent", async () => {
   const workflowSource = await readFile(".github/workflows/handle-release-dispatch.yml", "utf8");
-  const npmSource = await readFile(".github/workflows/release-npm-auto.yml", "utf8");
   const release = await workflow("handle-release-dispatch.yml");
-  const npm = parse(npmSource) as {
-    on: { workflow_dispatch?: unknown; repository_dispatch?: { types?: string[] } };
-  };
   const source = await readFile("scripts/publish-release.ts", "utf8");
   assert.ok(release.jobs.release);
   assert.ok(release.jobs["beta-release"]);
@@ -434,16 +431,10 @@ test("automatic npm workflow is separate and blocks the formal tag until verifie
   );
   assert.equal(publish?.run, "node scripts/publish-release.ts");
   assert.equal(publish?.env?.AW_NPM_TOKEN, undefined);
-  assert.equal(publish?.env?.AW_NPM_DISPATCH_TOKEN, "${{ steps.npm_dispatch_app.outputs.token }}");
-  assert.equal(npm.on?.workflow_dispatch, undefined);
-  assert.deepEqual(npm.on?.repository_dispatch?.types, ["run-npm-release"]);
-  assert.match(npmSource, /fongap-ops\[bot\]/);
-  assert.match(source, /await dispatchAndWaitForNpm\(/);
-  assert.ok(
-    source.indexOf("await dispatchAndWaitForNpm(") < source.indexOf("isPublishAttempted = true;")
-  );
-  assert.match(source, /await verifyPublishedNpmBeforeTag\(/);
-  assert.doesNotMatch(workflowSource, /run-npm-republish|workflow_dispatch/);
+  assert.equal(publish?.env?.AW_NPM_DISPATCH_TOKEN, undefined);
+  assert.equal(existsSync(".github/workflows/release-npm-auto.yml"), false);
+  assert.doesNotMatch(workflowSource, /npm_required|npm_dispatch_app|npm_asset/);
+  assert.doesNotMatch(source, /dispatchAndWaitForNpm|verifyPublishedNpmBeforeTag|AW_NPM_DISPATCH_TOKEN/);
   assert.match(source, /is_prerelease=\$\{isPrerelease/);
 });
 
@@ -860,7 +851,7 @@ test("manual previews only read existing evidence and cannot publish or deploy",
 
 test("workflow display names use a uniform prefix and 4-6 neutral words", async () => {
   const prefixes = ["\u624b\u52a8", "\u81ea\u52a8", "\u590d\u7528"];
-  const productNames = /delta|ai-gateway|mcp-hub|app-source|internal-vault|plugins|dsh|\u7f51\u5173/i;
+  const productNames = /delta|ai-gateway|mcp-hub|app-source|internal-vault|dsh|\u7f51\u5173/i;
   for (const name of await workflowNames()) {
     const parsed = await workflow(name);
     const display = parsed.name ?? "";

@@ -1,6 +1,5 @@
 {
   "schema_version": 2,
-  "npm_source_repository": "fongap-labs/plugins",
   "changelog_file": "CHANGELOG.md",
   "change_types": ["feat", "fix", "chore"],
   "change_attributes": ["breaking", "security", "migration"],

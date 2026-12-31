@@ -159,7 +159,7 @@ test("manual DSH recovery reuses the serialized lane, never broad governance or 
   assert.equal(recovery.concurrency.group, "state-ledger-recovery");
   const steps = recovery.steps as Array<{ name: string; if?: string }>;
   assert.match(steps.find((step) => step.name === "Recover orphaned and due governance tasks")?.if ?? "", /github.event_name != 'workflow_dispatch'/);
-  for (const name of ["pull-requests", "main-ci", "main-writes", "task-sources", "task-schedules", "deploy-schedules", "skill-admissions", "readme-badges"]) {
+  for (const name of ["pull-requests", "main-ci", "main-writes", "task-sources", "task-schedules", "deploy-schedules", "readme-badges"]) {
     assert.match(jobs[name].if, /github.event_name != 'workflow_dispatch'/, name);
   }
 });
