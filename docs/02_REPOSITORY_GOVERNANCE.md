@@ -86,7 +86,7 @@ node scripts/apply-repository-settings.ts <owner/name> true
 
 根目录以 `AGENTS.md` 为智能体规则唯一入口，`CLAUDE.md` 统一使用“本仓库所有开发与协作规则统一以 AGENTS.md 为准，修改任何代码或文档前请先完整阅读 AGENTS.md。”作为唯一指路句；迁移期间本地链接或 `@AGENTS.md` 亦可通过检查，不得另建 `AGENT_CONTEXT.md`。npm 和 pnpm 根锁文件不得同时存在；非 Node.js 仓库不要求锁文件，子目录独立锁文件不在此规则范围。
 
-中央实现：`node scripts/check-repository-root.mjs [repository-root]`（无需安装依赖）。Action Worker 自身的全部普通 PR、合并队列和主线 CI 都在现有 Change governance 步骤执行。下游仓库须先清理存量冲突，再接入同一检查；不修改 DSH 纯净镜像、冻结历史或未授权私有仓库。
+中央实现：`node scripts/check-repository-root.mjs [repository-root]`（无需安装依赖）。Action Worker 自身的全部普通 PR、合并队列和主线 CI 都在现有 Change governance 步骤执行。受管公开下游仓库在现有中央 CI 的 Security 步骤复用同一脚本，以可信控制端检查目标提交；快速及完整 CI 均适用。不修改 DSH 纯净镜像、冻结历史或未授权私有仓库。
 
 ## 4. 平台保护
 
