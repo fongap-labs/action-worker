@@ -336,11 +336,9 @@ test("ported governance rules are present in the machine-read skills", async () 
 test("composeAgentPrompt concatenates governance policy and skill files", async () => {
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-test-"));
   try {
-    await mkdir(join(tmpRoot, "docs"));
-    await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
     await writeFile(
-      join(tmpRoot, "docs", "AGENT_POLICY.md"),
-      "# 智能体规范\n\n## 通用规则\n\nFollow these rules.\n\n## 分支规则\n\n- Follow branch policy.\n\n## 仓库规则\n\nLocal context only."
+      join(tmpRoot, "AGENTS.md"),
+      "# Agent Guide\n\n## General Rules\n\nFollow these rules.\n\n## Branch Rules\n\n- Follow branch policy.\n\n## Repository Rules\n\nLocal context only."
     );
     await writeFile(join(tmpRoot, "CLAUDE.md"), "Redirect only.");
     await writeSkill(
@@ -369,7 +367,7 @@ test("composeAgentPrompt concatenates governance policy and skill files", async 
 });
 
 test("central agent rules are available to task prompts", async () => {
-  const central = await readFile("docs/AGENT_POLICY.md", "utf8");
+  const central = await readFile("AGENTS.md", "utf8");
   assert.doesNotThrow(() => commonAgentRules(central));
 });
 
@@ -377,14 +375,12 @@ test("task prompt loads central common rules and only target repository context"
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-target-"));
   const target = join(tmpRoot, "target");
   const central =
-    "# 智能体规范\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
+    "# Agent Guide\n\n## General Rules\n\nCurrent common.\n\n## Branch Rules\n\n- Central branch policy.\n\n## Repository Rules\n\nControl only.";
   const policy = {};
   try {
     await mkdir(target);
-    await mkdir(join(tmpRoot, "docs"));
-    await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
-    await writeFile(join(tmpRoot, "docs", "AGENT_POLICY.md"), central);
-    await writeFile(join(target, "AGENTS.md"), "# 智能体指南\n## 仓库规则\nProduct rules.");
+    await writeFile(join(tmpRoot, "AGENTS.md"), central);
+    await writeFile(join(target, "AGENTS.md"), "# Agent Guide\n## Repository Rules\nProduct rules.");
     const context = { root: target, repository: "fongap-labs/action-worker", policy };
     const prompt = await composeAgentPrompt(tmpRoot, [], context);
     assert.match(prompt, /Current common/);
@@ -402,13 +398,11 @@ test("task prompt still loads legacy target AGENT_CONTEXT.md without leaking cen
   const tmpRoot = await mkdtemp(join(tmpdir(), "prompt-legacy-"));
   const target = join(tmpRoot, "target");
   const central =
-    "# 智能体规范\n\n## 通用规则\n\nCurrent common.\n\n## 分支规则\n\n- 中央分支规则。\n\n## 仓库规则\n\nControl only.";
+    "# Agent Guide\n\n## General Rules\n\nCurrent common.\n\n## Branch Rules\n\n- Central branch policy.\n\n## Repository Rules\n\nControl only.";
   try {
     await mkdir(target);
-    await mkdir(join(tmpRoot, "docs"));
-    await writeFile(join(tmpRoot, "AGENTS.md"), "# 智能体指南\n完整规范见 docs/AGENT_POLICY.md。");
-    await writeFile(join(tmpRoot, "docs", "AGENT_POLICY.md"), central);
-    await writeFile(join(target, "AGENTS.md"), "# AGENTS\nLocal rule.");
+    await writeFile(join(tmpRoot, "AGENTS.md"), central);
+    await writeFile(join(target, "AGENTS.md"), "# Agent Guide\nLocal rule.");
     await writeFile(join(target, "AGENT_CONTEXT.md"), "Product rules.");
     const context = { root: target, repository: "fongap-labs/action-worker", policy: {} };
     const prompt = await composeAgentPrompt(tmpRoot, [], context);

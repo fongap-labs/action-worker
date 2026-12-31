@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../scripts/check-repository-root.mjs", import.meta.url));
 const valid = {
-  "AGENTS.md": "# Rules\n目标双栈为 Rust + TypeScript。",
+  "AGENTS.md": "# Agent Guide\nTarget stack is Rust + TypeScript.",
   "CLAUDE.md": "Follow [AGENTS.md](AGENTS.md).",
 };
 
@@ -48,7 +48,7 @@ test("pnpm lockfile alone passes", () => check({ ...valid, "pnpm-lock.yaml": "" 
 test("Claude include points to AGENTS.md", () =>
   check({ ...valid, "CLAUDE.md": "@AGENTS.md\r\n" }, 0));
 test("approved plain-text Claude redirect passes", () =>
-  check({ ...valid, "CLAUDE.md": "本仓库所有开发与协作规则统一以 AGENTS.md 为准，修改任何代码或文档前请先完整阅读 AGENTS.md。" }, 0));
+  check({ ...valid, "CLAUDE.md": "Read and follow [AGENTS.md](AGENTS.md) as the single source of agent rules; read it in full before modifying any code or document." }, 0));
 test("root AGENT_CONTEXT.md is rejected", () =>
   check({ ...valid, "AGENT_CONTEXT.md": "Old rules" }, 1, /merge its rules into AGENTS.md/));
 test("missing AGENTS.md is rejected", () =>
@@ -117,3 +117,7 @@ test("allow_implicit_invocation outside policy block is rejected", () =>
   check({ ...valid, "skills/demo/SKILL.md": "---\nname: demo\ndisable-model-invocation: true\n---\n",
     "skills/demo/agents/openai.yaml": "allow_implicit_invocation: false\npolicy:\n  other: true\n" },
   1, /policy\.allow_implicit_invocation: false/));
+test("non-English AGENTS.md or CLAUDE.md is rejected", () => {
+  check({ ...valid, "AGENTS.md": "# 智能体指南\nRust + TypeScript" }, 1, /AGENTS\.md must be English-only/);
+  check({ ...valid, "CLAUDE.md": "请阅读 [AGENTS.md](AGENTS.md)" }, 1, /CLAUDE\.md must be English-only/);
+});

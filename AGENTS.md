@@ -1,16 +1,46 @@
-# 智能体指南
-完整规范见 [docs/AGENT_POLICY.md](docs/AGENT_POLICY.md)。保护分支走 PR；验证后如实报告，禁止泄露凭据。
+# Agent Guide
 
-## 架构与语言
+This file is the single authoritative agent instruction file for the organization. Downstream repositories point here and must not duplicate these rules.
 
-- 组织目标技术栈为 **Rust + TypeScript**（strict）：TypeScript / Node.js 负责 UI、业务编排、API/网关、MCP、插件、跨平台脚本与 CI 门禁；Rust 负责性能敏感路径、底层系统能力、安全核心与零运行时依赖的跨平台单文件工具。
-- 新增严控、存量渐进、零破坏、性能不降、少专用、跨平台复用；禁止无明确收益引入第三门语言或把简单胶水逻辑强行改成 Rust，公共脚本优先使用 Node 内置与 Web 标准 API，OS 专用实现收口到薄适配层。
-- Action Worker 只实现可复用工程治理能力，不承载产品专属业务；仓库发现与授权分离，未完成静态授权清单迁移前不得把自动发现当作授权或扩大清单权限。
+## General Rules
 
-## 协作规则
+- Read relevant policies, source and existing callers before fixing root causes; delete superseded implementations.
+- Keep checks proportional to actual risk. Verify runtime behavior, security boundaries, data integrity, released artifacts and compatibility; never measure success by the number of documents, tests or contracts.
+- Maintain one authoritative rule and implementation. Define cross-repository rules in Action Worker and call them from thin downstream workflows.
+- Maintenance, CI, test, refactor and documentation changes do not require `CHANGELOG.md` updates; release notes cover user-visible features and bug fixes only.
+- Use PRs for protected branches. Never fabricate verification results, authorship or credentials; isolate inaccessible external dependencies honestly.
+- Run checks directly related to the change and report actual results. Never bypass required security or runtime checks to produce a green gate.
 
-- 按任务要求做到位即可，不要自行增加额外流程或检查门禁。
-- 解释“当初为什么这么设计”时，必须查 git commit / PR 历史记录；查不到就直说不知道，不要瞎猜。
-- 提交 PR 描述保持简短（不超过 40 行），只写：为什么改、改了什么、影响范围、怎么验证的；日志和长表格放链接，不要直接粘贴。
-- 按变更范围运行适用预检与回归；现有命令为 `npm run preflight -- full` 和 `npm run check`。未运行的检查如实说明。
-- 只在任务需要时读取 `skills/agent-execution/SKILL.md` 和相关的 `skills/*/SKILL.md` 详细流程。
+## Branch Rules
+
+Branch names come solely from `repositories` in `policies/rulesets.json`: each repository declares `default_branch` and `governed_branches`, with frozen `line_id`, `release_id` and publishable `channels` per branch. Status contexts are declared per repository and branch in `policies/gate-contract.json`. The engine reads policy at runtime and does not hardcode branch counts, names or channel ownership; adding, removing or renaming governed branches requires only policy changes, no code change or engine rebuild.
+
+`stable` and `beta` are channels a branch can carry, not branch identities; one branch may carry both. Releases must explicitly specify source branch, version and channel, validated by `release_id + source_branch + channel + version + tag + commit`, never inferred from branch name or the target repository's default branch. Tags use the `release_id` prefix: no branch segment on the default branch, frozen `line_id` on non-default branches. Historical tags and releases remain unchanged; new releases never reuse old version numbers. Historical `legacy` branches are protected by declarative freeze rules.
+
+## Repository Rules
+
+- Action Worker hosts organization-wide CI, build, test, packaging, release and task scheduling; it does not host downstream product business logic.
+- Cross-repository calls use thin workflow configurations; product repositories keep their own source, compatibility interfaces and build configuration.
+- Target stack is **Rust + TypeScript** (strict): TypeScript / Node.js for UI, orchestration, API/gateway, MCP, plugins and cross-platform engineering/CI scripts; Rust for performance-sensitive paths, low-level system capabilities, security cores and zero-runtime-dependency single-file cross-platform tools.
+- Additions are strictly controlled; legacy code migrates incrementally with zero breakage and no performance regression. Avoid specialized languages and prefer cross-platform reuse. Do not add a third language without clear performance, distribution or low-level benefit, and do not rewrite simple glue in Rust. Public scripts use Node built-ins and Web standards; OS-specific implementations are confined to thin adapters.
+
+## Security and Compatibility
+
+- Repository, source and target branch, current commit, visibility and permissions must be verified through trusted GitHub status.
+- Write tokens follow least repository and permission scope; audit and status evidence bind to a specific repository and commit.
+- Changes must not break public interfaces, artifact formats, data safety or downstream workflow compatibility.
+- Machine-executable policy wins on conflict; documents stay short and match actual implementation.
+- Machine-read files (JSON, YAML, scripts, contracts, policies) must be English-only; no other languages in these files.
+
+## Collaboration Rules
+
+- Work to the task's requirements without adding extra gates or processes.
+- When explaining design intent, inspect git commit / PR history; state clearly when the history does not say.
+- Keep PR descriptions at most 40 lines using Why / What changed / Scope / Tradeoffs / Blast Radius / Verification; put logs and long tables behind links.
+- Run checks directly related to the change and report actual results. Never bypass required security or runtime checks to produce a green gate.
+
+## Controlled Learning Loop
+
+- Handle failures as root cause -> lesson candidate -> deterministic verification -> reviewed adoption -> periodic cleanup. Prefer regression tests or gate checks over long documents.
+- General lessons belong in central governance; project-specific lessons stay in the owning repository. One topic per file, plain link indexes, no full transcripts, long logs, secrets or private data.
+- AI-extracted lessons are candidates only and must never directly modify high-risk governance rules; require reproducible positive and negative cases before adoption.
