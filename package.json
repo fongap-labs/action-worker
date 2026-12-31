@@ -22,10 +22,10 @@
     "lint": "biome lint . --max-diagnostics=1000"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.12",
     "@playwright/mcp": "0.0.86",
-    "@types/node": "26.6.11",
-    "typescript": "7.0.2"
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
   },
   "imports": {
     "#kit/*": "./tests/kit/*"
