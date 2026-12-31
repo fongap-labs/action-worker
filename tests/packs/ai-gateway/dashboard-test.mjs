@@ -1234,7 +1234,11 @@ try {
         const approvedFiles = refinedBrand ? refinedBrandFiles : transparentBrand ? transparentBrandFiles : refreshedBrandFiles;
         assert.deepEqual(fs.readdirSync(brandDir).sort(), Object.keys(approvedFiles).sort());
         for (const [name, digest] of Object.entries(approvedFiles)) {
-          assert.equal(createHash('sha256').update(readFileSync(join(brandDir, name))).digest('hex'), digest, name);
+          const bytes = readFileSync(join(brandDir, name));
+          const stableBytes = name.endsWith('.svg')
+            ? Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'))
+            : bytes;
+          assert.equal(createHash('sha256').update(stableBytes).digest('hex'), digest, name);
         }
       }
       // Preserve the exact previous transparent-header rollout only for its pinned pack.
