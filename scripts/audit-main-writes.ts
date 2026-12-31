@@ -59,6 +59,7 @@ export function publicAuditSummary(results: readonly AuditResult[], publicReposi
   const hidden = countAuditResults(results.filter((item) => !publicRepositories.has(item.repository)));
   return [
     "## Main Write Audit",
+    `Repository audit status: ${auditObservation(results).status}. Orchestration success does not imply repository acceptance.`,
     "",
     "| Repository | Main SHA | Result |",
     "|---|---|---|",
@@ -79,6 +80,20 @@ export function countAuditResults(results: readonly AuditResult[]): {
     verified: results.filter((result) => result.state === "success").length,
     rejected: results.filter((result) => result.state === "failure").length,
     pending: results.filter((result) => result.state === "pending").length,
+  };
+}
+
+/** Aggregate repository verdicts without exposing private repository identities. */
+export function auditObservation(results: readonly AuditResult[]): {
+  verified: number;
+  rejected: number;
+  pending: number;
+  status: "PASS" | "FAIL" | "BLOCKED";
+} {
+  const totals = countAuditResults(results);
+  return {
+    ...totals,
+    status: totals.rejected > 0 ? "FAIL" : totals.pending > 0 || results.length === 0 ? "BLOCKED" : "PASS",
   };
 }
 
@@ -545,6 +560,7 @@ async function main(): Promise<void> {
   await appendLines(process.env.GITHUB_STEP_SUMMARY, publicAuditSummary(results, publicRepositories));
 
   const totals = countAuditResults(results);
+  console.log(JSON.stringify({ main_write_audit: auditObservation(results) }));
   if (totals.rejected || totals.pending) {
     console.warn(`::warning::Main Write Guard: ${totals.rejected} rejected, ${totals.pending} pending. Check the source repository's guard status.`);
   }
