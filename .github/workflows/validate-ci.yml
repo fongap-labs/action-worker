@@ -543,14 +543,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap
-          # Observe the existing synthetic test under the production runner's
-          # unchanged kernel settings; this does not execute private source.
-          if node --test tests/private-linux-ci-sandbox.test.ts; then
-            echo "Private CI sandbox works with default runner security settings."
-          else
-            echo "::warning::Private CI sandbox failed with default runner security settings; see synthetic fixture output above."
-          fi
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Test only the Ubuntu-distributed restrictive bwrap profile, never
+          # switch off the system-wide user namespace restriction.
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          profile=/etc/apparmor.d/bwrap-userns-restrict
+          test -f "$profile"
+          dpkg-query -S "$profile" | grep -Eq '^apparmor: '
+          sudo apparmor_parser --replace "$profile"
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
 
       - name: Run TypeScript unit tests
         run: AW_REPOSITORY_POLICY="$(jq -ce '.grants' policies/repository-access.json)" npm test

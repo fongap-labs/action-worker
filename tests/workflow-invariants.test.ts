@@ -264,7 +264,9 @@ test("Linux contract tests install Bubblewrap before running the sandbox integra
   assert.equal(contract?.["runs-on"], "ubuntu-24.04");
   assert.ok(install >= 0 && tests > install);
   const setup = steps[install]?.run ?? "";
-  assert.match(setup, /sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/);
+  assert.match(setup, /apparmor_parser --replace/);
+  assert.match(setup, /bwrap-userns-restrict/);
+  assert.doesNotMatch(setup, /sysctl -w|apparmor_restrict_unprivileged_userns=0/);
   assert.match(setup, /apt-get install -y bubblewrap/);
 });
 
