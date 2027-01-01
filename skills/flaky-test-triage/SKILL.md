@@ -1,91 +1,41 @@
 ---
 name: flaky-test-triage
-description: 修改源码前先识别、复现、分类并处理非确定性测试失败。
+description: Reproduce and classify nondeterministic test failures without hiding required failures.
 domain: coding
 operations: [ci, task]
 ---
 
-# 排查不稳定测试
+# Triage flaky tests
 
-测试间歇性失败时使用本技能：有时通过、有时失败，期间没有对应代码变更。
+Use when the same source sometimes passes and sometimes fails. `ci-diagnose` classifies FLAKY; this skill investigates it.
 
-`ci-diagnose` 将此类失败分类为 `FLAKY`；本技能负责后续调查和修复流程。
+## 1. Establish nondeterminism
 
-## 1. 确认非确定性
+Run the suspect test in isolation 50-100 times and record pass/fail proportions. Consistent failure belongs to `bug-fix`. One pass after a failure does not establish flakiness, and one failure after passes does not establish a regression.
 
-认定失败不稳定前，先证明：
-
-- 隔离运行可疑测试 50 至 100 次；
-- 记录通过/失败比例；
-- 若每次都确定性失败，则它不属于 flaky，转由 `bug-fix` 处理；
-- 若多数运行通过、偶尔失败，则继续排查。
-
-红灯后单次绿灯不能证明测试不稳定；多次绿灯后单次红灯也不能证明发生了回归。
-
-## 2. 分类非确定性根因
-
-修改代码前逐项检查：
+## 2. Classify with evidence
 
 ```text
-ASYNC_RACE         — 缺少 await、未完成的 Promise、回调顺序
-TIME_CLOCK         — 系统时间、时区、夏令时、模拟时钟缺口
-SHARED_STATE       — 静态变量、模块缓存、用例间测试污染
-RANDOM_SEED        — 未固定的随机数生成器、浮点精度漂移
-FILESYSTEM_STATE   — 遗留临时文件、工作目录假设、路径冲突
-NETWORK_EXTERNAL   — 真实网络调用、DNS 时序、第三方服务可用性
-RESOURCE_EXHAUSTION — 内存、文件句柄、连接池或线程上限
-ORDER_DEPENDENCY   — 测试顺序不同导致结果变化
+ASYNC_RACE: missing await, unfinished promise, callback ordering
+TIME_CLOCK: clock, timezone, daylight saving, incomplete fake clock
+SHARED_STATE: static state, module cache, test contamination
+RANDOM_SEED: uncontrolled randomness, floating-point drift
+FILESYSTEM_STATE: leftover files, working-directory assumptions, collisions
+NETWORK_EXTERNAL: live network, DNS timing, third-party availability
+RESOURCE_EXHAUSTION: memory, handles, pools, thread limits
+ORDER_DEPENDENCY: test order changes the outcome
 ```
 
-使用证据记录类别，不要猜测。
+## 3. Increase reproducibility
 
-## 3. 加压复现
+Vary delays, concurrency/load, seeded randomness, clean/dirty filesystem state and test order. Seek a rate sufficient to debug, not necessarily 100 percent.
 
-- 扩大时序窗口运行测试（增加延迟、并行度或负载）；
-- 固定并调整随机种子；
-- 分别在干净和受污染的文件系统状态中运行；
-- 反转测试顺序运行；
-- 增加并行度以暴露竞态。
+## 4. Preserve required coverage
 
-目标是达到足以调试的复现率，不一定要达到 100%。
+Record reproductions, proportions and suspected cause in the existing incident; do not automatically create an issue. This skill does not authorize quarantine, skipping or disabling a required test. Use only an existing explicitly approved quarantine mechanism with its scope and expiry; otherwise keep the failure visible and report the blocker. Never delete assertions or weaken them to pass.
 
-## 4. 隔离但不阻塞
+## 5. Fix and verify
 
-如果暂时无法定位根因：
+Fix the owner of the race/state defect. Seed randomness at the test boundary, isolate state with setup/teardown, replace live external calls at system boundaries where appropriate, and remove order dependence. Do not add retries to hide the cause.
 
-- 隔离测试（跳过，或用 `@quarantine` / 项目等效标记）；
-- 在现有故障记录中登记通过/失败比例、疑似类别和复现步骤；不得自动新建 Issue；
-- 不得静默删除测试或断言；
-- 不得通过削弱断言来让测试通过。
-
-隔离只是临时措施。已有故障记录负责跟进解决。
-
-## 5. 修复根因
-
-确认根因后：
-
-- 修复拥有根因的代码位置，而不是症状（参见 `bug-fix` 第 3 节）；
-- 在测试边界固定随机种子；
-- 通过正确的 setup 和 teardown 隔离共享状态；
-- 在系统边界用 mock 替代真实网络调用；
-- 让每个测试彼此独立，消除顺序依赖。
-
-不要给不稳定测试增加 `retry` 逻辑。重试会隐藏根因，并不能修复问题。
-
-## 6. 验证修复
-
-- 隔离运行此前不稳定的测试 100 次，全部通过；
-- 反转顺序并加压运行，全部通过；
-- 运行受影响的完整测试文件，全部通过；
-- 移除隔离标记；
-- 更新现有故障记录的处理状态。
-
-## 7. 完成标准
-
-满足以下条件后，不稳定测试才算解决：
-
-- 根因已经识别并分类；
-- 修复针对责任位置，而非症状；
-- 压力条件下测试连续通过 100 次；
-- 已移除隔离标记；
-- 没有削弱或删除断言。
+Run the formerly flaky test 100 times successfully, then reversed order/stress and the affected full test file. Remove any approved quarantine and update the existing incident. Completion requires an identified cause, owner-level fix, successful stress verification and intact assertions.

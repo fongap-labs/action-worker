@@ -1,86 +1,45 @@
 ---
 name: test-driven-development
-description: 有测试接缝的代码变更先写测试，覆盖公开接缝、反模式及红绿循环。
+description: Use public seams and meaningful red-green slices for observable code changes.
 domain: coding
 operations: [task]
 ---
 
-# 测试驱动开发
+# Test-driven development
 
-适用于会改变可观察代码行为且存在测试接缝的 `task` 操作。
+Use for task operations changing observable code behavior with an available test seam. Pure configuration, workflow or documentation edits without such a seam do not require TDD. `bug-fix` owns reproduction/root cause; this skill owns regression design and new behavior.
 
-没有测试接缝时，纯配置、工作流或文档任务不使用本技能。缺陷复现和根因由 `bug-fix` 负责；本技能负责回归测试的设计和新行为实现。
+## 1. Choose the seam
 
-## 1. 选择接缝
+A seam is a public boundary where behavior is observable. Prefer the highest existing seam covering the change; add one only if existing seams cannot observe it and record why. State what each seam can/cannot detect. Surface materially different interpretations instead of silently selecting one.
 
-**接缝**是可观察行为的公开边界。测试应位于接缝上，不要探测内部实现。
+## 2. Meaningful assertions
 
-写测试前由你自行决定接缝：
+Test public behavior rather than private implementation. Behavior-preserving refactors should not break tests. Use specification-like names and independent expected values from known literals, complete examples or requirements. Keep each case focused on one behavior.
 
-- 优先使用能够覆盖变更的最高现有接缝；
-- 只有现有接缝无法观察行为时才新增，并说明原因；
-- 记录每个接缝能检测什么、不能检测什么；
-- 若两个接缝会对要求产生实质不同的解释，按 `agent-execution` 第 2 节在输出中说明差异，不要默默选择。
+Reject implementation coupling (private collaborators, call counts/order, direct internal storage), tautologies that recompute the implementation's expected value, and horizontal slicing that writes all imagined tests before implementing anything. Complete vertical behavior slices as evidence develops.
 
-## 2. 编写有效测试
+## 3. Mock system boundaries
 
-- 通过公开接口验证行为。接口就是测试面；
-- 测试应能经受内部重构：行为不变的重构不应破坏测试；
-- 测试应读起来像规格，名称描述行为而非机制，例如“用户可以使用有效购物车结账”，而非“结账调用支付服务”；
-- 预期值应来自独立来源：已知字面值、完整示例或规格；
-- 每个测试只断言一种行为。
+Mock external APIs/services, time/randomness and filesystem/database access when real instances are impractical. Do not mock internal modules merely to assert their interactions. Inject external dependencies at existing boundaries rather than constructing them inside functions; prefer focused operations to a conditional mock fetcher. Avoid speculative abstraction solely for mocks.
 
-## 3. 拒绝以下反模式
-
-- **与实现耦合**：测试 mock 内部协作者、测试私有函数、断言内部调用次数或顺序，或绕过接口直接读取内部存储。信号：行为没变，内部重构却会让测试失败。
-- **同义反复**：预期值由实现重新计算，例如 `expect(add(a, b)).toBe(a + b)`。这种测试必然通过，无法发现代码错误。
-- **横向切片**：先一次性写完所有测试，再编写所有代码。测试会描述臆想行为，且在了解过程中无法修正。应逐个完成纵向切片。
-
-## 4. 只在系统边界使用 mock
-
-可以 mock：
-
-- 外部 API 和服务；
-- 时间和随机数；
-- 测试真实实例不实际时的文件系统或数据库访问。
-
-不要 mock 自己的模块或内部协作者。
-
-为可 mock 设计边界：
-
-- 将外部依赖作为参数注入，不要在函数内部构造；
-- 每个外部操作优先使用单独函数，而非在 mock 中加入条件逻辑的通用 fetcher。
-
-## 5. 执行红绿循环
-
-每个切片重复以下步骤：
+## 4. Red before green
 
 ```text
-一个接缝 + 一个行为
-→ 写一个测试
-→ 运行测试：它必须因预期原因失败
-→ 编写使测试通过的最小代码
-→ 再次运行：测试通过
-→ 运行受影响的测试文件
-→ 开始下一个切片
+one seam + one behavior
+-> test fails for the expected behavioral reason
+-> smallest sufficient implementation
+-> same test passes
+-> affected file passes
+-> next slice
 ```
 
-规则：
+A typo, missing import or broken fixture is not valid red evidence. Do not implement future slices or speculative features. After scoped behavior passes, any necessary refactor follows `code-minimality` within scope.
 
-- 先红后绿。拼写错误、缺少导入或夹具错误导致的失败不算有效红灯；
-- 一次只完成一个切片。不要提前实现未来测试或添加推测性功能；
-- 重构不属于循环。范围内行为全部通过后，按 `code-minimality` 仅在修改范围内重构。
+## 5. Completion
 
-## 6. 完成标准
+Required seam behavior has meaningful coverage, the relevant red/green transition was observed, affected files and required project gates were run, and uncovered behavior/reasons are reported. Report the seam and first valid failing output without inventing historical execution.
 
-满足以下条件后，TDD 工作才算完成：
+## Sources
 
-- 第 1 节记录的每个接缝都有所需测试；
-- 已观察到每个测试在实现前失败、实现后通过；
-- 受影响测试文件通过，且按 `agent-execution` 第 4 节运行必需门禁。
-
-报告接缝、首个切片的失败输出，以及未测试的行为和原因。
-
-## 来源
-
-接缝选择、测试质量、反模式和 mock 规则参考了 `mattpocock/skills` 的 `tdd` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。因任务无人值守，未采用访谈步骤；移除跨技能调用和术语表依赖。
+Seams, test quality, antipatterns and mock boundaries adapted from `mattpocock/skills` `tdd` (MIT License, Copyright (c) 2026 Matt Pocock). Interview steps and external skill/glossary dependencies are omitted for unattended operation.

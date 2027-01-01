@@ -1,184 +1,54 @@
 ---
 name: bug-fix
-description: 以根因修复缺陷，避免推测性循环，并提供回归保护。
+description: Reproduce defects, repair their canonical owner and preserve meaningful regression coverage.
 domain: coding
 operations: [task]
 ---
 
-# 缺陷修复
+# Fix defects
 
-适用于缺陷、回归、运行失败、测试失败或重复修复循环。
+Use for defects, regressions, runtime/test failures and repeated repair loops. Establish a reproduction before a patch, a root cause before submission and regression protection before closure. Only fix failures caused by this change or essential to the requested behavior; report unrelated findings separately.
 
-## 硬性规则
+## 1. Redact first
 
-```text
-没有复现，不修复。
-没有根因，不提交补丁。
-没有回归保护，缺陷就没有关闭。
-```
+Commands, captured output and artifacts can contain credentials or headers. Replace secrets with `<REDACTED>` before logs, reports or PR text; keep credentials in their existing environment bindings. Quote only evidence needed for the conclusion. If sanitized evidence is insufficient, record what is missing rather than exposing secrets.
 
-除非有证据表明新观察到的失败由当前修改引起，或实现用户要求的行为必须一并解决，否则不要修复该失败。
+## 2. Build a feedback loop
 
-## 先脱敏
+Find a command that fails for the reported symptom and record one sanitized failing run. Prefer an existing failing test, fixture-driven HTTP/CLI comparison, headless DOM/console/network assertion, isolated trace replay, minimal harness, property/fuzz loop, `git bisect run`, or old/new configuration comparison, in that order where applicable.
 
-命令、输出和捕获的产物可能含有密钥或认证头信息。
+The loop must assert the actual symptom, be deterministic when feasible, quick and runnable without human intervention. Tighten assertions, freeze time/network, seed randomness and isolate files. For nondeterminism, increase the reproduction rate using loops, concurrency and timing windows. If no useful loop is available, report attempts and missing access/artifacts/observation capability; do not guess a patch. Continue independent work.
 
-- 在密钥进入日志、报告或 PR 文本前，将其替换为 `<REDACTED>`。
-- 通过环境变量运行循环，让凭证留在环境中，不出现在展示内容里。
-- 只摘录捕获产物中能支持结论的行。
+Reproduce the reported failure, then reduce one input/caller/configuration/data/step at a time and rerun. Keep only necessary factors before proceeding.
 
-如果脱敏输出不足以诊断，应在证据范围内说明并停止。
+## 3. Locate the canonical owner
 
-## 流程
+Trace symptom -> first invalid state -> producer -> violated contract -> root cause. Do not merely change the final error message.
 
-### 1. 建立反馈闭环
-
-反馈闭环是修复的核心，后续步骤都围绕它展开。
-
-找出一条能针对该缺陷变红的命令，只运行一次并展示脱敏输出。按优先级考虑：
-
-1. 能触达缺陷的失败测试；
-2. 使用夹具输入执行 HTTP 或 CLI，并与已知正确快照比较；
-3. 能断言 DOM、控制台或网络行为的无头浏览器脚本；
-4. 在隔离代码路径中重放捕获的调用轨迹或载荷；
-5. 覆盖最小范围的临时测试程序；
-6. 验证“有时错误输出”的属性或模糊测试循环；
-7. 已知提交之间的回归二分定位（`git bisect run`）；
-8. 对比旧版本和新版本，或两种配置的结果。
-
-闭环必须满足：
-
-- **能变红**：断言用户报告的具体症状，而不只是“没有崩溃”。
-- **确定性**：每次运行都得出同一结论。
-- **快速**：耗时为秒级，而非分钟级。
-- **可由 Agent 运行**：无需人工介入即可完成。
-
-收紧可用闭环：缩短运行时间、断言具体症状、固定时间、初始化随机种子、隔离文件系统并冻结网络。
-
-非确定性缺陷的目标是提高复现率，而非保证每次复现。循环触发、并发压力测试并扩大时间窗口，直到可以调试。
-
-如果无法建立闭环，就停止。报告尝试过什么，以及建立闭环还需要哪项证据：环境访问、捕获产物或添加观测点的授权。没有闭环时不要猜测。
-
-### 2. 复现并缩小范围
-
-持续运行闭环直到变红。确认它复现的是请求方报告的失败，而不是相近问题。记录确切症状，以便验证修复。
-
-随后缩小场景。每次只减少输入、调用方、配置、数据或步骤之一，并在每次减少后重新运行。只保留必要因素：去掉任一剩余因素都会让闭环变绿。
-
-场景复现且已缩小前，不得继续。
-
-### 3. 定位首个错误点
+Signals to investigate further: keyword/regex exceptions, local guards or catches, one-off branches, fallbacks, consumer/display patches, reparsing raw text despite upstream typed intent, or artifact/cache patches without producer evidence. A local green result does not establish ownership.
 
 ```text
-症状
-→ 首个错误状态
-→ 创建该状态的生产者
-→ 被违反的合同
-→ 根因
-```
-
-如果无效状态更早就已创建，不要只修补最终错误消息。
-
-修改前确认找到的是权威责任点，而非只传递症状的代码。以下位置通常不是权威责任点：
-
-- 关键词、短语、正则、否定词列表或示例文本例外；
-- 局部 guard、额外条件、`try`/`catch`、提前返回或一次性分支；
-- fallback、适配器、兼容分支或扩大旧路径范围；
-- 消费者、调用方或展示层补丁；
-- 上游已有类型化意图、规范化状态、合同或真值来源，后续逻辑却重新解析原始文本或推断状态；
-- 没有生产者证据的产物、下载、导出、回读或缓存补丁。
-
-命中任一信号时，继续向上追查，直到找到权威责任点。本地测试变绿不能替代这项判断。
-
-```text
-Patch shape: <命中的信号，或 none>
-Canonical owner: <责任点，或 unknown>
+Patch shape: <signal or none>
+Canonical owner: <responsible boundary or unknown>
 Decision: fix owner | continue investigation | escalate
 ```
 
-验证任何原因之前，先按优先级写出 3 到 5 条可证伪的假设：
+Write 3-5 falsifiable hypotheses in priority order before probing a cause: `If X is the cause, changing Y removes the symptom.` Discard hypotheses without predicted observations; vary one factor per probe. For performance regressions, measure a baseline with timing/profiling/query plans before bisection and repair.
 
-```text
-If <X> is the cause, then <changing Y> makes the symptom disappear.
-```
+## 4. Classify and assess impact
 
-没有预测结果的假设应丢弃。按顺序验证，每个探测只改变一个变量。
+Use the failure categories from `agent-execution`. Identify callers, consumers, contracts, tests, workflows and cross-repository dependencies. Apply `change-impact` when a shared interface or central workflow changes.
 
-性能回归应先建立基线测量（计时工具、分析器或查询计划），再做二分定位。先测量，再修复。
+## 5. Repair and protect
 
-### 4. 分类
+Patch the smallest owning boundary without unrelated refactors, upgrades or formatting. Prefer: same reproduction fails before, passes after, remains as regression protection. Use an observable production seam and `test-driven-development`; if a seam cannot expose the defect, report that limitation rather than add a reassuring but ineffective test. When automation is impossible, record the strongest available deterministic verification and why.
 
-修改代码前，按 `agent-execution` 第 5 节定义的类别为每项相关失败分类。
+Add observations only as needed to distinguish hypotheses. Prefer debugger/REPL, otherwise targeted boundary logs with a unique prefix such as `[DEBUG-a4f2]`. Search for and remove all temporary probes before completion.
 
-### 5. 分析影响范围
+## 6. Verify and finish
 
-识别以下对象：
+Run reproduction -> affected tests -> static checks -> integration/build -> required gates. Completion requires owner-level repair, regression protection, applicable successful verification, no temporary probes and no introduced failure. Report unrelated failures separately instead of expanding indefinitely.
 
-- 调用方；
-- 消费者；
-- 共享合同；
-- 测试；
-- 工作流；
-- 跨仓库依赖。
+## Sources
 
-若修复会改变共享接口或中央工作流，载入 `change-impact`。
-
-### 6. 应用最小补丁
-
-在拥有根因的最小责任边界内修改。
-
-不要把修复与无关重构、依赖升级、格式整理或命名清理合并。
-
-### 7. 增加回归保护
-
-优先采用以下闭环：
-
-```text
-修复前复现失败
-→ 应用补丁
-→ 同一复现通过
-→ 保留回归测试
-```
-
-在能体现调用点真实缺陷模式的接缝处编写回归测试。测试设计请载入 `test-driven-development`。如果唯一可用的接缝过浅，无法复现缺陷，应记录架构无法固定该回归这一发现。不要增加会造成虚假信心的测试。
-
-如果无法进行自动化测试，使用可用的最强确定性验证，并记录原因。
-
-### 8. 有纪律地添加观测
-
-只有反馈闭环需要探针时才执行这一步。
-
-- 优先使用 debugger 或 REPL 检查。否则在能区分假设的边界处增加定向日志。不要“把所有内容都打出来再 grep”。
-- 为每条临时调试日志加唯一前缀，例如 `[DEBUG-a4f2]`。
-- 收尾前搜索此前缀并删除所有标记行。
-
-### 9. 从小到大验证
-
-```text
-复现
-→ 受影响测试
-→ 静态检查
-→ 集成或构建
-→ 必需的 CI / 门禁
-```
-
-### 10. 停止条件
-
-满足以下条件时停止：
-
-```text
-根因已修复
-+ 已有回归保护
-+ 受影响验证已通过
-+ 没有临时调试代码残留
-+ 没有新增相关失败
-= DONE
-```
-
-无关失败作为独立发现记录，不要无限扩大当前补丁。
-
-## 来源
-
-反馈闭环、缩小范围、可证伪假设、观测和脱敏规则参考了 `mattpocock/skills` 的 `diagnosing-bugs` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。原技能中等待人工回答的步骤改为报告并停止，以适配无人值守任务。
-
-第 3 节的补丁归属判断参考了 `GanyuanRan/Aegis` 的 `systematic-debugging` 技能（MIT License）。未纳入其诊断层级、工作区产物和方法包治理术语；仅吸收权威责任点信号清单和决策格式，作为 Action Worker 原生规则。
+Feedback loops, minimization, falsifiable hypotheses, observations and redaction adapted from `mattpocock/skills` `diagnosing-bugs` (MIT License, Copyright (c) 2026 Matt Pocock), with unattended evidence reporting instead of mandatory interviews. Ownership signals and decision format adapted from `GanyuanRan/Aegis` `systematic-debugging` (MIT License); no diagnostic-tier or method-package framework is imported.
