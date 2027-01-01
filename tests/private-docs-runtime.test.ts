@@ -17,7 +17,7 @@ test("the real private Linux entry uses the authoritative engine for governed do
   const git = (...args: string[]) => execFileSync("git", args, { cwd: target, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const commit = () => {
     git("add", "-A");
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture.invalid", "commit", "-qm", "fixture");
     return git("rev-parse", "HEAD");
   };
   const put = (path: string, contents: string) => {
@@ -53,7 +53,7 @@ test("the real private Linux entry uses the authoritative engine for governed do
     await assert.rejects(executeManifestLinuxCi(target, control, base, sourceHead), /unapproved tracked file/);
     git("reset", "--hard", head);
     git("update-index", "--cacheinfo", `120000,${git("rev-parse", `${head}:README.md`)},docs/PROJECT_POLICY.md`);
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "symlink fixture");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture.invalid", "commit", "-qm", "symlink fixture");
     await assert.rejects(executeManifestLinuxCi(target, control, base, git("rev-parse", "HEAD")), /unapproved tracked file/);
     git("reset", "--hard", head);
     process.env.AW_ENGINE_BIN = join(root, "missing-engine");
