@@ -27,9 +27,11 @@ pub const PUBLIC_EDITABLE_DOCS: [&str; 5] = [
 pub const PUBLIC_REQUIRED_FILES: [&str; 5] =
     ["LICENSE", "README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md"];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GitEntry {
     pub mode: String,
+    #[serde(rename = "type")]
     pub kind: String,
     pub sha: String,
     pub path: String,
@@ -185,6 +187,30 @@ pub fn git_blob_sha(content: &[u8]) -> PolicyResult<String> {
         return Err(contract("Git blob hashing failed."));
     }
     Ok(sha)
+}
+
+pub fn verify_private_docs_trees_json(input: &str) -> PolicyResult<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        base_entries: Vec<GitEntry>,
+        head_entries: Vec<GitEntry>,
+        changes: Vec<String>,
+        trusted_bridge_blob_sha: String,
+        is_ref_check: bool,
+        trusted_native_caller_sha: String,
+        approved_native_caller_shas: Vec<String>,
+        approved_main_caller_shas: Vec<String>,
+        approved_bridge_blob_shas: Vec<String>,
+    }
+    let request: Request = serde_json::from_str(input)
+        .map_err(|_| contract("Private docs tree request is invalid."))?;
+    verify_private_docs_trees(
+        &request.base_entries, &request.head_entries, &request.changes,
+        &request.trusted_bridge_blob_sha, request.is_ref_check,
+        &request.trusted_native_caller_sha, &request.approved_native_caller_shas,
+        &request.approved_main_caller_shas, &request.approved_bridge_blob_shas,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
