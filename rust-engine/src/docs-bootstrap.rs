@@ -152,6 +152,14 @@ pub fn verify_delta_docs_trust_anchor(
 
 pub const NATIVE_CALLER_PATH: &str = ".github/workflows/private-source-ci.yml";
 pub const MAIN_CALLER_PATH: &str = ".github/workflows/private-ref-ci.yml";
+pub const PRIVATE_PROJECT_POLICY_PATH: &str = "docs/PROJECT_POLICY.md";
+pub const PRIVATE_OPTIONAL_DOCS: [&str; 3] = [
+    PRIVATE_PROJECT_POLICY_PATH,
+    "SECURITY.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+];
+// Reviewed LF/CRLF normalization only. Attribute filters or other changes are not admitted.
+pub const PRIVATE_ATTRIBUTES_BLOB_SHA: &str = "f6a525dbc588fd08b3a85512f7bcb73552645959";
 pub const PRIVATE_REQUIRED_FILES: [&str; 5] =
     ["LICENSE", "README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md"];
 
@@ -195,6 +203,8 @@ pub fn verify_private_docs_trees(
         let mut paths = std::collections::BTreeSet::new();
         for entry in entries {
             let is_allowed = PUBLIC_ALLOWED_FILES.contains(&entry.path.as_str())
+                || PRIVATE_OPTIONAL_DOCS.contains(&entry.path.as_str())
+                || (entry.path == ".gitattributes" && entry.sha == PRIVATE_ATTRIBUTES_BLOB_SHA)
                 || (entry.path == BRIDGE_PATH
                     && (entry.sha == trusted_bridge_blob_sha
                         || approved_bridge_blob_shas.contains(&entry.sha)))
@@ -252,7 +262,7 @@ pub fn verify_private_docs_trees(
         let path = fields[1];
         let head_entry = |name: &str| head_entries.iter().find(|entry| entry.path == name);
         let changed = matches!(status, "A" | "M");
-        (changed && PUBLIC_EDITABLE_DOCS.contains(&path))
+        (changed && (PUBLIC_EDITABLE_DOCS.contains(&path) || PRIVATE_OPTIONAL_DOCS.contains(&path)))
             || (status == "A" && path == "LICENSE")
             || (changed
                 && path == MAIN_CALLER_PATH
@@ -312,6 +322,22 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 pub fn caller_blob_sha(template: &str) -> PolicyResult<String> {
     git_blob_sha(template.as_bytes())
+}
+
+fn verify_private_doc_content(file: &str, contents: &[u8], shared_claude: &[u8]) -> PolicyResult<()> {
+    if contents.is_empty() || contents.len() > 64 * 1024 {
+        return Err(contract("Private docs content size is invalid."));
+    }
+    let value = std::str::from_utf8(contents)
+        .map_err(|_| contract("Private docs content is invalid."))?;
+    let trusted_claude = file == "CLAUDE.md" && contents == shared_claude;
+    if (file.ends_with(".md") && !trusted_claude && !value.starts_with("# ")
+        && !(file == ".github/PULL_REQUEST_TEMPLATE.md" && value.starts_with("## ")))
+        || !value.ends_with('\n') || value.contains('\0')
+    {
+        return Err(contract("Private docs content is invalid."));
+    }
+    Ok(())
 }
 
 pub struct PrivateDocsInputs<'a> {
@@ -498,19 +524,17 @@ pub fn verify_private_docs_bootstrap(inputs: &PrivateDocsInputs<'_>) -> PolicyRe
         &approved_main_caller_shas,
         &approved_bridge_blob_shas,
     )?;
-    for file in PRIVATE_REQUIRED_FILES {
+    let mut documents = PRIVATE_REQUIRED_FILES.to_vec();
+    for path in PRIVATE_OPTIONAL_DOCS {
+        if head_entries.iter().any(|entry| entry.path == path) {
+            documents.push(path);
+        }
+    }
+    let shared_claude = std::fs::read(format!("{}/CLAUDE.md", inputs.worker_root))
+        .map_err(|_| contract("Shared CLAUDE guide is unavailable."))?;
+    for file in documents {
         let contents = git(inputs.target_root, &["show", &format!("{}:{file}", inputs.head)])?;
-        if contents.is_empty() || contents.len() > 64 * 1024 {
-            return Err(contract("Private docs content size is invalid."));
-        }
-        let value = String::from_utf8(contents)
-            .map_err(|_| contract("Private docs content is invalid."))?;
-        if (file.ends_with(".md") && !value.starts_with("# "))
-            || !value.ends_with('\n')
-            || value.contains('\0')
-        {
-            return Err(contract("Private docs content is invalid."));
-        }
+        verify_private_doc_content(file, &contents, &shared_claude)?;
     }
     println!("Private docs-only baseline verified; no product code or tests exist.");
     Ok(())
@@ -648,6 +672,72 @@ mod tests {
             &[]
         )
         .is_err());
+    }
+
+    #[test]
+    fn private_project_policy_is_a_regular_document_not_an_arbitrary_docs_exception() {
+        let bridge = "b".repeat(40);
+        let mut base = tree();
+        base.push(entry(BRIDGE_PATH, &bridge));
+        let mut head = base.clone();
+        head.push(entry(PRIVATE_PROJECT_POLICY_PATH, &"c".repeat(40)));
+        let verify = |base: &[GitEntry], head: &[GitEntry], change: &str| {
+            verify_private_docs_trees(base, head, &[change.to_string()], &bridge, false, "", &[], &[], &[])
+        };
+        assert!(verify(&base, &head, "A\tdocs/PROJECT_POLICY.md").is_ok());
+        assert!(verify(&head, &head, "M\tdocs/PROJECT_POLICY.md").is_ok());
+        assert!(verify(&head, &base, "D\tdocs/PROJECT_POLICY.md").is_err());
+        for mode in ["100755", "120000", "160000"] {
+            let mut unsafe_head = head.clone();
+            unsafe_head.last_mut().unwrap().mode = mode.to_string();
+            assert!(verify(&base, &unsafe_head, "A\tdocs/PROJECT_POLICY.md").is_err());
+        }
+        for path in ["docs/other.md", "docs/PROJECT_POLICY.md.sh", "src/main.ts"] {
+            let mut unsafe_head = head.clone();
+            unsafe_head.last_mut().unwrap().path = path.to_string();
+            assert!(verify(&base, &unsafe_head, &format!("A\t{path}")).is_err());
+        }
+    }
+
+    #[test]
+    fn private_baseline_metadata_allows_documents_but_pins_attributes() {
+        assert_eq!(git_blob_sha(b"* text=auto eol=lf\n*.bat text eol=crlf\n*.cmd text eol=crlf\n").unwrap(), PRIVATE_ATTRIBUTES_BLOB_SHA);
+        let bridge = "b".repeat(40);
+        let mut base = tree();
+        base.push(entry(BRIDGE_PATH, &bridge));
+        base.push(entry(".gitattributes", PRIVATE_ATTRIBUTES_BLOB_SHA));
+        let mut head = base.clone();
+        for path in PRIVATE_OPTIONAL_DOCS {
+            head.push(entry(path, &"c".repeat(40)));
+        }
+        let changes: Vec<String> = PRIVATE_OPTIONAL_DOCS.iter().map(|path| format!("A\t{path}")).collect();
+        let verify = |base: &[GitEntry], head: &[GitEntry], changes: &[String]| {
+            verify_private_docs_trees(base, head, changes, &bridge, false, "", &[], &[], &[])
+        };
+        assert!(verify(&base, &head, &changes).is_ok());
+        let mut unsafe_head = head.clone();
+        unsafe_head.iter_mut().find(|entry| entry.path == ".gitattributes").unwrap().sha = "d".repeat(40);
+        assert!(verify(&base, &unsafe_head, &changes).is_err());
+        assert!(verify(&base, &head, &["M\t.gitattributes".to_string()]).is_err());
+        for path in PRIVATE_OPTIONAL_DOCS {
+            let mut unsafe_head = head.clone();
+            unsafe_head.iter_mut().find(|entry| entry.path == path).unwrap().kind = "commit".to_string();
+            assert!(verify(&base, &unsafe_head, &changes).is_err());
+        }
+    }
+
+    #[test]
+    fn private_doc_content_accepts_the_shared_claude_pointer_without_relaxing_other_files() {
+        let shared = include_bytes!("../../CLAUDE.md");
+        assert!(verify_private_doc_content("CLAUDE.md", shared, shared).is_ok());
+        assert!(verify_private_doc_content("CLAUDE.md", b"arbitrary pointer\n", shared).is_err());
+        assert!(verify_private_doc_content("README.md", shared, shared).is_err());
+        assert!(verify_private_doc_content(".github/PULL_REQUEST_TEMPLATE.md", b"## Changes\n", shared).is_ok());
+        assert!(verify_private_doc_content(PRIVATE_PROJECT_POLICY_PATH, b"# Policy\n", shared).is_ok());
+        for contents in [b"".as_slice(), b"# Missing newline", b"# NUL\0\n", b"\xff\n"] {
+            assert!(verify_private_doc_content(PRIVATE_PROJECT_POLICY_PATH, contents, shared).is_err());
+        }
+        assert!(verify_private_doc_content(PRIVATE_PROJECT_POLICY_PATH, &vec![b'a'; 65537], shared).is_err());
     }
 
     #[test]
