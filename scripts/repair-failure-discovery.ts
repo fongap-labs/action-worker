@@ -140,6 +140,13 @@ async function scanFailures(
         const source = getJsonString(run.repository, "full_name").toLowerCase();
         const createdAt = getJsonString(run, "created_at");
         const path = getJsonString(run, "path");
+        const repositoryWorkflow = path.startsWith(".github/workflows/") && /\.ya?ml$/.test(path);
+        // GitHub reports its managed Dependabot workflow as a dynamic path.
+        // This recognizes inventory evidence only; it grants no repair authority.
+        const dependabotWorkflow =
+          path === "dynamic/dependabot/dependabot-updates" &&
+          getJsonString(run, "event") === "dynamic" &&
+          getJsonString(run.actor, "login") === "dependabot[bot]";
         if (
           !Number.isSafeInteger(id) ||
           id <= 0 ||
@@ -147,8 +154,7 @@ async function scanFailures(
           source !== repository.name ||
           getJsonString(run, "conclusion") !== conclusion ||
           getJsonString(run, "status") !== "completed" ||
-          !path.startsWith(".github/workflows/") ||
-          !/\.ya?ml$/.test(path) ||
+          !(repositoryWorkflow || dependabotWorkflow) ||
           !Number.isFinite(Date.parse(createdAt)) ||
           Date.parse(createdAt) < Date.parse(since)
         ) {
