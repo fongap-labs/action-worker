@@ -1,80 +1,26 @@
 ---
 name: semantic-refactor
-description: 以行为保护、分步提交和零合同漂移完成结构变更。
+description: Preserve observable behavior while performing an explicitly requested structural migration.
 domain: coding
 operations: [task]
 ---
 
-# 语义重构
+# Refactor without contract drift
 
-仅在任务明确要求重构、结构迁移或需保持可观察行为的框架升级时使用。
+Use only when the task explicitly requests refactoring, structural migration or a behavior-preserving framework change. Do not infer this scope from a nearby defect; use `bug-fix` or `security-remediation` for those tasks.
 
-`code-minimality` 不鼓励在其他任务中推测性重构。本技能仅适用于重构本身就是任务目标的情况。
+## 1. Establish protection
 
-缺陷修复使用 `bug-fix`。安全漏洞使用 `security-remediation`。本技能负责保持行为的结构变换。
+Confirm requested scope and documented/testable target behavior. Run existing tests and record the baseline. Add characterization at public seams for uncovered affected behavior before changing structure. Characterization records observed behavior, not desired changes. Where no test seam exists, use snapshots, type checks or a verification script and disclose their limits. Do not start without meaningful behavior protection.
 
-## 1. 确认任务明确要求重构
+## 2. Work in reviewable steps
 
-开始前确认：
+Keep each structural step in a working commit with applicable build/tests passing. Separate features, defect fixes, upgrades and unrelated formatting/renames. Preserve public API inputs/outputs, exception types/error codes, side effects and compatible type signatures after each step. Intentional contract changes use `contract-evolution` separately.
 
-- 任务简报明确要求重构、迁移或结构清理；
-- 目标行为已有文档或可测试；
-- 如果任务没有将重构列为目标，就不要重构，遵循 `code-minimality` 第 5 节。
+## 3. Consolidate authority
 
-## 2. 建立行为保护
+When removing duplicate logic, use `change-impact` to identify all locations/consumers, choose the canonical owner, migrate consumers and remove duplicates under `code-minimality` deletion categories. Retain old behavior only as part of an explicit deprecation plan, not an indefinite fallback.
 
-修改代码前：
+## 4. Completion
 
-- 运行现有测试套件并记录绿色基线；
-- 如果重构范围的测试覆盖不完整，在重构前于公开接缝增加特征测试；
-- 特征测试记录当前观察到的行为，而非期望行为；
-- 如果没有测试接缝，使用快照、类型检查或人工验证脚本作为保护；
-- 记录保护覆盖和未覆盖的内容。
-
-没有行为保护时不要开始重构。只有该保护可以证明行为得到保留。
-
-## 3. 每步单独提交
-
-- 每一步重构使用独立提交；
-- 每个提交都保留可工作的代码状态（构建和测试通过）；
-- 不要在同一提交中混合重构、功能增加、缺陷修复或依赖升级；
-- 除非重命名就是重构目标，否则不要混合格式整理或命名修改。
-
-## 4. 保持合同不漂移
-
-每一步重构后确认：
-
-- 公开 API 输入和输出不变；
-- 异常类型和错误码不变；
-- 副作用（文件写入、网络调用、状态变更）不变；
-- 类型签名保持兼容；
-- 合同测试或特征测试通过。
-
-如果重构有意改变合同，它就不是纯重构。合同变更按 `contract-evolution` 处理，并与结构重构分开。
-
-## 5. 消除重复权威
-
-重构目标为合并重复逻辑时：
-
-- 识别所有重复位置（按 `change-impact` 检查消费者）；
-- 选定唯一真值来源；
-- 更新消费者使用该来源；
-- 删除重复实现（按 `code-minimality` 第 3 节分类删除）；
-- 除非正在执行弃用流程，不要把旧实现留作“临时回退”。
-
-## 6. 控制范围
-
-- 只修改重构范围内的模块；
-- 不要顺手重构任务未提及的相邻代码；
-- 除非依赖升级就是任务目标，否则结构重构中不要升级依赖；
-- 新发现的问题若超出范围，应单独报告。
-
-## 7. 完成标准
-
-满足以下条件后，重构才算完成：
-
-- 每一步前后的行为保护均通过；
-- 公开合同没有漂移，或合同变更已遵循 `contract-evolution`；
-- 每个提交都是可工作的状态；
-- 重复权威已经消除，或有弃用计划；
-- 差异只包含重构，没有混入功能或缺陷修改。
+Only refactor scoped modules; report unrelated discoveries. Completion requires before/after behavior protection, no unexplained contract drift, working steps, resolved duplicate authorities or an explicit bounded migration, and a diff free of mixed feature/defect changes.
