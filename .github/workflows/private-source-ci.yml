@@ -92,7 +92,7 @@ jobs:
         run: node aw/scripts/resolve-runtime-versions.mjs --github-output aw
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
           cache: npm
@@ -242,7 +242,7 @@ jobs:
         with:
           python-version: ${{ steps.runtime.outputs.python }}
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Install verified governance engine
@@ -305,7 +305,7 @@ jobs:
         run: node aw/scripts/resolve-runtime-versions.mjs --github-output aw
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Install verified governance engine
@@ -374,7 +374,7 @@ jobs:
         with:
           python-version: ${{ steps.runtime.outputs.python }}
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Execute trusted private Windows CI
