@@ -171,7 +171,7 @@ merge
 
 Intake 的 PR 对账对于相同的 `repository + PR + head SHA` 必须幂等。在发送 Governance 或 Dependency Repair 分发之前，Intake 先发布一个带有短租约的待处理预留；只要租约仍有效或对应的中央运行仍在进行，后续扫描不得再次分发。同一 head 的重复分发，不能依赖运行之间互相取消来保证幂等，因为这会产生误报失败并浪费 CI 分钟数。
 
-私有 PR 默认由 Action Worker 中央沙箱检查：中央用限于目标仓库的只读 token 检出固定 PR 快照，测试步骤不接收管理凭据，私有测试输出不会写进公开日志。只有明确列在 `policies/private-ci-pilots.json` 的仓库才走源仓自己的 Actions 并要求中央核验其结果；当前该清单为空。因此目标仓库 Actions 额度耗尽时，中央 PR CI 仍可以运行。
+私有 PR 默认由 Action Worker 中央沙箱检查：中央用限于目标仓库的只读 token 检出固定 PR 快照，测试步骤不接收管理凭据，私有测试输出不会写进公开日志。只有明确列在 `policies/private-ci-pilots.json` 的仓库才走源仓自己的 Actions 并要求中央核验其结果。当前登记 app-private 和 internal-vault：其可信 CI 控制依赖标准私有 runner 的 Rust 工具链、sudo 或 Docker，不能在公开中央沙箱执行。源仓工作流已存在，中央只核验固定 base/head、工作流来源和完整作业结果，不向公开 runner 挂载 Docker socket 或放宽隔离。未登记私库继续走中央沙箱。登记仓库的源仓 Actions 因账务或额度不能运行时，验证保持阻塞，不回退中央沙箱或跳过产品检查。
 
 默认分支另有源仓证据路径：`private-ref-callers.json` 登记的私库由 `native-ref-enrollment` 选择源仓分支 CI 核验，不能以中央 PR 沙箱替代。源仓额度或计费阻止作业运行时，该路径仍可能因证据缺失、过期或不完整失败。登记 caller 还会改变默认分支的验证路径，不能只为扩大轮询覆盖而修改。
 
