@@ -24,8 +24,9 @@ const central = {
  * @param {number} expected
  * @param {RegExp} [message]
  * @param {string[]} [changedLines]
+ * @param {{ git?: boolean, untracked?: string }} [capacity]
  */
-function check(files, expected, message, changedLines) {
+function check(files, expected, message, changedLines, capacity) {
   const root = mkdtempSync(join(tmpdir(), "root-rules-"));
   try {
     for (const [name, content] of Object.entries(files)) {
@@ -41,6 +42,19 @@ function check(files, expected, message, changedLines) {
       const changesFile = join(root, ".changed-files");
       writeFileSync(changesFile, changedLines.join("\n") + "\n");
       args.push("--changes", changesFile);
+    }
+    if (capacity) {
+      args.push("--source-capacity");
+      if (capacity.git !== false) {
+        for (const gitArgs of [
+          ["init", "-q"], ["add", "--all"],
+          ["-c", "user.name=Capacity Test", "-c", "user.email=capacity@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"],
+        ]) {
+          const git = spawnSync("git", gitArgs, { cwd: root, encoding: "utf8" });
+          assert.equal(git.status, 0, git.stderr);
+        }
+      }
+      if (capacity.untracked) writeFileSync(join(root, "untracked-cache.bin"), capacity.untracked);
     }
     const result = spawnSync(process.execPath, args, { cwd: root, encoding: "utf8" });
     assert.equal(result.status, expected, result.stderr);
@@ -153,3 +167,22 @@ test("non-English docs/PROJECT_POLICY.md is rejected", () =>
 test("docs/PROJECT_POLICY.md without bold red conflict notice is rejected", () =>
   check({ ...valid, "docs/PROJECT_POLICY.md": "# Project Policy\nLocal rules only.\n" }, 1,
     /bold red conflict\/manual-confirmation notice/));
+
+const MiB = 1024 * 1024;
+
+test("source capacity accepts tracked files at the limit and ignores untracked caches", () =>
+  check({ ...central, "boundary.txt": "x".repeat(MiB) }, 0, undefined, undefined,
+    { untracked: "x".repeat(2 * MiB) }));
+test("source capacity rejects a single committed file above one MiB", () =>
+  check({ ...central, "oversized cache.bin": "x".repeat(MiB + 1) }, 1,
+    /SOURCE_FILE_CAPACITY.*oversized cache\.bin/, undefined, {}));
+test("source capacity rejects tracked total above fifteen MiB even with deduplicated Git blobs", () => {
+  /** @type {Record<string, string>} */
+  const files = { ...central };
+  for (let i = 0; i < 15; i++) files[`fixture-${i}.txt`] = "x".repeat(MiB);
+  check(files, 1, /SOURCE_TREE_CAPACITY/, undefined, {});
+});
+test("source capacity fails closed without a verified Git tree", () =>
+  check(central, 1, /SOURCE_CAPACITY_READ_ERROR/, undefined, { git: false }));
+test("source capacity does not impose an Action Worker limit on ordinary downstream checks", () =>
+  check({ ...valid, "large-product-asset.bin": "x".repeat(MiB + 1) }, 0));
