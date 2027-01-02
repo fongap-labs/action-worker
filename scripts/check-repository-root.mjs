@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -26,10 +27,12 @@ const typedExtensions = new Set([".ts", ".mts", ".cts", ".rs"]);
 
 let root = process.cwd();
 let changesFile;
+let checkSourceCapacity = false;
 let centralAgentsFile = join(dirname(dirname(fileURLToPath(import.meta.url))), "AGENTS.md");
 for (let index = 2; index < process.argv.length; index += 1) {
   const arg = process.argv[index];
   if (arg === "--changes") changesFile = process.argv[++index];
+  else if (arg === "--source-capacity") checkSourceCapacity = true;
   else if (arg === "--central-agents") centralAgentsFile = process.argv[++index];
   else if (!arg.startsWith("--")) root = arg;
 }
@@ -38,6 +41,46 @@ const rootReal = realpathSync(root);
 
 const errors = [];
 const warnings = [];
+// Opted into only by Action Worker's own CI. Measure the committed tree,
+// not local caches, build output, or another repository's product assets.
+if (checkSourceCapacity) {
+  const maxFileBytes = 1024 * 1024;
+  const maxTreeBytes = 15 * maxFileBytes;
+  try {
+    const git = (args) => execFileSync("git", args, {
+      cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    });
+    if (realpathSync(git(["rev-parse", "--show-toplevel"]).trim()) !== rootReal) {
+      throw new Error("Not a repository root");
+    }
+    let total = 0;
+    let count = 0;
+    for (const entry of git(["ls-tree", "-rlz", "--full-tree", "HEAD"]).split("\0")) {
+      if (!entry) continue;
+      const record = /^([0-7]{6}) (blob|commit) [0-9a-f]{40,64} +([0-9]+|-)\t([\s\S]+)$/.exec(entry);
+      if (!record) throw new Error("Invalid Git tree entry");
+      const [, mode, kind, size, name] = record;
+      if (kind === "commit" && mode === "160000" && size === "-") continue;
+      const bytes = Number(size);
+      if (kind !== "blob" || !Number.isSafeInteger(bytes) || bytes < 0) {
+        throw new Error("Invalid Git blob size");
+      }
+      total += bytes;
+      count += 1;
+      if (!Number.isSafeInteger(total)) throw new Error("Invalid Git tree total");
+      if (bytes > maxFileBytes) {
+        errors.push(`SOURCE_FILE_CAPACITY ${JSON.stringify(name)}: ${bytes} > ${maxFileBytes} bytes.`);
+      }
+    }
+    if (total > maxTreeBytes) {
+      errors.push(`SOURCE_TREE_CAPACITY: ${total} > ${maxTreeBytes} bytes.`);
+    }
+    console.log(`Source capacity: ${count} tracked files, ${total}/${maxTreeBytes} bytes; per-file limit ${maxFileBytes} bytes.`);
+  } catch {
+    errors.push("SOURCE_CAPACITY_READ_ERROR: cannot verify the exact committed Git tree.");
+  }
+}
+
 const entries = new Map(readdirSync(root, { withFileTypes: true }).map((entry) => [entry.name, entry]));
 const claudeRedirect =
   "Read and follow [AGENTS.md](AGENTS.md) as the single source of agent rules; read it in full before modifying any code or document.";
