@@ -53,7 +53,7 @@ D1 故障时不得绕过入库而直接发送，令牌签发失败或 GitHub 非
 
 ## 中央源码编译验证
 
-`validate-ci.yml` 的 `Static analysis` 以虚构的非敏感数据库 UUID 与 App 数字 ID 生成默认禁用 Route/Cron 的暂存配置，再调用**固定版本 Wrangler 4.158.0 的 `deploy --dry-run`** 编译实际 `scripts/direct-event-ingress.ts`。CI 不携带 Cloudflare Account ID、API Token、GitHub App 密钥或真实 D1 标识；编译结果留在 Runner 临时目录，不上传、不部署。此校验仅证明 Worker 的源代码和配置可由 Wrangler 解析与打包，**不能证明 Cloudflare D1 的真实语义、Webhook 送达、Cron 恢复或 GitHub App 连接已上线**。
+`validate-ci.yml` 的 `Static analysis` 以虚构的非敏感数据库 UUID 与 App 数字 ID 生成默认禁用 Route/Cron 的暂存配置，再调用**固定版本 Wrangler 4.177.0 的 `deploy --dry-run`** 编译实际 `scripts/direct-event-ingress.ts`。CI 不携带 Cloudflare Account ID、API Token、GitHub App 密钥或真实 D1 标识；编译结果留在 Runner 临时目录，不上传、不部署。此校验仅证明 Worker 的源代码和配置可由 Wrangler 解析与打包，**不能证明 Cloudflare D1 的真实语义、Webhook 送达、Cron 恢复或 GitHub App 连接已上线**。
 
 ## 部署/验收门槛（未执行）
 

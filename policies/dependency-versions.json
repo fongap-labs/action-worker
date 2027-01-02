@@ -37,7 +37,7 @@
     },
     "tool:wrangler": {
       "class": "toolchain",
-      "version": "4.158.0"
+      "version": "4.177.0"
     },
     "tool:uv": {
       "class": "toolchain",
@@ -109,7 +109,7 @@
     },
     "npm:wrangler": {
       "class": "engineering",
-      "version": "4.158.0"
+      "version": "4.177.0"
     },
     "npm:electron": {
       "class": "framework",

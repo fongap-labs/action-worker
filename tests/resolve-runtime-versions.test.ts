@@ -31,7 +31,7 @@ test("central runtime catalog supplies exact toolchain versions to every project
   assert.equal(runtime.pnpm, "11.29.1");
   assert.equal(runtime.rust, "1.100.1");
   assert.equal(runtime.actionlint, "1.17.1");
-  assert.equal(runtime.wrangler, "4.158.0");
+  assert.equal(runtime.wrangler, "4.177.0");
   assert.equal(parseRuntimeCatalog(policy, "linux").python, "3.14.11");
   assert.equal(parseRuntimeCatalog(policy, "win32").python, "3.14.11");
   assert.equal(parseRuntimeCatalog(policy, "darwin").python, "3.14.11");
@@ -234,7 +234,7 @@ test("GitHub runtime output binds installed versions to a central policy snapsho
       "AW_PYTHON_VERSION=3.14.11",
       "AW_RUST_VERSION=1.100.1",
       "AW_ACTIONLINT_VERSION=1.17.1",
-      "AW_WRANGLER_VERSION=4.158.0",
+      "AW_WRANGLER_VERSION=4.177.0",
       `AW_TOOLCHAIN_POLICY_SHA256=${expectedPolicyHash}`,
       `AW_TOOLCHAIN_CENTRAL_SHA=${"a".repeat(40)}`,
     ]) {
