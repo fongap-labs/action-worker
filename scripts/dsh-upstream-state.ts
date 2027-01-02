@@ -129,10 +129,14 @@ function newCandidateRecord(
   existing: DshCandidateRecord | undefined,
   now: string,
 ): DshCandidateRecord {
-  if (existing && protectedStatuses.has(existing.status)) {
+  const newlyPublished = existing?.status === "REVIEW_REQUIRED" &&
+    existing.pr_number === null && existing.reason === "OFFICIAL_RELEASE_NOT_PUBLISHED" &&
+    assessment.status === "CANDIDATE";
+  if (existing && protectedStatuses.has(existing.status) && !newlyPublished) {
     if (
       existing.status === "REVIEW_REQUIRED" &&
       assessment.status === "REVIEW_REQUIRED" &&
+      assessment.reason !== "OFFICIAL_RELEASE_NOT_PUBLISHED" &&
       existing.reason !== assessment.reason
     ) {
       return {

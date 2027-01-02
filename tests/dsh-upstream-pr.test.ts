@@ -135,7 +135,14 @@ test("only the newest discovered candidate is selected and an open PR serializes
       observed_tags: {},
     },
   };
+  queued.dsh_upstream.candidates = {
+    ...queued.dsh_upstream.candidates,
+    second: candidateRecord("0.5.0-beta.1"),
+  };
   assert.equal(selectDshCandidateForPr(queued)?.version, "0.4.0-rc.1");
+  assert.throws(() => prepareDshCandidateEngineLock(JSON.stringify(baseline), {
+    ...candidate, version: "0.5.0-beta.1", tag: "dsh-v0.5.0-beta.1",
+  }, "deepseek-ai/deepseek-harness", "dsh-v", "2026-12-23", artifactDigest), /release tag and commit/u);
   const serialized = {
     ...queued,
     dsh_upstream: {

@@ -125,10 +125,7 @@ export function parseDshValidationPolicy(value: unknown): DshValidationPolicy {
   }
   const releaseChannels: readonly DshReleaseChannel[] = [
     "stable",
-    "alpha",
-    "beta",
     "rc",
-    "other_prerelease",
   ];
   const candidateChannels = value.candidate_channels;
   const automaticChannels = value.automatic_upgrade_channels;

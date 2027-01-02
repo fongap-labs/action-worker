@@ -11,6 +11,8 @@ import {
 import {
   compareDshVersions,
   createDshStateStore,
+  isDshProductRelease,
+  isPublishedDshRelease,
 } from "./dsh-upstream-discovery.ts";
 import { readDshValidationPolicy } from "./dsh-upstream-validation.ts";
 import {
@@ -77,6 +79,7 @@ export function prepareDshCandidateEngineLock(
   if (
     !/^sha256:[0-9a-f]{64}$/.test(tarballDigest) || tarballDigest === lock.source.tarball_integrity ||
     !shaPattern.test(candidate.commit_sha) ||
+    !isDshProductRelease(candidate.version) ||
     candidate.tag !== `${tagPrefix}${candidate.version}` ||
     !/^\d{4}-\d{2}-\d{2}$/u.test(selectedAt) ||
     new Date(`${selectedAt}T00:00:00Z`).toISOString().slice(0, 10) !== selectedAt
@@ -113,7 +116,8 @@ export function selectDshCandidateForPr(
     return null;
   }
   return Object.values(document.dsh_upstream.candidates)
-    .filter((candidate) => candidate.status === "DISCOVERED" && candidate.reason === null)
+    .filter((candidate) => candidate.status === "DISCOVERED" && candidate.reason === null &&
+      isDshProductRelease(candidate.version))
     .sort((left, right) => {
       const compared = compareDshVersions(right.version, left.version);
       return compared || left.commit_sha.localeCompare(right.commit_sha);
@@ -130,6 +134,7 @@ export function newerCandidateAfterReview(document: StateLedgerDocument): { revi
       review.promotion_receipt || review.pr_number === null) return null;
   const newer = Object.values(document.dsh_upstream.candidates)
     .filter(item => item.status === "DISCOVERED" && item.reason === null &&
+      isDshProductRelease(item.version) &&
       item.target_repository === review.target_repository && item.target_branch === review.target_branch &&
       item.upstream_repository === review.upstream_repository &&
       compareDshVersions(item.version, review.version) > 0)
@@ -616,6 +621,10 @@ async function main(): Promise<void> {
   }
   if (order === 0) {
     throw new CliError("DSH candidate reuses the baseline version with a different commit; review is required.", 65);
+  }
+  if (!await isPublishedDshRelease(candidate.tag, candidate.version)) {
+    console.log("DSH candidate is not a currently published official release; no PR opened.");
+    return;
   }
   const candidateLock = prepareDshCandidateEngineLock(
     baseRaw,

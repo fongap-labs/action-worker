@@ -16,7 +16,7 @@ import {
   isJsonRecord,
   isGithubMissing,
 } from "./github-api.ts";
-import { createDshStateStore } from "./dsh-upstream-discovery.ts";
+import { classifyDshReleaseChannel, createDshStateStore, isDshProductRelease, isPublishedDshRelease } from "./dsh-upstream-discovery.ts";
 import {
   evaluateDshValidationReport,
   readDshValidationPolicy,
@@ -742,6 +742,17 @@ async function main(): Promise<void> {
     console.log(`DSH candidate PR #${candidate.pr_number} is neither open nor merged on the configured target branch; report consumption skipped.`);
     return;
   }
+  if (pull.state === "open" && !isDshProductRelease(candidate.version)) {
+    if (candidate.status !== "REVIEW_REQUIRED") {
+      await recordDecision(candidate, candidate.pr_number, "L1", "REVIEW_REQUIRED", ["RELEASE_CHANNEL_NOT_ALLOWED"]);
+    }
+    console.log("DSH candidate release channel is not eligible for product adoption.");
+    return;
+  }
+  if (pull.state === "open" && !await isPublishedDshRelease(candidate.tag, candidate.version)) {
+    console.log("DSH candidate is not a currently published official release; validation paused.");
+    return;
+  }
   const headSha = getJsonString(pull.head, "sha");
   const targetRef = pull.state==="open"&&pull.draft===true
     ? await reader.get(`repos/${repository}/commits/${encodeURIComponent(branch)}`) : null;
@@ -882,6 +893,10 @@ async function main(): Promise<void> {
     if (stage.tier === stages[stages.length - 1]?.tier) {
       if (passedRuns.length !== 3) throw new CliError("Complete L1-L3 validation required.", 65);
       await assertCurrentDshTag(candidate.tag, candidate.commit_sha);
+      if (!await isPublishedDshRelease(candidate.tag, candidate.version)) {
+        console.log("DSH official release is no longer published; readiness unchanged.");
+        return;
+      }
       const live = await reader.get(`repos/${repository}/pulls/${candidate.pr_number}`);
       if (!candidatePullIsConsumable(live, candidate.pr_number, repository, branch) ||
           getJsonString(live.head, "sha") !== headSha || getJsonString(live.base, "sha") !== baseSha ||
@@ -900,9 +915,9 @@ async function main(): Promise<void> {
         policy_digest: promotionPolicyDigest(), run_ids: passedRuns as [number, number, number],
       };
       await recordDecision(candidate, candidate.pr_number, stage.tier, "PASS", [], receipt);
-      const channel = candidate.version.includes("-") ? /-rc(?:[.-]|$)/.test(candidate.version) ? "rc" :
-        /-beta(?:[.-]|$)/.test(candidate.version) ? "beta" : "other_prerelease" : "stable";
-      if (live.draft === true && policy.automatic_upgrade_channels.includes(channel)) {
+      const channel = classifyDshReleaseChannel(candidate.version);
+      if (live.draft === true && channel !== null && isDshProductRelease(candidate.version) &&
+          policy.automatic_upgrade_channels.includes(channel)) {
         const token = process.env.AW_DSH_TARGET_WRITE_TOKEN ?? "";
         const id = getJsonString(live, "node_id");
         if (!token || !id) throw new CliError("DSH readiness requires the existing scoped PR writer.", 77);
