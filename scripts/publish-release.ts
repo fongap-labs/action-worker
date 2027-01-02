@@ -199,23 +199,27 @@ function compareReleaseVersions(left: string, right: string): number {
 }
 
 /**
- * Published versions are ordered independently for each source route. Releases
- * without a route line are historical and count against every line of the
- * repository, so a new release can never reuse one of their versions.
+ * Published versions are ordered independently for each frozen release
+ * namespace and source route. Historical unprefixed tags remain conservative:
+ * they count against every namespace, and tags without a route count against
+ * every line of the matching namespace.
  */
 export function assertReleaseVersionOrder(
-  releases: readonly unknown[], branch: string, version: string
+  releases: readonly unknown[], branch: string, version: string, candidateTag?: string
 ): void {
+  const namedTag = /^([a-z0-9]+(?:-[a-z0-9]+)*)-v(.+)$/;
+  const candidateNamespace = candidateTag ? namedTag.exec(candidateTag)?.[1] : undefined;
   for (const release of releases) {
     if (!isJsonRecord(release) || release.draft !== false) continue;
     const tag = getJsonString(release, "tag_name");
     const lines = getJsonString(release, "body").split(/\r?\n/);
     const route = lines.find((line) => line.startsWith("Route: "))?.slice(7) ?? "";
     if (route !== "" && route !== branch) continue;
-    const previous =
-      /^v(.+)$/.exec(tag)?.[1] ??
-      /^[a-z0-9]+(?:-[a-z0-9]+)*-v(.+)$/.exec(tag)?.[1] ??
-      "";
+    const historicalNamespace = namedTag.exec(tag);
+    if (candidateNamespace && historicalNamespace && historicalNamespace[1] !== candidateNamespace) {
+      continue;
+    }
+    const previous = /^v(.+)$/.exec(tag)?.[1] ?? historicalNamespace?.[2] ?? "";
     if (!previous) continue;
     if (compareReleaseVersions(version, previous) <= 0) {
       throw new CliError(`Release version must be newer than ${tag} on ${branch}.`, 65);
@@ -224,13 +228,13 @@ export function assertReleaseVersionOrder(
 }
 
 async function assertPublishedVersionOrder(
-  repository: string, branch: string, version: string, token: string
+  repository: string, branch: string, version: string, tag: string | undefined, token: string
 ): Promise<void> {
   for (let page = 1; ; page += 1) {
     const releases = getJsonArray(await getGithubJson(
       `repos/${repository}/releases?per_page=100&page=${page}`, token
     ));
-    assertReleaseVersionOrder(releases, branch, version);
+    assertReleaseVersionOrder(releases, branch, version, tag);
     if (releases.length < 100) return;
   }
 }
@@ -744,7 +748,16 @@ async function main(): Promise<void> {
       ]);
       return;
     }
-    await assertPublishedVersionOrder(targetRepository, sourceBranch, manifest.version, controlToken);
+    // The distribution repository already hosts independent product tags. Other
+    // repositories retain their existing historical version-order checks.
+    const reviewPolicy = await readJson(join(controlRoot, "policies", "review.json"));
+    const distributionRepository = isJsonRecord(reviewPolicy)
+      ? getJsonString(reviewPolicy.engine, "repository")
+      : "";
+    await assertPublishedVersionOrder(
+      targetRepository, sourceBranch, manifest.version,
+      targetRepository === distributionRepository ? tag : undefined, controlToken
+    );
     if (isBeta && targetRepository === sourceRepository && targetSha !== sourceSha) {
       throw new CliError(
         "Beta publication must preserve its exact source revision.",

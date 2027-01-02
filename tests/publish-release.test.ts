@@ -53,6 +53,29 @@ test("published versions are ordered numerically within each source route", () =
   );
 });
 
+test("named release namespaces do not compare versions with unrelated products", () => {
+  const releases = [
+    { draft: false, tag_name: "algdesign-v1.2.1.2", body: "" },
+    { draft: false, tag_name: "other-v3000.1.1", body: "Route: main" },
+    { draft: false, tag_name: "adfilter-v2027.1.1", body: "Route: main" },
+  ];
+  assert.doesNotThrow(() =>
+    assertReleaseVersionOrder(releases, "main", "2027.1.2", "adfilter-v2027.1.2")
+  );
+  assert.throws(() =>
+    assertReleaseVersionOrder(releases, "main", "2027.1.1", "adfilter-v2027.1.1")
+  );
+  assert.throws(() =>
+    assertReleaseVersionOrder(
+      [...releases, { draft: false, tag_name: "v2027.1.2", body: "" }],
+      "main", "2027.1.2", "adfilter-v2027.1.2"
+    )
+  );
+  assert.throws(() =>
+    assertReleaseVersionOrder(releases, "main", "2027.1.2", "v2027.1.2")
+  );
+});
+
 test("release titles are the product name followed by the version", () => {
   assert.equal(buildReleaseTitle("Delta", "0.1.0"), "Delta v0.1.0");
   assert.equal(buildReleaseTitle(undefined, "0.1.0"), "v0.1.0");
